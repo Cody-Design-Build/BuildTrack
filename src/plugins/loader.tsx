@@ -12,14 +12,14 @@ import * as React from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { Component, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useLocation as useRouterLocation, useNavigate as useRouterNavigate, useParams } from 'react-router-dom';
-import type { Account, Db, Job } from '../data';
+import type { Db } from '../data';
 import { meOf, useStore } from '../store';
 import { signedInAccount } from '../session';
-import { costEntries, pluginStatus, setLoadedPlugins, setPluginStatus } from './registry';
-import { allowedFor, applyChanges, applyChangesSafely, kit, ScopeContext, visibleData, type KitScope, type RecordChange } from './kit';
-import { manifestOf, type InstalledPlugin, type PluginManifest } from './installed';
+import { costEntries, setLoadedPlugins, setPluginStatus } from './registry';
+import { allowedFor, applyChanges, applyChangesSafely, kit, scopeFor, ScopeContext, visibleData, type KitScope, type RecordChange } from './kit';
+import { baseOf, manifestOf, mapScreens, type InstalledPlugin, type PluginManifest } from './installed';
 import type { FromFrame, FrameState, FrameTheme, Slot, ToFrame } from './bridge';
-import { isFromFrame } from './bridge';
+import { importPlugin, isFromFrame } from './bridge';
 import type { Plugin, PluginNavItem } from './sdk';
 import { cn } from '@/lib/utils';
 import * as Icons from './kit-icons';
@@ -51,22 +51,16 @@ export function leaveSafeMode() {
   location.replace(u.toString());
 }
 
-// ── Running a plugin's module ──────────────────────────────────────────────────────────────
+/** The person using the app, as a plugin sees them. */
+const meIn = (db: Db): KitScope['me'] => {
+  const me = meOf(db);
+  return signedInAccount() ?? (me ? { name: me.name, email: me.email ?? '' } : null);
+};
 
-/** Imports a plugin module from its code and returns what it exports by default. */
-export async function importPlugin(code: string): Promise<Plugin> {
-  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-  try {
-    const mod = (await import(/* @vite-ignore */ url)) as { default?: Plugin };
-    const p = mod.default;
-    if (!p || typeof p !== 'object' || typeof p.id !== 'string') throw new Error("The file doesn't export a plugin (export default definePlugin({ … })).");
-    return p;
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-export { iconName };
+/** A menu icon by its kit name or as the component itself; anything else becomes a package (a broken icon would break the menu). */
+const navIcon = (icon: unknown): PluginNavItem['icon'] =>
+  (typeof icon === 'string' ? (Icons as Record<string, PluginNavItem['icon']>)[icon] : typeof icon === 'function' || (typeof icon === 'object' && icon) ? (icon as PluginNavItem['icon']) : undefined) ||
+  Icons.Package;
 
 // ── Inside the app ('full') ───────────────────────────────────────────────────────────────
 
@@ -78,22 +72,22 @@ function HostScope({ plugin, children }: { plugin: Plugin; children: ReactNode }
   const navigate = useRouterNavigate();
   const allowed = useMemo(() => allowedFor(plugin), [plugin]);
   const data = useMemo(() => visibleData(db, allowed.read), [db, allowed]);
-  const scope = useMemo<KitScope>(() => {
-    const me = signedInAccount() ?? (meOf(db) ? { name: meOf(db)!.name, email: meOf(db)!.email ?? '' } : null);
-    return {
-      plugin: { id: plugin.id, name: plugin.name, collections: (plugin.collections ?? []) as string[], reads: (plugin.reads ?? []) as string[], writes: (plugin.writes ?? []) as string[] },
-      data,
-      change: (changes: RecordChange[]) => {
-        applyChanges(db, changes, allowed.write); // throws here, in the plugin, if it isn't allowed
-        update((d) => applyChangesSafely(d, changes, allowed.write, plugin.name));
-      },
-      costEntries: (jobId?: string) => costEntries(db, jobId),
-      me,
-      location: { path: loc.pathname, params: params as Record<string, string>, query: new URLSearchParams(loc.search) },
-      navigate: (to: string) => navigate(to),
-    };
+  const scope = useMemo<KitScope>(
+    () =>
+      scopeFor(plugin, {
+        data,
+        change: (changes: RecordChange[]) => {
+          applyChanges(db, changes, allowed.write); // throws here, in the plugin, if it isn't allowed
+          update((d) => applyChangesSafely(d, changes, allowed.write, plugin.name));
+        },
+        costEntries: (jobId?: string) => costEntries(db, jobId),
+        me: meIn(db),
+        location: { path: loc.pathname, params: params as Record<string, string>, query: new URLSearchParams(loc.search) },
+        navigate: (to: string) => navigate(to),
+      }),
     // db changes `data`; the rest only matters with it
-  }, [plugin, data, allowed, update, loc.pathname, loc.search, params, navigate, db]);
+    [plugin, data, allowed, update, loc.pathname, loc.search, params, navigate, db],
+  );
   return <ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider>;
 }
 
@@ -139,12 +133,8 @@ function fullPlugin(p: Plugin, rec: InstalledPlugin): Plugin {
   return {
     ...p,
     version: p.version ?? rec.manifest.version,
-    // a menu item without a usable icon would break the menu itself
-    nav: p.nav?.map((n) => ({ ...n, icon: typeof n.icon === 'function' || (typeof n.icon === 'object' && n.icon) ? n.icon : Icons.Package })),
-    routes: p.routes?.map((r) => ({ ...r, component: wrapFull(p, r.component) })),
-    jobTabs: p.jobTabs?.map((t) => ({ ...t, component: wrapFull(p, t.component) })),
-    jobSummary: p.jobSummary?.map((s) => ({ ...s, component: wrapFull(p, s.component) })),
-    accountSections: p.accountSections?.map((s) => ({ ...s, component: wrapFull(p, s.component) })),
+    nav: p.nav?.map((n) => ({ ...n, icon: navIcon(n.icon) })),
+    ...mapScreens<{ component: ComponentType<object> }>(p, (s) => ({ ...s, component: wrapFull(p, s.component) })),
   };
 }
 
@@ -183,19 +173,19 @@ function SandboxFrame({ rec, slot, props, fill }: { rec: InstalledPlugin; slot: 
   const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(fill ? 0 : 120);
   const [error, setError] = useState('');
-  const allowed = useMemo(() => allowedFor({ collections: rec.manifest.collections, reads: rec.manifest.reads as never, writes: rec.manifest.writes as never }), [rec.manifest]);
+  const allowed = useMemo(() => allowedFor(rec.manifest), [rec.manifest]);
   const send = (m: ToFrame) => frame.current?.contentWindow?.postMessage(m, '*');
 
-  const state: FrameState = useMemo(() => {
-    const acct = signedInAccount() ?? (meOf(db) ? { name: meOf(db)!.name, email: meOf(db)!.email ?? '' } : null);
-    return {
+  const state: FrameState = useMemo(
+    () => ({
       data: visibleData(db, allowed.read),
-      me: acct,
+      me: meIn(db),
       location: { path: loc.pathname, params: params as Record<string, string>, search: loc.search },
       props,
       costEntries: props.job ? costEntries(db, props.job.id) : [],
-    };
-  }, [db, allowed, loc.pathname, loc.search, params, props]);
+    }),
+    [db, allowed, loc.pathname, loc.search, params, props],
+  );
 
   // messages from this frame only
   const latest = useRef({ db, state });
@@ -247,31 +237,21 @@ function SandboxFrame({ rec, slot, props, fill }: { rec: InstalledPlugin; slot: 
   );
 }
 
-const sandboxed = (rec: InstalledPlugin) => {
-  const ui = rec.manifest.ui ?? {};
-  const fallbackIcon = Icons.Package;
-  const p: Plugin = {
-    id: rec.id,
-    name: rec.manifest.name,
-    description: rec.manifest.description,
-    version: rec.manifest.version,
-    author: rec.manifest.author,
-    requires: rec.manifest.requires,
-    role: rec.manifest.role,
-    collections: rec.manifest.collections,
-    reads: rec.manifest.reads as Plugin['reads'],
-    writes: rec.manifest.writes as Plugin['writes'],
-    skills: rec.manifest.skills,
-    apiVersion: rec.manifest.apiVersion,
-    nav: ui.nav?.map((n): PluginNavItem => ({ ...n, icon: (n.icon && (Icons as Record<string, PluginNavItem['icon']>)[n.icon]) || fallbackIcon })),
-    routes: ui.routes?.map((r) => ({ path: r.path, component: () => <SandboxFrame rec={rec} slot={{ kind: 'route', path: r.path }} props={NO_PROPS} fill /> })),
-    jobTabs: ui.jobTabs?.map((t) => ({ ...t, component: ({ job }: { job: Job }) => <SandboxFrame rec={rec} slot={{ kind: 'jobTab', id: t.id }} props={useMemo(() => ({ job }), [job])} /> })),
-    jobSummary: ui.jobSummary?.map((s, index) => ({ ...s, component: ({ job }: { job: Job }) => <SandboxFrame rec={rec} slot={{ kind: 'jobSummary', index }} props={useMemo(() => ({ job }), [job])} /> })),
-    accountSections: ui.accountSections?.map((s) => ({ ...s, component: ({ account }: { account: Account }) => <SandboxFrame rec={rec} slot={{ kind: 'accountSection', id: s.id }} props={useMemo(() => ({ account }), [account])} /> })),
+/** One of a sandboxed plugin's screens: a frame, given the job or company of the page it's on. */
+function frameScreen(rec: InstalledPlugin, slot: Slot, fill: boolean) {
+  return function SandboxScreen({ job, account }: FrameState['props']) {
+    const props = useMemo(() => ({ job, account }), [job, account]);
+    return <SandboxFrame rec={rec} slot={slot} props={props} fill={fill} />;
   };
-  return p;
-};
-const NO_PROPS = {};
+}
+
+/** A sandboxed plugin, set up from its manifest: its code runs only in its frames. */
+const sandboxed = (rec: InstalledPlugin): Plugin => ({
+  ...baseOf(rec),
+  id: rec.id,
+  nav: rec.manifest.ui?.nav?.map((n) => ({ ...n, icon: navIcon(n.icon) })),
+  ...mapScreens(rec.manifest.ui ?? {}, (s, slot, screen) => ({ ...s, component: frameScreen(rec, slot, screen === 'routes') })),
+});
 
 /**
  * Reads what a plugin declares by running it in a hidden sandbox frame, so nothing runs inside the
@@ -400,8 +380,3 @@ export function InstalledPlugins() {
   }, [list, dev]);
   return null;
 }
-
-/** Whether an installed plugin is still loading (so a page can wait rather than say "not found"). */
-export const stillLoading = () => pluginStatus().loading.length > 0;
-
-export type { Db };

@@ -1,19 +1,12 @@
 import { useState } from 'react';
 import { partyRemoved } from '../plugins/registry';
-import { Modal } from './Layout';
+import { Field, Modal } from './Page';
 import { PartyPicker } from './Party';
 import { meOf, useStore, useLookups, uid, personName, colorFor } from '../store';
 import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person, type Task } from '../data';
 import { Button } from '@/components/ui/button';
 
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="field">
-      <span className="field-label">{label}</span>
-      {children}
-    </label>
-  );
-}
+export { Field };
 
 function Actions({ onClose, onSave, canSave, onDelete, deleteLabel = 'Delete' }: { onClose: () => void; onSave: () => void; canSave: boolean; onDelete?: () => void; deleteLabel?: string }) {
   return (

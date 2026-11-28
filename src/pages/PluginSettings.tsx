@@ -6,7 +6,7 @@ import { Check, Download, FileCode, Puzzle, RefreshCw, ShieldCheck, Trash2, Tria
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { blockedBy, builtInPlugins, dependents, installedPlugins, isOn, isSwitchedOn, roleChoice, usePluginStatus, usePlugins, withPluginOn, withRoleChoice } from '../plugins/registry';
-import { addsOf, problemsWith, withoutPluginData, type InstalledPlugin, type PluginManifest, type PluginProposal, type Trust } from '../plugins/installed';
+import { addsOf, problemsWith, withoutPluginData, type DataHook, type InstalledPlugin, type PluginManifest, type PluginProposal, type Trust } from '../plugins/installed';
 import { inspectPlugin, isSafeMode } from '../plugins/loader';
 import type { Plugin } from '../plugins/sdk';
 import type { PluginChoices } from '../data';
@@ -31,6 +31,7 @@ function Meta({ p }: { p: Plugin }) {
   );
 }
 
+const HOOK_LABELS: Record<DataHook, string> = { costEntries: 'costs for job costing', filesInUse: 'a list of the files its records keep', removeParty: 'clean-up when a person or company is deleted' };
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const kb = (s: string) => `${Math.max(1, Math.round(new Blob([s]).size / 1024))} KB`;
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -73,7 +74,8 @@ function Review({ c, existing, onClose }: { c: Candidate; existing?: InstalledPl
   const m = c.manifest;
   const taken = defaultSkills(builtInPlugins()).map((s) => s.name);
   const problems = problemsWith(m, builtInPlugins().map((p) => p.id), taken);
-  const needsFull = (m.adds ?? []).includes('costs for job costing');
+  // data hooks run only inside the app
+  const needsFull = (m.provides ?? []).length > 0;
   const [trust, setTrust] = useState<Trust>(existing?.trust ?? (needsFull ? 'full' : 'sandboxed'));
   const [showCode, setShowCode] = useState(false);
   const who = signedInAccount()?.name ?? meOf(db)?.name ?? 'Someone';
@@ -121,7 +123,7 @@ function Review({ c, existing, onClose }: { c: Candidate; existing?: InstalledPl
       <fieldset className="space-y-2">
         <legend className="mb-1 text-sm font-medium">How it runs</legend>
         {([
-          ['sandboxed', ShieldCheck, 'Sandboxed (recommended)', `Runs in a sealed frame. It sees only the records listed above, can't reach the internet, your session or anything else in BuildTrack, and BuildTrack checks every change it makes.${needsFull ? ' This plugin provides costs for job costing, which only works inside the app.' : ''}`],
+          ['sandboxed', ShieldCheck, 'Sandboxed (recommended)', `Runs in a sealed frame. It sees only the records listed above, can't reach the internet, your session or anything else in BuildTrack, and BuildTrack checks every change it makes.${needsFull ? ` This plugin provides ${(m.provides ?? []).map((h) => HOOK_LABELS[h]).join(', ')}, which only works inside the app.` : ''}`],
           ['full', TriangleAlert, 'Inside the app', 'Runs like BuildTrack’s own features, with everything the person using it can do: all the company’s data, and the internet. Only for plugins your company wrote or fully trusts.'],
         ] as const).map(([value, Icon, label, text]) => (
           <button

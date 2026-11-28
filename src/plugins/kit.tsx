@@ -28,6 +28,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Empty, Row, Section, SearchInput, SummaryRow } from '../components/Detail';
+import { Field, Modal, PageHeaderView, PageView } from '../components/Page';
 import { localIso, money, pct, uid } from '../model';
 import type { Db } from '../data';
 import type { CostEntry, Plugin } from './sdk';
@@ -63,9 +64,13 @@ function useScope(): KitScope {
 
 /** Which collections a plugin may read and change. */
 export function allowedFor(p: Pick<Plugin, 'collections' | 'reads' | 'writes'>) {
-  const own = (p.collections ?? []) as string[];
-  const writes = [...own, ...((p.writes ?? []) as string[])];
-  return { read: new Set([...writes, ...((p.reads ?? []) as string[])]), write: new Set(writes) };
+  const writes: string[] = [...(p.collections ?? []), ...(p.writes ?? [])];
+  return { read: new Set([...writes, ...(p.reads ?? [])]), write: new Set(writes) };
+}
+
+/** A plugin's scope: who it is (from what it declared) and what the place it runs in gives it. */
+export function scopeFor(p: Pick<Plugin, 'id' | 'name' | 'collections' | 'reads' | 'writes'>, rest: Omit<KitScope, 'plugin'>): KitScope {
+  return { plugin: { id: p.id, name: p.name, collections: p.collections ?? [], reads: p.reads ?? [], writes: p.writes ?? [] }, ...rest };
 }
 
 /** Checks a plugin's changes against what it declared, then applies them to the data. */
@@ -175,48 +180,15 @@ function Link({ to, children, className, ...rest }: { to: string; children: Reac
 /** The title block at the top of a page. */
 function PageHeader({ title, crumb, actions }: { title: string; crumb?: string; actions?: ReactNode }) {
   const { companyName } = useData();
-  return (
-    <div className="page-header">
-      <div className="ph-text">
-        <div className="crumb">{crumb ?? companyName}</div>
-        <h1 className="ph-title">{title}</h1>
-      </div>
-      {actions && <div className="ph-actions"><div className="btn-group">{actions}</div></div>}
-    </div>
-  );
+  return <PageHeaderView crumb={crumb ?? companyName} title={title} actions={actions} />;
 }
 
 /** A whole page laid out like BuildTrack's own: the title block, then the content with the usual spacing. */
 function Page({ title, crumb, actions, narrow, children }: { title: string; crumb?: string; actions?: ReactNode; narrow?: boolean; children: ReactNode }) {
   return (
-    <div className="page scroll">
-      <PageHeader title={title} crumb={crumb} actions={actions} />
-      <div className={cn('detail flex flex-col gap-4', narrow && 'narrow')}>{children}</div>
-    </div>
-  );
-}
-
-/** A dialog with a title, like BuildTrack's own forms. */
-function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={cn('max-h-[calc(100svh-2rem)] gap-0 overflow-y-auto p-0', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
-        <DialogHeader className="sticky top-0 z-10 border-b bg-background/95 px-6 py-4 backdrop-blur">
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <div className="flex flex-col gap-4 px-6 py-5">{children}</div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** A labelled form field. */
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="field">
-      <span className="field-label">{label}</span>
+    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} />} narrow={narrow}>
       {children}
-    </label>
+    </PageView>
   );
 }
 

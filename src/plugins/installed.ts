@@ -6,7 +6,8 @@
 //
 // No React or browser code here: the agent server uses it too.
 import type { Db, SkillRecord } from '../data';
-import type { Plugin, PluginBase, SkillDefault } from './sdk';
+import type { Slot } from './bridge';
+import type { Plugin, PluginBase, PluginNavItem, SkillDefault } from './sdk';
 
 /** How an installed plugin runs. */
 export type Trust =
@@ -33,11 +34,13 @@ export interface PluginManifest {
   adds?: string[];
   /** Where its screens go, so a sandboxed plugin's menu items and pages can be set up without running it. */
   ui?: PluginSlots;
+  /** The data hooks it provides (see Plugin), which only run inside the app. */
+  provides?: DataHook[];
 }
 
 /** A plugin's screens, without the screens themselves. */
 export interface PluginSlots {
-  nav?: { to: string; label: string; icon?: string; group: 'work' | 'records' | 'insights'; order: number }[];
+  nav?: (Omit<PluginNavItem, 'icon'> & { icon?: string })[];
   routes?: { path: string }[];
   jobTabs?: { id: string; label: string; order: number }[];
   jobSummary?: { order: number }[];
@@ -78,43 +81,72 @@ export const KIT_API_VERSION = 1;
 /** Lists the core app keeps, which no installed plugin may claim as its own. */
 const isNamespaced = (pluginId: string, collection: string) => collection.startsWith(pluginId + '.') && collection.length > pluginId.length + 1;
 
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/** Every place a plugin's screens go: what it adds there, in plain words, and what the manifest keeps of each. */
+export const SLOTS = {
+  nav: { adds: (labels: string[]) => `${labels.join(', ')} in the menu`, keep: ['to', 'label', 'group', 'order'] },
+  routes: { adds: (labels: string[]) => plural(labels.length, 'page'), keep: ['path'] },
+  jobTabs: { adds: (labels: string[]) => `${labels.join(', ')} tab on jobs`, keep: ['id', 'label', 'order'] },
+  jobSummary: { adds: () => 'rows on the job Overview', keep: ['order'] },
+  accountSections: { adds: (labels: string[]) => plural(labels.length, 'section') + ' on company pages', keep: ['id', 'order'] },
+} as const;
+
+/** The slots that show a screen (a component), as opposed to a menu item. */
+export const SCREENS = ['routes', 'jobTabs', 'jobSummary', 'accountSections'] as const;
+export type Screen = (typeof SCREENS)[number];
+
+/** How a sandbox frame names one of a plugin's screens. */
+export function slotOf(screen: Screen, item: object, index: number): Slot {
+  const { path, id } = item as { path?: string; id?: string };
+  if (screen === 'routes') return { kind: 'route', path: path ?? '' };
+  if (screen === 'jobTabs') return { kind: 'jobTab', id: id ?? '' };
+  if (screen === 'jobSummary') return { kind: 'jobSummary', index };
+  return { kind: 'accountSection', id: id ?? '' };
+}
+
+/** Builds each of a plugin's screens from what's there now (a loaded plugin's or a manifest's), keeping their place. */
+export function mapScreens<T extends object = object>(
+  from: { [K in Screen]?: readonly object[] },
+  make: (item: T, slot: Slot, screen: Screen) => object,
+): Pick<Plugin, Screen> {
+  return Object.fromEntries(SCREENS.map((k) => [k, from[k]?.map((item, i) => make(item as T, slotOf(k, item, i), k))])) as Pick<Plugin, Screen>;
+}
+
+/** The data hooks a plugin can provide. They run only inside the app, so a plugin with any of them needs trust 'full'. */
+export const DATA_HOOKS = ['costEntries', 'filesInUse', 'removeParty'] as const;
+export type DataHook = (typeof DATA_HOOKS)[number];
+
 /** What a plugin adds to the app, in plain words. */
 export function addsOf(p: Partial<Plugin>): string[] {
   const out: string[] = [];
-  const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-  if (p.nav?.length) out.push(`${p.nav.map((n) => n.label).join(', ')} in the menu`);
-  if (p.routes?.length) out.push(plural(p.routes.length, 'page'));
-  if (p.jobTabs?.length) out.push(`${p.jobTabs.map((t) => t.label).join(', ')} tab on jobs`);
-  if (p.jobSummary?.length) out.push('rows on the job Overview');
-  if (p.accountSections?.length) out.push(plural(p.accountSections.length, 'section') + ' on company pages');
+  for (const k of Object.keys(SLOTS) as (keyof typeof SLOTS)[]) {
+    const items = p[k];
+    if (items?.length) out.push(SLOTS[k].adds(items.map((i) => ('label' in i ? i.label : ''))));
+  }
   if (p.costEntries) out.push('costs for job costing');
   if (p.skills?.length) out.push(plural(p.skills.length, 'skill') + ' for agents');
   return out;
 }
 
+/** What a plugin and its manifest have in common: everything about it but its screens and hooks. */
+const BASE_FIELDS = ['id', 'name', 'description', 'version', 'author', 'apiVersion', 'requires', 'role', 'collections', 'reads', 'writes', 'skills'] as const;
+
+const pick = <T extends object, K extends keyof T>(o: T, keys: readonly K[]) => Object.fromEntries(keys.map((k) => [k, o[k]])) as Pick<T, K>;
+
 /** The manifest of a loaded plugin module. `iconName` names a menu icon (see kit-icons.ts). */
 export function manifestOf(p: Plugin, iconName: (icon: unknown) => string | undefined = () => undefined): PluginManifest {
   return {
-    id: p.id,
-    name: p.name,
+    ...pick(p, BASE_FIELDS),
     description: p.description ?? '',
     version: p.version ?? '0.0.0',
-    author: p.author,
     apiVersion: p.apiVersion ?? KIT_API_VERSION,
-    requires: p.requires,
-    role: p.role,
-    collections: p.collections as string[] | undefined,
-    reads: p.reads as string[] | undefined,
-    writes: p.writes as string[] | undefined,
-    skills: p.skills,
     adds: addsOf(p),
     ui: {
-      nav: p.nav?.map((n) => ({ to: n.to, label: n.label, icon: iconName(n.icon), group: n.group, order: n.order })),
-      routes: p.routes?.map((r) => ({ path: r.path })),
-      jobTabs: p.jobTabs?.map((t) => ({ id: t.id, label: t.label, order: t.order })),
-      jobSummary: p.jobSummary?.map((s) => ({ order: s.order })),
-      accountSections: p.accountSections?.map((s) => ({ id: s.id, order: s.order })),
+      nav: p.nav?.map((n) => ({ ...pick(n, SLOTS.nav.keep), icon: iconName(n.icon) })),
+      ...(mapScreens<Record<string, unknown>>(p, (item, _slot, screen) => pick(item, SLOTS[screen].keep)) as PluginSlots),
     },
+    provides: DATA_HOOKS.filter((h) => typeof p[h] === 'function'),
   };
 }
 
@@ -139,23 +171,7 @@ export function problemsWith(m: PluginManifest, builtIn: string[], skillNames: s
 }
 
 /** An installed plugin as the agent server sees it: what it declares, no code. */
-export function baseOf(rec: InstalledPlugin): PluginBase {
-  const m = rec.manifest;
-  return {
-    id: m.id,
-    name: m.name,
-    description: m.description,
-    version: m.version,
-    author: m.author,
-    requires: m.requires,
-    role: m.role,
-    collections: m.collections,
-    reads: m.reads as PluginBase['reads'],
-    writes: m.writes as PluginBase['writes'],
-    skills: m.skills,
-    apiVersion: m.apiVersion,
-  };
-}
+export const baseOf = (rec: InstalledPlugin): PluginBase => pick(rec.manifest, BASE_FIELDS);
 
 /** BuildTrack's own plugins plus the company's installed ones (bases only). */
 export function allBases(builtIn: PluginBase[], db: Pick<Db, 'installedPlugins'>): PluginBase[] {

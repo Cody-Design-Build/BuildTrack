@@ -1,0 +1,76 @@
+// Page building blocks shared by BuildTrack's own pages and the plugin kit (src/plugins/kit.tsx).
+// Kept free of the store and the app shell, because the kit also runs in the sandbox frame
+// (src/sandbox/), which has neither. Layout.tsx and Forms.tsx re-export these.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Ellipsis } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+/** Page title block with breadcrumb and action buttons (which fold into a menu on phones). */
+export function PageHeaderView({ crumb, title, actions, home }: { crumb: string; title: string; actions?: ReactNode; home?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const close = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('click', close);
+    return () => document.removeEventListener('click', close);
+  }, []);
+  return (
+    <div className={cn('page-header', home && 'home-header')}>
+      <div className="ph-text">
+        <div className="crumb">{crumb}</div>
+        <h1 className="ph-title">{title}</h1>
+      </div>
+      {actions && (
+        <div className="ph-actions" ref={ref}>
+          <div className="btn-group ph-actions-wide">{actions}</div>
+          <Button variant="outline" size="icon" className="ph-menu sm:hidden" aria-label="Menu" onClick={() => setOpen((o) => !o)}>
+            <Ellipsis />
+          </Button>
+          {open && (
+            <div className="ph-dropdown" onClick={() => setOpen(false)}>
+              {actions}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A whole page: its title block (`header`), then the content with the usual spacing. */
+export function PageView({ header, narrow, children }: { header: ReactNode; narrow?: boolean; children: ReactNode }) {
+  return (
+    <div className="page scroll">
+      {header}
+      <div className={cn('detail flex flex-col gap-4', narrow && 'narrow')}>{children}</div>
+    </div>
+  );
+}
+
+/** A dialog with a title, for BuildTrack's forms. */
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={cn('max-h-[calc(100svh-2rem)] gap-0 overflow-y-auto p-0 [&>button:last-child]:z-20', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
+        <DialogHeader className="sticky top-0 z-10 border-b bg-background/95 px-6 py-4 backdrop-blur">
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col gap-4 px-6 py-5">{children}</div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** A labelled form field. */
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      {children}
+    </label>
+  );
+}
