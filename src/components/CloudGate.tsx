@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { LogOut } from 'lucide-react';
 import { LogoMark } from './LogoMark';
 import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, TEAM_DOMAIN } from '../cloud';
-import { KEY, parseDb, withTeamMember } from '../store';
+import { KEY, fromCloud, withTeamMember } from '../store';
 import { seed, type Db } from '../data';
 
 type State =
@@ -51,9 +51,7 @@ export function CloudGate({ children }: { children: (initial: Db | undefined) =>
         if (saved) {
           // Run the same upgrades as browser data (e.g. sample records for a newer
           // feature), save what they added, and make sure every list exists.
-          db = parseDb(JSON.stringify(saved));
-          const full = db as Db & Record<string, unknown>;
-          for (const [k, v] of Object.entries(seed())) if (Array.isArray(v) && !Array.isArray(full[k])) full[k] = [];
+          db = fromCloud(saved);
           db = withTeamMember(db, signedInAccount()); // first sign-in: put them on the team list
           await saveChanges(saved, db);
         } else {
