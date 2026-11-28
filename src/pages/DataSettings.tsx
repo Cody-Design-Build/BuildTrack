@@ -52,14 +52,19 @@ export function DataSettings() {
   );
 }
 
-function DataCard() {
-  const { db, update } = useStore();
-  // every installed plugin's lists, on or off: turning one off keeps its data
+/** Every installed plugin's lists, on or off (turning one off keeps its data), in plain words. The Changes page labels record types with it too. */
+export function dataLists(): Table[] {
   const tables: Table[] = [...TABLES, ...LAST];
   for (const n of installedPlugins().flatMap((p) => p.collectionNotes ?? [])) {
     const after = n.after ? tables.findIndex((t) => t.key === n.after) : -1;
     tables.splice(after < 0 ? tables.length - LAST.length : after + 1, 0, n);
   }
+  return tables;
+}
+
+function DataCard() {
+  const { db, update } = useStore();
+  const tables = dataLists();
   const lists = db as unknown as Record<string, unknown>;
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');

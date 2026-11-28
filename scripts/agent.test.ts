@@ -504,6 +504,30 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(viaOf('c1', [{ client_id: 'c1', name: 'Claude' }])) === JSON.stringify({ kind: 'agent', clientId: 'c1', name: 'Claude' }) && (viaOf('c2', []) as { name: string }).name === 'An agent', 'a client id: the agent, by name when known');
 }
 
+// ── The Changes page's address and paging (src/core/history/changes.ts) ─────────────────────
+{
+  const { changesFilter, nextPage, HISTORY_PAGE } = await import('../src/core/history/changes');
+  const q = (s: string) => changesFilter(new URLSearchParams(s));
+  check(JSON.stringify(q('')) === JSON.stringify({ limit: 50 }) && HISTORY_PAGE === 50, 'no filters in the address: every change, 50 at a time');
+  const all = q('by=t-1&via=agent&type=invoices&since=2026-11-01');
+  check(all.by === 't-1' && all.via === 'agent' && all.collection === 'invoices' && all.since === new Date(2026, 10, 1).toISOString() && all.limit === 50, "each filter in the address becomes the query's: person, made by, record type, and from the start of the day");
+  check(q('via=person').via === 'person' && q('via=robots').via === undefined, 'made by is people or agents; anything else is no filter');
+  check(q('since=yesterday').since === undefined && q('since=2026-13-45').since === undefined && q('by=&type=').by === undefined && q('by=&type=').collection === undefined, 'a day that is not a date, and an empty value, are no filter');
+
+  // a source of 120 rows (seq 120 down to 1) that keeps what it was asked
+  type HistoryFilter = ReturnType<typeof changesFilter>;
+  const asked: HistoryFilter[] = [];
+  const rows = Array.from({ length: 120 }, (_, i) => ({ seq: 120 - i, changeId: `c${120 - i}` }) as ResolvedEntry);
+  const source = { list: async (f: HistoryFilter) => (asked.push(f), rows.filter((r) => f.before === undefined || r.seq < f.before).slice(0, f.limit)) };
+  const filter = q('type=invoices');
+  const first = await nextPage(source, filter, []);
+  const second = await nextPage(source, filter, first.entries);
+  const third = await nextPage(source, filter, second.entries);
+  check(asked[0].before === undefined && asked[1].before === first.entries[49].seq && asked[2].before === second.entries[99].seq, 'each page asks for the rows older than the last seq of the page before');
+  check(asked.every((f) => f.collection === 'invoices' && f.limit === 50), 'every page keeps the filters');
+  check(first.more && second.more && !third.more && third.entries.length === 120 && new Set(third.entries.map((e) => e.seq)).size === 120, 'pages add up to every row once, and the last says there are no more');
+}
+
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────
 {
   const st: Store = { db: { ...store.db, plugins: undefined } };
