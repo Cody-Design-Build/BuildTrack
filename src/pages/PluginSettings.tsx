@@ -123,7 +123,7 @@ function Review({ c, existing, onClose }: { c: Candidate; existing?: InstalledPl
       <fieldset className="space-y-2">
         <legend className="mb-1 text-sm font-medium">How it runs</legend>
         {([
-          ['sandboxed', ShieldCheck, 'Sandboxed (recommended)', `Runs in a sealed frame. It sees only the records listed above, can't reach the internet, your session or anything else in BuildTrack, and BuildTrack checks every change it makes.${needsFull ? ` This plugin provides ${(m.provides ?? []).map((h) => HOOK_LABELS[h]).join(', ')}, which only works inside the app.` : ''}`],
+          ['sandboxed', ShieldCheck, 'Sandboxed (recommended)', `Runs in a sealed frame. It sees only the records listed above, can't reach the internet, your session or anything else in BuildTrack, and BuildTrack checks every change it makes.${needsFull ? ` This plugin provides ${(m.provides ?? []).map((h) => HOOK_LABELS[h]).join(' and ')}, which only works inside the app.` : ''}`],
           ['full', TriangleAlert, 'Inside the app', 'Runs like BuildTrack’s own features, with everything the person using it can do: all the company’s data, and the internet. Only for plugins your company wrote or fully trusts.'],
         ] as const).map(([value, Icon, label, text]) => (
           <button
