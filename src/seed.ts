@@ -4,6 +4,7 @@ import { coreSample, LIST_NAMES, withEveryList, type Db } from './data';
 import { PLUGIN_BASES } from './plugins/bases';
 import { CORE_AREAS } from './core/areas';
 import type { Notable } from './core/notes/types';
+import type { RecordChange } from './core/history/types';
 
 type Records = { id: string }[];
 
@@ -12,6 +13,9 @@ export const ALL_LISTS: string[] = [...new Set<string>([...LIST_NAMES, ...PLUGIN
 
 /** Every kind of record that takes notes, as core areas and plugins declare them (`notable`), for the rules in src/core/notes/. */
 export const NOTABLE: Notable[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.notable ?? []);
+
+/** The `describe` hooks of core areas and plugins, in that order, for history's descriptions (src/core/history/describe.ts). */
+export const DESCRIBERS: ((entry: RecordChange, db: Db) => string | undefined)[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.describe ? [p.describe] : []));
 
 /**
  * Data saved before budgets had their own lines (one budget table per job, `items`), or before

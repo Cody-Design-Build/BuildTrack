@@ -18,7 +18,7 @@ import { notesArea } from './notes/area';
  * of records whose samples go together (budgets with their lines; cost codes), because readyDb()
  * fills in a missing list with its whole `sample`.
  */
-export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty' | 'notable'>;
+export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty' | 'notable' | 'describe'>;
 
 /** In sample order: each one's samples see the ones before it. */
 export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea, notesArea];

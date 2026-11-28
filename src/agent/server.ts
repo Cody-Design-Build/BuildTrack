@@ -6,6 +6,7 @@ import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse, 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { readRequestScopeFrom, type RequestScope } from '../session';
+import type { ChangeContext } from '../core/history/types';
 import { SkillsExtension, skillEntry, type SkillSource } from '@modelcontextprotocol/server/ext/skills';
 import { agentSkills, skillMarkdown } from '../skills';
 import { PLUGIN_TOOLS } from './plugins';
@@ -15,10 +16,16 @@ import type { AgentContext, AgentTool } from './sdk';
 
 // Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
 // compared with the budget). Each tool call runs in its own scope with the request's answers, so
-// requests served at the same time never see each other's.
-const requests = new AsyncLocalStorage<RequestScope>();
+// requests served at the same time never see each other's. The scope also holds what history
+// keeps about the call (the tool, the agent's reason, how the person confirmed), which ctx.save
+// reads (toolCall), so no tool has to pass it on.
+type ToolCall = Pick<ChangeContext, 'tool' | 'reason' | 'confirmed'>;
+const requests = new AsyncLocalStorage<RequestScope & { call: ToolCall }>();
 readRequestScopeFrom(() => requests.getStore());
-const inScope = <T>(ctx: AgentContext, fn: () => T): T => requests.run({ account: ctx.user, plugins: ctx.plugins }, fn);
+const inScope = <T>(ctx: AgentContext, call: ToolCall, fn: () => T): T => requests.run({ account: ctx.user, plugins: ctx.plugins, call }, fn);
+
+/** The tool call being served, for its saves' history context ({} outside one). */
+export const toolCall = (): ToolCall => requests.getStore()?.call ?? {};
 
 export const SERVER_VERSION = '1.0.0';
 
@@ -42,39 +49,45 @@ const failure = (e: unknown): CallToolResult => ({ isError: true, content: [{ ty
 const CONFIRM = z.object({ confirm: z.boolean().describe('Yes, go ahead') });
 
 /**
- * Asks the person before a tool that matters runs. Returns what to answer instead of running
- * the tool, or null to go ahead.
+ * Asks the person before a tool that matters runs. Returns what to answer instead of running the
+ * tool, or how the person said yes (nothing when nobody was asked) to go ahead.
  */
-function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): CallToolResult | InputRequiredResult | null {
-  if (!tool.confirm) return null;
+function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): { answer: CallToolResult | InputRequiredResult } | { confirmed?: 'form' | 'agent' } {
+  if (!tool.confirm) return {};
   const message = tool.confirm(ctx, args as never);
-  if (!message) return null;
+  if (!message) return {};
   const answer = inputResponse(sctx?.mcpReq.inputResponses, 'confirm');
   if (answer.kind === 'elicit') {
-    return answer.action === 'accept' && answer.content?.confirm === true ? null : result({ changed: false, reason: 'The person did not confirm, so nothing was changed.' });
+    return answer.action === 'accept' && answer.content?.confirm === true ? { confirmed: 'form' } : { answer: result({ changed: false, reason: 'The person did not confirm, so nothing was changed.' }) };
   }
   const caps = (sctx?.mcpReq.envelope as Record<string, { elicitation?: unknown } | undefined> | undefined)?.[CLIENT_CAPABILITIES_META_KEY];
   if (caps?.elicitation) {
-    return inputRequired({ inputRequests: { confirm: inputRequired.elicit({ message, requestedSchema: CONFIRM }) } });
+    return { answer: inputRequired({ inputRequests: { confirm: inputRequired.elicit({ message, requestedSchema: CONFIRM }) } }) };
   }
   // a client without forms: the agent asks in the conversation, then calls again
-  if (args.confirmed === true) return null;
-  return result({
+  if (args.confirmed === true) return { confirmed: 'agent' };
+  return { answer: result({
     changed: false,
     needsConfirmation: true,
     change: message,
     next: 'Nothing has been changed yet. Show this to the person in your own words. Only if they agree, call this tool again with the same arguments plus "confirmed": true.',
-  });
+  }) };
 }
 
-/** Runs a tool (asking first where it says to) and turns its result or error into an MCP result. */
+/**
+ * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
+ * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
+ */
 export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): Promise<CallToolResult | InputRequiredResult> {
-  return inScope(ctx, async () => {
+  const { confirmed: _, ...rest } = args;
+  const { reason, ...own } = rest;
+  const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}) };
+  return inScope(ctx, call, async () => {
     try {
-      const ask = confirmation(ctx, tool, args, sctx);
-      if (ask) return ask;
-      const { confirmed: _, ...rest } = args;
-      return result(await tool.run(ctx, rest as never));
+      const asked = confirmation(ctx, tool, args, sctx);
+      if ('answer' in asked) return asked.answer;
+      if (asked.confirmed) call.confirmed = asked.confirmed;
+      return result(await tool.run(ctx, (tool.writes ? own : rest) as never));
     } catch (e) {
       return failure(e);
     }
@@ -98,6 +111,17 @@ function skillSource(ctx: AgentContext): SkillSource {
   };
 }
 
+/**
+ * A tool's inputs plus the server's own: tools that ask first take `confirmed`, for clients that
+ * can't show a confirmation form; tools that change data take `reason`, kept in history.
+ */
+function inputOf(tool: AgentTool) {
+  let input = tool.input;
+  if (tool.confirm) input = input.extend({ confirmed: z.boolean().optional().describe('Only after the person has agreed to the change you showed them') });
+  if (tool.writes) input = input.extend({ reason: z.string().max(500).optional().describe('Why, in a few words; shown in history') });
+  return input;
+}
+
 export function buildServer(ctx: AgentContext): McpServer {
   const server = new McpServer({ name: 'buildtrack', title: 'BuildTrack', version: SERVER_VERSION }, { instructions: INSTRUCTIONS });
   for (const tool of toolsFor(ctx)) {
@@ -106,8 +130,7 @@ export function buildServer(ctx: AgentContext): McpServer {
       {
         title: tool.title,
         description: tool.description,
-        // tools that ask first also take `confirmed`, for clients that can't show a confirmation form
-        inputSchema: tool.confirm ? tool.input.extend({ confirmed: z.boolean().optional().describe('Only after the person has agreed to the change you showed them') }) : tool.input,
+        inputSchema: inputOf(tool),
         annotations: { title: tool.title, readOnlyHint: !tool.writes, destructiveHint: !!tool.confirm, idempotentHint: !tool.writes, openWorldHint: false },
       },
       (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx),

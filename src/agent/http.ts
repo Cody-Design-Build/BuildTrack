@@ -9,10 +9,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelcontextprotocol/server';
 import { readyDb } from '../seed';
 import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
+import { describeChange } from '../core/history/describe';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases } from '../plugins/installed';
-import { buildServer } from './server';
+import { buildServer, toolCall } from './server';
 import type { AgentContext } from './sdk';
 
 export interface AgentEnv {
@@ -59,9 +60,12 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
     plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)),
     company,
     user,
-    save: async (next) => {
-      await writeChanges(sb, company.id, diffRecords(stored, next as unknown as AnyDb, sorts, ORIGIN));
-      stored = next as unknown as AnyDb;
+    save: async (db, opts) => {
+      const next = db as unknown as AnyDb;
+      const changes = diffRecords(stored, next, sorts, ORIGIN);
+      const description = opts?.description || describeChange(stored, next, changes);
+      await writeChanges(sb, company.id, changes, { id: crypto.randomUUID(), description, ...toolCall() });
+      stored = next;
     },
     rpc: async <T,>(fn: string, args?: Record<string, unknown>) => {
       const { data, error } = await sb.rpc(fn, { company: company.id, ...args });

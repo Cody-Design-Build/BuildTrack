@@ -16,8 +16,13 @@ export interface AgentContext<D extends Db = Db> {
   company: { id: string; name: string };
   /** Who the agent is acting for. */
   user: { email: string; name: string };
-  /** Saves the changes between ctx.db and `next` as the signed-in person, under the same access rules as the app. */
-  save(next: D): Promise<void>;
+  /**
+   * Saves the changes between ctx.db and `next` as the signed-in person, under the same access
+   * rules as the app, as one change in history. Its description is worked out from what changed
+   * (src/core/history/describe.ts) unless `description` gives one; the server adds the tool's
+   * name, the agent's `reason` and how the person confirmed.
+   */
+  save(next: D, opts?: { description?: string }): Promise<void>;
   /** Calls a database function as the signed-in person (team changes go through these, e.g. invite_member). */
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
 }

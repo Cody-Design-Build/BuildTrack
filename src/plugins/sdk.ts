@@ -10,6 +10,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { Account, Db, Job } from '../data';
 import type { Payable } from '../core/payable';
 import type { Notable } from '../core/notes/types';
+import type { RecordChange } from '../core/history/types';
 
 export interface PluginNavItem {
   to: string;
@@ -212,6 +213,12 @@ export interface Plugin<D extends Db = Db> {
   filesInUse?(db: D): string[];
   /** Tidy this plugin's records when a person or company is deleted. */
   removeParty?(db: D, partyId: string): D;
+  /**
+   * A change to one of its records in plain words, for history ("Linked Ana Mendes to job 2243
+   * Lincoln as Customer"), when the generic one reads badly. '' or undefined leaves it to the next
+   * hook, then the generic one. See src/core/history/describe.ts.
+   */
+  describe?(entry: RecordChange, db: D): string | undefined;
   /**
    * Its sample records, given the sample data so far (core records, then the plugins before it in
    * bases.ts). Also used when a company's data predates the plugin, so skip records whose job,

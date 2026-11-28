@@ -14,7 +14,8 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Db } from './data';
 import { setSignedInAccount } from './session';
-import { AdminOnlyRefused, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
+import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
+import { describeChange } from './core/history/describe';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -34,7 +35,8 @@ const SAVE_DELAY = 400;
 type Item = { id: string };
 
 // ---------- Connection status, for the status corner ----------
-export type CloudStatus = 'local' | 'connecting' | 'online' | 'saving' | 'offline' | 'error';
+/** `outdated`: the database is missing an update this version needs (DatabaseNeedsUpdate), so nothing saves. */
+export type CloudStatus = 'local' | 'connecting' | 'online' | 'saving' | 'offline' | 'error' | 'outdated';
 let status: CloudStatus = cloud ? 'connecting' : 'local';
 let lastError = '';
 const statusListeners = new Set<() => void>();
@@ -152,12 +154,16 @@ export async function loadDb(): Promise<Db | null> {
 
 const diff = (prev: AnyDb, next: AnyDb) => diffRecords(prev, next, sortOf, ORIGIN);
 
-async function write(changes: Changes) {
+/**
+ * Saves one change: a new change id, and a description worked out from what it changes (unless
+ * given), so history says what happened.
+ */
+async function write(prev: AnyDb, next: AnyDb, changes: Changes, description = describeChange(prev, next, changes)) {
   // Changes only admins may make (adminOnly in src/records.ts, is_admin_record in the database)
   // go last, on their own: if refused (someone who isn't an admin), everything else still saves.
   // The app doesn't offer these changes to non-admins anyway.
   try {
-    await writeChanges(cloud!, mine(), changes);
+    await writeChanges(cloud!, mine(), changes, { id: crypto.randomUUID(), description });
   } catch (e) {
     if (e instanceof AdminOnlyRefused) console.warn(e.message);
     else throw e;
@@ -166,12 +172,14 @@ async function write(changes: Changes) {
 
 /** Saves the difference between two versions of the data. */
 export async function saveChanges(prev: Db, next: Db) {
-  await write(diff(prev as unknown as AnyDb, next as unknown as AnyDb));
+  const [a, b] = [prev as unknown as AnyDb, next as unknown as AnyDb];
+  await write(a, b, diff(a, b));
 }
 
 /** First sign-in on an empty database: upload this browser's data (or the sample data). */
 export async function uploadDb(db: Db) {
-  await write(diff({}, db as unknown as AnyDb));
+  const all = db as unknown as AnyDb;
+  await write({}, all, diff({}, all), "Uploaded the company's data");
 }
 
 // ---------- Live changes from other people ----------
@@ -221,11 +229,12 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
     synced.current = next;
     setStatus('saving');
     try {
-      await write(changes);
+      await write(before, next, changes);
       setStatus(navigator.onLine ? 'online' : 'offline');
     } catch (e) {
-      synced.current = before; // try again with the next save
-      setStatus('error', e instanceof Error ? e.message : String(e));
+      // try again with the next save: a new change, described from the data as it is then
+      synced.current = before;
+      setStatus(e instanceof DatabaseNeedsUpdate ? 'outdated' : 'error', e instanceof Error ? e.message : String(e));
       timer.current = window.setTimeout(() => flushRef.current(), 5000);
     }
   };
