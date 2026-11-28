@@ -1,6 +1,7 @@
 // What both history screens draw (a record's History panel and the Changes page): the changes a
 // filter finds, newest first, a page at a time, with what each did, who, how and when. A change
 // opens to its fields before and after; on the Changes page also to which records, linked to their pages.
+// Each change has an Undo button for the person who made it and for owners and admins (UndoDialog.tsx).
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
@@ -11,6 +12,8 @@ import { sameDayLabel, timeLabel } from '../model';
 import { groupChanges, madeBy, nextPage, type Change, type FieldChange, type RecordDiff } from '../core/history/changes';
 import { words } from '../core/history/describe';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
+import { changeToUndo, type ChangeToUndo, type UndoActor } from '../core/history/undo';
+import { UndoButton, useUndoActor } from './UndoDialog';
 
 type Load = { kind: 'loading' } | { kind: 'ready'; more: boolean } | { kind: 'failed'; message: string };
 
@@ -31,6 +34,8 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
       (e) => [loaded, { kind: 'failed', message: e instanceof Error ? e.message : String(e) }],
     );
   };
+  // read again after an undo, once the store has the undone data, so the undo is listed
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     let current = true;
     void page([]).then(([rows, next]) => {
@@ -38,14 +43,22 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
     });
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+  }, [source, version]);
   const more = () => void page(entries).then(([rows, next]) => (setEntries(rows), setLoad(next)));
   const changes = useMemo(() => groupChanges(entries, db), [entries, db]);
+  const actor = useUndoActor();
+  const toUndo = useMemo(() => {
+    const byId = new Map<string, ResolvedEntry[]>();
+    for (const e of entries) byId.set(e.changeId, [...(byId.get(e.changeId) ?? []), e]);
+    return new Map([...byId].map(([id, rows]) => [id, changeToUndo(rows, db)]));
+  }, [entries, db]);
+  // one record's history, or one kind of record's, holds only some of each change's rows
+  const undo = { complete: !filter.record && !filter.collection, actor, onUndone: () => setVersion((v) => v + 1) };
   return (
     <>
       {load.kind === 'ready' && !changes.length && <p className="text-sm text-muted-foreground">{empty}</p>}
       <ol aria-label="Changes" className="flex flex-col gap-2">
-        {changes.map((c) => <ChangeItem key={c.id} change={c} records={records} />)}
+        {changes.map((c) => <ChangeItem key={c.id} change={c} records={records} known={toUndo.get(c.id)} {...undo} />)}
       </ol>
       {load.kind === 'loading' && <p className="mt-3 text-sm text-muted-foreground">Loading…</p>}
       {load.kind === 'failed' && (
@@ -58,18 +71,23 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
   );
 }
 
-function ChangeItem({ change: c, records }: { change: Change; records: boolean }) {
+type UndoProps = { known?: ChangeToUndo; complete: boolean; actor: UndoActor; onUndone: () => void };
+
+function ChangeItem({ change: c, records, known, ...undo }: { change: Change; records: boolean } & UndoProps) {
   const [open, setOpen] = useState(false);
   const href = useRecordHref();
   return (
     <li className="rounded-md border bg-card">
-      <button type="button" className="flex w-full items-start gap-2 p-3 text-left hover:bg-muted/50" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <ChevronRight size={14} className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-        <span className="grow">
-          <span className="block text-sm font-medium">{c.description}</span>
-          <span className="block text-xs text-muted-foreground">{madeBy(c)} · {sameDayLabel(c.at)} · {timeLabel(c.at)}</span>
-        </span>
-      </button>
+      <div className="flex items-start">
+        <button type="button" className="flex min-w-0 grow items-start gap-2 p-3 text-left hover:bg-muted/50" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <ChevronRight size={14} className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+          <span className="grow">
+            <span className="block text-sm font-medium">{c.description}</span>
+            <span className="block text-xs text-muted-foreground">{madeBy(c)} · {sameDayLabel(c.at)} · {timeLabel(c.at)}</span>
+          </span>
+        </button>
+        {known && <UndoButton known={known} {...undo} />}
+      </div>
       {open && (
         <div className="space-y-4 border-t p-3">
           {c.records.map((r) => {

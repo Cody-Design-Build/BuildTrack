@@ -143,7 +143,7 @@ export function useLocalHistory(db: Db) {
 }
 
 export const localHistory: HistorySource = {
-  async list({ record, by, via, collection, since, before, limit }) {
+  async list({ record, changeId, by, via, collection, since, before, limit }) {
     await flush(); // so a change made a moment ago is listed
     return inStore('readonly', (s) => {
       const out: ResolvedEntry[] = [];
@@ -153,6 +153,7 @@ export const localHistory: HistorySource = {
         const { change: _, ...e } = c.value as Stored;
         if (since && e.at < since) return;
         const hit = (!record || (e.collection === record.collection && e.recordId === record.id))
+          && (!changeId || e.changeId === changeId)
           && (!collection || e.collection === collection)
           && (!by || e.who.memberId === by)
           && (!via || e.via.kind === via);

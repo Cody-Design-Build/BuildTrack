@@ -8,7 +8,9 @@
 //
 // Pure: no React or browser APIs, so the agent server can use it too.
 import type { Activity, Db, Payment } from '../data';
-import { localIso, round2, uid } from '../model';
+import { localIso, round2, todayYmd, uid } from '../model';
+import type { RecordChange } from './history/types';
+import type { ChangeToUndo } from './history/undo';
 import { STATUS_TONE } from '../colors';
 
 /** What every payable document has. */
@@ -137,4 +139,39 @@ export function deletePayablePayment<T extends PayableDoc>(kind: Payable<T>, d: 
   const out = { ...d, payments: d.payments.filter((x) => x.id !== paymentId) };
   if (!doc) return out;
   return settle(kind, { ...out, activity: [...out.activity, logPayment(kind, out, doc, p, 'Payment removed')] }, doc.id, p.date);
+}
+
+// ── Undo (src/core/history/undo.ts) ─────────────────────────────────────────────────────────
+
+/**
+ * Undo can't put a document back to a status that takes no payments (a draft) while payments on
+ * it remain, those this change recorded aside (undo removes them). Worded like `whyNotMoveBill`.
+ */
+export function whyNotUndoStatus<T extends PayableDoc>(kind: Payable<T>, d: Db, change: ChangeToUndo): string {
+  const recorded = new Set(change.records.filter((r) => r.collection === 'payments' && r.op === 'insert').map((r) => r.recordId));
+  for (const r of change.records) {
+    if (r.collection !== kind.collection || r.op !== 'update') continue;
+    const [was, left] = [r.before as T, r.after as T];
+    if (was.status === left.status || was.status === kind.open || was.status === kind.paid) continue;
+    if (d.payments.some((p) => p[kind.link] === r.recordId && !recorded.has(p.id))) {
+      return `${kind.label(left)} has payments recorded; remove them before moving it back to ${was.status.toLowerCase()}.`;
+    }
+  }
+  return '';
+}
+
+/** After an undo, each document it touched, or whose payments it touched, is open or paid as its remaining payments say. */
+export function settleAfterUndo<T extends PayableDoc>(kind: Payable<T>, d: Db, restored: RecordChange[]): Db {
+  const ids = new Set<string>();
+  for (const r of restored) {
+    if (r.collection === kind.collection) ids.add(r.recordId);
+    if (r.collection === 'payments') {
+      const docId = ((r.before ?? r.after) as Payment)[kind.link];
+      if (docId) ids.add(docId);
+    }
+  }
+  return [...ids].reduce((out, id) => {
+    const doc = docsOf(kind, out).find((x) => x.id === id);
+    return doc ? settle(kind, out, id, payableMoney(kind, out, doc).lastPaid || todayYmd()) : out;
+  }, d);
 }

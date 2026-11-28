@@ -1,10 +1,12 @@
-// Agent tools for reading history (server only, see src/agent/sdk.ts): one record's changes, and
-// recent changes across the company. Both read through ctx.history, as the signed-in person.
+// Agent tools for history (server only, see src/agent/sdk.ts): one record's changes, recent
+// changes across the company, and undoing one change. All read through ctx.history, as the
+// signed-in person.
 import { z } from 'zod';
-import { defineTool, type AgentContext } from '../../agent/sdk';
+import { defineTool, refuseIf, type AgentContext } from '../../agent/sdk';
 import { readableCollections } from '../../agent/tools';
 import { groupChanges, type Change } from '../../core/history/changes';
 import type { HistoryFilter } from '../../core/history/source';
+import { changeToUndo, notUndone, planUndo, readChange, undoDescription, undoSummary, type UndoActor } from '../../core/history/undo';
 import { PLUGIN_BASES } from '../bases';
 import { allBases } from '../installed';
 import base from './base';
@@ -76,6 +78,29 @@ async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, 
   return { changes: out, before: out.length ? oldest.get(out[out.length - 1].id) : read[read.length - 1].seq };
 }
 
+/** The signed-in person as undo sees them: their team member, their account and whether they're an owner or admin (company_team). */
+async function actorOf(ctx: AgentContext): Promise<UndoActor> {
+  const email = ctx.user.email.toLowerCase();
+  const team = await ctx.rpc<{ user_id: string | null; email: string; role: string }[]>('company_team');
+  const me = team.find((t) => t.user_id && t.email.toLowerCase() === email);
+  return { memberId: ctx.db.team.find((t) => t.email?.toLowerCase() === email)?.id, accountId: me?.user_id ?? null, admin: me?.role === 'owner' || me?.role === 'admin' };
+}
+
+/** The change, what undoing it does, and in words; or a refusal an agent can act on. */
+async function undoing(ctx: AgentContext, changeId: string, skipConflicts: boolean) {
+  const change = changeToUndo(await readChange({ list: ctx.history }, changeId), ctx.db);
+  if (!change) throw new Error(`No change with id "${changeId}". recent_changes and record_history give each change's id.`);
+  const hidden = hiddenCollections(ctx);
+  const off = change.records.find((r) => hidden.has(r.collection));
+  if (off) throw new Error(`This change touches "${off.collection}", which belongs to a plugin that is off, so it can't be undone here.`);
+  const plan = planUndo(ctx.db, change, await actorOf(ctx), { skipConflicts: true });
+  refuseIf(plan.refused);
+  const { restores, leaves } = undoSummary(change, plan);
+  if (!plan.restored.length) throw new Error(leaves.length ? `Every record of this change has changed since (${leaves.join('; ')}), so there is nothing to undo.` : 'Nothing to undo: every record of this change is already as it was before it.');
+  if (leaves.length && !skipConflicts) throw new Error(`Some records of this change have changed since, and undo never overwrites later work: ${leaves.join('; ')}. Tell the person; only if they want the rest undone, call again with skipConflicts: true.`);
+  return { change, plan, restores, leaves, note: notUndone(change) };
+}
+
 const limit = z.number().int().min(1).max(MOST).default(LIMIT).describe(`How many changes, at most ${MOST}`);
 const before = z.number().int().optional().describe('The `before` from the previous answer, for older changes');
 
@@ -116,6 +141,26 @@ export default {
           from = new Date(t).toISOString();
         }
         return changes(ctx, { by: member, via, collection, since: from, before }, limit);
+      },
+    }),
+    defineTool({
+      name: 'undo_change',
+      title: 'Undo a change',
+      description: 'Undoes one change from history (its id from recent_changes or record_history): each record it touched goes back to how it was before, saved as a new change "Undo: …" that can itself be undone. Records changed since are never overwritten: the tool refuses and lists them, and with skipConflicts it undoes the rest. BuildTrack\'s rules still apply (a payment\'s invoice settles again; an approval billed on an invoice can\'t be undone). Only the person who made the change, or an owner or admin, can undo it.',
+      input: z.object({
+        changeId: z.string().describe('The change\'s id, from recent_changes or record_history'),
+        skipConflicts: z.boolean().default(false).describe('Undo the rest when some records have changed since (those are left as they are). Only once the person has agreed.'),
+      }),
+      writes: true,
+      confirm: async (ctx, { changeId, skipConflicts }) => {
+        const { change, restores, leaves, note } = await undoing(ctx, changeId, skipConflicts);
+        return [`Undo "${change.description}"?`, restores.length ? `${restores.join('; ')}.` : '', leaves.length ? `Left as they are, changed since: ${leaves.join('; ')}.` : '', note].filter(Boolean).join(' ');
+      },
+      run: async (ctx, { changeId, skipConflicts }) => {
+        const { change, plan, restores, leaves, note } = await undoing(ctx, changeId, skipConflicts);
+        const description = undoDescription(change);
+        await ctx.save(plan.next, { description });
+        return { undone: change.id, description, restored: restores, ...(leaves.length ? { leftAlone: leaves } : {}), ...(note ? { note } : {}) };
       },
     }),
   ],

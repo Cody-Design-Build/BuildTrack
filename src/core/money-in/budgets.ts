@@ -87,7 +87,7 @@ export function logBudget(d: Db, b: Budget, what: string): Activity {
 }
 
 /** Sets a signed job's contract total to the sum of its approved budgets. */
-function syncJobTotal(d: Db, jobId: string): Db {
+export function syncJobTotal(d: Db, jobId: string): Db {
   const r = jobRollup(d, jobId);
   if (r.approvedCount === 0) return d;
   return { ...d, jobs: d.jobs.map((j) => (j.id === jobId ? { ...j, total: Math.round(r.contract.price) } : j)) };

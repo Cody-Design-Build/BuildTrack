@@ -27,6 +27,8 @@ export interface ResolvedEntry extends HistoryEntry {
 export interface HistoryFilter {
   /** One record's history. */
   record?: { collection: string; id: string };
+  /** Every row of one change. */
+  changeId?: string;
   /** Changes made by this team member (their id in `db.team`). */
   by?: string;
   via?: Via['kind'];
