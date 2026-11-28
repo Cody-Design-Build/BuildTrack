@@ -2,7 +2,7 @@ import { History } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
 import { Changes } from './Changes';
-import { HistoryButton } from './HistoryPanel';
+import { HistoryButton } from '../../components/HistoryPanel';
 
 export default definePlugin({
   ...base,
