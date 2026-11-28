@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Plus, MapPin, Calendar } from 'lucide-react';
 import { PageHeader, Modal } from '../../components/Layout';
-import { JobForm, JobLinkForm, TaskForm } from '../../components/Forms';
+import { JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
@@ -10,7 +10,7 @@ import { useLookups } from '../../lookups';
 import { meOf, money, uid, localIso } from '../../model';
 import { JOB_STATUSES, type JobLink, type Activity, type Db, type Doc, type Job, type JobStatus } from '../../data';
 import { tint, STATUS_TONE } from '../../colors';
-import { jobProgress, usePlugins } from '../registry';
+import { jobProgress, usePlugins, useSlot } from '../registry';
 
 /** The Overview tab is built in; every other tab comes from a plugin. */
 function useJobTabs() {
@@ -48,8 +48,8 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   const links = [...(L.linksByJob.get(job.id) ?? [])].sort(
     (a, b) => order(a.role) - order(b.role) || a.role.localeCompare(b.role) || Number(L.person.has(a.partyId)) - Number(L.person.has(b.partyId)),
   );
-  const summary = usePlugins().flatMap((p) => p.jobSummary ?? []).sort((x, y) => x.order - y.order);
-  const tasks = db.tasks.filter((x) => x.jobId === job.id && !x.done);
+  const summary = useSlot('jobSummary');
+  const cards = useSlot('jobOverview');
   const progress = jobProgress(db, job);
   return (
     <div className="detail-grid">
@@ -105,18 +105,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
         </section>
       )}
 
-      <section className="card">
-        <div className="card-head">
-          <h2>Open Tasks ({tasks.length})</h2>
-          <button type="button" className="btn btn-sm" onClick={() => go('tasks')}>All tasks</button>
-        </div>
-        <div className="card-body">
-          {tasks.length === 0 && <div className="wt-empty">Nothing open</div>}
-          {tasks.map((x) => (
-            <Link key={x.id} to={`/tasks?id=${x.id}`} className="list-row"><span className="grow">{x.name}</span><span className="muted">{x.due}</span></Link>
-          ))}
-        </div>
-      </section>
+      {cards.map(({ id, component: C }) => <C key={id} job={job} go={go} />)}
     </div>
   );
 }
@@ -164,7 +153,7 @@ export default function JobDetail({ job }: { job: Job }) {
   const L = useLookups();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const actions = useSlot('jobActions');
   const tabParam = params.get('tab');
   const tabs = useJobTabs();
   const want = tabParam === 'to-dos' ? 'tasks' : tabParam;
@@ -178,7 +167,7 @@ export default function JobDetail({ job }: { job: Job }) {
         title={job.name}
         actions={
           <>
-            <button type="button" className="btn" onClick={() => setAdding(true)}><Plus size={14} /> Task</button>
+            {actions.map(({ id, component: C }) => <C key={id} job={job} />)}
             <button type="button" className="btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit Job</button>
           </>
         }
@@ -198,7 +187,6 @@ export default function JobDetail({ job }: { job: Job }) {
         {tab.component ? <tab.component job={job} /> : <Overview job={job} go={go} />}
       </div>
       {editing && <JobForm job={job} onClose={() => setEditing(false)} />}
-      {adding && <TaskForm presetPartyId={L.customers(job.id)[0]?.id} presetJobId={job.id} onClose={() => setAdding(false)} />}
     </div>
   );
 }

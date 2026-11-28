@@ -1,7 +1,7 @@
 // Agent tools for tasks (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkParty, defineTool, find, findJob, names, type PluginTools } from '../../agent/sdk';
-import { buildTask, putTask, setTaskDone } from '../../tasks';
+import { buildTask, putTask, setTaskDone } from './tasks';
 import base from './base';
 
 export default {
