@@ -89,6 +89,7 @@ BuildTrack serves AI agents at `/mcp` (`api/mcp.js` → `src/agent/`): tools and
 | `npm run check` | Type check and build, as GitHub does |
 | `npm run test:db` | Run every migration on PGlite and test the access rules (`supabase/tests/`), as GitHub does |
 | `npm run test:agent` | Test the agent server: tools, skills, plugins on and off (`scripts/agent.test.ts`), as GitHub does |
+| `.claude/skills/verify-buildtrack/bt.mjs` | Drive the app as a user would, on sample data, and keep proof a change works (the `verify-buildtrack` skill; `bt start`, `doctor`, `click`…, `stop`) |
 | `npm run build` | Full build into `dist/` (what the 4173 preview serves) |
 | `npm run db:new <name>` / `npm run db:push` | New migration / apply migrations to the live database |
 | `vercel ls`, `vercel logs <url>` | Deployments and logs |
