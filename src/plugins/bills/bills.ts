@@ -176,7 +176,8 @@ export function whyNotMoveBill(db: Db, bill: Bill, to: BillStatus): string {
   const label = billLabel(bill);
   if (!BILL_NEXT[bill.status].includes(to)) return `${label} is ${bill.status}; it can move to ${BILL_NEXT[bill.status].join(', ') || 'nothing else'}.`;
   if ((to === 'Void' || to === 'Draft') && db.payments.some((p) => p.billId === bill.id)) return `${label} has payments recorded; remove them before ${to === 'Void' ? 'voiding it' : 'moving it back to draft'}.`;
-  if (to === 'Open' && !(billAmount(bill) > 0)) return `${label} needs an amount above zero before it's approved to pay.`;
+  // A credit from a vendor (a negative amount) can be approved; a bill for nothing can't.
+  if (to === 'Open' && Math.abs(billAmount(bill)) < 0.005) return `${label} has no amount yet.`;
   return '';
 }
 
