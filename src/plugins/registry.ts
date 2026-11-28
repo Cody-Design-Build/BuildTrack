@@ -118,6 +118,15 @@ export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
   return on().flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
 }
 
+/** How far along a job is: what a plugin that's on says (the schedule), otherwise the job's own figure. */
+export function jobProgress(db: Db, job: { id: string; progress: number }): number {
+  for (const p of on()) {
+    const n = p.jobProgress?.(db, job.id);
+    if (n !== undefined) return n;
+  }
+  return job.progress;
+}
+
 /** Every file id any installed plugin still uses. */
 export function filesInUse(db: Db): string[] {
   return installed.flatMap((p) => p.filesInUse?.(db) ?? []);

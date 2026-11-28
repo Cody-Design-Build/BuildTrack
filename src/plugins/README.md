@@ -34,6 +34,8 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
 | `payable`         | Its documents take payments (`src/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
+| `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
+| `collectionNotes` | Its own lists in plain words, for Settings → Data                        |
 | `removeParty`     | Tidy its records when a person or company is deleted                    |
 | `sample`          | Its sample records (see `src/seed.ts`), skipping any whose job isn't there |
 | `requires`        | Other plugins it needs; it's turned off while any of them is off        |
@@ -69,6 +71,25 @@ any of them can be rewritten without touching the others.
 **scope/v1** (`ScopeGroup`): a job's lines that can be copied into another document as items to
 price. Budgets provides each live budget's lines; Bids reads them with `scopeGroups(db, jobId)`
 to import items into a bid package.
+
+## Who owns which data
+
+Data more than one plugin needs is core's: it's in the `Db` type (`src/data.ts`) and anything
+can read it. Data only one plugin needs is that plugin's alone:
+
+- its list isn't in `Db`. The plugin declares its own view of the data in `types.ts`
+  (`ScheduleDb = Db & { scheduleEntries: ScheduleEntry[] }`), reads the store through it
+  (`useStoreOf<ScheduleDb>()`) and types its base with it (`definePluginBase<ScheduleDb>`);
+- so any other code that reads or changes the list doesn't type-check. What others need from it,
+  they get through a contract or a slot (the job page shows progress through `jobProgress`);
+- it names the list in `collections` and describes it in `collectionNotes` (for Settings → Data).
+  Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
+  saved and synced like core's.
+
+To move a list out of `Db`: add the view to the plugin's `types.ts`, remove the list from `Db`
+and `LISTS`, run `node scripts/module-view.mjs <folder> <View>`, then fix what `npx tsc --noEmit`
+reports outside the plugin. `scripts/data-compat.test.ts` (part of `npm run test:agent`) checks
+that data saved by earlier versions still loads whole.
 
 ## Rules: each decided once
 
@@ -109,9 +130,8 @@ To change a plugin without keeping the original, edit its folder directly.
 
 ## Not done yet
 
-- Each plugin declares its records beside it (`types.ts`) and its sample records (`sample.ts`,
-  through the `sample` hook), but its lists are still named in the shared `Db` type in
-  `src/data.ts`.
+- Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
+  isn't (see "Who owns which data"); the rest follow, one area at a time.
 - Two plugins still import another's code instead of a contract, and list it in `requires`:
   Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
   them on an award (`buildtrack.bills`).

@@ -1,6 +1,5 @@
 // Sample schedule entries. Ones for jobs that aren't there are skipped.
-import type { Db } from '../../data';
-import type { ScheduleEntry } from './types';
+import type { ScheduleEntry, ScheduleDb as Db } from './types';
 
 const ENTRIES: ScheduleEntry[] = [
   { id: 'k1', jobId: 'j12', name: 'Demolition', start: '2026-10-12', end: '2026-10-23', crewIds: ['u2','u3'], progress: 100 },

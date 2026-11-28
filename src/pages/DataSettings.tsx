@@ -2,10 +2,14 @@
 import { useRef, useState } from 'react';
 import { useStore, parseDb, KEY } from '../store';
 import type { Db } from '../data';
+import { installedPlugins } from '../plugins/registry';
 import { cloud } from '../cloud';
 import { SettingsCard } from './SettingsCard';
 
-const TABLES: { key: keyof Db; label: string; what: string }[] = [
+type Table = { key: string; label: string; what: string };
+
+/** Core's lists. Each plugin describes its own (`collectionNotes`); those rows go before LAST. */
+const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'people', label: 'people', what: 'People (first/last name, email, phone, address, notes) — one record per real person' },
   { key: 'accounts', label: 'accounts', what: 'Households, companies, vendors and other organisations (name, types, phone, email, address, trade, notes)' },
   { key: 'memberships', label: 'account memberships', what: 'Which people belong to which accounts, with their title and whether they are the main contact' },
@@ -22,7 +26,8 @@ const TABLES: { key: keyof Db; label: string; what: string }[] = [
   { key: 'payments', label: 'payments', what: 'Money received against invoices and paid out against bills (date, amount, method, check or reference number, notes)' },
   { key: 'docs', label: 'documents', what: 'Invoices, bids, subcontractor agreements, purchase orders and bills' },
   { key: 'tasks', label: 'tasks', what: 'Tasks with the person or account involved, job, due date, type and assignees' },
-  { key: 'scheduleEntries', label: 'schedule entries', what: 'Scheduled work by job, start and finish dates, crew and progress' },
+];
+const LAST: (Table & { key: keyof Db })[] = [
   { key: 'activity', label: 'activity', what: 'Document events shown in the Home feed' },
   { key: 'team', label: 'team', what: 'Your own team members' },
 ];
@@ -50,6 +55,9 @@ export function DataSettings() {
 
 function DataCard() {
   const { db, update } = useStore();
+  // every installed plugin's lists, on or off: turning one off keeps its data
+  const tables: Table[] = [...TABLES, ...installedPlugins().flatMap((p) => p.collectionNotes ?? []), ...LAST];
+  const lists = db as unknown as Record<string, unknown>;
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');
   const backup = () => {
@@ -92,10 +100,10 @@ function DataCard() {
       <table className="grid-table data-table">
         <thead><tr><th>Table</th><th className="num">Records</th><th>What it holds</th></tr></thead>
         <tbody>
-          {TABLES.map((t) => (
+          {tables.map((t) => (
             <tr key={t.key}>
               <td className="bold">{t.label}</td>
-              <td className="num">{Array.isArray(db[t.key]) ? (db[t.key] as unknown[]).length : 0}</td>
+              <td className="num">{Array.isArray(lists[t.key]) ? (lists[t.key] as unknown[]).length : 0}</td>
               <td>{t.what}</td>
             </tr>
           ))}
