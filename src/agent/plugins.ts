@@ -10,5 +10,6 @@ import tasks from '../plugins/tasks/tools';
 import jobs from '../plugins/jobs/tools';
 import contacts from '../plugins/contacts/tools';
 import history from '../plugins/history/tools';
+import notes from '../plugins/notes/tools';
 
-export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, tasks, budgets, invoices, bills, bids, costing, history];
+export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, tasks, budgets, invoices, bills, bids, costing, history, notes];

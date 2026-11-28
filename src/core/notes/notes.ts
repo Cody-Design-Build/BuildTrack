@@ -115,16 +115,22 @@ export function editNote(db: Db, notable: Notable[], id: string, changes: NoteCh
 
 export const deleteNote = (db: Db, id: string): Db => ({ ...db, notes: db.notes.filter((n) => n.id !== id) });
 
+/** The most characters an About holds: a summary of about 8 lines, with the detail left in the log. */
+export const ABOUT_MAX = 1200;
+
 /**
  * Why this About can't be saved ('' when it can): its record exists and is of a kind that takes
- * an About, and `version` is the one that was read (0 when it had none), so nobody saves over a
- * newer one.
+ * an About, its text (`body`, when given) is at most ABOUT_MAX characters, and `version` is the one
+ * that was read (0 when it had none), so nobody saves over a newer one.
  */
-export function whyNotAbout(db: Db, notable: Notable[], about: RecordRef, version: number): string {
+export function whyNotAbout(db: Db, notable: Notable[], about: RecordRef, version: number, body?: string): string {
   if (!notable.some((n) => n.collection === about.collection && n.about)) {
     return `${about.collection} records don't take an About; ${notable.filter((n) => n.about).map((n) => n.collection).join(', ')} do.`;
   }
   if (!recordOf(db, about)) return `There's no record ${about.id} in ${about.collection}.`;
+  if (body !== undefined && body.length > ABOUT_MAX) {
+    return `An About is at most ${ABOUT_MAX.toLocaleString('en-US')} characters (this one is ${body.length.toLocaleString('en-US')}). Keep it to about 8 lines and leave the detail in the log.`;
+  }
   const current = db.abouts.find((a) => a.id === aboutId(about))?.version ?? 0;
   if (version !== current) return `This About changed after it was read (read version ${version}, now version ${current}). Read it again and start from the new text.`;
   return '';
@@ -135,7 +141,7 @@ export type AboutInput = Pick<About, 'about' | 'body' | 'from' | 'updatedBy' | '
 
 /** Saves a record's About over the version that was read, as the next version. Unchanged when whyNotAbout refuses. */
 export function putAbout(db: Db, notable: Notable[], input: AboutInput, version: number): Db {
-  if (whyNotAbout(db, notable, input.about, version)) return db;
+  if (whyNotAbout(db, notable, input.about, version, input.body)) return db;
   const id = aboutId(input.about);
   const next: About = { ...input, id, about: { collection: input.about.collection, id: input.about.id }, version: version + 1, updated: localIso() };
   return { ...db, abouts: db.abouts.some((a) => a.id === id) ? db.abouts.map((a) => (a.id === id ? next : a)) : [...db.abouts, next] };
