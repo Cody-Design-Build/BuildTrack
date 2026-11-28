@@ -1,6 +1,6 @@
-// The Changes page: every change in the company, newest first, by person, by who made it (people
-// or agents), by kind of record and from a day. The filters live in the address, so a filtered
-// view can be linked and survives a reload.
+// The Changes page: every change in the company, newest first, by person, by who made it (people,
+// agents or the command line), by kind of record and from a day. The filters live in the address,
+// so a filtered view can be linked and survives a reload.
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/Layout';
 import { dataLists } from '../../pages/DataSettings';
@@ -41,6 +41,7 @@ export function Changes() {
           <option value="">People and agents</option>
           <option value="person">People only</option>
           <option value="agent">Agents only</option>
+          <option value="cli">Command line</option>
         </select>
         <select className="btn select-btn" aria-label="Record type" value={value('type')} onChange={(e) => set('type', e.target.value)}>
           <option value="">All records</option>

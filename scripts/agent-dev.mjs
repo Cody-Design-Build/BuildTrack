@@ -14,6 +14,9 @@
 //   /oauth/code    a bare version of the app's page that shows the code to paste (src/pages/AgentCode.tsx)
 //   /dev/history, /dev/stats, POST /dev/expire   for tests: history rows, counters, expire every access token
 //
+// Changes are recorded as the database records them: by Dana, through the token's client, so the
+// history tools tell the CLI's changes (its registered address) from other agents'.
+//
 // /mcp checks every token against the stand-in, so a test that skipped sign-in would fail.
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
@@ -55,17 +58,26 @@ const sample = seed();
 const db = { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: USER.email } : t)) };
 COMPANY.name = db.companyName;
 const team = [{ user_id: USER.id, email: USER.email, role: 'owner', since: '2026-11-01', pending: false, expires_at: null }];
-const fake = new FakeSupabase((fn) => (fn === 'company_team' ? team : null));
+// history_clients as the database answers it: the registered clients that appear in the history
+const historyClients = () => [...clients].filter(([id]) => fake.history.some((h) => h.client_id === id)).map(([id, c]) => ({ client_id: id, name: c.name, uri: c.uri }));
+const fake = new FakeSupabase((fn) => (fn === 'company_team' ? team : fn === 'history_clients' ? historyClients() : null));
 await writeChanges(fake.client, COMPANY.id, diffRecords({}, db, new Map(), 'seed'), { id: 'seed', description: 'Sample data' });
 
-/** The database client a request gets: the fake records table, the person's one company, and Realtime that does nothing. */
-const sb = {
+/**
+ * The database client a request gets: the fake records table, the person's one company, and Realtime
+ * that does nothing. Its saves are made by the person through the token's client, as the database
+ * reads them from the token (set just before the fake saves, which it does at once).
+ */
+const sbFor = (clientId) => ({
   from: (table) => (table === 'companies' ? { select: () => ({ order: async () => ({ data: [COMPANY], error: null }) }) } : fake.from(table)),
-  rpc: (fn, args) => fake.rpc(fn, args),
+  rpc: (fn, args) => {
+    if (fn === 'save_records') [fake.by, fake.clientId] = [USER.id, clientId];
+    return fake.rpc(fn, args);
+  },
   realtime: { setAuth() {} },
   channel: () => ({ on() { return this; }, subscribe() { return this; } }),
   removeChannel: async () => {},
-};
+});
 
 // ---------- The stand-in OAuth server ----------
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -93,8 +105,8 @@ function issue(clientId, family) {
 /** The claims Supabase would put on an OAuth access token, or none when the token isn't valid now. */
 const signIn = async (token) => {
   const t = accessTokens.get(token);
-  if (!t || t.expires <= now() || revoked.has(t.family)) return { sb };
-  return { sb, claims: { sub: USER.id, email: USER.email, user_metadata: { full_name: USER.name }, client_id: t.clientId, exp: Math.floor(t.expires / 1000) } };
+  if (!t || t.expires <= now() || revoked.has(t.family)) return { sb: sbFor(null) };
+  return { sb: sbFor(t.clientId), claims: { sub: USER.id, email: USER.email, user_metadata: { full_name: USER.name }, client_id: t.clientId, exp: Math.floor(t.expires / 1000) } };
 };
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });

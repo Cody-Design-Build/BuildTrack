@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { useHistorySource, useStore } from '../store';
 import { usePlugins } from '../plugins/registry';
 import { sameDayLabel, timeLabel } from '../model';
-import { groupChanges, nextPage, type Change, type FieldChange, type RecordDiff } from '../core/history/changes';
+import { groupChanges, madeBy, nextPage, type Change, type FieldChange, type RecordDiff } from '../core/history/changes';
 import { words } from '../core/history/describe';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
 
@@ -61,14 +61,13 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
 function ChangeItem({ change: c, records }: { change: Change; records: boolean }) {
   const [open, setOpen] = useState(false);
   const href = useRecordHref();
-  const who = c.via.kind === 'agent' ? `${c.via.name} for ${c.who.name}` : `${c.who.name} · in the app`;
   return (
     <li className="rounded-md border bg-card">
       <button type="button" className="flex w-full items-start gap-2 p-3 text-left hover:bg-muted/50" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <ChevronRight size={14} className={cn('mt-0.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
         <span className="grow">
           <span className="block text-sm font-medium">{c.description}</span>
-          <span className="block text-xs text-muted-foreground">{who} · {sameDayLabel(c.at)} · {timeLabel(c.at)}</span>
+          <span className="block text-xs text-muted-foreground">{madeBy(c)} · {sameDayLabel(c.at)} · {timeLabel(c.at)}</span>
         </span>
       </button>
       {open && (

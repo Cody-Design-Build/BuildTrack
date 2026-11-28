@@ -266,3 +266,10 @@ const hadHistory = await ncHistory();
 const gone = await db.query(`delete from public.companies where id = $1`, [nc[0].id]).catch((e) => ({ error: e.message }));
 ok(hadHistory === 1 && !gone.error && await ncHistory() === 0 && (await as(...MEM, `select * from public.history_clients($1)`, [cdb.id])).length === 1,
   'a company can still be deleted; its records and history go with it, and other companies keep theirs ' + (gone.error ?? ''));
+// a CLI login registers the CLI's address as its client_uri (CLI_MARKER in src/core/history/source.ts), which history uses to tell it from other agents
+const CLI = 'c1a0de00-0000-4000-8000-000000000003';
+const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';
+await db.exec(`insert into auth.oauth_clients (id, client_name, client_uri) values ('${CLI}', 'BuildTrack CLI · laptop', '${CLI_MARKER}')`);
+await save(MEM, { id: 'chg-cli', description: 'Added a task', label: 'nightly cost report' }, [{ collection: 'tasks', id: 'cli-t1', data: { id: 'cli-t1' }, sort: 0 }], [], CLI);
+const named = await as(...MEM, `select * from public.history_clients($1) order by client_id`, [cdb.id]);
+ok(isDeepStrictEqual(named, [...claude, { client_id: CLI, name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }]), "history_clients reports a CLI login's client with the CLI's address");

@@ -4,7 +4,7 @@ import type { Db } from '../../data';
 import { META, SCHEMA } from '../../records';
 import { describeEntry, labelOf, noun, words } from './describe';
 import type { HistoryFilter, HistorySource, ResolvedEntry, Via, Who } from './source';
-import type { RecordChange } from './types';
+import type { HistoryEntry, RecordChange } from './types';
 
 type Rec = Record<string, unknown>;
 
@@ -31,7 +31,18 @@ export interface Change {
   who: Who;
   via: Via;
   description: string;
+  /** What the client said about it: tool, reason, the CLI's label, how it was confirmed. */
+  context: HistoryEntry['context'];
   records: RecordDiff[];
+}
+
+/**
+ * Who made a change and how, in words: "Dana Cole · in the app", "Claude for Dana Cole",
+ * "CLI · laptop for Dana Cole · nightly cost report · confirmed with --yes".
+ */
+export function madeBy({ who, via, context }: Pick<Change, 'who' | 'via' | 'context'>): string {
+  const how = via.kind === 'person' ? `${who.name} · in the app` : via.kind === 'cli' ? `CLI · ${via.name} for ${who.name}` : `${via.name} for ${who.name}`;
+  return [how, context?.label, context?.confirmed === 'flag' && 'confirmed with --yes'].filter(Boolean).join(' · ');
 }
 
 /** Rows a change writes along the way that people don't think of as records: the list of kinds, and activity entries (the description already says them). */
@@ -77,6 +88,7 @@ export function groupChanges(entries: ResolvedEntry[], db: Db): Change[] {
       who: first.who,
       via: first.via,
       description: rows.find((e) => e.description)?.description ?? describeEntry(shown[0], db),
+      context: first.context,
       records: shown.map((e) => ({ collection: e.collection, recordId: e.recordId, op: e.op, label: recordLabel(e), fields: fieldChanges(e) })),
     }];
   });
@@ -97,7 +109,7 @@ export function changesFilter(params: URLSearchParams): HistoryFilter {
   const since = DAY.test(day) ? new Date(`${day}T00:00`) : undefined;
   return {
     by: params.get('by') || undefined,
-    via: via === 'person' || via === 'agent' ? via : undefined,
+    via: via === 'person' || via === 'agent' || via === 'cli' ? via : undefined,
     collection: params.get('type') || undefined,
     since: since && !Number.isNaN(since.getTime()) ? since.toISOString() : undefined,
     limit: HISTORY_PAGE,

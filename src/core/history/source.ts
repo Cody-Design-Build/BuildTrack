@@ -10,8 +10,13 @@ export interface Who {
   name: string;
 }
 
-/** How a change was made: by a person in the app, or by an agent acting for them. */
-export type Via = { kind: 'person' } | { kind: 'agent'; clientId: string; name: string };
+/** How a change was made: by a person in the app, or for them by an agent or by a command-line connection (cli/). */
+export type Via = { kind: 'person' } | { kind: 'agent'; clientId: string; name: string } | { kind: 'cli'; clientId: string; name: string };
+
+/** The address every login of the BuildTrack CLI registers as its client_uri (cli/src/login.ts). */
+export const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';
+/** How the CLI names each login's client: "BuildTrack CLI · <connection name>". */
+export const CLI_NAME = 'BuildTrack CLI · ';
 
 /** A row of history with who and how worked out. */
 export interface ResolvedEntry extends HistoryEntry {
@@ -48,6 +53,8 @@ export interface MemberAccount {
 export interface HistoryClient {
   client_id: string;
   name: string | null;
+  /** Its registered client_uri. */
+  uri: string | null;
 }
 
 /** The team member behind a signed-in account id: account → email → `db.team`. Someone no longer in the company is a "Former member". */
@@ -59,8 +66,20 @@ export function whoOf(by: string | null, members: MemberAccount[], team: TeamMem
   return member ? { memberId: member.id, name: member.name } : { name: email };
 }
 
-/** No client id means a person in the app; otherwise the agent, named when the database can say. */
+/**
+ * What an OAuth client is: the CLI, named after its connection, when it registered the CLI's
+ * address; otherwise an agent, by its registered name. The address is self-declared, so a client
+ * that claims it only changes its label between agent and CLI. It can never pass for a person:
+ * that is a change with no client id, which comes from the token.
+ */
+export function connectionOf(clientId: string, client: { name: string | null; uri: string | null } | undefined): Exclude<Via, { kind: 'person' }> {
+  const name = client?.name ?? '';
+  if (client?.uri === CLI_MARKER) return { kind: 'cli', clientId, name: (name.startsWith(CLI_NAME) ? name.slice(CLI_NAME.length) : name) || 'a connection' };
+  return { kind: 'agent', clientId, name: name || 'An agent' };
+}
+
+/** No client id means a person in the app; otherwise the agent or CLI, named when the database can say. */
 export function viaOf(clientId: string | null, clients: HistoryClient[]): Via {
   if (!clientId) return { kind: 'person' };
-  return { kind: 'agent', clientId, name: clients.find((c) => c.client_id === clientId)?.name || 'An agent' };
+  return connectionOf(clientId, clients.find((c) => c.client_id === clientId));
 }

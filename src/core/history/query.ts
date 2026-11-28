@@ -4,7 +4,7 @@
 // history through it, each with its own signed-in client, so the access rules apply.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { TeamMember } from '../../data';
-import { viaOf, whoOf, type HistoryClient, type HistoryFilter, type MemberAccount, type ResolvedEntry } from './source';
+import { connectionOf, viaOf, whoOf, type HistoryClient, type HistoryFilter, type MemberAccount, type ResolvedEntry } from './source';
 import type { HistoryEntry } from './types';
 
 interface Row {
@@ -36,7 +36,17 @@ export async function readHistory(sb: SupabaseClient, company: string, team: Tea
   if (record) q = q.eq('collection', record.collection).eq('record_id', record.id);
   if (collection) q = q.eq('collection', collection);
   if (via === 'person') q = q.is('client_id', null);
-  if (via === 'agent') q = q.not('client_id', 'is', null);
+  if (via === 'agent' || via === 'cli') {
+    // the CLI is told from other agents by its registered address, so by the company's list of clients
+    const cli = (await clients).filter((c) => connectionOf(c.client_id, c).kind === 'cli').map((c) => c.client_id);
+    if (via === 'cli') {
+      if (!cli.length) return [];
+      q = q.in('client_id', cli);
+    } else {
+      q = q.not('client_id', 'is', null);
+      if (cli.length) q = q.not('client_id', 'in', `(${cli.join(',')})`);
+    }
+  }
   if (since) q = q.gte('at', since);
   if (before !== undefined) q = q.lt('seq', before);
   if (by) {
@@ -63,4 +73,17 @@ export async function readHistory(sb: SupabaseClient, company: string, team: Tea
     who: whoOf(r.by, m, team),
     via: viaOf(r.client_id, c),
   }));
+}
+
+/** Rows read back to find each connection's newest change: enough for any one person's connections. */
+const LAST_ROWS = 1000;
+
+/** Each connection's newest change in the company (its time and description), by client id, in one query. */
+export async function lastChanges(sb: SupabaseClient, company: string, clientIds: string[]): Promise<Map<string, { at: string; description: string | null }>> {
+  const last = new Map<string, { at: string; description: string | null }>();
+  if (!clientIds.length) return last;
+  const { data, error } = await sb.from('record_history').select('client_id,at,description').eq('company_id', company).in('client_id', clientIds).order('seq', { ascending: false }).limit(LAST_ROWS);
+  if (error) throw new Error(error.message);
+  for (const r of data as Pick<Row, 'client_id' | 'at' | 'description'>[]) if (r.client_id && !last.has(r.client_id)) last.set(r.client_id, { at: r.at, description: r.description });
+  return last;
 }

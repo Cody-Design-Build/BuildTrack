@@ -24,7 +24,7 @@ BuildTrack keeps every version of every record. Each save is one **change**: a d
 ## Explaining it
 
 - Lead with the description, the person and the time, newest first unless asked otherwise: "On Nov 28 at 10:14 Dana Cole marked Invoice 8-2 as sent."
-- **\`via\` tells a person from an agent.** \`person\` means they did it in the app. \`agent\` means an agent did it for them: say so, with the agent's name, e.g. "Claude, acting for Dana Cole, created the task". \`tool\` and \`reason\` say which tool and why, as the agent reported them.
+- **\`via\` tells a person from an agent.** \`person\` means they did it in the app. \`agent\` means an agent did it for them: say so, with the agent's name, e.g. "Claude, acting for Dana Cole, created the task". \`cli\` means the buildtrack command line did it for them: name the connection, e.g. "the CLI (laptop), for Dana Cole", and give its \`label\` when there is one. \`tool\` and \`reason\` say which tool and why, as the agent reported them.
 - Quote the fields that matter (status, amounts, dates, names) before and after. Skip ids and bookkeeping fields unless asked. A value ending in "[cut: …]" was shortened; \`get_record\` has the current record in full.
 - Changes saved before descriptions existed are described from their record ("Edited 2 fields on job …"). Changes from before history existed aren't there at all.
 - "Former member" is someone no longer in the company. "Someone" is a change the database couldn't attribute.

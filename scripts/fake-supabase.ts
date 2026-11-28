@@ -1,6 +1,6 @@
 // A small in-memory stand-in for the Supabase client, enough for the record sync (src/records.ts)
 // and the agent server's database functions: reading the `records` and `record_history` tables
-// (select with eq, is null, not null, gte and lt filters, order, range and limit), and rpc().
+// (select with eq, in, is null, not null, not in, gte and lt filters, order, range and limit), and rpc().
 // save_records() follows the SQL
 // (supabase/migrations/20261128223744_record_history.sql): one call is all or nothing, a row
 // without `sort` keeps its place, and each insert, update (of data) and delete adds a row to
@@ -104,11 +104,17 @@ class Query<R extends object> implements PromiseLike<Result> {
   eq(column: string, value: unknown) {
     return this.where((r) => r[column] === value);
   }
+  in(column: string, values: unknown[]) {
+    return this.where((r) => values.includes(r[column]));
+  }
   is(column: string, _null: null) {
     return this.where((r) => r[column] === null);
   }
-  not(column: string, _is: 'is', _null: null) {
-    return this.where((r) => r[column] !== null);
+  /** `not(c, 'is', null)`, or `not(c, 'in', '(a,b)')` as PostgREST writes a list. */
+  not(column: string, op: 'is' | 'in', value: null | string) {
+    if (op === 'is') return this.where((r) => r[column] !== null);
+    const list = String(value).slice(1, -1).split(',');
+    return this.where((r) => r[column] !== null && !list.includes(r[column] as string));
   }
   gte(column: string, value: string | number) {
     return this.where((r) => (r[column] as string | number) >= value);
