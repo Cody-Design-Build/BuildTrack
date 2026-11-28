@@ -10,6 +10,7 @@ import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
 import { money } from '../../model';
 import type { Account, JobLink, Membership } from '../../data';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -127,7 +128,8 @@ function AccountDetail({ account }: { account: Account }) {
               )}
             </Section>
 
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+            {/* Documents takes the whole row unless a plugin adds a section beside it */}
+            <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', partySections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
               <Section title="Documents" count={docs.length}>
                 {docs.length === 0 && <Empty>No documents</Empty>}
                 {docs.map((d) => (
