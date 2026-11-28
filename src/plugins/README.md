@@ -5,6 +5,10 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
 - the record store, undo, saved files and backups (`src/store.tsx`, `src/files.ts`, `src/data.ts`)
 - the shell: menu, search, settings and themes (`src/components/Layout.tsx`, `src/pages/Settings.tsx`)
 - shared building blocks: forms, tables, documents, attachments, payments (`src/components/`)
+- payments and the documents that take them (`src/payable.ts`): a plugin describes its kind of
+  document once (`Payable`: its list, the link field on a payment, which status takes payments,
+  its amount, label and activity wording) and gets payments, paid/owed, Overdue / Partially paid,
+  and Paid set automatically. Invoices and Bills both use it; the `payments` list is the kernel's.
 
 Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses and job costing
 each live in a folder here. Each folder has:
@@ -28,6 +32,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
+| `payable`         | Its documents take payments (`src/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `removeParty`     | Tidy its records when a person or company is deleted                    |
 | `sample`          | Its sample records (see `src/seed.ts`), skipping any whose job isn't there |
@@ -100,8 +105,8 @@ To change a plugin without keeping the original, edit its folder directly.
 - Two plugins still import another's code instead of a contract, and list it in `requires`:
   Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
   them on an award (`buildtrack.bills`).
-- `src/components/Payments.tsx` (kernel) still imports Invoices and Bills; and `src/data.ts`
-  imports each plugin's record types for the `Db` type (above). The boundaries test allows only these.
+- `src/data.ts` imports each plugin's record types for the `Db` type (above). The boundaries test
+  allows only this (and `src/agent/plugins.ts`, the list of plugins' agent tools).
 - These plugins are built into the app. A company can also install its own without rebuilding,
   sandboxed or not: see [`docs/plugins.md`](../../docs/plugins.md).
 

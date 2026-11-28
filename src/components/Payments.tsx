@@ -1,5 +1,6 @@
 // Recording and listing payments: money received against customer invoices, and money paid
-// out against vendor bills. Both use the same records, form and table.
+// out against vendor bills. Both use the same records, form and table; the plugin passes its
+// `Payable` (src/payable.ts) saying how its documents take payments.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
@@ -9,11 +10,7 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '../store';
 import { fmtDate, money, todayYmd } from '../model';
 import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../data';
-import type { Bill } from '../plugins/bills/types';
-import type { Invoice } from '../plugins/invoices/types';
-import { deletePayment, invoiceLabel, invoiceMoney, recordPayment } from '../plugins/invoices/invoices';
-import { billLabel, billMoney, deleteBillPayment, recordBillPayment } from '../plugins/bills/bills';
-
+import { deletePayablePayment, payableMoney, recordPayablePayment, type Payable, type PayableDoc } from '../payable';
 
 /**
  * When money moved, for a list row: "Nov 24, 2026", or "2 payments · last Nov 24, 2026".
@@ -28,10 +25,10 @@ export function PaidOn({ count, last }: { count: number; last: string }) {
  * Dialog for a payment against one document: money received on a sent invoice, or money paid
  * on an open bill. Defaults to the full balance.
  */
-export function PaymentForm({ invoice, bill, onClose }: { invoice?: Invoice; bill?: Bill; onClose: () => void }) {
+export function PaymentForm<T extends PayableDoc>({ kind, doc, onClose }: { kind: Payable<T>; doc: T; onClose: () => void }) {
   const { db, update } = useStore();
-  const out = !!bill; // paying a vendor rather than being paid
-  const { amount: total, paid, balance } = bill ? billMoney(db, bill) : invoiceMoney(db, invoice!);
+  const out = kind.outgoing; // paying a vendor rather than being paid
+  const { amount: total, paid, balance } = payableMoney(kind, db, doc);
   const [date, setDate] = useState(todayYmd());
   const [amount, setAmount] = useState(balance > 0 ? balance.toFixed(2) : '');
   const [method, setMethod] = useState<PaymentMethod>('Check');
@@ -44,12 +41,12 @@ export function PaymentForm({ invoice, bill, onClose }: { invoice?: Invoice; bil
   const save = () => {
     if (!valid) return;
     const p = { date, amount: n, method, reference: reference.trim(), notes: notes.trim() };
-    update((d) => (bill ? recordBillPayment(d, { ...p, billId: bill.id }) : recordPayment(d, { ...p, invoiceId: invoice!.id })));
+    update((d) => recordPayablePayment(kind, d, { ...p, [kind.link]: doc.id }));
     onClose();
   };
 
   return (
-    <Modal title={`${out ? 'Pay' : 'Record payment'} · ${bill ? billLabel(bill) : invoiceLabel(invoice!)}`} onClose={onClose}>
+    <Modal title={`${out ? 'Pay' : 'Record payment'} · ${kind.label(doc)}`} onClose={onClose}>
       <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/60 p-3 text-sm">
         <div><div className="text-xs text-muted-foreground">{out ? 'Bill' : 'Invoice'}</div><b className="tabular-nums">{money(total, true)}</b></div>
         <div><div className="text-xs text-muted-foreground">Paid so far</div><b className="tabular-nums">{money(paid, true)}</b></div>
@@ -90,14 +87,15 @@ export function PaymentForm({ invoice, bill, onClose }: { invoice?: Invoice; bil
   );
 }
 
-/** A list of payments. With showDoc, each row links to the invoice or bill it was for. */
-export function PaymentsTable({ payments, showDoc, empty = 'No payments recorded yet.' }: { payments: Payment[]; showDoc?: boolean; empty?: string }) {
+/** Payments on one kind of document. With showDoc, each row links to the document it was for. */
+export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, empty = 'No payments recorded yet.' }: { kind: Payable<T>; payments: Payment[]; showDoc?: boolean; empty?: string }) {
   const { db, update } = useStore();
+  const docs = db[kind.collection] as unknown as T[];
   const remove = (p: Payment) => {
-    const what = p.billId ? 'bill' : 'invoice';
-    const back = p.billId ? 'open' : 'sent';
+    const what = kind.noun;
+    const back = kind.open.toLowerCase();
     if (!window.confirm(`Remove the ${money(p.amount, true)} payment from ${fmtDate(p.date)}? If it had paid the ${what} off, the ${what} goes back to ${back}.`)) return;
-    update((d) => (p.billId ? deleteBillPayment(d, p.id) : deletePayment(d, p.id)));
+    update((d) => deletePayablePayment(kind, d, p.id));
   };
   if (payments.length === 0) return <div className="wt-empty">{empty}</div>;
   return (
@@ -116,16 +114,13 @@ export function PaymentsTable({ payments, showDoc, empty = 'No payments recorded
         </thead>
         <tbody>
           {payments.map((p) => {
-            const inv = p.invoiceId ? db.invoices.find((i) => i.id === p.invoiceId) : undefined;
-            const bill = p.billId ? db.bills.find((b) => b.id === p.billId) : undefined;
+            const doc = p[kind.link] ? docs.find((x) => x.id === p[kind.link]) : undefined;
             return (
               <tr key={p.id}>
                 <td className="whitespace-nowrap">{fmtDate(p.date)}</td>
                 {showDoc && (
                   <td className="whitespace-nowrap">
-                    {inv ? <Link to={`/invoices/${inv.id}`} className="text-primary hover:underline">{invoiceLabel(inv)}</Link>
-                      : bill ? <Link to={`/bills/${bill.id}`} className="text-primary hover:underline">{billLabel(bill)}</Link>
-                      : '—'}
+                    {doc ? <Link to={kind.href(doc)} className="text-primary hover:underline">{kind.label(doc)}</Link> : '—'}
                   </td>
                 )}
                 <td>{p.method}</td>

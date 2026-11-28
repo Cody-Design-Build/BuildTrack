@@ -12,9 +12,8 @@
 import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db } from '../../data';
 import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
-import type { Bill } from '../bills/types';
 import type { CostEntry } from '../sdk';
-import { billAmount, nextBillNumber, logBill } from '../bills/bills';
+import { billAmount, billFromAward } from '../bills/bills';
 import { costEntries, scopeGroups } from '../registry';
 import { STATUS_TONE } from '../../colors';
 
@@ -210,19 +209,12 @@ export function awardBid(d: Db, bidId: string, othersNotSelected: boolean, billI
   const b = d.bids.find((x) => x.id === bidId);
   const p = b && d.bidPackages.find((x) => x.id === b.packageId);
   if (!b || !p || p.status === 'Cancelled' || b.status === 'Awarded' || !(b.amount > 0)) return d;
-  const t = localIso();
-  const today = t.slice(0, 10);
+  const today = todayYmd();
   const priced = p.items.filter((i) => (b.itemPrices[i.id] ?? 0) !== 0);
   const itemSum = round2(priced.reduce((s, i) => s + b.itemPrices[i.id], 0));
   const lines = priced.length && Math.abs(itemSum - b.amount) < 0.01
     ? priced.map((i) => ({ id: uid('bl'), description: i.description, costCodeId: p.costCodeId, amount: b.itemPrices[i.id] }))
     : [{ id: uid('bl'), description: p.title || packageLabel(p), costCodeId: p.costCodeId, amount: b.amount }];
-  const bill: Bill = {
-    id: billId, jobId: p.jobId, vendorId: b.vendorId, number: nextBillNumber(d, p.jobId), vendorRef: '', title: p.title || packageLabel(p),
-    status: 'Draft', date: today, due: addDays(today, 30), lines,
-    notes: `From ${vendorName(d, b.vendorId)}'s awarded bid on ${packageLabel(p)}. Adjust it to match their invoice before approving it to pay (e.g. for a progress bill).`,
-    attachments: [], created: t, updated: t, bidId: b.id,
-  };
   let next: Db = {
     ...d,
     bids: d.bids.map((x) => {
@@ -230,12 +222,14 @@ export function awardBid(d: Db, bidId: string, othersNotSelected: boolean, billI
       if (othersNotSelected && x.packageId === p.id && x.status === 'Received') return { ...x, status: 'Not selected' as const };
       return x;
     }),
-    bills: [...d.bills, bill],
   };
   const pk = p.status === 'Awarded' ? p : withStatus(p, 'Awarded');
   next = putPackage(next, pk);
   next = { ...next, activity: [...next.activity, logPackage(next, pk, `Awarded to ${vendorName(d, b.vendorId)} for ${money(b.amount)}`, { partyId: b.vendorId, amount: Math.round(b.amount) })] };
-  return { ...next, activity: [...next.activity, logBill(next, bill, 'Created from an awarded bid')] };
+  return billFromAward(next, {
+    jobId: p.jobId, vendorId: b.vendorId, bidId: b.id, title: p.title || packageLabel(p), costCodeId: p.costCodeId, lines,
+    notes: `From ${vendorName(d, b.vendorId)}'s awarded bid on ${packageLabel(p)}. Adjust it to match their invoice before approving it to pay (e.g. for a progress bill).`,
+  }, billId, 'Created from an awarded bid');
 }
 
 /** Bills made against an award that still matter (not void). */

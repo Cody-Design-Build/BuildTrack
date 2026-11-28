@@ -9,9 +9,10 @@
 // another invoice later never changes an invoice the customer already has; the voided amount
 // simply becomes billable again on the next draft.
 //
-// Payments are separate records against one invoice. An invoice's balance is its amount minus
-// its payments; it turns Paid when the balance reaches zero and back to Sent if a payment is
-// removed. Paid is never set by hand.
+// Payments are separate records against one invoice (the kernel's, src/payable.ts; how invoices
+// take them is `invoicePayable`). An invoice's balance is its amount minus its payments; it turns
+// Paid when the balance reaches zero and back to Sent if a payment is removed. Paid is never set
+// by hand.
 import { addDays, meOf, linePrice, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Budget, BudgetLine } from '../budgets/types';
@@ -19,6 +20,7 @@ import type { Invoice, InvoiceStatus } from './types';
 import { linesByBudget, totals } from '../budgets/budgets';
 import { STATUS_TONE } from '../../colors';
 import type { WaitingItem } from '../sdk';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, type Payable, type PayableStage } from '../../payable';
 
 export const INVOICE_STATUS_COLOR: Record<InvoiceStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -130,30 +132,18 @@ export function weightedPct(rows: InvoiceRow[], pick: (r: InvoiceRow) => number)
 }
 
 /** Payments recorded against an invoice, oldest first. */
-export function invoicePayments(db: Db, invoiceId: string): Payment[] {
-  return db.payments.filter((p) => p.invoiceId === invoiceId).sort((a, b) => a.date.localeCompare(b.date) || a.created.localeCompare(b.created));
-}
-
+export const invoicePayments = (db: Db, invoiceId: string): Payment[] => payableDocPayments(invoicePayable, db, invoiceId);
 
 /** What an invoice bills, what has been paid on it, and what is still owed. */
-export function invoiceMoney(db: Db, inv: Invoice, byBudget = linesByBudget(db)) {
-  const amount = invoiceTotals(db, inv, byBudget).amount;
-  const pays = invoicePayments(db, inv.id);
-  const paid = round2(pays.reduce((s, p) => s + p.amount, 0));
-  const balance = inv.status === 'Sent' || inv.status === 'Paid' ? round2(amount - paid) : 0;
-  // lastPaid: date (yyyy-mm-dd) of the most recent payment, '' if none
-  return { amount, paid, balance, payments: pays.length, lastPaid: pays.length ? pays[pays.length - 1].date : '' };
-}
+export const invoiceMoney = (db: Db, inv: Invoice, byBudget = linesByBudget(db)) =>
+  payableMoney(invoicePayable, db, inv, invoiceTotals(db, inv, byBudget).amount);
 
-export type InvoiceStage = InvoiceStatus | 'Partially paid' | 'Overdue';
-export const STAGE_COLOR: Record<InvoiceStage, string> = { ...INVOICE_STATUS_COLOR, 'Partially paid': STATUS_TONE.progress, Overdue: STATUS_TONE.alert };
+export type InvoiceStage = PayableStage<Invoice>;
+export const STAGE_COLOR: Record<InvoiceStage, string> = stageColors(INVOICE_STATUS_COLOR);
 
 /** The status to show: a sent invoice is Overdue past its due date, or Partially paid once money is in. */
-export function invoiceStage(db: Db, inv: Invoice, byBudget = linesByBudget(db), today = todayYmd()): InvoiceStage {
-  if (inv.status !== 'Sent') return inv.status;
-  if (inv.due && inv.due < today && invoiceMoney(db, inv, byBudget).balance > 0) return 'Overdue';
-  return invoicePayments(db, inv.id).length ? 'Partially paid' : 'Sent';
-}
+export const invoiceStage = (db: Db, inv: Invoice, byBudget?: ReturnType<typeof linesByBudget>, today = todayYmd()): InvoiceStage =>
+  payableStage(invoicePayable, db, inv, today, () => invoiceTotals(db, inv, byBudget ?? linesByBudget(db)).amount);
 
 /**
  * The job's billing picture. Contract is every approved budget. Billed counts sent and paid
@@ -206,6 +196,22 @@ export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
   };
 }
 
+/** How invoices take payments (src/payable.ts): money received while an invoice is Sent. */
+export const invoicePayable: Payable<Invoice> = {
+  collection: 'invoices',
+  link: 'invoiceId',
+  open: 'Sent',
+  paid: 'Paid',
+  colors: INVOICE_STATUS_COLOR,
+  outgoing: false,
+  noun: 'invoice',
+  label: invoiceLabel,
+  href: (i) => `/invoices/${i.id}`,
+  amount: (db, i) => invoiceTotals(db, i).amount,
+  log: logInvoice,
+  recorded: 'Payment received',
+};
+
 /** A new draft invoice against every approved budget on the job, billing nothing yet. */
 export function createInvoice(d: Db, jobId: string, partyId: string, id = uid('inv')): Db {
   const t = localIso();
@@ -245,49 +251,12 @@ export function deleteInvoice(d: Db, id: string): Db {
   return { ...d, invoices: d.invoices.filter((x) => x.id !== id) };
 }
 
-function logPayment(d: Db, inv: Invoice, p: Payment, what: string): Activity {
-  const job = d.jobs.find((j) => j.id === inv.jobId);
-  return {
-    ...logInvoice(d, inv, what),
-    amount: Math.round(p.amount),
-    text: `${what}: ${p.method}${p.reference ? ` #${p.reference}` : ''}${job ? ` on ${job.name}` : ''}`,
-    color: INVOICE_STATUS_COLOR.Paid,
-  };
-}
-
-/** Moves an invoice between Sent and Paid to match its payments. */
-function settle(d: Db, invoiceId: string, paidOn: string): Db {
-  const inv = d.invoices.find((x) => x.id === invoiceId);
-  if (!inv || (inv.status !== 'Sent' && inv.status !== 'Paid')) return d;
-  const { balance } = invoiceMoney(d, inv);
-  const status: InvoiceStatus = balance <= 0.005 ? 'Paid' : 'Sent';
-  if (status === inv.status) return d;
-  const statusDates = { ...inv.statusDates };
-  if (status === 'Paid') statusDates.Paid = `${paidOn}T12:00:00`;
-  else delete statusDates.Paid;
-  const next: Invoice = { ...inv, status, statusDates, updated: localIso() };
-  const out = { ...d, invoices: d.invoices.map((x) => (x.id === invoiceId ? next : x)) };
-  return { ...out, activity: [...out.activity, logInvoice(out, next, status === 'Paid' ? 'Paid in full' : 'Reopened (payment removed)')] };
-}
-
 /** Records money received against a sent invoice; the invoice turns Paid when it's covered. */
-export function recordPayment(d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'billId'> & { invoiceId: string; id?: string }): Db {
-  const inv = d.invoices.find((x) => x.id === p.invoiceId);
-  if (!inv || inv.status !== 'Sent' || !(p.amount > 0)) return d;
-  const payment: Payment = { ...p, id: p.id ?? uid('pay'), jobId: inv.jobId, amount: round2(p.amount), created: localIso() };
-  const out = { ...d, payments: [...d.payments, payment] };
-  return settle({ ...out, activity: [...out.activity, logPayment(out, inv, payment, 'Payment received')] }, inv.id, payment.date);
-}
+export const recordPayment = (d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'billId'> & { invoiceId: string; id?: string }): Db =>
+  recordPayablePayment(invoicePayable, d, p);
 
 /** Removes a payment (e.g. a bounced check); a paid invoice goes back to Sent. */
-export function deletePayment(d: Db, paymentId: string): Db {
-  const p = d.payments.find((x) => x.id === paymentId);
-  if (!p?.invoiceId) return d;
-  const inv = d.invoices.find((x) => x.id === p.invoiceId);
-  const out = { ...d, payments: d.payments.filter((x) => x.id !== paymentId) };
-  if (!inv) return out;
-  return settle({ ...out, activity: [...out.activity, logPayment(out, inv, p, 'Payment removed')] }, inv.id, p.date);
-}
+export const deletePayment = (d: Db, paymentId: string): Db => deletePayablePayment(invoicePayable, d, paymentId);
 
 /** waiting/v1: sent invoices and what's still owed on each. */
 export function unpaidInvoices(db: Db): WaitingItem[] {

@@ -8,6 +8,7 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { Account, Db, Job } from '../data';
+import type { Payable } from '../payable';
 
 export interface PluginNavItem {
   to: string;
@@ -152,6 +153,11 @@ export interface Plugin {
   jobSummary?: JobSummary[];
   accountSections?: AccountSection[];
 
+  /**
+   * Its documents that take payments (src/payable.ts). Payments are the kernel's records
+   * (`payments`), not a plugin's: agents can read them while a plugin with `payable` is on.
+   */
+  payable?: Payable<any>; // any kind of document
   /** costs/v1 entries for one job, or every job when jobId is left out. */
   costEntries?(db: Db, jobId?: string): CostEntry[];
   /** waiting/v1: the Home lists this plugin fills, and what's in each. */

@@ -18,7 +18,7 @@ import {
   editPackage, importItems, inviteEmail, inviteVendors, isPackageOpen, markSent, packageLabel, packageSummary, recordBid, removeBid,
   reopenPackage, unawardBid, vendorEmail,
 } from './bids';
-import { createBill } from '../bills/bills';
+import { billFromAward } from '../bills/bills';
 import { BillTable } from '../bills/Bills';
 import { cn } from '@/lib/utils';
 import { Pill } from '../../components/Status';
@@ -146,10 +146,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
   };
   const newBill = (b: Bid) => {
     const id = uid('bill');
-    update((d) => {
-      const next = createBill(d, pkg.jobId, b.vendorId, id);
-      return { ...next, bills: next.bills.map((x) => (x.id === id ? { ...x, bidId: b.id, title: pkg.title, lines: x.lines.map((l) => ({ ...l, costCodeId: pkg.costCodeId || l.costCodeId })) } : x)) };
-    });
+    update((d) => billFromAward(d, { jobId: pkg.jobId, vendorId: b.vendorId, bidId: b.id, title: pkg.title, costCodeId: pkg.costCodeId }, id));
     nav(`/bills/${id}`);
   };
 
