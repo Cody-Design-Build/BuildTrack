@@ -3,7 +3,8 @@
 // - a plugin imports another plugin's files only if it lists that plugin in `requires` (base.ts);
 // - a core plugin (always on) never requires one that can be switched off;
 // - the kernel (src/components, src/pages, src/model.ts…) never imports a plugin's files. It may
-//   use the files at the top of src/plugins (registry.ts, sdk.ts…), which are the kernel's.
+//   use the files at the top of src/plugins (registry.ts, sdk.ts…), which are the kernel's;
+// - for now, nothing outside src/plugins/tasks/ reads `.tasks` or opens `TaskForm`.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
@@ -72,6 +73,12 @@ for (const file of files(src).filter((f) => !show(f).startsWith('src/plugins/'))
   for (const target of importsOf(file)) {
     if (pluginOf(target)) problems.push(`${show(file)} is kernel code but imports ${show(target)} from a plugin. Move what it needs into the kernel, or read it through a contract.`);
   }
+}
+
+// Temporary, until the tasks list leaves Db and the type checker enforces this: only Tasks reads
+// tasks or opens its form. Other pages show them through Tasks' slots (src/plugins/tasks/index.tsx).
+for (const file of files(src).filter((f) => !show(f).startsWith('src/plugins/tasks/'))) {
+  if (/\.tasks\b|\bTaskForm\b/.test(readFileSync(file, 'utf8'))) problems.push(`${show(file)} reads tasks or opens TaskForm. Only the Tasks plugin may; show them through one of its slots.`);
 }
 
 if (problems.length) {

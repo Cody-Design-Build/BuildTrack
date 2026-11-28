@@ -44,6 +44,25 @@ export interface AccountSection {
   component: ComponentType<{ account: Account }>;
 }
 
+/**
+ * Something a plugin draws on another plugin's page (its buttons, a section, a figure), in order.
+ * Render nothing when it doesn't apply.
+ */
+export interface PageSlot<P> {
+  id: string;
+  order: number;
+  component: ComponentType<P>;
+}
+
+/** An entry in Home's New menu: its button, and the form it opens. */
+export interface QuickAddItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  order: number;
+  component: ComponentType<{ onClose: () => void }>;
+}
+
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -155,6 +174,20 @@ export interface Plugin<D extends Db = Db> {
   jobTabs?: JobTab[];
   jobSummary?: JobSummary[];
   accountSections?: AccountSection[];
+  /** Buttons at the top of a job's page, before Edit Job. */
+  jobActions?: PageSlot<{ job: Job }>[];
+  /** Cards on a job's Overview tab, after Money. `go` opens another of the job's tabs. */
+  jobOverview?: PageSlot<{ job: Job; go: (tab: string) => void }>[];
+  /** Buttons at the top of a person's or company's page, before Edit. */
+  partyActions?: PageSlot<{ partyId: string }>[];
+  /** Sections beside Documents on a person's or company's page. */
+  partySections?: PageSlot<{ partyId: string }>[];
+  /** Figures at the top of Home (render a <Stat>). */
+  homeStats?: PageSlot<object>[];
+  /** Cards in Home's side column, above Activity. */
+  homeLists?: PageSlot<object>[];
+  /** Entries in Home's New menu. */
+  quickAdd?: QuickAddItem[];
 
   /**
    * Its documents that take payments (src/payable.ts). Payments are the kernel's records
@@ -191,7 +224,10 @@ export const definePlugin = (p: Plugin): Plugin => p;
  * skills. Each plugin keeps this in its own base.ts, free of React and the browser, so the agent
  * server (src/agent/) can load it too; index.tsx adds the screens on top.
  */
-export type PluginBase<D extends Db = Db> = Omit<Plugin<D>, 'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections'>;
+export type PluginBase<D extends Db = Db> = Omit<
+  Plugin<D>,
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'homeStats' | 'homeLists' | 'quickAdd'
+>;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.
  * The app then holds it like any other plugin; the data it's given always has every list

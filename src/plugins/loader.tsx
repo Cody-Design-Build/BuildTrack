@@ -18,7 +18,7 @@ import { meOf } from '../model';
 import { signedInAccount } from '../session';
 import { costEntries, setLoadedPlugins, setPluginStatus } from './registry';
 import { allowedFor, applyChanges, applyChangesSafely, kit, scopeFor, ScopeContext, visibleData, type KitScope, type RecordChange } from './kit';
-import { baseOf, manifestOf, mapScreens, type InstalledPlugin, type PluginManifest } from './installed';
+import { baseOf, INLINE_SCREENS, manifestOf, mapScreens, type InstalledPlugin, type PluginManifest } from './installed';
 import type { FromFrame, FrameState, FrameTheme, Slot, ToFrame } from './bridge';
 import { importPlugin, isFromFrame } from './bridge';
 import type { Plugin, PluginNavItem } from './sdk';
@@ -136,6 +136,7 @@ function fullPlugin(p: Plugin, rec: InstalledPlugin): Plugin {
     version: p.version ?? rec.manifest.version,
     nav: p.nav?.map((n) => ({ ...n, icon: navIcon(n.icon) })),
     ...mapScreens<{ component: ComponentType<object> }>(p, (s) => ({ ...s, component: wrapFull(p, s.component) })),
+    ...Object.fromEntries(INLINE_SCREENS.map((k) => [k, (p[k] as { component: ComponentType<object> }[] | undefined)?.map((s) => ({ ...s, component: wrapFull(p, s.component) }))])),
   };
 }
 

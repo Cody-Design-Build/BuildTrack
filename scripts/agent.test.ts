@@ -23,7 +23,7 @@ import { z } from 'zod';
 import { todayYmd } from '../src/model';
 import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
 import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contacts';
-import { buildTask, putTask, setTaskDone } from '../src/tasks';
+import { buildTask, putTask, setTaskDone } from '../src/plugins/tasks/tasks';
 import { billableBudgets, createInvoice, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/plugins/invoices/invoices';
 import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/plugins/bills/bills';
 import { whyNotBudgetStatus } from '../src/plugins/budgets/budgets';

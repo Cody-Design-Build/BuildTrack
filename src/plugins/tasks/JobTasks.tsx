@@ -5,7 +5,7 @@ import { Plus } from 'lucide-react';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import type { Job } from '../../data';
-import { TaskForm } from '../../components/Forms';
+import { TaskForm } from './TaskForm';
 
 export function JobTasks({ job }: { job: Job }) {
   const { db, update } = useStore();

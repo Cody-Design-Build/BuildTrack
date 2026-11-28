@@ -81,6 +81,14 @@ export function usePlugins(): Plugin[] {
   );
 }
 
+type Ordered = { [K in keyof Plugin]-?: NonNullable<Plugin[K]> extends readonly { order: number }[] ? K : never }[keyof Plugin];
+
+/** What the plugins that are on put in one place on a page (`partySections`, `homeStats`…), in order. */
+export function useSlot<K extends Ordered>(place: K): NonNullable<Plugin[K]> {
+  const items = usePlugins().flatMap((p) => (p[place] ?? []) as { order: number }[]);
+  return items.sort((a, b) => a.order - b.order) as unknown as NonNullable<Plugin[K]>;
+}
+
 /** The choices with one plugin switched on or off. Save the result to db.plugins. */
 export function withPluginOn(id: string, on: boolean): PluginChoices {
   return { ...choices, off: on ? choices.off.filter((x) => x !== id) : [...new Set([...choices.off, id])] };

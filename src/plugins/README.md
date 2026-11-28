@@ -29,6 +29,13 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `jobTabs`         | Tabs on a job page (`id` is what appears in `?tab=`)                    |
 | `jobSummary`      | Rows in the Money card on a job's Overview (render `<SummaryRow>`)      |
 | `accountSections` | Sections on a company's page                                            |
+| `jobActions`      | Buttons at the top of a job's page                                      |
+| `jobOverview`     | Cards on a job's Overview, after Money (gets `go(tab)` to open a tab)   |
+| `partyActions`    | Buttons at the top of a person's or company's page                      |
+| `partySections`   | Sections beside Documents on a person's or company's page               |
+| `homeStats`       | Figures at the top of Home (render a `<Stat>`)                          |
+| `homeLists`       | Cards in Home's side column, above Activity                             |
+| `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
@@ -46,6 +53,11 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 
 `filesInUse` and `removeParty` run for every installed plugin, on or off, so turning a plugin
 off never loses its data.
+
+Pages draw what plugins put in their places with `useSlot('partySections')` (`registry.ts`):
+the entries of the plugins that are on, by `order`. A page never reads another plugin's records
+to show them: Tasks puts its Task button, open tasks and "My tasks" on jobs, people, companies
+and Home this way, so with Tasks off those pages don't mention tasks at all.
 
 ## Contracts: how plugins share data
 
@@ -81,7 +93,8 @@ can read it. Data only one plugin needs is that plugin's alone:
   (`ScheduleDb = Db & { scheduleEntries: ScheduleEntry[] }`), reads the store through it
   (`useStoreOf<ScheduleDb>()`) and types its base with it (`definePluginBase<ScheduleDb>`);
 - so any other code that reads or changes the list doesn't type-check. What others need from it,
-  they get through a contract or a slot (the job page shows progress through `jobProgress`);
+  they get through a contract or a slot (the job page shows progress through `jobProgress`;
+  Tasks draws its open tasks on other pages through `partySections`, `jobOverview`…);
 - it names the list in `collections` and describes it in `collectionNotes` (for Settings → Data).
   Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
   saved and synced like core's.
@@ -131,7 +144,8 @@ To change a plugin without keeping the original, edit its folder directly.
 ## Not done yet
 
 - Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
-  isn't (see "Who owns which data"); the rest follow, one area at a time.
+  isn't (see "Who owns which data"); the rest follow, one area at a time. Tasks' `tasks` is next:
+  only Tasks reads it already (the boundaries test checks this until the type does).
 - Two plugins still import another's code instead of a contract, and list it in `requires`:
   Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
   them on an award (`buildtrack.bills`).

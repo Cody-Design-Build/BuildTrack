@@ -96,6 +96,13 @@ export const SLOTS = {
 export const SCREENS = ['routes', 'jobTabs', 'jobSummary', 'accountSections'] as const;
 export type Screen = (typeof SCREENS)[number];
 
+/**
+ * Pieces of other pages (buttons, sections, figures, New menu entries). Only a plugin running
+ * inside the app can add these: a sandboxed plugin's frames can't sit in a page header or open a
+ * form over the page, so they're left out of its manifest.
+ */
+export const INLINE_SCREENS = ['jobActions', 'jobOverview', 'partyActions', 'partySections', 'homeStats', 'homeLists', 'quickAdd'] as const;
+
 /** How a sandbox frame names one of a plugin's screens. */
 export function slotOf(screen: Screen, item: object, index: number): Slot {
   const { path, id } = item as { path?: string; id?: string };
