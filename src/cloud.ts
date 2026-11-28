@@ -2,7 +2,8 @@
 //
 // The app still works on one in-memory Db object, exactly as before. This module
 // mirrors it to the `records` table (one row per record, see
-// supabase/migrations) and back:
+// supabase/migrations) and back, with the reading, diffing and writing in
+// src/records.ts (shared with the agent server):
 //   - loadDb() reads every row into a Db when the app starts;
 //   - useCloudSync() watches the Db, works out which records changed since the
 //     last save, and writes only those (debounced);
@@ -13,6 +14,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Db } from './data';
 import { setSignedInAccount } from './session';
+import { AdminOnlyRefused, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
@@ -20,24 +22,16 @@ export const cloud = url && key ? createClient(url, key) : null;
 
 /**
  * The company's Google Workspace domain, if set: Google then offers only that
- * domain's accounts at sign-in. Only a convenience: the database's allowed
- * domains decide who actually gets in.
+ * domain's accounts at sign-in. Only a convenience: who gets in is decided by the
+ * database, which lets in only people with an invite or a company membership
+ * (supabase/migrations/20261127210000_invites.sql).
  */
 export const TEAM_DOMAIN = (import.meta.env.VITE_TEAM_DOMAIN as string | undefined)?.trim() || undefined;
 
-const META = '$meta'; // collection for plain values such as companyName
-// One row listing which kinds of records the data has. The database keeps no row for an
-// empty list, so without this an empty list and a kind of record added by a newer
-// version of the app would look the same (and the app's upgrade, e.g. adding sample
-// records for a new feature, would never run).
-const SCHEMA = '$schema';
-const ORIGIN = crypto.randomUUID(); // this open copy of the app
+const ORIGIN = crypto.randomUUID(); // this open copy of the app: its own changes come back over Realtime and are ignored
 const SAVE_DELAY = 400;
 
 type Item = { id: string };
-type Row = { collection: string; id: string; data: unknown; sort: number; origin?: string | null; company_id?: string };
-type Key = { collection: string; id: string };
-type AnyDb = Record<string, unknown>;
 
 // ---------- Connection status, for the status corner ----------
 export type CloudStatus = 'local' | 'connecting' | 'online' | 'saving' | 'offline' | 'error';
@@ -62,19 +56,8 @@ export function useCloudStatus() {
 }
 
 // ---------- Ordering ----------
-// Each row keeps a sort number so lists come back in the same order. New records
-// get a number between their neighbours, so adding one never rewrites the rest.
-const sortOf = new Map<string, number>();
-const sk = (collection: string, id: string) => `${collection}\u0000${id}`;
-
-function sortFor(collection: string, list: Item[], i: number): number {
-  const before = i > 0 ? sortOf.get(sk(collection, list[i - 1].id)) : undefined;
-  const after = list.slice(i + 1).map((r) => sortOf.get(sk(collection, r.id))).find((n) => n !== undefined);
-  if (before === undefined && after === undefined) return i;
-  if (before === undefined) return after! - 1;
-  if (after === undefined) return before + 1;
-  return (before + after) / 2;
-}
+// Each row's sort number, so lists keep their order (see src/records.ts).
+const sortOf: Sorts = new Map();
 
 // ---------- The company ----------
 // Every row belongs to a company (supabase/migrations/…_companies.sql). A person
@@ -163,100 +146,21 @@ export async function isTeamMember(): Promise<boolean> {
 
 /** Every record in the database as a Db, or null when the database is still empty. */
 export async function loadDb(): Promise<Db | null> {
-  const out: AnyDb = {};
-  let known: string[] = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await cloud!
-      .from('records')
-      .select('collection,id,data,sort')
-      .eq('company_id', mine())
-      .order('collection')
-      .order('sort')
-      .order('id')
-      .range(from, from + page - 1);
-    if (error) throw error;
-    for (const r of data as Row[]) {
-      sortOf.set(sk(r.collection, r.id), r.sort);
-      if (r.collection === SCHEMA) known = r.data as string[];
-      else if (r.collection === META) out[r.id] = r.data;
-      else ((out[r.collection] ??= []) as unknown[]).push(r.data);
-    }
-    if (data.length < page) break;
-  }
-  for (const k of known) out[k] ??= [];
+  const out = await loadRecords(cloud!, mine(), sortOf);
   return Object.keys(out).length ? (out as unknown as Db) : null;
 }
 
-/** Works out which rows to write and delete to turn `prev` into `next`. */
-function diff(prev: AnyDb, next: AnyDb): { upserts: Row[]; deletes: Key[] } {
-  const upserts: Row[] = [];
-  const deletes: Key[] = [];
-  for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) {
-    const a = prev[k];
-    const b = next[k];
-    if (Array.isArray(a) || Array.isArray(b)) {
-      const before = new Map(((a ?? []) as Item[]).map((r) => [r.id, r] as const));
-      const list = (b ?? []) as Item[];
-      // Moved within the list? Then renumber the whole list (rare: drag to reorder).
-      const nextIds = new Set(list.map((r) => r.id));
-      const kept = list.filter((r) => before.has(r.id)).map((r) => r.id);
-      const order = ((a ?? []) as Item[]).filter((r) => nextIds.has(r.id)).map((r) => r.id);
-      const reordered = kept.some((id, i) => id !== order[i]);
-      list.forEach((r, i) => {
-        const old = before.get(r.id);
-        const changed = !old || (old !== r && JSON.stringify(old) !== JSON.stringify(r));
-        if (reordered) sortOf.set(sk(k, r.id), i);
-        else if (!old) sortOf.set(sk(k, r.id), sortFor(k, list, i));
-        if (changed || reordered) upserts.push({ collection: k, id: r.id, data: r, sort: sortOf.get(sk(k, r.id))!, origin: ORIGIN });
-        before.delete(r.id);
-      });
-      for (const id of before.keys()) {
-        deletes.push({ collection: k, id });
-        sortOf.delete(sk(k, id));
-      }
-    } else if (a !== b && JSON.stringify(a) !== JSON.stringify(b)) {
-      if (b === undefined) deletes.push({ collection: META, id: k });
-      else upserts.push({ collection: META, id: k, data: b, sort: 0, origin: ORIGIN });
-    }
-  }
-  const lists = (db: AnyDb) => Object.keys(db).filter((k) => Array.isArray(db[k])).sort();
-  if (lists(prev).join() !== lists(next).join()) {
-    upserts.push({ collection: SCHEMA, id: 'collections', data: lists(next), sort: 0, origin: ORIGIN });
-  }
-  return { upserts, deletes };
-}
+const diff = (prev: AnyDb, next: AnyDb) => diffRecords(prev, next, sortOf, ORIGIN);
 
-/** Records only owners and admins may change (supabase/migrations/20261128090000_plugin_admins.sql). */
-const adminOnly = (k: Key) => k.collection === 'installedPlugins' || (k.collection === META && k.id === 'plugins');
-
-async function write(changes: { upserts: Row[]; deletes: Key[] }) {
-  // Sent on their own: if the database refuses them (someone who isn't an admin), everything
-  // else still saves. The app doesn't offer these changes to non-admins anyway.
-  const admin = { upserts: changes.upserts.filter(adminOnly), deletes: changes.deletes.filter(adminOnly) };
-  await writeRows({ upserts: changes.upserts.filter((r) => !adminOnly(r)), deletes: changes.deletes.filter((d) => !adminOnly(d)) });
-  if (admin.upserts.length || admin.deletes.length) {
-    try {
-      await writeRows(admin);
-    } catch (e) {
-      console.warn('Only owners and admins can change plugins; that change was not saved.', e);
-    }
-  }
-}
-
-async function writeRows({ upserts, deletes }: { upserts: Row[]; deletes: Key[] }) {
-  for (let i = 0; i < upserts.length; i += 500) {
-    const rows = upserts.slice(i, i + 500).map((r) => ({ ...r, company_id: mine() }));
-    const { error } = await cloud!.from('records').upsert(rows, { onConflict: 'company_id,collection,id' });
-    if (error) throw error;
-  }
-  const byCollection = new Map<string, string[]>();
-  for (const d of deletes) byCollection.set(d.collection, [...(byCollection.get(d.collection) ?? []), d.id]);
-  for (const [collection, ids] of byCollection) {
-    for (let i = 0; i < ids.length; i += 200) {
-      const { error } = await cloud!.from('records').delete().eq('company_id', mine()).eq('collection', collection).in('id', ids.slice(i, i + 200));
-      if (error) throw error;
-    }
+async function write(changes: Changes) {
+  // Changes only admins may make (adminOnly in src/records.ts, is_admin_record in the database)
+  // go last, on their own: if refused (someone who isn't an admin), everything else still saves.
+  // The app doesn't offer these changes to non-admins anyway.
+  try {
+    await writeChanges(cloud!, mine(), changes);
+  } catch (e) {
+    if (e instanceof AdminOnlyRefused) console.warn(e.message);
+    else throw e;
   }
 }
 
@@ -282,7 +186,8 @@ function applyRow(db: AnyDb, change: { type: 'upsert'; row: Row } | { type: 'del
     const list = db[collection] as Item[] | undefined;
     return list?.some((r) => r.id === id) ? { ...db, [collection]: list.filter((r) => r.id !== id) } : db;
   }
-  const { collection, id, data, sort } = change.row;
+  const { collection, id, data } = change.row;
+  const sort = change.row.sort ?? 0;
   if (collection === META) return { ...db, [id]: data };
   const list = ((db[collection] ?? []) as Item[]).filter((r) => r.id !== id);
   let at = list.findIndex((r) => (sortOf.get(sk(collection, r.id)) ?? Infinity) > sort);
@@ -290,15 +195,16 @@ function applyRow(db: AnyDb, change: { type: 'upsert'; row: Row } | { type: 'del
   return { ...db, [collection]: [...list.slice(0, at), data as Item, ...list.slice(at)] };
 }
 
-/**
- * Keeps the database in step with the app's Db. `apply` merges a change from
- * elsewhere into the app's state (without adding it to undo).
- */
 let flushPending: () => Promise<void> = async () => {};
 /** Saves any change still waiting to be sent (e.g. before signing out). */
 export const savePending = () => flushPending();
 
-export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void) {
+/**
+ * Keeps the database in step with the app's Db. `apply` merges a change from
+ * elsewhere into the app's state (without adding it to undo); `prepare` turns data
+ * loaded from the database into the app's (upgrades, missing lists), as on first load.
+ */
+export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepare: (loaded: Db) => Db) {
   const synced = useRef<AnyDb>(db as unknown as AnyDb); // what the database holds, as far as we know
   const latest = useRef(db);
   latest.current = db;
@@ -334,7 +240,7 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void) {
   useEffect(() => {
     if (!cloud) return;
     const merge = (change: Parameters<typeof applyRow>[1]) => {
-      if (change.type === 'upsert') sortOf.set(sk(change.row.collection, change.row.id), change.row.sort);
+      if (change.type === 'upsert') sortOf.set(sk(change.row.collection, change.row.id), change.row.sort ?? 0);
       synced.current = applyRow(synced.current, change);
       apply((d) => applyRow(d as unknown as AnyDb, change) as unknown as Db);
       if (change.type === 'delete') sortOf.delete(sk(change.key.collection, change.key.id));
@@ -345,7 +251,8 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'records', filter: `company_id=eq.${mine()}` }, (p) => {
         if (p.eventType === 'DELETE') {
           // Deletes skip filters and access rules, so they arrive from every company:
-          // only act on our own (the key always includes the company).
+          // only act on our own (the key always includes the company). The agent server's
+          // realtimeBus (src/agent/http.ts) does the same.
           const old = p.old as Partial<Row>;
           if (old.company_id === companyId && old.collection && old.id) merge({ type: 'delete', key: { collection: old.collection, id: old.id } });
           return;
@@ -363,8 +270,10 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void) {
           try {
             const fresh = await loadDb();
             if (fresh) {
+              // what the database holds; the upgrades prepare() adds are saved by the next save
               synced.current = fresh as unknown as AnyDb;
-              apply(() => fresh);
+              const ready = prepare(fresh);
+              apply(() => ready);
             }
           } catch {
             /* stay on what we have; the next change will retry */

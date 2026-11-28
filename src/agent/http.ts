@@ -7,7 +7,8 @@
 // admins. The server never holds a secret key.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelcontextprotocol/server';
-import type { Db } from '../data';
+import { withEveryList, type Db } from '../data';
+import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases } from '../plugins/installed';
@@ -19,13 +20,7 @@ export interface AgentEnv {
   supabaseKey?: string; // the publishable key: safe anywhere, the access rules protect the data
 }
 
-const META = '$meta';
-const SCHEMA = '$schema';
 const ORIGIN = 'agent';
-
-type Row = { collection: string; id: string; data: unknown; sort: number };
-type Item = { id: string };
-type AnyDb = Record<string, unknown>;
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
@@ -50,67 +45,30 @@ const unauthorized = (request: Request, error: string, description: string) =>
     'www-authenticate': `Bearer resource_metadata="${metadataUrl(request)}", error="${error}", error_description="${description}"`,
   });
 
-/** The company's records as a Db, plus each list's highest sort number (for adding records). */
-async function loadCompany(sb: SupabaseClient, companyId: string) {
-  const out: AnyDb = {};
-  const maxSort = new Map<string, number>();
-  let known: string[] = [];
-  const page = 1000;
-  for (let from = 0; ; from += page) {
-    const { data, error } = await sb
-      .from('records').select('collection,id,data,sort').eq('company_id', companyId)
-      .order('collection').order('sort').order('id').range(from, from + page - 1);
-    if (error) throw new Error(error.message);
-    for (const r of data as Row[]) {
-      if (r.collection === SCHEMA) known = r.data as string[];
-      else if (r.collection === META) out[r.id] = r.data;
-      else {
-        ((out[r.collection] ??= []) as unknown[]).push(r.data);
-        maxSort.set(r.collection, Math.max(maxSort.get(r.collection) ?? -Infinity, r.sort));
-      }
-    }
-    if (data.length < page) break;
-  }
-  for (const k of known) out[k] ??= [];
-  // older data may not have every list yet; tools read them all
-  for (const k of ['jobs', 'people', 'accounts', 'memberships', 'jobLinks', 'costCodes', 'team', 'budgets', 'budgetLines', 'invoices', 'payments', 'bills', 'bidPackages', 'bids', 'expenses', 'tasks', 'scheduleEntries', 'docs', 'activity']) out[k] ??= [];
-  return { db: out as unknown as Db, known, maxSort };
-}
-
-/** Writes the records that differ between two versions of the data (lists only, which is all tools change). */
-async function saveChanges(sb: SupabaseClient, companyId: string, prev: AnyDb, next: AnyDb, known: string[], maxSort: Map<string, number>) {
-  const upserts: (Row & { company_id: string; origin: string })[] = [];
-  const deletes: { collection: string; id: string }[] = [];
-  for (const k of Object.keys(next)) {
-    const a = (prev[k] ?? []) as Item[];
-    const b = next[k];
-    if (!Array.isArray(b) || a === b) continue;
-    const before = new Map(a.map((r) => [r.id, r] as const));
-    for (const r of b as Item[]) {
-      const old = before.get(r.id);
-      if (!old || (old !== r && JSON.stringify(old) !== JSON.stringify(r))) {
-        const sort = old ? undefined : (maxSort.get(k) ?? -1) + 1;
-        if (sort !== undefined) maxSort.set(k, sort);
-        upserts.push({ company_id: companyId, collection: k, id: r.id, data: r, sort: sort ?? 0, origin: ORIGIN });
-      }
-      before.delete(r.id);
-    }
-    for (const id of before.keys()) deletes.push({ collection: k, id });
-  }
-  const lists = Object.keys(next).filter((k) => Array.isArray(next[k]));
-  const missing = lists.filter((k) => !known.includes(k));
-  if (missing.length) upserts.push({ company_id: companyId, collection: SCHEMA, id: 'collections', data: [...known, ...missing].sort(), sort: 0, origin: ORIGIN });
-  for (const row of upserts) {
-    // a changed record keeps its place in the list: only send sort for new ones
-    const { sort, ...rest } = row;
-    const isNew = !((prev[row.collection] ?? []) as Item[]).some((r) => r.id === row.id);
-    const { error } = await sb.from('records').upsert(isNew || row.collection === SCHEMA ? row : rest, { onConflict: 'company_id,collection,id' });
-    if (error) throw new Error(error.message);
-  }
-  for (const d of deletes) {
-    const { error } = await sb.from('records').delete().eq('company_id', companyId).eq('collection', d.collection).eq('id', d.id);
-    if (error) throw new Error(error.message);
-  }
+/**
+ * Loads the company's data and builds the tools' context: every read and write goes through `sb`,
+ * as the signed-in person. Saving uses the same record sync as the app (src/records.ts), so lists,
+ * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
+ */
+export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user']): Promise<AgentContext> {
+  const sorts: Sorts = new Map();
+  let stored = await loadRecords(sb, company.id, sorts); // what the database holds
+  const db = withEveryList(stored as unknown as Db); // older data may not have every list yet; tools read them all
+  return {
+    db,
+    plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)),
+    company,
+    user,
+    save: async (next) => {
+      await writeChanges(sb, company.id, diffRecords(stored, next as unknown as AnyDb, sorts, ORIGIN));
+      stored = next as unknown as AnyDb;
+    },
+    rpc: async <T,>(fn: string, args?: Record<string, unknown>) => {
+      const { data, error } = await sb.rpc(fn, { company: company.id, ...args });
+      if (error) throw new Error(error.message);
+      return data as T;
+    },
+  };
 }
 
 /** The MCP side of one request for a signed-in person's company. `bus` carries change notifications to agents listening for them. */
@@ -146,7 +104,7 @@ function realtimeBus(sb: SupabaseClient, companyId: string, token: string): Serv
           .channel(`agent:${companyId}:${crypto.randomUUID()}`)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'records', filter: `company_id=eq.${companyId}` }, (payload) => {
             const row = (payload.eventType === 'DELETE' ? payload.old : payload.new) as { collection?: string; id?: string; company_id?: string };
-            // deletes aren't filtered by Realtime: check the company ourselves
+            // deletes aren't filtered by Realtime: check the company ourselves (as useCloudSync in src/cloud.ts does)
             if (row.company_id && row.company_id !== companyId) return;
             eventsFor(row).forEach(publish);
           })
@@ -203,25 +161,12 @@ export async function handleAgentRequest(request: Request, env: AgentEnv): Promi
   const wanted = request.headers.get('x-buildtrack-company');
   const company = (companies.find((c) => c.id === wanted) ?? companies[0]) as { id: string; name: string };
 
-  let loaded: Awaited<ReturnType<typeof loadCompany>>;
+  let ctx: AgentContext;
   try {
-    loaded = await loadCompany(sb, company.id);
+    ctx = await agentContext(sb, company, user);
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }
-  const { db, known, maxSort } = loaded;
-  const ctx: AgentContext = {
-    db,
-    plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)),
-    company,
-    user,
-    save: (next) => saveChanges(sb, company.id, db as unknown as AnyDb, next as unknown as AnyDb, known, maxSort),
-    rpc: async <T,>(fn: string, args?: Record<string, unknown>) => {
-      const { data, error } = await sb.rpc(fn, { company: company.id, ...args });
-      if (error) throw new Error(error.message);
-      return data as T;
-    },
-  };
 
   return mcpHandlerFor(ctx, realtimeBus(sb, company.id, token)).fetch(request, { authInfo: { token, clientId: String(claims.client_id ?? 'buildtrack'), scopes: [], expiresAt: Number(claims.exp) || undefined } });
 }

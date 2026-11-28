@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { seed, sampleBids, sampleBilling, samplePayables, SAMPLE_VENDORS, type Db, type Account, type Person, type Membership, type JobLink, type TeamMember } from './data';
+import { seed, withEveryList, sampleBids, sampleBilling, samplePayables, SAMPLE_VENDORS, type Db, type Account, type Person, type Membership, type JobLink, type TeamMember } from './data';
 import { filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
 import { invoiceTotals } from './plugins/invoices/invoices';
@@ -25,6 +25,12 @@ export function parseDb(raw: string): Db {
   if (!db.activity) db.activity = seed().activity;
   return db;
 }
+
+/**
+ * Data loaded from the database, made ready for the app: the same upgrades as browser data
+ * (e.g. sample records for a newer feature) and every list present.
+ */
+export const fromCloud = (loaded: Db): Db => withEveryList(parseDb(JSON.stringify(loaded)));
 
 // Saved before payments were tracked. If the only invoices are the old samples, swap in the
 // fuller sample billing history; otherwise turn each paid invoice into one full payment.
@@ -101,7 +107,7 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
     const now = fn(h.now);
     return now === h.now ? h : { ...h, now };
   }), []);
-  useCloudSync(db, applyRemote);
+  useCloudSync(db, applyRemote, fromCloud);
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(db));
@@ -208,7 +214,7 @@ export function useLookups(): Lookups {
   return useMemo(() => buildLookups(db), [db]);
 }
 
-export function sameDayLabel(iso: string, now = new Date('2026-11-26T09:00:00')) {
+export function sameDayLabel(iso: string, now = new Date()) {
   const d = new Date(iso);
   const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
   if (days === 0) return 'Today';

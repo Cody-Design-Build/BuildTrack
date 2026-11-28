@@ -6,6 +6,9 @@
 --   collection 'installedPlugins'         the installed plugins themselves
 --   collection '$meta', id 'plugins'      which plugins are on, and role choices
 --
+-- The app and the agent server send these on their own so a refusal doesn't stop other saves:
+-- keep adminOnly() in src/records.ts in step with is_admin_record() below.
+--
 -- These are restrictive policies: they add to the company-member policies on records, so a
 -- row must pass both.
 

@@ -10,8 +10,10 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { readFileSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
-import { eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
+import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
+import { diffRecords, writeChanges, type AnyDb } from '../src/records';
+import { FakeSupabase } from './fake-supabase';
 
 let failures = 0;
 const check = (ok: unknown, what: string) => {
@@ -19,25 +21,58 @@ const check = (ok: unknown, what: string) => {
   if (!ok) failures++;
 };
 
-/** A connected client for a company whose data is `store.db`; saves go back into `store`. */
-type Store = { db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[] };
+/**
+ * A connected client for a company whose data is `store.db`. With `cloud`, the company's data is
+ * in a fake Supabase `records` table and every request loads and saves it exactly as the agent
+ * server does (agentContext, src/records.ts); `store.db` then reads the table back. Without, saves
+ * go straight back into `store.db`.
+ */
+type Store = { db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[]; cloud?: FakeSupabase };
 type ConnectOptions = { modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
 
+const USER = { email: 'dana@example.com', name: 'Dana Cole' };
+const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
+  (store.rpcs ??= []).push({ fn, args });
+  const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
+  return fn === 'company_team' ? team : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
+};
+
+/** The company's rows read back into a Db, written independently of src/records.ts so it checks it. */
+function snapshot(fake: FakeSupabase, companyId: string): Db {
+  const out: Record<string, unknown> = {};
+  const rows = fake.of(companyId).sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const k of (rows.find((r) => r.collection === '$schema')?.data as string[] | undefined) ?? []) out[k] = [];
+  for (const r of rows) {
+    if (r.collection === '$meta') out[r.id] = r.data;
+    else if (r.collection !== '$schema') ((out[r.collection] ??= []) as unknown[]).push(r.data);
+  }
+  return out as unknown as Db;
+}
+
+/** A store whose data lives in a fake Supabase, uploaded the way the app uploads a new company's data. */
+async function cloudStore(db: Db): Promise<Store> {
+  const store: Store = { db } as Store;
+  const fake = new FakeSupabase((fn, args) => fakeRpc(store)(fn, args));
+  await writeChanges(fake.client, 'c1', diffRecords({}, db as unknown as AnyDb, new Map(), 'test'));
+  Object.defineProperty(store, 'db', { get: () => snapshot(fake, 'c1'), set: () => { throw new Error('change a cloud store through tools'); } });
+  store.cloud = fake;
+  return store;
+}
+
 async function connect(store: Store, o: ConnectOptions = {}) {
-  const ctx = (): AgentContext => ({
-    db: store.db,
-    plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
-    company: { id: 'c1', name: store.db.companyName },
-    user: { email: 'dana@example.com', name: 'Dana Cole' },
-    save: async (next) => void (store.db = next),
-    rpc: async <T,>(fn: string, args?: Record<string, unknown>) => {
-      (store.rpcs ??= []).push({ fn, args });
-      const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
-      return (fn === 'company_team' ? team : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null) as T;
-    },
-  });
+  const ctx = async (): Promise<AgentContext> => {
+    if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, USER);
+    return {
+      db: store.db,
+      plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
+      company: { id: 'c1', name: store.db.companyName },
+      user: USER,
+      save: async (next) => void (store.db = next),
+      rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(store)(fn, args) as T,
+    };
+  };
   // a fresh server for every request, as on Vercel
-  const fetch = (url: string | URL, init?: RequestInit) => mcpHandlerFor(ctx(), o.bus).fetch(new Request(url, init));
+  const fetch = async (url: string | URL, init?: RequestInit) => mcpHandlerFor(await ctx(), o.bus).fetch(new Request(url, init));
   const client = new Client(
     { name: 'test', version: '1.0.0' },
     {
@@ -151,7 +186,9 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
 // ── Changing data ──────────────────────────────────────────────────────────────────────────
 {
-  const st: Store = { db: { ...store.db, plugins: undefined } };
+  // loaded from and saved to a (fake) database, as the agent server does
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
   const c = await connect(st); // no confirmation forms: the agent has to ask in the conversation
   const job = st.db.jobs.find((j) => j.status === 'In Progress') ?? st.db.jobs[0];
   const code = st.db.costCodes[0].id;
@@ -235,10 +272,19 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(!(await (await connect(st)).listTools()).tools.some((t) => t.name === 'award_bid'), 'with Bills off, the bid tools are gone on the next request');
   await call(c, 'set_plugin', { pluginId: 'buildtrack.bills', on: true });
   check(normalizeChoices(st.db.plugins).off.length === 0, 'turning it back on needs no confirmation');
+  check(Array.isArray((fake.row('c1', '$meta', 'plugins')?.data as { off?: string[] })?.off), 'set_plugin saves the plugin choices to the database');
   check((await call(c, 'set_company_theme', { theme: 'nope', confirmed: true })).error.includes('No theme'), 'set_company_theme refuses an unknown theme');
   const theme = settings.data.themes[1].id;
   check((await call(c, 'set_company_theme', { theme, mode: 'dark', confirmed: true })).data?.companyTheme.theme === theme && st.db.companyLook?.mode === 'dark', 'set_company_theme sets the company theme');
   check((await call(c, 'set_company_details', { licenceNumber: '999', confirmed: true })).data?.licenceNumber === '999', 'set_company_details changes the licence number');
+  check(fake.row('c1', '$meta', 'companyLicense')?.data === '999', 'set_company_details saves the licence number to the database');
+  await call(c, 'set_company_details', { name: 'Acme Builders', confirmed: true });
+  check(fake.row('c1', '$meta', 'companyName')?.data === 'Acme Builders' && (await call(c, 'company_overview')).data?.company === 'Acme Builders', 'set_company_details saves the company name, and the next request reads it');
+  await call(c, 'set_company_details', { licenceNumber: '', confirmed: true });
+  check(!fake.row('c1', '$meta', 'companyLicense'), 'clearing the licence number deletes its row');
+  check(fake.row('c1', '$meta', 'companyLook') !== undefined, 'set_company_theme saves the company theme to the database');
+  await call(c, 'set_company_theme', { remove: true, confirmed: true });
+  check(!fake.row('c1', '$meta', 'companyLook') && st.db.companyLook === undefined, 'removing the company theme deletes its row');
   check((await call(c, 'list_members')).data?.team.length === 2, 'list_members reads the team through the database');
   await call(c, 'invite_member', { email: 'Sam@Example.com', role: 'admin', confirmed: true });
   check(st.rpcs?.some((r) => r.fn === 'invite_member' && r.args?.invite_email === 'sam@example.com' && r.args.invite_role === 'admin'), 'invite_member calls invite_member as the person');
@@ -246,6 +292,18 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   await call(c, 'set_member_role', { email: 'dana@example.com', role: 'remove', confirmed: true });
   check(st.rpcs?.some((r) => r.fn === 'set_member_role' && r.args?.member === 'u-dana' && r.args.new_role === null), 'set_member_role removes with a null role');
   const toolInfo = (await c.listTools()).tools.find((t) => t.name === 'record_payment');
+
+  // saving: batches, and records that keep their place keep their sort number
+  const before = { ...fake.calls };
+  await call(c, 'create_task', { name: 'Order glass', jobId: newJob.data.id });
+  check(fake.calls.upsert - before.upsert <= 2 && fake.calls.delete === before.delete, 'one tool call saves in one or two batches');
+  const taskRow = fake.of('c1').find((r) => r.collection === 'tasks' && (r.data as { name: string }).name === 'Order glass')!;
+  const lastTask = Math.max(...fake.of('c1').filter((r) => r.collection === 'tasks' && r !== taskRow).map((r) => r.sort));
+  check(taskRow.sort > lastTask && taskRow.origin === 'agent', 'a new record goes at the end of its list, marked as the agent\'s');
+  fake.rows.set(`c1\u0000tasks\u0000${taskRow.id}`, { ...taskRow, sort: 12345 }); // someone reorders it meanwhile
+  await call(c, 'complete_task', { taskId: taskRow.id });
+  const doneRow = fake.row('c1', 'tasks', taskRow.id)!;
+  check((doneRow.data as { done?: boolean }).done && doneRow.sort === 12345, 'a changed record keeps its sort number');
   check(toolInfo?.annotations?.destructiveHint === true && JSON.stringify(toolInfo.inputSchema).includes('confirmed'), 'tools that ask first are marked and take confirmed');
 }
 

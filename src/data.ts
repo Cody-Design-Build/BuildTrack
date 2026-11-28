@@ -699,6 +699,19 @@ export function seed(): Db {
   return { ...withBills, ...sampleBids(withBills) };
 }
 
+let lists: string[] | undefined;
+/**
+ * The data with every list the app knows (the lists in seed()) present, empty when missing. Data
+ * saved by older versions, and the database (which keeps no rows for an empty list), can lack
+ * some; the app and the agent tools read them all.
+ */
+export function withEveryList(db: Db): Db {
+  lists ??= Object.entries(seed()).filter(([, v]) => Array.isArray(v)).map(([k]) => k);
+  const full = db as unknown as Record<string, unknown>;
+  const missing = lists.filter((k) => !Array.isArray(full[k]));
+  return missing.length ? ({ ...full, ...Object.fromEntries(missing.map((k) => [k, []])) } as unknown as Db) : db;
+}
+
 /** Extra subcontractors so sample bid packages have competing bids. */
 export const SAMPLE_VENDORS: Account[] = [
   acc('v6', ['Vendor', 'Subcontractor'], 'Brightline Electric', '#ca8a04', { phone: '(510) 555-0164', email: 'bids@example.com', trade: 'Electrical' }),
