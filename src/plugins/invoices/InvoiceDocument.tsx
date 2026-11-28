@@ -4,9 +4,9 @@ import { Fragment } from 'react';
 import type { Lookups } from '../../lookups';
 import { money } from '../../model';
 import type { Db } from '../../data';
-import type { Invoice } from './types';
+import type { Invoice } from '../../core/money-in/types';
 import { budgetLabel } from '../../core/money-in/budgets';
-import { invoiceMoney, invoicePayments, invoiceTotals, weightedPct, type InvoiceRow } from './invoices';
+import { invoiceMoney, invoicePayments, invoiceTotals, weightedPct, type InvoiceRow } from '../../core/money-in/invoices';
 
 const longDate = (ymd?: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const cents = (n: number) => money(n, true);

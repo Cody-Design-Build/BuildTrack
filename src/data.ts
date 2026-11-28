@@ -1,5 +1,4 @@
-import type { Budget, BudgetLine, CostCode } from './core/money-in/types';
-import type { Invoice } from './plugins/invoices/types';
+import type { Budget, BudgetLine, CostCode, Invoice } from './core/money-in/types';
 import type { Bill } from './plugins/bills/types';
 import type { Bid, BidPackage } from './plugins/bids/types';
 import type { Expense } from './plugins/expenses/types';

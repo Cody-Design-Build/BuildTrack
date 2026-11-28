@@ -8,7 +8,7 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { Account, Db, Job } from '../data';
-import type { Payable } from '../payable';
+import type { Payable } from '../core/payable';
 
 export interface PluginNavItem {
   to: string;
@@ -190,7 +190,7 @@ export interface Plugin<D extends Db = Db> {
   quickAdd?: QuickAddItem[];
 
   /**
-   * Its documents that take payments (src/payable.ts). Payments are the kernel's records
+   * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
    * (`payments`), not a plugin's: agents can read them while a plugin with `payable` is on.
    */
   payable?: Payable<any>; // any kind of document

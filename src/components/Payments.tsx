@@ -1,6 +1,6 @@
 // Recording and listing payments: money received against customer invoices, and money paid
 // out against vendor bills. Both use the same records, form and table; the plugin passes its
-// `Payable` (src/payable.ts) saying how its documents take payments.
+// `Payable` (src/core/payable.ts) saying how its documents take payments.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '../store';
 import { fmtDate, money, todayYmd } from '../model';
 import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../data';
-import { deletePayablePayment, payableMoney, recordPayablePayment, type Payable, type PayableDoc } from '../payable';
+import { deletePayablePayment, payableMoney, recordPayablePayment, type Payable, type PayableDoc } from '../core/payable';
 
 /**
  * When money moved, for a list row: "Nov 24, 2026", or "2 payments · last Nov 24, 2026".

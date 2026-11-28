@@ -1,5 +1,6 @@
-// Money in: proposals and change orders (budgets, each with its own lines), and the cost codes
-// every money record is coded to. Core's: the Budgets screens, Invoices, Bids and job costing all use them.
+// Money in: proposals and change orders (budgets, each with its own lines), progress invoices
+// against them, and the cost codes every money record is coded to. Core's: the Budgets and Invoices
+// screens, Bids and job costing all use them.
 import type { StoredFile } from '../../data';
 
 export const COST_TYPES = ['Labor', 'Materials', 'Subcontractor', 'Other'] as const;
@@ -89,3 +90,32 @@ export const DEFAULT_COST_CODES: CostCode[] = [
   { id: 'cc-fixtures', number: '18', name: 'Fixtures' },
   { id: 'cc-general', number: '99', name: 'General' },
 ];
+
+// Invoices: progress bills to the customer.
+
+export const INVOICE_STATUSES = ['Draft', 'Sent', 'Paid', 'Void'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+/**
+ * A progress bill to the customer. It bills percentages of the lines of one or more approved
+ * budgets (e.g. the original proposal and two change orders). For each line it stores the
+ * percent complete TO DATE; what this invoice bills is that minus what earlier invoices billed.
+ */
+export interface Invoice {
+  id: string;
+  jobId: string;
+  number: string; // e.g. "12-2"
+  title: string;
+  status: InvoiceStatus;
+  partyId: string;
+  date: string; // yyyy-mm-dd, the invoice date
+  due: string; // yyyy-mm-dd
+  notes: string;
+  budgetIds: string[]; // approved budgets this invoice bills against, in order
+  progress: Record<string, number>; // budget line id → percent complete to date (0–100)
+  billedFrom?: Record<string, number>; // percent billed before this invoice, frozen when it was sent
+  detail: 'lines' | 'groups'; // how much the customer sees on the document
+  created: string; // ISO datetime
+  updated: string; // ISO datetime
+  statusDates?: Partial<Record<InvoiceStatus, string>>;
+}

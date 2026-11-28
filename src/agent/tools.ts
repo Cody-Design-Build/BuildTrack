@@ -10,7 +10,7 @@ const KERNEL_COLLECTIONS = ['team', 'costCodes'];
 
 /**
  * The Db lists agents can read: BuildTrack's own plus those of the plugins that are on, and
- * payments (the kernel's, src/payable.ts) while a plugin whose documents take them is on.
+ * payments (the kernel's, src/core/payable.ts) while a plugin whose documents take them is on.
  */
 export function readableCollections(ctx: Pick<AgentContext, 'plugins'>): string[] {
   const payments = ctx.plugins.some((p) => p.payable) ? ['payments'] : [];
