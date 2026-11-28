@@ -1,39 +1,11 @@
 /* Category colours and the accent colour.
  *
- * Every theme defines ten named colours (--c-red … --c-gray) in its own
- * palette, for statuses, task types, avatars and other colour-coded labels.
- * src/colors.ts maps stored hex colours onto these, so they follow the theme
- * instead of showing as bright Tailwind primaries.
- *
- * Same cascade rule as themes.css: each theme sets every slot in both modes.
+ * Every theme has ten named colours (--c-red … --c-gray) in its own palette,
+ * for statuses, task types, avatars and other colour-coded labels, written with
+ * its other colours by src/theming/engine.ts (in both modes, filling in any the
+ * theme leaves out). src/colors.ts maps stored hex colours onto these, so they
+ * follow the theme instead of showing as bright Tailwind primaries.
  */
-
-/* ---------- BuildTrack: the Tailwind hues, toned down ---------- */
-:root,
-[data-theme='buildtrack'] {
-  --c-red: oklch(0.58 0.15 25);
-  --c-orange: oklch(0.63 0.14 48);
-  --c-amber: oklch(0.68 0.12 78);
-  --c-green: oklch(0.58 0.11 152);
-  --c-teal: oklch(0.58 0.08 185);
-  --c-cyan: oklch(0.62 0.09 220);
-  --c-blue: oklch(0.56 0.12 258);
-  --c-purple: oklch(0.55 0.13 295);
-  --c-pink: oklch(0.6 0.13 345);
-  --c-gray: oklch(0.58 0.015 286);
-}
-[data-theme='buildtrack'][data-mode='dark'] {
-  --c-red: oklch(0.72 0.13 22);
-  --c-orange: oklch(0.75 0.12 52);
-  --c-amber: oklch(0.8 0.11 82);
-  --c-green: oklch(0.75 0.11 152);
-  --c-teal: oklch(0.75 0.08 185);
-  --c-cyan: oklch(0.77 0.08 220);
-  --c-blue: oklch(0.72 0.1 258);
-  --c-purple: oklch(0.72 0.11 300);
-  --c-pink: oklch(0.74 0.11 345);
-  --c-gray: oklch(0.68 0.015 286);
-}
 
 /* ---------- Accent colour ----------
  * Settings → Appearance can swap the theme's own accent for one of its

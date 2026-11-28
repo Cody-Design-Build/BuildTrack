@@ -1,7 +1,7 @@
 // The themes BuildTrack ships with, grouped for Settings → Appearance. Each is a
 // starting point: pick one, then change anything under Customize.
 import { omarchyTheme } from '../omarchy';
-import type { ThemeDefinition } from '../types';
+import type { ThemeDefinition, ThemeStyle } from '../types';
 import { BUILTIN_THEMES } from './builtin';
 import { OMARCHY_THEMES } from './omarchy-data';
 
@@ -13,27 +13,19 @@ export interface ThemePack {
   themes: ThemeDefinition[];
 }
 
-const builtin = (...ids: string[]) => ids.map((id) => BUILTIN_THEMES.find((t) => t.id === id)!).filter(Boolean);
-
-/** What each terminal theme looks like (the Omarchy colours files don't say). */
-const TERMINAL_NOTES: Record<string, string> = {
-  'omarchy-tokyo-night': 'Terminal · deep navy and soft blue',
-  'omarchy-osaka-jade': 'Terminal · dark jade green',
-  'omarchy-gruvbox': 'Terminal · warm retro browns',
-  'omarchy-flexoki-light': 'Terminal · ink on warm paper',
-};
-
-/** Grouped by style. Each theme brings its own colours, font and corners. */
-export const THEME_PACKS: ThemePack[] = [
-  { id: 'clean', name: 'Clean', note: 'Crisp and businesslike, with small corners.', themes: builtin('buildtrack', 'graphite', 'blueprint', 'concrete', 'hi-vis') },
-  { id: 'soft', name: 'Soft', note: 'Rounded corners and a rounded font.', themes: builtin('sage', 'kraft', 'walnut', 'lilac') },
-  {
-    id: 'terminal',
-    name: 'Terminal',
-    note: 'Monospaced and square, from the Omarchy desktop.',
-    themes: OMARCHY_THEMES.map((t) => ({ ...omarchyTheme(t.toml, t.id, t.name), note: TERMINAL_NOTES[t.id] ?? 'Terminal' })),
-  },
+const SHIPPED: ThemeDefinition[] = [
+  ...BUILTIN_THEMES,
+  ...OMARCHY_THEMES.map((t) => ({ ...omarchyTheme(t.toml, t.id, t.name), note: t.note, style: t.style })),
 ];
+
+/** The groups, in order; each theme's `style` says which it's in. Each theme brings its own colours, font and corners. */
+const STYLES: { id: ThemeStyle; name: string; note: string }[] = [
+  { id: 'clean', name: 'Clean', note: 'Crisp and businesslike, with small corners.' },
+  { id: 'soft', name: 'Soft', note: 'Rounded corners and a rounded font.' },
+  { id: 'terminal', name: 'Terminal', note: 'Monospaced and square, from the Omarchy desktop.' },
+];
+
+export const THEME_PACKS: ThemePack[] = STYLES.map((s) => ({ ...s, themes: SHIPPED.filter((t) => t.style === s.id) }));
 
 /**
  * Themes that were removed, and the closest one still shipped. Saved looks, presets

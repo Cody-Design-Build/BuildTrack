@@ -12,14 +12,27 @@ import type { Accent, ColorKey, ColorOverrides, Corners, FontChoice, Look, Mode,
 import { RETIRED_THEMES } from './theming/packs';
 
 export type { Accent, Corners, FontChoice, Look, Mode, Preset };
-/** @deprecated use Look */
-export type Appearance = Look;
 
-export const CORNERS: { id: Corners; name: string; note: string; px: number }[] = [
-  { id: 'sharp', name: 'Sharp', note: 'Nearly square', px: 2 },
-  { id: 'standard', name: 'Standard', note: 'Slightly rounded', px: 6 },
-  { id: 'round', name: 'Round', note: 'Soft and rounded', px: 12 },
-];
+/**
+ * Settings → Appearance → Corners, for a theme: Sharp and Round are fixed sizes; Standard is the
+ * theme's own suggestion when it has one (Soft: round, Terminal: square), else 6px.
+ */
+export function cornerOptions(theme: ThemeDefinition | undefined): { id: Corners; label: string; note: string; px: number }[] {
+  const own = theme?.radius;
+  return [
+    { id: 'sharp', label: 'Sharp', note: 'Nearly square', px: 2 },
+    own === undefined
+      ? { id: 'standard', label: 'Standard', note: 'Slightly rounded', px: 6 }
+      : { id: 'standard', label: "Theme's", note: `${own}px, as ${theme!.name} suggests`, px: own },
+    { id: 'round', label: 'Round', note: 'Soft and rounded', px: 12 },
+  ];
+}
+const CORNER_IDS: Corners[] = ['sharp', 'standard', 'round'];
+
+/** The look's corner size in px: an exact size beats everything, else the Corners choice for its theme. */
+export function lookRadius(look: Look, theme = lookTheme(look)): number {
+  return look.radius ?? cornerOptions(theme).find((c) => c.id === look.corners)!.px;
+}
 
 export const ACCENTS: { id: Accent; name: string }[] = [
   { id: 'theme', name: "Theme's own" },
@@ -93,7 +106,7 @@ export function cleanLook(a: Partial<Look> | undefined): Look {
     theme: typeof x.theme === 'string' && /^[a-z0-9-]+$/.test(x.theme) && x.theme !== 'look' ? (RETIRED_THEMES[x.theme] ?? x.theme) : DEFAULT_LOOK.theme,
     mode: x.mode === 'dark' || x.mode === 'system' || x.mode === 'light' ? x.mode : DEFAULT_LOOK.mode,
     accent: ACCENTS.some((a) => a.id === x.accent) ? x.accent! : DEFAULT_LOOK.accent,
-    corners: CORNERS.some((c) => c.id === x.corners) ? x.corners! : DEFAULT_LOOK.corners,
+    corners: CORNER_IDS.includes(x.corners as Corners) ? x.corners! : DEFAULT_LOOK.corners,
     ...(typeof x.radius === 'number' && x.radius >= 0 && x.radius <= 24 ? { radius: Math.round(x.radius) } : {}),
     font: FONT_CHOICES.includes(x.font as FontChoice) ? (x.font as FontChoice) : DEFAULT_LOOK.font,
     ...(x.numbers === 'mono' ? { numbers: 'mono' as const } : {}),
@@ -126,14 +139,6 @@ export function resolveMode(mode: Mode): 'light' | 'dark' {
 }
 
 /** The theme with the look's colour changes on top. */
-/**
- * The exact corner size in px, if any: the person's own, or else the theme's suggestion while
- * they've left Corners on Standard. Undefined means the Corners choice's CSS applies.
- */
-export function lookRadius(look: Look, theme = lookTheme(look)): number | undefined {
-  return look.radius ?? (look.corners === 'standard' ? theme?.radius : undefined);
-}
-
 export function lookTheme(look: Look): ThemeDefinition | undefined {
   const base = findTheme(look.theme) ?? findTheme(DEFAULT_LOOK.theme);
   if (!base || !look.colors) return base;
@@ -155,11 +160,8 @@ function apply() {
   root.classList.toggle('dark', mode === 'dark');
   if (look.accent === 'theme') delete root.dataset.accent;
   else root.dataset.accent = look.accent;
-  if (look.corners === 'standard') delete root.dataset.corners;
-  else root.dataset.corners = look.corners;
   const radius = lookRadius(look, theme);
-  if (radius !== undefined) root.style.setProperty('--radius', `${radius}px`);
-  else root.style.removeProperty('--radius');
+  root.style.setProperty('--radius', `${radius}px`);
   if (look.numbers === 'mono') root.dataset.numbers = 'mono';
   else delete root.dataset.numbers;
   const font = fontStack(look.font === 'theme' ? theme?.font : look.font);

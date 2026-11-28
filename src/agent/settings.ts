@@ -23,7 +23,7 @@ const plugin = (db: Db, id: string) => {
   return p;
 };
 
-const themes = () => THEME_PACKS.flatMap((pack) => pack.themes.map((t) => ({ id: t.id, name: t.name, style: pack.name, note: t.note })));
+const themes = () => THEME_PACKS.flatMap((pack) => pack.themes).map((t) => ({ id: t.id, name: t.name, style: t.style, note: t.note }));
 
 function pluginStates(ctx: Pick<AgentContext, 'db'>) {
   const choices = normalizeChoices(ctx.db.plugins);

@@ -1,7 +1,9 @@
 import { Book, ChartPie, FileText, Folder } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
-import { Documents, Placeholder, Reports } from '../../pages/Other';
+import { Placeholder } from '../../components/Placeholder';
+import { Documents } from './Documents';
+import { Reports } from './Reports';
 
 export default definePlugin({
   ...base,

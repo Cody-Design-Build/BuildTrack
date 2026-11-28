@@ -1,0 +1,37 @@
+import { PageHeader } from '../../components/Layout';
+import { useStore, money } from '../../store';
+import { JOB_STATUSES } from '../../data';
+import { tone } from '../../colors';
+
+export function Reports() {
+  const { db } = useStore();
+  const active = db.jobs.filter((j) => j.status !== 'Completed');
+  return (
+    <div className="page scroll">
+      <PageHeader title="Reports" />
+      <div className="detail">
+        <div className="stat-grid">
+          <div className="card stat"><span className="stat-label">Active jobs</span><b>{active.length}</b></div>
+          <div className="card stat"><span className="stat-label">Contract value</span><b>{money(active.reduce((s, j) => s + j.total, 0))}</b></div>
+          <div className="card stat"><span className="stat-label">People</span><b>{db.people.length}</b></div>
+          <div className="card stat"><span className="stat-label">Accounts</span><b>{db.accounts.length}</b></div>
+        </div>
+        <section className="card">
+          <div className="card-head"><h2>Jobs by status</h2></div>
+          <div className="card-body">
+            {JOB_STATUSES.map((s) => {
+              const n = db.jobs.filter((j) => j.status === s.name).length;
+              return (
+                <div key={s.name} className="bar-row">
+                  <span className="bar-label">{s.name}</span>
+                  <span className="bar-track"><span className="bar-fill" style={{ width: `${(n / Math.max(1, db.jobs.length)) * 100}%`, background: tone(s.color) }} /></span>
+                  <span className="bar-n">{n}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
