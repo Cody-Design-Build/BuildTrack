@@ -4,14 +4,13 @@ import { linePrice } from '../../model';
 import type { Db } from '../../data';
 import { DEFAULT_DISPLAY, type Budget, type BudgetLine } from '../money-in/types';
 import { approvedBefore, budgetLabel, totals } from '../money-in/budgets';
-import { companyOf, localYmd, partyOf, type DocBody, type DocRow, type DocumentModel } from './model';
+import { companyOf, localYmd, partyOf, projectOf, type DocBody, type DocRow, type DocumentModel } from './model';
 
 const qty = (l: BudgetLine) => `${Number.isInteger(l.quantity) ? l.quantity : l.quantity.toFixed(2)} ${l.unit}`.trim();
 
 export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const display = budget.display ?? DEFAULT_DISPLAY;
   const lines = db.budgetLines.filter((l) => l.budgetId === budget.id);
-  const job = db.jobs.find((j) => j.id === budget.jobId);
   const party = partyOf(db, budget.partyId);
   const groups = [...new Set(lines.map((l) => l.group))];
   const inGroup = (g: string) => lines.filter((l) => l.group === g);
@@ -52,7 +51,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
     ],
     parties: [
       { label: 'Prepared for', name: party?.name || '—', address: party?.address },
-      { label: 'Project', name: job?.name ?? '', address: job?.address },
+      projectOf(db, budget.jobId),
     ],
     title: budget.title,
     notes: budget.notes,

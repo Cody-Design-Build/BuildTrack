@@ -6,7 +6,6 @@ import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { DocumentView } from '../../components/DocumentView';
 import { billDocument } from '../../core/documents/bill';
 import { Attachments } from '../../components/Attachments';
 import { PaymentForm, PaymentsTable } from '../../components/Payments';
@@ -96,7 +95,7 @@ export default function BillDetail() {
       views={VIEWS}
       view={view}
       onView={setView}
-      printable={<DocumentView doc={billDocument(db, bill)} />}
+      document={billDocument(db, bill)}
       dialogs={paying && <PaymentForm kind={billPayable} doc={bill} onClose={() => setPaying(false)} />}
     >
       {view === 'bill' && (

@@ -8,6 +8,8 @@ import { ArrowLeft, Printer } from 'lucide-react';
 import { Page } from './Layout';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
+import { DocumentView } from './DocumentView';
+import type { DocumentModel } from '../core/documents/model';
 
 export interface DocView<V extends string> {
   id: V;
@@ -15,11 +17,11 @@ export interface DocView<V extends string> {
 }
 
 /**
- * A document's page. The `document` view (when `views` has one) shows `printable` with
- * `documentOptions` above it; `children` are the other views. `docTitle` becomes the browser
+ * A document's page. The `document` view (when `views` has one) shows the document with
+ * `documentOptions` above it, and Print / PDF prints it; `children` are the other views. `docTitle` becomes the browser
  * tab's title, which is also the file name browsers suggest for the PDF.
  */
-export function DocPage<V extends string>({ crumb, title, docTitle, actions, back, status, views, view, onView, printable, documentOptions, dialogs, children }: {
+export function DocPage<V extends string>({ crumb, title, docTitle, actions, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
   crumb: string;
   title: string;
   docTitle: string;
@@ -29,7 +31,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, bac
   views: DocView<V>[];
   view: V;
   onView: (v: V) => void;
-  printable: ReactNode;
+  document: DocumentModel;
   documentOptions?: ReactNode;
   dialogs?: ReactNode;
   children?: ReactNode;
@@ -63,7 +65,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, bac
       after={
         <>
           {dialogs}
-          {createPortal(<div className="print-only">{printable}</div>, document.body)}
+          {createPortal(<div className="print-only"><DocumentView doc={doc} /></div>, document.body)}
         </>
       }
     >
@@ -71,7 +73,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, bac
       {view === 'document' && (
         <>
           {documentOptions}
-          <div className="bt-doc-col">{printable}</div>
+          <div className="bt-doc-col"><DocumentView doc={doc} /></div>
         </>
       )}
     </Page>

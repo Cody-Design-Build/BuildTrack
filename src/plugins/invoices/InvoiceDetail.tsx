@@ -6,7 +6,6 @@ import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { DocumentView } from '../../components/DocumentView';
 import { invoiceDocument } from '../../core/documents/invoice';
 import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
@@ -120,7 +119,7 @@ export default function InvoiceDetail() {
       views={VIEWS}
       view={view}
       onView={setView}
-      printable={<DocumentView doc={invoiceDocument(db, invoice)} />}
+      document={invoiceDocument(db, invoice)}
       documentOptions={
         <label className="mb-3 inline-flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Customer sees</span>

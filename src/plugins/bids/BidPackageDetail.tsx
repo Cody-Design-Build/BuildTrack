@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Award, Ban, FilePlus2, Mail, Pencil, Plus, Receipt, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Stat } from '../../components/Stat';
-import { BidPackageDocument } from './BidPackageDocument';
+import { bidPackageDocument } from './document';
 import { Button } from '@/components/ui/button';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
@@ -80,7 +80,7 @@ export default function BidPackageDetail() {
       views={VIEWS}
       view={view}
       onView={setView}
-      printable={<BidPackageDocument pkg={pkg} db={db} L={L} />}
+      document={bidPackageDocument(db, pkg)}
     >
       {view === 'bids' && <BidsView pkg={pkg} goScope={() => setView('scope')} />}
       {view === 'scope' && <ScopeView pkg={pkg} />}
