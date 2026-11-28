@@ -9,7 +9,7 @@ import type { Activity, Db } from '../../data';
 import { addDays, meOf, round2, todayYmd, uid } from '../../model';
 import { notableOf } from '../../seed';
 import { labelOf } from '../../core/history/describe';
-import { aboutId, liveLinks, notesAbout, putAbout, putNote, recordOf, sameRef, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../../core/notes/notes';
+import { aboutId, aboutWriter, liveLinks, notesAbout, putAbout, putNote, recordOf, sameRef, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../../core/notes/notes';
 import { NOTE_KINDS, type About, type Notable, type Note, type RecordRef } from '../../core/notes/types';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobRollup } from '../../core/money-in/budgets';
@@ -275,7 +275,7 @@ export default {
         const missing = from.filter((id) => !db.notes.some((n) => n.id === id));
         if (missing.length) throw new Error(`No log entry with id ${missing.map((id) => `"${id}"`).join(', ')}. brief and search_notes list entries with their ids.`);
         const me = meOf(db)?.name ?? ctx.user.name;
-        const next = putAbout(db, notable, { about: ref, body, from: [...new Set(from)], updatedBy: `${me}'s agent`, byAgent: true }, version);
+        const next = putAbout(db, notable, { about: ref, body, from: [...new Set(from)], updatedBy: aboutWriter(me, true), byAgent: true }, version);
         await ctx.save(next, { description: `Updated the About for ${nameOf(db, notable, ref)}` });
         return { about: shapeAbout(next.abouts.find((a) => a.id === aboutId(ref))) };
       },

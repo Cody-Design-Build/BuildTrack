@@ -19,6 +19,9 @@ export const sameRef = (a: RecordRef, b: RecordRef) => a.collection === b.collec
 /** The id of a record's About: `<collection>:<id>`. */
 export const aboutId = (ref: RecordRef) => `${ref.collection}:${ref.id}`;
 
+/** Who an About says updated it (`updatedBy`): the person, or "<person>'s agent" when an agent wrote it for them. */
+export const aboutWriter = (person: string, byAgent = false) => (byAgent ? `${person}'s agent` : person);
+
 /** A job as a link, for `notable` links; none when the record has no job. */
 export const jobRef = (jobId: string): RecordRef[] => (jobId ? [{ collection: 'jobs', id: jobId }] : []);
 
