@@ -6,7 +6,7 @@ import type { Db } from '../../data';
 import type { Invoice } from '../money-in/types';
 import { budgetLabel } from '../money-in/budgets';
 import { invoiceLabel, invoiceMoney, invoicePayments, invoiceTotals, weightedPct, type InvoiceRow } from '../money-in/invoices';
-import { companyOf, longDate, partyOf, type DocRow, type DocumentModel } from './model';
+import { companyOf, longDate, partyOf, projectOf, type DocRow, type DocumentModel } from './model';
 
 /** A row's figures: contract, previously billed, percent complete, this invoice. */
 const figures = (rows: InvoiceRow[]) => [
@@ -17,7 +17,6 @@ const figures = (rows: InvoiceRow[]) => [
 ];
 
 export function invoiceDocument(db: Db, invoice: Invoice): DocumentModel {
-  const job = db.jobs.find((j) => j.id === invoice.jobId);
   const party = partyOf(db, invoice.partyId);
   const t = invoiceTotals(db, invoice);
   const m = invoiceMoney(db, invoice);
@@ -52,7 +51,7 @@ export function invoiceDocument(db: Db, invoice: Invoice): DocumentModel {
     ],
     parties: [
       { label: 'Bill to', name: party?.name || '—', address: party?.address },
-      { label: 'Project', name: job?.name ?? '', address: job?.address },
+      projectOf(db, invoice.jobId),
     ],
     title: invoice.title,
     notes: invoice.notes,
@@ -75,7 +74,7 @@ export function invoiceDocument(db: Db, invoice: Invoice): DocumentModel {
       { label: 'Billed to date', amount: t.toDate },
       { label: 'Balance to finish', amount: t.remaining },
       { label: 'This invoice', amount: t.amount },
-      ...invoicePayments(db, invoice.id).map((p) => ({ label: 'Payment received', amount: p.amount, payment: { date: p.date, method: p.method, reference: p.reference } })),
+      ...invoicePayments(db, invoice.id).map((p) => ({ label: 'Payment received', amount: p.amount, payment: p })),
       { label: m.balance < 0 ? 'Credit' : 'Balance due', amount: Math.abs(m.paid > 0 || invoice.status === 'Paid' ? m.balance : t.amount), grand: true },
     ],
     closing:

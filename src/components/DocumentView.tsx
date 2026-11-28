@@ -18,6 +18,8 @@ function Cell({ column, value, sub }: { column: DocColumn; value: DocCell; sub?:
       return <td className="bd-num">{`${Math.round(Number(value) * 10) / 10}%`}</td>;
     case 'quantity':
       return <td className="bd-num">{value}</td>;
+    case 'blank':
+      return <td className="bd-num bd-blank">&nbsp;</td>;
   }
 }
 
@@ -29,12 +31,13 @@ function Row({ row, columns }: { row: DocRow; columns: DocColumn[] }) {
       return <tr className="bd-group"><td colSpan={columns.length}>{row.text}{row.title ? ` · ${row.title}` : ''}</td></tr>;
     case 'subheading':
       return <tr className="bd-subgroup"><td colSpan={columns.length}>{row.text}</td></tr>;
-    case 'subtotal': {
+    case 'subtotal':
+    case 'total': {
       const tail = columns.slice(columns.length - row.cells.length);
       const span = columns.length - row.cells.length;
       return (
         <tr className="bd-subtotal">
-          <td colSpan={span > 1 ? span : undefined}>{row.of} subtotal</td>
+          <td colSpan={span > 1 ? span : undefined}>{row.kind === 'subtotal' ? <>{row.of} subtotal</> : row.label}</td>
           {row.cells.map((v, c) => <Cell key={c} column={tail[c]} value={v} />)}
         </tr>
       );
@@ -95,7 +98,7 @@ function Body({ body, kind }: { body: DocBody; kind: DocumentModel['kind'] }) {
 export function DocumentView({ doc }: { doc: DocumentModel }) {
   const closing = (
     <>
-      <section className="bd-totals">
+      {doc.totals.length > 0 && <section className="bd-totals">
         <table>
           <tbody>
             {doc.totals.map((t, i) => (
@@ -110,7 +113,7 @@ export function DocumentView({ doc }: { doc: DocumentModel }) {
             ))}
           </tbody>
         </table>
-      </section>
+      </section>}
       <section className="bd-sign">
         <p className="bd-muted">{doc.closing}</p>
         {doc.approval && <p className="bd-approved">Approved by {doc.approval.by} on {longDate(doc.approval.date)}.</p>}
@@ -158,9 +161,18 @@ export function DocumentView({ doc }: { doc: DocumentModel }) {
       </section>
 
       {doc.title && <h2 className="bd-title">{doc.title}</h2>}
-      {doc.notes && <p className="bd-notes">{doc.notes}</p>}
+      {typeof doc.notes === 'object' ? <p className="bd-muted">{doc.notes.missing}</p> : doc.notes && <p className="bd-notes">{doc.notes}</p>}
 
-      <Body body={doc.body} kind={doc.kind} />
+      {doc.body && <Body body={doc.body} kind={doc.kind} />}
+
+      {doc.files?.length ? (
+        <section className="mt-4">
+          <div className="bd-label">Files included</div>
+          <ul className="bd-files">
+            {doc.files.map((f, i) => <li key={i}>{f}</li>)}
+          </ul>
+        </section>
+      ) : null}
 
       {doc.kind === 'budget' ? closing : <div className="bd-keep">{closing}</div>}
     </article>

@@ -8,6 +8,8 @@ import { approvedBefore, totals } from '../src/core/money-in/budgets';
 import { billDocument } from '../src/core/documents/bill';
 import { invoiceDocument } from '../src/core/documents/invoice';
 import { budgetDocument } from '../src/core/documents/budget';
+import { bidPackageDocument } from '../src/plugins/bids/document';
+import type { BidsDb } from '../src/plugins/bids/types';
 import type { DocumentModel } from '../src/core/documents/model';
 
 let failed = 0;
@@ -81,6 +83,21 @@ for (const budget of db.budgets) {
     ].flat().filter(Boolean);
     check(`${doc.name} (${display?.detail ?? 'default'}${display?.quantities === false ? ', no quantities' : ''}): document totals match the budget's rules`, !problems.length, problems.join('; '));
   }
+}
+
+// A bid request asks subs for prices: it lists every item to price and shows none of ours.
+const bidsDb = db as BidsDb;
+check('the sample data has bid packages with items', bidsDb.bidPackages.some((p) => p.items.length));
+for (const pkg of bidsDb.bidPackages) {
+  const doc = bidPackageDocument(bidsDb, pkg);
+  const lines = doc.body?.kind === 'table' ? doc.body.sections.flat().filter((r) => r.kind === 'line') : [];
+  const problems = [
+    lines.length !== pkg.items.length && `${lines.length} lines for ${pkg.items.length} items`,
+    lines.some((r, i) => r.cells[0] !== pkg.items[i].description) && 'an item is missing or out of order',
+    (doc.totals.length || (doc.body?.kind === 'table' && doc.body.columns.some((c) => c.type === 'money'))) && 'shows amounts',
+    doc.files?.length !== pkg.attachments.length && 'files differ',
+  ].filter(Boolean);
+  check(`${doc.name}: document lists every item to price and no amounts`, !problems.length, problems.join('; '));
 }
 
 if (failed) {

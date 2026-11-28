@@ -4,10 +4,9 @@ import { money } from '../../model';
 import type { Db } from '../../data';
 import type { Bill } from '../money-out/types';
 import { billLabel, billMoney, billPayments } from '../money-out/bills';
-import { companyOf, longDate, type DocumentModel } from './model';
+import { companyOf, longDate, projectOf, type DocumentModel } from './model';
 
 export function billDocument(db: Db, bill: Bill): DocumentModel {
-  const job = db.jobs.find((j) => j.id === bill.jobId);
   const vendor = db.accounts.find((a) => a.id === bill.vendorId);
   const m = billMoney(db, bill);
   const pays = billPayments(db, bill.id);
@@ -31,7 +30,7 @@ export function billDocument(db: Db, bill: Bill): DocumentModel {
     ],
     parties: [
       { label: 'Pay to', name: vendor?.name || '—', address: vendor?.address, note: vendor?.trade },
-      { label: 'Project', name: job?.name ?? '', address: job?.address },
+      projectOf(db, bill.jobId),
     ],
     title: bill.title,
     notes: bill.notes,
@@ -46,7 +45,7 @@ export function billDocument(db: Db, bill: Bill): DocumentModel {
     },
     totals: [
       { label: 'Bill total', amount: m.amount },
-      ...pays.map((p) => ({ label: 'Paid', amount: p.amount, payment: { date: p.date, method: p.method, reference: p.reference } })),
+      ...pays.map((p) => ({ label: 'Paid', amount: p.amount, payment: p })),
       { label: m.balance < 0 ? 'Overpaid' : 'Balance owed', amount: Math.abs(pays.length || bill.status === 'Paid' ? m.balance : m.amount), grand: true },
     ],
     closing:
