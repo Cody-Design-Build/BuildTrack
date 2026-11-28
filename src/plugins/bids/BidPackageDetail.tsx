@@ -62,6 +62,7 @@ export default function BidPackageDetail() {
       crumb={job?.name ?? 'Bid package'}
       title={`${packageLabel(pkg)}${pkg.title ? ` · ${pkg.title}` : ''}`}
       docTitle={`${packageLabel(pkg)}${pkg.title ? ` - ${pkg.title}` : ''}`}
+      record={{ collection: 'bidPackages', id: pkg.id }}
       actions={
         <>
           {open && s.notSent > 0 && <button type="button" className="btn primary" onClick={sendAll}><Send size={14} /> Mark as sent</button>}

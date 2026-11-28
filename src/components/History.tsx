@@ -1,4 +1,5 @@
-// What has happened to a record (a budget, an invoice, a bill…), from the activity feed.
+// What has happened to a record (a budget, an invoice, a bill…), from the activity feed: the
+// Activity card. Every change to a record is in the History panel (src/plugins/history/).
 import type { Activity } from '../data';
 import { useStore } from '../store';
 import { sameDayLabel, timeLabel } from '../model';
@@ -15,7 +16,7 @@ export function History({ match, empty }: { match: (a: Activity) => boolean; emp
     .map(({ a }) => a);
   return (
     <section className="card mt-4">
-      <div className="card-head"><h2>History</h2></div>
+      <div className="card-head"><h2>Activity</h2></div>
       <div className="card-body">
         {events.length === 0 && <p className="text-sm text-muted-foreground">{empty}</p>}
         <ol className="flex flex-col gap-2">

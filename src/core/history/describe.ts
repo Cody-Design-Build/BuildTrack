@@ -21,7 +21,7 @@ export function labelOf(r: Rec): string {
 }
 
 /** "budgetLines" → "budget lines"; an installed plugin's "acme.punch-list.items" → "items". */
-const words = (name: string) => name.split('.').pop()!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+export const words = (name: string) => name.split('.').pop()!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
 /** One record of a collection: "jobs" → "job", "people" → "person", "activity" → "activity". */
 function noun(collection: string) {

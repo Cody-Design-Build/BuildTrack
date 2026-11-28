@@ -3,7 +3,10 @@ import type { Db, TeamMember } from './data';
 import { isPreLaunch, readyDb, seed } from './seed';
 import { filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
-import { useCloudSync } from './cloud';
+import { cloud, useCloudSync } from './cloud';
+import { localHistory, useLocalHistory } from './history-local';
+import { cloudHistory } from './history-cloud';
+import type { HistorySource } from './core/history/source';
 import { uid, initials, colorFor } from './model';
 
 export const KEY = 'buildtrack-db-v6';
@@ -54,6 +57,7 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
     return now === h.now ? h : { ...h, now };
   }), []);
   useCloudSync(db, applyRemote, fromCloud);
+  useLocalHistory(db);
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(db));
@@ -99,6 +103,12 @@ export function useStore(): Store {
   const s = useContext(Ctx);
   if (!s) throw new Error('StoreProvider missing');
   return s;
+}
+
+/** Where history is read from: the database when connected, otherwise this browser's own (src/history-local.ts). */
+export function useHistorySource(): HistorySource {
+  const { team } = useStore().db;
+  return useMemo(() => (cloud ? cloudHistory(team) : localHistory), [team]);
 }
 
 /** A team member for an account signing in for the first time, if the team doesn't have one. */

@@ -5,7 +5,7 @@ import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
-import { Page } from './Layout';
+import { Page, type PageRecord } from './Layout';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import { DocumentView } from './DocumentView';
@@ -21,11 +21,12 @@ export interface DocView<V extends string> {
  * `documentOptions` above it, and Print / PDF prints it; `children` are the other views. `docTitle` becomes the browser
  * tab's title, which is also the file name browsers suggest for the PDF.
  */
-export function DocPage<V extends string>({ crumb, title, docTitle, actions, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
+export function DocPage<V extends string>({ crumb, title, docTitle, actions, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
   crumb: string;
   title: string;
   docTitle: string;
   actions?: ReactNode;
+  record: PageRecord;
   back: { to: string; label: string };
   status?: ReactNode;
   views: DocView<V>[];
@@ -48,6 +49,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, bac
       plain
       crumb={crumb}
       title={title}
+      record={record}
       actions={
         <>
           <button type="button" className="btn" onClick={() => window.print()}><Printer size={14} /> Print / PDF</button>

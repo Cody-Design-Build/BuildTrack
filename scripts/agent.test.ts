@@ -16,7 +16,10 @@ import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/s
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
-import { describeChange } from '../src/core/history/describe';
+import { describeChange, recordChanges } from '../src/core/history/describe';
+import { fieldChanges, groupChanges } from '../src/core/history/changes';
+import { viaOf, whoOf, type ResolvedEntry } from '../src/core/history/source';
+import type { RecordChange } from '../src/core/history/types';
 import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
@@ -401,6 +404,49 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(said({ ...db, invoices: db.invoices.map((i) => (i === inv ? { ...i, status: 'Sent' as never } : i)), activity: [...db.activity, act], companyName: 'X' }) === 'Invoice 7: Marked as sent by Dana Cole', 'a mixed change with an activity entry is described by it');
   check(said({ ...db, activity: [...db.activity, act, { ...act, id: 'a-2', text: 'Paid' }] }) === 'Invoice 7: Marked as sent by Dana Cole and 1 more', 'two activity entries: the first and 1 more');
   check(/^Changed \d+ records$/.test(said({ ...db, budgetLines: [] })), 'a large change is counted');
+}
+
+// ── Reading history (src/core/history/changes.ts, source.ts) ─────────────────────────────────
+{
+  const db = seed();
+  let seq = 0;
+  const entry = (r: RecordChange, changeId: string, description: string | null): ResolvedEntry => ({
+    ...r, seq: ++seq, at: '2026-11-28T10:00:00Z', by: 'u-1', clientId: null, changeId, description, context: null, who: { name: 'Dana Cole' }, via: { kind: 'person' },
+  });
+  /** What saving `next` over `prev` leaves in history, newest row first. */
+  const saved = (prev: Db, next: Db, changeId: string, description: string | null) =>
+    recordChanges(prev as unknown as AnyDb, diffRecords(prev as unknown as AnyDb, next as unknown as AnyDb, new Map(), 't')).map((r) => entry(r, changeId, description)).reverse();
+
+  const job = db.jobs[0];
+  const renamed = { ...db, jobs: db.jobs.map((j) => (j === job ? { ...j, name: 'Renamed', status: 'Closed' as never } : j)) };
+  const inv = db.invoices[0];
+  const act: Activity = { id: 'a-new', date: '2026-11-28T10:00:00', partyId: '', jobId: inv.jobId, title: '', doc: 'Invoice 7', amount: 0, text: 'Marked as sent', color: '', invoiceId: inv.id };
+  const sent = { ...renamed, invoices: renamed.invoices.map((i) => (i === inv ? { ...i, status: 'Sent' as never } : i)), activity: [...renamed.activity, act] };
+  const schemaRow = entry({ collection: '$schema', recordId: 'collections', op: 'update', before: [], after: ['jobs'] }, 'c-sent', 'Invoice 7: Marked as sent');
+  const onlyLog = [entry({ collection: 'activity', recordId: 'a-x', op: 'insert', before: null, after: act }, 'c-log', 'Changed the activity log')];
+  const rows = [...onlyLog, schemaRow, ...saved(renamed, sent, 'c-sent', 'Invoice 7: Marked as sent'), ...saved(db, renamed, 'c-rename', null)];
+  const changes = groupChanges(rows, db);
+  check(changes.map((c) => c.id).join() === 'c-sent,c-rename', 'rows are grouped by change id, newest first');
+  check(changes[0].records.map((r) => `${r.collection}:${r.recordId}`).join() === `invoices:${inv.id}`, "a change's records leave out $schema and activity rows");
+  check(!changes.some((c) => c.id === 'c-log'), 'a change with only hidden rows is left out');
+  check(changes[0].description === 'Invoice 7: Marked as sent', 'a change keeps its saved description');
+  check(changes[1].description === 'Edited 2 fields on job Renamed', 'a change saved without a description is described from its record');
+
+  const edit = changes[1].records[0].fields;
+  check(JSON.stringify(edit) === JSON.stringify([{ field: 'name', before: job.name, after: 'Renamed' }, { field: 'status', before: job.status, after: 'Closed' }]), 'an edit lists only the fields that changed, before and after');
+  const made = buildJob({ name: '2243 Lincoln' });
+  const create = fieldChanges(saved(db, putJob(db, made), 'c', null).find((e) => e.collection === 'jobs')!);
+  check(create.length === Object.keys(made).length - 1 && create.every((f) => f.before === undefined && f.after === (made as unknown as Record<string, unknown>)[f.field]), 'a create lists every field, with nothing before');
+  const ana = db.people[1];
+  const del = fieldChanges(saved(db, { ...db, people: db.people.filter((p) => p !== ana) }, 'c', null)[0]);
+  check(del.length === Object.keys(ana).length - 1 && del.every((f) => f.after === undefined && f.before === (ana as unknown as Record<string, unknown>)[f.field]), 'a delete lists every field, with nothing after');
+
+  const members = [{ user_id: 'u-1', email: 'Dana@Example.com' }];
+  const team = [{ ...db.team[0], email: 'dana@example.com' }];
+  check(JSON.stringify(whoOf('u-1', members, team)) === JSON.stringify({ memberId: team[0].id, name: team[0].name }), 'a member is named from the team by their email');
+  check(whoOf('u-gone', members, team).name === 'Former member' && whoOf('u-gone', members, team).memberId === undefined, 'someone no longer in the company is a Former member');
+  check(viaOf(null, []).kind === 'person', 'no client id: a person in the app');
+  check(JSON.stringify(viaOf('c1', [{ client_id: 'c1', name: 'Claude' }])) === JSON.stringify({ kind: 'agent', clientId: 'c1', name: 'Claude' }) && (viaOf('c2', []) as { name: string }).name === 'An agent', 'a client id: the agent, by name when known');
 }
 
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────

@@ -8,7 +8,7 @@ import {
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
-import { usePlugins } from '../plugins/registry';
+import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { signOut } from './CloudGate';
 import { LogoMark } from './LogoMark';
@@ -335,16 +335,24 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-/** Page title block with breadcrumb (the company's name unless given) and action buttons (which fold into a menu on phones). */
-export function PageHeader({ crumb, ...rest }: { crumb?: string; title: string; actions?: ReactNode; home?: boolean }) {
+/** The record a page shows, so plugins can add their buttons to it (`recordActions`, e.g. History). */
+export type PageRecord = { collection: string; id: string };
+
+/**
+ * Page title block with breadcrumb (the company's name unless given) and action buttons (which
+ * fold into a menu on phones). A record's page passes `record`, and gets the plugins' buttons for it first.
+ */
+export function PageHeader({ crumb, record, actions, ...rest }: { crumb?: string; title: string; actions?: ReactNode; home?: boolean; record?: PageRecord }) {
   const { db } = useStore();
-  return <PageHeaderView crumb={crumb ?? db.companyName} {...rest} />;
+  const extra = useSlot('recordActions');
+  const all = record && extra.length ? <>{extra.map(({ id, component: C }) => <C key={id} {...record} />)}{actions}</> : actions;
+  return <PageHeaderView crumb={crumb ?? db.companyName} actions={all} {...rest} />;
 }
 
 /** A whole page laid out the usual way: the title block, then the content with the usual spacing. */
-export function Page({ title, crumb, actions, children, ...view }: { title: string; crumb?: string; actions?: ReactNode; children: ReactNode } & Omit<ComponentProps<typeof PageView>, 'header' | 'children'>) {
+export function Page({ title, crumb, actions, record, children, ...view }: { title: string; crumb?: string; actions?: ReactNode; record?: PageRecord; children: ReactNode } & Omit<ComponentProps<typeof PageView>, 'header' | 'children'>) {
   return (
-    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} />} {...view}>
+    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} record={record} />} {...view}>
       {children}
     </PageView>
   );

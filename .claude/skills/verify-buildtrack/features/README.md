@@ -42,5 +42,6 @@ Keep implementation details out: only user paths, stable names, required state, 
 - [Budgets](./budgets.md): start a proposal for a job, add a priced line, check the totals.
 - [Invoices and payments](./invoices.md): open an invoice, record a payment, see the status and balance change.
 - [Settings: data](./settings-data.md): see what is stored and reset to the sample data.
+- [History](./history.md): open a record's History panel and see each change, who made it and its fields before and after.
 
 Not mapped yet (drive them from a snapshot, then add a file): Schedule, Bids, Bills, Job costs, People and Accounts, Documents, Reports, Settings → General, Appearance, Plugins, Agents, the search box (⌘K), printing a customer document.

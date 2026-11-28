@@ -165,6 +165,7 @@ export default function JobDetail({ job }: { job: Job }) {
       <PageHeader
         crumb={L.customerName(job.id) || 'Job'}
         title={job.name}
+        record={{ collection: 'jobs', id: job.id }}
         actions={
           <>
             {actions.map(({ id, component: C }) => <C key={id} job={job} />)}
