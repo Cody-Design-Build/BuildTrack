@@ -24,7 +24,7 @@ npm install
    supabase link --project-ref <your-project-ref>
    supabase db push
    ```
-   This creates the `records` table, companies, members and invites, the access rules, live updates and a private file store.
+   This creates the `records` table and its change history, companies, members and invites, the access rules, live updates and a private file store.
 
 ## 3. Make it invite-only, and invite your first owner
 
@@ -87,6 +87,6 @@ How sign-in, invites and email fit together, and what to check when a code doesn
 
 ## Keeping it up to date
 
-Pull changes from the main BuildTrack repo into your fork when you want them. If a change adds a file under `supabase/migrations/`, run `supabase db push` before deploying it. New kinds of records need no database change at all.
+Pull changes from the main BuildTrack repo into your fork when you want them. If a change adds a file under `supabase/migrations/`, run `supabase db push` **before** you deploy the newer BuildTrack. Migrations are written so the version you're running keeps working on the updated database, but a newer version can rely on what a migration adds (the change history's `save_records`, for example) and fails to save on a database without it. New kinds of records need no database change at all.
 
 To change BuildTrack itself, or have an AI agent do it, start with [AGENTS.md](../AGENTS.md): it explains the data model, the local / preview / live workflow and the rules that keep a live install working.

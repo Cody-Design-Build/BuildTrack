@@ -1,5 +1,6 @@
 -- Just enough of Supabase for the migrations to run on PGlite: the roles, auth.uid() and
--- auth.jwt() (driven by test.uid / test.email settings), auth.users, storage.objects,
+-- auth.jwt() (driven by test.uid / test.email / test.client_id / test.session_id settings),
+-- auth.users, auth.oauth_clients, storage.objects,
 -- the realtime publication, and Supabase's default privileges (new functions and tables
 -- in public are granted to anon and authenticated, so migrations must revoke explicitly).
 create role anon nologin;
@@ -15,7 +16,11 @@ create table auth.users (
   created_at timestamptz default clock_timestamp()
 );
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
-create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('email', nullif(current_setting('test.email', true), '')) $$;
+create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_strip_nulls(jsonb_build_object(
+  'email', nullif(current_setting('test.email', true), ''),
+  'client_id', nullif(current_setting('test.client_id', true), ''),
+  'session_id', nullif(current_setting('test.session_id', true), ''))) $$;
+create table auth.oauth_clients (id uuid primary key, client_name text, client_uri text, deleted_at timestamptz);
 create table storage.buckets (id text primary key, name text, public boolean);
 create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
 alter table storage.objects enable row level security;
