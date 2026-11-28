@@ -31,7 +31,7 @@ How it works:
 
 - A theme is data (`ThemeDefinition` in `src/theming/types.ts`): a name, light and/or dark colours and an optional font. Only `background`, `foreground` and `primary` are required; `src/theming/engine.ts` works out the rest (cards, borders, text shades, hover, status and the ten category colours behind labels and Accent) and writes the `[data-theme]` CSS. A theme with one mode keeps it whatever mode is chosen.
 - The shipped themes are in `src/theming/packs/`. To add one for everyone, add a `defineTheme({...})` there with a `style`. `scripts/import-omarchy-themes.mjs` regenerates the Omarchy pack (only the themes in its `TERMINAL` table, which also holds each one's note); when you remove a shipped theme, map its id to the closest remaining one in `RETIRED_THEMES` (`src/theming/packs/index.ts`) so saved looks move over; `src/theming/omarchy.ts` reads `colors.toml` (current and older formats). A theme can suggest a `font` and a corner size (`radius` in px); the person's Font and Corners choices override them, and Corners → Standard follows the theme's. The default theme's CSS is also written into `index.html` at build time (`vite.config.ts`), so the first visit's first paint is already in its colours; no theme's colours are written by hand in CSS.
-- A person's look (`Look`) is a theme plus their changes; `src/appearance.ts` turns it into the CSS for `[data-theme='look']`. Everything else derives from the tokens in `src/themes.css`; `src/theme-legacy.css` maps the older hand-written styles onto them.
+- A person's look (`Look`) is a theme plus their changes; `src/appearance.ts` turns it into the CSS for `[data-theme='look']`. Everything else derives from the tokens in `src/themes.css`.
 
 ## Build
 
