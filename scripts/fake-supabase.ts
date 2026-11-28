@@ -1,9 +1,11 @@
 // A small in-memory stand-in for the Supabase client, enough for the record sync (src/records.ts)
-// and the agent server's database functions: reading the `records` table (select with eq
-// filters, order and range), and rpc(). save_records() follows the SQL
+// and the agent server's database functions: reading the `records` and `record_history` tables
+// (select with eq, is null, not null, gte and lt filters, order, range and limit), and rpc().
+// save_records() follows the SQL
 // (supabase/migrations/20261128223744_record_history.sql): one call is all or nothing, a row
 // without `sort` keeps its place, and each insert, update (of data) and delete adds a row to
-// `history`, shaped like record_history.
+// `history`, shaped like record_history, made by `by` through the agent `clientId` (null: a
+// person in the app), as the database reads them from the token.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Key, Row } from '../src/records';
 
@@ -21,6 +23,9 @@ export class FakeSupabase {
   calls = { select: 0, save_records: 0 };
   /** Rows the access rules refuse (e.g. an admin-only record for a member); a refused row fails its whole call. */
   refuse: (k: Key) => boolean = () => false;
+  /** Who the token signs in (auth.uid()) and the OAuth client it came from. */
+  by: string | null = null;
+  clientId: string | null = null;
   constructor(private rpcs: (fn: string, args?: Record<string, unknown>) => unknown = () => null) {}
 
   get client() {
@@ -33,8 +38,9 @@ export class FakeSupabase {
   }
 
   from(table: string) {
-    if (table !== 'records') throw new Error(`fake supabase: no table ${table}`);
-    return new Query(this);
+    if (table === 'records') return new Query(this, () => [...this.rows.values()], ({ collection, id, data, sort }) => ({ collection, id, data: clone(data), sort }));
+    if (table === 'record_history') return new Query(this, () => this.history, clone);
+    throw new Error(`fake supabase: no table ${table}`);
   }
 
   /** One company's rows, as plain objects. */
@@ -57,7 +63,7 @@ export class FakeSupabase {
     const log = (k: Key, op: FakeHistoryRow['op'], before: unknown, after: unknown) =>
       this.history.push({
         seq: this.history.length + 1, company_id: a.company, collection: k.collection, record_id: k.id, op, before: before ?? null, after: after ?? null, at,
-        by: null, client_id: null, change_id: String(id), description: typeof description === 'string' ? description : null, context: Object.keys(rest).length ? rest : null,
+        by: this.by, client_id: this.clientId, change_id: String(id), description: typeof description === 'string' ? description : null, context: Object.keys(rest).length ? rest : null,
       });
     for (const r of upserts) {
       const k = key(a.company, r.collection, r.id);
@@ -80,26 +86,46 @@ export class FakeSupabase {
 const key = (company: string, collection: string, id: string) => `${company}\u0000${collection}\u0000${id}`;
 const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
 
-class Query implements PromiseLike<Result> {
-  private filters: ((r: FakeRow) => boolean)[] = [];
-  private orders: string[] = [];
+type Rec = Record<string, unknown>;
+
+class Query<R extends object> implements PromiseLike<Result> {
+  private filters: ((r: Rec) => boolean)[] = [];
+  private orders: { column: string; ascending: boolean }[] = [];
   private window: [number, number] | null = null;
-  constructor(private db: FakeSupabase) {}
+  constructor(private db: FakeSupabase, private table: () => R[], private shape: (r: R) => unknown) {}
 
   select(_columns: string) {
     return this;
   }
-  eq(column: string, value: unknown) {
-    this.filters.push((r) => (r as Record<string, unknown>)[column] === value);
+  private where(test: (r: Rec) => boolean) {
+    this.filters.push(test);
     return this;
   }
-  order(column: string) {
-    this.orders.push(column);
+  eq(column: string, value: unknown) {
+    return this.where((r) => r[column] === value);
+  }
+  is(column: string, _null: null) {
+    return this.where((r) => r[column] === null);
+  }
+  not(column: string, _is: 'is', _null: null) {
+    return this.where((r) => r[column] !== null);
+  }
+  gte(column: string, value: string | number) {
+    return this.where((r) => (r[column] as string | number) >= value);
+  }
+  lt(column: string, value: string | number) {
+    return this.where((r) => (r[column] as string | number) < value);
+  }
+  order(column: string, { ascending = true } = {}) {
+    this.orders.push({ column, ascending });
     return this;
   }
   range(from: number, to: number) {
     this.window = [from, to];
     return this;
+  }
+  limit(n: number) {
+    return this.range(0, n - 1);
   }
 
   then<A = Result, B = never>(ok?: ((r: Result) => A | PromiseLike<A>) | null, fail?: ((e: unknown) => B | PromiseLike<B>) | null) {
@@ -109,14 +135,14 @@ class Query implements PromiseLike<Result> {
   private run(): Result {
     this.db.calls.select++;
     const cmp = (a: unknown, b: unknown) => (a === b ? 0 : (a as string | number) < (b as string | number) ? -1 : 1);
-    const sorted = [...this.db.rows.values()].filter((r) => this.filters.every((f) => f(r))).sort((a, b) => {
-      for (const c of this.orders) {
-        const d = cmp((a as Record<string, unknown>)[c], (b as Record<string, unknown>)[c]);
-        if (d) return d;
+    const sorted = this.table().filter((r) => this.filters.every((f) => f(r as Rec))).sort((a, b) => {
+      for (const { column, ascending } of this.orders) {
+        const d = cmp((a as Rec)[column], (b as Rec)[column]);
+        if (d) return ascending ? d : -d;
       }
       return 0;
     });
     const page = this.window ? sorted.slice(this.window[0], this.window[1] + 1) : sorted;
-    return { data: page.map(({ collection, id, data, sort }) => ({ collection, id, data: clone(data), sort })), error: null };
+    return { data: page.map(this.shape), error: null };
   }
 }

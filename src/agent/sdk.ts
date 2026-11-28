@@ -7,6 +7,7 @@
 import type { z } from 'zod';
 import type { Db } from '../data';
 import type { PluginBase } from '../plugins/sdk';
+import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
 
 export interface AgentContext<D extends Db = Db> {
   /** The company's data, as it was when the request came in. */
@@ -25,6 +26,8 @@ export interface AgentContext<D extends Db = Db> {
   save(next: D, opts?: { description?: string }): Promise<void>;
   /** Calls a database function as the signed-in person (team changes go through these, e.g. invite_member). */
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
+  /** The company's history as the signed-in person, under the same access rules: entries matching the filter, newest first. */
+  history(filter: HistoryFilter): Promise<ResolvedEntry[]>;
 }
 
 export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = Db> {

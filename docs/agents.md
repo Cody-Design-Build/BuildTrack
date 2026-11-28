@@ -38,8 +38,11 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 | Bills | `bills_owed` | `create_bill`, `set_bill_status`\*, `record_bill_payment`\* |
 | Bids | `bid_comparison` | `create_bid_package`, `invite_vendors`, `mark_bids_sent`, `record_bid`, `decline_bid`, `award_bid`\* |
 | Job costing | `job_costs` | |
+| History | `record_history`, `recent_changes` | |
 
 \* asks the person first. `propose_plugin` saves a plugin the agent wrote (it reads the `writing-plugins` skill first) for an owner or admin to review and install in Settings → Plugins; nothing runs until they do ([plugins.md](plugins.md)). Installed plugins' records and skills reach agents like BuildTrack's own. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents.
+
+**History** is always on. `record_history` lists one record's changes. `recent_changes` lists the company's, filtered by team member (`by`, an id or a name), by `via` (`person` in the app, or `agent`), by kind of record and by date (`since`). Both list newest first. Each change has its description, who made it, which agent made it for them if one did, the tool and reason the agent gave, and each record's fields before and after. A reply holds at most 100 changes (20 by default) and 10 records per change. Long values are cut with a marker, and `before` in the answer pages back. The tools read `record_history` with the person's own token (`ctx.history`, through `src/core/history/query.ts`, which the app's History panel uses too). The `reading-history` skill says how to explain a change. Team changes (invites, roles) aren't records, so they aren't in history.
 
 Read-only tools are marked as such (`readOnlyHint`), so clients can run them without asking each time. Tools that ask first are marked `destructiveHint`.
 

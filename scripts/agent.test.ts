@@ -55,7 +55,7 @@ const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   (store.rpcs ??= []).push({ fn, args });
   const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
-  return fn === 'company_team' ? team : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
+  return fn === 'company_team' ? team : fn === 'history_clients' ? [{ client_id: 'claude', name: 'Claude' }] : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
 };
 
 /** The company's rows read back into a Db, written independently of src/records.ts so it checks it. */
@@ -90,6 +90,7 @@ async function connect(store: Store, o: ConnectOptions = {}) {
       user: o.user ?? USER,
       save: async (next) => void (store.db = next),
       rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(store)(fn, args) as T,
+      history: async () => [], // history is the database's
     };
   };
   // a fresh server for every request, as on Vercel
@@ -366,6 +367,60 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(listedTools.every((t) => takesReason(t) === writing.has(t.name)), 'every tool that changes data takes a reason, and no other does');
 }
 
+// ── Agents read history (src/plugins/history/tools.ts, through src/core/history/query.ts) ────
+{
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  const c = await connect(st);
+  const dana = st.db.team[0]; // dana@example.com, account u-dana in company_team
+  const job = st.db.jobs[0];
+  fake.by = 'u-dana';
+  await call(c, 'update_job', { jobId: job.id, name: 'Renamed in the app' }); // no client id: a person in the app
+  fake.clientId = 'claude';
+  const made = await call(c, 'create_task', { name: 'Call the glazier', jobId: job.id, reason: 'Glass is late' });
+  type Out = { id: string; who: string; memberId?: string; via: string; agent?: string; description: string; tool?: string; reason?: string; records: { collection: string; id: string; fields: { field: string; after: unknown }[] }[]; recordsLeftOut?: number };
+  const changes = (r: { data: { changes: Out[] } | null }) => r.data?.changes ?? [];
+
+  const own = changes(await call(c, 'record_history', { collection: 'tasks', id: made.data.id }));
+  check(own.length === 1 && own[0].tool === 'create_task' && own[0].reason === 'Glass is late', 'record_history: the change that made the task, with its tool and reason');
+  check(own[0]?.via === 'agent' && own[0].agent === 'Claude' && own[0].who === dana.name && own[0].memberId === dana.id, 'record_history: made by Claude, acting for Dana Cole');
+  check(own[0]?.records[0].fields.some((f) => f.field === 'name' && f.after === 'Call the glazier'), 'record_history: each field before and after');
+  const jobHistory = changes(await call(c, 'record_history', { collection: 'jobs', id: job.id }));
+  check(jobHistory[0]?.via === 'person' && jobHistory[0].tool === 'update_job' && jobHistory.at(-1)?.who === 'Someone', 'record_history on a job: the rename in the app, then the upload nobody signed');
+
+  const ids = (r: Out[]) => r.map((x) => x.tool);
+  const byAgents = changes(await call(c, 'recent_changes', { via: 'agent' }));
+  const byPeople = changes(await call(c, 'recent_changes', { via: 'person' }));
+  check(ids(byAgents).join() === 'create_task', "recent_changes via 'agent': only the agent's change");
+  check(!ids(byPeople).includes('create_task') && ids(byPeople).includes('update_job'), "recent_changes via 'person': not the agent's change");
+  check(ids(changes(await call(c, 'recent_changes', { by: dana.name.toUpperCase() }))).join() === 'create_task,update_job', 'recent_changes by name: that member\'s changes, newest first');
+  check(changes(await call(c, 'recent_changes', { by: st.db.team[1].id })).length === 0, 'recent_changes by another member: none of these');
+  check((await call(c, 'recent_changes', { by: 'Nobody Here' })).error.includes(dana.name), 'recent_changes by an unknown name lists the team');
+  const jobsOnly = changes(await call(c, 'recent_changes', { collection: 'jobs' }));
+  check(jobsOnly[0]?.tool === 'update_job' && jobsOnly.every((x) => x.records.every((r) => r.collection === 'jobs')), 'recent_changes on one kind of record');
+  check(changes(await call(c, 'recent_changes', { since: '2999-01-01' })).length === 0 && (await call(c, 'recent_changes', { since: 'soon' })).error !== '', 'recent_changes since a date, and a bad date is refused');
+
+  // pages, and the size of one reply
+  const first = await call(c, 'recent_changes', { limit: 1 });
+  const second = await call(c, 'recent_changes', { limit: 1, before: first.data.before });
+  check(changes(first).length === 1 && changes(second)[0]?.tool === 'update_job', "recent_changes pages back with the answer's before");
+  check((await call(c, 'recent_changes', { limit: 101 })).error !== '', 'at most 100 changes a reply');
+  const upload = changes(await call(c, 'recent_changes', { limit: 100 })).find((x) => x.id === 'upload');
+  check(upload?.records.length === 10 && (upload.recordsLeftOut ?? 0) > 300, `a change of many records lists 10 and counts the rest (${upload?.recordsLeftOut})`);
+  fake.clientId = null;
+  const long = await call(c, 'create_task', { name: 'x'.repeat(5000), jobId: job.id });
+  const reply = await c.callTool({ name: 'record_history', arguments: { collection: 'tasks', id: long.data.id } });
+  const name = (JSON.parse(text(reply)).changes as Out[])[0].records[0].fields.find((f) => f.field === 'name')?.after;
+  check(typeof name === 'string' && name.length < 300 && name.endsWith('[cut: 5000 characters]') && text(reply).length < 3000, 'a long value is cut with a marker');
+
+  // History is core: it can't be turned off, and a plugin that is off keeps its records' history hidden
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true });
+  const later = await connect(st);
+  const offered = (await later.listTools()).tools.map((t) => t.name);
+  check(offered.includes('record_history') && offered.includes('recent_changes') && !offered.includes('award_bid'), 'with Bids off, the history tools are still offered');
+  check((await call(later, 'recent_changes', { collection: 'bids' })).error.includes('off'), "with Bids off, its records' history is hidden");
+}
+
 // ── Saving through save_records(): batches, admin-only records, an out-of-date database ──────
 {
   const tasks = Array.from({ length: 1200 }, (_, i) => ({ id: `t${i}`, name: `Task ${i}` }));
@@ -556,7 +611,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 {
   const ctxFor = (user: AgentContext['user'], off: string[]): AgentContext => ({
     db: store.db, plugins: activeOf(PLUGIN_BASES, normalizeChoices({ off, roles: {} })), company: { id: 'c1', name: 'x' }, user,
-    save: async () => {}, rpc: async <T,>() => null as T,
+    save: async () => {}, rpc: async <T,>() => null as T, history: async () => [],
   });
   // a tool that reads the shared rules' answers after waiting, while the other request runs
   const probe = defineTool({
