@@ -3,20 +3,22 @@
 // request from the company's data, so what an agent sees always matches the company's plugins,
 // skills and BuildTrack version, with nothing to reinstall when any of them change.
 import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse, type CallToolResult, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
-import { setSignedInAccount } from '../session';
+import { readRequestScopeFrom, type RequestScope } from '../session';
 import { SkillsExtension, skillEntry, type SkillSource } from '@modelcontextprotocol/server/ext/skills';
-import { registerPlugins, setChoices } from '../plugins/registry';
-import { PLUGIN_BASES } from '../plugins/bases';
 import { agentSkills, skillMarkdown } from '../skills';
-import type { Plugin } from '../plugins/sdk';
 import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
 import { settingsTools } from './settings';
 import type { AgentContext, AgentTool } from './sdk';
 
-// Plugin rules that use contracts (e.g. a bid compared with the budget) read the plugin registry.
-registerPlugins(PLUGIN_BASES as Plugin[]);
+// Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
+// compared with the budget). Each tool call runs in its own scope with the request's answers, so
+// requests served at the same time never see each other's.
+const requests = new AsyncLocalStorage<RequestScope>();
+readRequestScopeFrom(() => requests.getStore());
+const inScope = <T>(ctx: AgentContext, fn: () => T): T => requests.run({ account: ctx.user, plugins: ctx.plugins }, fn);
 
 export const SERVER_VERSION = '1.0.0';
 
@@ -37,12 +39,6 @@ const result = (out: unknown): CallToolResult => {
 };
 const failure = (e: unknown): CallToolResult => ({ isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }] });
 
-/** Plugin rules read the signed-in person and the company's plugins from shared state: set both for this request. */
-function useCompany(ctx: AgentContext) {
-  setChoices(ctx.db.plugins);
-  setSignedInAccount(ctx.user);
-}
-
 const CONFIRM = z.object({ confirm: z.boolean().describe('Yes, go ahead') });
 
 /**
@@ -51,7 +47,6 @@ const CONFIRM = z.object({ confirm: z.boolean().describe('Yes, go ahead') });
  */
 function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): CallToolResult | InputRequiredResult | null {
   if (!tool.confirm) return null;
-  useCompany(ctx);
   const message = tool.confirm(ctx, args as never);
   if (!message) return null;
   const answer = inputResponse(sctx?.mcpReq.inputResponses, 'confirm');
@@ -73,17 +68,17 @@ function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, u
 }
 
 /** Runs a tool (asking first where it says to) and turns its result or error into an MCP result. */
-export async function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): Promise<CallToolResult | InputRequiredResult> {
-  try {
-    const ask = confirmation(ctx, tool, args, sctx);
-    if (ask) return ask;
-    // set the shared state and start the tool in the same tick, before another request can change it
-    useCompany(ctx);
-    const { confirmed: _, ...rest } = args;
-    return result(await tool.run(ctx, rest as never));
-  } catch (e) {
-    return failure(e);
-  }
+export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): Promise<CallToolResult | InputRequiredResult> {
+  return inScope(ctx, async () => {
+    try {
+      const ask = confirmation(ctx, tool, args, sctx);
+      if (ask) return ask;
+      const { confirmed: _, ...rest } = args;
+      return result(await tool.run(ctx, rest as never));
+    } catch (e) {
+      return failure(e);
+    }
+  });
 }
 
 /** The company's skills as an MCP skills source (skill://<name>/SKILL.md). */

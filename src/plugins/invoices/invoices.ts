@@ -20,7 +20,7 @@ import type { Invoice, InvoiceStatus } from './types';
 import { linesByBudget, totals } from '../budgets/budgets';
 import { STATUS_TONE } from '../../colors';
 import type { WaitingItem } from '../sdk';
-import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, type Payable, type PayableStage } from '../../payable';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../payable';
 
 export const INVOICE_STATUS_COLOR: Record<InvoiceStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -212,8 +212,13 @@ export const invoicePayable: Payable<Invoice> = {
   recorded: 'Payment received',
 };
 
+/** Why a job can't be invoiced yet ('' when it can): an invoice bills approved budgets. */
+export const whyNotCreateInvoice = (d: Db, jobId: string) =>
+  billableBudgets(d, jobId).length ? '' : 'The job has no approved proposal or change order to bill against yet.';
+
 /** A new draft invoice against every approved budget on the job, billing nothing yet. */
 export function createInvoice(d: Db, jobId: string, partyId: string, id = uid('inv')): Db {
+  if (whyNotCreateInvoice(d, jobId)) return d;
   const t = localIso();
   const inv: Invoice = {
     id, jobId, number: nextInvoiceNumber(d, jobId), title: '', status: 'Draft', partyId,
@@ -224,19 +229,39 @@ export function createInvoice(d: Db, jobId: string, partyId: string, id = uid('i
   return { ...next, activity: [...next.activity, logInvoice(next, inv, 'Created')] };
 }
 
+/** Why an invoice can't be edited ('' when it can): only drafts change. */
+export function whyNotEditInvoice(d: Db, id: string): string {
+  const inv = d.invoices.find((x) => x.id === id);
+  if (!inv) return 'That invoice no longer exists.';
+  return isInvoiceEditable(inv) ? '' : `${invoiceLabel(inv)} is ${inv.status} and locked; only drafts can change.`;
+}
+
 /** Edits a draft invoice; refuses anything sent, paid or void. Percentages are kept within 0–100. */
 export function editInvoice(d: Db, id: string, fn: (inv: Invoice) => Partial<Invoice>): Db {
-  const inv = d.invoices.find((x) => x.id === id);
-  if (!inv || !isInvoiceEditable(inv)) return d;
+  if (whyNotEditInvoice(d, id)) return d;
+  const inv = d.invoices.find((x) => x.id === id)!;
   const p = fn(inv);
   if (p.progress) p.progress = Object.fromEntries(Object.entries(p.progress).map(([k, v]) => [k, clampPct(v)]));
   return { ...d, invoices: d.invoices.map((x) => (x.id === id ? { ...x, ...p, updated: localIso() } : x)) };
 }
 
+/**
+ * Why an invoice can't move to `status` ('' when it can): only along INVOICE_NEXT, never voided
+ * while it has payments, and never sent billing nothing.
+ */
+export function whyNotInvoiceStatus(d: Db, id: string, status: InvoiceStatus): string {
+  const inv = d.invoices.find((x) => x.id === id);
+  if (!inv) return 'That invoice no longer exists.';
+  const label = invoiceLabel(inv);
+  if (!INVOICE_NEXT[inv.status].includes(status)) return `${label} is ${inv.status}; it can move to ${INVOICE_NEXT[inv.status].join(', ') || 'nothing else'}.`;
+  if (status === 'Void' && d.payments.some((p) => p.invoiceId === id)) return `${label} has payments recorded; remove them before voiding it.`;
+  if (status === 'Sent' && Math.abs(invoiceTotals(d, inv).amount) < 0.005) return `${label} bills nothing yet.`;
+  return '';
+}
+
 export function setInvoiceStatus(d: Db, id: string, status: InvoiceStatus): Db {
-  const src = d.invoices.find((x) => x.id === id);
-  if (!src || !INVOICE_NEXT[src.status].includes(status)) return d;
-  if (status === 'Void' && d.payments.some((p) => p.invoiceId === id)) return d; // remove its payments first
+  if (whyNotInvoiceStatus(d, id, status)) return d;
+  const src = d.invoices.find((x) => x.id === id)!;
   const t = localIso();
   const inv: Invoice = { ...src, status, updated: t, statusDates: { ...src.statusDates, [status]: t } };
   // sending freezes what had been billed before, so this invoice's amounts never change afterwards
@@ -250,6 +275,9 @@ export function deleteInvoice(d: Db, id: string): Db {
   if (!inv || !isInvoiceEditable(inv)) return d;
   return { ...d, invoices: d.invoices.filter((x) => x.id !== id) };
 }
+
+/** Why a payment can't be recorded on this invoice ('' when it can). */
+export const whyNotPayInvoice = (d: Db, invoiceId: string, amount: number) => whyNotPay(invoicePayable, d, invoiceId, amount);
 
 /** Records money received against a sent invoice; the invoice turns Paid when it's covered. */
 export const recordPayment = (d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'billId'> & { invoiceId: string; id?: string }): Db =>

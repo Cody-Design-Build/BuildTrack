@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
 import type { CostEntry, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
+import { requestScope } from '../session';
 
 let builtIn: Plugin[] = [];
 let installed: Plugin[] = [];
@@ -66,8 +67,10 @@ export function setPluginStatus(next: typeof status) {
 }
 
 export const installedPlugins = () => installed;
-export const activePlugins = () => active;
-export const isOn = (id: string) => active.some((p) => p.id === id);
+/** The plugins that are on: the company's in the browser, or the agent request's on the server. */
+const on = (): Plugin[] => (requestScope()?.plugins as Plugin[] | undefined) ?? active;
+export const activePlugins = on;
+export const isOn = (id: string) => on().some((p) => p.id === id);
 /** Whether the user has this plugin switched on (it may still be off if something it needs is off). */
 export const isSwitchedOn = (id: string) => !choices.off.includes(id);
 
@@ -101,18 +104,18 @@ export const dependents = (id: string) => installed.filter((p) => p.requires?.in
 
 /** Every costs/v1 entry from the plugins that are on. */
 export function costEntries(db: Db, jobId?: string): CostEntry[] {
-  return active.flatMap((p) => p.costEntries?.(db, jobId) ?? []);
+  return on().flatMap((p) => p.costEntries?.(db, jobId) ?? []);
 }
 
 /** One of Home's waiting/v1 lists, from the plugins that are on; undefined when none fills it. */
 export function waiting(db: Db, list: WaitingList): WaitingItem[] | undefined {
-  const fill = active.flatMap((p) => p.waiting?.[list] ?? []);
+  const fill = on().flatMap((p) => p.waiting?.[list] ?? []);
   return fill.length ? fill.flatMap((f) => f(db)) : undefined;
 }
 
 /** Every scope/v1 group for a job, from the plugins that are on. */
 export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
-  return active.flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
+  return on().flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
 }
 
 /** Every file id any installed plugin still uses. */

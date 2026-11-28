@@ -15,7 +15,7 @@ import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
 import {
   INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
-  invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, type InvoiceRow, type InvoiceSection,
+  invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, whyNotInvoiceStatus, type InvoiceRow, type InvoiceSection,
 } from './invoices';
 import { tone } from '../../colors';
 import { History } from '../../components/History';
@@ -57,8 +57,7 @@ export default function InvoiceDetail() {
   const payments = invoicePayments(db, invoice.id);
   const stage = invoiceStage(db, invoice, byBudget);
   const billed = invoice.status === 'Sent' || invoice.status === 'Paid';
-  // a sent invoice with payments can't be voided until they're removed
-  const allowed = INVOICE_NEXT[invoice.status].filter((s) => s !== 'Void' || payments.length === 0);
+  const allowed = INVOICE_NEXT[invoice.status].filter((s) => !whyNotInvoiceStatus(db, invoice.id, s));
   const recipients = [...new Set((L.linksByJob.get(invoice.jobId) ?? []).map((l) => l.partyId))].map((pid) => L.party.get(pid)).filter((p) => !!p);
   // every approved budget can be added; budgets already on the invoice stay listed even if voided since
   const choices = [...billableBudgets(db, invoice.jobId), ...invoice.budgetIds.map((bid) => db.budgets.find((b) => b.id === bid)).filter((b) => !!b && b.status !== 'Approved')].filter((b) => !!b);

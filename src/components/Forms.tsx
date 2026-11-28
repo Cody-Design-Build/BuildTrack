@@ -4,8 +4,11 @@ import { Field, Modal } from './Page';
 import { PartyPicker } from './Party';
 import { useStore } from '../store';
 import { useLookups, personName } from '../lookups';
-import { meOf, uid, colorFor } from '../model';
+import { meOf, uid } from '../model';
 import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person } from '../data';
+import { buildJob, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../jobs';
+import { buildAccount, buildPerson, newPerson, putAccount, putPerson, whyNotAccountName } from '../contacts';
+import { buildTask, putTask } from '../tasks';
 import { Button } from '@/components/ui/button';
 
 type Task = Db['tasks'][number];
@@ -25,17 +28,6 @@ function Actions({ onClose, onSave, canSave, onDelete, deleteLabel = 'Delete' }:
       <Button type="button" onClick={onSave} disabled={!canSave}>Save</Button>
     </div>
   );
-}
-
-/** "Maya Harper" -> first "Maya", last "Harper"; everything after the first word is the last name. */
-export function splitName(name: string) {
-  const [first = '', ...rest] = name.trim().split(/\s+/);
-  return { firstName: first, lastName: rest.join(' ') };
-}
-
-export function newPerson(name: string, extra: Partial<Person> = {}): Person {
-  const n = splitName(name);
-  return { id: uid('p'), ...n, email: '', phone: '', address: '', notes: '', color: colorFor(`${n.firstName} ${n.lastName}`), ...extra };
 }
 
 /** Removes a person or account and everything that pointed at it. */
@@ -65,7 +57,7 @@ function RoleInput({ value, onChange, options, listId, placeholder }: { value: s
 }
 
 export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onClose: () => void; job?: Job; defaultStatus?: JobStatus; presetCustomerId?: string }) {
-  const { update } = useStore();
+  const { db, update } = useStore();
   const L = useLookups();
   const currentCustomer = job ? L.customers(job.id)[0]?.id ?? '' : presetCustomerId ?? '';
   const [name, setName] = useState(job?.name ?? '');
@@ -76,33 +68,14 @@ export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onC
   const [total, setTotal] = useState(String(job?.total ?? ''));
   const [start, setStart] = useState(job?.start ?? '');
   const [end, setEnd] = useState(job?.end ?? '');
+  const why = whyNotJobName(db, name, job?.id);
 
   const save = () => {
-    if (!name.trim()) return;
+    if (why) return;
     update((d) => {
-      const today = new Date().toISOString().slice(0, 10);
-      const next: Job = {
-        id: job?.id ?? uid('j'),
-        name: name.trim(),
-        address: address.trim(),
-        status,
-        total: Number(total) || 0,
-        projectedCost: job?.projectedCost ?? 0,
-        start: start || today,
-        end: end || start || today,
-        progress: job?.progress ?? 0,
-      };
-      const jobs = job ? d.jobs.map((j) => (j.id === job.id ? next : j)) : [...d.jobs, next];
-      const people = pendingPerson && pendingPerson.id === customerId ? [...d.people, pendingPerson] : d.people;
-      let jobLinks = d.jobLinks;
-      if (customerId !== currentCustomer) {
-        // swap the main customer, keeping any other people on the job
-        jobLinks = jobLinks.filter((l) => !(l.jobId === next.id && l.partyId === currentCustomer && l.role === 'Customer'));
-        if (customerId && !jobLinks.some((l) => l.jobId === next.id && l.partyId === customerId && l.role === 'Customer')) {
-          jobLinks = [...jobLinks, { id: uid('l'), jobId: next.id, partyId: customerId, role: 'Customer' }];
-        }
-      }
-      return { ...d, jobs, people, jobLinks };
+      const next = buildJob({ name, address, status, total: Number(total) || 0, start, end }, job);
+      const withPerson = pendingPerson && pendingPerson.id === customerId ? putPerson(d, pendingPerson) : d;
+      return setJobCustomer(putJob(withPerson, next), next.id, customerId, currentCustomer);
     });
     onClose();
   };
@@ -112,6 +85,7 @@ export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onC
       <Field label="Job name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 12 Main St - Kitchen" autoFocus />
       </Field>
+      {name.trim() && why && <p className="form-warn">{why}</p>}
       <div className="field">
         <span className="field-label">Customer</span>
         <PartyPicker
@@ -155,7 +129,7 @@ export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onC
       <Actions
         onClose={onClose}
         onSave={save}
-        canSave={!!name.trim()}
+        canSave={!why}
         onDelete={
           job
             ? () => {
@@ -185,8 +159,7 @@ export function TaskForm({ onClose, task, presetPartyId, presetJobId }: { onClos
 
   const save = () => {
     if (!name.trim()) return;
-    const next: Task = { id: task?.id ?? uid('t'), name: name.trim(), partyId, jobId, due, type, assignees, done: task?.done ?? false };
-    update((d) => ({ ...d, tasks: task ? d.tasks.map((t) => (t.id === task.id ? next : t)) : [...d.tasks, next] }));
+    update((d) => putTask(d, buildTask({ name, partyId, jobId, due, type, assignees }, task)));
     onClose();
   };
 
@@ -256,24 +229,8 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
 
   const save = () => {
     if (!full) return;
-    const next: Person = {
-      id: person?.id ?? uid('p'),
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      address: address.trim(),
-      notes,
-      color: person?.color ?? colorFor(full),
-    };
-    update((d) => {
-      const people = person ? d.people.map((p) => (p.id === next.id ? next : p)) : [...d.people, next];
-      const memberships: Membership[] =
-        !person && accountId
-          ? [...d.memberships, { id: uid('m'), personId: next.id, accountId, title: title.trim(), primary: !d.memberships.some((m) => m.accountId === accountId) }]
-          : d.memberships;
-      return { ...d, people, memberships };
-    });
+    const next = buildPerson({ firstName, lastName, email, phone, address, notes }, person);
+    update((d) => putPerson(d, next, !person && accountId ? { accountId, title } : undefined));
     onSaved?.(next.id);
     onClose();
   };
@@ -342,25 +299,14 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
   const [email, setEmail] = useState(account?.email ?? '');
   const [address, setAddress] = useState(account?.address ?? '');
   const [notes, setNotes] = useState(account?.notes ?? '');
-  const dup = db.accounts.find((a) => a.id !== account?.id && a.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const why = whyNotAccountName(db, name, account?.id);
   const allTypes = [...new Set([...ACCOUNT_TYPES, ...db.accounts.flatMap((a) => a.types), ...types])];
   const toggle = (t: string) => setTypes((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t]));
 
   const save = () => {
-    if (!name.trim() || dup) return;
-    const colors = ['#0284c7', '#d97706', '#16a34a', '#c026d3', '#e11d48', '#ea580c', '#7c3aed', '#0d9488'];
-    const next: Account = {
-      id: account?.id ?? uid('a'),
-      name: name.trim(),
-      types,
-      phone,
-      email,
-      address,
-      notes,
-      trade: trade.trim() || undefined,
-      color: account?.color ?? colors[db.accounts.length % colors.length],
-    };
-    update((d) => ({ ...d, accounts: account ? d.accounts.map((a) => (a.id === next.id ? next : a)) : [...d.accounts, next] }));
+    if (why) return;
+    const next = buildAccount(db, { name, types, phone, email, address, notes, trade }, account);
+    update((d) => putAccount(d, next));
     onSaved?.(next.id);
     onClose();
   };
@@ -370,7 +316,7 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
       <Field label="Account name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Smith Household, Acme Plumbing" autoFocus />
       </Field>
-      {dup && <p className="form-warn">An account with this name already exists.</p>}
+      {name.trim() && why && <p className="form-warn">An account with this name already exists.</p>}
       <Field label="Type">
         <div className="chips">
           {allTypes.map((t) => (
@@ -414,7 +360,7 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
       <Actions
         onClose={onClose}
         onSave={save}
-        canSave={!!name.trim() && !dup}
+        canSave={!why}
         onDelete={
           account
             ? () => {
@@ -516,16 +462,13 @@ export function JobLinkForm({ jobId, partyId, link, onClose }: { jobId?: string;
   const [role, setRole] = useState(link?.role ?? 'Customer');
   const fixedJob = !!(jobId || link);
   const fixedParty = !!(partyId || link);
-  const dup = !!pid && !!jid && db.jobLinks.some((l) => l.id !== link?.id && l.jobId === jid && l.partyId === pid && l.role.toLowerCase() === role.trim().toLowerCase());
+  const why = whyNotJobLink(db, { jobId: jid, partyId: pid, role }, link?.id);
+  const filled = !!jid && !!pid && !!role.trim();
   const usedRoles = [...new Set([...JOB_ROLES, ...db.jobLinks.map((l) => l.role)])];
 
   const save = () => {
-    if (!jid || !pid || !role.trim() || dup) return;
-    update((d) => {
-      const people = pendingPerson && pendingPerson.id === pid ? [...d.people, pendingPerson] : d.people;
-      const next: JobLink = { id: link?.id ?? uid('l'), jobId: jid, partyId: pid, role: role.trim() };
-      return { ...d, people, jobLinks: link ? d.jobLinks.map((l) => (l.id === next.id ? next : l)) : [...d.jobLinks, next] };
-    });
+    if (why) return;
+    update((d) => putJobLink(pendingPerson && pendingPerson.id === pid ? putPerson(d, pendingPerson) : d, { id: link?.id, jobId: jid, partyId: pid, role }));
     onClose();
   };
 
@@ -560,11 +503,11 @@ export function JobLinkForm({ jobId, partyId, link, onClose }: { jobId?: string;
       <Field label="Role on the job">
         <RoleInput value={role} onChange={setRole} options={usedRoles} listId="job-roles" placeholder="e.g. Customer, Architect" />
       </Field>
-      {dup && <p className="form-warn">They already have this role on the job.</p>}
+      {filled && why && <p className="form-warn">{why}</p>}
       <Actions
         onClose={onClose}
         onSave={save}
-        canSave={!!jid && !!pid && !!role.trim() && !dup}
+        canSave={!why}
         deleteLabel="Remove from job"
         onDelete={link ? () => { update((d) => ({ ...d, jobLinks: d.jobLinks.filter((l) => l.id !== link.id) })); onClose(); } : undefined}
       />

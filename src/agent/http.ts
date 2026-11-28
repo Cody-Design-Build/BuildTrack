@@ -7,7 +7,6 @@
 // admins. The server never holds a secret key.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelcontextprotocol/server';
-import type { Db } from '../data';
 import { readyDb } from '../seed';
 import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
 import { activeOf, normalizeChoices } from '../plugins/activation';

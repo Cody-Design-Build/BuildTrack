@@ -1,11 +1,11 @@
 // Agent tools for tasks (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkParty, commit, defineTool, find, findJob, names, type PluginTools } from '../../agent/sdk';
-import { uid } from '../../model';
-import type { Task } from './types';
+import { checkParty, defineTool, find, findJob, names, type PluginTools } from '../../agent/sdk';
+import { buildTask, putTask, setTaskDone } from '../../tasks';
+import base from './base';
 
 export default {
-  plugin: 'buildtrack.tasks',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'create_task',
@@ -24,8 +24,8 @@ export default {
         if (a.jobId) findJob(ctx.db, a.jobId);
         if (a.partyId) checkParty(ctx.db, a.partyId);
         for (const id of a.assigneeIds ?? []) find(ctx.db.team, id, 'team member', 'list_records with collection "team" lists them.');
-        const task: Task = { id: uid('t'), name: a.name.trim(), partyId: a.partyId ?? '', jobId: a.jobId ?? '', due: a.due ?? '', type: a.type ?? '', assignees: a.assigneeIds ?? [], done: false };
-        await commit(ctx, { ...ctx.db, tasks: [...ctx.db.tasks, task] }, '');
+        const task = buildTask({ name: a.name, partyId: a.partyId, jobId: a.jobId, due: a.due, type: a.type, assignees: a.assigneeIds });
+        await ctx.save(putTask(ctx.db, task));
         return { ...task, job: names(ctx.db).job(task.jobId) };
       },
     }),
@@ -38,9 +38,8 @@ export default {
       run: async (ctx, { taskId, done }) => {
         const t = find(ctx.db.tasks, taskId, 'task');
         if (t.done === done) return { ...t, unchanged: true };
-        const next = { ...t, done };
-        await commit(ctx, { ...ctx.db, tasks: ctx.db.tasks.map((x) => (x.id === taskId ? next : x)) }, '');
-        return next;
+        await ctx.save(setTaskDone(ctx.db, taskId, done));
+        return { ...t, done };
       },
     }),
   ],

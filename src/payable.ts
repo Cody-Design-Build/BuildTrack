@@ -109,10 +109,20 @@ function settle<T extends PayableDoc>(kind: Payable<T>, d: Db, docId: string, pa
 /** A payment to record: everything but what's filled in here. The link field names the document. */
 export type PaymentInput = Omit<Payment, 'id' | 'jobId' | 'created'> & { id?: string };
 
+/** Why a payment can't be recorded on this document ('' when it can): only open documents take payments. */
+export function whyNotPay<T extends PayableDoc>(kind: Payable<T>, d: Db, docId: string, amount: number): string {
+  const doc = docsOf(kind, d).find((x) => x.id === docId);
+  if (!doc) return `That ${kind.noun} no longer exists.`;
+  if (doc.status !== kind.open) return `${kind.label(doc)} is ${doc.status}; payments are recorded only while ${/^[aeiou]/.test(kind.noun) ? 'an' : 'a'} ${kind.noun} is ${kind.open}.`;
+  if (!(amount > 0)) return 'A payment needs an amount above zero.';
+  return '';
+}
+
 /** Records a payment on an open document (named by its link field); it turns paid when it's covered. */
 export function recordPayablePayment<T extends PayableDoc>(kind: Payable<T>, d: Db, p: PaymentInput): Db {
-  const doc = docsOf(kind, d).find((x) => x.id === p[kind.link]);
-  if (!doc || doc.status !== kind.open || !(p.amount > 0)) return d;
+  const docId = p[kind.link] ?? '';
+  if (whyNotPay(kind, d, docId, p.amount)) return d;
+  const doc = docsOf(kind, d).find((x) => x.id === docId)!;
   const payment: Payment = { ...p, id: p.id ?? uid('pay'), jobId: doc.jobId, amount: round2(p.amount), created: localIso() };
   const out = { ...d, payments: [...d.payments, payment] };
   return settle(kind, { ...out, activity: [...out.activity, logPayment(kind, out, doc, payment, kind.recorded)] }, doc.id, payment.date);

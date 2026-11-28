@@ -1,13 +1,12 @@
 // Agent tools for people and accounts (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { commit, defineTool, find, type PluginTools } from '../../agent/sdk';
-import { colorFor, uid } from '../../model';
-import { ACCOUNT_TYPES, type Account, type Person } from '../../data';
-
-const COLORS = ['#0284c7', '#d97706', '#16a34a', '#c026d3', '#e11d48', '#ea580c', '#7c3aed', '#0d9488'];
+import { defineTool, find, refuseIf, type PluginTools } from '../../agent/sdk';
+import { ACCOUNT_TYPES } from '../../data';
+import { buildAccount, buildPerson, putAccount, putPerson, whyNotAccountName } from '../../contacts';
+import base from './base';
 
 export default {
-  plugin: 'buildtrack.contacts',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'create_account',
@@ -24,10 +23,9 @@ export default {
       }),
       writes: true,
       run: async (ctx, a) => {
-        const dup = ctx.db.accounts.find((x) => x.name.trim().toLowerCase() === a.name.trim().toLowerCase());
-        if (dup) throw new Error(`There's already an account called "${dup.name}" (id ${dup.id}).`);
-        const acc: Account = { id: uid('a'), name: a.name.trim(), types: a.types, email: a.email ?? '', phone: a.phone ?? '', address: a.address ?? '', notes: a.notes ?? '', trade: a.trade || undefined, color: COLORS[ctx.db.accounts.length % COLORS.length] };
-        await commit(ctx, { ...ctx.db, accounts: [...ctx.db.accounts, acc] }, '');
+        refuseIf(whyNotAccountName(ctx.db, a.name));
+        const acc = buildAccount(ctx.db, a);
+        await ctx.save(putAccount(ctx.db, acc));
         return acc;
       },
     }),
@@ -48,13 +46,9 @@ export default {
       writes: true,
       run: async (ctx, a) => {
         if (a.accountId) find(ctx.db.accounts, a.accountId, 'account');
-        const last = a.lastName ?? '';
-        if (a.email && ctx.db.people.some((p) => p.email.toLowerCase() === a.email!.toLowerCase())) throw new Error(`Someone with the email ${a.email} is already in contacts.`);
-        const person: Person = { id: uid('p'), firstName: a.firstName.trim(), lastName: last.trim(), email: a.email ?? '', phone: a.phone ?? '', address: a.address ?? '', notes: a.notes ?? '', color: colorFor(`${a.firstName} ${last}`) };
-        const memberships = a.accountId
-          ? [...ctx.db.memberships, { id: uid('m'), personId: person.id, accountId: a.accountId, title: a.title ?? '', primary: !ctx.db.memberships.some((m) => m.accountId === a.accountId) }]
-          : ctx.db.memberships;
-        await commit(ctx, { ...ctx.db, people: [...ctx.db.people, person], memberships }, '');
+        const { accountId, title, ...fields } = a;
+        const person = buildPerson(fields);
+        await ctx.save(putPerson(ctx.db, person, accountId ? { accountId, title } : undefined));
         return person;
       },
     }),

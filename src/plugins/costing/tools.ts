@@ -2,12 +2,14 @@
 import { z } from 'zod';
 import { defineTool, findJob, type PluginTools } from '../../agent/sdk';
 import { costEntries } from '../registry';
+import base from './base';
 import { jobCosts } from './costing';
 
-const r2 = (n: number) => Math.round(n * 10) / 10;
+/** Rounded to one decimal place (percentages). */
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export default {
-  plugin: 'buildtrack.costing',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'job_costs',
@@ -19,7 +21,7 @@ export default {
         const c = jobCosts(costEntries(db, jobId), db.costCodes);
         return {
           job: job.name,
-          totals: { budget: c.budget, contractPrice: c.price, committed: c.committed, actual: c.actual, paid: c.paid, projected: c.projected, variance: c.variance, projectedProfit: c.profit, marginPct: Number.isFinite(c.margin) ? r2(c.margin) : null },
+          totals: { budget: c.budget, contractPrice: c.price, committed: c.committed, actual: c.actual, paid: c.paid, projected: c.projected, variance: c.variance, projectedProfit: c.profit, marginPct: Number.isFinite(c.margin) ? round1(c.margin) : null },
           costCodes: c.rows.map((r) => ({
             costCode: r.code ? `${r.code.number} ${r.code.name}` : 'Not coded', costCodeId: r.code?.id ?? '',
             budget: r.budget, price: r.price, committed: r.committed, actual: r.actual, paid: r.paid, projected: r.projected, variance: r.variance,

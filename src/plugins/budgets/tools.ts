@@ -1,9 +1,13 @@
 // Agent tools for budgets (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkCostCode, checkParty, commit, defineTool, find, findJob, jobCustomer, names, usd, type PluginTools } from '../../agent/sdk';
+import { checkCostCode, checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid } from '../../model';
 import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from './types';
-import { approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, isEditable, jobRollup, linesByBudget, NEXT_STATUSES, openAlternates, setBudgetStatus, totals } from './budgets';
+import base from './base';
+import {
+  approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus, totals,
+  whyNotBudgetStatus, whyNotEditBudget,
+} from './budgets';
 
 const LINE = z.object({
   group: z.string().describe('Section heading on the document, e.g. "Demolition"'),
@@ -33,7 +37,7 @@ const summary = (db: Parameters<typeof linesByBudget>[0], id: string) => {
 };
 
 export default {
-  plugin: 'buildtrack.budgets',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'job_budgets',
@@ -77,7 +81,7 @@ export default {
         const id = uid('bud');
         let next = createBudget(ctx.db, a.jobId, a.kind, partyId, id);
         next = editBudget(next, id, () => ({ budget: { title: a.title ?? '', notes: a.notes ?? '' }, lines: toLines(ctx.db, id, a.lines ?? []) }));
-        await commit(ctx, next, 'The budget could not be created.');
+        await ctx.save(next);
         return summary(next, id);
       },
     }),
@@ -89,10 +93,10 @@ export default {
       input: z.object({ budgetId: z.string(), lines: z.array(LINE).min(1) }),
       writes: true,
       run: async (ctx, { budgetId, lines }) => {
-        const b = find(ctx.db.budgets, budgetId, 'budget');
-        if (!isEditable(b)) throw new Error(`${budgetLabel(b)} is ${b.status} and locked. Use clone_budget to make an editable copy.`);
+        find(ctx.db.budgets, budgetId, 'budget');
+        refuseIf(whyNotEditBudget(ctx.db, budgetId));
         const next = editBudget(ctx.db, budgetId, (_, own) => ({ lines: [...own, ...toLines(ctx.db, budgetId, lines)] }));
-        await commit(ctx, next, 'The lines could not be added.');
+        await ctx.save(next);
         return summary(next, budgetId);
       },
     }),
@@ -104,10 +108,10 @@ export default {
       input: z.object({ budgetId: z.string(), lineIds: z.array(z.string()).min(1) }),
       writes: true,
       run: async (ctx, { budgetId, lineIds }) => {
-        const b = find(ctx.db.budgets, budgetId, 'budget');
-        if (!isEditable(b)) throw new Error(`${budgetLabel(b)} is ${b.status} and locked.`);
+        find(ctx.db.budgets, budgetId, 'budget');
+        refuseIf(whyNotEditBudget(ctx.db, budgetId));
         const next = editBudget(ctx.db, budgetId, (_, own) => ({ lines: own.filter((l) => !lineIds.includes(l.id)) }));
-        await commit(ctx, next, 'The lines could not be removed.');
+        await ctx.save(next);
         return summary(next, budgetId);
       },
     }),
@@ -122,7 +126,7 @@ export default {
         find(ctx.db.budgets, budgetId, 'budget');
         const id = uid('bud');
         const next = cloneBudget(ctx.db, budgetId, id);
-        await commit(ctx, next, 'The budget could not be copied.');
+        await ctx.save(next);
         return summary(next, id);
       },
     }),
@@ -135,13 +139,13 @@ export default {
       writes: true,
       confirm: ({ db }, { budgetId, status }) => {
         const b = find(db.budgets, budgetId, 'budget');
-        if (!NEXT_STATUSES[b.status].includes(status)) throw new Error(`${budgetLabel(b)} is ${b.status}; it can move to ${NEXT_STATUSES[b.status].join(', ') || 'nothing else'}.`);
+        refuseIf(whyNotBudgetStatus(db, budgetId, status));
         const s = summary(db, budgetId);
         return `Mark ${s.label} (${usd(s.price)}) on ${names(db).job(b.jobId)} as ${status}?${status === 'Sent' ? ' It will be locked.' : ''}`;
       },
       run: async (ctx, { budgetId, status }) => {
         const next = setBudgetStatus(ctx.db, budgetId, status);
-        await commit(ctx, next, 'The status could not be changed.');
+        await ctx.save(next);
         return summary(next, budgetId);
       },
     }),
@@ -159,7 +163,7 @@ export default {
       writes: true,
       confirm: ({ db }, { budgetId, signedBy, date, declineOtherProposals }) => {
         const b = find(db.budgets, budgetId, 'budget');
-        if (b.status !== 'Sent') throw new Error(`${budgetLabel(b)} is ${b.status}; only a sent budget can be approved.`);
+        refuseIf(whyNotBudgetStatus(db, budgetId, 'Approved'));
         const s = summary(db, budgetId);
         const others = declineOtherProposals ? openAlternates(db, b) : [];
         return `Record ${s.label} (${usd(s.price)}) on ${names(db).job(b.jobId)} as signed by ${signedBy} on ${date}?${others.length ? ` This also declines ${others.map(budgetLabel).join(', ')}.` : ''}`;
@@ -168,7 +172,7 @@ export default {
         const b = find(ctx.db.budgets, budgetId, 'budget');
         const declineIds = declineOtherProposals ? openAlternates(ctx.db, b).map((x) => x.id) : [];
         const next = approveBudget(ctx.db, budgetId, { signedBy, date, declineIds });
-        await commit(ctx, next, 'The budget could not be approved.');
+        await ctx.save(next);
         return { ...summary(next, budgetId), declined: declineIds };
       },
     }),

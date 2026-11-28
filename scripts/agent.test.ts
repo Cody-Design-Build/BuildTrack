@@ -9,12 +9,25 @@ import { seed } from '../src/seed';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import { diffRecords, writeChanges, type AnyDb } from '../src/records';
 import { FakeSupabase } from './fake-supabase';
+import { signedInAccount } from '../src/session';
+import { isOn } from '../src/plugins/registry';
+import { runTool } from '../src/agent/server';
+import { defineTool } from '../src/agent/sdk';
+import { z } from 'zod';
+import { todayYmd } from '../src/model';
+import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
+import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contacts';
+import { buildTask, putTask, setTaskDone } from '../src/tasks';
+import { billableBudgets, createInvoice, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/plugins/invoices/invoices';
+import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/plugins/bills/bills';
+import { whyNotBudgetStatus } from '../src/plugins/budgets/budgets';
+import { awardBid, whyNotAward, whyNotRecordBid } from '../src/plugins/bids/bids';
 
 let failures = 0;
 const check = (ok: unknown, what: string) => {
@@ -29,7 +42,7 @@ const check = (ok: unknown, what: string) => {
  * go straight back into `store.db`.
  */
 type Store = { db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[]; cloud?: FakeSupabase };
-type ConnectOptions = { modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
+type ConnectOptions = { user?: AgentContext['user']; modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
 
 const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
@@ -62,12 +75,12 @@ async function cloudStore(db: Db): Promise<Store> {
 
 async function connect(store: Store, o: ConnectOptions = {}) {
   const ctx = async (): Promise<AgentContext> => {
-    if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, USER);
+    if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, o.user ?? USER);
     return {
       db: store.db,
       plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
       company: { id: 'c1', name: store.db.companyName },
-      user: USER,
+      user: o.user ?? USER,
       save: async (next) => void (store.db = next),
       rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(store)(fn, args) as T,
     };
@@ -102,6 +115,9 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
 // The app and the server know the same plugins (index.ts imports each folder, bases.ts each folder's base.ts).
 const folders = (file: string, re: RegExp) => [...readFileSync(file, 'utf8').matchAll(re)].map((m) => m[1]).filter((f) => f !== 'sdk').sort().join();
 check(folders('src/plugins/index.ts', /from '\.\/(\w+)'/g) === folders('src/plugins/bases.ts', /from '\.\/(\w+)\/base'/g), 'src/plugins/index.ts and bases.ts list the same plugins');
+// …and every plugin with a tools.ts has its tools listed in src/agent/plugins.ts
+const withTools = readdirSync('src/plugins').filter((f) => existsSync(`src/plugins/${f}/tools.ts`)).sort().join();
+check(withTools === folders('src/agent/plugins.ts', /from '\.\.\/plugins\/(\w+)\/tools'/g), 'src/agent/plugins.ts lists every plugin folder with a tools.ts');
 
 const sample = seed();
 // the signed-in person is a team member, so activity says who did what
@@ -306,6 +322,82 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const doneRow = fake.row('c1', 'tasks', taskRow.id)!;
   check((doneRow.data as { done?: boolean }).done && doneRow.sort === 12345, 'a changed record keeps its sort number');
   check(toolInfo?.annotations?.destructiveHint === true && JSON.stringify(toolInfo.inputSchema).includes('confirmed'), 'tools that ask first are marked and take confirmed');
+}
+
+// ── One rule each: the app and agents refuse the same things, in the same words ─────────────
+{
+  const st: Store = { db: { ...store.db, plugins: undefined } };
+  const c = await connect(st);
+  const refusal = async (name: string, args: Record<string, unknown>) => (await call(c, name, { ...args, confirmed: true })).error;
+  const job = st.db.jobs.find((j) => billableBudgets(st.db, j.id).length)!;
+  const code = st.db.costCodes[0].id;
+
+  // an invoice billing nothing can't be sent, in the app's status menu or by an agent
+  const inv = (await call(c, 'create_invoice', { jobId: job.id })).data;
+  const why = whyNotInvoiceStatus(st.db, inv.id, 'Sent');
+  check(why.includes('bills nothing') && setInvoiceStatus(st.db, inv.id, 'Sent') === st.db, 'the app won\'t send an invoice that bills nothing');
+  check((await refusal('set_invoice_status', { invoiceId: inv.id, status: 'Sent' })) === why, 'set_invoice_status refuses it with the same reason');
+  check((await refusal('record_payment', { invoiceId: inv.id, amount: 10, date: '2026-11-27', method: 'Check' })) === whyNotPayInvoice(st.db, inv.id, 10), 'record_payment on a draft gives the app\'s reason');
+  const noJob = st.db.jobs.find((j) => !billableBudgets(st.db, j.id).length)!;
+  check((await refusal('create_invoice', { jobId: noJob.id })) === whyNotCreateInvoice(st.db, noJob.id) && createInvoice(st.db, noJob.id, '') === st.db, 'an invoice needs an approved budget, in the app and for agents');
+
+  // a bill for nothing can't be approved to pay
+  const vendor = st.db.accounts.find((a) => a.types.includes('Subcontractor'))!;
+  const bill = (await call(c, 'create_bill', { jobId: job.id, vendorId: vendor.id, lines: [{ description: 'TBD', costCodeId: code, amount: 0 }] })).data;
+  const b = st.db.bills.find((x) => x.id === bill.id)!;
+  check(!canMoveBill(st.db, b, 'Open') && setBillStatus(st.db, b.id, 'Open') === st.db, "the app's status menu won't approve a bill for nothing");
+  check((await refusal('set_bill_status', { billId: b.id, status: 'Open' })) === whyNotMoveBill(st.db, b, 'Open'), 'set_bill_status refuses it with the same reason');
+
+  // budgets and bids
+  const draft = st.db.budgets.find((x) => x.status === 'Draft')!;
+  check((await refusal('approve_budget', { budgetId: draft.id, signedBy: 'X', date: '2026-11-27' })) === whyNotBudgetStatus(st.db, draft.id, 'Approved'), 'approve_budget on a draft gives the app\'s reason');
+  const unpriced = st.db.bids.find((x) => !(x.amount > 0) && x.status !== 'Awarded')!;
+  check((await refusal('award_bid', { bidId: unpriced.id })) === whyNotAward(st.db, unpriced.id) && awardBid(st.db, unpriced.id, true) === st.db, 'award_bid on an unpriced bid gives the app\'s reason');
+  check((await refusal('record_bid', { bidId: unpriced.id, amount: 0 })) === whyNotRecordBid(st.db, unpriced.id, { amount: 0, itemPrices: {} }), 'record_bid with no price gives the app\'s reason');
+
+  // jobs and contacts: the forms' rules
+  const other = st.db.jobs[1];
+  check((await call(c, 'update_job', { jobId: st.db.jobs[0].id, name: other.name.toUpperCase() })).error === whyNotJobName(st.db, other.name, st.db.jobs[0].id), "update_job won't give a job another job's name");
+  const link = st.db.jobLinks[0];
+  check((await call(c, 'link_to_job', { jobId: link.jobId, partyId: link.partyId, role: link.role.toLowerCase() })).error === 'They already have this role on the job.', 'link_to_job treats roles case-insensitively, as the form does');
+  const p = st.db.people.find((x) => x.email)!;
+  check(!(await call(c, 'create_person', { firstName: 'Second', lastName: 'Spouse', email: p.email })).error, 'create_person allows a shared email, as the form does');
+
+  // the builders
+  const built = buildJob({ name: '  Elm Street  ' });
+  check(built.name === 'Elm Street' && built.start === todayYmd() && built.end === built.start && built.status === 'Lead', 'buildJob tidies the name and dates a new job today (local time)');
+  check(buildJob({ end: '2027-01-31' }, built).start === built.start && buildJob({ end: '2027-01-31' }, built).id === built.id, 'buildJob changes an existing job in place');
+  const linked = setJobCustomer(putJob(st.db, built), built.id, p.id);
+  check(linked.jobLinks.some((l) => l.jobId === built.id && l.partyId === p.id && l.role === 'Customer') && setJobCustomer(linked, built.id, '', p.id).jobLinks.every((l) => l.jobId !== built.id), 'setJobCustomer adds and swaps the customer');
+  const t = buildTask({ name: ' Call ', type: ' Site visit ' });
+  check(t.name === 'Call' && t.type === 'Site visit' && t.done === false && t.assignees.length === 0 && t.jobId === '', 'buildTask tidies and fills in a new task');
+  check(setTaskDone(putTask(st.db, t), t.id, true).tasks.find((x) => x.id === t.id)?.done === true, 'setTaskDone ticks it off');
+  const acct = buildAccount(st.db, { name: ' Glass Co ', types: ['Supplier'], trade: ' ' });
+  const joined = putPerson(putAccount(st.db, acct), buildPerson({ firstName: 'Ann' }), { accountId: acct.id, title: ' Owner ' });
+  check(acct.name === 'Glass Co' && acct.trade === undefined && joined.memberships.some((m) => m.accountId === acct.id && m.primary && m.title === 'Owner'), 'buildAccount and putPerson: the first person in an account is its main contact');
+}
+
+// ── Requests served at the same time each act as their own person, with their own plugins ──
+{
+  const ctxFor = (user: AgentContext['user'], off: string[]): AgentContext => ({
+    db: store.db, plugins: activeOf(PLUGIN_BASES, normalizeChoices({ off, roles: {} })), company: { id: 'c1', name: 'x' }, user,
+    save: async () => {}, rpc: async <T,>() => null as T,
+  });
+  // a tool that reads the shared rules' answers after waiting, while the other request runs
+  const probe = defineTool({
+    name: 'probe', title: 'Probe', description: '', input: z.object({ wait: z.number() }),
+    run: async (_ctx, { wait }) => {
+      await new Promise((r) => setTimeout(r, wait));
+      return { who: signedInAccount()?.name, bids: isOn('buildtrack.bids') };
+    },
+  });
+  const read = (r: Awaited<ReturnType<typeof runTool>>) => JSON.parse(text(r as { content?: unknown }));
+  const [ann, dana] = await Promise.all([
+    runTool(ctxFor({ email: 'ann@example.com', name: 'Ann Lee' }, ['buildtrack.bids']), probe, { wait: 30 }),
+    runTool(ctxFor(USER, []), probe, { wait: 1 }),
+  ]);
+  check(read(ann).who === 'Ann Lee' && read(ann).bids === false && read(dana).who === 'Dana Cole' && read(dana).bids === true, 'two requests at once: each sees its own person and plugins, even after an await');
+  check(signedInAccount() === null && isOn('buildtrack.bids') === false, 'nothing about a request is left behind after it');
 }
 
 // ── Plugins the company installed ─────────────────────────────────────────────────────────

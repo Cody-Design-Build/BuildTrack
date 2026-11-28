@@ -1,13 +1,14 @@
 // Agent tools for jobs (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkParty, commit, defineTool, findJob, names, type PluginTools } from '../../agent/sdk';
-import { localIso, uid } from '../../model';
-import { JOB_ROLES, JOB_STATUSES, type Job, type JobStatus } from '../../data';
+import { checkParty, defineTool, findJob, names, refuseIf, type PluginTools } from '../../agent/sdk';
+import { JOB_ROLES, JOB_STATUSES, type JobStatus } from '../../data';
+import { buildJob, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../../jobs';
+import base from './base';
 
 const STATUS = z.enum(JOB_STATUSES.map((s) => s.name) as [JobStatus, ...JobStatus[]]);
 
 export default {
-  plugin: 'buildtrack.jobs',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'create_job',
@@ -23,12 +24,10 @@ export default {
       }),
       writes: true,
       run: async (ctx, a) => {
-        if (ctx.db.jobs.some((j) => j.name.trim().toLowerCase() === a.name.trim().toLowerCase())) throw new Error(`There's already a job called "${a.name}".`);
+        refuseIf(whyNotJobName(ctx.db, a.name));
         if (a.customerId) checkParty(ctx.db, a.customerId, 'customer');
-        const today = localIso().slice(0, 10);
-        const job: Job = { id: uid('j'), name: a.name.trim(), address: a.address ?? '', status: a.status ?? 'Lead', total: 0, projectedCost: 0, start: a.start ?? today, end: a.end ?? a.start ?? today, progress: 0 };
-        const links = a.customerId ? [...ctx.db.jobLinks, { id: uid('l'), jobId: job.id, partyId: a.customerId, role: 'Customer' }] : ctx.db.jobLinks;
-        await commit(ctx, { ...ctx.db, jobs: [...ctx.db.jobs, job], jobLinks: links }, '');
+        const job = buildJob({ name: a.name, address: a.address, status: a.status, start: a.start, end: a.end });
+        await ctx.save(setJobCustomer(putJob(ctx.db, job), job.id, a.customerId ?? ''));
         return job;
       },
     }),
@@ -48,8 +47,9 @@ export default {
       writes: true,
       run: async (ctx, { jobId, ...patch }) => {
         const job = findJob(ctx.db, jobId);
-        const next = { ...job, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
-        await commit(ctx, { ...ctx.db, jobs: ctx.db.jobs.map((j) => (j.id === jobId ? next : j)) }, '');
+        if (patch.name !== undefined) refuseIf(whyNotJobName(ctx.db, patch.name, jobId));
+        const next = buildJob(patch, job);
+        await ctx.save(putJob(ctx.db, next));
         return next;
       },
     }),
@@ -62,11 +62,11 @@ export default {
       run: async (ctx, { jobId, partyId, role }) => {
         findJob(ctx.db, jobId);
         checkParty(ctx.db, partyId);
-        if (ctx.db.jobLinks.some((l) => l.jobId === jobId && l.partyId === partyId && l.role === role)) throw new Error('They are already on the job in that role.');
-        const link = { id: uid('l'), jobId, partyId, role: role.trim() };
-        await commit(ctx, { ...ctx.db, jobLinks: [...ctx.db.jobLinks, link] }, '');
+        refuseIf(whyNotJobLink(ctx.db, { jobId, partyId, role }));
+        const next = putJobLink(ctx.db, { jobId, partyId, role });
+        await ctx.save(next);
         const n = names(ctx.db);
-        return { ...link, job: n.job(jobId), who: n.party(partyId) };
+        return { ...next.jobLinks[next.jobLinks.length - 1], job: n.job(jobId), who: n.party(partyId) };
       },
     }),
   ],
