@@ -1,0 +1,55 @@
+// Data saved by an earlier version still loads, whole. BuildTrack is live: browsers and the
+// database hold data written before whatever is being changed now, and a list that moves out of
+// the shared Db type into its plugin (see Db in src/data.ts) must still be read, kept and saved.
+//
+// scripts/fixtures/db-<commit>.json is the sample data exactly as that commit saved it. Add a
+// fixture when the saved shape changes on purpose; never edit or remove an old one.
+// Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
+import { readFileSync, readdirSync } from 'node:fs';
+import { ALL_LISTS, readyDb } from '../src/seed';
+import { diffRecords, type AnyDb } from '../src/records';
+
+let failed = 0;
+function check(what: string, ok: boolean, detail = '') {
+  if (!ok) failed++;
+  console.log(`${ok ? '✓' : '✗'} ${what}${ok || !detail ? '' : `: ${detail}`}`);
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const listsOf = (db: AnyDb) => Object.keys(db).filter((k) => Array.isArray(db[k]));
+
+for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/.test(f)).sort()) {
+  const saved = JSON.parse(readFileSync(`scripts/fixtures/${file}`, 'utf8')) as AnyDb;
+  const loaded = readyDb(structuredClone(saved)) as unknown as AnyDb;
+
+  const unknown = listsOf(saved).filter((k) => !ALL_LISTS.includes(k));
+  check(`${file}: every saved list is core's or a plugin's`, !unknown.length, `nothing owns ${unknown.join(', ')}`);
+  const changed = Object.keys(saved).filter((k) => !same(saved[k], loaded[k]));
+  check(`${file}: loads with every record as it was saved`, !changed.length, `changed: ${changed.join(', ')}`);
+  const { upserts, deletes } = diffRecords(saved, loaded, new Map(), 'test');
+  check(`${file}: loading it writes nothing back to the database`, !upserts.length && !deletes.length, `${upserts.length} writes, ${deletes.length} deletes`);
+
+  // A company whose data predates a feature has no list for it: it gets the feature's samples
+  // (for the sample jobs it still has) and loses nothing else.
+  for (const list of listsOf(saved).filter((k) => (saved[k] as unknown[]).length)) {
+    const without = structuredClone(saved);
+    delete without[list];
+    const back = readyDb(without) as unknown as AnyDb;
+    const others = Object.keys(saved).filter((k) => k !== list && !same(saved[k], back[k]) && !sharedSample(k));
+    if (!Array.isArray(back[list]) || others.length) check(`${file}: loads without its ${list}`, false, !Array.isArray(back[list]) ? 'the list is missing' : `also changed: ${others.join(', ')}`);
+  }
+  check(`${file}: loads with any one list missing`, true);
+
+  const empty = readyDb({ companyName: 'Empty Co.' }) as unknown as AnyDb;
+  const absent = ALL_LISTS.filter((k) => !Array.isArray(empty[k]));
+  check('data with no lists at all gets every list', !absent.length, `missing: ${absent.join(', ')}`);
+}
+
+/** Lists more than one plugin's samples add to, so a neighbour's missing list tops them up. */
+function sharedSample(list: string) {
+  return list === 'payments' || list === 'costCodes' || list === 'activity';
+}
+
+if (failed) {
+  console.log(`\n${failed} failed`);
+  process.exit(1);
+}

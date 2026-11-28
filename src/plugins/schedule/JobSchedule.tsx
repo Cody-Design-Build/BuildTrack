@@ -2,13 +2,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import type { Job } from '../../data';
-import type { ScheduleEntry } from './types';
+import type { ScheduleEntry, ScheduleDb } from './types';
 import { ScheduleEntryForm, ScheduleTable } from './Schedule';
 
 export function JobSchedule({ job }: { job: Job }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<ScheduleDb>();
   const [editing, setEditing] = useState<ScheduleEntry | 'new' | null>(null);
   const entries = db.scheduleEntries.filter((t) => t.jobId === job.id).sort((a, b) => a.start.localeCompare(b.start));
   return (

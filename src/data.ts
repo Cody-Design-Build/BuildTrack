@@ -5,7 +5,6 @@ import type { Bid, BidPackage } from './plugins/bids/types';
 import type { Expense } from './plugins/expenses/types';
 import type { CostCode } from './plugins/costing/types';
 import type { Task } from './plugins/tasks/types';
-import type { ScheduleEntry } from './plugins/schedule/types';
 import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
@@ -190,7 +189,15 @@ export interface SkillRecord {
 }
 
 
-/** All of a company's data. Every list is always there (src/seed.ts fills in any that saved data lacks). */
+/**
+ * A company's data as every part of the app sees it: the lists core keeps, because more than one
+ * module needs them. Every list is always there (src/seed.ts fills in any that saved data lacks).
+ *
+ * A list only one module needs isn't named here. The module declares its own view of the data
+ * (e.g. `ScheduleDb = Db & { scheduleEntries: ScheduleEntry[] }` in its types.ts) and reads the
+ * store through it (`useStoreOf<ScheduleDb>()`), so no other code can read or change that list:
+ * it doesn't type-check. The records are in the same store and saved the same way.
+ */
 export interface Db {
   activity: Activity[];
   costCodes: CostCode[];
@@ -210,7 +217,6 @@ export interface Db {
   docs: Doc[];
   team: TeamMember[];
   tasks: Task[];
-  scheduleEntries: ScheduleEntry[];
   /** Each person's saved look and presets (Settings → Appearance), so they follow them between devices. */
   preferences: Preferences[];
   /** The company's changes to agent skills. */
@@ -232,9 +238,9 @@ type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   bidPackages: true, bids: true, people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, docs: true, team: true,
-  tasks: true, scheduleEntries: true, preferences: true, skills: true, installedPlugins: true, pluginProposals: true,
+  tasks: true, preferences: true, skills: true, installedPlugins: true, pluginProposals: true,
 };
-/** Every list in Db, by name. */
+/** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */
 export const LIST_NAMES = Object.keys(LISTS) as ListName[];
 
 /**
@@ -242,9 +248,9 @@ export const LIST_NAMES = Object.keys(LISTS) as ListName[];
  * database (which keeps no rows for an empty list), can lack some; the app and the agent tools
  * read them all.
  */
-export function withEveryList(db: Db): Db {
+export function withEveryList(db: Db, lists: readonly string[] = LIST_NAMES): Db {
   const full = db as unknown as Record<string, unknown>;
-  const missing = LIST_NAMES.filter((k) => !Array.isArray(full[k]));
+  const missing = lists.filter((k) => !Array.isArray(full[k]));
   return missing.length ? ({ ...full, ...Object.fromEntries(missing.map((k) => [k, []])) } as unknown as Db) : db;
 }
 

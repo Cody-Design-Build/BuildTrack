@@ -116,7 +116,7 @@ export interface SkillDefault {
 
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
 
-export interface Plugin {
+export interface Plugin<D extends Db = Db> {
   id: string; // 'buildtrack.bids'; for your own, use your company's prefix
   name: string;
   description: string;
@@ -132,10 +132,13 @@ export interface Plugin {
   /** Plugin ids this one needs. It's turned off while any of them is off. */
   requires?: string[];
   /**
-   * The Db lists this plugin owns. Agents can read them while the plugin is on. An installed
-   * plugin's own lists are named after it: plugin 'acme.punch-list' keeps 'acme.punch-list.items'.
+   * The lists this plugin owns. Agents can read them while the plugin is on. A list only this
+   * plugin needs is in its own view of the data (D), not in Db, so nothing else can touch it. An
+   * installed plugin's own lists are named after it: 'acme.punch-list' keeps 'acme.punch-list.items'.
    */
-  collections?: (keyof Db | (string & {}))[];
+  collections?: (keyof D | (string & {}))[];
+  /** Its own lists in plain words, for Settings → Data. */
+  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; what: string }[];
   /**
    * Installed plugins only: the company's records it reads, and the ones it may change, besides
    * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
@@ -159,24 +162,26 @@ export interface Plugin {
    */
   payable?: Payable<any>; // any kind of document
   /** costs/v1 entries for one job, or every job when jobId is left out. */
-  costEntries?(db: Db, jobId?: string): CostEntry[];
+  costEntries?(db: D, jobId?: string): CostEntry[];
   /** waiting/v1: the Home lists this plugin fills, and what's in each. */
-  waiting?: Partial<Record<WaitingList, (db: Db) => WaitingItem[]>>;
+  waiting?: Partial<Record<WaitingList, (db: D) => WaitingItem[]>>;
   /** scope/v1: a job's lines that can be copied into other documents. */
-  scopeGroups?(db: Db, jobId: string): ScopeGroup[];
+  scopeGroups?(db: D, jobId: string): ScopeGroup[];
+  /** How far along a job is (0 to 100), when this plugin knows better than the job's own figure. */
+  jobProgress?(db: D, jobId: string): number | undefined;
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.
   /** Stored file ids this plugin's records still use (everything else is cleaned up). */
-  filesInUse?(db: Db): string[];
+  filesInUse?(db: D): string[];
   /** Tidy this plugin's records when a person or company is deleted. */
-  removeParty?(db: Db, partyId: string): Db;
+  removeParty?(db: D, partyId: string): D;
   /**
    * Its sample records, given the sample data so far (core records, then the plugins before it in
    * bases.ts). Also used when a company's data predates the plugin, so skip records whose job,
    * vendor or budget isn't in `db`: a company's own data then gets none. See src/seed.ts.
    */
-  sample?(db: Db): Partial<Db>;
+  sample?(db: D): Partial<D>;
 }
 
 export const definePlugin = (p: Plugin): Plugin => p;
@@ -186,5 +191,10 @@ export const definePlugin = (p: Plugin): Plugin => p;
  * skills. Each plugin keeps this in its own base.ts, free of React and the browser, so the agent
  * server (src/agent/) can load it too; index.tsx adds the screens on top.
  */
-export type PluginBase = Omit<Plugin, 'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections'>;
-export const definePluginBase = (p: PluginBase): PluginBase => p;
+export type PluginBase<D extends Db = Db> = Omit<Plugin<D>, 'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections'>;
+/**
+ * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.
+ * The app then holds it like any other plugin; the data it's given always has every list
+ * (src/seed.ts), so its hooks do get their view.
+ */
+export const definePluginBase = <D extends Db = Db>(p: PluginBase<D>): PluginBase => p as unknown as PluginBase;

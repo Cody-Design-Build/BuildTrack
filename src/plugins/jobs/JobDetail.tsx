@@ -10,7 +10,7 @@ import { useLookups } from '../../lookups';
 import { meOf, money, uid, localIso } from '../../model';
 import { JOB_STATUSES, type JobLink, type Activity, type Db, type Doc, type Job, type JobStatus } from '../../data';
 import { tint, STATUS_TONE } from '../../colors';
-import { usePlugins } from '../registry';
+import { jobProgress, usePlugins } from '../registry';
 
 /** The Overview tab is built in; every other tab comes from a plugin. */
 function useJobTabs() {
@@ -50,8 +50,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   );
   const summary = usePlugins().flatMap((p) => p.jobSummary ?? []).sort((x, y) => x.order - y.order);
   const tasks = db.tasks.filter((x) => x.jobId === job.id && !x.done);
-  const entries = db.scheduleEntries.filter((x) => x.jobId === job.id);
-  const progress = entries.length ? Math.round(entries.reduce((s, x) => s + x.progress, 0) / entries.length) : job.progress;
+  const progress = jobProgress(db, job);
   return (
     <div className="detail-grid">
       <section className="card">

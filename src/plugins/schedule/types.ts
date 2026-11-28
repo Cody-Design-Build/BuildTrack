@@ -1,4 +1,5 @@
-// The Schedule plugin's records.
+// The Schedule plugin's records, and the data as it sees it.
+import type { Db } from '../../data';
 
 export interface ScheduleEntry {
   id: string;
@@ -9,3 +10,6 @@ export interface ScheduleEntry {
   crewIds: string[];
   progress: number;
 }
+
+/** Core's lists plus the schedule's own, which only this plugin can name. */
+export type ScheduleDb = Db & { scheduleEntries: ScheduleEntry[] };

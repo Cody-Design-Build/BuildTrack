@@ -5,10 +5,10 @@ import { EditTools } from '../../components/EditTools';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
 import { uid } from '../../model';
-import type { ScheduleEntry } from './types';
+import type { ScheduleEntry, ScheduleDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 
 const DAY = 86400000;
@@ -57,7 +57,7 @@ export function ScheduleTable({ entries, showJob = false, onEdit }: {
 }
 
 export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: ScheduleEntry; onClose: () => void; presetJobId?: string }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<ScheduleDb>();
   const [jobId, setJobId] = useState(entry?.jobId ?? presetJobId ?? db.jobs[0]?.id ?? '');
   const [name, setName] = useState(entry?.name ?? '');
   const [start, setStart] = useState(entry?.start ?? '2026-11-30');
@@ -122,7 +122,7 @@ export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: Sch
 }
 
 export default function Schedule() {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<ScheduleDb>();
   const L = useLookups();
   const [q, setQ] = useState('');
   const [crewId, setCrewId] = useState('');

@@ -5,6 +5,9 @@ import { PLUGIN_BASES } from './plugins/bases';
 
 type Records = { id: string }[];
 
+/** Every list the data has: core's (LIST_NAMES) and each module's own (its base's `collections`). */
+export const ALL_LISTS: string[] = [...new Set<string>([...LIST_NAMES, ...PLUGIN_BASES.flatMap((p) => p.collections ?? [])])];
+
 /**
  * Data saved before budgets had their own lines (one budget table per job, `items`), or before
  * the schedule had its own list (`todos`), or before people and accounts (`contacts`). Only
@@ -23,8 +26,8 @@ export function isPreLaunch(saved: Record<string, unknown>) {
  */
 export function readyDb(saved: unknown): Db {
   const raw = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
-  const missing = new Set<string>(LIST_NAMES.filter((k) => !Array.isArray(raw[k])));
-  let db = withEveryList(raw as unknown as Db);
+  const missing = new Set<string>(ALL_LISTS.filter((k) => !Array.isArray(raw[k])));
+  let db = withEveryList(raw as unknown as Db, ALL_LISTS);
   for (const p of PLUGIN_BASES) {
     if (!missing.size) break;
     const sample = p.sample ? (Object.entries(p.sample(db)).filter(([, v]) => Array.isArray(v)) as [keyof Db, Records][]) : [];

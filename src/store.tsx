@@ -87,6 +87,14 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/**
+ * The store as one module sees it: core's lists plus the module's own, which only it can name
+ * (see Db in src/data.ts). The same store: changes keep every list the view doesn't mention.
+ */
+export function useStoreOf<D extends Db>() {
+  return useStore() as unknown as Omit<Store, 'db' | 'update'> & { db: D; update: (fn: (db: D) => D) => void };
+}
+
 export function useStore(): Store {
   const s = useContext(Ctx);
   if (!s) throw new Error('StoreProvider missing');
