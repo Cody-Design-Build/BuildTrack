@@ -9,11 +9,12 @@ import type { Db } from '../../data';
 import { localIso, uid } from '../../model';
 import { NOTE_KINDS, type About, type Notable, type Note, type RecordRef } from './types';
 
-const recordOf = (db: Db, ref: RecordRef) => {
+/** The record a link points at, or undefined when it's gone. */
+export const recordOf = (db: Db, ref: RecordRef) => {
   const list = (db as unknown as Record<string, unknown>)[ref.collection];
   return Array.isArray(list) ? (list as { id: string }[]).find((r) => r.id === ref.id) : undefined;
 };
-const sameRef = (a: RecordRef, b: RecordRef) => a.collection === b.collection && a.id === b.id;
+export const sameRef = (a: RecordRef, b: RecordRef) => a.collection === b.collection && a.id === b.id;
 
 /** The id of a record's About: `<collection>:<id>`. */
 export const aboutId = (ref: RecordRef) => `${ref.collection}:${ref.id}`;
