@@ -1,6 +1,5 @@
 // Sample tasks. Ones for jobs or contacts that aren't there are skipped.
-import type { Db } from '../../data';
-import type { Task } from './types';
+import type { Task, TasksDb as Db } from './types';
 
 const TASKS: Task[] = [
   { id: 't1', name: 'Follow up with client about the next steps for the project', partyId: 'c2', jobId: 'j6', due: '', type: 'Project Management', assignees: ['u1'], done: false },

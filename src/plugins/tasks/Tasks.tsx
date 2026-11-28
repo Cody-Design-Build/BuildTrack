@@ -5,10 +5,10 @@ import { EditTools } from '../../components/EditTools';
 import { PageHeader, Modal, Avatar } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { TaskForm } from './TaskForm';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
-import type { Task } from './types';
+import type { Task, TasksDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 import { tint, tone } from '../../colors';
 
@@ -29,7 +29,7 @@ function typeColor(types: string[], t: string) {
 }
 
 function TypesModal({ onClose }: { onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<TasksDb>();
   const types = [...new Set(db.tasks.map((t) => t.type).filter(Boolean))];
   const [draft, setDraft] = useState<Record<string, string>>(Object.fromEntries(types.map((t) => [t, t])));
   return (
@@ -61,7 +61,7 @@ function TypesModal({ onClose }: { onClose: () => void }) {
 }
 
 export default function Tasks() {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [params, setParams] = useSearchParams();
   const [view, setView] = useState<View>('mine');

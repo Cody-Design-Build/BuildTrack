@@ -1,4 +1,5 @@
-// The Tasks plugin's records.
+// The Tasks plugin's records, and the data as it sees it.
+import type { Db } from '../../data';
 
 export interface Task {
   id: string;
@@ -10,3 +11,6 @@ export interface Task {
   assignees: string[];
   done: boolean;
 }
+
+/** Core's lists plus Tasks' own, which only this plugin can name. */
+export type TasksDb = Db & { tasks: Task[] };

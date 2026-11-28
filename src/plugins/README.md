@@ -91,7 +91,8 @@ can read it. Data only one plugin needs is that plugin's alone:
 
 - its list isn't in `Db`. The plugin declares its own view of the data in `types.ts`
   (`ScheduleDb = Db & { scheduleEntries: ScheduleEntry[] }`), reads the store through it
-  (`useStoreOf<ScheduleDb>()`) and types its base with it (`definePluginBase<ScheduleDb>`);
+  (`useStoreOf<ScheduleDb>()`), types its base with it (`definePluginBase<ScheduleDb>`) and its
+  agent tools too (`const defineTool = toolsFor<TasksDb>()`, `src/agent/sdk.ts`);
 - so any other code that reads or changes the list doesn't type-check. What others need from it,
   they get through a contract or a slot (the job page shows progress through `jobProgress`;
   Tasks draws its open tasks on other pages through `partySections`, `jobOverview`…);
@@ -144,8 +145,7 @@ To change a plugin without keeping the original, edit its folder directly.
 ## Not done yet
 
 - Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
-  isn't (see "Who owns which data"); the rest follow, one area at a time. Tasks' `tasks` is next:
-  only Tasks reads it already (the boundaries test checks this until the type does).
+  and Tasks' aren't (see "Who owns which data"); the rest follow, one area at a time.
 - Two plugins still import another's code instead of a contract, and list it in `requires`:
   Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
   them on an award (`buildtrack.bills`).
