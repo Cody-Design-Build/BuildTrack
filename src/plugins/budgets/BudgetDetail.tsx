@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
-import { BudgetDocument } from './BudgetDocument';
+import { DocumentView } from '../../components/DocumentView';
+import { budgetDocument } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { ApproveDialog, BudgetHistory, SignedCopyCard, SignedCopyViewer } from './BudgetSigning';
@@ -123,7 +124,7 @@ export default function BudgetDetail() {
       views={VIEWS.filter((v) => v.id !== 'signed' || budget.signedCopy)}
       view={view}
       onView={setView}
-      printable={<BudgetDocument budget={budget} lines={lines} db={db} L={L} />}
+      printable={<DocumentView doc={budgetDocument(db, budget)} />}
       documentOptions={
         <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <label className="inline-flex items-center gap-2">

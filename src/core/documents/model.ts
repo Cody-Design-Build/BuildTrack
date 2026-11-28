@@ -3,6 +3,7 @@
 // (src/components/DocumentView.tsx) draws any of them. Amounts are numbers and dates are
 // yyyy-mm-dd, so a renderer formats them its own way; sentences are already written.
 import type { Db } from '../../data';
+import { localIso } from '../../model';
 
 /** A row in the block of facts at the top right: "Number 12-3", "Due March 3, 2027". */
 export type MetaRow = { label: string; text: string } | { label: string; date: string };
@@ -17,29 +18,51 @@ export interface DocParty {
 
 /**
  * A table column. `text` is the description (a missing one, null, shows as a dash), `note` is
- * secondary text such as a cost code, `money` is an amount, `percent` a percentage.
+ * secondary text such as a cost code, `money` is an amount, `percent` a percentage and
+ * `quantity` a count with its unit ("18 hr").
  */
 export interface DocColumn {
   label: string;
-  type: 'text' | 'note' | 'money' | 'percent';
+  type: 'text' | 'note' | 'money' | 'percent' | 'quantity';
 }
 
-/** One cell per column: a string for text columns, a number for money and percentages. */
+/** One cell per column: a string for text and quantity columns, a number for money and percentages. */
 export type DocCell = string | number | null;
 
 /**
- * A table row: a line with one cell per column; a heading across the table (with the title of
- * what it heads, if any) or a smaller one inside a section; or a subtotal, "<of> subtotal" then
- * figures for the last columns.
+ * A table row: a line with one cell per column (and a description under the first); a heading
+ * across the table (with the title of what it heads, if any) or a smaller one inside a section;
+ * a subtotal, "<of> subtotal" then figures for the last columns; or a whole group as one line,
+ * its name over what it includes, then figures for the other columns.
  */
 export type DocRow =
-  | { kind: 'line'; cells: DocCell[] }
+  | { kind: 'line'; cells: DocCell[]; sub?: string }
   | { kind: 'heading'; text: string; title?: string }
   | { kind: 'subheading'; text: string }
-  | { kind: 'subtotal'; of: string; cells: DocCell[] };
+  | { kind: 'subtotal'; of: string; cells: DocCell[] }
+  | { kind: 'group'; name: string; items: string[]; cells: DocCell[] };
 
-/** The lines, in sections (a budget billed, a group…), or what to say when there are none. */
-export type DocBody = { kind: 'table'; columns: DocColumn[]; sections: DocRow[][] } | { kind: 'empty'; text: string };
+/** A group of a scope of work: what's included, without prices. */
+export interface DocScopeGroup {
+  name: string;
+  items: { name: string; quantity?: string; description?: string }[];
+}
+
+/**
+ * The lines, in sections (a budget billed, a group…); a scope of work with one price for it all;
+ * or what to say when there's nothing.
+ */
+export type DocBody =
+  | { kind: 'table'; columns: DocColumn[]; sections: DocRow[][] }
+  | { kind: 'scope'; groups: DocScopeGroup[] }
+  | { kind: 'empty'; text: string };
+
+/** A signature line and its caption ("Customer signature — Maya Harper"), filled in with a date once signed. */
+export interface DocSignature {
+  caption: string;
+  name?: string;
+  date?: string;
+}
 
 /** A line in the totals block. A payment's amount is taken off; `grand` is the bottom line. */
 export interface DocTotal {
@@ -49,12 +72,12 @@ export interface DocTotal {
   grand?: true;
 }
 
-export type DocumentKind = 'bill' | 'invoice';
+export type DocumentKind = 'bill' | 'invoice' | 'budget';
 
 export interface DocumentModel {
   kind: DocumentKind;
   name: string; // what the document is called, e.g. "Bill 12-3"
-  type: string; // the kind of document, printed large: "Bill", "Invoice"
+  type: string; // the kind of document, printed large: "Bill", "Invoice", "Change Order"
   stamp?: string; // a status across the corner: Draft, Paid, Void…
   company: { name: string; license?: string };
   meta: MetaRow[];
@@ -64,12 +87,17 @@ export interface DocumentModel {
   body: DocBody;
   totals: DocTotal[];
   closing: string; // the sentence under the totals
+  approval?: { by: string; date: string }; // who signed it, and when
+  signatures?: DocSignature[];
 }
 
 export const companyOf = (db: Db): DocumentModel['company'] => ({ name: db.companyName, license: db.companyLicense });
 
 /** "March 3, 2027" from a yyyy-mm-dd date (or the date part of a stored datetime). */
 export const longDate = (ymd?: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
+
+/** The local yyyy-mm-dd date of a stored datetime. */
+export const localYmd = (iso: string) => localIso(new Date(iso)).slice(0, 10);
 
 /** A person's or company's name and address, as a document shows who it's for. */
 export function partyOf(db: Db, id: string) {

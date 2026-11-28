@@ -1855,7 +1855,6 @@ a.list-row:hover .grow {
 .budget-doc .bd-lines .bd-subtotal td { font-weight: 600; color: var(--bd-muted); border-bottom: none; padding-bottom: 4px; }
 .budget-doc .bd-lines .bd-group-only td { padding: 10px 0; }
 .budget-doc .bd-num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.budget-doc .bd-nowrap { white-space: nowrap; }
 .budget-doc .bd-scope-group { margin: 10px 0; }
 .budget-doc .bd-scope ul { margin: 4px 0 0; padding-left: 18px; }
 .budget-doc .bd-scope li { margin: 2px 0; }
