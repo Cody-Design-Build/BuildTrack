@@ -1,4 +1,4 @@
-// Helpers for the plugins' sample data (each plugin's sample.ts).
+// Helpers for core's sample data (each area's sample.ts).
 import { round2 } from '../model';
 import type { Payment, PaymentMethod } from '../data';
 

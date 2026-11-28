@@ -13,7 +13,7 @@ import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } 
 import type { Activity, Db } from '../../data';
 import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
 import type { CostEntry } from '../sdk';
-import { billAmount, billFromAward } from '../bills/bills';
+import { billAmount, billFromAward } from '../../core/money-out/bills';
 import { costEntries, scopeGroups } from '../registry';
 import { STATUS_TONE } from '../../colors';
 

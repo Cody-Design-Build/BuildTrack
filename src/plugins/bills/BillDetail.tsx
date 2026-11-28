@@ -12,11 +12,11 @@ import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, fmtDate, isVendor } from '../../model';
-import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from './types';
+import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from '../../core/money-out/types';
 import {
   BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayable, billPayments, billStage, canMoveBill, deleteBill, editBill,
   isBillEditable, newBillLine, setBillStatus, tradeCostCode,
-} from './bills';
+} from '../../core/money-out/bills';
 import { tone } from '../../colors';
 import { History } from '../../components/History';
 

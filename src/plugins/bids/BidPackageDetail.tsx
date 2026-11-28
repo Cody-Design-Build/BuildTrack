@@ -13,7 +13,7 @@ import {
   BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, inviteEmail, isPackageOpen,
   markSent, packageLabel, packageSummary, removeBid, reopenPackage, unawardBid, vendorEmail,
 } from './bids';
-import { billFromAward } from '../bills/bills';
+import { billFromAward } from '../../core/money-out/bills';
 import { BillTable } from '../bills/Bills';
 import { Pill } from '../../components/Status';
 import { History } from '../../components/History';

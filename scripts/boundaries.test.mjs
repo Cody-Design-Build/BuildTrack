@@ -25,8 +25,6 @@ const KERNEL_EXCEPTIONS = {
  * core or replaced by a contract: keep this list shrinking. An entry nothing uses fails too.
  */
 const ALLOWED_CROSS_PLUGIN = {
-  'src/plugins/bids/bids.ts → src/plugins/bills/bills.ts': 'an award creates a draft bill (billFromAward, billAmount): bill rules move to core',
-  'src/plugins/bids/BidPackageDetail.tsx → src/plugins/bills/bills.ts': 'an award creates a draft bill (billFromAward): bill rules move to core',
   'src/plugins/bids/BidPackageDetail.tsx → src/plugins/bills/Bills.tsx': 'an award lists its bills with BillTable',
 };
 
@@ -47,7 +45,7 @@ function importsOf(file) {
   return specsOf(file).flatMap((s) => (s.startsWith('.') ? [resolve(dirname(file), s)] : s.startsWith('@/') ? [join(src, s.slice(2))] : []));
 }
 
-/** The file an import names, with its extension (bills.ts and Bills.tsx differ only by case). */
+/** The file an import names, with its extension, resolved by exact case as TypeScript does. */
 const fileOf = (target) => ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map((x) => target + x).find((p) => existsSync(p) && statSync(p).isFile()) ?? target;
 
 /** The plugin folder a path is in ('bids'), or undefined for anything else. */

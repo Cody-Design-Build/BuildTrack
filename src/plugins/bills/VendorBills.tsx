@@ -7,7 +7,7 @@ import type { Account } from '../../data';
 import { Empty, Section } from '../../components/Detail';
 import { Button } from '@/components/ui/button';
 import { BillTable, NewBillDialog } from './Bills';
-import { payables } from './bills';
+import { payables } from '../../core/money-out/bills';
 
 export function VendorBills({ account }: { account: Account }) {
   const { db } = useStore();

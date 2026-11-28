@@ -8,9 +8,9 @@
 import { addDays, meOf, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Bill, BillLine, BillStatus } from './types';
-import type { CostEntry, WaitingItem } from '../sdk';
+import type { CostEntry, WaitingItem } from '../../plugins/sdk';
 import { STATUS_TONE } from '../../colors';
-import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../core/payable';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../payable';
 
 export const BILL_STATUS_COLOR: Record<BillStatus, string> = {
   Draft: STATUS_TONE.draft,

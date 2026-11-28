@@ -1,19 +1,14 @@
 import { definePluginBase } from '../sdk';
-import { billCostEntries, billPayable, draftBills } from './bills';
-import { sampleBills } from './sample';
+import { billCostEntries, billPayable, draftBills } from '../../core/money-out/bills';
 
 export default definePluginBase({
   id: 'buildtrack.bills',
   name: 'Bills',
   description: 'What you owe vendors and subcontractors, coded to cost codes, with payments made.',
-  sample: sampleBills,
   collections: ['bills'],
   payable: billPayable,
   costEntries: billCostEntries,
   waiting: { draftBills },
-  filesInUse: (db) => db.bills.flatMap((b) => b.attachments.map((f) => f.fileId)),
-  // bills are financial records: keep them, just without the vendor
-  removeParty: (d, id) => ({ ...d, bills: d.bills.map((x) => (x.vendorId === id ? { ...x, vendorId: '' } : x)) }),
   skills: [
     {
       name: 'vendor-bills',

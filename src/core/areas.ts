@@ -10,6 +10,7 @@
 // scope/v1, waiting/v1 and `payable`.
 import type { PluginBase } from '../plugins/sdk';
 import { budgetsArea, costCodesArea, invoicesArea } from './money-in/area';
+import { billsArea, expensesArea } from './money-out/area';
 
 /**
  * One kind of core records and the hooks that keep it whole. An area folder has one for each set
@@ -19,4 +20,4 @@ import { budgetsArea, costCodesArea, invoicesArea } from './money-in/area';
 export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty'>;
 
 /** In sample order: each one's samples see the ones before it. */
-export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, costCodesArea];
+export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea];
