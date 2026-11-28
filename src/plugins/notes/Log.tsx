@@ -20,6 +20,7 @@ import type { Activity, Job } from '../../data';
 import { docLogOf, isDecision, logOf, type LogShow } from './timeline';
 import { kindLabel, NoteForm } from './NoteForm';
 import { linkOf, useNotable } from './notable';
+import { AboutCard } from './About';
 
 const KIND_ICON: Record<NoteKind, LucideIcon> = { note: StickyNote, call: Phone, email: Mail, meeting: Users, 'site visit': HardHat, decision: Gavel };
 const DECISION_TONE = { proposed: STATUS_TONE.pending, decided: STATUS_TONE.done, reversed: STATUS_TONE.void };
@@ -150,7 +151,13 @@ function ActivityItem({ activity: a }: { activity: Activity }) {
   );
 }
 
-export const JobLog = ({ job }: { job: Job }) => <Log key={job.id} about={{ collection: 'jobs', id: job.id }} />;
+/** A job's Log tab: its About, then its Log. */
+export const JobLog = ({ job }: { job: Job }) => (
+  <div className="flex flex-col gap-4">
+    <AboutCard about={{ collection: 'jobs', id: job.id }} />
+    <Log key={job.id} about={{ collection: 'jobs', id: job.id }} />
+  </div>
+);
 
 /** The Log section on a person's or company's page. */
 export function PartyLog({ partyId }: { partyId: string }) {

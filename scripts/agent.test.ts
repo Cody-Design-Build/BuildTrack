@@ -849,6 +849,23 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   console.log(`  seed(): ${((performance.now() - t0) / runs).toFixed(3)} ms over ${runs} runs; sample data ${lists.reduce((s, l) => s + l.length, 0)} records, ${JSON.stringify(db).length} bytes`);
 }
 
+// ── The About (src/plugins/notes/About.tsx): two saves from one version, who it says updated it, its history ──
+{
+  const { aboutWriter } = await import('../src/core/notes/notes');
+  const { describeEntry } = await import('../src/core/history/describe');
+  const db = seed();
+  const maya = { collection: 'people', id: 'p1' };
+  const read = db.abouts.find((a) => a.id === aboutId(maya))?.version ?? 0;
+  const first = putAbout(db, NOTABLE, { about: maya, body: 'Maya decides on finishes.', from: [], updatedBy: aboutWriter('Dana Cole') }, read);
+  const second = { about: maya, body: 'Jon handles payments.', from: [], updatedBy: aboutWriter('Alex Chen') };
+  const why = whyNotAbout(first, NOTABLE, maya, read);
+  check(read === 0 && first.abouts.find((a) => a.id === aboutId(maya))?.body === 'Maya decides on finishes.', 'a first About is saved from version 0');
+  check(why.includes(`read version ${read}, now version ${read + 1}`) && putAbout(first, NOTABLE, second, read) === first, 'a second save from the same version is refused, with the reason');
+  check(aboutWriter('Dana Cole') === 'Dana Cole' && aboutWriter('Dana Cole', true) === "Dana Cole's agent", "an About says who updated it: the person, or the person's agent");
+  const j12 = db.abouts.find((a) => a.id === 'jobs:j12')!;
+  check(describeEntry({ collection: 'abouts', recordId: j12.id, op: 'update', before: j12, after: { ...j12, body: 'New.', version: 2 } }, db) === 'Updated the About for 2243 Lincoln - Remodel', "History names whose About changed");
+}
+
 // ── The Log (src/plugins/notes/): notes and activity in one timeline, its filters, and notes only on plugins that are on ──
 {
   const { logOf } = await import('../src/plugins/notes/timeline');
