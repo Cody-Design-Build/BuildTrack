@@ -19,10 +19,16 @@ import type { AgentContext, AgentTool } from './sdk';
 // requests served at the same time never see each other's. The scope also holds what history
 // keeps about the call (the tool, the agent's reason, how the person confirmed), which ctx.save
 // reads (toolCall), so no tool has to pass it on.
-type ToolCall = Pick<ChangeContext, 'tool' | 'reason' | 'confirmed'>;
+type ToolCall = Pick<ChangeContext, 'tool' | 'reason' | 'label' | 'confirmed'>;
 const requests = new AsyncLocalStorage<RequestScope & { call: ToolCall }>();
 readRequestScopeFrom(() => requests.getStore());
 const inScope = <T>(ctx: AgentContext, call: ToolCall, fn: () => T): T => requests.run({ account: ctx.user, plugins: ctx.plugins, call }, fn);
+
+/**
+ * What the client says about its calls, from request headers (http.ts): the CLI's label for a run,
+ * and that a confirmation was answered by a flag (`--yes`) rather than in a form or by the agent.
+ */
+export type ClientSays = { label?: string; yesByFlag?: boolean };
 
 /** The tool call being served, for its saves' history context ({} outside one). */
 export const toolCall = (): ToolCall => requests.getStore()?.call ?? {};
@@ -78,15 +84,16 @@ function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, u
  * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
  * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
  */
-export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): Promise<CallToolResult | InputRequiredResult> {
+export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext, says: ClientSays = {}): Promise<CallToolResult | InputRequiredResult> {
   const { confirmed: _, ...rest } = args;
   const { reason, ...own } = rest;
-  const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}) };
+  const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
       const asked = confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;
-      if (asked.confirmed) call.confirmed = asked.confirmed;
+      // the flag only says how a yes that was in fact given came about
+      if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;
       return result(await tool.run(ctx, (tool.writes ? own : rest) as never));
     } catch (e) {
       return failure(e);
@@ -122,7 +129,7 @@ function inputOf(tool: AgentTool) {
   return input;
 }
 
-export function buildServer(ctx: AgentContext): McpServer {
+export function buildServer(ctx: AgentContext, says: ClientSays = {}): McpServer {
   const server = new McpServer({ name: 'buildtrack', title: 'BuildTrack', version: SERVER_VERSION }, { instructions: INSTRUCTIONS });
   for (const tool of toolsFor(ctx)) {
     server.registerTool(
@@ -133,7 +140,7 @@ export function buildServer(ctx: AgentContext): McpServer {
         inputSchema: inputOf(tool),
         annotations: { title: tool.title, readOnlyHint: !tool.writes, destructiveHint: !!tool.confirm, idempotentHint: !tool.writes, openWorldHint: false },
       },
-      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx),
+      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx, says),
     );
   }
   new SkillsExtension({ source: skillSource(ctx) }).attach(server);

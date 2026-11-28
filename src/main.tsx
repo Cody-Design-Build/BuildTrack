@@ -7,6 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { Placeholder } from './components/Placeholder';
 import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
+import AgentCode from './pages/AgentCode';
 import '@fontsource-variable/inter';
 import './index.css';
 import '@fontsource-variable/jetbrains-mono';
@@ -84,6 +85,8 @@ function AppRoutes() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    {/* the CLI's sign-in code: shown signed in or not, without the company's data */}
+    {window.location.pathname === '/oauth/code' ? <AgentCode /> : (
     <CloudGate>{(initial) => (
     <StoreProvider initial={initial}>
       <PluginChoicesSync>
@@ -100,5 +103,6 @@ createRoot(document.getElementById('root')!).render(
       </PluginChoicesSync>
     </StoreProvider>
     )}</CloudGate>
+    )}
   </StrictMode>,
 );
