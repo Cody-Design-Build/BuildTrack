@@ -9,9 +9,10 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
 await db.exec(readFileSync(new URL('./mock-supabase.sql', import.meta.url), 'utf8'));
 const files = readdirSync(DIR).filter((f) => f.endsWith('.sql')).sort();
 const pre = files.filter((f) => f < '20261127200000');
-const post = files.filter((f) => f >= '20261127200000');
-const late = post.filter((f) => f >= '20261127210000');
-post.splice(post.findIndex((f) => f >= '20261127210000'), 9);
+// the company migration runs on data like the live install's; later ones (invites onwards) after
+// the checks of that step, further down
+const post = files.filter((f) => f >= '20261127200000' && f < '20261127210000');
+const late = files.filter((f) => f >= '20261127210000');
 for (const f of pre) await db.exec(readFileSync(`${DIR}/${f}`, 'utf8'));
 // the live install before the company migration: our domain allowed, some records
 await db.exec(`insert into public.allowed_domains values ('codydesignbuild.com');
@@ -90,7 +91,7 @@ ok((await hook('stranger@gmail.com')).error, 'hook refuses a stranger');
 await db.query(`select public.invite_owner('Owner@NewCo.com', 'New Co Builders')`);
 ok(!(await hook('owner@newco.com')).error, 'hook allows an address with a valid invite (case-insensitive)');
 ok((await as(...DAVID, `select public.invite_owner('x@y.com', 'Sneaky')`)).error, 'the app cannot create new-company invites');
-for (const [fn, sig] of [['invite_owner', '(text, text)'], ['hook_before_user_created', '(jsonb)'], ['hook_custom_access_token', '(jsonb)'], ['sole_company_id', '()']].filter(([f]) => f !== 'sole_company_id')) {
+for (const [fn, sig] of [['invite_owner', '(text, text)'], ['hook_before_user_created', '(jsonb)'], ['hook_custom_access_token', '(jsonb)']]) {
   for (const role of ['anon', 'authenticated']) {
     ok(!(await db.query(`select has_function_privilege('${role}', 'public.${fn}${sig}', 'execute') a`)).rows[0].a, `${role} cannot run ${fn}`);
   }
