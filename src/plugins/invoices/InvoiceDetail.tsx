@@ -15,7 +15,7 @@ import { money, fmtDate } from '../../model';
 import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
 import {
-  INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayments,
+  INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
   invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, type InvoiceRow, type InvoiceSection,
 } from './invoices';
 import { tone } from '../../colors';
@@ -224,7 +224,7 @@ export default function InvoiceDetail() {
           </div>
         )}
       </div>
-      {paying && <PaymentForm invoice={invoice} onClose={() => setPaying(false)} />}
+      {paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
       {createPortal(<div className="print-only"><InvoiceDocument invoice={invoice} db={db} L={L} /></div>, document.body)}
     </div>
   );
@@ -243,7 +243,7 @@ function PaymentsCard({ m, payments, canPay, onPay }: { m: { amount: number; pai
           {canPay && <button type="button" className="btn btn-sm" onClick={onPay}><Banknote size={14} /> Record payment</button>}
         </span>
       </div>
-      <PaymentsTable payments={payments} empty="Nothing received yet." />
+      <PaymentsTable kind={invoicePayable} payments={payments} empty="Nothing received yet." />
     </section>
   );
 }

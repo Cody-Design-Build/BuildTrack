@@ -15,7 +15,7 @@ import { useLookups } from '../../lookups';
 import { money, fmtDate, isVendor } from '../../model';
 import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from './types';
 import {
-  BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayments, billStage, canMoveBill, deleteBill, editBill,
+  BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayable, billPayments, billStage, canMoveBill, deleteBill, editBill,
   isBillEditable, newBillLine, setBillStatus, tradeCostCode,
 } from './bills';
 import { tone } from '../../colors';
@@ -219,7 +219,7 @@ export default function BillDetail() {
           </div>
         )}
       </div>
-      {paying && <PaymentForm bill={bill} onClose={() => setPaying(false)} />}
+      {paying && <PaymentForm kind={billPayable} doc={bill} onClose={() => setPaying(false)} />}
       {createPortal(<div className="print-only"><BillDocument bill={bill} db={db} L={L} /></div>, document.body)}
     </div>
   );
@@ -244,7 +244,7 @@ function PaymentsCard({ m, payments, canPay, onPay }: { m: { amount: number; pai
           {canPay && <button type="button" className="btn btn-sm" onClick={onPay}><Banknote size={14} /> Record payment</button>}
         </span>
       </div>
-      <PaymentsTable payments={payments} empty="Nothing paid yet." />
+      <PaymentsTable kind={billPayable} payments={payments} empty="Nothing paid yet." />
     </section>
   );
 }

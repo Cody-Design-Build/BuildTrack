@@ -8,7 +8,7 @@ import { money, uid, fmtDate } from '../../model';
 import type { Job } from '../../data';
 import type { Invoice } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
-import { STAGE_COLOR, billableBudgets, createInvoice, invoiceLabel, invoiceMoney, invoiceStage, jobBilling, type InvoiceStage } from './invoices';
+import { STAGE_COLOR, billableBudgets, createInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoiceStage, jobBilling, type InvoiceStage } from './invoices';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 
@@ -131,7 +131,7 @@ export function JobInvoices({ job }: { job: Job }) {
             <span className="grow" />
             <span className="muted small-text">Record a payment from the invoice it pays.</span>
           </div>
-          <PaymentsTable payments={payments} showDoc />
+          <PaymentsTable kind={invoicePayable} payments={payments} showDoc />
         </>
       )}
     </div>

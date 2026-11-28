@@ -8,9 +8,13 @@ import { defineTool, type AgentContext, type AgentTool } from './sdk';
 /** Lists every company has, whatever plugins are on. */
 const KERNEL_COLLECTIONS = ['team', 'costCodes'];
 
-/** The Db lists agents can read: BuildTrack's own plus those of the plugins that are on. */
+/**
+ * The Db lists agents can read: BuildTrack's own plus those of the plugins that are on, and
+ * payments (the kernel's, src/payable.ts) while a plugin whose documents take them is on.
+ */
 export function readableCollections(ctx: Pick<AgentContext, 'plugins'>): string[] {
-  return [...new Set([...KERNEL_COLLECTIONS, ...ctx.plugins.flatMap((p) => p.collections ?? [])])];
+  const payments = ctx.plugins.some((p) => p.payable) ? ['payments'] : [];
+  return [...new Set([...KERNEL_COLLECTIONS, ...ctx.plugins.flatMap((p) => p.collections ?? []), ...payments])];
 }
 
 const listOf = (db: Db, collection: string) => ((db as unknown as Record<string, unknown>)[collection] ?? []) as Record<string, unknown>[];

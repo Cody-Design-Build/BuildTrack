@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { billCostEntries, draftBills } from './bills';
+import { billCostEntries, billPayable, draftBills } from './bills';
 import { sampleBills } from './sample';
 
 export default definePluginBase({
@@ -7,7 +7,8 @@ export default definePluginBase({
   name: 'Bills',
   description: 'What you owe vendors and subcontractors, coded to cost codes, with payments made.',
   sample: sampleBills,
-  collections: ['bills', 'payments'],
+  collections: ['bills'],
+  payable: billPayable,
   costEntries: billCostEntries,
   waiting: { draftBills },
   filesInUse: (db) => db.bills.flatMap((b) => b.attachments.map((f) => f.fileId)),

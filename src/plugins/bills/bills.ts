@@ -3,13 +3,14 @@
 // A bill is a list of charges (each with a cost code, for job costing) entered from the vendor's
 // invoice. It's Draft while someone checks it, Open once it's approved to pay, and Paid when
 // payments cover it. Like invoices, Paid is never set by hand: recording or removing a payment
-// moves the bill between Open and Paid. Payments live in the same table as customer payments,
-// marked with billId instead of invoiceId.
+// moves the bill between Open and Paid. Payments are the kernel's (src/payable.ts), marked with
+// billId instead of invoiceId; `billPayable` says how bills take them.
 import { addDays, meOf, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Bill, BillLine, BillStatus } from './types';
 import type { CostEntry, WaitingItem } from '../sdk';
 import { STATUS_TONE } from '../../colors';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, type Payable, type PayableStage } from '../../payable';
 
 export const BILL_STATUS_COLOR: Record<BillStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -32,29 +33,17 @@ export const isBillEditable = (b: Pick<Bill, 'status'>) => b.status === 'Draft';
 export const billAmount = (b: Pick<Bill, 'lines'>) => round2(b.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));
 
 /** Payments made on a bill, oldest first. */
-export function billPayments(db: Db, billId: string): Payment[] {
-  return db.payments.filter((p) => p.billId === billId).sort((a, b) => a.date.localeCompare(b.date) || a.created.localeCompare(b.created));
-}
+export const billPayments = (db: Db, billId: string): Payment[] => payableDocPayments(billPayable, db, billId);
 
 /** What a bill is for, what has been paid on it, and what we still owe. */
-export function billMoney(db: Db, bill: Bill) {
-  const amount = billAmount(bill);
-  const pays = billPayments(db, bill.id);
-  const paid = round2(pays.reduce((s, p) => s + p.amount, 0));
-  const balance = bill.status === 'Open' || bill.status === 'Paid' ? round2(amount - paid) : 0;
-  return { amount, paid, balance, payments: pays.length, lastPaid: pays.length ? pays[pays.length - 1].date : '' };
-}
+export const billMoney = (db: Db, bill: Bill) => payableMoney(billPayable, db, bill);
 
-export type BillStage = BillStatus | 'Partially paid' | 'Overdue';
+export type BillStage = PayableStage<Bill>;
 export const BILL_STAGES: BillStage[] = ['Draft', 'Open', 'Partially paid', 'Overdue', 'Paid', 'Void'];
-export const BILL_STAGE_COLOR: Record<BillStage, string> = { ...BILL_STATUS_COLOR, 'Partially paid': STATUS_TONE.progress, Overdue: STATUS_TONE.alert };
+export const BILL_STAGE_COLOR: Record<BillStage, string> = stageColors(BILL_STATUS_COLOR);
 
 /** The status to show: an open bill is Overdue past its due date, or Partially paid once we've paid some. */
-export function billStage(db: Db, bill: Bill, today = todayYmd()): BillStage {
-  if (bill.status !== 'Open') return bill.status;
-  if (bill.due && bill.due < today && billMoney(db, bill).balance > 0) return 'Overdue';
-  return billPayments(db, bill.id).length ? 'Partially paid' : 'Open';
-}
+export const billStage = (db: Db, bill: Bill, today = todayYmd()): BillStage => payableStage(billPayable, db, bill, today);
 
 /** Totals over a set of bills: approved (open + paid), paid, still owed, overdue, and drafts waiting. */
 export function payables(db: Db, bills: Bill[], today = todayYmd()) {
@@ -108,17 +97,63 @@ export function logBill(d: Db, bill: Bill, what: string): Activity {
   };
 }
 
-/** A new draft bill from a vendor on a job, with one empty line coded to the vendor's trade. */
-export function createBill(d: Db, jobId: string, vendorId: string, id = uid('bill')): Db {
+/** How bills take payments (src/payable.ts): money paid out while a bill is Open. */
+export const billPayable: Payable<Bill> = {
+  collection: 'bills',
+  link: 'billId',
+  open: 'Open',
+  paid: 'Paid',
+  colors: BILL_STATUS_COLOR,
+  outgoing: true,
+  noun: 'bill',
+  label: billLabel,
+  href: (b) => `/bills/${b.id}`,
+  amount: (_db, b) => billAmount(b),
+  log: logBill,
+  recorded: 'Payment made',
+};
+
+/** What a new draft bill starts with besides the defaults (none: one empty line coded to the vendor's trade). */
+interface DraftFill {
+  title?: string;
+  lines?: BillLine[];
+  costCodeId?: string; // for the empty line, instead of the vendor's trade
+  notes?: string;
+  bidId?: string;
+}
+
+function addDraft(d: Db, jobId: string, vendorId: string, id: string, what: string, fill: DraftFill = {}): Db {
   const t = localIso();
+  const today = t.slice(0, 10);
   const bill: Bill = {
-    id, jobId, vendorId, number: nextBillNumber(d, jobId), vendorRef: '', title: '', status: 'Draft',
-    date: t.slice(0, 10), due: addDays(t.slice(0, 10), 30), lines: [newBillLine(tradeCostCode(d, vendorId))], notes: '', attachments: [],
-    created: t, updated: t,
+    id, jobId, vendorId, number: nextBillNumber(d, jobId), vendorRef: '', title: fill.title ?? '', status: 'Draft',
+    date: today, due: addDays(today, 30), lines: fill.lines ?? [newBillLine(fill.costCodeId || tradeCostCode(d, vendorId))], notes: fill.notes ?? '', attachments: [],
+    created: t, updated: t, ...(fill.bidId ? { bidId: fill.bidId } : {}),
   };
   const next = { ...d, bills: [...d.bills, bill] };
-  return { ...next, activity: [...next.activity, logBill(next, bill, 'Created')] };
+  return { ...next, activity: [...next.activity, logBill(next, bill, what)] };
 }
+
+/** A new draft bill from a vendor on a job, with one empty line coded to the vendor's trade. */
+export const createBill = (d: Db, jobId: string, vendorId: string, id = uid('bill')): Db => addDraft(d, jobId, vendorId, id, 'Created');
+
+/** An awarded bid, as far as a bill made against it needs to know. */
+export interface BidAward {
+  jobId: string;
+  vendorId: string; // the sub it was awarded to
+  bidId: string;
+  title: string;
+  costCodeId: string; // the package's cost code
+  lines?: BillLine[]; // what's billed; one empty line coded to costCodeId (else the sub's trade) if left out
+  notes?: string;
+}
+
+/**
+ * A draft bill against an awarded bid, linked to it: the one awarding creates, or a later
+ * (progress) bill on the same award. `what` is its activity entry.
+ */
+export const billFromAward = (d: Db, a: BidAward, id = uid('bill'), what = 'Created'): Db =>
+  addDraft(d, a.jobId, a.vendorId, id, what, { title: a.title, lines: a.lines, costCodeId: a.costCodeId, notes: a.notes, bidId: a.bidId });
 
 /** Edits a draft bill. Attachments can be changed at any status: they don't change what's owed. */
 export function editBill(d: Db, id: string, fn: (b: Bill) => Partial<Bill>): Db {
@@ -158,49 +193,12 @@ export function deleteBill(d: Db, id: string): Db {
   return { ...d, bills: d.bills.filter((x) => x.id !== id) };
 }
 
-function logBillPayment(d: Db, bill: Bill, p: Payment, what: string): Activity {
-  const job = d.jobs.find((j) => j.id === bill.jobId);
-  return {
-    ...logBill(d, bill, what),
-    amount: Math.round(p.amount),
-    text: `${what}: ${p.method}${p.reference ? ` #${p.reference}` : ''}${job ? ` on ${job.name}` : ''}`,
-    color: BILL_STATUS_COLOR.Paid,
-  };
-}
-
-/** Moves a bill between Open and Paid to match its payments. */
-function settle(d: Db, billId: string, paidOn: string): Db {
-  const bill = d.bills.find((x) => x.id === billId);
-  if (!bill || (bill.status !== 'Open' && bill.status !== 'Paid')) return d;
-  const { balance } = billMoney(d, bill);
-  const status: BillStatus = balance <= 0.005 ? 'Paid' : 'Open';
-  if (status === bill.status) return d;
-  const statusDates = { ...bill.statusDates };
-  if (status === 'Paid') statusDates.Paid = `${paidOn}T12:00:00`;
-  else delete statusDates.Paid;
-  const next: Bill = { ...bill, status, statusDates, updated: localIso() };
-  const out = { ...d, bills: d.bills.map((x) => (x.id === billId ? next : x)) };
-  return { ...out, activity: [...out.activity, logBill(out, next, status === 'Paid' ? 'Paid in full' : 'Reopened (payment removed)')] };
-}
-
 /** Records money paid on an open bill; the bill turns Paid when it's covered. */
-export function recordBillPayment(d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'invoiceId'> & { billId: string; id?: string }): Db {
-  const bill = d.bills.find((x) => x.id === p.billId);
-  if (!bill || bill.status !== 'Open' || !(p.amount > 0)) return d;
-  const payment: Payment = { ...p, id: p.id ?? uid('pay'), jobId: bill.jobId, amount: round2(p.amount), created: localIso() };
-  const out = { ...d, payments: [...d.payments, payment] };
-  return settle({ ...out, activity: [...out.activity, logBillPayment(out, bill, payment, 'Payment made')] }, bill.id, payment.date);
-}
+export const recordBillPayment = (d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'invoiceId'> & { billId: string; id?: string }): Db =>
+  recordPayablePayment(billPayable, d, p);
 
 /** Removes a payment made on a bill (e.g. a voided check); a paid bill goes back to Open. */
-export function deleteBillPayment(d: Db, paymentId: string): Db {
-  const p = d.payments.find((x) => x.id === paymentId);
-  if (!p?.billId) return d;
-  const bill = d.bills.find((x) => x.id === p.billId);
-  const out = { ...d, payments: d.payments.filter((x) => x.id !== paymentId) };
-  if (!bill) return out;
-  return settle({ ...out, activity: [...out.activity, logBillPayment(out, bill, p, 'Payment removed')] }, bill.id, p.date);
-}
+export const deleteBillPayment = (d: Db, paymentId: string): Db => deletePayablePayment(billPayable, d, paymentId);
 
 /** costs/v1: each line of an approved (open or paid) bill is actual cost, with its share of what's been paid. */
 export function billCostEntries(db: Db, jobId?: string): CostEntry[] {

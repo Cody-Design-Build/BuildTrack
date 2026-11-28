@@ -14,7 +14,6 @@ const pluginsDir = join(src, 'plugins');
 /** Kernel files that still import a plugin, and why. Keep this list shrinking. */
 const KERNEL_EXCEPTIONS = {
   'src/data.ts': 'the Db type still names every plugin’s lists (README → Not done yet)',
-  'src/components/Payments.tsx': 'payments move into the invoices and bills plugins in a later change',
   'src/agent/plugins.ts': 'the list of plugins’ agent tools, like src/plugins/index.ts for the app',
 };
 

@@ -9,7 +9,7 @@ import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
 import type { Job } from '../../data';
 import type { Bill } from './types';
-import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billStage, createBill, jobPayables, payables, type BillStage } from './bills';
+import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from './bills';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 
@@ -147,7 +147,7 @@ export function JobBills({ job }: { job: Job }) {
             <span className="grow" />
             <span className="muted small-text">Record a payment from the bill it pays.</span>
           </div>
-          <PaymentsTable payments={p.payments} showDoc />
+          <PaymentsTable kind={billPayable} payments={p.payments} showDoc />
         </>
       )}
       {adding && <NewBillDialog jobId={job.id} onClose={() => setAdding(false)} />}
