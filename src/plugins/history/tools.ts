@@ -47,24 +47,24 @@ async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, 
   const entries = read.filter((e) => !hidden.has(e.collection));
   const oldest = new Map<string, number>();
   for (const e of entries) oldest.set(e.changeId, e.seq);
-  const context = new Map(entries.map((e) => [e.changeId, e.context] as const));
   let grouped: Change[] = groupChanges(entries, ctx.db);
   // the row limit may cut the oldest change short: leave it for the next page
   if (full && grouped.length > 1) grouped = grouped.slice(0, -1);
   const out = [];
   let size = 0;
   for (const c of grouped.slice(0, limit)) {
-    const { tool, reason } = context.get(c.id) ?? {};
+    const { tool, reason, label } = c.context ?? {};
     const shaped = {
       id: c.id,
       at: c.at,
       who: c.who.name,
       ...(c.who.memberId ? { memberId: c.who.memberId } : {}),
       via: c.via.kind,
-      ...(c.via.kind === 'agent' ? { agent: c.via.name } : {}),
+      ...(c.via.kind === 'agent' ? { agent: c.via.name } : c.via.kind === 'cli' ? { connection: c.via.name } : {}),
       description: clip(c.description) as string,
       ...(tool ? { tool } : {}),
       ...(reason ? { reason } : {}),
+      ...(label ? { label } : {}),
       records: c.records.slice(0, RECORDS).map((r) => ({ collection: r.collection, id: r.recordId, op: r.op, fields: r.fields.map((f) => ({ field: f.field, before: clip(f.before), after: clip(f.after) })) })),
       ...(c.records.length > RECORDS ? { recordsLeftOut: c.records.length - RECORDS } : {}),
     };
@@ -85,17 +85,17 @@ export default {
     defineTool({
       name: 'record_history',
       title: 'History of a record',
-      description: 'Every change to one record, newest first: what it did, who made it, whether in the app or through an agent (and which), when, and each field before and after. Use it to explain what happened to a job, invoice, budget, task… Deleted records keep their history.',
+      description: 'Every change to one record, newest first: what it did, who made it, whether in the app, through an agent (and which) or the command line (and which connection), when, and each field before and after. Use it to explain what happened to a job, invoice, budget, task… Deleted records keep their history.',
       input: z.object({ collection: z.string().describe('Which kind of record, as in list_records (e.g. "invoices")'), id: z.string(), limit, before }),
       run: (ctx, { collection, id, limit, before }) => changes(ctx, { record: { collection, id }, before }, limit),
     }),
     defineTool({
       name: 'recent_changes',
       title: 'Recent changes',
-      description: 'Changes across the company, newest first, optionally only by one team member, only by people in the app or only by agents, only to one kind of record, or only since a date. Each says what it did, who, how, when, and each record\'s fields before and after.',
+      description: 'Changes across the company, newest first, optionally only by one team member, only by people in the app, only by agents or only by the command line, only to one kind of record, or only since a date. Each says what it did, who, how, when, and each record\'s fields before and after.',
       input: z.object({
         by: z.string().optional().describe('A team member\'s id or name'),
-        via: z.enum(['person', 'agent']).optional().describe('"person": made in the app; "agent": made by an agent acting for someone'),
+        via: z.enum(['person', 'agent', 'cli']).optional().describe('"person": made in the app; "agent": made by an agent acting for someone; "cli": made with the buildtrack command line'),
         collection: z.string().optional().describe('Only changes to this kind of record (e.g. "tasks")'),
         since: z.string().optional().describe('Only changes at or after this date or time (yyyy-mm-dd or ISO)'),
         limit,

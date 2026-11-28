@@ -8,9 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { CliError, UsageError } from './errors';
 import { fromTokens, type Credentials, type TokenResponse } from './credentials';
-
-/** The address every CLI login registers as its client_uri, so history can tell the CLI from other agents. */
-export const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';
+import { CLI_MARKER, CLI_NAME } from '../../src/core/history/source';
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const WAIT_MS = 10 * 60_000;
@@ -61,7 +59,7 @@ async function postJson(url: string, body: unknown) {
 /** Registers this login's public client. Never retried: Supabase allows only a few registrations per address every few minutes. */
 async function registerClient(endpoint: string, name: string, redirectUri: string): Promise<string> {
   const { res, body } = await postJson(endpoint, {
-    client_name: `BuildTrack CLI · ${name}`,
+    client_name: `${CLI_NAME}${name}`,
     client_uri: CLI_MARKER,
     redirect_uris: [redirectUri],
     token_endpoint_auth_method: 'none',

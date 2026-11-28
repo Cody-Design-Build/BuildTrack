@@ -3,16 +3,18 @@
 // panel, switched on and off, uploaded as SKILL.md files, or written and changed by agents (save_skill).
 // The server side is in src/agent/; skills in src/skills.ts.
 import { useEffect, useRef, useState } from 'react';
-import { Bot, ChevronRight, Copy, Download, GitCompare, RotateCcw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Bot, ChevronRight, Copy, Download, GitCompare, RotateCcw, Sparkles, SquareTerminal, Trash2, Upload } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import { cloud } from '../cloud';
+import { cloud, currentCompany } from '../cloud';
+import { lastChanges } from '../core/history/query';
+import { connectionOf } from '../core/history/source';
 import { usePlugins } from '../plugins/registry';
 import { Markdown } from '../components/Markdown';
 import { companySkills, defaultSkills, lineDiff, parseSkillMarkdown, resetSkill, saveSkill, skillMarkdown, skillProblem, type Skill } from '../skills';
 import { useStore } from '../store';
-import { meOf } from '../model';
+import { meOf, sameDayLabel } from '../model';
 
 const mcpUrl = () => `${window.location.origin}/mcp`;
 
@@ -65,17 +67,25 @@ function Connect() {
   );
 }
 
-type Grant = { client: { id: string; name: string; uri: string }; granted_at: string };
+type Grant = { client: { id: string; name: string | null; uri: string | null }; granted_at: string };
+type LastChanges = Awaited<ReturnType<typeof lastChanges>>;
 
-/** Agents this person has approved (Supabase OAuth grants), with a way to disconnect each. */
+const dayLabel = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** Agents and CLI logins this person has approved (Supabase OAuth grants), each with its last change and a way to disconnect it. */
 function Connected() {
   const [grants, setGrants] = useState<Grant[] | null>(null);
+  // undefined while loading, or when history can't be read: then no last change is shown
+  const [last, setLast] = useState<LastChanges>();
   const [error, setError] = useState('');
   const load = () =>
     cloud!.auth.oauth.listGrants().then(({ data, error: e }) => {
       // before the OAuth server is switched on this fails; show nothing rather than an error
       if (e) return setGrants([]);
-      setGrants(data as Grant[]);
+      const list = data as Grant[];
+      setGrants(list);
+      const company = currentCompany();
+      if (company) lastChanges(cloud!, company, list.map((g) => g.client.id)).then(setLast, () => setLast(undefined));
     });
   useEffect(() => void load(), []);
   if (!grants?.length) return null;
@@ -88,15 +98,25 @@ function Connected() {
     <section className="card">
       <div className="card-head"><h2>Your connected agents</h2></div>
       <div className="card-body">
-        {grants.map((g) => (
-          <div key={g.client.id} className="list-row">
-            <Bot size={16} />
-            <span className="grow">{g.client.name || g.client.uri || 'Agent'}</span>
-            <span className="muted text-xs">since {g.granted_at.slice(0, 10)}</span>
-            <button type="button" className="btn btn-sm" onClick={() => disconnect(g)}>Disconnect</button>
-          </div>
-        ))}
+        {grants.map((g) => {
+          const c = connectionOf(g.client.id, g.client);
+          const change = last?.get(g.client.id);
+          return (
+            <div key={g.client.id} className="list-row">
+              {c.kind === 'cli' ? <SquareTerminal size={16} /> : <Bot size={16} />}
+              <span className="grow min-w-0">
+                <span className="block">{c.name} <span className="muted text-xs">· {c.kind === 'cli' ? 'Command line' : 'Agent'}</span></span>
+                <span className="muted block text-xs">
+                  Approved {dayLabel(g.granted_at)}
+                  {last && (change ? ` · Last change ${sameDayLabel(change.at)}: ${change.description ?? 'a change'}` : ' · No changes yet')}
+                </span>
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => disconnect(g)}>Disconnect</button>
+            </div>
+          );
+        })}
         {error && <p className="text-sm text-destructive">{error}</p>}
+        <p className="form-note mt-2 text-muted-foreground">A disconnected connection can keep working for up to an hour, until its current sign-in expires.</p>
       </div>
     </section>
   );

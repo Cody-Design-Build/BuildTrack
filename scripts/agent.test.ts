@@ -17,8 +17,9 @@ import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } fro
 import type { AgentContext } from '../src/agent/sdk';
 import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
 import { describeChange, recordChanges } from '../src/core/history/describe';
-import { fieldChanges, groupChanges } from '../src/core/history/changes';
-import { viaOf, whoOf, type ResolvedEntry } from '../src/core/history/source';
+import { fieldChanges, groupChanges, madeBy } from '../src/core/history/changes';
+import { CLI_MARKER, viaOf, whoOf, type ResolvedEntry } from '../src/core/history/source';
+import { lastChanges } from '../src/core/history/query';
 import type { RecordChange } from '../src/core/history/types';
 import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
@@ -55,7 +56,7 @@ const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   (store.rpcs ??= []).push({ fn, args });
   const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
-  return fn === 'company_team' ? team : fn === 'history_clients' ? [{ client_id: 'claude', name: 'Claude' }] : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
+  return fn === 'company_team' ? team : fn === 'history_clients' ? [{ client_id: 'claude', name: 'Claude', uri: 'https://claude.ai' }, { client_id: 'cli-laptop', name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }] : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
 };
 
 /** The company's rows read back into a Db, written independently of src/records.ts so it checks it. */
@@ -378,7 +379,10 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   await call(c, 'update_job', { jobId: job.id, name: 'Renamed in the app' }); // no client id: a person in the app
   fake.clientId = 'claude';
   const made = await call(c, 'create_task', { name: 'Call the glazier', jobId: job.id, reason: 'Glass is late' });
-  type Out = { id: string; who: string; memberId?: string; via: string; agent?: string; description: string; tool?: string; reason?: string; records: { collection: string; id: string; fields: { field: string; after: unknown }[] }[]; recordsLeftOut?: number };
+  fake.clientId = 'cli-laptop';
+  const byCli = await call(c, 'create_task', { name: 'Order the glass', jobId: job.id });
+  fake.clientId = 'claude';
+  type Out = { id: string; who: string; memberId?: string; via: string; agent?: string; connection?: string; description: string; tool?: string; reason?: string; records: { collection: string; id: string; fields: { field: string; after: unknown }[] }[]; recordsLeftOut?: number };
   const changes = (r: { data: { changes: Out[] } | null }) => r.data?.changes ?? [];
 
   const own = changes(await call(c, 'record_history', { collection: 'tasks', id: made.data.id }));
@@ -389,11 +393,14 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(jobHistory[0]?.via === 'person' && jobHistory[0].tool === 'update_job' && jobHistory.at(-1)?.who === 'Someone', 'record_history on a job: the rename in the app, then the upload nobody signed');
 
   const ids = (r: Out[]) => r.map((x) => x.tool);
+  const madeIds = (r: Out[]) => r.map((x) => x.records[0].id);
   const byAgents = changes(await call(c, 'recent_changes', { via: 'agent' }));
   const byPeople = changes(await call(c, 'recent_changes', { via: 'person' }));
-  check(ids(byAgents).join() === 'create_task', "recent_changes via 'agent': only the agent's change");
-  check(!ids(byPeople).includes('create_task') && ids(byPeople).includes('update_job'), "recent_changes via 'person': not the agent's change");
-  check(ids(changes(await call(c, 'recent_changes', { by: dana.name.toUpperCase() }))).join() === 'create_task,update_job', 'recent_changes by name: that member\'s changes, newest first');
+  const byCommandLine = changes(await call(c, 'recent_changes', { via: 'cli' }));
+  check(madeIds(byAgents).join() === made.data.id && byAgents[0].agent === 'Claude', "recent_changes via 'agent': only the agent's change, not the CLI's");
+  check(madeIds(byCommandLine).join() === byCli.data.id && byCommandLine[0].via === 'cli' && byCommandLine[0].connection === 'laptop' && !byCommandLine[0].agent, "recent_changes via 'cli': only the CLI's change, named after its connection");
+  check(!ids(byPeople).includes('create_task') && ids(byPeople).includes('update_job') && byPeople.every((x) => x.via === 'person'), "recent_changes via 'person': not the agent's or the CLI's change");
+  check(ids(changes(await call(c, 'recent_changes', { by: dana.name.toUpperCase() }))).join() === 'create_task,create_task,update_job', 'recent_changes by name: that member\'s changes, newest first');
   check(changes(await call(c, 'recent_changes', { by: st.db.team[1].id })).length === 0, 'recent_changes by another member: none of these');
   check((await call(c, 'recent_changes', { by: 'Nobody Here' })).error.includes(dana.name), 'recent_changes by an unknown name lists the team');
   const jobsOnly = changes(await call(c, 'recent_changes', { collection: 'jobs' }));
@@ -403,7 +410,9 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   // pages, and the size of one reply
   const first = await call(c, 'recent_changes', { limit: 1 });
   const second = await call(c, 'recent_changes', { limit: 1, before: first.data.before });
-  check(changes(first).length === 1 && changes(second)[0]?.tool === 'update_job', "recent_changes pages back with the answer's before");
+  check(madeIds(changes(first)).join() === byCli.data.id && madeIds(changes(second)).join() === made.data.id, "recent_changes pages back with the answer's before");
+  const last = await lastChanges(fake.client, 'c1', ['claude', 'cli-laptop', 'never-used']);
+  check(last.get('claude')?.description === changes(await call(c, 'record_history', { collection: 'tasks', id: made.data.id }))[0].description && last.get('cli-laptop')?.at !== undefined && !last.has('never-used'), "each connection's last change, from one query, and none for a connection that changed nothing");
   check((await call(c, 'recent_changes', { limit: 101 })).error !== '', 'at most 100 changes a reply');
   const upload = changes(await call(c, 'recent_changes', { limit: 100 })).find((x) => x.id === 'upload');
   check(upload?.records.length === 10 && (upload.recordsLeftOut ?? 0) > 300, `a change of many records lists 10 and counts the rest (${upload?.recordsLeftOut})`);
@@ -501,7 +510,14 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(whoOf('u-1', members, team)) === JSON.stringify({ memberId: team[0].id, name: team[0].name }), 'a member is named from the team by their email');
   check(whoOf('u-gone', members, team).name === 'Former member' && whoOf('u-gone', members, team).memberId === undefined, 'someone no longer in the company is a Former member');
   check(viaOf(null, []).kind === 'person', 'no client id: a person in the app');
-  check(JSON.stringify(viaOf('c1', [{ client_id: 'c1', name: 'Claude' }])) === JSON.stringify({ kind: 'agent', clientId: 'c1', name: 'Claude' }) && (viaOf('c2', []) as { name: string }).name === 'An agent', 'a client id: the agent, by name when known');
+  check(JSON.stringify(viaOf('c1', [{ client_id: 'c1', name: 'Claude', uri: 'https://claude.ai' }])) === JSON.stringify({ kind: 'agent', clientId: 'c1', name: 'Claude' }) && (viaOf('c2', []) as { name: string }).name === 'An agent', 'a client id: the agent, by name when known');
+  check(JSON.stringify(viaOf('c3', [{ client_id: 'c3', name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }])) === JSON.stringify({ kind: 'cli', clientId: 'c3', name: 'laptop' }), "a client registered with the CLI's address: the CLI, named after its connection");
+  const dana = { name: 'Dana Cole' };
+  const cli = { kind: 'cli', clientId: 'c3', name: 'laptop' } as const;
+  check(madeBy({ who: dana, via: { kind: 'person' }, context: null }) === 'Dana Cole · in the app', 'wording: a person, in the app');
+  check(madeBy({ who: dana, via: { kind: 'agent', clientId: 'c1', name: 'Claude' }, context: { tool: 'create_task' } }) === 'Claude for Dana Cole', 'wording: an agent, for the person');
+  check(madeBy({ who: dana, via: cli, context: { label: 'nightly cost report' } }) === 'CLI · laptop for Dana Cole · nightly cost report', 'wording: the CLI with its label');
+  check(madeBy({ who: dana, via: cli, context: { confirmed: 'flag' } }) === 'CLI · laptop for Dana Cole · confirmed with --yes', 'wording: the CLI confirmed with --yes');
 }
 
 // ── The Changes page's address and paging (src/core/history/changes.ts) ─────────────────────
@@ -511,7 +527,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(q('')) === JSON.stringify({ limit: 50 }) && HISTORY_PAGE === 50, 'no filters in the address: every change, 50 at a time');
   const all = q('by=t-1&via=agent&type=invoices&since=2026-11-01');
   check(all.by === 't-1' && all.via === 'agent' && all.collection === 'invoices' && all.since === new Date(2026, 10, 1).toISOString() && all.limit === 50, "each filter in the address becomes the query's: person, made by, record type, and from the start of the day");
-  check(q('via=person').via === 'person' && q('via=robots').via === undefined, 'made by is people or agents; anything else is no filter');
+  check(q('via=person').via === 'person' && q('via=cli').via === 'cli' && q('via=robots').via === undefined, 'made by is people, agents or the command line; anything else is no filter');
   check(q('since=yesterday').since === undefined && q('since=2026-13-45').since === undefined && q('by=&type=').by === undefined && q('by=&type=').collection === undefined, 'a day that is not a date, and an empty value, are no filter');
 
   // a source of 120 rows (seq 120 down to 1) that keeps what it was asked

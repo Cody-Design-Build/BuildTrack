@@ -2,7 +2,8 @@
 // process with its own config directory, against scripts/agent-dev.mjs (the real agent server on
 // the sample data, with a stand-in for Supabase's sign-in server). Part of `npm run test:agent`.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Credentials } from '../cli/src/credentials';
@@ -121,6 +122,43 @@ const long = await cli(['call', 'create_task', '--json', '{"name":"Walk the site
 const longRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'tasks' && r.record_id === JSON.parse(long.stdout).id);
 check(longRow?.context?.label === `Nightly · café ${'x'.repeat(65)}`, 'a label is trimmed, keeps its accents and is cut to 80 characters');
 check(longRow && !('confirmed' in (longRow.context ?? {})), '--yes on a tool that asks nothing records no confirmation');
+
+// ---------- History tells the CLI from other agents ----------
+type Told = { id: string; via: string; connection?: string; agent?: string; label?: string; tool?: string; records: { collection: string; id: string }[] };
+const told = async (tool: string, args: object, env?: Record<string, string>) => {
+  const r = await cli(['call', tool, '--json', JSON.stringify(args)], { env });
+  return r.code === 0 ? (JSON.parse(r.stdout).changes as Told[]) : [];
+};
+const touches = (c: Told, id: string) => c.records.some((r) => r.collection === 'tasks' && r.id === id);
+const [made] = await told('record_history', { collection: 'tasks', id: taskId });
+check(made?.via === 'cli' && made.connection === 'laptop' && made.label === 'nightly cost report' && made.tool === 'create_task' && !made.agent, 'record_history reports a change made by call as via cli, with the connection\'s name and label');
+
+// an agent that isn't the CLI: its own client, registered without the CLI's address, signed in by hand
+const meta = await dev<{ registration_endpoint: string; authorization_endpoint: string; token_endpoint: string }>('/auth/v1/.well-known/oauth-authorization-server');
+const redirect = 'http://127.0.0.1:9/callback';
+const registered = await (await fetch(meta.registration_endpoint, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ client_name: 'Claude', client_uri: 'https://claude.ai', redirect_uris: [redirect], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'] }),
+})).json() as { client_id: string };
+const verifier = randomBytes(32).toString('base64url');
+const authorize = new URL(meta.authorization_endpoint);
+for (const [k, v] of Object.entries({ client_id: registered.client_id, redirect_uri: redirect, response_type: 'code', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' })) authorize.searchParams.set(k, v);
+const code = new URL((await fetch(authorize, { redirect: 'manual' })).headers.get('location') ?? '').searchParams.get('code') ?? '';
+const issued = await (await fetch(meta.token_endpoint, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: registered.client_id, code, redirect_uri: redirect, code_verifier: verifier }) })).json() as { access_token: string; refresh_token: string; expires_in: number };
+const agentHome = mkdtempSync(join(tmpdir(), 'buildtrack-agent-'));
+mkdirSync(join(agentHome, 'buildtrack'), { mode: 0o700 });
+const agentCreds: Credentials = { version: 1, url: app, name: 'Claude', clientId: registered.client_id, tokenEndpoint: meta.token_endpoint, accessToken: issued.access_token, refreshToken: issued.refresh_token, expiresAt: new Date(Date.now() + issued.expires_in * 1000).toISOString() };
+writeFileSync(join(agentHome, 'buildtrack/credentials.json'), JSON.stringify(agentCreds), { mode: 0o600 });
+const asAgent = { XDG_CONFIG_HOME: agentHome };
+const agentTask = await cli(['call', 'create_task', '--json', '{"name":"Book the crane"}'], { env: asAgent });
+const agentTaskId = agentTask.code === 0 ? JSON.parse(agentTask.stdout).id : '';
+const [byAgent] = await told('record_history', { collection: 'tasks', id: agentTaskId });
+check(byAgent?.via === 'agent' && byAgent.agent === 'Claude' && !byAgent.connection, 'a change by a client registered without the CLI\'s address is an agent, by its registered name');
+const viaCli = await told('recent_changes', { via: 'cli', limit: 100 });
+const viaAgent = await told('recent_changes', { via: 'agent', limit: 100 });
+check(viaCli.length >= 3 && viaCli.every((c) => c.via === 'cli') && viaCli.some((c) => touches(c, taskId)) && !viaCli.some((c) => touches(c, agentTaskId)), "recent_changes via 'cli': the CLI's changes, not the agent's");
+check(viaAgent.length === 1 && touches(viaAgent[0], agentTaskId), "recent_changes via 'agent': the agent's change, not the CLI's");
+rmSync(agentHome, { recursive: true, force: true });
 
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');
