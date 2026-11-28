@@ -6,8 +6,9 @@ import { useStore } from '../store';
 import { useLookups, personName } from '../lookups';
 import { meOf, uid, colorFor } from '../model';
 import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person } from '../data';
-import type { Task } from '../plugins/tasks/types';
 import { Button } from '@/components/ui/button';
+
+type Task = Db['tasks'][number];
 
 export { Field };
 

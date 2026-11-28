@@ -6,6 +6,7 @@
 //
 // No React or browser code here: the agent server uses it too.
 import type { Db, SkillRecord } from '../data';
+import { plural } from '../model';
 import type { Slot } from './bridge';
 import type { Plugin, PluginBase, PluginNavItem, SkillDefault } from './sdk';
 
@@ -81,7 +82,6 @@ export const KIT_API_VERSION = 1;
 /** Lists the core app keeps, which no installed plugin may claim as its own. */
 const isNamespaced = (pluginId: string, collection: string) => collection.startsWith(pluginId + '.') && collection.length > pluginId.length + 1;
 
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /** Every place a plugin's screens go: what it adds there, in plain words, and what the manifest keeps of each. */
 export const SLOTS = {

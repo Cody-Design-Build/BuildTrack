@@ -26,6 +26,8 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `jobSummary`      | Rows in the Money card on a job's Overview (render `<SummaryRow>`)      |
 | `accountSections` | Sections on a company's page                                            |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
+| `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
+| `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `removeParty`     | Tidy its records when a person or company is deleted                    |
 | `sample`          | Its sample records (see `src/seed.ts`), skipping any whose job isn't there |
@@ -55,6 +57,20 @@ on a contract in `sdk.ts`, and the kernel collects it from whichever plugins are
 So job costing works with any budgets, bids or bills plugin that provides these entries, and
 any of them can be rewritten without touching the others.
 
+**waiting/v1** (`WaitingItem`): a document waiting on someone, for Home. Invoices fills
+`unpaidInvoices`, Budgets `unsignedOrders` and Bills `draftBills`; Home reads them with
+`waiting(db, list)` and shows a list only while a plugin that fills it is on.
+
+**scope/v1** (`ScopeGroup`): a job's lines that can be copied into another document as items to
+price. Budgets provides each live budget's lines; Bids reads them with `scopeGroups(db, jobId)`
+to import items into a bid package.
+
+Generic pieces any plugin needs (dates, `plural`, document numbers, `isVendor` in `src/model.ts`;
+status colours in `src/colors.ts`; `Pill`, `StatusDot`, `History` and file uploads in
+`src/components/`) live in the kernel, never in the plugin that needed them first.
+`npm run test:agent` starts with `scripts/boundaries.test.mjs`, which fails when a plugin imports
+another plugin's files without listing it in `requires`, or the kernel imports a plugin.
+
 ## A company's own plugins
 
 Companies install plugins in Settings → Plugins, from one file, without changing BuildTrack:
@@ -81,8 +97,11 @@ To change a plugin without keeping the original, edit its folder directly.
 - Each plugin declares its records beside it (`types.ts`) and its sample records (`sample.ts`,
   through the `sample` hook), but its lists are still named in the shared `Db` type in
   `src/data.ts`.
-- Some plugins still import helpers from others (e.g. Invoices uses Budgets' totals, Bids
-  creates bills). Those are listed in `requires`.
+- Two plugins still import another's code instead of a contract, and list it in `requires`:
+  Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
+  them on an award (`buildtrack.bills`).
+- `src/components/Payments.tsx` (kernel) still imports Invoices and Bills; and `src/data.ts`
+  imports each plugin's record types for the `Db` type (above). The boundaries test allows only these.
 - These plugins are built into the app. A company can also install its own without rebuilding,
   sandboxed or not: see [`docs/plugins.md`](../../docs/plugins.md).
 

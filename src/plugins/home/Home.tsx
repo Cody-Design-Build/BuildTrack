@@ -4,9 +4,8 @@ import { Maximize, RefreshCw, Plus, Settings, ArrowUpRight, FileText, Hammer, Ch
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf, money, sameDayLabel, timeLabel } from '../../model';
-import { linesByBudget, totals } from '../budgets/budgets';
-import { invoiceLabel, invoiceMoney } from '../invoices/invoices';
-import { billAmount, billLabel } from '../bills/bills';
+import { usePlugins, waiting } from '../registry';
+import type { WaitingItem } from '../sdk';
 import { QuickAdd } from '../../components/QuickAdd';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -124,6 +123,7 @@ function IconAction({ label, onClick, children, to }: { label: string; onClick?:
 export default function Home() {
   const { db } = useStore();
   const L = useLookups();
+  usePlugins(); // show the right lists when a plugin is switched on or off
   const [filter, setFilter] = useState<'all' | 'customer' | 'vendor'>('all');
   const [adding, setAdding] = useState(false);
   const me = meOf(db);
@@ -142,12 +142,13 @@ export default function Home() {
     .sort((a, b) => b.date.localeCompare(a.date));
 
   const activeCustomerJobs = db.jobs.filter((j) => ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && j.total > 0);
-  const byBudget = linesByBudget(db);
-  const openInvoices = db.invoices.filter((i) => i.status === 'Sent').map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), amount: invoiceMoney(db, i, byBudget).balance, to: `/invoices/${i.id}` }));
+  // Documents waiting on someone come from the plugins that know about them (waiting/v1)
+  const openInvoices = waiting(db, 'unpaidInvoices');
   const leads = db.jobs.filter((j) => ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
-  const custOrders = db.budgets.filter((b) => b.status === 'Sent').map((b) => ({ ...b, amount: totals(byBudget.get(b.id) ?? []).price }));
+  const custOrders = waiting(db, 'unsignedOrders');
   const vendorOrders = db.docs.filter((d) => (d.kind === 'Subcontractor Agreement' || d.kind === 'Purchase Order') && d.status === 'Pending');
-  const draftBills = db.bills.filter((b) => b.status === 'Draft');
+  const draftBills = waiting(db, 'draftBills');
+  const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.label, c: money(d.amount), to: d.href }));
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const sum = (xs: number[]) => money(total(xs));
   const myTasks = db.tasks.filter((t) => !t.done && !!me && t.assignees.includes(me.id));
@@ -180,7 +181,7 @@ export default function Home() {
 
       <div className="mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4 xl:grid-cols-[repeat(4,minmax(0,1fr))]">
         <Stat label="Active contracts" value={sum(activeCustomerJobs.map((j) => j.total))} sub={`${activeCustomerJobs.length} jobs underway`} icon={Wrench} to="/jobs" />
-        <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/invoices" />
+        {openInvoices && <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/invoices" />}
         <Stat label="Pipeline" value={sum(leads.map((j) => j.projectedCost))} sub={`${leads.length} leads & estimates`} icon={Target} to="/jobs" />
         <Stat label="My tasks" value={String(myTasks.length)} sub={myTasks.length ? 'open and assigned to you' : 'all caught up'} icon={SquareCheck} to="/tasks" />
       </div>
@@ -194,26 +195,30 @@ export default function Home() {
             total={sum(activeCustomerJobs.map((j) => j.total))}
             empty="No active jobs right now"
           />
-          <TableCard
-            title="Open Customer Invoices"
-            cols={['Customer', 'Document', 'Balance']}
-            rows={openInvoices.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.label, c: money(d.amount), to: d.to }))}
-            total={sum(openInvoices.map((d) => d.amount))}
-            empty="No open invoices"
-          />
+          {openInvoices && (
+            <TableCard
+              title="Open Customer Invoices"
+              cols={['Customer', 'Document', 'Balance']}
+              rows={waitingRows(openInvoices)}
+              total={sum(openInvoices.map((d) => d.amount))}
+              empty="No open invoices"
+            />
+          )}
           <TableCard
             title="Leads & Estimates"
             cols={['Customer', 'Job', 'Projected']}
             rows={leads.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: j.projectedCost ? money(j.projectedCost) : '', to: `/jobs?job=${j.id}` }))}
             empty="No leads yet"
           />
-          <TableCard
-            title="Pending Customer Orders"
-            cols={['Customer', 'Document', 'Total']}
-            rows={custOrders.map((d) => ({ key: d.id, a: partyName(d.partyId), b: `${d.kind} ${d.number}`, c: money(d.amount), to: `/budgets/${d.id}` }))}
-            total={sum(custOrders.map((d) => d.amount))}
-            empty="No pending customer orders"
-          />
+          {custOrders && (
+            <TableCard
+              title="Pending Customer Orders"
+              cols={['Customer', 'Document', 'Total']}
+              rows={waitingRows(custOrders)}
+              total={sum(custOrders.map((d) => d.amount))}
+              empty="No pending customer orders"
+            />
+          )}
           <TableCard
             title="Pending Vendor Orders"
             cols={['Vendor', 'Document', 'Cost']}
@@ -221,12 +226,14 @@ export default function Home() {
             total={sum(vendorOrders.map((d) => d.amount))}
             empty="No pending vendor orders"
           />
-          <TableCard
-            title="Draft Vendor Bills"
-            cols={['Vendor', 'Document', 'Cost']}
-            rows={draftBills.map((b) => ({ key: b.id, a: partyName(b.vendorId), b: billLabel(b), c: money(billAmount(b)), to: `/bills/${b.id}` }))}
-            empty="No draft bills"
-          />
+          {draftBills && (
+            <TableCard
+              title="Draft Vendor Bills"
+              cols={['Vendor', 'Document', 'Cost']}
+              rows={waitingRows(draftBills)}
+              empty="No draft bills"
+            />
+          )}
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">

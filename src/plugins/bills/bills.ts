@@ -5,17 +5,17 @@
 // payments cover it. Like invoices, Paid is never set by hand: recording or removing a payment
 // moves the bill between Open and Paid. Payments live in the same table as customer payments,
 // marked with billId instead of invoiceId.
-import { addDays, meOf, localIso, round2, uid } from '../../model';
+import { addDays, meOf, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Bill, BillLine, BillStatus } from './types';
-import { todayYmd } from '../invoices/invoices';
-import type { CostEntry } from '../sdk';
+import type { CostEntry, WaitingItem } from '../sdk';
+import { STATUS_TONE } from '../../colors';
 
 export const BILL_STATUS_COLOR: Record<BillStatus, string> = {
-  Draft: '#2b7fff',
-  Open: '#f0b100',
-  Paid: '#00c950',
-  Void: '#6b7280',
+  Draft: STATUS_TONE.draft,
+  Open: STATUS_TONE.pending,
+  Paid: STATUS_TONE.done,
+  Void: STATUS_TONE.void,
 };
 
 /** Status changes made from the status menu. Paid isn't here: recording payments sets it. */
@@ -47,7 +47,7 @@ export function billMoney(db: Db, bill: Bill) {
 
 export type BillStage = BillStatus | 'Partially paid' | 'Overdue';
 export const BILL_STAGES: BillStage[] = ['Draft', 'Open', 'Partially paid', 'Overdue', 'Paid', 'Void'];
-export const BILL_STAGE_COLOR: Record<BillStage, string> = { ...BILL_STATUS_COLOR, 'Partially paid': '#8b5cf6', Overdue: '#fb2c36' };
+export const BILL_STAGE_COLOR: Record<BillStage, string> = { ...BILL_STATUS_COLOR, 'Partially paid': STATUS_TONE.progress, Overdue: STATUS_TONE.alert };
 
 /** The status to show: an open bill is Overdue past its due date, or Partially paid once we've paid some. */
 export function billStage(db: Db, bill: Bill, today = todayYmd()): BillStage {
@@ -80,11 +80,7 @@ export function jobPayables(db: Db, jobId: string) {
   return { ...payables(db, bills), bills, payments };
 }
 
-export function nextBillNumber(db: Db, jobId: string) {
-  const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
-  const seqs = db.bills.filter((b) => b.jobId === jobId && b.number.startsWith(prefix)).map((b) => Number(b.number.slice(prefix.length)));
-  return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
-}
+export const nextBillNumber = (db: Db, jobId: string) => nextDocNumber(db.bills, jobId);
 
 /** The cost code that matches a vendor's trade ("Electrical" → 11 Electrical), if there is one. */
 export function tradeCostCode(db: Db, vendorId: string) {
@@ -107,7 +103,7 @@ export function logBill(d: Db, bill: Bill, what: string): Activity {
     doc: billLabel(bill),
     amount: Math.round(billAmount(bill)),
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' ? '#2b7fff' : BILL_STATUS_COLOR[bill.status],
+    color: what === 'Created' ? STATUS_TONE.draft : BILL_STATUS_COLOR[bill.status],
     billId: bill.id,
   };
 }
@@ -221,3 +217,7 @@ export function billCostEntries(db: Db, jobId?: string): CostEntry[] {
     }));
   });
 }
+
+/** waiting/v1: bills still to be checked and approved. */
+export const draftBills = (db: Db): WaitingItem[] =>
+  db.bills.filter((b) => b.status === 'Draft').map((b) => ({ id: b.id, partyId: b.vendorId, label: billLabel(b), amount: billAmount(b), href: `/bills/${b.id}` }));

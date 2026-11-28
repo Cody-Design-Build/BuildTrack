@@ -63,6 +63,39 @@ export interface CostEntry {
   source: { plugin: string; id: string; href?: string };
 }
 
+/**
+ * Contract waiting/v1: a document waiting on someone, for Home's lists. Each plugin fills the
+ * lists it knows about; Home shows a list only while some plugin that's on fills it.
+ */
+export type WaitingList = 'unpaidInvoices' | 'unsignedOrders' | 'draftBills';
+export interface WaitingItem {
+  id: string;
+  partyId: string; // the customer or vendor
+  label: string; // e.g. "Invoice 12-3"
+  amount: number; // what's owed, or the document's total
+  href: string;
+}
+
+/**
+ * Contract scope/v1: lines of work on a job that can be copied into another document as items
+ * to price, e.g. budget lines into a bid package. Grouped by where they come from.
+ */
+export interface ScopeGroup {
+  id: string;
+  label: string; // e.g. "Proposal 12-1 · Kitchen · Draft"
+  lines: ScopeLine[];
+}
+export interface ScopeLine {
+  id: string;
+  name: string;
+  group: string; // the section it's in, e.g. "Demolition"
+  description: string;
+  costCodeId: string;
+  quantity: number;
+  unit: string;
+  cost: number; // our cost, never shown to bidders
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -121,6 +154,10 @@ export interface Plugin {
 
   /** costs/v1 entries for one job, or every job when jobId is left out. */
   costEntries?(db: Db, jobId?: string): CostEntry[];
+  /** waiting/v1: the Home lists this plugin fills, and what's in each. */
+  waiting?: Partial<Record<WaitingList, (db: Db) => WaitingItem[]>>;
+  /** scope/v1: a job's lines that can be copied into other documents. */
+  scopeGroups?(db: Db, jobId: string): ScopeGroup[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.

@@ -1,10 +1,10 @@
 // Agent tools for invoices (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkParty, commit, defineTool, find, findJob, jobCustomer, names, usd, type AgentContext, type PluginTools } from '../../agent/sdk';
-import { uid } from '../../model';
+import { uid, todayYmd } from '../../model';
 import { PAYMENT_METHODS, type Db } from '../../data';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
-import { createInvoice, editInvoice, INVOICE_NEXT, invoiceLabel, invoiceMoney, invoiceSections, invoiceStage, invoiceTotals, isInvoiceEditable, jobBilling, recordPayment, setInvoiceStatus, todayYmd } from './invoices';
+import { createInvoice, editInvoice, INVOICE_NEXT, invoiceLabel, invoiceMoney, invoiceSections, invoiceStage, invoiceTotals, isInvoiceEditable, jobBilling, recordPayment, setInvoiceStatus } from './invoices';
 
 /** What an invoice bills, section by section and line by line. */
 function invoiceDetail(db: Db, id: string) {

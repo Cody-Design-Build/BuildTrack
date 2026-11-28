@@ -4,13 +4,13 @@ import { FilePlus2, ReceiptText, Search } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid } from '../../model';
+import { money, uid, fmtDate } from '../../model';
 import type { Job } from '../../data';
 import type { Invoice } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
 import { STAGE_COLOR, billableBudgets, createInvoice, invoiceLabel, invoiceMoney, invoiceStage, jobBilling, type InvoiceStage } from './invoices';
-import { PaidOn, PaymentsTable, fmtDate } from '../../components/Payments';
-import { Pill } from '../budgets/Budgets';
+import { PaidOn, PaymentsTable } from '../../components/Payments';
+import { Pill } from '../../components/Status';
 
 const STAGES: InvoiceStage[] = ['Draft', 'Sent', 'Partially paid', 'Overdue', 'Paid', 'Void'];
 

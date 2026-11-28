@@ -9,28 +9,28 @@
 // Awarding a bid creates a Draft bill from that sub for the bid amount, linked to the bid, so it
 // can be checked before it's approved to pay. More bills can be made against the same award
 // (progress billing), and the package shows awarded vs billed vs paid.
-import { addDays, meOf, localIso, money, round2, uid } from '../../model';
+import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db } from '../../data';
 import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
 import type { Bill } from '../bills/types';
 import type { CostEntry } from '../sdk';
 import { billAmount, nextBillNumber, logBill } from '../bills/bills';
-import { todayYmd } from '../invoices/invoices';
-import { costEntries } from '../registry';
+import { costEntries, scopeGroups } from '../registry';
+import { STATUS_TONE } from '../../colors';
 
 export const PACKAGE_STATUS_COLOR: Record<BidPackageStatus, string> = {
-  Draft: '#2b7fff',
-  'Out for bid': '#f0b100',
-  Awarded: '#00c950',
-  Cancelled: '#6b7280',
+  Draft: STATUS_TONE.draft,
+  'Out for bid': STATUS_TONE.pending,
+  Awarded: STATUS_TONE.done,
+  Cancelled: STATUS_TONE.void,
 };
 
 export const BID_STATUS_COLOR: Record<BidStatus, string> = {
-  Invited: '#0284c7',
-  Received: '#8b5cf6',
-  Declined: '#6b7280',
-  Awarded: '#00c950',
-  'Not selected': '#6b7280',
+  Invited: STATUS_TONE.info,
+  Received: STATUS_TONE.progress,
+  Declined: STATUS_TONE.void,
+  Awarded: STATUS_TONE.done,
+  'Not selected': STATUS_TONE.void,
 };
 
 export const packageLabel = (p: Pick<BidPackage, 'number'>) => `Bid package ${p.number}`;
@@ -67,11 +67,7 @@ export function packageSummary(db: Db, p: BidPackage) {
   };
 }
 
-export function nextPackageNumber(db: Db, jobId: string) {
-  const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
-  const seqs = db.bidPackages.filter((p) => p.jobId === jobId && p.number.startsWith(prefix)).map((p) => Number(p.number.slice(prefix.length)));
-  return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
-}
+export const nextPackageNumber = (db: Db, jobId: string) => nextDocNumber(db.bidPackages, jobId);
 
 function logPackage(d: Db, p: BidPackage, what: string, extra: Partial<Activity> = {}): Activity {
   const job = d.jobs.find((j) => j.id === p.jobId);
@@ -85,7 +81,7 @@ function logPackage(d: Db, p: BidPackage, what: string, extra: Partial<Activity>
     doc: packageLabel(p),
     amount: 0,
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' ? '#2b7fff' : PACKAGE_STATUS_COLOR[p.status],
+    color: what === 'Created' ? STATUS_TONE.draft : PACKAGE_STATUS_COLOR[p.status],
     bidPackageId: p.id,
     ...extra,
   };
@@ -126,9 +122,11 @@ export function deletePackage(d: Db, id: string): Db {
   return { ...d, bidPackages: d.bidPackages.filter((x) => x.id !== id), bids: d.bids.filter((b) => b.packageId !== id) };
 }
 
-/** Copies budget lines into the package as scope items (quantities and units, never prices). */
+/** Copies budget lines (scope/v1) into the package as scope items (quantities and units, never prices). */
 export function importItems(d: Db, packageId: string, lineIds: string[]): Db {
-  const lines = d.budgetLines.filter((l) => lineIds.includes(l.id));
+  const p = d.bidPackages.find((x) => x.id === packageId);
+  if (!p) return d;
+  const lines = scopeGroups(d, p.jobId).flatMap((g) => g.lines).filter((l) => lineIds.includes(l.id));
   const items: BidItem[] = lines.map((l) => ({
     id: uid('bi'),
     description: l.description ? `${l.name} — ${l.description}` : l.name,

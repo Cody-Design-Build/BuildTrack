@@ -5,7 +5,7 @@
 // sees the same modules. <PluginChoicesSync> in main.tsx passes them in here.
 import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
-import type { CostEntry, Plugin } from './sdk';
+import type { CostEntry, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 
 let builtIn: Plugin[] = [];
@@ -102,6 +102,17 @@ export const dependents = (id: string) => installed.filter((p) => p.requires?.in
 /** Every costs/v1 entry from the plugins that are on. */
 export function costEntries(db: Db, jobId?: string): CostEntry[] {
   return active.flatMap((p) => p.costEntries?.(db, jobId) ?? []);
+}
+
+/** One of Home's waiting/v1 lists, from the plugins that are on; undefined when none fills it. */
+export function waiting(db: Db, list: WaitingList): WaitingItem[] | undefined {
+  const fill = active.flatMap((p) => p.waiting?.[list] ?? []);
+  return fill.length ? fill.flatMap((f) => f(db)) : undefined;
+}
+
+/** Every scope/v1 group for a job, from the plugins that are on. */
+export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
+  return active.flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
 }
 
 /** Every file id any installed plugin still uses. */

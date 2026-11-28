@@ -1,15 +1,16 @@
 // Budget rules shared by the job page, the budget page and the Budgets list.
-import { meOf, lineCost, linePrice, localIso, uid } from '../../model';
+import { meOf, lineCost, linePrice, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus } from './types';
-import type { CostEntry } from '../sdk';
+import type { CostEntry, ScopeGroup, WaitingItem } from '../sdk';
+import { STATUS_TONE } from '../../colors';
 
 export const BUDGET_STATUS_COLOR: Record<BudgetStatus, string> = {
-  Draft: '#2b7fff',
-  Sent: '#f0b100',
-  Approved: '#00c950',
-  Declined: '#fb2c36',
-  Void: '#6b7280',
+  Draft: STATUS_TONE.draft,
+  Sent: STATUS_TONE.pending,
+  Approved: STATUS_TONE.done,
+  Declined: STATUS_TONE.alert,
+  Void: STATUS_TONE.void,
 };
 
 /** Only drafts can be edited. Once sent, a budget is locked; clone it to make changes. */
@@ -61,11 +62,7 @@ export function jobRollup(db: Db, jobId: string) {
 }
 
 /** Next number for a budget on a job, e.g. "12-3" (job number, then a running count). */
-export function nextBudgetNumber(db: Db, jobId: string) {
-  const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
-  const seqs = db.budgets.filter((b) => b.jobId === jobId && b.number.startsWith(prefix)).map((b) => Number(b.number.slice(prefix.length)));
-  return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
-}
+export const nextBudgetNumber = (db: Db, jobId: string) => nextDocNumber(db.budgets, jobId);
 
 const nowIso = () => localIso();
 
@@ -84,7 +81,7 @@ export function logBudget(d: Db, b: Budget, what: string): Activity {
     doc: budgetLabel(b),
     amount: Math.round(totals(d.budgetLines.filter((l) => l.budgetId === b.id)).price),
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' || what.startsWith('Cloned') ? '#2b7fff' : BUDGET_STATUS_COLOR[b.status],
+    color: what === 'Created' || what.startsWith('Cloned') ? STATUS_TONE.draft : BUDGET_STATUS_COLOR[b.status],
     budgetId: b.id,
   };
 }
@@ -229,4 +226,24 @@ export function budgetCostEntries(db: Db, jobId?: string): CostEntry[] {
       source: { plugin: 'buildtrack.budgets', id: l.id, href: `/budgets/${b.id}` },
     }];
   });
+}
+
+/** waiting/v1: proposals and change orders sent to the customer and not yet signed. */
+export function unsignedBudgets(db: Db): WaitingItem[] {
+  const byBudget = linesByBudget(db);
+  return db.budgets
+    .filter((b) => b.status === 'Sent')
+    .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), amount: totals(byBudget.get(b.id) ?? []).price, href: `/budgets/${b.id}` }));
+}
+
+/** scope/v1: the lines of a job's live budgets (not void or declined), budget by budget. */
+export function budgetScopeGroups(db: Db, jobId: string): ScopeGroup[] {
+  const byBudget = linesByBudget(db);
+  return db.budgets
+    .filter((b) => b.jobId === jobId && b.status !== 'Void' && b.status !== 'Declined')
+    .map((b) => ({
+      id: b.id,
+      label: `${budgetLabel(b)}${b.title ? ` · ${b.title}` : ''} · ${b.status}`,
+      lines: (byBudget.get(b.id) ?? []).map((l) => ({ id: l.id, name: l.name, group: l.group, description: l.description, costCodeId: l.costCodeId, quantity: l.quantity, unit: l.unit, cost: lineCost(l) })),
+    }));
 }

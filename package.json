@@ -15,7 +15,7 @@
     "company:list": "node scripts/company.mjs list",
     "invite:owner": "node scripts/company.mjs invite-owner",
     "test:db": "node supabase/tests/access.test.mjs && node supabase/tests/fresh-install.test.mjs",
-    "test:agent": "node scripts/agent-test.mjs",
+    "test:agent": "node scripts/boundaries.test.mjs && node scripts/agent-test.mjs",
     "plugin": "node scripts/plugin.mjs"
   },
   "dependencies": {

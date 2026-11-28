@@ -66,3 +66,19 @@ export function tone(color: string | undefined): string {
 
 /** Inline style for a soft tinted label (.tint in palette.css) in the given colour. */
 export const tint = (color: string | undefined) => ({ '--c': tone(color) }) as CSSProperties;
+
+/**
+ * The colours statuses are stored with, by what they mean, so a draft or an overdue item looks
+ * the same in every plugin. They're hex because activity entries store them; tone() turns them
+ * into the theme's shade.
+ */
+export const STATUS_TONE = {
+  draft: '#2b7fff', // being written
+  pending: '#f0b100', // sent or out, waiting on someone
+  open: '#00b8db', // approved and running
+  done: '#00c950', // approved, paid, awarded
+  progress: '#8b5cf6', // part way: partly paid, a bid received
+  info: '#0284c7', // invited
+  alert: '#fb2c36', // declined, overdue
+  void: '#6b7280', // cancelled, void, not selected, not sent
+} as const;

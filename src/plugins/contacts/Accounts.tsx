@@ -5,7 +5,6 @@ import { PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm, TaskForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
-import { StatusDot } from '../jobs/Jobs';
 import { usePlugins } from '../registry';
 import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
@@ -16,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { StatusDot } from '../../components/Status';
 
 function AccountDetail({ account }: { account: Account }) {
   const { db } = useStore();

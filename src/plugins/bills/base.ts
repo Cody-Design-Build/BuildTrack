@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { billCostEntries } from './bills';
+import { billCostEntries, draftBills } from './bills';
 import { sampleBills } from './sample';
 
 export default definePluginBase({
@@ -9,6 +9,7 @@ export default definePluginBase({
   sample: sampleBills,
   collections: ['bills', 'payments'],
   costEntries: billCostEntries,
+  waiting: { draftBills },
   filesInUse: (db) => db.bills.flatMap((b) => b.attachments.map((f) => f.fileId)),
   // bills are financial records: keep them, just without the vendor
   removeParty: (d, id) => ({ ...d, bills: d.bills.map((x) => (x.vendorId === id ? { ...x, vendorId: '' } : x)) }),
