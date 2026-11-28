@@ -15,7 +15,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
-import { diffRecords, writeChanges, type AnyDb } from '../src/records';
+import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
+import { describeChange } from '../src/core/history/describe';
+import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
@@ -69,7 +71,7 @@ function snapshot(fake: FakeSupabase, companyId: string): Db {
 async function cloudStore(db: Db): Promise<Store> {
   const store: Store = { db } as Store;
   const fake = new FakeSupabase((fn, args) => fakeRpc(store)(fn, args));
-  await writeChanges(fake.client, 'c1', diffRecords({}, db as unknown as AnyDb, new Map(), 'test'));
+  await writeChanges(fake.client, 'c1', diffRecords({}, db as unknown as AnyDb, new Map(), 'test'), { id: 'upload', description: "Uploaded the company's data" });
   Object.defineProperty(store, 'db', { get: () => snapshot(fake, 'c1'), set: () => { throw new Error('change a cloud store through tools'); } });
   store.cloud = fake;
   return store;
@@ -108,9 +110,13 @@ async function connect(store: Store, o: ConnectOptions = {}) {
 }
 
 const text = (r: { content?: unknown }) => ((r.content as { text: string }[])[0]?.text ?? '');
+/** Every tool call that went ahead (no error, nothing left to confirm), in order. */
+const wentAhead: string[] = [];
 const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
   const r = await client.callTool({ name, arguments: args });
-  return { error: r.isError ? text(r) : '', data: r.isError ? null : JSON.parse(text(r)) };
+  const out = { error: r.isError ? text(r) : '', data: r.isError ? null : JSON.parse(text(r)) };
+  if (!out.error && !out.data?.needsConfirmation && out.data?.changed !== false) wentAhead.push(name);
+  return out;
 };
 
 // The app and the server know the same plugins.
@@ -213,6 +219,8 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const st = await cloudStore({ ...store.db, plugins: undefined });
   const fake = st.cloud!;
   const c = await connect(st); // no confirmation forms: the agent has to ask in the conversation
+  const firstCall = wentAhead.length;
+  const writing = new Set((await c.listTools()).tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.name));
   const job = st.db.jobs.find((j) => j.status === 'In Progress') ?? st.db.jobs[0];
   const code = st.db.costCodes[0].id;
 
@@ -316,10 +324,32 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(st.rpcs?.some((r) => r.fn === 'set_member_role' && r.args?.member === 'u-dana' && r.args.new_role === null), 'set_member_role removes with a null role');
   const toolInfo = (await c.listTools()).tools.find((t) => t.name === 'record_payment');
 
-  // saving: batches, and records that keep their place keep their sort number
+  // history: every change an agent makes says what it did and which tool did it
+  await call(c, 'save_skill', { name: 'our-pricing', description: 'How we price change orders.', body: 'Cost plus 20%.' });
+  await call(c, 'reset_skill', { name: 'our-pricing' });
+  await call(c, 'propose_plugin', { id: 'acme.equipment', name: 'Equipment', description: 'Track tools', code: "import { definePlugin } from '@buildtrack/sdk';\nexport default definePlugin({ id: 'acme.equipment', name: 'Equipment' });", note: '' });
+  const made = fake.history.filter((h) => h.change_id !== 'upload');
+  const ran = [...new Set(wentAhead.slice(firstCall).filter((n) => writing.has(n)))];
+  // team changes go through database functions, not records, so they aren't in history
+  const silent = ran.filter((n) => !['invite_member', 'set_member_role'].includes(n) && !made.some((h) => h.context?.tool === n));
+  check(ran.length >= 25 && !silent.length, `every writing tool that went ahead (${ran.length}) left history rows${silent.length ? `; none from ${silent.join(', ')}` : ''}`);
+  const bare = made.filter((h) => !h.description || !h.context?.tool);
+  check(made.length && !bare.length, `every history row has a description and its tool${bare.length ? `; not ${bare[0].collection} ${bare[0].record_id}` : ''}`);
+  const approved = made.filter((h) => h.context?.tool === 'approve_budget');
+  const entry = approved.find((h) => h.collection === 'activity')?.after as Activity | undefined;
+  check(entry && approved.every((h) => h.description === `${entry.doc}: ${entry.text}`), `approve_budget is described by its activity entry ("${approved[0]?.description}")`);
+  check(made.filter((h) => h.context?.tool === 'create_job').every((h) => h.description === 'Created job Pine Street ADU'), 'create_job is described by the generic words, with the job\'s name');
+  check(new Set(made.filter((h) => h.context?.tool === 'create_budget').map((h) => h.change_id)).size === 1, 'one tool call is one change id');
+  check(made.find((h) => h.context?.tool === 'set_budget_status')?.context?.confirmed === 'agent', 'a change confirmed with confirmed: true says so');
+  check(made.find((h) => h.context?.tool === 'set_invoice_status' && h.context.confirmed === 'form'), 'a change confirmed in a form says so');
+  check(made.find((h) => h.context?.tool === 'create_bill')?.context?.confirmed === undefined, 'a change nobody was asked about has no confirmation');
+  console.log(`  descriptions: ${[...new Map(made.map((h) => [h.change_id, `${h.context?.tool}: ${h.description}`])).values()].join(' | ')}`);
+
+  // saving: one call, and records that keep their place keep their sort number
   const before = { ...fake.calls };
-  await call(c, 'create_task', { name: 'Order glass', jobId: newJob.data.id });
-  check(fake.calls.upsert - before.upsert <= 2 && fake.calls.delete === before.delete, 'one tool call saves in one or two batches');
+  await call(c, 'create_task', { name: 'Order glass', jobId: newJob.data.id, reason: 'Glass is on a six-week lead time' });
+  check(fake.calls.save_records - before.save_records === 1, 'one tool call saves in one call');
+  check(fake.history.at(-1)?.context?.reason === 'Glass is on a six-week lead time' && !JSON.stringify(fake.history.at(-1)?.after).includes('six-week'), 'a reason lands in history, not in the record');
   const taskRow = fake.of('c1').find((r) => r.collection === 'tasks' && (r.data as { name: string }).name === 'Order glass')!;
   const lastTask = Math.max(...fake.of('c1').filter((r) => r.collection === 'tasks' && r !== taskRow).map((r) => r.sort));
   check(taskRow.sort > lastTask && taskRow.origin === 'agent', 'a new record goes at the end of its list, marked as the agent\'s');
@@ -328,6 +358,49 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const doneRow = fake.row('c1', 'tasks', taskRow.id)!;
   check((doneRow.data as { done?: boolean }).done && doneRow.sort === 12345, 'a changed record keeps its sort number');
   check(toolInfo?.annotations?.destructiveHint === true && JSON.stringify(toolInfo.inputSchema).includes('confirmed'), 'tools that ask first are marked and take confirmed');
+  const listedTools = (await c.listTools()).tools;
+  const takesReason = (t: (typeof listedTools)[number]) => 'reason' in ((t.inputSchema as { properties?: object }).properties ?? {});
+  check(listedTools.every((t) => takesReason(t) === writing.has(t.name)), 'every tool that changes data takes a reason, and no other does');
+}
+
+// ── Saving through save_records(): batches, admin-only records, an out-of-date database ──────
+{
+  const tasks = Array.from({ length: 1200 }, (_, i) => ({ id: `t${i}`, name: `Task ${i}` }));
+  const big = new FakeSupabase();
+  await writeChanges(big.client, 'c1', diffRecords({}, { tasks } as AnyDb, new Map(), 'test'), { id: 'big', description: 'Many' });
+  check(big.calls.save_records === 3 && big.of('c1').filter((r) => r.collection === 'tasks').length === 1200, 'a save of 1,200 rows makes 3 calls');
+  check(big.history.filter((h) => h.collection === 'tasks').length === 1200 && new Set(big.history.map((h) => h.change_id)).size === 1 && big.history[0].description === 'Many', 'and they share one change id and description');
+
+  const member = new FakeSupabase();
+  member.refuse = adminOnly;
+  const mixed: Changes = { upserts: [{ collection: 'tasks', id: 't1', data: { id: 't1' }, sort: 0 }, { collection: 'installedPlugins', id: 'p1', data: { id: 'p1' }, sort: 0 }], deletes: [] };
+  let refused: unknown = null;
+  try { await writeChanges(member.client, 'c1', mixed, { id: 'x' }); } catch (e) { refused = e; }
+  check(refused instanceof AdminOnlyRefused && member.row('c1', 'tasks', 't1') && !member.row('c1', 'installedPlugins', 'p1'), 'an admin-only record refused leaves the other rows saved and throws AdminOnlyRefused');
+
+  const old = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.save_records' } }) } as unknown as FakeSupabase['client'];
+  let outdated: unknown = null;
+  try { await writeChanges(old, 'c1', { upserts: [], deletes: [{ collection: '$meta', id: 'plugins' }] }, { id: 'x' }); } catch (e) { outdated = e; }
+  check(outdated instanceof DatabaseNeedsUpdate && (outdated as Error).message.includes('npm run db:push'), 'without save_records(), saving says the database needs its migrations');
+}
+
+// ── Descriptions (src/core/history/describe.ts) ──────────────────────────────────────────────
+{
+  const db = seed() as unknown as AnyDb & Db;
+  const said = (next: Db) => describeChange(db, next as unknown as AnyDb, diffRecords(db, next as unknown as AnyDb, new Map(), 'test'));
+  const job = db.jobs[0];
+  const created = buildJob({ name: '2243 Lincoln' });
+  check(said({ ...db, jobs: [...db.jobs, created] }) === 'Created job 2243 Lincoln', 'a new record: Created job 2243 Lincoln');
+  check(said(setJobCustomer(putJob(db, created), created.id, db.people[0].id)) === 'Created job 2243 Lincoln', 'a new job with its customer link is still one thing');
+  check(said({ ...db, jobs: db.jobs.map((j) => (j === job ? { ...j, name: 'Renamed', status: 'Closed', end: '2027-01-01' } : j)) }) === 'Edited 3 fields on job Renamed', 'an edit of 3 fields');
+  const ana = db.people[1];
+  check(said({ ...db, people: db.people.filter((p) => p !== ana) }) === `Deleted person ${ana.firstName} ${ana.lastName}`, 'a delete names the record');
+  check(said({ ...db, companyName: 'New Name Co.' }) === 'Changed the company name', 'a setting: Changed the company name');
+  const inv = db.invoices[0];
+  const act: Activity = { id: 'a-new', date: '2026-11-28T10:00:00', partyId: '', jobId: inv.jobId, title: '', doc: 'Invoice 7', amount: 0, text: 'Marked as sent by Dana Cole', color: '', invoiceId: inv.id };
+  check(said({ ...db, invoices: db.invoices.map((i) => (i === inv ? { ...i, status: 'Sent' as never } : i)), activity: [...db.activity, act], companyName: 'X' }) === 'Invoice 7: Marked as sent by Dana Cole', 'a mixed change with an activity entry is described by it');
+  check(said({ ...db, activity: [...db.activity, act, { ...act, id: 'a-2', text: 'Paid' }] }) === 'Invoice 7: Marked as sent by Dana Cole and 1 more', 'two activity entries: the first and 1 more');
+  check(/^Changed \d+ records$/.test(said({ ...db, budgetLines: [] })), 'a large change is counted');
 }
 
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────
@@ -448,6 +521,8 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
     },
   });
   const read = (r: Awaited<ReturnType<typeof runTool>>) => JSON.parse(text(r as { content?: unknown }));
+  const keys = defineTool({ name: 'keys', title: 'Keys', description: '', input: z.object({ name: z.string() }), writes: true, run: (_ctx, args) => ({ keys: Object.keys(args) }) });
+  check(read(await runTool(ctxFor(USER, []), keys, { name: 'x', reason: 'Because' })).keys.join() === 'name', 'a reason never reaches the tool');
   const [ann, dana] = await Promise.all([
     runTool(ctxFor({ email: 'ann@example.com', name: 'Ann Lee' }, ['buildtrack.bids']), probe, { wait: 30 }),
     runTool(ctxFor(USER, []), probe, { wait: 1 }),

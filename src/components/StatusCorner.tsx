@@ -17,6 +17,7 @@ const DOT: Record<CloudStatus, string> = {
   saving: 'bg-sky-500 animate-pulse',
   offline: 'bg-amber-500',
   error: 'bg-red-500',
+  outdated: 'bg-red-500',
 };
 const LABEL: Record<CloudStatus, string> = {
   local: 'This browser only',
@@ -25,6 +26,7 @@ const LABEL: Record<CloudStatus, string> = {
   saving: 'Saving…',
   offline: 'Offline — saves when back online',
   error: 'Couldn’t save — retrying',
+  outdated: 'Couldn’t save — the database needs an update',
 };
 const ENV: Record<string, string> = { production: 'Live', preview: 'Preview', development: 'Development', local: 'Local' };
 
@@ -106,7 +108,7 @@ export function StatusCorner() {
               {status === 'local' ? (DEMO ? 'Sample data, this browser only' : 'This browser only') : `Shared · ${LABEL[status]}`}
             </dd>
           </dl>
-          {status === 'error' && error && <p className="mt-2 break-words text-xs text-destructive">{error}</p>}
+          {(status === 'error' || status === 'outdated') && error && <p className="mt-2 break-words text-xs text-destructive">{error}</p>}
           <p className="mt-3 text-xs text-muted-foreground">
             {update ? 'A newer version is live. Click Update to load it.' : 'You’re on the latest version.'}
           </p>

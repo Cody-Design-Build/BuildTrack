@@ -74,6 +74,12 @@ export const todayYmd = () => localIso().slice(0, 10);
 export const fmtDate = (ymd: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
 /** "1 bill", "3 bills". */
+/** A person's or account's name by id, or '' when neither has it. */
+export function partyName(db: Pick<Db, 'people' | 'accounts'>, id: string) {
+  const p = db.people.find((x) => x.id === id);
+  return p ? `${p.firstName} ${p.lastName}`.trim() : db.accounts.find((a) => a.id === id)?.name ?? '';
+}
+
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 /**

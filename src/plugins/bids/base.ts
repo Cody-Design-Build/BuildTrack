@@ -3,6 +3,7 @@ import { bidCostEntries } from './bids';
 import { sampleBids } from './sample';
 import type { Bid, BidPackage, BidsDb } from './types';
 import { jobRef, partyRef } from '../../core/notes/notes';
+import { partyName } from '../../model';
 
 export default definePluginBase<BidsDb>({
   id: 'buildtrack.bids',
@@ -19,6 +20,12 @@ export default definePluginBase<BidsDb>({
     { key: 'bidPackages', label: 'bid packages', what: 'Scopes of work sent to subcontractors for pricing: scope text, items, files, cost code and due date', after: 'invoices' },
     { key: 'bids', label: 'bids', what: 'Each invited sub per bid package: when it was sent, their price (total and per item), inclusions, exclusions and status', after: 'bidPackages' },
   ],
+  // a bid has no name of its own until it's priced: say who was asked to bid on what
+  describe: (e, db) => {
+    if (e.collection !== 'bids' || e.op !== 'insert') return undefined;
+    const b = e.after as Bid;
+    return `Invited ${partyName(db, b.vendorId) || 'a vendor'} to bid on ${db.bidPackages.find((p) => p.id === b.packageId)?.title ?? 'a bid package'}`;
+  },
   costEntries: bidCostEntries,
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)

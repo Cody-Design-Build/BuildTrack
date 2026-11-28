@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
+import { labelOf } from '../core/history/describe';
 import { defineTool, type AgentContext, type AgentTool } from './sdk';
 
 /** Lists every company has, whatever plugins are on. */
@@ -18,13 +19,6 @@ export function readableCollections(ctx: Pick<AgentContext, 'plugins'>): string[
 }
 
 const listOf = (db: Db, collection: string) => ((db as unknown as Record<string, unknown>)[collection] ?? []) as Record<string, unknown>[];
-
-/** A short human name for any record, for search results. */
-function labelOf(r: Record<string, unknown>): string {
-  const s = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
-  const person = [s('firstName'), s('lastName')].filter(Boolean).join(' ');
-  return [s('kind'), s('number')].filter(Boolean).join(' ') || s('name') || person || s('title') || s('description') || s('id');
-}
 
 export function kernelTools(ctx: AgentContext): AgentTool[] {
   const collections = readableCollections(ctx);

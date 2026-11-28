@@ -103,7 +103,7 @@ function AccountCard() {
   useEffect(() => {
     cloud!.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? ''));
   }, []);
-  const label = { local: 'This browser only', connecting: 'Connecting…', online: 'Connected', saving: 'Saving…', offline: 'Offline — changes will save when you reconnect', error: 'Couldn’t save — retrying' }[status];
+  const label = { local: 'This browser only', connecting: 'Connecting…', online: 'Connected', saving: 'Saving…', offline: 'Offline — changes will save when you reconnect', error: 'Couldn’t save — retrying', outdated: 'Couldn’t save — the database needs an update' }[status];
   return (
     <SettingsCard title="Your account">
       <div className="flex flex-wrap items-center gap-3">

@@ -3,9 +3,11 @@
 //   - loadRecords() reads a company's rows into a Db;
 //   - diffRecords() works out which rows to write and delete to turn one version of a Db into
 //     another;
-//   - writeChanges() sends those, in batches.
+//   - writeChanges() sends those through the database's save_records(), labelled with a change
+//     id and description for history (src/core/history/).
 // Plain code only (no browser, React or Vite settings), so the agent server can run it too.
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { ChangeContext } from './core/history/types';
 
 /** Collection for plain values such as companyName: one row each, keyed by the field name. */
 export const META = '$meta';
@@ -130,40 +132,45 @@ export class AdminOnlyRefused extends Error {
   }
 }
 
-/**
- * Writes the changes for the company. Changes only admins may make (adminOnly) are sent last, on
- * their own: if the database refuses them, everything else is still saved, and AdminOnlyRefused
- * is thrown.
- */
-export async function writeChanges(client: SupabaseClient, companyId: string, { upserts, deletes }: Changes) {
-  await writeRows(client, companyId, upserts.filter((r) => !adminOnly(r)), deletes.filter((d) => !adminOnly(d)));
-  const admin = { upserts: upserts.filter(adminOnly), deletes: deletes.filter(adminOnly) };
-  if (!admin.upserts.length && !admin.deletes.length) return;
-  try {
-    await writeRows(client, companyId, admin.upserts, admin.deletes);
-  } catch (e) {
-    throw new AdminOnlyRefused(e);
+/** The database has no save_records(): it is missing a migration this version needs. Nothing was saved. */
+export class DatabaseNeedsUpdate extends Error {
+  constructor() {
+    super('The database is missing an update this version of BuildTrack needs, so changes can\'t be saved. Run the migrations (npm run db:push).');
+    this.name = 'DatabaseNeedsUpdate';
   }
 }
 
-async function writeRows(client: SupabaseClient, companyId: string, upserts: Row[], deletes: Key[]) {
-  // A batch sends the same columns for every row, so rows that keep their sort go separately
-  // (a missing column would otherwise be written as null).
-  const withSort = upserts.filter((r) => r.sort !== undefined);
-  const keepSort = upserts.filter((r) => r.sort === undefined).map(({ sort: _, ...r }) => r);
-  for (const group of [withSort, keepSort]) {
-    for (let i = 0; i < group.length; i += 500) {
-      const rows = group.slice(i, i + 500).map((r) => ({ ...r, company_id: companyId }));
-      const { error } = await client.from('records').upsert(rows, { onConflict: 'company_id,collection,id' });
-      if (error) throw new Error(error.message);
-    }
+/** Rows per save_records() call. A larger change goes in several calls that share its id. */
+const CHUNK = 500;
+
+/**
+ * Writes the changes for the company through save_records(), labelled with `context` (its id and
+ * description reach every history row). Changes only admins may make (adminOnly) are sent last, on
+ * their own: if the database refuses them, everything else is still saved, and AdminOnlyRefused
+ * is thrown.
+ */
+export async function writeChanges(client: SupabaseClient, companyId: string, { upserts, deletes }: Changes, context: ChangeContext) {
+  await saveRows(client, companyId, context, upserts.filter((r) => !adminOnly(r)), deletes.filter((d) => !adminOnly(d)));
+  const admin = { upserts: upserts.filter(adminOnly), deletes: deletes.filter(adminOnly) };
+  if (!admin.upserts.length && !admin.deletes.length) return;
+  try {
+    await saveRows(client, companyId, context, admin.upserts, admin.deletes);
+  } catch (e) {
+    throw e instanceof DatabaseNeedsUpdate ? e : new AdminOnlyRefused(e);
   }
-  const byCollection = new Map<string, string[]>();
-  for (const d of deletes) byCollection.set(d.collection, [...(byCollection.get(d.collection) ?? []), d.id]);
-  for (const [collection, ids] of byCollection) {
-    for (let i = 0; i < ids.length; i += 200) {
-      const { error } = await client.from('records').delete().eq('company_id', companyId).eq('collection', collection).in('id', ids.slice(i, i + 200));
-      if (error) throw new Error(error.message);
-    }
+}
+
+/** Each call is one transaction: a refused row fails the whole call. A row without `sort` keeps its place. */
+async function saveRows(client: SupabaseClient, companyId: string, change: ChangeContext, upserts: Row[], deletes: Key[]) {
+  const rows = [...upserts, ...deletes.map((d) => ({ ...d, delete: true as const }))];
+  for (let i = 0; i < rows.length; i += CHUNK) {
+    const chunk = rows.slice(i, i + CHUNK);
+    const { error } = await client.rpc('save_records', {
+      company: companyId,
+      change,
+      upserts: chunk.filter((r): r is Row => !('delete' in r)).map(({ company_id: _, ...r }) => r),
+      deletes: chunk.filter((r) => 'delete' in r).map(({ collection, id }) => ({ collection, id })),
+    });
+    if (error) throw error.code === 'PGRST202' ? new DatabaseNeedsUpdate() : new Error(error.message);
   }
 }
