@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Copy, FolderPlus, Lock, Plus, Trash2, Upload, Printer } from 'lucide-react';
+import { Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { BudgetDocument } from './BudgetDocument';
-import { Segmented, useRememberedChoice } from '../../components/DocLayout';
+import { useRememberedChoice } from '../../components/DocLayout';
+import { DocNotFound, DocPage } from '../../components/DocPage';
 import { ApproveDialog, BudgetHistory, SignedCopyCard, SignedCopyViewer } from './BudgetSigning';
-import { PageHeader, Modal } from '../../components/Layout';
+import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { downloadCsv } from '../../lib/downloads';
@@ -49,23 +49,9 @@ export default function BudgetDetail() {
   // Lines or Document is remembered between budgets; Details and Signed copy are one-off visits
   const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'details', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
   const [approving, setApproving] = useState(false);
-  // the PDF file name browsers suggest comes from the page title
-  useEffect(() => {
-    const prev = document.title;
-    const b = db.budgets.find((x) => x.id === id);
-    if (b) document.title = `${b.kind} ${b.number}${b.title ? ` - ${b.title}` : ''} - ${db.companyName}`;
-    return () => { document.title = prev; };
-  }, [db, id]);
 
   const budget = db.budgets.find((b) => b.id === id);
-  if (!budget) {
-    return (
-      <div className="page scroll">
-        <PageHeader title="Budget not found" />
-        <div className="detail"><p className="muted">This budget doesn't exist. It may have been deleted. <Link to="/budgets" className="text-primary hover:underline">See all budgets</Link></p></div>
-      </div>
-    );
-  }
+  if (!budget) return <DocNotFound noun="Budget" list="/budgets" listLabel="budgets" />;
   const job = L.job.get(budget.jobId);
   const lines = db.budgetLines.filter((l) => l.budgetId === id);
   const editable = isEditable(budget);
@@ -113,253 +99,249 @@ export default function BudgetDetail() {
     nav(`/jobs?job=${budget.jobId}&tab=budget`);
   };
   return (
-    <div className="page scroll job-page">
-      <PageHeader
-        crumb={job?.name ?? 'Budget'}
-        title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => window.print()}><Printer size={14} /> Print / PDF</button>
-            <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
-            {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
-          </>
-        }
-      />
-      <div className="j-bar flex-wrap">
-        <Link to={`/jobs?job=${budget.jobId}&tab=budget`} className="back-link"><ArrowLeft size={14} /> {job?.name ?? 'Job'} budgets</Link>
-        <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
-        {!editable && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
-            <Lock size={12} /> Locked · clone to make changes
-          </span>
-        )}
-        <span className="grow" />
-        <Segmented label="View" options={VIEWS.filter((v) => v.id !== 'signed' || budget.signedCopy)} value={view} onChange={setView} />
-      </div>
-
-      <div className="detail">
-        {view === 'lines' && (
-          <div className="b-wrap">
-            <div className="toolbar b-toolbar flex-wrap">
-              {editable && (
-                <>
-                  <button type="button" className="btn" onClick={() => add(groups[groups.length - 1] ?? 'General')}><Plus size={14} /> Item</button>
-                  <button type="button" className="btn" onClick={() => { setGroupName(''); setNewGroup(true); }}><FolderPlus size={14} /> Group</button>
-                </>
-              )}
-              <span className="grow" />
-              <span className="text-sm text-muted-foreground">
-                Cost <b className="text-foreground tabular-nums">{money(t.cost)}</b>
-                <span className="mx-2">·</span>Price <b className="text-foreground tabular-nums">{money(t.price)}</b>
-                <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
-              </span>
-              <button
-                type="button"
-                className="btn icon-only"
-                title="Export to spreadsheet"
-                aria-label="Export"
-                onClick={() =>
-                  downloadCsv(`${job?.name ?? 'Job'} ${budgetLabel(budget)}.csv`, [
-                    ['Group', 'Cost code', 'Item', 'Description', 'Type', 'Vendor', 'Qty', 'Unit', 'Unit cost', 'Markup %', 'Cost', 'Price'],
-                    ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), lineCost(l).toFixed(2), linePrice(l).toFixed(2)]),
-                  ])
-                }
-              >
-                <Upload size={14} />
-              </button>
-            </div>
-
-          {lines.length === 0 ? (
-            <div className="card b-empty">
-              <p>{editable ? 'No lines yet. Add the labor, materials and subcontractors for this scope. Lines can be negative, e.g. a credit for a fee already paid.' : 'This budget has no lines.'}</p>
-              {editable && <button type="button" className="btn primary" onClick={() => add('General')}><Plus size={14} /> Add first item</button>}
-            </div>
-          ) : (
-            <div className="table-wrap b-table-wrap">
-              <table className="grid-table b-table">
-                <thead>
-                  <tr>
-                    <th>Item</th>
-                    <th>Cost code</th>
-                    <th>Type</th>
-                    <th>Vendor</th>
-                    <th className="num">Qty</th>
-                    <th>Unit</th>
-                    <th className="num">Unit cost</th>
-                    <th className="num">Markup %</th>
-                    <th className="num">Cost</th>
-                    <th className="num">Price</th>
-                    {editable && <th aria-label="Remove" />}
-                  </tr>
-                </thead>
-                {groups.map((g) => {
-                  const gl = lines.filter((l) => l.group === g);
-                  const gt = totals(gl);
-                  return (
-                    <tbody key={g}>
-                      <tr className="b-group">
-                        <td colSpan={8}>
-                          {editable ? <TextCell value={g} label="Group name" className="bold" onSave={(v) => renameGroup(g, v)} /> : <span className="bold">{g}</span>}
-                        </td>
-                        <td className="num">{money(gt.cost)}</td>
-                        <td className="num">{money(gt.price)}</td>
-                        {editable && (
-                          <td className="center">
-                            <button type="button" className="icon-btn" title={`Add item to ${g}`} aria-label={`Add item to ${g}`} onClick={() => add(g)}><Plus size={14} /></button>
-                          </td>
-                        )}
-                      </tr>
-                      {gl.map((l) =>
-                        editable ? (
-                          <tr key={l.id}>
-                            <td className="min-w-[220px]">
-                              <TextCell value={l.name} label="Item name" onSave={(v) => patch(l.id, { name: v })} />
-                              <TextCell value={l.description} label="Description" placeholder="Add a description for the customer" className="bt-desc" onSave={(v) => patch(l.id, { description: v })} />
-                            </td>
-                            <td>
-                              <select className="b-input" value={l.costCodeId} aria-label="Cost code" onChange={(e) => patch(l.id, { costCodeId: e.target.value })}>
-                                {!l.costCodeId && <option value="">—</option>}
-                                {db.costCodes.map((c) => <option key={c.id} value={c.id}>{c.number} {c.name}</option>)}
-                              </select>
-                            </td>
-                            <td>
-                              <select className="b-input" value={l.costType} aria-label="Cost type" onChange={(e) => patch(l.id, { costType: e.target.value as CostType })}>
-                                {COST_TYPES.map((c) => <option key={c}>{c}</option>)}
-                              </select>
-                            </td>
-                            <td>
-                              <select className="b-input" value={l.vendorId} aria-label="Vendor" onChange={(e) => patch(l.id, { vendorId: e.target.value })}>
-                                <option value="">—</option>
-                                {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-                              </select>
-                            </td>
-                            <td className="num"><NumCell value={l.quantity} label="Quantity" width={60} onSave={(n) => patch(l.id, { quantity: n })} /></td>
-                            <td><TextCell value={l.unit} label="Unit" className="b-unit" onSave={(v) => patch(l.id, { unit: v })} /></td>
-                            <td className="num"><NumCell value={l.unitCost} label="Unit cost" onSave={(n) => patch(l.id, { unitCost: n })} /></td>
-                            <td className="num"><NumCell value={l.markup} label="Markup percent" width={56} onSave={(n) => patch(l.id, { markup: n })} /></td>
-                            <td className="num">{money(lineCost(l))}</td>
-                            <td className="num bold">{money(linePrice(l))}</td>
-                            <td className="center">
-                              <button type="button" className="icon-btn" title="Remove item" aria-label="Remove item" onClick={() => remove(l.id)}><Trash2 size={14} /></button>
-                            </td>
-                          </tr>
-                        ) : (
-                          <tr key={l.id}>
-                            <td>{l.name}{l.description && <div className="muted small-text">{l.description}</div>}</td>
-                            <td className="whitespace-nowrap">{codeName(l.costCodeId)}</td>
-                            <td>{l.costType}</td>
-                            <td>{L.account.get(l.vendorId)?.name ?? ''}</td>
-                            <td className="num">{l.quantity}</td>
-                            <td>{l.unit}</td>
-                            <td className="num">{money(l.unitCost, true)}</td>
-                            <td className="num">{l.markup}%</td>
-                            <td className="num">{money(lineCost(l))}</td>
-                            <td className="num bold">{money(linePrice(l))}</td>
-                          </tr>
-                        ),
-                      )}
-                    </tbody>
-                  );
-                })}
-                <tfoot>
-                  <tr className="b-total">
-                    <td colSpan={8}>{budget.kind} total</td>
-                    <td className="num">{money(t.cost)}</td>
-                    <td className="num">{money(t.price)}</td>
-                    {editable && <td />}
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
+    <DocPage
+      crumb={job?.name ?? 'Budget'}
+      title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
+      docTitle={`${budget.kind} ${budget.number}${budget.title ? ` - ${budget.title}` : ''}`}
+      actions={
+        <>
+          <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
+          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+        </>
+      }
+      back={{ to: `/jobs?job=${budget.jobId}&tab=budget`, label: `${job?.name ?? 'Job'} budgets` }}
+      status={
+        <>
+          <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
+          {!editable && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
+              <Lock size={12} /> Locked · clone to make changes
+            </span>
           )}
+        </>
+      }
+      views={VIEWS.filter((v) => v.id !== 'signed' || budget.signedCopy)}
+      view={view}
+      onView={setView}
+      printable={<BudgetDocument budget={budget} lines={lines} db={db} L={L} />}
+      documentOptions={
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="inline-flex items-center gap-2">
+            <span className="text-muted-foreground">Customer sees</span>
+            <select className="b-input w-auto rounded-md border" value={display.detail} disabled={!editable} onChange={(e) => setField({ display: { ...display, detail: e.target.value as BudgetDetailLevel } })}>
+              {(Object.keys(DETAIL_LABEL) as BudgetDetailLevel[]).map((k) => <option key={k} value={k}>{DETAIL_LABEL[k]}</option>)}
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={display.quantities} disabled={!editable} onChange={(e) => setField({ display: { ...display, quantities: e.target.checked } })} />
+            Show quantities
+          </label>
+        </div>
+      }
+      dialogs={
+        <>
+          {approving && <ApproveDialog budget={budget} onClose={() => setApproving(false)} />}
+          {newGroup && (
+            <Modal title="New Group" onClose={() => setNewGroup(false)}>
+              <Field label="Group name (e.g. Framing, Electrical)">
+                <input value={groupName} onChange={(e) => setGroupName(e.target.value)} autoFocus />
+              </Field>
+              <div className="row-end">
+                <button type="button" className="btn" onClick={() => setNewGroup(false)}>Cancel</button>
+                <button type="button" className="btn primary" disabled={!groupName.trim()} onClick={() => { add(groupName.trim()); setNewGroup(false); }}>Add group</button>
+              </div>
+            </Modal>
+          )}
+        </>
+      }
+    >
+      {view === 'lines' && (
+        <div className="b-wrap">
+          <div className="toolbar b-toolbar flex-wrap">
+            {editable && (
+              <>
+                <button type="button" className="btn" onClick={() => add(groups[groups.length - 1] ?? 'General')}><Plus size={14} /> Item</button>
+                <button type="button" className="btn" onClick={() => { setGroupName(''); setNewGroup(true); }}><FolderPlus size={14} /> Group</button>
+              </>
+            )}
+            <span className="grow" />
+            <span className="text-sm text-muted-foreground">
+              Cost <b className="text-foreground tabular-nums">{money(t.cost)}</b>
+              <span className="mx-2">·</span>Price <b className="text-foreground tabular-nums">{money(t.price)}</b>
+              <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
+            </span>
+            <button
+              type="button"
+              className="btn icon-only"
+              title="Export to spreadsheet"
+              aria-label="Export"
+              onClick={() =>
+                downloadCsv(`${job?.name ?? 'Job'} ${budgetLabel(budget)}.csv`, [
+                  ['Group', 'Cost code', 'Item', 'Description', 'Type', 'Vendor', 'Qty', 'Unit', 'Unit cost', 'Markup %', 'Cost', 'Price'],
+                  ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), lineCost(l).toFixed(2), linePrice(l).toFixed(2)]),
+                ])
+              }
+            >
+              <Upload size={14} />
+            </button>
+          </div>
+
+        {lines.length === 0 ? (
+          <div className="card b-empty">
+            <p>{editable ? 'No lines yet. Add the labor, materials and subcontractors for this scope. Lines can be negative, e.g. a credit for a fee already paid.' : 'This budget has no lines.'}</p>
+            {editable && <button type="button" className="btn primary" onClick={() => add('General')}><Plus size={14} /> Add first item</button>}
+          </div>
+        ) : (
+          <div className="table-wrap b-table-wrap">
+            <table className="grid-table b-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Cost code</th>
+                  <th>Type</th>
+                  <th>Vendor</th>
+                  <th className="num">Qty</th>
+                  <th>Unit</th>
+                  <th className="num">Unit cost</th>
+                  <th className="num">Markup %</th>
+                  <th className="num">Cost</th>
+                  <th className="num">Price</th>
+                  {editable && <th aria-label="Remove" />}
+                </tr>
+              </thead>
+              {groups.map((g) => {
+                const gl = lines.filter((l) => l.group === g);
+                const gt = totals(gl);
+                return (
+                  <tbody key={g}>
+                    <tr className="b-group">
+                      <td colSpan={8}>
+                        {editable ? <TextCell value={g} label="Group name" className="bold" onSave={(v) => renameGroup(g, v)} /> : <span className="bold">{g}</span>}
+                      </td>
+                      <td className="num">{money(gt.cost)}</td>
+                      <td className="num">{money(gt.price)}</td>
+                      {editable && (
+                        <td className="center">
+                          <button type="button" className="icon-btn" title={`Add item to ${g}`} aria-label={`Add item to ${g}`} onClick={() => add(g)}><Plus size={14} /></button>
+                        </td>
+                      )}
+                    </tr>
+                    {gl.map((l) =>
+                      editable ? (
+                        <tr key={l.id}>
+                          <td className="min-w-[220px]">
+                            <TextCell value={l.name} label="Item name" onSave={(v) => patch(l.id, { name: v })} />
+                            <TextCell value={l.description} label="Description" placeholder="Add a description for the customer" className="bt-desc" onSave={(v) => patch(l.id, { description: v })} />
+                          </td>
+                          <td>
+                            <select className="b-input" value={l.costCodeId} aria-label="Cost code" onChange={(e) => patch(l.id, { costCodeId: e.target.value })}>
+                              {!l.costCodeId && <option value="">—</option>}
+                              {db.costCodes.map((c) => <option key={c.id} value={c.id}>{c.number} {c.name}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            <select className="b-input" value={l.costType} aria-label="Cost type" onChange={(e) => patch(l.id, { costType: e.target.value as CostType })}>
+                              {COST_TYPES.map((c) => <option key={c}>{c}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            <select className="b-input" value={l.vendorId} aria-label="Vendor" onChange={(e) => patch(l.id, { vendorId: e.target.value })}>
+                              <option value="">—</option>
+                              {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                            </select>
+                          </td>
+                          <td className="num"><NumCell value={l.quantity} label="Quantity" width={60} onSave={(n) => patch(l.id, { quantity: n })} /></td>
+                          <td><TextCell value={l.unit} label="Unit" className="b-unit" onSave={(v) => patch(l.id, { unit: v })} /></td>
+                          <td className="num"><NumCell value={l.unitCost} label="Unit cost" onSave={(n) => patch(l.id, { unitCost: n })} /></td>
+                          <td className="num"><NumCell value={l.markup} label="Markup percent" width={56} onSave={(n) => patch(l.id, { markup: n })} /></td>
+                          <td className="num">{money(lineCost(l))}</td>
+                          <td className="num bold">{money(linePrice(l))}</td>
+                          <td className="center">
+                            <button type="button" className="icon-btn" title="Remove item" aria-label="Remove item" onClick={() => remove(l.id)}><Trash2 size={14} /></button>
+                          </td>
+                        </tr>
+                      ) : (
+                        <tr key={l.id}>
+                          <td>{l.name}{l.description && <div className="muted small-text">{l.description}</div>}</td>
+                          <td className="whitespace-nowrap">{codeName(l.costCodeId)}</td>
+                          <td>{l.costType}</td>
+                          <td>{L.account.get(l.vendorId)?.name ?? ''}</td>
+                          <td className="num">{l.quantity}</td>
+                          <td>{l.unit}</td>
+                          <td className="num">{money(l.unitCost, true)}</td>
+                          <td className="num">{l.markup}%</td>
+                          <td className="num">{money(lineCost(l))}</td>
+                          <td className="num bold">{money(linePrice(l))}</td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                );
+              })}
+              <tfoot>
+                <tr className="b-total">
+                  <td colSpan={8}>{budget.kind} total</td>
+                  <td className="num">{money(t.cost)}</td>
+                  <td className="num">{money(t.price)}</td>
+                  {editable && <td />}
+                </tr>
+              </tfoot>
+            </table>
           </div>
         )}
+        </div>
+      )}
 
-        {view === 'document' && (
-          <>
-            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-              <label className="inline-flex items-center gap-2">
-                <span className="text-muted-foreground">Customer sees</span>
-                <select className="b-input w-auto rounded-md border" value={display.detail} disabled={!editable} onChange={(e) => setField({ display: { ...display, detail: e.target.value as BudgetDetailLevel } })}>
-                  {(Object.keys(DETAIL_LABEL) as BudgetDetailLevel[]).map((k) => <option key={k} value={k}>{DETAIL_LABEL[k]}</option>)}
-                </select>
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input type="checkbox" checked={display.quantities} disabled={!editable} onChange={(e) => setField({ display: { ...display, quantities: e.target.checked } })} />
-                Show quantities
-              </label>
-            </div>
-            <div className="bt-doc-col">
-              <BudgetDocument budget={budget} lines={lines} db={db} L={L} />
-            </div>
-          </>
-        )}
-
-        {view === 'details' && (
-          <div className="b-wrap max-w-4xl">
-            <section className="card mb-4">
-              <div className="card-body grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <Field label="Title">
-                  {editable
-                    ? <TextCell value={budget.title} label="Title" placeholder={budget.kind === 'Proposal' ? 'e.g. Kitchen remodel — Option A' : 'e.g. Add pantry cabinets'} onSave={(v) => setField({ title: v })} />
-                    : <div className="py-1.5">{budget.title || <span className="muted">Untitled</span>}</div>}
-                </Field>
-                <Field label="To">
+      {view === 'details' && (
+        <div className="b-wrap max-w-4xl">
+          <section className="card mb-4">
+            <div className="card-body grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+              <Field label="Title">
+                {editable
+                  ? <TextCell value={budget.title} label="Title" placeholder={budget.kind === 'Proposal' ? 'e.g. Kitchen remodel — Option A' : 'e.g. Add pantry cabinets'} onSave={(v) => setField({ title: v })} />
+                  : <div className="py-1.5">{budget.title || <span className="muted">Untitled</span>}</div>}
+              </Field>
+              <Field label="To">
+                {editable ? (
+                  <select className="b-input" value={budget.partyId} onChange={(e) => setField({ partyId: e.target.value })}>
+                    <option value="">—</option>
+                    {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                ) : (
+                  <div className="py-1.5">{L.party.get(budget.partyId)?.name ?? <span className="muted">—</span>}</div>
+                )}
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Notes on the document">
                   {editable ? (
-                    <select className="b-input" value={budget.partyId} onChange={(e) => setField({ partyId: e.target.value })}>
-                      <option value="">—</option>
-                      {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
+                    <NotesBox value={budget.notes} onSave={(v) => setField({ notes: v })} />
                   ) : (
-                    <div className="py-1.5">{L.party.get(budget.partyId)?.name ?? <span className="muted">—</span>}</div>
+                    <div className="whitespace-pre-wrap py-1.5">{budget.notes || <span className="muted">No notes</span>}</div>
                   )}
                 </Field>
-                <div className="sm:col-span-2">
-                  <Field label="Notes on the document">
-                    {editable ? (
-                      <NotesBox value={budget.notes} onSave={(v) => setField({ notes: v })} />
-                    ) : (
-                      <div className="whitespace-pre-wrap py-1.5">{budget.notes || <span className="muted">No notes</span>}</div>
-                    )}
-                  </Field>
-                </div>
-                {budget.clonedFromId && (() => {
-                  const src = db.budgets.find((b) => b.id === budget.clonedFromId);
-                  return src ? <p className="text-sm text-muted-foreground sm:col-span-2">Cloned from <Link to={`/budgets/${src.id}`} className="text-primary hover:underline">{budgetLabel(src)}</Link></p> : null;
-                })()}
               </div>
-            </section>
-
-            <SignedCopyCard budget={budget} onView={() => setView('signed')} />
-
-            <div className="b-summary">
-              <div className="card stat"><span className="stat-label">Cost</span><b>{money(t.cost)}</b></div>
-              <div className="card stat"><span className="stat-label">Price to customer</span><b>{money(t.price)}</b></div>
-              <div className="card stat"><span className="stat-label">Profit · margin</span><b>{money(t.profit)}</b><span className="muted small-text">{pct(t.margin)} margin</span></div>
-              <div className="card stat"><span className="stat-label">Lines</span><b>{lines.length}</b><span className="muted small-text">{groups.length} groups</span></div>
+              {budget.clonedFromId && (() => {
+                const src = db.budgets.find((b) => b.id === budget.clonedFromId);
+                return src ? <p className="text-sm text-muted-foreground sm:col-span-2">Cloned from <Link to={`/budgets/${src.id}`} className="text-primary hover:underline">{budgetLabel(src)}</Link></p> : null;
+              })()}
             </div>
+          </section>
 
-            <BudgetHistory budget={budget} />
+          <SignedCopyCard budget={budget} onView={() => setView('signed')} />
+
+          <div className="b-summary">
+            <div className="card stat"><span className="stat-label">Cost</span><b>{money(t.cost)}</b></div>
+            <div className="card stat"><span className="stat-label">Price to customer</span><b>{money(t.price)}</b></div>
+            <div className="card stat"><span className="stat-label">Profit · margin</span><b>{money(t.profit)}</b><span className="muted small-text">{pct(t.margin)} margin</span></div>
+            <div className="card stat"><span className="stat-label">Lines</span><b>{lines.length}</b><span className="muted small-text">{groups.length} groups</span></div>
           </div>
-        )}
 
-        {view === 'signed' && budget.signedCopy && <SignedCopyViewer file={budget.signedCopy} />}
-      </div>
-      {createPortal(<div className="print-only"><BudgetDocument budget={budget} lines={lines} db={db} L={L} /></div>, document.body)}
-
-      {approving && <ApproveDialog budget={budget} onClose={() => setApproving(false)} />}
-      {newGroup && (
-        <Modal title="New Group" onClose={() => setNewGroup(false)}>
-          <Field label="Group name (e.g. Framing, Electrical)">
-            <input value={groupName} onChange={(e) => setGroupName(e.target.value)} autoFocus />
-          </Field>
-          <div className="row-end">
-            <button type="button" className="btn" onClick={() => setNewGroup(false)}>Cancel</button>
-            <button type="button" className="btn primary" disabled={!groupName.trim()} onClick={() => { add(groupName.trim()); setNewGroup(false); }}>Add group</button>
-          </div>
-        </Modal>
+          <BudgetHistory budget={budget} />
+        </div>
       )}
-    </div>
+
+      {view === 'signed' && budget.signedCopy && <SignedCopyViewer file={budget.signedCopy} />}
+    </DocPage>
   );
 }
 

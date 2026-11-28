@@ -2,22 +2,13 @@
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
+import { Stat } from '../../components/Stat';
 import { useStore } from '../../store';
 import { money, pct } from '../../model';
 import type { Job } from '../../data';
 import { jobCosts, type CostRow } from './costing';
 import { costEntries } from '../registry';
 import { cn } from '@/lib/utils';
-
-function Stat({ label, value, sub, className }: { label: string; value: string; sub?: string; className?: string }) {
-  return (
-    <div className="card stat">
-      <span className="stat-label">{label}</span>
-      <b className={className}>{value}</b>
-      {sub && <span className="muted small-text">{sub}</span>}
-    </div>
-  );
-}
 
 /** Spent vs budget as a bar: the filled part is actual, the tick is committed. */
 function Bar({ r }: { r: CostRow }) {
@@ -46,8 +37,8 @@ export function JobCosts({ job }: { job: Job }) {
         <Stat label="Contract" value={money(c.price)} sub="Approved proposals and change orders" />
         <Stat label="Budgeted cost" value={money(c.budget)} sub={c.price ? `${pct(((c.price - c.budget) / c.price) * 100)} planned margin` : undefined} />
         <Stat label="Actual cost to date" value={money(c.actual)} sub={`${money(c.paid)} paid out so far`} />
-        <Stat label="Projected cost" value={money(c.projected)} sub={c.variance >= 0 ? `${money(c.variance)} under budget` : `${money(-c.variance)} over budget`} className={c.variance < 0 ? 'text-destructive' : ''} />
-        <Stat label="Projected profit" value={money(c.profit)} sub={`${pct(c.margin)} margin`} className={c.profit < 0 ? 'text-destructive' : ''} />
+        <Stat label="Projected cost" value={money(c.projected)} sub={c.variance >= 0 ? `${money(c.variance)} under budget` : `${money(-c.variance)} over budget`} tone={c.variance < 0 ? 'bad' : undefined} />
+        <Stat label="Projected profit" value={money(c.profit)} sub={`${pct(c.margin)} margin`} tone={c.profit < 0 ? 'bad' : undefined} />
       </div>
 
       <div className="toolbar b-toolbar">

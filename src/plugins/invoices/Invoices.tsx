@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FilePlus2, ReceiptText, Search } from 'lucide-react';
+import { FilePlus2, ReceiptText } from 'lucide-react';
+import { Stat } from '../../components/Stat';
+import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
@@ -24,17 +26,6 @@ export function useNewInvoice() {
     update((d) => createInvoice(d, jobId, L.customers(jobId)[0]?.id ?? '', id));
     nav(`/invoices/${id}`);
   };
-}
-
-function Stat({ label, value, sub, bar }: { label: string; value: string; sub?: string; bar?: { pct: number; color: string } }) {
-  return (
-    <div className="card stat">
-      <span className="stat-label">{label}</span>
-      <b>{value}</b>
-      {bar && <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, bar.pct))}%`, background: bar.color }} /></span>}
-      {sub && <span className="muted small-text">{sub}</span>}
-    </div>
-  );
 }
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
@@ -162,10 +153,7 @@ export default function Invoices() {
     <div className="page fill">
       <PageHeader title="Invoices" />
       <div className="toolbar flex-wrap">
-        <label className="relative flex items-center">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
-          <input className="b-input h-8 w-56 rounded-md border pl-8" placeholder="Search invoices" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search invoices" />
-        </label>
+        <SearchInput compact value={q} onChange={setQ} placeholder="Search invoices" />
         <select className="btn select-btn" value={status} onChange={(e) => setStatus(e.target.value as InvoiceStage | '')} aria-label="Status">
           <option value="">All statuses</option>
           {STAGES.map((s) => <option key={s}>{s}</option>)}

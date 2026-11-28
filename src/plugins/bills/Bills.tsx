@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FilePlus2, Plus, Receipt, Search } from 'lucide-react';
+import { FilePlus2, Plus, Receipt } from 'lucide-react';
+import { Stat } from '../../components/Stat';
+import { SearchInput } from '../../components/Detail';
 import { Modal, PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
@@ -12,16 +14,6 @@ import type { Bill } from './types';
 import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from './bills';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
-
-function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'bad' }) {
-  return (
-    <div className="card stat">
-      <span className="stat-label">{label}</span>
-      <b className={tone === 'bad' ? 'text-destructive' : ''}>{value}</b>
-      {sub && <span className="muted small-text">{sub}</span>}
-    </div>
-  );
-}
 
 /** Choose the job and vendor for a new bill, then open it. */
 export function NewBillDialog({ jobId: presetJob = '', vendorId: presetVendor = '', onClose }: { jobId?: string; vendorId?: string; onClose: () => void }) {
@@ -116,7 +108,6 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
   );
 }
 
-
 const byDue = (a: Bill, b: Bill) => (a.due || '9').localeCompare(b.due || '9') || a.created.localeCompare(b.created);
 
 /** The Bills tab on a job: what we owe its vendors, the bills, and the payments made. */
@@ -192,10 +183,7 @@ export default function Bills() {
           <Stat label="Drafts to review" value={money(p.drafts)} sub={plural(db.bills.filter((b) => b.status === 'Draft').length, 'bill') + ' waiting for approval'} />
         </div>
         <div className="toolbar flex-wrap">
-          <label className="relative flex items-center">
-            <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
-            <input className="b-input h-8 w-56 rounded-md border pl-8" placeholder="Search bills" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search bills" />
-          </label>
+          <SearchInput compact value={q} onChange={setQ} placeholder="Search bills" />
           <select className="btn select-btn" value={stage} onChange={(e) => setStage(e.target.value as BillStage | 'unpaid' | '')} aria-label="Status">
             <option value="unpaid">Not yet paid</option>
             <option value="">All statuses</option>

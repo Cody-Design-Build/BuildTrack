@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ClipboardList, FilePlus2, Plus, Search } from 'lucide-react';
+import { ClipboardList, FilePlus2, Plus } from 'lucide-react';
+import { Stat } from '../../components/Stat';
+import { SearchInput } from '../../components/Detail';
 import { Modal, PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
@@ -11,17 +13,6 @@ import type { Job } from '../../data';
 import { BID_PACKAGE_STATUSES, type BidPackage, type BidPackageStatus } from './types';
 import { PACKAGE_STATUS_COLOR, createPackage, packageLabel, packageSummary } from './bids';
 import { Pill } from '../../components/Status';
-
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="card stat">
-      <span className="stat-label">{label}</span>
-      <b>{value}</b>
-      {sub && <span className="muted small-text">{sub}</span>}
-    </div>
-  );
-}
-
 
 /** Start a bid package on a job, then open its scope to fill in. */
 export function NewPackageDialog({ jobId: presetJob = '', onClose }: { jobId?: string; onClose: () => void }) {
@@ -199,10 +190,7 @@ export default function Bids() {
           <Stat label="Awarded this month" value={money(awardedThisMonth)} />
         </div>
         <div className="toolbar flex-wrap">
-          <label className="relative flex items-center">
-            <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
-            <input className="b-input h-8 w-56 rounded-md border pl-8" placeholder="Search packages or subs" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search bid packages" />
-          </label>
+          <SearchInput compact value={q} onChange={setQ} placeholder="Search packages or subs" label="Search bid packages" />
           <select className="btn select-btn" value={status} onChange={(e) => setStatus(e.target.value as BidPackageStatus | 'open' | '')} aria-label="Status">
             <option value="open">Open (draft or out for bid)</option>
             <option value="">All statuses</option>
