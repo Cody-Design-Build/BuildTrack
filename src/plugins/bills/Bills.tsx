@@ -6,16 +6,12 @@ import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid } from '../../model';
-import type { Account, Job } from '../../data';
+import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
+import type { Job } from '../../data';
 import type { Bill } from './types';
 import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billStage, createBill, jobPayables, payables, type BillStage } from './bills';
-import { todayYmd } from '../invoices/invoices';
-import { PaidOn, PaymentsTable, fmtDate } from '../../components/Payments';
-import { Pill } from '../budgets/Budgets';
-
-const VENDOR_TYPES = ['Vendor', 'Subcontractor', 'Supplier'];
-export const isVendor = (a: Account) => a.types.some((t) => VENDOR_TYPES.includes(t));
+import { PaidOn, PaymentsTable } from '../../components/Payments';
+import { Pill } from '../../components/Status';
 
 function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'bad' }) {
   return (
@@ -120,7 +116,6 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
   );
 }
 
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const byDue = (a: Bill, b: Bill) => (a.due || '9').localeCompare(b.due || '9') || a.created.localeCompare(b.created);
 

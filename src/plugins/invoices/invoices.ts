@@ -12,17 +12,19 @@
 // Payments are separate records against one invoice. An invoice's balance is its amount minus
 // its payments; it turns Paid when the balance reaches zero and back to Sent if a payment is
 // removed. Paid is never set by hand.
-import { addDays, meOf, linePrice, localIso, round2, uid } from '../../model';
+import { addDays, meOf, linePrice, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Budget, BudgetLine } from '../budgets/types';
 import type { Invoice, InvoiceStatus } from './types';
 import { linesByBudget, totals } from '../budgets/budgets';
+import { STATUS_TONE } from '../../colors';
+import type { WaitingItem } from '../sdk';
 
 export const INVOICE_STATUS_COLOR: Record<InvoiceStatus, string> = {
-  Draft: '#2b7fff',
-  Sent: '#f0b100',
-  Paid: '#00c950',
-  Void: '#6b7280',
+  Draft: STATUS_TONE.draft,
+  Sent: STATUS_TONE.pending,
+  Paid: STATUS_TONE.done,
+  Void: STATUS_TONE.void,
 };
 
 /** Status changes made from the status menu. Paid isn't here: recording payments sets it. */
@@ -132,7 +134,6 @@ export function invoicePayments(db: Db, invoiceId: string): Payment[] {
   return db.payments.filter((p) => p.invoiceId === invoiceId).sort((a, b) => a.date.localeCompare(b.date) || a.created.localeCompare(b.created));
 }
 
-export const todayYmd = () => localIso().slice(0, 10);
 
 /** What an invoice bills, what has been paid on it, and what is still owed. */
 export function invoiceMoney(db: Db, inv: Invoice, byBudget = linesByBudget(db)) {
@@ -145,7 +146,7 @@ export function invoiceMoney(db: Db, inv: Invoice, byBudget = linesByBudget(db))
 }
 
 export type InvoiceStage = InvoiceStatus | 'Partially paid' | 'Overdue';
-export const STAGE_COLOR: Record<InvoiceStage, string> = { ...INVOICE_STATUS_COLOR, 'Partially paid': '#8b5cf6', Overdue: '#fb2c36' };
+export const STAGE_COLOR: Record<InvoiceStage, string> = { ...INVOICE_STATUS_COLOR, 'Partially paid': STATUS_TONE.progress, Overdue: STATUS_TONE.alert };
 
 /** The status to show: a sent invoice is Overdue past its due date, or Partially paid once money is in. */
 export function invoiceStage(db: Db, inv: Invoice, byBudget = linesByBudget(db), today = todayYmd()): InvoiceStage {
@@ -184,11 +185,7 @@ export function jobBilling(db: Db, jobId: string, today = todayYmd()) {
   };
 }
 
-export function nextInvoiceNumber(db: Db, jobId: string) {
-  const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
-  const seqs = db.invoices.filter((i) => i.jobId === jobId && i.number.startsWith(prefix)).map((i) => Number(i.number.slice(prefix.length)));
-  return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
-}
+export const nextInvoiceNumber = (db: Db, jobId: string) => nextDocNumber(db.invoices, jobId);
 
 export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
   const p = d.people.find((x) => x.id === inv.partyId);
@@ -204,7 +201,7 @@ export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
     doc: invoiceLabel(inv),
     amount: Math.round(invoiceTotals(d, inv).amount),
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' ? '#2b7fff' : INVOICE_STATUS_COLOR[inv.status],
+    color: what === 'Created' ? STATUS_TONE.draft : INVOICE_STATUS_COLOR[inv.status],
     invoiceId: inv.id,
   };
 }
@@ -290,4 +287,12 @@ export function deletePayment(d: Db, paymentId: string): Db {
   const out = { ...d, payments: d.payments.filter((x) => x.id !== paymentId) };
   if (!inv) return out;
   return settle({ ...out, activity: [...out.activity, logPayment(out, inv, p, 'Payment removed')] }, inv.id, p.date);
+}
+
+/** waiting/v1: sent invoices and what's still owed on each. */
+export function unpaidInvoices(db: Db): WaitingItem[] {
+  const byBudget = linesByBudget(db);
+  return db.invoices
+    .filter((i) => i.status === 'Sent')
+    .map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), amount: invoiceMoney(db, i, byBudget).balance, href: `/invoices/${i.id}` }));
 }

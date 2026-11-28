@@ -6,13 +6,11 @@ import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid } from '../../model';
+import { money, uid, todayYmd, fmtDate, plural } from '../../model';
 import type { Job } from '../../data';
 import { BID_PACKAGE_STATUSES, type BidPackage, type BidPackageStatus } from './types';
 import { PACKAGE_STATUS_COLOR, createPackage, packageLabel, packageSummary } from './bids';
-import { todayYmd } from '../invoices/invoices';
-import { fmtDate } from '../../components/Payments';
-import { Pill } from '../budgets/Budgets';
+import { Pill } from '../../components/Status';
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
@@ -24,7 +22,6 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** Start a bid package on a job, then open its scope to fill in. */
 export function NewPackageDialog({ jobId: presetJob = '', onClose }: { jobId?: string; onClose: () => void }) {

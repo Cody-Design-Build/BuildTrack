@@ -2,11 +2,11 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useStore } from '../../store';
-import { money } from '../../model';
+import { money, isVendor } from '../../model';
 import type { Account } from '../../data';
 import { Empty, Section } from '../../components/Detail';
 import { Button } from '@/components/ui/button';
-import { BillTable, NewBillDialog, isVendor } from './Bills';
+import { BillTable, NewBillDialog } from './Bills';
 import { payables } from './bills';
 
 export function VendorBills({ account }: { account: Account }) {

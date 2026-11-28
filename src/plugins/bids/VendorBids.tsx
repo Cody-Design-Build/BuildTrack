@@ -5,8 +5,8 @@ import { useLookups } from '../../lookups';
 import { money } from '../../model';
 import type { Account } from '../../data';
 import { Row, Section } from '../../components/Detail';
-import { Pill } from '../budgets/Budgets';
 import { BID_STATUS_COLOR, bidStatusLabel, packageLabel } from './bids';
+import { Pill } from '../../components/Status';
 
 export function VendorBids({ account }: { account: Account }) {
   const { db } = useStore();

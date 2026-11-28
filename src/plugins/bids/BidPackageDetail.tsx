@@ -6,14 +6,12 @@ import { Modal, PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { Segmented } from '../../components/DocLayout';
-import { History } from '../budgets/BudgetSigning';
 import { Attachments } from '../../components/Attachments';
 import { BidPackageDocument } from './BidPackageDocument';
-import { fmtDate } from '../../components/Payments';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { lineCost, money, uid, pct } from '../../model';
+import { money, uid, pct, todayYmd, fmtDate, isVendor } from '../../model';
 import type { Bid, BidItem, BidPackage } from './types';
 import {
   BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBid, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, editBid,
@@ -21,11 +19,13 @@ import {
   reopenPackage, unawardBid, vendorEmail,
 } from './bids';
 import { createBill } from '../bills/bills';
-import { budgetLabel } from '../budgets/budgets';
-import { todayYmd } from '../invoices/invoices';
-import { Pill } from '../budgets/Budgets';
-import { BillTable, isVendor } from '../bills/Bills';
+import { BillTable } from '../bills/Bills';
 import { cn } from '@/lib/utils';
+import { Pill } from '../../components/Status';
+import { History } from '../../components/History';
+import { STATUS_TONE } from '../../colors';
+import { scopeGroups } from '../registry';
+import type { ScopeLine } from '../sdk';
 
 type View = 'bids' | 'scope' | 'document';
 const VIEWS: { id: View; label: string }[] = [
@@ -200,7 +200,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                         {v ? <Link to={v.href} className="font-medium hover:text-primary">{v.name}</Link> : '—'}
                         <div className="text-xs text-muted-foreground">{to || 'No email on file'}</div>
                       </td>
-                      <td><Pill label={label} color={label === 'Not sent' ? '#6b7280' : BID_STATUS_COLOR[b.status]} /></td>
+                      <td><Pill label={label} color={label === 'Not sent' ? STATUS_TONE.void : BID_STATUS_COLOR[b.status]} /></td>
                       <td className="whitespace-nowrap">{fmtDate(b.invited) || <span className="muted">—</span>}</td>
                       <td className="whitespace-nowrap">{fmtDate(b.received) || <span className="muted">—</span>}</td>
                       <td className="num bold">
@@ -614,16 +614,14 @@ function ScopeBox({ value, onSave }: { value: string; onSave: (s: string) => voi
   );
 }
 
-/** Copy lines from the job's budgets into the package. Lines for the package's cost code come first. */
+/** Copy lines from the job's budgets (scope/v1) into the package. Lines for the package's cost code come first. */
 function ImportDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
   const { db, update } = useStore();
-  const budgets = db.budgets.filter((b) => b.jobId === pkg.jobId && b.status !== 'Void' && b.status !== 'Declined');
+  const groups = useMemo(() => scopeGroups(db, pkg.jobId), [db, pkg.jobId]);
   const already = new Set(pkg.items.map((i) => i.budgetLineId).filter(Boolean));
   const [onlyCode, setOnlyCode] = useState(!!pkg.costCodeId);
-  const lines = useMemo(
-    () => db.budgetLines.filter((l) => budgets.some((b) => b.id === l.budgetId) && (!onlyCode || l.costCodeId === pkg.costCodeId)),
-    [db.budgetLines, budgets, onlyCode, pkg.costCodeId],
-  );
+  const shown = (l: ScopeLine) => !onlyCode || l.costCodeId === pkg.costCodeId;
+  const lines = groups.flatMap((g) => g.lines.filter(shown));
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const code = db.costCodes.find((c) => c.id === pkg.costCodeId);
@@ -636,18 +634,18 @@ function ImportDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }
         </label>
       )}
       <div className="flex max-h-96 flex-col overflow-y-auto">
-        {budgets.map((b) => {
-          const bl = lines.filter((l) => l.budgetId === b.id);
+        {groups.map((g) => {
+          const bl = g.lines.filter(shown);
           if (!bl.length) return null;
           return (
-            <div key={b.id} className="mb-2">
-              <div className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{budgetLabel(b)}{b.title ? ` · ${b.title}` : ''} · {b.status}</div>
+            <div key={g.id} className="mb-2">
+              <div className="px-2 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{g.label}</div>
               {bl.map((l) => (
                 <label key={l.id} className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60', already.has(l.id) && 'opacity-60')}>
                   <input type="checkbox" checked={picked.has(l.id)} onChange={() => toggle(l.id)} />
                   <span className="min-w-0 flex-1 truncate">{l.name}<span className="text-muted-foreground"> · {l.group}</span></span>
                   <span className="text-xs text-muted-foreground">{l.quantity} {l.unit}</span>
-                  <span className="w-24 text-right text-xs tabular-nums text-muted-foreground" title="Your budgeted cost (not shown to bidders)">{money(lineCost(l))}</span>
+                  <span className="w-24 text-right text-xs tabular-nums text-muted-foreground" title="Your budgeted cost (not shown to bidders)">{money(l.cost)}</span>
                   {already.has(l.id) && <span className="text-xs text-muted-foreground">already added</span>}
                 </label>
               ))}

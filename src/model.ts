@@ -1,6 +1,6 @@
 // Small helpers used everywhere: by the screens, by the plugins' rules and by the agent server
 // (src/agent/). Plain TypeScript with no browser or React dependencies, so it runs anywhere.
-import { AVATAR_COLORS, type Db, type TeamMember } from './data';
+import { AVATAR_COLORS, type Account, type Db, type TeamMember } from './data';
 import { signedInAccount } from './session';
 
 /** The local date and time as "yyyy-mm-ddThh:mm:ss" (no time zone), the format all stored dates use. */
@@ -66,3 +66,26 @@ export const colorFor = (s: string) => {
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return AVATAR_COLORS[h % AVATAR_COLORS.length];
 };
+
+/** Today as "yyyy-mm-dd". */
+export const todayYmd = () => localIso().slice(0, 10);
+
+/** A date ("yyyy-mm-dd", or a stored date and time) as "Nov 28, 2026"; '' for none. */
+export const fmtDate = (ymd: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+
+/** "1 bill", "3 bills". */
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The next number for a job's document (budget, invoice, bill, bid package…), e.g. "12-3": the
+ * job's number, then one more than the highest count so far among `docs`.
+ */
+export function nextDocNumber(docs: { jobId: string; number: string }[], jobId: string) {
+  const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
+  const seqs = docs.filter((x) => x.jobId === jobId && x.number.startsWith(prefix)).map((x) => Number(x.number.slice(prefix.length)));
+  return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
+}
+
+const VENDOR_TYPES = ['Vendor', 'Subcontractor', 'Supplier'];
+/** A company we buy from: a vendor, subcontractor or supplier. */
+export const isVendor = (a: Account) => a.types.some((t) => VENDOR_TYPES.includes(t));

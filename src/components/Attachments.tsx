@@ -1,12 +1,43 @@
-// A list of uploaded files on a record (a bill now, bid packages later): add, open, remove.
+// Uploaded files on a record (a signed copy, a bill's attachments…): storing them, showing
+// them, and a list to add, open and remove them.
 // The bytes live in the file store (src/files.ts: the team's bucket, cached in this browser);
 // the record keeps StoredFile entries.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, FileText, Image as ImageIcon, Paperclip, Trash2 } from 'lucide-react';
 import type { StoredFile } from '../data';
-import { MISSING_FILE, fileSize, getFile } from '../files';
-import { storeUpload } from '../plugins/budgets/BudgetSigning';
-import { fmtDate } from './Payments';
+import { MAX_FILE_BYTES, MISSING_FILE, fileSize, getFile, putFile } from '../files';
+import { fmtDate, localIso, uid } from '../model';
+
+/** Saves an uploaded file to the browser's file store and describes it for the data. */
+export async function storeUpload(file: File): Promise<StoredFile> {
+  if (file.size > MAX_FILE_BYTES) throw new Error(`That file is ${fileSize(file.size)}. The limit is ${fileSize(MAX_FILE_BYTES)}.`);
+  const fileId = uid('f');
+  await putFile(fileId, file);
+  return { fileId, name: file.name, type: file.type || 'application/octet-stream', size: file.size, uploaded: localIso() };
+}
+
+/** A temporary address for a stored file, or 'missing' if it can't be found. */
+export function useFileUrl(fileId?: string): string | 'missing' | '' {
+  const [url, setUrl] = useState<string>('');
+  useEffect(() => {
+    if (!fileId) return setUrl('');
+    let live = true;
+    let made = '';
+    getFile(fileId)
+      .then((blob) => {
+        if (!live) return;
+        if (!blob) return setUrl('missing');
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      })
+      .catch(() => live && setUrl('missing'));
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [fileId]);
+  return url;
+}
 
 async function openFile(f: StoredFile) {
   const tab = window.open('', '_blank'); // open synchronously so the browser doesn't block it

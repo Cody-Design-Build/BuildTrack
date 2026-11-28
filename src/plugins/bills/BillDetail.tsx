@@ -7,20 +7,19 @@ import { PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { Segmented, useRememberedChoice } from '../../components/DocLayout';
-import { History } from '../budgets/BudgetSigning';
 import { BillDocument } from './BillDocument';
 import { Attachments } from '../../components/Attachments';
-import { PaymentForm, PaymentsTable, fmtDate } from '../../components/Payments';
+import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money } from '../../model';
+import { money, fmtDate, isVendor } from '../../model';
 import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from './types';
 import {
   BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayments, billStage, canMoveBill, deleteBill, editBill,
   isBillEditable, newBillLine, setBillStatus, tradeCostCode,
 } from './bills';
 import { tone } from '../../colors';
-import { isVendor } from './Bills';
+import { History } from '../../components/History';
 
 type View = 'bill' | 'document';
 const VIEWS: { id: View; label: string }[] = [

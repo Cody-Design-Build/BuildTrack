@@ -7,14 +7,13 @@ import { Modal } from './Layout';
 import { Field } from './Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../store';
-import { money } from '../model';
+import { fmtDate, money, todayYmd } from '../model';
 import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../data';
 import type { Bill } from '../plugins/bills/types';
 import type { Invoice } from '../plugins/invoices/types';
-import { deletePayment, invoiceLabel, invoiceMoney, recordPayment, todayYmd } from '../plugins/invoices/invoices';
+import { deletePayment, invoiceLabel, invoiceMoney, recordPayment } from '../plugins/invoices/invoices';
 import { billLabel, billMoney, deleteBillPayment, recordBillPayment } from '../plugins/bills/bills';
 
-export const fmtDate = (ymd: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
 /**
  * When money moved, for a list row: "Nov 24, 2026", or "2 payments · last Nov 24, 2026".

@@ -9,7 +9,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf, money, uid, localIso } from '../../model';
 import { JOB_STATUSES, type JobLink, type Activity, type Db, type Doc, type Job, type JobStatus } from '../../data';
-import { tint } from '../../colors';
+import { tint, STATUS_TONE } from '../../colors';
 import { usePlugins } from '../registry';
 
 /** The Overview tab is built in; every other tab comes from a plugin. */
@@ -18,7 +18,7 @@ function useJobTabs() {
   return [{ id: 'overview', label: 'Overview', order: 0, component: null }, ...plugins.flatMap((p) => p.jobTabs ?? []).sort((x, y) => x.order - y.order)];
 }
 
-const STATUS_COLOR: Record<Doc['status'], string> = { Draft: '#2b7fff', Pending: '#f0b100', Approved: '#00c950', Open: '#00b8db', Paid: '#00c950' };
+const STATUS_COLOR: Record<Doc['status'], string> = { Draft: STATUS_TONE.draft, Pending: STATUS_TONE.pending, Approved: STATUS_TONE.done, Open: STATUS_TONE.open, Paid: STATUS_TONE.done };
 
 /** An activity-feed entry for a document change. */
 function logDoc(d: Db, doc: Doc, what: string): Activity {
@@ -35,7 +35,7 @@ function logDoc(d: Db, doc: Doc, what: string): Activity {
     doc: `${doc.kind} ${doc.number}`,
     amount: doc.amount,
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' ? '#2b7fff' : STATUS_COLOR[doc.status],
+    color: what === 'Created' ? STATUS_TONE.draft : STATUS_COLOR[doc.status],
   };
 }
 

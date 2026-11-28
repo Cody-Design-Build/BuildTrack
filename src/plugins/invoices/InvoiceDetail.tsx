@@ -7,12 +7,11 @@ import { PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { Segmented, useRememberedChoice } from '../../components/DocLayout';
-import { History } from '../budgets/BudgetSigning';
 import { InvoiceDocument } from './InvoiceDocument';
-import { PaymentForm, PaymentsTable, fmtDate } from '../../components/Payments';
+import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money } from '../../model';
+import { money, fmtDate } from '../../model';
 import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
 import {
@@ -20,6 +19,7 @@ import {
   invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, type InvoiceRow, type InvoiceSection,
 } from './invoices';
 import { tone } from '../../colors';
+import { History } from '../../components/History';
 
 type View = 'lines' | 'document' | 'details';
 const VIEWS: { id: View; label: string }[] = [

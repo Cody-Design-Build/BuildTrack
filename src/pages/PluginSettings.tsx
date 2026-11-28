@@ -10,7 +10,7 @@ import { addsOf, problemsWith, withoutPluginData, type DataHook, type InstalledP
 import { inspectPlugin, isSafeMode } from '../plugins/loader';
 import type { Plugin } from '../plugins/sdk';
 import { useStore } from '../store';
-import { localIso, meOf } from '../model';
+import { localIso, meOf, plural } from '../model';
 import type { PluginChoices } from '../data';
 import { defaultSkills } from '../skills';
 import { signedInAccount } from '../cloud';
@@ -33,7 +33,6 @@ function Meta({ p }: { p: Plugin }) {
 }
 
 const HOOK_LABELS: Record<DataHook, string> = { costEntries: 'costs for job costing', filesInUse: 'a list of the files its records keep', removeParty: 'clean-up when a person or company is deleted' };
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const kb = (s: string) => `${Math.max(1, Math.round(new Blob([s]).size / 1024))} KB`;
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 

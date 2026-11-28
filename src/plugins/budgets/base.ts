@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { budgetCostEntries } from './budgets';
+import { budgetCostEntries, budgetScopeGroups, unsignedBudgets } from './budgets';
 import { sampleBudgets } from './sample';
 
 export default definePluginBase({
@@ -9,6 +9,8 @@ export default definePluginBase({
   sample: sampleBudgets,
   collections: ['budgets', 'budgetLines'],
   costEntries: budgetCostEntries,
+  scopeGroups: budgetScopeGroups,
+  waiting: { unsignedOrders: unsignedBudgets },
   filesInUse: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [b.signedCopy.fileId] : [])),
   removeParty: (d, id) => ({
     ...d,
