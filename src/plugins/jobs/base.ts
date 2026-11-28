@@ -1,4 +1,4 @@
-import type { JobLink } from '../../data';
+import type { Job, JobLink } from '../../data';
 import { partyName } from '../../model';
 import { definePluginBase } from '../sdk';
 
@@ -8,7 +8,7 @@ export default definePluginBase({
   description: 'Jobs, their status and the people on them. Everything else hangs off a job.',
   core: true,
   collections: ['jobs', 'jobLinks'],
-  notable: [{ collection: 'jobs', about: true }],
+  notable: [{ collection: 'jobs', about: true, label: (j: Job) => j.name, href: (j) => `/jobs?job=${j.id}` }],
   // a job link has no name of its own: say who it puts on which job
   describe: (e, db) => {
     if (e.collection !== 'jobLinks') return undefined;

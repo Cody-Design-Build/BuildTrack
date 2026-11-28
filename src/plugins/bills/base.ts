@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { billCostEntries, billPayable, draftBills } from '../../core/money-out/bills';
+import { billCostEntries, billLabel, billPayable, draftBills } from '../../core/money-out/bills';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import type { Bill } from '../../core/money-out/types';
 
@@ -8,7 +8,7 @@ export default definePluginBase({
   name: 'Bills',
   description: 'What you owe vendors and subcontractors, coded to cost codes, with payments made.',
   collections: ['bills'],
-  notable: [{ collection: 'bills', links: (b: Bill, db) => [...jobRef(b.jobId), ...partyRef(db, b.vendorId)] }],
+  notable: [{ collection: 'bills', links: (b: Bill, db) => [...jobRef(b.jobId), ...partyRef(db, b.vendorId)], label: (b: Bill) => billLabel(b), href: (b) => `/bills/${b.id}` }],
   payable: billPayable,
   costEntries: billCostEntries,
   waiting: { draftBills },

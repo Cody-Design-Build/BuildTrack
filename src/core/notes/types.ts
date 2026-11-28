@@ -50,10 +50,13 @@ export interface About {
 /**
  * A kind of record that takes notes, declared by the plugin or core area that owns or offers it
  * (`notable`). `about` allows an About. `links` returns the job and party a record belongs to,
- * which a note on it is also linked to.
+ * which a note on it is also linked to. `label` names a record and `href` is its page, for
+ * showing a note's links.
  */
 export interface Notable {
   collection: string;
   about?: boolean;
   links?(record: { id: string }, db: Db): RecordRef[];
+  label?(record: { id: string }, db: Db): string;
+  href?(record: { id: string }): string;
 }

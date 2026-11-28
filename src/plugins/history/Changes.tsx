@@ -7,7 +7,7 @@ import { dataLists } from '../../pages/DataSettings';
 import { useStore } from '../../store';
 import { changesFilter } from '../../core/history/changes';
 import { words } from '../../core/history/describe';
-import { ChangeList } from './ChangeList';
+import { ChangeList } from '../../components/ChangeList';
 
 /** The address's filters, each a select or a day; an empty value is no filter. */
 type Key = 'by' | 'via' | 'type' | 'since';

@@ -20,8 +20,8 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
   it in the Document view and prints it. No plugin draws a document; restyling them all means
   changing that one component.
 
-Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses and job costing
-each live in a folder here. Each folder has:
+Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses, job costing,
+history and notes (the Log on jobs, people and companies) each live in a folder here. Each folder has:
 
 - `base.ts`: the plugin without its screens, with `definePluginBase()`: its id, what it needs,
   the records it owns, its contracts and its skills. No React, so the agent server can load it.

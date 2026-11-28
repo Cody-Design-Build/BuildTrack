@@ -13,8 +13,13 @@ export default definePluginBase<BidsDb>({
   requires: ['buildtrack.bills'], // an award creates a draft bill
   collections: ['bidPackages', 'bids'],
   notable: [
-    { collection: 'bidPackages', links: (p: BidPackage) => jobRef(p.jobId) },
-    { collection: 'bids', links: (b: Bid, db) => [{ collection: 'bidPackages', id: b.packageId }, ...jobRef(b.jobId), ...partyRef(db, b.vendorId)] },
+    { collection: 'bidPackages', links: (p: BidPackage) => jobRef(p.jobId), label: (p: BidPackage) => p.title, href: (p) => `/bids/${p.id}` },
+    {
+      collection: 'bids',
+      links: (b: Bid, db) => [{ collection: 'bidPackages', id: b.packageId }, ...jobRef(b.jobId), ...partyRef(db, b.vendorId)],
+      label: (b: Bid, db) => `Bid from ${partyName(db, b.vendorId) || 'a vendor'}`,
+      href: (b: Bid) => `/bids/${b.packageId}`,
+    },
   ],
   collectionNotes: [
     { key: 'bidPackages', label: 'bid packages', what: 'Scopes of work sent to subcontractors for pricing: scope text, items, files, cost code and due date', after: 'invoices' },

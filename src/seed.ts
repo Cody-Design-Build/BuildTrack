@@ -5,14 +5,22 @@ import { PLUGIN_BASES } from './plugins/bases';
 import { CORE_AREAS } from './core/areas';
 import type { Notable } from './core/notes/types';
 import type { RecordChange } from './core/history/types';
+import type { PluginBase } from './plugins/sdk';
 
 type Records = { id: string }[];
 
 /** Every list the data has: core's (LIST_NAMES) and each module's own (its base's `collections`). */
 export const ALL_LISTS: string[] = [...new Set<string>([...LIST_NAMES, ...PLUGIN_BASES.flatMap((p) => p.collections ?? [])])];
 
-/** Every kind of record that takes notes, as core areas and plugins declare them (`notable`), for the rules in src/core/notes/. */
-export const NOTABLE: Notable[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.notable ?? []);
+/**
+ * The kinds of record that take notes (`notable`), from core areas and these plugins, for the rules
+ * in src/core/notes/. Pass the plugins that are on (`usePlugins()`, or `activePlugins()` in an agent
+ * tool), so nothing links a note to a switched-off plugin's records.
+ */
+export const notableOf = (plugins: Pick<PluginBase, 'notable'>[]): Notable[] => [...CORE_AREAS, ...plugins].flatMap((p) => p.notable ?? []);
+
+/** Every kind of record that takes notes, whichever plugins are on. */
+export const NOTABLE: Notable[] = notableOf(PLUGIN_BASES);
 
 /** The `describe` hooks of core areas and plugins, in that order, for history's descriptions (src/core/history/describe.ts). */
 export const DESCRIBERS: ((entry: RecordChange, db: Db) => string | undefined)[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.describe ? [p.describe] : []));

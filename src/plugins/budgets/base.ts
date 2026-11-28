@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { budgetCostEntries, budgetScopeGroups, unsignedBudgets } from '../../core/money-in/budgets';
+import { budgetCostEntries, budgetLabel, budgetScopeGroups, unsignedBudgets } from '../../core/money-in/budgets';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import type { Budget } from '../../core/money-in/types';
 
@@ -8,7 +8,7 @@ export default definePluginBase({
   name: 'Budgets',
   description: 'Proposals and change orders: lines with cost and markup, a customer document, signing and approval.',
   collections: ['budgets', 'budgetLines'],
-  notable: [{ collection: 'budgets', links: (b: Budget, db) => [...jobRef(b.jobId), ...partyRef(db, b.partyId)] }],
+  notable: [{ collection: 'budgets', links: (b: Budget, db) => [...jobRef(b.jobId), ...partyRef(db, b.partyId)], label: (b: Budget) => budgetLabel(b), href: (b) => `/budgets/${b.id}` }],
   costEntries: budgetCostEntries,
   scopeGroups: budgetScopeGroups,
   waiting: { unsignedOrders: unsignedBudgets },

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { History } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { HISTORY_PAGE } from '../../core/history/changes';
+import { HISTORY_PAGE } from '../core/history/changes';
 import { ChangeList } from './ChangeList';
 
 type Rec = { collection: string; id: string };

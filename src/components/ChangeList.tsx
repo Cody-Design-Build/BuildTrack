@@ -5,12 +5,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useHistorySource, useStore } from '../../store';
-import { usePlugins } from '../registry';
-import { sameDayLabel, timeLabel } from '../../model';
-import { groupChanges, nextPage, type Change, type FieldChange, type RecordDiff } from '../../core/history/changes';
-import { words } from '../../core/history/describe';
-import type { HistoryFilter, ResolvedEntry } from '../../core/history/source';
+import { useHistorySource, useStore } from '../store';
+import { usePlugins } from '../plugins/registry';
+import { sameDayLabel, timeLabel } from '../model';
+import { groupChanges, nextPage, type Change, type FieldChange, type RecordDiff } from '../core/history/changes';
+import { words } from '../core/history/describe';
+import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
 
 type Load = { kind: 'loading' } | { kind: 'ready'; more: boolean } | { kind: 'failed'; message: string };
 

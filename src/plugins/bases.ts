@@ -15,5 +15,6 @@ import bills from './bills/base';
 import expenses from './expenses/base';
 import costing from './costing/base';
 import history from './history/base';
+import notes from './notes/base';
 
-export const PLUGIN_BASES: PluginBase[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history];
+export const PLUGIN_BASES: PluginBase[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history, notes];
