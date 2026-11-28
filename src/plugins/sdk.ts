@@ -9,6 +9,7 @@ import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { Account, Db, Job } from '../data';
 import type { Payable } from '../core/payable';
+import type { Notable } from '../core/notes/types';
 
 export interface PluginNavItem {
   to: string;
@@ -202,6 +203,8 @@ export interface Plugin<D extends Db = Db> {
   scopeGroups?(db: D, jobId: string): ScopeGroup[];
   /** How far along a job is (0 to 100), when this plugin knows better than the job's own figure. */
   jobProgress?(db: D, jobId: string): number | undefined;
+  /** Its kinds of record that take notes, and whether each takes an About (src/core/notes/). */
+  notable?: Notable[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.

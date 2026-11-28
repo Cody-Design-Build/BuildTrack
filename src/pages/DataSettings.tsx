@@ -25,6 +25,8 @@ const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'docs', label: 'documents', what: 'Invoices, bids, subcontractor agreements, purchase orders and bills' },
 ];
 const LAST: (Table & { key: keyof Db })[] = [
+  { key: 'notes', label: 'notes', what: 'The log on jobs, people, companies and documents: calls, emails, meetings, site visits, decisions and notes, each linked to the records it is about' },
+  { key: 'abouts', label: 'abouts', what: 'A short summary of where things stand on a job, person or company, with the notes it was drawn from and its version' },
   { key: 'activity', label: 'activity', what: 'Document events shown in the Home feed' },
   { key: 'team', label: 'team', what: 'Your own team members' },
 ];

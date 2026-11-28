@@ -1,5 +1,7 @@
 import { definePluginBase } from '../sdk';
 import { invoicePayable, unpaidInvoices } from '../../core/money-in/invoices';
+import { jobRef, partyRef } from '../../core/notes/notes';
+import type { Invoice } from '../../core/money-in/types';
 
 export default definePluginBase({
   id: 'buildtrack.invoices',
@@ -7,6 +9,7 @@ export default definePluginBase({
   description: 'Progress billing to customers against approved budgets, with payments received.',
   requires: ['buildtrack.budgets'],
   collections: ['invoices'],
+  notable: [{ collection: 'invoices', links: (i: Invoice, db) => [...jobRef(i.jobId), ...partyRef(db, i.partyId)] }],
   payable: invoicePayable,
   waiting: { unpaidInvoices },
   skills: [

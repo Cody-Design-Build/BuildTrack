@@ -3,11 +3,15 @@
 import { coreSample, LIST_NAMES, withEveryList, type Db } from './data';
 import { PLUGIN_BASES } from './plugins/bases';
 import { CORE_AREAS } from './core/areas';
+import type { Notable } from './core/notes/types';
 
 type Records = { id: string }[];
 
 /** Every list the data has: core's (LIST_NAMES) and each module's own (its base's `collections`). */
 export const ALL_LISTS: string[] = [...new Set<string>([...LIST_NAMES, ...PLUGIN_BASES.flatMap((p) => p.collections ?? [])])];
+
+/** Every kind of record that takes notes, as core areas and plugins declare them (`notable`), for the rules in src/core/notes/. */
+export const NOTABLE: Notable[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.notable ?? []);
 
 /**
  * Data saved before budgets had their own lines (one budget table per job, `items`), or before

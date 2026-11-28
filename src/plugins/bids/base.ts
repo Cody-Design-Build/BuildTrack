@@ -1,7 +1,8 @@
 import { definePluginBase } from '../sdk';
 import { bidCostEntries } from './bids';
 import { sampleBids } from './sample';
-import type { BidsDb } from './types';
+import type { Bid, BidPackage, BidsDb } from './types';
+import { jobRef, partyRef } from '../../core/notes/notes';
 
 export default definePluginBase<BidsDb>({
   id: 'buildtrack.bids',
@@ -10,6 +11,10 @@ export default definePluginBase<BidsDb>({
   sample: sampleBids,
   requires: ['buildtrack.bills'], // an award creates a draft bill
   collections: ['bidPackages', 'bids'],
+  notable: [
+    { collection: 'bidPackages', links: (p: BidPackage) => jobRef(p.jobId) },
+    { collection: 'bids', links: (b: Bid, db) => [{ collection: 'bidPackages', id: b.packageId }, ...jobRef(b.jobId), ...partyRef(db, b.vendorId)] },
+  ],
   collectionNotes: [
     { key: 'bidPackages', label: 'bid packages', what: 'Scopes of work sent to subcontractors for pricing: scope text, items, files, cost code and due date', after: 'invoices' },
     { key: 'bids', label: 'bids', what: 'Each invited sub per bid package: when it was sent, their price (total and per item), inclusions, exclusions and status', after: 'bidPackages' },

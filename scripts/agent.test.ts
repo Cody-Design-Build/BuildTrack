@@ -5,7 +5,9 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import type { Db, PluginChoices } from '../src/data';
-import { seed } from '../src/seed';
+import { NOTABLE, readyDb, seed } from '../src/seed';
+import { aboutId, deleteNote, editNote, liveLinks, notesAbout, putAbout, putNote, rollUp, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../src/core/notes/notes';
+import type { RecordRef } from '../src/core/notes/types';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
@@ -379,6 +381,56 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const acct = buildAccount(st.db, { name: ' Glass Co ', types: ['Supplier'], trade: ' ' });
   const joined = putPerson(putAccount(st.db, acct), buildPerson({ firstName: 'Ann' }), { accountId: acct.id, title: ' Owner ' });
   check(acct.name === 'Glass Co' && acct.trade === undefined && joined.memberships.some((m) => m.accountId === acct.id && m.primary && m.title === 'Owner'), 'buildAccount and putPerson: the first person in an account is its main contact');
+}
+
+// ── Notes and Abouts: core's rules (src/core/notes/) on the sample data ────────────────────────
+{
+  const db = seed();
+  const note = (about: RecordRef[], extra: Partial<NoteInput> = {}): NoteInput => ({ about, kind: 'call', date: '2026-11-27', author: 'u1', body: 'Called about it.', ...extra });
+  const added = (d: Db) => d.notes[d.notes.length - 1];
+  const has = (refs: RecordRef[], collection: string, id: string) => refs.some((r) => r.collection === collection && r.id === id);
+
+  check(db.notes.length > 0 && db.notes.some((n) => n.byAgent && n.source) && db.notes.some((n) => n.decision?.status === 'decided') && db.abouts.length === 2, 'the sample data has a log, with a decision and an agent entry, and two Abouts');
+  check(db.notes.every((n) => !whyNotNote(db, NOTABLE, n) && JSON.stringify(rollUp(db, NOTABLE, n.about)) === JSON.stringify(n.about)), 'every sample note passes the rules and is already rolled up');
+  const own = readyDb({ companyName: 'Own Co.', jobs: [{ ...db.jobs[0], id: 'job-own' }] });
+  check(own.notes.length === 0 && own.abouts.length === 0, "a company's own data gets two empty lists");
+
+  const inv = db.invoices.find((i) => i.id === 'inv-j12-2')!;
+  const onInvoice = putNote(db, NOTABLE, note([{ collection: 'invoices', id: inv.id }]));
+  check(has(added(onInvoice).about, 'jobs', 'j12') && has(added(onInvoice).about, 'accounts', 'c1') && added(onInvoice).about.length === 3, 'a note on an invoice is also linked to its job and customer');
+  const bid = (db as unknown as { bids: { id: string; packageId: string; jobId: string; vendorId: string }[] }).bids.find((b) => b.vendorId)!;
+  const onBid = added(putNote(db, NOTABLE, note([{ collection: 'bids', id: bid.id }]))).about;
+  check(has(onBid, 'bidPackages', bid.packageId) && has(onBid, 'jobs', bid.jobId) && has(onBid, 'accounts', bid.vendorId) && onBid.length === 4, 'a note on a bid is also linked to its package, job and vendor');
+
+  const toLine = note([{ collection: 'budgetLines', id: db.budgetLines[0].id }]);
+  check(whyNotNote(db, NOTABLE, toLine).includes('budgetLines') && putNote(db, NOTABLE, toLine) === db, 'a link to a budget line is refused with a reason');
+  check(whyNotNote(db, NOTABLE, note([{ collection: 'jobs', id: 'no-such-job' }])) !== '', 'a link to a record that does not exist is refused');
+
+  const job = buildJob({ name: 'Notes test job' });
+  const withNote = putNote(putJob(db, job), NOTABLE, note([{ collection: 'jobs', id: job.id }, { collection: 'people', id: 'p1' }]));
+  const n = added(withNote);
+  const gone = { ...withNote, jobs: withNote.jobs.filter((j) => j.id !== job.id) };
+  check(gone.notes.some((x) => x.id === n.id) && !has(liveLinks(gone, n), 'jobs', job.id) && has(liveLinks(gone, n), 'people', 'p1') && has(n.about, 'jobs', job.id), 'after a linked job is deleted, liveLinks omits it and the note keeps the link');
+  check(editNote(gone, NOTABLE, n.id, { body: 'Called back.' }).notes.find((x) => x.id === n.id)?.body === 'Called back.', 'a note whose job was deleted can still be edited');
+  check(notesAbout(withNote, { collection: 'jobs', id: job.id })[0]?.id === n.id && deleteNote(withNote, n.id).notes.length === db.notes.length, 'notesAbout finds it, and deleteNote removes it');
+
+  const decided = note([{ collection: 'jobs', id: 'j8' }], { kind: 'decision', byAgent: true, decision: { status: 'decided', decidedBy: 'Sam Ortiz' } });
+  check(whyNotDecide(decided, true) !== '' && putNote(db, NOTABLE, decided) === db, 'an agent cannot mark a decision decided without a source');
+  check(putNote(db, NOTABLE, { ...decided, source: { kind: 'email', ref: 'm1' } }) !== db && putNote(db, NOTABLE, { ...decided, decision: { status: 'proposed' } }) !== db, 'it can with a source, or as proposed');
+
+  const j12 = { collection: 'jobs', id: 'j12' };
+  const v = db.abouts.find((a) => a.id === aboutId(j12))!.version;
+  const saved = putAbout(db, NOTABLE, { about: j12, body: 'Framing done.', from: [], updatedBy: 'Dana Cole' }, v);
+  check(saved.abouts.find((a) => a.id === aboutId(j12))?.version === v + 1, 'putAbout saves the next version');
+  const stale = { about: j12, body: 'Older text.', from: [], updatedBy: "Dana Cole's agent", byAgent: true };
+  check(whyNotAbout(saved, NOTABLE, j12, v) !== '' && putAbout(saved, NOTABLE, stale, v) === saved, 'putAbout with an old version is refused');
+  check(whyNotAbout(db, NOTABLE, { collection: 'invoices', id: inv.id }, 0) !== '', 'an invoice takes no About');
+
+  const runs = 200;
+  const t0 = performance.now();
+  for (let i = 0; i < runs; i++) seed();
+  const lists = Object.values(db).filter(Array.isArray) as unknown[][];
+  console.log(`  seed(): ${((performance.now() - t0) / runs).toFixed(3)} ms over ${runs} runs; sample data ${lists.reduce((s, l) => s + l.length, 0)} records, ${JSON.stringify(db).length} bytes`);
 }
 
 // ── Requests served at the same time each act as their own person, with their own plugins ──
