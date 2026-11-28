@@ -5,6 +5,7 @@ import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { DocNotFound, DocPage } from '../../components/DocPage';
+import { RecordSections } from '../../components/RecordSections';
 import { ApproveDialog, BudgetHistory, SignedCopyCard, SignedCopyViewer } from './BudgetSigning';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
@@ -338,6 +339,7 @@ export default function BudgetDetail() {
           </div>
 
           <BudgetHistory budget={budget} />
+          <RecordSections collection="budgets" id={budget.id} />
         </div>
       )}
 

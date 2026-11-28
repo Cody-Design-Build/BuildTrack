@@ -19,6 +19,7 @@ import {
 } from '../../core/money-out/bills';
 import { tone } from '../../colors';
 import { History } from '../../components/History';
+import { RecordSections } from '../../components/RecordSections';
 
 type View = 'bill' | 'document';
 const VIEWS: { id: View; label: string }[] = [
@@ -199,6 +200,7 @@ export default function BillDetail() {
           </div>
 
           <History match={(a) => a.billId === bill.id} empty="No history recorded for this bill yet." />
+          <RecordSections collection="bills" id={bill.id} />
         </div>
       )}
     </DocPage>

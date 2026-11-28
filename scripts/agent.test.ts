@@ -968,6 +968,32 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(['brief', 'search_notes', 'add_note', 'update_about'].every((t) => names.includes(t) && !offered.includes(t)) && offered.includes('job_billing'), 'with Notes off, none of the four tools is offered');
 }
 
+// ── A document's log (recordSections): its notes without activity, and its bids' notes on a bid package ──
+{
+  const { docLogOf, logOf, partsOf } = await import('../src/plugins/notes/timeline');
+  const { partyName } = await import('../src/model');
+  const db = seed();
+  const note = (about: RecordRef[], date: string, body: string): NoteInput => ({ about, kind: 'call', date, author: 'u1', body });
+  const ids = (ns: { id: string }[]) => ns.map((n) => n.id).join(' ');
+
+  const inv = { collection: 'invoices', id: 'inv-j8-2' };
+  const sent: Activity = { id: 'e-inv-sent', date: '2026-11-27T09:00:00', partyId: 'c6', jobId: 'j8', invoiceId: inv.id, title: '', doc: 'Invoice 8-2', amount: 0, text: 'Sent', color: '' };
+  const withNote = putNote(db, NOTABLE, note([inv], '2026-11-26', 'Sam will pay Friday.'));
+  const onInv = { ...withNote, activity: [...withNote.activity, sent] };
+  const invNote = onInv.notes[onInv.notes.length - 1];
+  check(logOf(onInv, inv).some((e) => e.type === 'activity') && ids(docLogOf(onInv, inv)) === `${invNote.id} n-j8-2`, "an invoice's log on its page is its notes, newest first, without its activity events");
+
+  const pkg = { collection: 'bidPackages', id: 'bp-j12-1' };
+  const bids = (db as unknown as { bids: { id: string; packageId: string; vendorId: string }[] }).bids.filter((b) => b.packageId === pkg.id);
+  check(bids.length >= 2 && ids(partsOf(db, NOTABLE, pkg)) === ids(bids), "a bid package's parts, offered as also about, are its bids");
+  const onPkg = putNote(db, NOTABLE, note([pkg], '2026-11-25', 'Scope walk with the electricians.'));
+  const onBid = putNote(onPkg, NOTABLE, note([{ collection: 'bids', id: bids[1].id }], '2026-11-26', 'They will hold the price until January.'));
+  const [first, second] = docLogOf(onBid, pkg);
+  const bidLabel = NOTABLE.find((n) => n.collection === 'bids')!.label!(bids[1], onBid);
+  check(docLogOf(onBid, pkg).length === 2 && first.body.startsWith('They will hold') && second.body.startsWith('Scope walk'), "a bid's note shows on its package's log, newest first");
+  check(first.about.some((r) => r.collection === 'bids' && r.id === bids[1].id) && bidLabel.includes(partyName(onBid, bids[1].vendorId)), "the bid's note is linked to the bid, named after its vendor");
+}
+
 // ── Requests served at the same time each act as their own person, with their own plugins ──
 {
   const ctxFor = (user: AgentContext['user'], off: string[]): AgentContext => ({

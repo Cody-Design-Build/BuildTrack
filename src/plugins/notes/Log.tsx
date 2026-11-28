@@ -1,6 +1,6 @@
 // A record's Log: the entry box, then its notes and activity events in one list, newest first
 // (timeline.ts), with a filter by kind and a switch for decisions only. Drawn as the Log tab on a
-// job and as a section on a person's or company's page.
+// job and as a section on a person's or company's page; a document's page gets a small one (DocLog).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bot, FileText, Gavel, HardHat, Mail, Pencil, Phone, StickyNote, Trash2, Users, type LucideIcon } from 'lucide-react';
@@ -17,15 +17,16 @@ import { Section } from '../../components/Detail';
 import { deleteNote, partyRef, sameRef } from '../../core/notes/notes';
 import { NOTE_KINDS, type Note, type NoteKind, type RecordRef } from '../../core/notes/types';
 import type { Activity, Job } from '../../data';
-import { isDecision, logOf, type LogShow } from './timeline';
+import { docLogOf, isDecision, logOf, type LogShow } from './timeline';
 import { kindLabel, NoteForm } from './NoteForm';
 import { linkOf, useNotable } from './notable';
 
 const KIND_ICON: Record<NoteKind, LucideIcon> = { note: StickyNote, call: Phone, email: Mail, meeting: Users, 'site visit': HardHat, decision: Gavel };
 const DECISION_TONE = { proposed: STATUS_TONE.pending, decided: STATUS_TONE.done, reversed: STATUS_TONE.void };
 const SHOW: LogShow[] = ['all', ...NOTE_KINDS, 'activity'];
-/** Entries drawn at first, and added by each "Show older". */
+/** Entries drawn at first, and added by each "Show older": on a record's Log, and on a document's page. */
 const PAGE = 50;
+const DOC_PAGE = 5;
 const showLabel = (s: LogShow) => (s === 'all' ? 'Everything' : s === 'activity' ? 'Activity' : `${kindLabel(s)}s`);
 
 /** The Log of one record (a job, person or company): entry box, filters and timeline. */
@@ -162,5 +163,33 @@ export function PartyLog({ partyId }: { partyId: string }) {
         <Log key={partyId} about={about} />
       </div>
     </Section>
+  );
+}
+
+/** The small log on a document's page (`recordSections`): an entry box and its notes, newest first. */
+export function DocLog({ collection, id }: RecordRef) {
+  const { db } = useStore();
+  const notable = useNotable();
+  const [limit, setLimit] = useState(DOC_PAGE);
+  if (!notable.some((n) => n.collection === collection)) return null;
+  const about = { collection, id };
+  const notes = docLogOf(db, about);
+  return (
+    <section className="card mt-4">
+      <div className="card-head"><h2>Log</h2></div>
+      <div className="card-body flex flex-col gap-3">
+        <NoteForm key={id} about={about} compact />
+        {notes.length > 0 && (
+          <ol aria-label="Log" className="flex flex-col gap-2">
+            {notes.slice(0, limit).map((n) => <NoteItem key={n.id} note={n} about={about} />)}
+          </ol>
+        )}
+        {notes.length > limit && (
+          <Button variant="outline" size="sm" className="self-center" onClick={() => setLimit((l) => l + PAGE)}>
+            Show older ({notes.length - limit} more)
+          </Button>
+        )}
+      </div>
+    </section>
   );
 }

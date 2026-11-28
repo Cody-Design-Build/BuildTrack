@@ -19,6 +19,7 @@ import {
 } from '../../core/money-in/invoices';
 import { tone } from '../../colors';
 import { History } from '../../components/History';
+import { RecordSections } from '../../components/RecordSections';
 
 type View = 'lines' | 'document' | 'details';
 const VIEWS: { id: View; label: string }[] = [
@@ -203,6 +204,7 @@ export default function InvoiceDetail() {
 
           {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
           <History match={(a) => a.invoiceId === invoice.id} empty="No history recorded for this invoice yet." />
+          <RecordSections collection="invoices" id={invoice.id} />
         </div>
       )}
     </DocPage>

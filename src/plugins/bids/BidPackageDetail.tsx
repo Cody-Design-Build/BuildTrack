@@ -18,6 +18,7 @@ import { BILL_STAGE_COLOR, billFromAward, billLabel, billMoney, billStage } from
 import { PaidOn } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 import { History } from '../../components/History';
+import { RecordSections } from '../../components/RecordSections';
 import { STATUS_TONE } from '../../colors';
 import { ScopeView } from './ScopeView';
 import { CompareCard } from './CompareCard';
@@ -232,6 +233,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
       )}
 
       <History match={(a) => a.bidPackageId === pkg.id} empty="No history recorded for this package yet." />
+      <RecordSections collection="bidPackages" id={pkg.id} />
 
       {inviting && <InviteDialog pkg={pkg} onClose={() => setInviting(false)} />}
       {entering && <BidDialog pkg={pkg} bid={entering} onClose={() => setEntering(null)} />}
