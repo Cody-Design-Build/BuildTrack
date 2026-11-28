@@ -1,11 +1,13 @@
 // Expenses recorded against a job (e.g. receipts). No screens yet: this plugin only feeds
 // job costing, as actual cost that's already paid.
 import { definePluginBase, type CostEntry } from '../sdk';
+import { sampleExpenses } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.expenses',
   name: 'Expenses',
   description: 'Receipts and other spending on a job, counted as actual cost in job costing.',
+  sample: sampleExpenses,
   collections: ['expenses'],
   costEntries: (db, jobId): CostEntry[] =>
     db.expenses

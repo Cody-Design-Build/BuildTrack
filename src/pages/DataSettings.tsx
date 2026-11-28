@@ -66,7 +66,7 @@ function DataCard() {
       update(() => next);
       setNote('Backup restored.');
     } catch {
-      setNote('That file is not a BuildTrack backup.');
+      setNote('That file is not a BuildTrack backup, or it was saved before BuildTrack went live.');
     }
   };
   return (

@@ -1,84 +1,30 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { seed, withEveryList, sampleBids, sampleBilling, samplePayables, SAMPLE_VENDORS, type Db, type Account, type Person, type Membership, type JobLink, type TeamMember } from './data';
+import type { Db, TeamMember } from './data';
+import { isPreLaunch, readyDb, seed } from './seed';
 import { filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
-import { invoiceTotals } from './plugins/invoices/invoices';
 import { useCloudSync } from './cloud';
 import { uid, initials, colorFor } from './model';
 
-export { localIso, uid, money, pct, meOf, lineCost, linePrice, initials, colorFor } from './model';
-import { isBudgetDb, isLegacy, migrateBudgets, migrateLegacy, migrateSchedule, type PreBudgetDb } from './migrate';
-
 export const KEY = 'buildtrack-db-v6';
-const LEGACY_KEYS = ['buildtrack-db-v5', 'buildtrack-db-v4', 'buildtrack-db-v3'];
 
-/** Parses saved data or a backup file and migrates older records. */
+/** Reads saved data or a backup file (see readyDb in seed.ts). */
 export function parseDb(raw: string): Db {
-  const parsed = JSON.parse(raw) as (Db | ReturnType<typeof migrateLegacy>) & { messages?: unknown };
-  delete parsed.messages; // Drop legacy messages from browser saves and restored backups.
-  const scheduled: unknown = migrateSchedule(isLegacy(parsed) ? migrateLegacy(parsed) : parsed);
-  const db = isBudgetDb(scheduled) ? scheduled : migrateBudgets(scheduled as PreBudgetDb);
-  if (!db.invoices) db.invoices = []; // saved before invoices existed
-  if (!db.payments) addPayments(db);
-  if (!db.bills) addBills(db);
-  if (!db.bidPackages || !db.bids) addBids(db);
-  if (!db.activity) db.activity = seed().activity;
-  return db;
+  const saved = JSON.parse(raw);
+  // Data from the days before go-live can't be converted any more: this browser starts over
+  // with the sample data (loadLocal), and such a backup isn't restored.
+  if (saved && typeof saved === 'object' && isPreLaunch(saved)) throw new Error('saved before BuildTrack went live');
+  return readyDb(saved);
 }
 
-/**
- * Data loaded from the database, made ready for the app: the same upgrades as browser data
- * (e.g. sample records for a newer feature) and every list present.
- */
-export const fromCloud = (loaded: Db): Db => withEveryList(parseDb(JSON.stringify(loaded)));
-
-// Saved before payments were tracked. If the only invoices are the old samples, swap in the
-// fuller sample billing history; otherwise turn each paid invoice into one full payment.
-const OLD_SAMPLE_INVOICES = new Set(['inv-j12-1', 'inv-j12-2', 'inv-j12-3', 'inv-j8-1']);
-function addPayments(db: Db) {
-  db.payments = [];
-  if (db.invoices.every((i) => OLD_SAMPLE_INVOICES.has(i.id))) {
-    Object.assign(db, sampleBilling(db));
-    return;
-  }
-  for (const inv of db.invoices.filter((i) => i.status === 'Paid')) {
-    const date = (inv.statusDates?.Paid ?? inv.date).slice(0, 10);
-    db.payments.push({
-      id: uid('pay'), jobId: inv.jobId, invoiceId: inv.id, date, amount: invoiceTotals(db, inv).amount,
-      method: 'Other', reference: '', notes: 'Recorded before payments were tracked', created: `${date}T12:00:00`,
-    });
-  }
-}
-
-// Saved before vendor bills existed. Sample data gets the sample bills (they only attach to the
-// sample jobs and vendors, so they're skipped for anything else); real data just starts empty.
-function addBills(db: Db) {
-  const isSample = ['v1', 'v3', 'v4', 'v5'].every((id) => db.accounts.some((a) => a.id === id)) && db.jobs.some((j) => j.id === 'j12');
-  const sample = isSample ? samplePayables(db) : { bills: [], payments: [] };
-  db.bills = sample.bills;
-  db.payments = [...db.payments, ...sample.payments];
-}
-
-// Saved before bid packages existed. Sample data gets the extra sample subcontractors and the
-// sample packages (linked to the sample bills); real data just starts empty.
-function addBids(db: Db) {
-  const isSample = ['v1', 'v3', 'v4', 'v5'].every((id) => db.accounts.some((a) => a.id === id)) && db.jobs.some((j) => j.id === 'j12');
-  if (!isSample) {
-    db.bidPackages = [];
-    db.bids = [];
-    return;
-  }
-  db.accounts = [...db.accounts, ...SAMPLE_VENDORS.filter((v) => !db.accounts.some((a) => a.id === v.id))];
-  Object.assign(db, sampleBids(db));
-}
+/** Data loaded from the database, made ready for the app in the same way as browser data. */
+export const fromCloud = (loaded: Db): Db => readyDb(loaded);
 
 /** This browser's saved copy of the data, or the sample data. */
 export function loadLocal(): Db {
   try {
-    for (const key of [KEY, ...LEGACY_KEYS]) {
-      const raw = localStorage.getItem(key);
-      if (raw) return parseDb(raw);
-    }
+    const raw = localStorage.getItem(KEY);
+    if (raw) return parseDb(raw);
   } catch {
     /* ignore */
   }
@@ -153,76 +99,3 @@ export function withTeamMember(db: Db, account: { email: string; name: string } 
   const member: TeamMember = { id: uid('t'), name: account.name, initials: initials(account.name), color: colorFor(account.name), email: account.email };
   return { ...db, team: [...db.team, member] };
 }
-
-export const personName = (p?: Pick<Person, 'firstName' | 'lastName'>) => (p ? `${p.firstName} ${p.lastName}`.trim() : '');
-
-/** A person or an account, seen the same way wherever either can appear (job links, documents, tasks). */
-export interface Party {
-  id: string;
-  kind: 'person' | 'account';
-  name: string;
-  color: string;
-  href: string;
-  person?: Person;
-  account?: Account;
-}
-
-export const partyHref = (kind: Party['kind'], id: string) => (kind === 'person' ? `/people?id=${id}` : `/accounts?id=${id}`);
-
-export function buildLookups(db: Db) {
-  const person = new Map(db.people.map((p) => [p.id, p] as const));
-  const account = new Map(db.accounts.map((a) => [a.id, a] as const));
-  const job = new Map(db.jobs.map((j) => [j.id, j] as const));
-  const team = new Map(db.team.map((t) => [t.id, t] as const));
-  const party = new Map<string, Party>();
-  for (const p of db.people) {
-    const name = personName(p);
-    party.set(p.id, { id: p.id, kind: 'person', name, color: p.color ?? colorFor(name), href: partyHref('person', p.id), person: p });
-  }
-  for (const a of db.accounts) party.set(a.id, { id: a.id, kind: 'account', name: a.name, color: a.color, href: partyHref('account', a.id), account: a });
-
-  const linksByJob = new Map<string, JobLink[]>();
-  const linksByParty = new Map<string, JobLink[]>();
-  for (const l of db.jobLinks) {
-    linksByJob.set(l.jobId, [...(linksByJob.get(l.jobId) ?? []), l]);
-    linksByParty.set(l.partyId, [...(linksByParty.get(l.partyId) ?? []), l]);
-  }
-  const membersOf = new Map<string, Membership[]>();
-  const accountsOf = new Map<string, Membership[]>();
-  for (const m of db.memberships) {
-    membersOf.set(m.accountId, [...(membersOf.get(m.accountId) ?? []), m]);
-    accountsOf.set(m.personId, [...(accountsOf.get(m.personId) ?? []), m]);
-  }
-
-  /** The job's customers: accounts first, then people, so a household or company reads as the customer. */
-  const customers = (jobId: string) =>
-    (linksByJob.get(jobId) ?? [])
-      .filter((l) => l.role === 'Customer')
-      .map((l) => party.get(l.partyId))
-      .filter((p): p is Party => !!p)
-      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'account' ? -1 : 1));
-  /** One name to show for a job's customer, e.g. "Harper Household" or "Maya Harper". */
-  const customerName = (jobId: string) => customers(jobId)[0]?.name ?? '';
-
-  return { person, account, job, team, party, linksByJob, linksByParty, membersOf, accountsOf, customers, customerName };
-}
-
-export type Lookups = ReturnType<typeof buildLookups>;
-
-export function useLookups(): Lookups {
-  const { db } = useStore();
-  return useMemo(() => buildLookups(db), [db]);
-}
-
-export function sameDayLabel(iso: string, now = new Date()) {
-  const d = new Date(iso);
-  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-}
-
-export const timeLabel = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-
-export type { Account, Person, Membership, JobLink };

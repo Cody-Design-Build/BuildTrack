@@ -3,10 +3,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, FileText, Plus, Search } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PageHeader } from '../../components/Layout';
-import { useLookups, useStore, money, uid } from '../../store';
-import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus, type Job } from '../../data';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money, uid, pct } from '../../model';
+import type { Job } from '../../data';
+import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from './types';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { BUDGET_STATUS_COLOR, budgetLabel, cloneBudget, createBudget, linesByBudget, pct, totals } from './budgets';
+import { BUDGET_STATUS_COLOR, budgetLabel, cloneBudget, createBudget, linesByBudget, totals } from './budgets';
 import { tone } from '../../colors';
 
 export const StatusPill = ({ status }: { status: BudgetStatus }) => <Pill label={status} color={BUDGET_STATUS_COLOR[status]} />;

@@ -11,15 +11,17 @@ import { Attachments } from '../../components/Attachments';
 import { BidPackageDocument } from './BidPackageDocument';
 import { fmtDate } from '../../components/Payments';
 import { Button } from '@/components/ui/button';
-import { useLookups, useStore, lineCost, money, uid } from '../../store';
-import type { Bid, BidItem, BidPackage } from '../../data';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { lineCost, money, uid, pct } from '../../model';
+import type { Bid, BidItem, BidPackage } from './types';
 import {
   BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBid, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, editBid,
   editPackage, importItems, inviteEmail, inviteVendors, isPackageOpen, markSent, packageLabel, packageSummary, recordBid, removeBid,
   reopenPackage, unawardBid, vendorEmail,
 } from './bids';
 import { createBill } from '../bills/bills';
-import { budgetLabel, pct } from '../budgets/budgets';
+import { budgetLabel } from '../budgets/budgets';
 import { todayYmd } from '../invoices/invoices';
 import { Pill } from '../budgets/Budgets';
 import { BillTable, isVendor } from '../bills/Bills';

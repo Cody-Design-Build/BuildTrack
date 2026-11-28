@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader } from '../../components/Layout';
-import { useLookups, useStore, money } from '../../store';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money } from '../../model';
 
 export function Documents() {
   const { db } = useStore();

@@ -1,7 +1,9 @@
 // The Bids section on a subcontractor's company page.
 import { Link } from 'react-router-dom';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money } from '../../model';
 import type { Account } from '../../data';
-import { useLookups, useStore, money } from '../../store';
 import { Row, Section } from '../../components/Detail';
 import { Pill } from '../budgets/Budgets';
 import { BID_STATUS_COLOR, bidStatusLabel, packageLabel } from './bids';

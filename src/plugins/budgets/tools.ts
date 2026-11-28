@@ -1,11 +1,9 @@
 // Agent tools for budgets (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkCostCode, checkParty, commit, defineTool, find, findJob, jobCustomer, names, usd, type PluginTools } from '../../agent/sdk';
-import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from '../../data';
-import { uid } from '../../model';
+import { round2, uid } from '../../model';
+import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from './types';
 import { approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, isEditable, jobRollup, linesByBudget, NEXT_STATUSES, openAlternates, setBudgetStatus, totals } from './budgets';
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 const LINE = z.object({
   group: z.string().describe('Section heading on the document, e.g. "Demolition"'),
@@ -31,7 +29,7 @@ function toLines(db: Parameters<typeof checkCostCode>[0], budgetId: string, line
 const summary = (db: Parameters<typeof linesByBudget>[0], id: string) => {
   const b = db.budgets.find((x) => x.id === id)!;
   const t = totals(linesByBudget(db).get(id) ?? []);
-  return { id, label: budgetLabel(b), status: b.status, cost: r2(t.cost), price: r2(t.price) };
+  return { id, label: budgetLabel(b), status: b.status, cost: round2(t.cost), price: round2(t.price) };
 };
 
 export default {
@@ -49,11 +47,11 @@ export default {
         const byBudget = linesByBudget(db);
         return {
           job: job.name,
-          contract: { cost: r2(r.contract.cost), price: r2(r.contract.price), marginPct: r.contract.price ? r2(((r.contract.price - r.contract.cost) / r.contract.price) * 100) : null, approvedBudgets: r.approvedCount },
-          awaitingApproval: { cost: r2(r.pending.cost), price: r2(r.pending.price), budgets: r.pendingCount },
+          contract: { cost: round2(r.contract.cost), price: round2(r.contract.price), marginPct: r.contract.price ? round2(((r.contract.price - r.contract.cost) / r.contract.price) * 100) : null, approvedBudgets: r.approvedCount },
+          awaitingApproval: { cost: round2(r.pending.cost), price: round2(r.pending.price), budgets: r.pendingCount },
           budgets: db.budgets.filter((b) => b.jobId === jobId).map((b) => {
             const t = totals(byBudget.get(b.id) ?? []);
-            return { id: b.id, label: budgetLabel(b), title: b.title, status: b.status, customer: n.party(b.partyId), cost: r2(t.cost), price: r2(t.price), lines: (byBudget.get(b.id) ?? []).length };
+            return { id: b.id, label: budgetLabel(b), title: b.title, status: b.status, customer: n.party(b.partyId), cost: round2(t.cost), price: round2(t.price), lines: (byBudget.get(b.id) ?? []).length };
           }),
         };
       },

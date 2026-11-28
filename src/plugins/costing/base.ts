@@ -1,9 +1,11 @@
 import { definePluginBase } from '../sdk';
+import { sampleCostCodes } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.costing',
   name: 'Job costing',
   description: 'Budget, committed, actual and projected cost for each cost code, with variance and profit.',
+  sample: sampleCostCodes,
   role: { id: 'costing', label: 'Job costing' },
   skills: [
     {

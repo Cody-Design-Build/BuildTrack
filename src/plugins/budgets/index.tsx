@@ -1,6 +1,7 @@
 import { Calculator } from 'lucide-react';
+import { useStore } from '../../store';
+import { money, pct } from '../../model';
 import type { Job } from '../../data';
-import { useStore, money, pct } from '../../store';
 import { SummaryRow } from '../../components/Detail';
 import { definePlugin } from '../sdk';
 import base from './base';

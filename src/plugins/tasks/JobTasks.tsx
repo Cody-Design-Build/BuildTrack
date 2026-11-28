@@ -2,8 +2,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
 import type { Job } from '../../data';
-import { useLookups, useStore } from '../../store';
 import { TaskForm } from '../../components/Forms';
 
 export function JobTasks({ job }: { job: Job }) {

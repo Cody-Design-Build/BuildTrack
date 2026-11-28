@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { partyRemoved } from '../plugins/registry';
 import { Field, Modal } from './Page';
 import { PartyPicker } from './Party';
-import { meOf, useStore, useLookups, uid, personName, colorFor } from '../store';
-import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person, type Task } from '../data';
+import { useStore } from '../store';
+import { useLookups, personName } from '../lookups';
+import { meOf, uid, colorFor } from '../model';
+import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person } from '../data';
+import type { Task } from '../plugins/tasks/types';
 import { Button } from '@/components/ui/button';
 
 export { Field };

@@ -176,7 +176,7 @@ export const baseOf = (rec: InstalledPlugin): PluginBase => pick(rec.manifest, B
 /** BuildTrack's own plugins plus the company's installed ones (bases only). */
 export function allBases(builtIn: PluginBase[], db: Pick<Db, 'installedPlugins'>): PluginBase[] {
   const ids = new Set(builtIn.map((p) => p.id));
-  return [...builtIn, ...(db.installedPlugins ?? []).filter((r) => r?.manifest && !ids.has(r.id)).map(baseOf)];
+  return [...builtIn, ...db.installedPlugins.filter((r) => r?.manifest && !ids.has(r.id)).map(baseOf)];
 }
 
 /** Everything a removed plugin leaves behind: its own lists, and changes to its skills. */

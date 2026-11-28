@@ -2,8 +2,9 @@
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
+import { useStore } from '../../store';
+import { money, pct } from '../../model';
 import type { Job } from '../../data';
-import { useStore, money, pct } from '../../store';
 import { jobCosts, type CostRow } from './costing';
 import { costEntries } from '../registry';
 import { cn } from '@/lib/utils';

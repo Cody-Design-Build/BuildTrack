@@ -1,10 +1,12 @@
 import { definePluginBase } from '../sdk';
 import { bidCostEntries } from './bids';
+import { sampleBids } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.bids',
   name: 'Bids',
   description: 'Bid packages sent to subcontractors, bid comparison, and awards that become bills.',
+  sample: sampleBids,
   requires: ['buildtrack.bills'], // an award creates a draft bill
   collections: ['bidPackages', 'bids'],
   costEntries: bidCostEntries,

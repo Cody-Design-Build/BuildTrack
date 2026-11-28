@@ -2,7 +2,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building2, Check, ChevronsUpDown, Plus, User, X } from 'lucide-react';
-import { useLookups, useStore, initials, personName, type Party } from '../store';
+import { useStore } from '../store';
+import { useLookups, personName, type Party } from '../lookups';
+import { initials } from '../model';
 import { Avatar } from './Layout';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';

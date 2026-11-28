@@ -5,8 +5,9 @@
 // payments cover it. Like invoices, Paid is never set by hand: recording or removing a payment
 // moves the bill between Open and Paid. Payments live in the same table as customer payments,
 // marked with billId instead of invoiceId.
-import type { Activity, Bill, BillLine, BillStatus, Db, Payment } from '../../data';
-import { meOf, localIso, uid } from '../../model';
+import { addDays, meOf, localIso, round2, uid } from '../../model';
+import type { Activity, Db, Payment } from '../../data';
+import type { Bill, BillLine, BillStatus } from './types';
 import { todayYmd } from '../invoices/invoices';
 import type { CostEntry } from '../sdk';
 
@@ -27,8 +28,6 @@ export const BILL_NEXT: Record<BillStatus, BillStatus[]> = {
 
 export const billLabel = (b: Pick<Bill, 'number'>) => `Bill ${b.number}`;
 export const isBillEditable = (b: Pick<Bill, 'status'>) => b.status === 'Draft';
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export const billAmount = (b: Pick<Bill, 'lines'>) => round2(b.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));
 
@@ -85,12 +84,6 @@ export function nextBillNumber(db: Db, jobId: string) {
   const prefix = `${jobId.replace(/\D/g, '') || '1'}-`;
   const seqs = db.bills.filter((b) => b.jobId === jobId && b.number.startsWith(prefix)).map((b) => Number(b.number.slice(prefix.length)));
   return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
-}
-
-function addDays(ymd: string, n: number) {
-  const d = new Date(`${ymd}T12:00:00`);
-  d.setDate(d.getDate() + n);
-  return localIso(d).slice(0, 10);
 }
 
 /** The cost code that matches a vendor's trade ("Electrical" → 11 Electrical), if there is one. */

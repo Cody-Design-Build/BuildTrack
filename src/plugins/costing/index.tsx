@@ -1,5 +1,6 @@
+import { useStore } from '../../store';
+import { money, pct } from '../../model';
 import type { Job } from '../../data';
-import { useStore, money, pct } from '../../store';
 import { SummaryRow } from '../../components/Detail';
 import { costEntries } from '../registry';
 import { definePlugin } from '../sdk';

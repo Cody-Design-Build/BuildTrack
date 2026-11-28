@@ -1,8 +1,9 @@
 // The Bills section on a vendor's company page.
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useStore } from '../../store';
+import { money } from '../../model';
 import type { Account } from '../../data';
-import { useStore, money } from '../../store';
 import { Empty, Section } from '../../components/Detail';
 import { Button } from '@/components/ui/button';
 import { BillTable, NewBillDialog, isVendor } from './Bills';

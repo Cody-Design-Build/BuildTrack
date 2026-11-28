@@ -138,7 +138,7 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
       input: z.object({ name: z.string() }),
       writes: true,
       run: async (ctx, { name }) => {
-        if (!(ctx.db.skills ?? []).some((r) => r.name === name)) throw new Error(`"${name}" hasn't been changed, so there's nothing to reset.`);
+        if (!ctx.db.skills.some((r) => r.name === name)) throw new Error(`"${name}" hasn't been changed, so there's nothing to reset.`);
         await ctx.save(resetSkill(ctx.db, name));
         const isDefault = defaultSkills(ctx.plugins).some((d) => d.name === name);
         return { [isDefault ? 'reset' : 'deleted']: name };

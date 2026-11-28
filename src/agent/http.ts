@@ -7,7 +7,8 @@
 // admins. The server never holds a secret key.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelcontextprotocol/server';
-import { withEveryList, type Db } from '../data';
+import type { Db } from '../data';
+import { readyDb } from '../seed';
 import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
@@ -53,7 +54,7 @@ const unauthorized = (request: Request, error: string, description: string) =>
 export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user']): Promise<AgentContext> {
   const sorts: Sorts = new Map();
   let stored = await loadRecords(sb, company.id, sorts); // what the database holds
-  const db = withEveryList(stored as unknown as Db); // older data may not have every list yet; tools read them all
+  const db = readyDb(stored); // the same as the app: every list, and samples for a list the company has never had
   return {
     db,
     plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)),

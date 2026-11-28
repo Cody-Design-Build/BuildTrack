@@ -5,9 +5,11 @@ import { EditTools } from '../../components/EditTools';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
-import { useLookups, useStore, uid, type Lookups } from '../../store';
+import { useStore } from '../../store';
+import { useLookups, type Lookups } from '../../lookups';
+import { uid } from '../../model';
+import type { ScheduleEntry } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
-import type { ScheduleEntry } from '../../data';
 
 const DAY = 86400000;
 const parse = (s: string) => new Date(s + 'T00:00:00Z').getTime();

@@ -6,7 +6,8 @@ import { LogOut } from 'lucide-react';
 import { LogoMark } from './LogoMark';
 import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, TEAM_DOMAIN } from '../cloud';
 import { KEY, fromCloud, withTeamMember } from '../store';
-import { seed, type Db } from '../data';
+import { seed } from '../seed';
+import type { Db } from '../data';
 
 type State =
   | { step: 'checking' }

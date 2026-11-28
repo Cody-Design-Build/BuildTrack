@@ -1,8 +1,8 @@
 // Agent tools for jobs (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkParty, commit, defineTool, findJob, names, type PluginTools } from '../../agent/sdk';
-import { JOB_ROLES, JOB_STATUSES, type Job, type JobStatus } from '../../data';
 import { localIso, uid } from '../../model';
+import { JOB_ROLES, JOB_STATUSES, type Job, type JobStatus } from '../../data';
 
 const STATUS = z.enum(JOB_STATUSES.map((s) => s.name) as [JobStatus, ...JobStatus[]]);
 

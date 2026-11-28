@@ -7,10 +7,9 @@
 //   Projected  the best guess at the final cost: the committed amount once a bid is awarded,
 //              otherwise the budget, and never less than what's actually been spent
 //   Variance   budget − projected (positive is under budget)
-import type { CostCode } from '../../data';
+import { round2 } from '../../model';
+import type { CostCode } from './types';
 import type { CostEntry } from '../sdk';
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export interface CostRow {
   code: CostCode | null; // null for amounts with no cost code

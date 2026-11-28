@@ -1,8 +1,8 @@
 // Agent tools for vendor bills (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkCostCode, checkParty, commit, defineTool, find, findJob, names, usd, type PluginTools } from '../../agent/sdk';
-import { PAYMENT_METHODS, type Db } from '../../data';
 import { uid } from '../../model';
+import { PAYMENT_METHODS, type Db } from '../../data';
 import { todayYmd } from '../invoices/invoices';
 import { BILL_NEXT, billAmount, billLabel, billMoney, billStage, canMoveBill, createBill, editBill, payables, recordBillPayment, setBillStatus } from './bills';
 

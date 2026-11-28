@@ -1,10 +1,12 @@
 // The customer-facing progress invoice: one section per budget billed (the original proposal,
 // each change order), showing what was billed before, percent complete and what is due now.
 import { Fragment } from 'react';
-import { type Db, type Invoice } from '../../data';
+import type { Lookups } from '../../lookups';
+import { money } from '../../model';
+import type { Db } from '../../data';
+import type { Invoice } from './types';
 import { budgetLabel } from '../budgets/budgets';
 import { invoiceMoney, invoicePayments, invoiceTotals, weightedPct, type InvoiceRow } from './invoices';
-import { money, type Lookups } from '../../store';
 
 const longDate = (ymd?: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const cents = (n: number) => money(n, true);

@@ -5,7 +5,8 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
 } from 'lucide-react';
-import { meOf, useStore } from '../store';
+import { useStore } from '../store';
+import { meOf } from '../model';
 import { tone } from '../colors';
 import { usePlugins } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
