@@ -12,7 +12,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, fmtDate } from '../../model';
 import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
-import { budgetLabel, linesByBudget } from '../budgets/budgets';
+import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
 import {
   INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
   invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, whyNotInvoiceStatus, type InvoiceRow, type InvoiceSection,

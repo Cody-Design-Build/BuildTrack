@@ -15,9 +15,9 @@
 // by hand.
 import { addDays, meOf, linePrice, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
-import type { Budget, BudgetLine } from '../budgets/types';
+import type { Budget, BudgetLine } from '../../core/money-in/types';
 import type { Invoice, InvoiceStatus } from './types';
-import { linesByBudget, totals } from '../budgets/budgets';
+import { linesByBudget, totals } from '../../core/money-in/budgets';
 import { STATUS_TONE } from '../../colors';
 import type { WaitingItem } from '../sdk';
 import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../payable';

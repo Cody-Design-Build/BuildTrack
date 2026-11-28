@@ -1,8 +1,10 @@
-// Sample proposals and change orders. Each job's original proposal, then on 2243 Lincoln three
+// Sample money in.
+//
+// Proposals and change orders. Each job's original proposal, then on 2243 Lincoln three
 // change orders and a credit line, and on 697 Ridge two alternate proposals. Budgets for jobs
 // that aren't there are skipped.
 import type { Db } from '../../data';
-import type { Budget, BudgetLine, CostType } from './types';
+import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type CostType } from './types';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -145,4 +147,16 @@ const LINES: BudgetLine[] = [
 export function sampleBudgets(db: Pick<Db, 'jobs'>): Pick<Db, 'budgets' | 'budgetLines'> {
   const budgets = BUDGETS.filter((b) => db.jobs.some((j) => j.id === b.jobId));
   return { budgets, budgetLines: LINES.filter((l) => budgets.some((b) => b.id === l.budgetId)) };
+}
+
+// Sample cost codes: the usual ones, plus the ones the sample budgets add (when they're there).
+const EXTRA: CostCode[] = [
+  { id: 'cc-kitchen', number: '19', name: 'Kitchen' },
+  { id: 'cc-doors', number: '20', name: 'Doors' },
+  { id: 'cc-walls', number: '21', name: 'Walls' },
+];
+
+export function sampleCostCodes(db: Pick<Db, 'budgetLines'>): Pick<Db, 'costCodes'> {
+  const used = new Set(db.budgetLines.map((l) => l.costCodeId));
+  return { costCodes: [...DEFAULT_COST_CODES, ...EXTRA.filter((c) => used.has(c.id))] };
 }

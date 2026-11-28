@@ -26,7 +26,7 @@ import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contact
 import { buildTask, putTask, setTaskDone } from '../src/plugins/tasks/tasks';
 import { billableBudgets, createInvoice, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/plugins/invoices/invoices';
 import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/plugins/bills/bills';
-import { whyNotBudgetStatus } from '../src/plugins/budgets/budgets';
+import { whyNotBudgetStatus } from '../src/core/money-in/budgets';
 import { awardBid, whyNotAward, whyNotRecordBid } from '../src/plugins/bids/bids';
 
 let failures = 0;

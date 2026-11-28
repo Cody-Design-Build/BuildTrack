@@ -8,6 +8,7 @@ import type { Db, PluginChoices } from '../data';
 import type { CostEntry, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
+import { CORE_AREAS } from '../core/areas';
 
 let builtIn: Plugin[] = [];
 let installed: Plugin[] = [];
@@ -135,14 +136,14 @@ export function jobProgress(db: Db, job: { id: string; progress: number }): numb
   return job.progress;
 }
 
-/** Every file id any installed plugin still uses. */
+/** Every file id core's records and any installed plugin's still use. */
 export function filesInUse(db: Db): string[] {
-  return installed.flatMap((p) => p.filesInUse?.(db) ?? []);
+  return [...CORE_AREAS, ...installed].flatMap((p) => p.filesInUse?.(db) ?? []);
 }
 
-/** Let every installed plugin tidy its records when a person or company is deleted. */
+/** Let core and every installed plugin tidy their records when a person or company is deleted. */
 export function partyRemoved(db: Db, partyId: string): Db {
-  return installed.reduce((d, p) => (p.removeParty ? p.removeParty(d, partyId) : d), db);
+  return [...CORE_AREAS, ...installed].reduce((d, p) => (p.removeParty ? p.removeParty(d, partyId) : d), db);
 }
 
 export function usePluginStatus() {

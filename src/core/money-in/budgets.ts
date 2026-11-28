@@ -1,8 +1,8 @@
-// Budget rules shared by the job page, the budget page and the Budgets list.
+// Budget rules, core's: the Budgets screens and tools, Invoices, Bids and job costing all use them.
 import { meOf, lineCost, linePrice, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus } from './types';
-import type { CostEntry, ScopeGroup, WaitingItem } from '../sdk';
+import type { CostEntry, ScopeGroup, WaitingItem } from '../../plugins/sdk';
 import { STATUS_TONE } from '../../colors';
 
 export const BUDGET_STATUS_COLOR: Record<BudgetStatus, string> = {

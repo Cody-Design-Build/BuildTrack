@@ -8,7 +8,7 @@
 //              otherwise the budget, and never less than what's actually been spent
 //   Variance   budget − projected (positive is under budget)
 import { round2 } from '../../model';
-import type { CostCode } from './types';
+import type { CostCode } from '../../core/money-in/types';
 import type { CostEntry } from '../sdk';
 
 export interface CostRow {

@@ -1,22 +1,14 @@
 import { definePluginBase } from '../sdk';
-import { budgetCostEntries, budgetScopeGroups, unsignedBudgets } from './budgets';
-import { sampleBudgets } from './sample';
+import { budgetCostEntries, budgetScopeGroups, unsignedBudgets } from '../../core/money-in/budgets';
 
 export default definePluginBase({
   id: 'buildtrack.budgets',
   name: 'Budgets',
   description: 'Proposals and change orders: lines with cost and markup, a customer document, signing and approval.',
-  sample: sampleBudgets,
   collections: ['budgets', 'budgetLines'],
   costEntries: budgetCostEntries,
   scopeGroups: budgetScopeGroups,
   waiting: { unsignedOrders: unsignedBudgets },
-  filesInUse: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [b.signedCopy.fileId] : [])),
-  removeParty: (d, id) => ({
-    ...d,
-    budgets: d.budgets.map((x) => (x.partyId === id ? { ...x, partyId: '' } : x)),
-    budgetLines: d.budgetLines.map((x) => (x.vendorId === id ? { ...x, vendorId: '' } : x)),
-  }),
   skills: [
     {
       name: 'proposals-and-change-orders',

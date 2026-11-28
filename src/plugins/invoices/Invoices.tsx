@@ -9,7 +9,7 @@ import { useLookups } from '../../lookups';
 import { money, uid, fmtDate } from '../../model';
 import type { Job } from '../../data';
 import type { Invoice } from './types';
-import { budgetLabel, linesByBudget } from '../budgets/budgets';
+import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
 import { STAGE_COLOR, billableBudgets, createInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoiceStage, jobBilling, type InvoiceStage } from './invoices';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';

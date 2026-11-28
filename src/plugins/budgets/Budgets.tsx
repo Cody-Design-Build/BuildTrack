@@ -8,9 +8,9 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, uid, pct } from '../../model';
 import type { Job } from '../../data';
-import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from './types';
+import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from '../../core/money-in/types';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { BUDGET_STATUS_COLOR, budgetLabel, cloneBudget, createBudget, linesByBudget, totals } from './budgets';
+import { BUDGET_STATUS_COLOR, budgetLabel, cloneBudget, createBudget, linesByBudget, totals } from '../../core/money-in/budgets';
 import { Pill } from '../../components/Status';
 
 export const StatusPill = ({ status }: { status: BudgetStatus }) => <Pill label={status} color={BUDGET_STATUS_COLOR[status]} />;

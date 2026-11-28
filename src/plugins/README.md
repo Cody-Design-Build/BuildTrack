@@ -9,6 +9,8 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
   document once (`Payable`: its list, the link field on a payment, which status takes payments,
   its amount, label and activity wording) and gets payments, paid/owed, Overdue / Partially paid,
   and Paid set automatically. Invoices and Bills both use it; the `payments` list is the kernel's.
+- core areas (`src/core/`): data more than one plugin needs, with its rules. Budgets and cost
+  codes are in `src/core/money-in/` (see "Who owns which data").
 
 Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses and job costing
 each live in a folder here. Each folder has:
@@ -48,7 +50,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `requires`        | Other plugins it needs; it's turned off while any of them is off        |
 | `role`            | Plugins with the same role replace each other; Settings offers a choice |
 | `core`            | Always on                                                               |
-| `collections`     | The `Db` lists it owns; agents can read them while it's on              |
+| `collections`     | The lists agents can read while it's on: its own, or core's it's the way into |
 | `skills`          | Know-how for AI agents, which each company can change (Settings → Agents) |
 
 `filesInUse` and `removeParty` run for every installed plugin, on or off, so turning a plugin
@@ -100,6 +102,16 @@ can read it. Data only one plugin needs is that plugin's alone:
   Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
   saved and synced like core's.
 
+Core's data with rules of its own lives in a core area, `src/core/<area>/`: its types, rules and
+sample records. Budgets and cost codes are in `src/core/money-in/`, and Budgets, Invoices, Bids and
+job costing import its rules directly. An area isn't a plugin: it's always on and Settings →
+Plugins doesn't list it. `src/core/areas.ts` lists the areas with the data hooks that run whatever
+is on (`sample`, `filesInUse`, `removeParty`); their samples come before every plugin's. What
+depends on a plugin being on stays with that plugin, even when core's rules work it out: Budgets
+lists `budgets` and `budgetLines` in `collections` (so agents read them only while it's on) and
+provides costs/v1, scope/v1 and waiting/v1 with core's `budgetCostEntries`, `budgetScopeGroups` and
+`unsignedBudgets`. Core imports no plugin and no React (the agent server runs its rules).
+
 To move a list out of `Db`: add the view to the plugin's `types.ts`, remove the list from `Db`
 and `LISTS`, run `node scripts/module-view.mjs <folder> <View>`, then fix what `npx tsc --noEmit`
 reports outside the plugin. `scripts/data-compat.test.ts` (part of `npm run test:agent`) checks
@@ -107,8 +119,8 @@ that data saved by earlier versions still loads whole.
 
 ## Rules: each decided once
 
-A plugin's rules (`budgets.ts`, `invoices.ts`, `bills.ts`, `bids.ts`…) are pure functions on the
-data. When a change can be refused, the rule has a reason function beside it, e.g.
+Rules (core's `src/core/money-in/budgets.ts`, a plugin's `invoices.ts`, `bills.ts`, `bids.ts`…) are
+pure functions on the data. When a change can be refused, the rule has a reason function beside it, e.g.
 `whyNotAward(db, bidId)`: '' when it's allowed, otherwise the reason. The rule returns the data
 unchanged when there's a reason; screens use it to disable or hide what isn't allowed; agents' tools
 refuse with it (`refuseIf`). So the app and agents can't disagree about what's allowed, or why.
@@ -119,7 +131,9 @@ Generic pieces any plugin needs (dates, `plural`, document numbers, `isVendor` i
 status colours in `src/colors.ts`; `Pill`, `StatusDot`, `History` and file uploads in
 `src/components/`) live in the kernel, never in the plugin that needed them first.
 `npm run test:agent` starts with `scripts/boundaries.test.mjs`, which fails when a plugin imports
-another plugin's files without listing it in `requires`, or the kernel imports a plugin.
+another plugin's files (listing it in `requires` doesn't excuse it; the few imports still to be
+moved are listed there and print as a count), the kernel or core imports a plugin, or core uses
+React. `node scripts/move.mjs <from> <to>` moves a file and updates every import of it.
 
 ## A company's own plugins
 
@@ -146,9 +160,8 @@ To change a plugin without keeping the original, edit its folder directly.
 
 - Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
   and Tasks' aren't (see "Who owns which data"); the rest follow, one area at a time.
-- Two plugins still import another's code instead of a contract, and list it in `requires`:
-  Invoices bills against Budgets' lines (`buildtrack.budgets`), and Bids creates bills and shows
-  them on an award (`buildtrack.bills`).
+- Bids still imports Bills' code: an award creates a bill and lists its bills
+  (`ALLOWED_CROSS_PLUGIN` in `scripts/boundaries.test.mjs`).
 - `src/data.ts` imports each plugin's record types for the `Db` type (above). The boundaries test
   allows only this (and `src/agent/plugins.ts`, the list of plugins' agent tools).
 - These plugins are built into the app. A company can also install its own without rebuilding,

@@ -2,12 +2,12 @@
 import { z } from 'zod';
 import { checkCostCode, checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid } from '../../model';
-import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from './types';
+import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from '../../core/money-in/types';
 import base from './base';
 import {
   approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus, totals,
   whyNotBudgetStatus, whyNotEditBudget,
-} from './budgets';
+} from '../../core/money-in/budgets';
 
 const LINE = z.object({
   group: z.string().describe('Section heading on the document, e.g. "Demolition"'),

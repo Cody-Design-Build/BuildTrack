@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid, todayYmd } from '../../model';
 import { PAYMENT_METHODS, type Db } from '../../data';
-import { budgetLabel, linesByBudget } from '../budgets/budgets';
+import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
 import base from './base';
 import {
   createInvoice, editInvoice, invoiceLabel, invoiceMoney, invoiceSections, invoiceStage, invoiceTotals, jobBilling, recordPayment, setInvoiceStatus,

@@ -3,8 +3,8 @@
 import type { Lookups } from '../../lookups';
 import { linePrice, money } from '../../model';
 import type { Db } from '../../data';
-import { DEFAULT_DISPLAY, type Budget, type BudgetLine } from './types';
-import { approvedBefore, totals } from './budgets';
+import { DEFAULT_DISPLAY, type Budget, type BudgetLine } from '../../core/money-in/types';
+import { approvedBefore, totals } from '../../core/money-in/budgets';
 
 const longDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const cents = (n: number) => money(n, true);
