@@ -21,7 +21,7 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
   changing that one component.
 
 Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses, job costing,
-history and notes (the Log on jobs, people and companies) each live in a folder here. Each folder has:
+history and notes (the Log on jobs, people and companies, and a small log on their documents) each live in a folder here. Each folder has:
 
 - `base.ts`: the plugin without its screens, with `definePluginBase()`: its id, what it needs,
   the records it owns, its contracts and its skills. No React, so the agent server can load it.
@@ -44,6 +44,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `partyActions`    | Buttons at the top of a person's or company's page                      |
 | `partySections`   | Sections beside Documents on a person's or company's page               |
 | `recordActions`   | Buttons at the top of any record's page: a job, person, company or document (gets `collection` and `id`; History uses it) |
+| `recordSections`  | Sections on a document's page, after its Activity, never in its Document view or print (gets `collection` and `id`; Notes' log uses it) |
 | `homeStats`       | Figures at the top of Home (render a `<Stat>`)                          |
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |

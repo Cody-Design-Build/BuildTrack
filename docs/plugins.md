@@ -74,7 +74,7 @@ export default definePlugin({
 });
 ```
 
-Every option a built-in plugin has works here too (`nav`, `routes`, `jobTabs`, `jobSummary`, `accountSections`, `skills`, `requires`, `role`; see [`src/plugins/sdk.ts`](../src/plugins/sdk.ts)). The pieces of other pages (`jobActions`, `jobOverview`, `partyActions`, `partySections`, `recordActions`, `homeStats`, `homeLists`, `quickAdd`) work only for a plugin that runs inside the app: a sandboxed one's frames can't sit in a page header or open a form over the page, so it doesn't get them. A plugin with the same `role` as a built-in one, e.g. `role: { id: 'costing', label: 'Job costing' }`, can replace it: Settings → Plugins then offers the choice.
+Every option a built-in plugin has works here too (`nav`, `routes`, `jobTabs`, `jobSummary`, `accountSections`, `skills`, `requires`, `role`; see [`src/plugins/sdk.ts`](../src/plugins/sdk.ts)). The pieces of other pages (`jobActions`, `jobOverview`, `partyActions`, `partySections`, `recordActions`, `recordSections`, `homeStats`, `homeLists`, `quickAdd`) work only for a plugin that runs inside the app: a sandboxed one's frames can't sit in a page header or open a form over the page, so it doesn't get them. A plugin with the same `role` as a built-in one, e.g. `role: { id: 'costing', label: 'Job costing' }`, can replace it: Settings → Plugins then offers the choice.
 
 At run time the browser maps `'@buildtrack/sdk'`, `'react'` and `'react/jsx-runtime'` to BuildTrack's own copies (`/sdk/*.js`, through the import map in `index.html`), so a plugin carries none of them. The build step is only for JSX, TypeScript and Tailwind classes BuildTrack doesn't already use. A hand-written file with `createElement` needs no build.
 

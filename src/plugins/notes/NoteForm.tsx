@@ -1,30 +1,32 @@
 // The entry box at the top of a Log, and the same form when a note is edited: kind, the date it
 // happened, the text, and the other records it's about (the job's people first, then any record
 // that takes notes, by search).
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useStore } from '../../store';
 import { meOf, todayYmd } from '../../model';
 import { editNote, partyRef, putNote, sameRef, whyNotDecide, whyNotNote, type NoteChanges } from '../../core/notes/notes';
-import { NOTE_KINDS, type Note, type NoteKind, type RecordRef } from '../../core/notes/types';
+import { NOTE_KINDS, type Notable, type Note, type NoteKind, type RecordRef } from '../../core/notes/types';
 import { words } from '../../core/history/describe';
 import type { Db } from '../../data';
 import { linkOf, useNotable } from './notable';
+import { partsOf } from './timeline';
 
 type Decision = NonNullable<Note['decision']>['status'];
 const DECISIONS: Decision[] = ['proposed', 'decided', 'reversed'];
 export const kindLabel = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
 
-/** Records to offer first: a job's people and companies, customers first; a person's or company's jobs and companies or people. */
-function suggested(db: Db, about: RecordRef): RecordRef[] {
+/** Records to offer first: a job's people and companies, customers first; a person's or company's jobs and companies or people; a document's parts (a bid package's bids). */
+function suggested(db: Db, notable: Notable[], about: RecordRef): RecordRef[] {
   if (about.collection === 'jobs') {
     return db.jobLinks
       .filter((l) => l.jobId === about.id)
       .sort((a, b) => Number(b.role === 'Customer') - Number(a.role === 'Customer'))
       .flatMap((l) => partyRef(db, l.partyId));
   }
+  if (about.collection !== 'people' && about.collection !== 'accounts') return partsOf(db, notable, about);
   const jobs = db.jobLinks.filter((l) => l.partyId === about.id).map((l): RecordRef => ({ collection: 'jobs', id: l.jobId }));
   const members = db.memberships.flatMap((m): RecordRef[] =>
     m.personId === about.id ? [{ collection: 'accounts', id: m.accountId }] : m.accountId === about.id ? [{ collection: 'people', id: m.personId }] : [],
@@ -34,9 +36,10 @@ function suggested(db: Db, about: RecordRef): RecordRef[] {
 
 /**
  * Adds a note about `about` (the record whose Log this is), or edits `note`. `onDone` runs after a
- * save or cancel; without it the form stays open, empty, for the next entry.
+ * save or cancel; without it the form stays open, empty, for the next entry. `compact` (a
+ * document's page) offers only the document's parts to link: its job and party are linked anyway.
  */
-export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Note; onDone?: () => void }) {
+export function NoteForm({ about, note, onDone, compact }: { about: RecordRef; note?: Note; onDone?: () => void; compact?: boolean }) {
   const { db, update } = useStore();
   const notable = useNotable();
   const id = useId();
@@ -50,8 +53,9 @@ export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Not
 
   const shown = links.flatMap((r) => linkOf(db, notable, r) ?? []);
   const linked = (r: RecordRef) => sameRef(r, about) || links.some((l) => sameRef(l, r));
-  const offers = suggested(db, about).filter((r, i, all) => !linked(r) && all.findIndex((x) => sameRef(x, r)) === i).flatMap((r) => linkOf(db, notable, r) ?? []);
-  const q = query.trim().toLowerCase();
+  const suggestions = useMemo(() => suggested(db, notable, about), [db, notable, about.collection, about.id]);
+  const offers = suggestions.filter((r, i, all) => !linked(r) && all.findIndex((x) => sameRef(x, r)) === i).flatMap((r) => linkOf(db, notable, r) ?? []);
+  const q = compact ? '' : query.trim().toLowerCase();
   const found = !q
     ? []
     : notable
@@ -121,7 +125,7 @@ export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Not
         />
       </label>
 
-      <div className="flex flex-col gap-2" role="group" aria-label="Also about">
+      {(!compact || shown.length + offers.length > 0) && <div className="flex flex-col gap-2" role="group" aria-label="Also about">
         <span className="field-label">Also about</span>
         <div className="flex flex-wrap items-center gap-1.5">
           {shown.map((l) => (
@@ -138,7 +142,7 @@ export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Not
             </button>
           ))}
         </div>
-        <Input
+        {!compact && <Input
           value={query}
           aria-label="Find a record to link"
           aria-controls={`${id}-found`}
@@ -148,7 +152,7 @@ export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Not
             if (e.key === 'Enter') (e.preventDefault(), found[0] && link(found[0].ref));
             if (e.key === 'Escape' && query) (e.stopPropagation(), setQuery(''));
           }}
-        />
+        />}
         {q && (
           <ul id={`${id}-found`} aria-label="Records to link" className="flex flex-col rounded-md border p-1">
             {found.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">Nothing matches.</li>}
@@ -162,7 +166,7 @@ export function NoteForm({ about, note, onDone }: { about: RecordRef; note?: Not
             ))}
           </ul>
         )}
-      </div>
+      </div>}
 
       <div className="flex items-center justify-end gap-2">
         {why && body.trim() && <p className="mr-auto text-xs text-destructive" role="status">{why}</p>}

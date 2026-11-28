@@ -1,6 +1,6 @@
 # Notes: the Log
 
-The Log lets a person keep a running record on a job, person or company: calls, emails, meetings, site visits, decisions and plain notes, each with the date it happened and the other records it's about, shown newest first together with what happened to the record's documents. They can edit or delete an entry, see its History, filter by kind, and show only decisions.
+The Log lets a person keep a running record on a job, person or company (and a small one on each proposal, change order, invoice, bill and bid package): calls, emails, meetings, site visits, decisions and plain notes, each with the date it happened and the other records it's about, shown newest first together with what happened to the record's documents. They can edit or delete an entry, see its History, filter by kind, and show only decisions.
 
 ## Sub-features
 
@@ -11,12 +11,14 @@ The Log lets a person keep a running record on a job, person or company: calls, 
 - `log-filter` filters by kind (`Show`) or to `Decisions only`.
 - `log-delete` deletes an entry from every page it was on.
 - `log-off` hides every Log when Notes is switched off, and keeps the notes.
+- `log-documents` a small Log card on a document's page: its notes and an entry box, no activity; the note also shows on the document's job and party. A bid package's card offers its bids to link, and shows its bids' notes.
 
 ## How to get to it (user POV)
 
 - Open a job (Jobs, then a job's name), then the `Log` tab.
 - Open a person (People) or company (Accounts): the `Log` section is below Documents.
 - An entry's `Also on` links open the other records' pages, with their own Log.
+- On a bill (`/bills/:id`) or bid package (`/bids/:id`), the `Log` card is below Activity. On a proposal, change order (`/budgets/:id`) or invoice (`/invoices/:id`) it's in the `Details` view, below Activity. Never in the `Document` view or in print.
 
 ## Driving it with bt
 
@@ -32,6 +34,9 @@ Preconditions:
 - **Decisions only.** `bt click --role switch --name "Decisions only"`. Only `Decision, Nov 21, 2026, Dana Cole` remains, and no activity.
 - **Delete.** `bt dialog accept`, then `bt click --in "article:Call, <yesterday>" --role button --name Delete --exact`. `bt count --role article --name "Call, <yesterday>"` prints `0` on the job and on `/accounts?id=c1`; `bt db notes` lists 7.
 - **Notes off.** In `bt goto "/settings?section=plugins"`, `bt click --role switch --name "Notes on"`. On the job, `bt count --in "navigation:Job sections" --role button --name Log --exact` prints `0`; on `/people?id=p1`, `bt count --role list --name Log` prints `0`; `bt db notes` is unchanged. Click the same switch again to turn it back on (both counts print `1`).
+- **A note on a document.** `bt goto /bills/bill-j12-3`. With `F="form:New note"`, `bt select --in "$F" --label Kind --value Call`, `bt fill --in "$F" --label "What happened?" --value "Verify: ..."`, `bt click --in "$F" --role button --name "Add to log"`. The bill's `list:Log` starts with `Call, <today>, Dana Cole`, `Also on` `2243 Lincoln - Remodel` and `Bayline Drywall`; `bt db notes` lists 8, the new one's `about` is `bills bill-j12-3`, `jobs j12`, `accounts v3`. The same article is first on the job's Log and on `/accounts?id=v3`.
+- **A bid's note on its package.** `bt goto /bids/bp-j12-1`, fill the form as above, `bt click --in "$F" --role button --name "Link Bid from Brightline Electric"`, `Add to log`. The article shows `Also on` `Bid from Brightline Electric`.
+- **Not on the document.** On `/invoices/inv-j8-2`, `bt click --role button --name Document --exact`: `bt count --role list --name Log` prints `0`. With Notes off, the four document pages have no `Log` heading.
 - **Proof.** `bt snapshot --in "list:Log" --path notes-log/<step>.aria.txt`, `bt screenshot --path notes-log/<step>.png`, and `bt errors`.
 
 ## Gotchas
@@ -41,6 +46,7 @@ Preconditions:
 - The switch in Settings → Plugins keeps the name `Notes on` whether it's on or off; read `[checked]` in a snapshot.
 - `Show` is remembered in this browser: a run that left it on `Calls` shows only calls next time. `Decisions only` is not remembered.
 - History keeps a change once the data has been still for a moment (400 ms here). An edit saved within that time of adding the note is part of the same change: `History` then lists only `Logged a call …`, with the edited text. Take a snapshot or screenshot between adding and editing.
-- The Log draws 50 entries, then `Show older (N more)`.
+- The Log draws 50 entries, then `Show older (N more)`; a document's Log card draws 5.
+- An invoice opens on `Lines` and a budget on `Lines`: their Log card is only in `Details`. `bt click --role button --name Details --exact` first.
 - Sample dates are fixed in November 2026, so a note dated yesterday sorts by the real date of the run.
 - An entry dated without a time sits at the moment it was written when that was the same day, otherwise at the end of its day: a note dated yesterday goes above yesterday's events.

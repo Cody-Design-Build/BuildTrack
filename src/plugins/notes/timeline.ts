@@ -1,8 +1,8 @@
 // A record's Log: its notes and its activity events in one list, newest first. Activity is merged
 // here when the Log is shown, never copied into notes. Plain code, so agent tools can use it too.
 import type { Activity, Db } from '../../data';
-import { notesAbout } from '../../core/notes/notes';
-import type { Note, NoteKind, RecordRef } from '../../core/notes/types';
+import { notesAbout, sameRef } from '../../core/notes/notes';
+import type { Notable, Note, NoteKind, RecordRef } from '../../core/notes/types';
 
 export type LogEntry = { type: 'note'; at: string; note: Note } | { type: 'activity'; at: string; activity: Activity };
 
@@ -54,4 +54,16 @@ export function logOf(db: Db, ref: RecordRef, show: LogShow = 'all', decisionsOn
   const rank = (e: Sorted) => (e.type === 'note' ? 0 : 1);
   const later = (x: Sorted, y: Sorted) => (y.tie > x.tie ? 1 : y.tie < x.tie ? -1 : 0);
   return out.sort((x, y) => y.at.localeCompare(x.at) || rank(x) - rank(y) || later(x, y)).map(({ tie: _, ...e }) => e as LogEntry);
+}
+
+/** A document's log on its own page: its notes in the Log's order, without activity (the page has its Activity card). A bid's notes are on its package's (rollUp links them). */
+export const docLogOf = (db: Db, ref: RecordRef): Note[] => logOf(db, ref, 'all').flatMap((e) => (e.type === 'note' ? [e.note] : []));
+
+/** The records that belong to this one (a bid package's bids): those of other kinds whose `links` include it. */
+export function partsOf(db: Db, notable: Notable[], ref: RecordRef): RecordRef[] {
+  return notable.flatMap(({ collection, links }) => {
+    if (!links || collection === ref.collection) return [];
+    const list = (db as unknown as Record<string, { id: string }[] | undefined>)[collection] ?? [];
+    return list.filter((r) => links(r, db).some((l) => sameRef(l, ref))).map((r) => ({ collection, id: r.id }));
+  });
 }
