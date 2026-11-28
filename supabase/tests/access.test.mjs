@@ -3,6 +3,7 @@
 // then checks who can see and do what. `npm run test:db`.
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 const DIR = process.argv[2] ?? new URL('../migrations', import.meta.url).pathname;
 const db = new PGlite();
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
@@ -22,8 +23,9 @@ insert into auth.users (id, email, email_confirmed_at) values ('88888888-8888-88
 for (const f of post) await db.exec(readFileSync(`${DIR}/${f}`, 'utf8'));
 await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated; grant select, insert, update, delete on storage.objects to authenticated;`);
 
-const as = async (uid, email, sql, params) => {
-  await db.exec(`reset role; select set_config('test.uid', '${uid}', false), set_config('test.email', '${email}', false); set role authenticated;`);
+// `client`: the OAuth client id on the token (an agent or the CLI); the app's own sessions have none
+const as = async (uid, email, sql, params, client = '') => {
+  await db.exec(`reset role; select set_config('test.uid', '${uid}', false), set_config('test.email', '${email}', false), set_config('test.client_id', '${client}', false), set_config('test.session_id', 'session-${uid}', false); set role authenticated;`);
   try { return (await db.query(sql, params)).rows; } catch (e) { return { error: e.message }; } finally { await db.exec('reset role'); }
 };
 const DAVID = ['11111111-1111-1111-1111-111111111111', 'david@codydesignbuild.com'];
@@ -77,7 +79,6 @@ ok((await db.query(`select data from public.records where company_id = $1 and co
 // ---- invite-only migration (on the two-company state above) ----
 await db.exec(`delete from public.company_members`); // as on live: nobody named yet
 for (const f of late) await db.exec(readFileSync(`${DIR}/${f}`, 'utf8'));
-await db.exec(`grant select, insert, update, delete on all tables in schema public to authenticated;`);
 const own = (await db.query(`select u.email, m.role from public.company_members m join auth.users u on u.id = m.user_id where company_id = $1`, [cdb.id])).rows;
 ok(own.length === 1 && own[0].email === 'david@codydesignbuild.com' && !own.some((o) => o.email.startsWith('fake')) && own[0].role === 'owner', 'existing confirmed codydesignbuild.com account (david) becomes owner; the unconfirmed one does not join');
 ok((await db.query(`select to_regclass('public.allowed_domains') a, to_regclass('public.allowed_emails') b`)).rows.every((r) => !r.a && !r.b), 'allowed lists are gone');
@@ -157,3 +158,111 @@ ok(!(await as(...MEM, `insert into public.records (company_id, collection, id, d
 ok(!(await as(...MEM, `insert into public.records (company_id, collection, id, data) values ('${cdb.id}','$meta','companyName','"Cody"') on conflict (company_id, collection, id) do update set data = excluded.data returning id`)).error, 'a member can still change other settings');
 ok((await as(...WILE, `select id from public.records where collection = 'installedPlugins'`)).length === 0, "other companies can't see a company's plugins");
 ok(!(await as(...DAVID, `delete from public.records where collection = 'installedPlugins' returning id`)).error, 'the owner can remove a plugin');
+// ---- history: every write to records is kept in record_history ----
+const CLAUDE = 'c1a0de00-0000-4000-8000-000000000001';
+const newest = async () => (await db.query(`select * from public.record_history order by seq desc limit 1`)).rows[0];
+const historyCount = async () => (await db.query(`select count(*)::int n from public.record_history`)).rows[0].n;
+const save = (who, change, upserts = [], deletes = [], client = '') =>
+  as(...who, `select public.save_records($1, $2, $3, $4)`, [cdb.id, JSON.stringify(change), JSON.stringify(upserts), JSON.stringify(deletes)], client);
+// the app on main: a plain upsert, no company, no change
+let hr = await as(...DAVID, `insert into public.records (collection, id, data) values ('jobs','h1','{"id":"h1","name":"Oak"}') on conflict (company_id, collection, id) do update set data = excluded.data`);
+ok(!hr.error, "the app's plain upsert still works " + (hr.error ?? ''));
+let h = await newest();
+ok(h.op === 'insert' && h.company_id === cdb.id && h.record_id === 'h1' && h.after.name === 'Oak' && h.before === null && h.by === DAVID[0]
+  && h.client_id === null && h.auth_session === `session-${DAVID[0]}` && h.change_id.startsWith('tx') && h.description === null && h.context === null,
+  'a plain write is recorded as the person, with a change id from its transaction');
+await as(...DAVID, `insert into public.records (collection, id, data, sort) values ('jobs','h2','{"id":"h2"}', 5)`);
+// one change through save_records, by an agent: rename, add with a sort, a setting, and a delete
+hr = await save(DAVID, { id: 'chg-1', description: 'Renamed Oak, added h3, deleted h2', tool: 'update_job', reason: 'asked to' },
+  [{ collection: 'jobs', id: 'h1', data: { id: 'h1', name: 'Oak Ave' }, origin: 'agent' }, { collection: 'jobs', id: 'h3', data: { id: 'h3' }, sort: 2.5, origin: 'agent' }, { collection: '$meta', id: 'companyName', data: 'Cody Design Build Inc.', sort: 0 }],
+  [{ collection: 'jobs', id: 'h2' }], CLAUDE);
+ok(!hr.error, 'save_records runs for a member ' + (hr.error ?? ''));
+let hs = (await db.query(`select * from public.record_history where change_id = 'chg-1' order by seq`)).rows;
+ok(hs.length === 4 && hs.every((x) => x.client_id === CLAUDE && x.by === DAVID[0] && x.description === 'Renamed Oak, added h3, deleted h2'
+  && isDeepStrictEqual(x.context, { tool: 'update_job', reason: 'asked to' })), `one change: its 4 rows carry the change id, description, context and client (${hs.length} rows)`);
+const hdel = hs.find((x) => x.op === 'delete');
+ok(hdel?.record_id === 'h2' && hdel.before.id === 'h2' && hdel.after === null, 'the delete carries the change id and keeps the deleted record');
+const hupd = hs.find((x) => x.op === 'update' && x.record_id === 'h1');
+ok(hupd?.before.name === 'Oak' && hupd.after.name === 'Oak Ave', 'an update keeps the record before and after');
+const sortOf = async (id) => (await db.query(`select sort from public.records where company_id = $1 and collection = 'jobs' and id = $2`, [cdb.id, id])).rows[0]?.sort;
+ok(await sortOf('h3') === 2.5 && await sortOf('h2') === undefined, 'save_records writes the sort it is sent, and deletes');
+await save(DAVID, { id: 'chg-2' }, [{ collection: 'jobs', id: 'h3', data: { id: 'h3', name: 'x' } }]);
+h = await newest();
+ok(await sortOf('h3') === 2.5 && h.change_id === 'chg-2' && h.context === null, 'a row sent without a sort keeps its place');
+// the change belongs to the call only, even inside a bigger transaction
+await db.exec(`select set_config('test.uid', '${DAVID[0]}', false), set_config('test.email', '${DAVID[1]}', false), set_config('test.client_id', '', false); set role authenticated;`);
+await db.transaction(async (tx) => {
+  await tx.query(`select public.save_records($1, '{"id":"chg-3","description":"x"}', '[{"collection":"jobs","id":"h3","data":{"id":"h3","name":"y"}}]')`, [cdb.id]);
+  await tx.query(`update public.records set data = '{"id":"h3","name":"z"}' where company_id = $1 and collection = 'jobs' and id = 'h3'`, [cdb.id]);
+});
+await db.exec('reset role');
+h = await newest();
+ok(h.after.name === 'z' && h.description === null && h.change_id.startsWith('tx') && h.context === null, 'a write after save_records in the same transaction does not inherit its change');
+const n0 = await historyCount();
+await as(...DAVID, `update public.records set sort = 9 where company_id = '${cdb.id}' and collection = 'jobs' and id = 'h3'`);
+await as(...DAVID, `insert into public.records (company_id, collection, id, data) values ('${cdb.id}','jobs','h3','{"id":"h3","name":"z"}') on conflict (company_id, collection, id) do update set data = excluded.data`);
+ok(await historyCount() === n0, 'reordering, or saving a record unchanged, writes no history');
+await as(...MEM, `insert into public.records (company_id, collection, id, data) values ('${cdb.id}','jobs','h4','{"id":"h4"}')`, [], CLAUDE);
+const viaAgent = await newest();
+await as(...MEM, `update public.records set data = '{"id":"h4","name":"a"}' where company_id = '${cdb.id}' and collection = 'jobs' and id = 'h4'`);
+const viaApp = await newest();
+ok(viaAgent.client_id === CLAUDE && viaAgent.by === MEM[0] && viaApp.client_id === null && viaApp.by === MEM[0], 'a token with a client id is recorded with it; one without is recorded with none');
+// who can read and write history
+ok((await as(...OWN, `select * from public.record_history where company_id = $1`, [cdb.id])).length === 0, "another company reads none of a company's history");
+const cdbHistory = (await db.query(`select count(*)::int n from public.record_history where company_id = $1`, [cdb.id])).rows[0].n;
+ok(cdbHistory > 0 && (await as(...MEM, `select * from public.record_history`)).length === cdbHistory, 'a member reads all of their company history');
+const before = JSON.stringify((await db.query(`select * from public.record_history order by seq`)).rows);
+const forged = await as(...MEM, `insert into public.record_history (company_id, collection, record_id, op, change_id) values ($1,'jobs','x','insert','forged')`, [cdb.id]);
+await as(...MEM, `update public.record_history set description = 'x'`);
+await as(...MEM, `delete from public.record_history`);
+await as(...DAVID, `delete from public.record_history`);
+ok(forged.error && JSON.stringify((await db.query(`select * from public.record_history order by seq`)).rows) === before, 'nobody can add, change or delete history from the app, owners included');
+hr = await as(...OWN, `select public.save_records($1, '{"id":"evil"}', '[{"collection":"jobs","id":"evil","data":{},"sort":0}]')`, [cdb.id]);
+ok(hr.error && !(await db.query(`select 1 from public.records where company_id = $1 and id = 'evil'`, [cdb.id])).rows.length, 'another company cannot save into this one through save_records');
+await as(...OWN, `select public.save_records($1, '{"id":"evil"}', '[]', '[{"collection":"jobs","id":"h1"}]')`, [cdb.id]);
+ok((await db.query(`select 1 from public.records where company_id = $1 and collection = 'jobs' and id = 'h1'`, [cdb.id])).rows.length === 1, 'nor delete from it');
+hr = await save(MEM, { id: 'chg-plugin' }, [{ collection: 'jobs', id: 'h5', data: { id: 'h5' }, sort: 0 }, { collection: 'installedPlugins', id: 'hp1', data: { id: 'hp1' }, sort: 0 }]);
+ok(hr.error && !(await db.query(`select 1 from public.records where company_id = $1 and id in ('h5','hp1')`, [cdb.id])).rows.length
+  && !(await db.query(`select 1 from public.record_history where change_id = 'chg-plugin'`)).rows.length, 'a member cannot install a plugin through save_records, and nothing else in that change is written');
+ok(!(await save(DAVID, { id: 'chg-plugin-2' }, [{ collection: 'installedPlugins', id: 'p2', data: { id: 'p2' }, sort: 0 }])).error, 'the owner can');
+ok((await save(DAVID, 'just text', [{ collection: 'jobs', id: 'h6', data: {}, sort: 0 }])).error, 'save_records refuses a change that is not an object');
+// privileges: only what the app needs
+const priv = async (q) => (await db.query(`select ${q} p`)).rows[0].p;
+for (const role of ['anon', 'authenticated']) {
+  ok(!await priv(`has_function_privilege('${role}', 'public.record_history_write()', 'execute')`), `${role} cannot run the history trigger function`);
+  ok(!await priv(`has_sequence_privilege('${role}', 'public.record_history_seq_seq', 'usage')`), `${role} cannot use the history sequence`);
+  ok(!await priv(`has_table_privilege('${role}', 'public.record_history', 'insert, update, delete, truncate')`), `${role} cannot write record_history`);
+}
+for (const fn of ['save_records(uuid, jsonb, jsonb, jsonb)', 'history_clients(uuid)']) {
+  ok(!await priv(`has_function_privilege('anon', 'public.${fn}', 'execute')`), `anon cannot run ${fn}`);
+  ok(await priv(`has_function_privilege('authenticated', 'public.${fn}', 'execute')`), `signed-in people can run ${fn}`);
+}
+ok(!await priv(`has_table_privilege('anon', 'public.record_history', 'select')`), 'anon cannot read record_history');
+await db.exec(`set role anon`);
+const anonRead = await db.query(`select * from public.record_history`).catch((e) => ({ error: e.message }));
+await db.exec('reset role');
+ok(anonRead.error, 'a signed-out request reading record_history is refused');
+// history_clients: names the agents in a company's history
+await db.exec(`insert into auth.oauth_clients (id, client_name, client_uri) values ('${CLAUDE}', 'Claude', 'https://claude.ai'), ('c1a0de00-0000-4000-8000-000000000002', 'Not in history', null)`);
+const claude = [{ client_id: CLAUDE, name: 'Claude', uri: 'https://claude.ai' }];
+ok(isDeepStrictEqual(await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]), claude), "history_clients names the clients in the company's history, and only those");
+ok((await as(...OWN, `select * from public.history_clients($1)`, [cdb.id])).length === 0, 'history_clients returns nothing to a member of another company');
+await db.exec(`create role history_reader nologin bypassrls; grant usage on schema auth, public to history_reader; grant select on public.record_history to history_reader;
+  grant execute on function public.is_company_member(uuid) to history_reader; grant select on auth.oauth_clients to history_reader;
+  alter function public.history_clients(uuid) owner to history_reader;`);
+const allowed = await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]);
+await db.exec(`revoke select on auth.oauth_clients from history_reader`);
+const refused = await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]);
+await db.exec(`alter function public.history_clients(uuid) owner to current_user`);
+ok(isDeepStrictEqual(allowed, claude) && Array.isArray(refused) && refused.length === 0, 'history_clients returns no rows, not an error, when reading the OAuth clients is refused');
+await db.exec(`alter table auth.oauth_clients rename to oauth_clients_gone`);
+const missing = await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]);
+await db.exec(`alter table auth.oauth_clients_gone rename to oauth_clients`);
+ok(Array.isArray(missing) && missing.length === 0, 'and when the OAuth clients table does not exist');
+// deleting a company still works, and takes its history with it
+await as(...OWN, `insert into public.records (company_id, collection, id, data) values ('${nc[0].id}','jobs','n1','{"id":"n1"}')`);
+const ncHistory = async () => (await db.query(`select count(*)::int n from public.record_history where company_id = $1`, [nc[0].id])).rows[0].n;
+const hadHistory = await ncHistory();
+const gone = await db.query(`delete from public.companies where id = $1`, [nc[0].id]).catch((e) => ({ error: e.message }));
+ok(hadHistory === 1 && !gone.error && await ncHistory() === 0 && (await as(...MEM, `select * from public.history_clients($1)`, [cdb.id])).length === 1,
+  'a company can still be deleted; its records and history go with it, and other companies keep theirs ' + (gone.error ?? ''));
