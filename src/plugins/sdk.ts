@@ -184,6 +184,8 @@ export interface Plugin<D extends Db = Db> {
   partyActions?: PageSlot<{ partyId: string }>[];
   /** Sections beside Documents on a person's or company's page. */
   partySections?: PageSlot<{ partyId: string }>[];
+  /** Buttons at the top of any record's page (a job, person, company or document), before the page's own. */
+  recordActions?: PageSlot<{ collection: string; id: string }>[];
   /** Figures at the top of Home (render a <Stat>). */
   homeStats?: PageSlot<object>[];
   /** Cards in Home's side column, above Activity. */
@@ -236,7 +238,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'homeStats' | 'homeLists' | 'quickAdd'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'homeStats' | 'homeLists' | 'quickAdd'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

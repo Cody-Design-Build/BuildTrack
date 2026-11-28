@@ -76,6 +76,7 @@ export default function BillDetail() {
       crumb={vendor?.name ?? 'Bill'}
       title={`${billLabel(bill)}${bill.title ? ` · ${bill.title}` : ''}`}
       docTitle={`Bill ${bill.number}${bill.title ? ` - ${bill.title}` : ''}`}
+      record={{ collection: 'bills', id: bill.id }}
       actions={
         <>
           {bill.status === 'Draft' && <button type="button" className="btn primary" onClick={() => move('Open')}>Approve to pay</button>}

@@ -13,5 +13,6 @@ import invoices from './invoices';
 import bills from './bills';
 import expenses from './expenses';
 import costing from './costing';
+import history from './history';
 
-export const PLUGINS: Plugin[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing];
+export const PLUGINS: Plugin[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history];

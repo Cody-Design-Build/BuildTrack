@@ -95,6 +95,7 @@ export default function InvoiceDetail() {
       crumb={job?.name ?? 'Invoice'}
       title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
       docTitle={`Invoice ${invoice.number}${invoice.title ? ` - ${invoice.title}` : ''}`}
+      record={{ collection: 'invoices', id: invoice.id }}
       actions={
         <>
           {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}

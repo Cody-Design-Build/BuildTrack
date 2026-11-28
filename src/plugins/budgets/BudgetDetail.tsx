@@ -103,6 +103,7 @@ export default function BudgetDetail() {
       crumb={job?.name ?? 'Budget'}
       title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
       docTitle={`${budget.kind} ${budget.number}${budget.title ? ` - ${budget.title}` : ''}`}
+      record={{ collection: 'budgets', id: budget.id }}
       actions={
         <>
           <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>

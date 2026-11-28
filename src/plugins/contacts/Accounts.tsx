@@ -41,6 +41,7 @@ function AccountDetail({ account }: { account: Account }) {
       <PageHeader
         crumb="Accounts"
         title={account.name}
+        record={{ collection: 'accounts', id: account.id }}
         actions={
           <>
             <Button variant="outline" onClick={() => setMembership('new')}><UserPlus /> Add person</Button>

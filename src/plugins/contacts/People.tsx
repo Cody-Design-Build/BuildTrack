@@ -36,6 +36,7 @@ function PersonDetail({ person }: { person: Person }) {
       <PageHeader
         crumb="People"
         title={personName(person)}
+        record={{ collection: 'people', id: person.id }}
         actions={
           <>
             <Button variant="outline" onClick={() => setJobLink('new')}><Wrench /> Add to job</Button>
