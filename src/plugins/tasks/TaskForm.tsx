@@ -4,14 +4,14 @@ import { useState } from 'react';
 import { Actions, Field } from '../../components/Forms';
 import { Modal } from '../../components/Page';
 import { PartyPicker } from '../../components/Party';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
 import { buildTask, putTask } from './tasks';
-import type { Task } from './types';
+import type { Task, TasksDb } from './types';
 
 export function TaskForm({ onClose, task, presetPartyId, presetJobId }: { onClose: () => void; task?: Task; presetPartyId?: string; presetJobId?: string }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [name, setName] = useState(task?.name ?? '');
   const [partyId, setPartyId] = useState(task?.partyId ?? presetPartyId ?? '');

@@ -1,8 +1,11 @@
 // Agent tools for tasks (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkParty, defineTool, find, findJob, names, type PluginTools } from '../../agent/sdk';
+import { checkParty, find, findJob, names, toolsFor, type PluginTools } from '../../agent/sdk';
 import { buildTask, putTask, setTaskDone } from './tasks';
 import base from './base';
+import type { TasksDb } from './types';
+
+const defineTool = toolsFor<TasksDb>();
 
 export default {
   plugin: base.id,

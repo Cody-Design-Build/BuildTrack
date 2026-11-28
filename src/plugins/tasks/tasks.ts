@@ -1,8 +1,7 @@
 // Tasks: built and saved the same way by the task form (TaskForm.tsx) and agents' tools (tools.ts).
 // Pure: no React or browser, so the agent server runs it.
-import type { Db } from '../../data';
 import { uid } from '../../model';
-import type { Task } from './types';
+import type { Task, TasksDb as Db } from './types';
 
 export type TaskFields = Pick<Task, 'name'> & Partial<Omit<Task, 'id' | 'name'>>;
 

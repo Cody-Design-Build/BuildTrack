@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import type { Job } from '../../data';
 import { TaskForm } from './TaskForm';
+import type { TasksDb } from './types';
 
 export function JobTasks({ job }: { job: Job }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [adding, setAdding] = useState(false);
   const tasks = db.tasks.filter((t) => t.jobId === job.id);

@@ -4,7 +4,6 @@ import type { Bill } from './plugins/bills/types';
 import type { Bid, BidPackage } from './plugins/bids/types';
 import type { Expense } from './plugins/expenses/types';
 import type { CostCode } from './plugins/costing/types';
-import type { Task } from './plugins/tasks/types';
 import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
@@ -216,7 +215,6 @@ export interface Db {
   jobs: Job[];
   docs: Doc[];
   team: TeamMember[];
-  tasks: Task[];
   /** Each person's saved look and presets (Settings → Appearance), so they follow them between devices. */
   preferences: Preferences[];
   /** The company's changes to agent skills. */
@@ -238,7 +236,7 @@ type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   bidPackages: true, bids: true, people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, docs: true, team: true,
-  tasks: true, preferences: true, skills: true, installedPlugins: true, pluginProposals: true,
+  preferences: true, skills: true, installedPlugins: true, pluginProposals: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */
 export const LIST_NAMES = Object.keys(LISTS) as ListName[];

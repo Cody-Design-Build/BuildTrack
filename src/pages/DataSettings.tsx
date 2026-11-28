@@ -25,7 +25,6 @@ const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'bills', label: 'bills', what: 'Bills from vendors and subcontractors per job: their invoice number, dates, charges by cost code, status and attachments' },
   { key: 'payments', label: 'payments', what: 'Money received against invoices and paid out against bills (date, amount, method, check or reference number, notes)' },
   { key: 'docs', label: 'documents', what: 'Invoices, bids, subcontractor agreements, purchase orders and bills' },
-  { key: 'tasks', label: 'tasks', what: 'Tasks with the person or account involved, job, due date, type and assignees' },
 ];
 const LAST: (Table & { key: keyof Db })[] = [
   { key: 'activity', label: 'activity', what: 'Document events shown in the Home feed' },

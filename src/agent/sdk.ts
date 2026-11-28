@@ -8,21 +8,21 @@ import type { z } from 'zod';
 import type { Db } from '../data';
 import type { PluginBase } from '../plugins/sdk';
 
-export interface AgentContext {
+export interface AgentContext<D extends Db = Db> {
   /** The company's data, as it was when the request came in. */
-  db: Db;
+  db: D;
   /** The plugins that are on for this company. */
   plugins: PluginBase[];
   company: { id: string; name: string };
   /** Who the agent is acting for. */
   user: { email: string; name: string };
   /** Saves the changes between ctx.db and `next` as the signed-in person, under the same access rules as the app. */
-  save(next: Db): Promise<void>;
+  save(next: D): Promise<void>;
   /** Calls a database function as the signed-in person (team changes go through these, e.g. invite_member). */
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
 }
 
-export interface AgentTool<S extends z.ZodObject = z.ZodObject> {
+export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = Db> {
   /** Letters, numbers and underscores, e.g. 'job_costs'. Unique across all plugins. */
   name: string;
   title: string;
@@ -39,11 +39,17 @@ export interface AgentTool<S extends z.ZodObject = z.ZodObject> {
    * Refuse here, too, when the change isn't allowed (`refuseIf(whyNot…)`), so nobody is asked
    * about something that would fail. The server always calls it before `run`.
    */
-  confirm?(ctx: AgentContext, args: z.infer<S>): string;
-  run(ctx: AgentContext, args: z.infer<S>): unknown | Promise<unknown>;
+  confirm?(ctx: AgentContext<D>, args: z.infer<S>): string;
+  run(ctx: AgentContext<D>, args: z.infer<S>): unknown | Promise<unknown>;
 }
 
-export const defineTool = <S extends z.ZodObject>(t: AgentTool<S>): AgentTool => t as unknown as AgentTool;
+/**
+ * Tools whose `ctx.db` is a plugin's own view of the data (see Db in src/data.ts), for a plugin
+ * with lists of its own: `const defineTool = toolsFor<TasksDb>()`. The data a tool is given always
+ * has every list (src/seed.ts), so it does get that view.
+ */
+export const toolsFor = <D extends Db>() => <S extends z.ZodObject>(t: AgentTool<S, D>): AgentTool => t as unknown as AgentTool;
+export const defineTool = toolsFor<Db>();
 
 /** A plugin's tools, keyed to the plugin they belong to. */
 export interface PluginTools {

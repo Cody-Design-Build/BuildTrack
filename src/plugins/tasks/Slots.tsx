@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, ChevronRight, Hammer, Plus, SquareCheck } from 'lucide-react';
 import { Empty, Row, Section } from '../../components/Detail';
 import { Stat } from '../../components/Stat';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
 import type { Job } from '../../data';
@@ -13,9 +13,10 @@ import { tint } from '../../colors';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card';
 import { TaskForm } from './TaskForm';
+import type { TasksDb } from './types';
 
 function useMyOpenTasks() {
-  const { db } = useStore();
+  const { db } = useStoreOf<TasksDb>();
   const me = meOf(db);
   return db.tasks.filter((t) => !t.done && !!me && t.assignees.includes(me.id));
 }
@@ -32,7 +33,7 @@ export function JobTaskButton({ job }: { job: Job }) {
 }
 
 export function JobOpenTasks({ job, go }: { job: Job; go: (tab: string) => void }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<TasksDb>();
   const tasks = db.tasks.filter((x) => x.jobId === job.id && !x.done);
   return (
     <section className="card">
@@ -61,7 +62,7 @@ export function PartyTaskButton({ partyId }: { partyId: string }) {
 }
 
 export function PartyOpenTasks({ partyId }: { partyId: string }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<TasksDb>();
   const [adding, setAdding] = useState(false);
   const tasks = db.tasks.filter((t) => t.partyId === partyId && !t.done);
   return (
