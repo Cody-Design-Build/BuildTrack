@@ -100,7 +100,7 @@ It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP ver
 
 **Sign-in** is Supabase's OAuth 2.1 server (`auth.oauth_server` in `supabase/config.jsonc`). `/.well-known/oauth-protected-resource/mcp` tells clients to sign in there. Clients register themselves automatically (dynamic client registration), and Supabase sends people to `/oauth/consent` to approve.
 
-**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, their rules files (`budgets.ts`, `invoices.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`, `payable.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app.
+**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, plugins' `invoices.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`, `payable.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app.
 
 ### Adding a tool or skill to a plugin
 

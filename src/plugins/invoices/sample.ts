@@ -2,7 +2,7 @@
 // Jobs whose sample budgets aren't there (or aren't approved) are skipped.
 import { addDays, linePrice, round2 } from '../../model';
 import type { Db } from '../../data';
-import type { BudgetLine } from '../budgets/types';
+import type { BudgetLine } from '../../core/money-in/types';
 import { samplePayments, type SamplePay } from '../samples';
 import type { Invoice } from './types';
 

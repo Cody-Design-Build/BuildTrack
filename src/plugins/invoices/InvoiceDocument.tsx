@@ -5,7 +5,7 @@ import type { Lookups } from '../../lookups';
 import { money } from '../../model';
 import type { Db } from '../../data';
 import type { Invoice } from './types';
-import { budgetLabel } from '../budgets/budgets';
+import { budgetLabel } from '../../core/money-in/budgets';
 import { invoiceMoney, invoicePayments, invoiceTotals, weightedPct, type InvoiceRow } from './invoices';
 
 const longDate = (ymd?: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');

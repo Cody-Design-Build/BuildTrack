@@ -2,6 +2,7 @@
 // ready for the app. No React or browser code: the agent server uses it too.
 import { coreSample, LIST_NAMES, withEveryList, type Db } from './data';
 import { PLUGIN_BASES } from './plugins/bases';
+import { CORE_AREAS } from './core/areas';
 
 type Records = { id: string }[];
 
@@ -20,15 +21,15 @@ export function isPreLaunch(saved: Record<string, unknown>) {
 
 /**
  * Data saved by any version, ready for the app: every list present, and a list the company has
- * never had (a feature newer than its data) filled with the owning plugin's sample records. Each
- * plugin's `sample` skips records for jobs, vendors and budgets that aren't there, so a company's
- * own data gets only empty lists. Pre-launch browser data becomes the sample data.
+ * never had (a feature newer than its data) filled with the sample records of the core area
+ * (src/core/areas.ts) or plugin that keeps it. Each `sample` skips records for jobs, vendors and
+ * budgets that aren't there, so a company's own data gets only empty lists. Pre-launch browser data becomes the sample data.
  */
 export function readyDb(saved: unknown): Db {
   const raw = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
   const missing = new Set<string>(ALL_LISTS.filter((k) => !Array.isArray(raw[k])));
   let db = withEveryList(raw as unknown as Db, ALL_LISTS);
-  for (const p of PLUGIN_BASES) {
+  for (const p of [...CORE_AREAS, ...PLUGIN_BASES]) {
     if (!missing.size) break;
     const sample = p.sample ? (Object.entries(p.sample(db)).filter(([, v]) => Array.isArray(v)) as [keyof Db, Records][]) : [];
     if (!sample.some(([k]) => missing.has(k))) continue;
@@ -44,5 +45,5 @@ export function readyDb(saved: unknown): Db {
   return db;
 }
 
-/** The sample data: the core records plus every plugin's samples. */
+/** The sample data: the core records plus every core area's and plugin's samples. */
 export const seed = (): Db => readyDb(coreSample());

@@ -8,7 +8,7 @@ import base from './base';
 import Budgets, { JobBudgets } from './Budgets';
 import BudgetDetail from './BudgetDetail';
 import { VendorBudgetLines } from './VendorBudgetLines';
-import { jobRollup } from './budgets';
+import { jobRollup } from '../../core/money-in/budgets';
 
 function Summary({ job }: { job: Job }) {
   const { db } = useStore();
