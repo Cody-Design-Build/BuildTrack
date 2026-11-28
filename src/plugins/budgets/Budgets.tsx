@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, FileText, Plus, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, FileText, Plus } from 'lucide-react';
+import { SearchInput } from '../../components/Detail';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { PageHeader } from '../../components/Layout';
 import { useStore } from '../../store';
@@ -299,10 +300,7 @@ export default function Budgets() {
         defaultSort={{ key: 'updated', dir: -1 }}
         toolbar={
           <>
-            <label className="relative flex items-center">
-              <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
-              <input className="b-input h-8 w-56 rounded-md border pl-8" placeholder="Search budgets" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search budgets" />
-            </label>
+            <SearchInput compact value={q} onChange={setQ} placeholder="Search budgets" />
             <select className="btn select-btn" value={kind} onChange={(e) => setKind(e.target.value as BudgetKind | '')} aria-label="Type">
               <option value="">All types</option>
               {BUDGET_KINDS.map((k) => <option key={k}>{k}</option>)}

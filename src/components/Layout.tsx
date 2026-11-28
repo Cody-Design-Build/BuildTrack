@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -342,9 +342,9 @@ export function PageHeader({ crumb, ...rest }: { crumb?: string; title: string; 
 }
 
 /** A whole page laid out the usual way: the title block, then the content with the usual spacing. */
-export function Page({ title, crumb, actions, narrow, children }: { title: string; crumb?: string; actions?: ReactNode; narrow?: boolean; children: ReactNode }) {
+export function Page({ title, crumb, actions, children, ...view }: { title: string; crumb?: string; actions?: ReactNode; children: ReactNode } & Omit<ComponentProps<typeof PageView>, 'header' | 'children'>) {
   return (
-    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} />} narrow={narrow}>
+    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} />} {...view}>
       {children}
     </PageView>
   );

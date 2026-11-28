@@ -41,12 +41,26 @@ export function PageHeaderView({ crumb, title, actions, home }: { crumb: string;
   );
 }
 
-/** A whole page: its title block (`header`), then the content with the usual spacing. */
-export function PageView({ header, narrow, children }: { header: ReactNode; narrow?: boolean; children: ReactNode }) {
+/**
+ * A whole page: its title block (`header`), an optional bar under it, then the content with the
+ * usual spacing (`plain` leaves the content unspaced, for pages that lay it out themselves).
+ * `after` goes after the content: dialogs and anything portalled out of the page.
+ */
+export function PageView({ header, bar, narrow, plain, className, after, children }: {
+  header: ReactNode;
+  bar?: ReactNode;
+  narrow?: boolean;
+  plain?: boolean;
+  className?: string;
+  after?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <div className="page scroll">
+    <div className={cn('page scroll', className)}>
       {header}
-      <div className={cn('detail flex flex-col gap-4', narrow && 'narrow')}>{children}</div>
+      {bar}
+      <div className={plain ? 'detail' : cn('detail flex flex-col gap-4', narrow && 'narrow')}>{children}</div>
+      {after}
     </div>
   );
 }

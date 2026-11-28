@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Maximize, RefreshCw, Plus, Settings, ArrowUpRight, FileText, Hammer, ChevronRight, Wrench, Receipt, Target, SquareCheck, type LucideIcon } from 'lucide-react';
+import { Maximize, RefreshCw, Plus, Settings, ArrowUpRight, FileText, Hammer, ChevronRight, Wrench, Receipt, Target, SquareCheck } from 'lucide-react';
+import { Stat } from '../../components/Stat';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf, money, sameDayLabel, timeLabel } from '../../model';
@@ -10,7 +11,7 @@ import { QuickAdd } from '../../components/QuickAdd';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -19,27 +20,6 @@ import { tint } from '../../colors';
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-}
-
-function Stat({ label, value, sub, icon: Icon, to }: { label: string; value: string; sub: string; icon: LucideIcon; to: string }) {
-  return (
-    <Link to={to} className="group outline-none">
-      <Card className="gap-3 py-5 transition-shadow group-hover:shadow-md group-focus-visible:ring-[3px] group-focus-visible:ring-ring/40">
-        <CardHeader className="px-5">
-          <CardDescription className="font-medium">{label}</CardDescription>
-          <CardAction>
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Icon className="size-4" />
-            </span>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="px-5">
-          <div className="truncate text-xl font-semibold tracking-tight tabular-nums text-foreground sm:text-2xl">{value}</div>
-          <p className="mt-1 text-xs text-muted-foreground">{sub}</p>
-        </CardContent>
-      </Card>
-    </Link>
-  );
 }
 
 interface Row {
@@ -179,7 +159,8 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4 xl:grid-cols-[repeat(4,minmax(0,1fr))]">
+      {/* three across on wide screens when Open invoices is hidden, and the last one full width on phones */}
+      <div className={cn('mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4', openInvoices ? 'xl:grid-cols-[repeat(4,minmax(0,1fr))]' : 'xl:grid-cols-[repeat(3,minmax(0,1fr))] [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1')}>
         <Stat label="Active contracts" value={sum(activeCustomerJobs.map((j) => j.total))} sub={`${activeCustomerJobs.length} jobs underway`} icon={Wrench} to="/jobs" />
         {openInvoices && <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/invoices" />}
         <Stat label="Pipeline" value={sum(leads.map((j) => j.projectedCost))} sub={`${leads.length} leads & estimates`} icon={Target} to="/jobs" />

@@ -55,11 +55,30 @@ export function BackLink({ to, children }: { to: string; children: ReactNode }) 
   );
 }
 
-export function SearchInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+/**
+ * A search box. `label` names it for screen readers (the placeholder, unless given). `compact` is
+ * the small one that sits in a list page's toolbar beside its filters.
+ */
+export function SearchInput({ value, onChange, placeholder, label = placeholder, compact, className }: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  label?: string;
+  compact?: boolean;
+  className?: string;
+}) {
+  if (compact) {
+    return (
+      <label className={cn('relative flex items-center', className)}>
+        <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" />
+        <input className="b-input h-8 w-56 rounded-md border pl-8" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} />
+      </label>
+    );
+  }
   return (
-    <div className="relative w-full sm:max-w-xs">
+    <div className={cn('relative w-full sm:max-w-xs', className)}>
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} className="bg-card pl-8" />
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} className="bg-card pl-8" />
     </div>
   );
 }

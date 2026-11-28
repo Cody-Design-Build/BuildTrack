@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, ChevronDown, ChevronRight, ArrowRight, Search, User, MapPin, Columns3, List, Eye, EyeOff } from 'lucide-react';
+import { Plus, ChevronDown, ChevronRight, ArrowRight, User, MapPin, Columns3, List, Eye, EyeOff } from 'lucide-react';
+import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { JobForm } from '../../components/Forms';
 import { useStore } from '../../store';
@@ -11,7 +12,6 @@ import JobDetail from './JobDetail';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusDot } from '../../components/Status';
@@ -150,10 +150,7 @@ export default function Jobs() {
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="relative flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search jobs" className="bg-card pl-8" aria-label="Search jobs" />
-        </div>
+        <SearchInput value={q} onChange={setQ} placeholder="Search jobs" className="w-auto flex-1" />
         {view === 'kanban' && (
           <Button variant="outline" className={cn('sm:ml-auto', hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
             {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}

@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Banknote, Lock, Printer, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
+import { Banknote, Lock, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
-import { PageHeader } from '../../components/Layout';
+import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
-import { Segmented, useRememberedChoice } from '../../components/DocLayout';
+import { useRememberedChoice } from '../../components/DocLayout';
 import { InvoiceDocument } from './InvoiceDocument';
 import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
@@ -47,23 +46,10 @@ export default function InvoiceDetail() {
   const nav = useNavigate();
   const [paying, setPaying] = useState(false);
   const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document', 'details'], 'lines', (v) => v !== 'details');
-  useEffect(() => {
-    const prev = document.title;
-    const inv = db.invoices.find((x) => x.id === id);
-    if (inv) document.title = `Invoice ${inv.number}${inv.title ? ` - ${inv.title}` : ''} - ${db.companyName}`;
-    return () => { document.title = prev; };
-  }, [db, id]);
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
   const invoice = db.invoices.find((x) => x.id === id);
-  if (!invoice) {
-    return (
-      <div className="page scroll">
-        <PageHeader title="Invoice not found" />
-        <div className="detail"><p className="muted">This invoice doesn't exist. It may have been deleted. <Link to="/invoices" className="text-primary hover:underline">See all invoices</Link></p></div>
-      </div>
-    );
-  }
+  if (!invoice) return <DocNotFound noun="Invoice" list="/invoices" listLabel="invoices" />;
   const job = L.job.get(invoice.jobId);
   const editable = isInvoiceEditable(invoice);
   const t = invoiceTotals(db, invoice, byBudget);
@@ -106,127 +92,120 @@ export default function InvoiceDetail() {
   };
 
   return (
-    <div className="page scroll job-page">
-      <PageHeader
-        crumb={job?.name ?? 'Invoice'}
-        title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => window.print()}><Printer size={14} /> Print / PDF</button>
-            {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
-            {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
-          </>
-        }
-      />
-      <div className="j-bar flex-wrap">
-        <Link to={`/jobs?job=${invoice.jobId}&tab=invoices`} className="back-link"><ArrowLeft size={14} /> {job?.name ?? 'Job'} invoices</Link>
-        <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
-        {stage !== invoice.status && <span className="text-xs font-medium" style={{ color: tone(STAGE_COLOR[stage]) }}>{stage}</span>}
-        {m.lastPaid && (
-          <span className="text-xs font-medium">
-            {invoice.status === 'Paid' ? `Paid in full ${fmtDate(m.lastPaid)}` : `Last payment ${fmtDate(m.lastPaid)}`}
-          </span>
-        )}
-        {!editable && (
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={12} /> Locked{invoice.status === 'Sent' ? ' · sent to the customer' : ''}</span>
-        )}
-        <span className="grow" />
-        <Segmented label="View" options={VIEWS} value={view} onChange={setView} />
-      </div>
-
-      <div className="detail">
-        {view === 'lines' && (
-          <div className="b-wrap">
-            {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
-            <div className="toolbar b-toolbar flex-wrap">
-              <span className="text-sm text-muted-foreground">
-                Contract <b className="text-foreground tabular-nums">{money(t.value)}</b>
-                <span className="mx-2">·</span>Previously billed <b className="text-foreground tabular-nums">{money(t.previous)}</b>
-                <span className="mx-2">·</span>Balance to finish <b className="text-foreground tabular-nums">{money(t.remaining)}</b>
-              </span>
-              <span className="grow" />
-              <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
-            </div>
-            {t.sections.map((s) => <SectionTable key={s.budget.id} section={s} editable={editable} setPct={setPct} />)}
-            {t.sections.length === 0 && (
-              <div className="card b-empty">
-                <p>Nothing on this invoice yet. Choose which approved proposals and change orders it bills on the Details tab.</p>
-                <button type="button" className="btn primary" onClick={() => setView('details')}>Open details</button>
-              </div>
-            )}
-
+    <DocPage
+      crumb={job?.name ?? 'Invoice'}
+      title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
+      docTitle={`Invoice ${invoice.number}${invoice.title ? ` - ${invoice.title}` : ''}`}
+      actions={
+        <>
+          {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
+          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+        </>
+      }
+      back={{ to: `/jobs?job=${invoice.jobId}&tab=invoices`, label: `${job?.name ?? 'Job'} invoices` }}
+      status={
+        <>
+          <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
+          {stage !== invoice.status && <span className="text-xs font-medium" style={{ color: tone(STAGE_COLOR[stage]) }}>{stage}</span>}
+          {m.lastPaid && (
+            <span className="text-xs font-medium">
+              {invoice.status === 'Paid' ? `Paid in full ${fmtDate(m.lastPaid)}` : `Last payment ${fmtDate(m.lastPaid)}`}
+            </span>
+          )}
+          {!editable && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={12} /> Locked{invoice.status === 'Sent' ? ' · sent to the customer' : ''}</span>
+          )}
+        </>
+      }
+      views={VIEWS}
+      view={view}
+      onView={setView}
+      printable={<InvoiceDocument invoice={invoice} db={db} L={L} />}
+      documentOptions={
+        <label className="mb-3 inline-flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Customer sees</span>
+          <select className="b-input w-auto rounded-md border" value={invoice.detail} disabled={!editable} onChange={(e) => edit(() => ({ detail: e.target.value as Invoice['detail'] }))}>
+            <option value="lines">Every line</option>
+            <option value="groups">Group totals</option>
+          </select>
+        </label>
+      }
+      dialogs={paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
+    >
+      {view === 'lines' && (
+        <div className="b-wrap">
+          {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
+          <div className="toolbar b-toolbar flex-wrap">
+            <span className="text-sm text-muted-foreground">
+              Contract <b className="text-foreground tabular-nums">{money(t.value)}</b>
+              <span className="mx-2">·</span>Previously billed <b className="text-foreground tabular-nums">{money(t.previous)}</b>
+              <span className="mx-2">·</span>Balance to finish <b className="text-foreground tabular-nums">{money(t.remaining)}</b>
+            </span>
+            <span className="grow" />
+            <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
           </div>
-        )}
-
-        {view === 'document' && (
-          <>
-            <label className="mb-3 inline-flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Customer sees</span>
-              <select className="b-input w-auto rounded-md border" value={invoice.detail} disabled={!editable} onChange={(e) => edit(() => ({ detail: e.target.value as Invoice['detail'] }))}>
-                <option value="lines">Every line</option>
-                <option value="groups">Group totals</option>
-              </select>
-            </label>
-            <div className="bt-doc-col">
-              <InvoiceDocument invoice={invoice} db={db} L={L} />
+          {t.sections.map((s) => <SectionTable key={s.budget.id} section={s} editable={editable} setPct={setPct} />)}
+          {t.sections.length === 0 && (
+            <div className="card b-empty">
+              <p>Nothing on this invoice yet. Choose which approved proposals and change orders it bills on the Details tab.</p>
+              <button type="button" className="btn primary" onClick={() => setView('details')}>Open details</button>
             </div>
-          </>
-        )}
+          )}
 
-        {view === 'details' && (
-          <div className="b-wrap max-w-4xl">
+        </div>
+      )}
+
+      {view === 'details' && (
+        <div className="b-wrap max-w-4xl">
+          <section className="card mb-4">
+            <div className="card-body grid gap-3 sm:grid-cols-2">
+              <Field label="Title">
+                {editable ? <TextCell value={invoice.title} label="Title" placeholder="e.g. Progress billing — December" onSave={(v) => edit(() => ({ title: v }))} /> : <div className="py-1.5">{invoice.title || <span className="muted">Untitled</span>}</div>}
+              </Field>
+              <Field label="Bill to">
+                {editable ? (
+                  <select className="b-input" value={invoice.partyId} onChange={(e) => edit(() => ({ partyId: e.target.value }))}>
+                    <option value="">—</option>
+                    {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                ) : <div className="py-1.5">{L.party.get(invoice.partyId)?.name ?? '—'}</div>}
+              </Field>
+              <Field label="Invoice date">
+                {editable ? <input type="date" className="b-input" value={invoice.date} onChange={(e) => e.target.value && edit(() => ({ date: e.target.value }))} /> : <div className="py-1.5">{invoice.date}</div>}
+              </Field>
+              <Field label="Due">
+                {editable ? <input type="date" className="b-input" value={invoice.due} onChange={(e) => e.target.value && edit(() => ({ due: e.target.value }))} /> : <div className="py-1.5">{invoice.due}</div>}
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Notes on the invoice">
+                  {editable ? <NotesBox value={invoice.notes} onSave={(v) => edit(() => ({ notes: v }))} /> : <div className="whitespace-pre-wrap py-1.5">{invoice.notes || <span className="muted">No notes</span>}</div>}
+                </Field>
+              </div>
+            </div>
+          </section>
+
+          {editable && (
             <section className="card mb-4">
-              <div className="card-body grid gap-3 sm:grid-cols-2">
-                <Field label="Title">
-                  {editable ? <TextCell value={invoice.title} label="Title" placeholder="e.g. Progress billing — December" onSave={(v) => edit(() => ({ title: v }))} /> : <div className="py-1.5">{invoice.title || <span className="muted">Untitled</span>}</div>}
-                </Field>
-                <Field label="Bill to">
-                  {editable ? (
-                    <select className="b-input" value={invoice.partyId} onChange={(e) => edit(() => ({ partyId: e.target.value }))}>
-                      <option value="">—</option>
-                      {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  ) : <div className="py-1.5">{L.party.get(invoice.partyId)?.name ?? '—'}</div>}
-                </Field>
-                <Field label="Invoice date">
-                  {editable ? <input type="date" className="b-input" value={invoice.date} onChange={(e) => e.target.value && edit(() => ({ date: e.target.value }))} /> : <div className="py-1.5">{invoice.date}</div>}
-                </Field>
-                <Field label="Due">
-                  {editable ? <input type="date" className="b-input" value={invoice.due} onChange={(e) => e.target.value && edit(() => ({ due: e.target.value }))} /> : <div className="py-1.5">{invoice.due}</div>}
-                </Field>
-                <div className="sm:col-span-2">
-                  <Field label="Notes on the invoice">
-                    {editable ? <NotesBox value={invoice.notes} onSave={(v) => edit(() => ({ notes: v }))} /> : <div className="whitespace-pre-wrap py-1.5">{invoice.notes || <span className="muted">No notes</span>}</div>}
-                  </Field>
-                </div>
+              <div className="card-head"><h2>Billing against</h2></div>
+              <div className="card-body">
+                {choices.length === 0 && <p className="text-sm text-muted-foreground">This job has no approved proposals or change orders yet. Approve one to bill against it.</p>}
+                {choices.map((b) => (
+                  <label key={b.id} className="flex items-center gap-2 py-0.5 text-sm">
+                    <input type="checkbox" checked={invoice.budgetIds.includes(b.id)} onChange={(e) => toggleBudget(b.id, e.target.checked)} />
+                    <span className="font-medium">{budgetLabel(b)}</span>
+                    {b.title && <span className="text-muted-foreground">· {b.title}</span>}
+                    {b.status !== 'Approved' && <span className="text-xs text-destructive">({b.status.toLowerCase()})</span>}
+                  </label>
+                ))}
               </div>
             </section>
+          )}
 
-            {editable && (
-              <section className="card mb-4">
-                <div className="card-head"><h2>Billing against</h2></div>
-                <div className="card-body">
-                  {choices.length === 0 && <p className="text-sm text-muted-foreground">This job has no approved proposals or change orders yet. Approve one to bill against it.</p>}
-                  {choices.map((b) => (
-                    <label key={b.id} className="flex items-center gap-2 py-0.5 text-sm">
-                      <input type="checkbox" checked={invoice.budgetIds.includes(b.id)} onChange={(e) => toggleBudget(b.id, e.target.checked)} />
-                      <span className="font-medium">{budgetLabel(b)}</span>
-                      {b.title && <span className="text-muted-foreground">· {b.title}</span>}
-                      {b.status !== 'Approved' && <span className="text-xs text-destructive">({b.status.toLowerCase()})</span>}
-                    </label>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
-            <History match={(a) => a.invoiceId === invoice.id} empty="No history recorded for this invoice yet." />
-          </div>
-        )}
-      </div>
-      {paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
-      {createPortal(<div className="print-only"><InvoiceDocument invoice={invoice} db={db} L={L} /></div>, document.body)}
-    </div>
+          {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
+          <History match={(a) => a.invoiceId === invoice.id} empty="No history recorded for this invoice yet." />
+        </div>
+      )}
+    </DocPage>
   );
 }
 
