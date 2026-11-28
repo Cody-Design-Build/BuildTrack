@@ -1,9 +1,10 @@
 // Draws any document (src/core/documents/model.ts) black on white: on its page's Document view
 // and, through DocPage, as the printed copy. The only place a document's look is decided.
 import { money } from '../model';
-import { longDate, type DocCell, type DocColumn, type DocumentModel } from '../core/documents/model';
+import { longDate, type DocBody, type DocCell, type DocColumn, type DocRow, type DocumentModel } from '../core/documents/model';
 
 const cents = (n: number) => money(n, true);
+const numeric = (c: DocColumn) => c.type === 'money' || c.type === 'percent';
 
 function Cell({ column, value }: { column: DocColumn; value: DocCell }) {
   switch (column.type) {
@@ -13,11 +14,52 @@ function Cell({ column, value }: { column: DocColumn; value: DocCell }) {
       return <td className="bd-muted">{value}</td>;
     case 'money':
       return <td className="bd-num">{cents(Number(value))}</td>;
+    case 'percent':
+      return <td className="bd-num">{`${Math.round(Number(value) * 10) / 10}%`}</td>;
   }
 }
 
+function Row({ row, columns }: { row: DocRow; columns: DocColumn[] }) {
+  switch (row.kind) {
+    case 'line':
+      return <tr>{row.cells.map((v, c) => <Cell key={c} column={columns[c]} value={v} />)}</tr>;
+    case 'heading':
+      return <tr className="bd-group"><td colSpan={columns.length}>{row.text}{row.title ? ` · ${row.title}` : ''}</td></tr>;
+    case 'subheading':
+      return <tr className="bd-subgroup"><td colSpan={columns.length}>{row.text}</td></tr>;
+    case 'subtotal': {
+      const tail = columns.slice(columns.length - row.cells.length);
+      const span = columns.length - row.cells.length;
+      return (
+        <tr className="bd-subtotal">
+          <td colSpan={span > 1 ? span : undefined}>{row.of} subtotal</td>
+          {row.cells.map((v, c) => <Cell key={c} column={tail[c]} value={v} />)}
+        </tr>
+      );
+    }
+  }
+}
+
+function Body({ body, kind }: { body: DocBody; kind: DocumentModel['kind'] }) {
+  if (body.kind === 'empty') return <p className="bd-muted bd-empty">{body.text}</p>;
+  const { columns, sections } = body;
+  return (
+    <table className={'bd-lines' + (kind === 'invoice' ? ' bd-invoice' : '')}>
+      <thead>
+        <tr>
+          {columns.map((c) => <th key={c.label} className={numeric(c) ? 'bd-num' : undefined}>{c.label}</th>)}
+        </tr>
+      </thead>
+      {sections.map((rows, s) => (
+        <tbody key={s}>
+          {rows.map((r, i) => <Row key={i} row={r} columns={columns} />)}
+        </tbody>
+      ))}
+    </table>
+  );
+}
+
 export function DocumentView({ doc }: { doc: DocumentModel }) {
-  const { columns, sections } = doc.table;
   return (
     <article className="budget-doc" aria-label={`${doc.name} document`}>
       {doc.stamp && <div className={'bd-stamp' + (doc.stamp === 'Paid' ? ' bd-stamp-paid' : '')} aria-hidden>{doc.stamp}</div>}
@@ -51,18 +93,7 @@ export function DocumentView({ doc }: { doc: DocumentModel }) {
       {doc.title && <h2 className="bd-title">{doc.title}</h2>}
       {doc.notes && <p className="bd-notes">{doc.notes}</p>}
 
-      <table className="bd-lines">
-        <thead>
-          <tr>
-            {columns.map((c) => <th key={c.label} className={c.type === 'money' ? 'bd-num' : undefined}>{c.label}</th>)}
-          </tr>
-        </thead>
-        {sections.map((rows, s) => (
-          <tbody key={s}>
-            {rows.map((r, i) => <tr key={i}>{r.cells.map((v, c) => <Cell key={c} column={columns[c]} value={v} />)}</tr>)}
-          </tbody>
-        ))}
-      </table>
+      <Body body={doc.body} kind={doc.kind} />
 
       <div className="bd-keep">
         <section className="bd-totals">

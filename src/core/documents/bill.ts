@@ -18,6 +18,7 @@ export function billDocument(db: Db, bill: Bill): DocumentModel {
   const owed = pays.length ? m.balance : m.amount;
 
   return {
+    kind: 'bill',
     name: billLabel(bill),
     type: 'Bill',
     stamp: bill.status === 'Open' ? undefined : bill.status,
@@ -34,13 +35,14 @@ export function billDocument(db: Db, bill: Bill): DocumentModel {
     ],
     title: bill.title,
     notes: bill.notes,
-    table: {
+    body: {
+      kind: 'table',
       columns: [
         { label: 'Description', type: 'text' },
         { label: 'Cost code', type: 'note' },
         { label: 'Amount', type: 'money' },
       ],
-      sections: [bill.lines.map((l) => ({ cells: [l.description || null, code(l.costCodeId), l.amount] }))],
+      sections: [bill.lines.map((l) => ({ kind: 'line', cells: [l.description || null, code(l.costCodeId), l.amount] }))],
     },
     totals: [
       { label: 'Bill total', amount: m.amount },
