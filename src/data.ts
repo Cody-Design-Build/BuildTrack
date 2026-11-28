@@ -1,13 +1,12 @@
 import type { Budget, BudgetLine, CostCode, Invoice } from './core/money-in/types';
-import type { Bill } from './plugins/bills/types';
+import type { Bill, Expense } from './core/money-out/types';
 import type { Bid, BidPackage } from './plugins/bids/types';
-import type { Expense } from './plugins/expenses/types';
 import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
 // The app's data model and the core sample data. Records more than one plugin needs are declared in
 // their core area (e.g. src/core/money-in/types.ts), the rest beside their plugin (e.g.
-// src/plugins/bills/types.ts); each adds its own sample records (see src/seed.ts).
+// src/plugins/bids/types.ts); each adds its own sample records (see src/seed.ts).
 //
 // PEOPLE are standalone records. ACCOUNTS are any organisation or household we deal with
 // (customers, vendors, subcontractors, architects…), tagged with one or more types.

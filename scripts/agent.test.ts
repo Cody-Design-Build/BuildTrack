@@ -25,7 +25,7 @@ import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
 import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contacts';
 import { buildTask, putTask, setTaskDone } from '../src/plugins/tasks/tasks';
 import { billableBudgets, createInvoice, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/core/money-in/invoices';
-import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/plugins/bills/bills';
+import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/core/money-out/bills';
 import { whyNotBudgetStatus } from '../src/core/money-in/budgets';
 import { awardBid, whyNotAward, whyNotRecordBid } from '../src/plugins/bids/bids';
 

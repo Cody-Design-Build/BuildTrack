@@ -8,7 +8,7 @@ import base from './base';
 import Bills, { JobBills } from './Bills';
 import BillDetail from './BillDetail';
 import { VendorBills } from './VendorBills';
-import { jobPayables } from './bills';
+import { jobPayables } from '../../core/money-out/bills';
 
 function Summary({ job }: { job: Job }) {
   const { db } = useStore();

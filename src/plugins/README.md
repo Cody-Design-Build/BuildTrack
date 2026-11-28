@@ -6,7 +6,8 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
 - the shell: menu, search, settings and themes (`src/components/Layout.tsx`, `src/pages/Settings.tsx`)
 - shared building blocks: forms, tables, documents, attachments, payments (`src/components/`)
 - core areas (`src/core/`): data more than one plugin needs, with its rules. Budgets, invoices and
-  cost codes are in `src/core/money-in/` (see "Who owns which data").
+  cost codes are in `src/core/money-in/`, bills and expenses in `src/core/money-out/` (see "Who
+  owns which data").
 - payments and the documents that take them (`src/core/payable.ts`): each kind of document is
   described once (`Payable`: its list, the link field on a payment, which status takes payments,
   its amount, label and activity wording) and gets payments, paid/owed, Overdue / Partially paid,
@@ -103,14 +104,16 @@ can read it. Data only one plugin needs is that plugin's alone:
   saved and synced like core's.
 
 Core's data with rules of its own lives in a core area, `src/core/<area>/`: its types, rules and
-sample records. Budgets, invoices and cost codes are in `src/core/money-in/`, and Budgets, Invoices,
-Bids and job costing import its rules directly. An area isn't a plugin: it's always on and Settings →
+sample records. Budgets, invoices and cost codes are in `src/core/money-in/`, bills and expenses in
+`src/core/money-out/`, and the Budgets, Invoices, Bills, Bids and costing plugins import their rules
+directly. An area isn't a plugin: it's always on and Settings →
 Plugins doesn't list it. `src/core/areas.ts` lists the areas with the data hooks that run whatever
 is on (`sample`, `filesInUse`, `removeParty`); their samples come before every plugin's. What
 depends on a plugin being on stays with that plugin, even when core's rules work it out: Budgets
 lists `budgets` and `budgetLines` in `collections` (so agents read them only while it's on) and
 provides costs/v1, scope/v1 and waiting/v1 with core's `budgetCostEntries`, `budgetScopeGroups` and
-`unsignedBudgets`; Invoices lists `invoices` and provides `payable` and waiting/v1 the same way. Core imports no plugin and no React (the agent server runs its rules).
+`unsignedBudgets`. Invoices, Bills and Expenses do the same for their lists, `payable`, costs/v1 and
+waiting/v1. Core imports no plugin and no React (the agent server runs its rules).
 
 To move a list out of `Db`: add the view to the plugin's `types.ts`, remove the list from `Db`
 and `LISTS`, run `node scripts/module-view.mjs <folder> <View>`, then fix what `npx tsc --noEmit`
@@ -119,8 +122,8 @@ that data saved by earlier versions still loads whole.
 
 ## Rules: each decided once
 
-Rules (core's `src/core/money-in/budgets.ts` and `invoices.ts`, a plugin's `bills.ts`, `bids.ts`…)
-are pure functions on the data. When a change can be refused, the rule has a reason function beside it, e.g.
+Rules (core's `budgets.ts`, `invoices.ts` and `bills.ts` in `src/core/`, a plugin's `bids.ts`…) are
+pure functions on the data. When a change can be refused, the rule has a reason function beside it, e.g.
 `whyNotAward(db, bidId)`: '' when it's allowed, otherwise the reason. The rule returns the data
 unchanged when there's a reason; screens use it to disable or hide what isn't allowed; agents' tools
 refuse with it (`refuseIf`). So the app and agents can't disagree about what's allowed, or why.
@@ -160,8 +163,8 @@ To change a plugin without keeping the original, edit its folder directly.
 
 - Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
   and Tasks' aren't (see "Who owns which data"); the rest follow, one area at a time.
-- Bids still imports Bills' code: an award creates a bill and lists its bills
-  (`ALLOWED_CROSS_PLUGIN` in `scripts/boundaries.test.mjs`).
+- Bids still imports Bills' `BillTable` to list an award's bills (`ALLOWED_CROSS_PLUGIN` in
+  `scripts/boundaries.test.mjs`).
 - `src/data.ts` imports each plugin's record types for the `Db` type (above). The boundaries test
   allows only this (and `src/agent/plugins.ts`, the list of plugins' agent tools).
 - These plugins are built into the app. A company can also install its own without rebuilding,

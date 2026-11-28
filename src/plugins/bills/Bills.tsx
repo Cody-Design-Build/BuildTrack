@@ -10,8 +10,8 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
 import type { Job } from '../../data';
-import type { Bill } from './types';
-import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from './bills';
+import type { Bill } from '../../core/money-out/types';
+import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from '../../core/money-out/bills';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 

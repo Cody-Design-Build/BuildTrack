@@ -1,4 +1,5 @@
-// The Bills plugin's records: what we owe vendors and subcontractors.
+// Money out: vendor bills (what we owe vendors and subcontractors) and expenses (money already
+// spent). Core's: the Bills screens, Bids, budgets' rollups and job costing all use them.
 import type { StoredFile } from '../../data';
 
 export const BILL_STATUSES = ['Draft', 'Open', 'Paid', 'Void'] as const;
@@ -34,4 +35,18 @@ export interface Bill {
   updated: string; // ISO datetime
   statusDates?: Partial<Record<BillStatus, string>>;
   bidId?: string; // the awarded bid this bill is for, if any
+}
+
+// Expenses.
+
+/** Money spent on a job. Job costing is by cost code; linking a budget line is optional. */
+export interface Expense {
+  id: string;
+  jobId: string;
+  costCodeId: string;
+  date: string; // yyyy-mm-dd
+  amount: number;
+  vendorId: string;
+  description: string;
+  budgetLineId?: string;
 }

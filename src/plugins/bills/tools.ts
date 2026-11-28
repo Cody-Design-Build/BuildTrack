@@ -4,7 +4,7 @@ import { checkCostCode, checkParty, defineTool, find, findJob, names, refuseIf, 
 import { uid, todayYmd } from '../../model';
 import { PAYMENT_METHODS, type Db } from '../../data';
 import base from './base';
-import { billAmount, billLabel, billMoney, billStage, createBill, editBill, payables, recordBillPayment, setBillStatus, whyNotMoveBill, whyNotPayBill } from './bills';
+import { billAmount, billLabel, billMoney, billStage, createBill, editBill, payables, recordBillPayment, setBillStatus, whyNotMoveBill, whyNotPayBill } from '../../core/money-out/bills';
 
 const billSummary = (db: Db, id: string) => {
   const b = db.bills.find((x) => x.id === id)!;

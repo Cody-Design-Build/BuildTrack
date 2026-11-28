@@ -3,8 +3,8 @@
 import type { Lookups } from '../../lookups';
 import { money } from '../../model';
 import type { Db } from '../../data';
-import type { Bill } from './types';
-import { billMoney, billPayments } from './bills';
+import type { Bill } from '../../core/money-out/types';
+import { billMoney, billPayments } from '../../core/money-out/bills';
 
 const longDate = (ymd?: string) => (ymd ? new Date(`${ymd.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const cents = (n: number) => money(n, true);

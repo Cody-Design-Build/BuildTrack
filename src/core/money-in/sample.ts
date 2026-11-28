@@ -5,7 +5,7 @@
 // that aren't there are skipped.
 import { addDays, linePrice, round2 } from '../../model';
 import type { Db } from '../../data';
-import { samplePayments, type SamplePay } from '../../plugins/samples';
+import { samplePayments, type SamplePay } from '../samples';
 import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type CostType, type Invoice } from './types';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
