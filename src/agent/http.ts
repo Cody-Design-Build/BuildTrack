@@ -13,7 +13,7 @@ import { describeChange } from '../core/history/describe';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases } from '../plugins/installed';
-import { buildServer, toolCall } from './server';
+import { buildServer, toolCall, type ClientSays } from './server';
 import type { AgentContext } from './sdk';
 
 export interface AgentEnv {
@@ -76,8 +76,38 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
 }
 
 /** The MCP side of one request for a signed-in person's company. `bus` carries change notifications to agents listening for them. */
-export const mcpHandlerFor = (ctx: AgentContext, bus?: ServerEventBus) =>
-  createMcpHandler(() => buildServer(ctx), { onerror: (e) => console.error('[mcp]', e.message), ...(bus ? { bus } : {}) });
+export const mcpHandlerFor = (ctx: AgentContext, bus?: ServerEventBus, says?: ClientSays) =>
+  createMcpHandler(() => buildServer(ctx, says), { onerror: (e) => console.error('[mcp]', e.message), ...(bus ? { bus } : {}) });
+
+/**
+ * What the client says about this request's calls, kept in history: `X-BuildTrack-Label` (the
+ * CLI's name for a run, percent-encoded UTF-8, cut to 80 characters) and `X-BuildTrack-Confirm:
+ * flag` (the CLI's --yes answered any confirmation).
+ */
+export function clientSays(headers: Headers): ClientSays {
+  const raw = headers.get('x-buildtrack-label') ?? '';
+  let label = raw;
+  try {
+    label = decodeURIComponent(raw);
+  } catch {
+    // not percent-encoded: keep it as sent
+  }
+  label = label.trim().slice(0, 80);
+  return { ...(label ? { label } : {}), ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}) };
+}
+
+/** Who a bearer token signs in (its claims, or none when it isn't valid), and a database client acting as them. */
+export type SignIn = (token: string, env: Required<AgentEnv>) => Promise<{ sb: SupabaseClient; claims?: Record<string, unknown> }>;
+
+/** Production sign-in: Supabase checks the token, and every read and write carries it. */
+const supabaseSignIn: SignIn = async (token, env) => {
+  const sb = createClient(env.supabaseUrl, env.supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data, error } = await sb.auth.getClaims(token);
+  return { sb, claims: error ? undefined : (data?.claims as Record<string, unknown> | undefined) };
+};
 
 /** What a change to one record means for agents: their tools, or their skills, changed. */
 export function eventsFor(row: { collection?: string; id?: string }): ServerEvent[] {
@@ -125,7 +155,8 @@ function realtimeBus(sb: SupabaseClient, companyId: string, token: string): Serv
   };
 }
 
-export async function handleAgentRequest(request: Request, env: AgentEnv): Promise<Response> {
+/** Serves /mcp and its sign-in metadata. `signIn` is replaced only by tests and scripts/agent-dev.mjs. */
+export async function handleAgentRequest(request: Request, env: AgentEnv, signIn: SignIn = supabaseSignIn): Promise<Response> {
   const url = new URL(request.url);
   if (!env.supabaseUrl || !env.supabaseKey) return json(503, { error: 'not_configured', error_description: 'This BuildTrack has no Supabase project, so there is no shared data for agents to use.' });
 
@@ -147,13 +178,8 @@ export async function handleAgentRequest(request: Request, env: AgentEnv): Promi
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
   if (!token) return unauthorized(request, 'invalid_request', 'Sign in to BuildTrack to use it from an agent.');
 
-  const sb = createClient(env.supabaseUrl, env.supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: `Bearer ${token}` } },
-  });
-  const { data: claimData, error: claimError } = await sb.auth.getClaims(token);
-  const claims = claimData?.claims;
-  if (claimError || !claims?.sub) return unauthorized(request, 'invalid_token', 'The sign-in has expired or is not valid. Sign in again.');
+  const { sb, claims } = await signIn(token, { supabaseUrl: env.supabaseUrl, supabaseKey: env.supabaseKey });
+  if (!claims?.sub) return unauthorized(request, 'invalid_token', 'The sign-in has expired or is not valid. Sign in again.');
   const email = String(claims.email ?? '').toLowerCase();
   const meta = (claims.user_metadata ?? {}) as Record<string, unknown>;
   const user = { email, name: String(meta.full_name || meta.name || email.split('@')[0] || 'Someone') };
@@ -172,5 +198,5 @@ export async function handleAgentRequest(request: Request, env: AgentEnv): Promi
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }
 
-  return mcpHandlerFor(ctx, realtimeBus(sb, company.id, token)).fetch(request, { authInfo: { token, clientId: String(claims.client_id ?? 'buildtrack'), scopes: [], expiresAt: Number(claims.exp) || undefined } });
+  return mcpHandlerFor(ctx, realtimeBus(sb, company.id, token), clientSays(request.headers)).fetch(request, { authInfo: { token, clientId: String(claims.client_id ?? 'buildtrack'), scopes: [], expiresAt: Number(claims.exp) || undefined } });
 }
