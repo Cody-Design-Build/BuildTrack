@@ -128,6 +128,12 @@ export interface Plugin {
   filesInUse?(db: Db): string[];
   /** Tidy this plugin's records when a person or company is deleted. */
   removeParty?(db: Db, partyId: string): Db;
+  /**
+   * Its sample records, given the sample data so far (core records, then the plugins before it in
+   * bases.ts). Also used when a company's data predates the plugin, so skip records whose job,
+   * vendor or budget isn't in `db`: a company's own data then gets none. See src/seed.ts.
+   */
+  sample?(db: Db): Partial<Db>;
 }
 
 export const definePlugin = (p: Plugin): Plugin => p;

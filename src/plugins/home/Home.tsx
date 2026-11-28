@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Maximize, RefreshCw, Plus, Settings, ArrowUpRight, FileText, Hammer, ChevronRight, Wrench, Receipt, Target, SquareCheck, type LucideIcon } from 'lucide-react';
-import { meOf, useLookups, useStore, money, sameDayLabel, timeLabel } from '../../store';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { meOf, money, sameDayLabel, timeLabel } from '../../model';
 import { linesByBudget, totals } from '../budgets/budgets';
 import { invoiceLabel, invoiceMoney } from '../invoices/invoices';
+import { billAmount, billLabel } from '../bills/bills';
 import { QuickAdd } from '../../components/QuickAdd';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -140,14 +143,11 @@ export default function Home() {
 
   const activeCustomerJobs = db.jobs.filter((j) => ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && j.total > 0);
   const byBudget = linesByBudget(db);
-  const openInvoices = [
-    ...db.docs.filter((d) => d.kind === 'Invoice' && d.status === 'Open').map((d) => ({ id: d.id, partyId: d.partyId, label: `${d.kind} ${d.number}`, amount: d.amount, to: partyHref(d.partyId) })),
-    ...db.invoices.filter((i) => i.status === 'Sent').map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), amount: invoiceMoney(db, i, byBudget).balance, to: `/invoices/${i.id}` })),
-  ];
+  const openInvoices = db.invoices.filter((i) => i.status === 'Sent').map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), amount: invoiceMoney(db, i, byBudget).balance, to: `/invoices/${i.id}` }));
   const leads = db.jobs.filter((j) => ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
   const custOrders = db.budgets.filter((b) => b.status === 'Sent').map((b) => ({ ...b, amount: totals(byBudget.get(b.id) ?? []).price }));
   const vendorOrders = db.docs.filter((d) => (d.kind === 'Subcontractor Agreement' || d.kind === 'Purchase Order') && d.status === 'Pending');
-  const draftBills = db.docs.filter((d) => d.kind === 'Bill' && d.status === 'Draft');
+  const draftBills = db.bills.filter((b) => b.status === 'Draft');
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const sum = (xs: number[]) => money(total(xs));
   const myTasks = db.tasks.filter((t) => !t.done && !!me && t.assignees.includes(me.id));
@@ -224,7 +224,7 @@ export default function Home() {
           <TableCard
             title="Draft Vendor Bills"
             cols={['Vendor', 'Document', 'Cost']}
-            rows={draftBills.map((d) => ({ key: d.id, a: partyName(d.partyId), b: `${d.kind} ${d.number}`, c: money(d.amount), to: partyHref(d.partyId) }))}
+            rows={draftBills.map((b) => ({ key: b.id, a: partyName(b.vendorId), b: billLabel(b), c: money(billAmount(b)), to: `/bills/${b.id}` }))}
             empty="No draft bills"
           />
         </div>

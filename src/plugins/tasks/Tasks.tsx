@@ -4,9 +4,11 @@ import { Plus, Calendar, SquarePen, Eye, ChevronDown, Search, Maximize, Upload, 
 import { EditTools } from '../../components/EditTools';
 import { PageHeader, Modal, Avatar } from '../../components/Layout';
 import { TaskForm, Field } from '../../components/Forms';
-import { meOf, useLookups, useStore } from '../../store';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { meOf } from '../../model';
+import type { Task } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
-import type { Task } from '../../data';
 import { tint, tone } from '../../colors';
 
 const VIEWS = {

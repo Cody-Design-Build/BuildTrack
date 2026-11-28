@@ -11,7 +11,8 @@ import { cloud } from '../cloud';
 import { usePlugins } from '../plugins/registry';
 import { Markdown } from '../components/Markdown';
 import { companySkills, defaultSkills, lineDiff, parseSkillMarkdown, resetSkill, saveSkill, skillMarkdown, skillProblem, type Skill } from '../skills';
-import { meOf, useStore } from '../store';
+import { useStore } from '../store';
+import { meOf } from '../model';
 
 const mcpUrl = () => `${window.location.origin}/mcp`;
 

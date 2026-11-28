@@ -10,8 +10,10 @@ import { Segmented, useRememberedChoice } from '../../components/DocLayout';
 import { History } from '../budgets/BudgetSigning';
 import { InvoiceDocument } from './InvoiceDocument';
 import { PaymentForm, PaymentsTable, fmtDate } from '../../components/Payments';
-import { useLookups, useStore, money } from '../../store';
-import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from '../../data';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money } from '../../model';
+import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
 import { budgetLabel, linesByBudget } from '../budgets/budgets';
 import {
   INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayments,

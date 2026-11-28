@@ -11,8 +11,10 @@ import { History } from '../budgets/BudgetSigning';
 import { BillDocument } from './BillDocument';
 import { Attachments } from '../../components/Attachments';
 import { PaymentForm, PaymentsTable, fmtDate } from '../../components/Payments';
-import { useLookups, useStore, money } from '../../store';
-import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from '../../data';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money } from '../../model';
+import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from './types';
 import {
   BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayments, billStage, canMoveBill, deleteBill, editBill,
   isBillEditable, newBillLine, setBillStatus, tradeCostCode,

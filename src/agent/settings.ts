@@ -2,12 +2,11 @@
 // team. The same rules as Settings in the app; team changes go through the database functions,
 // which only let owners and admins invite or change roles.
 import { z } from 'zod';
-import type { PluginChoices } from '../data';
+import { localIso } from '../model';
+import type { PluginChoices, Db } from '../data';
 import { activeOf, chosenFor, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases, type PluginProposal } from '../plugins/installed';
-import { localIso } from '../model';
-import type { Db } from '../data';
 import { THEME_PACKS } from '../theming/packs';
 import type { Look } from '../theming/types';
 import { commit, defineTool, type AgentContext, type AgentTool } from './sdk';
@@ -28,7 +27,7 @@ const themes = () => THEME_PACKS.flatMap((pack) => pack.themes).map((t) => ({ id
 function pluginStates(ctx: Pick<AgentContext, 'db'>) {
   const choices = normalizeChoices(ctx.db.plugins);
   const bases = basesOf(ctx.db);
-  const installed = new Set((ctx.db.installedPlugins ?? []).map((r) => r.id));
+  const installed = new Set(ctx.db.installedPlugins.map((r) => r.id));
   const on = new Set(activeOf(bases, choices).map((p) => p.id));
   return bases.map((p) => ({
     id: p.id, name: p.name, description: p.description, on: on.has(p.id),
@@ -130,7 +129,7 @@ export function settingsTools(): AgentTool[] {
           proposed: localIso(),
           proposedBy: `${ctx.user.name}'s agent`,
         };
-        await commit(ctx, { ...ctx.db, pluginProposals: [...(ctx.db.pluginProposals ?? []).filter((p) => p.id !== id), proposal] }, '');
+        await commit(ctx, { ...ctx.db, pluginProposals: [...ctx.db.pluginProposals.filter((p) => p.id !== id), proposal] }, '');
         return { proposed: id, next: `Tell the person it's ready for an owner or admin to review and install in Settings → Plugins (Install a plugin → Proposed).` };
       },
     }),

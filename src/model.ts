@@ -9,6 +9,16 @@ export const localIso = (d = new Date()) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 
+/** The yyyy-mm-dd date `n` days after another (or before, when negative). */
+export function addDays(ymd: string, n: number) {
+  const d = new Date(`${ymd}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return localIso(d).slice(0, 10);
+}
+
+/** Rounded to the cent. */
+export const round2 = (n: number) => Math.round(n * 100) / 100;
+
 export const uid = (p: string) => p + Math.random().toString(36).slice(2, 9);
 
 export const money = (n: number, cents = false) =>
@@ -31,6 +41,17 @@ export function meOf(db: Db): TeamMember | undefined {
 /** Cost and price of one budget line. */
 export const lineCost = (i: { quantity: number; unitCost: number }) => i.quantity * i.unitCost;
 export const linePrice = (i: { quantity: number; unitCost: number; markup: number }) => lineCost(i) * (1 + i.markup / 100);
+
+export function sameDayLabel(iso: string, now = new Date()) {
+  const d = new Date(iso);
+  const days = Math.floor((new Date(now.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+export const timeLabel = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
 export const initials = (name: string) => {
   const words = name.replace(/[^A-Za-z& ]/g, ' ').split(/\s+/).filter(Boolean);

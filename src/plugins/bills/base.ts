@@ -1,10 +1,12 @@
 import { definePluginBase } from '../sdk';
 import { billCostEntries } from './bills';
+import { sampleBills } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.bills',
   name: 'Bills',
   description: 'What you owe vendors and subcontractors, coded to cost codes, with payments made.',
+  sample: sampleBills,
   collections: ['bills', 'payments'],
   costEntries: billCostEntries,
   filesInUse: (db) => db.bills.flatMap((b) => b.attachments.map((f) => f.fileId)),

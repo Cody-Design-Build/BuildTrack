@@ -1,6 +1,7 @@
 // Budget rules shared by the job page, the budget page and the Budgets list.
-import type { Activity, Budget, BudgetKind, BudgetLine, BudgetStatus, Db, StoredFile } from '../../data';
 import { meOf, lineCost, linePrice, localIso, uid } from '../../model';
+import type { Activity, Db, StoredFile } from '../../data';
+import type { Budget, BudgetKind, BudgetLine, BudgetStatus } from './types';
 import type { CostEntry } from '../sdk';
 
 export const BUDGET_STATUS_COLOR: Record<BudgetStatus, string> = {
@@ -28,8 +29,6 @@ export function totals(lines: Pick<BudgetLine, 'quantity' | 'unitCost' | 'markup
   const price = lines.reduce((s, l) => s + linePrice(l), 0);
   return { cost, price, profit: price - cost, margin: price ? ((price - cost) / price) * 100 : NaN };
 }
-
-export { pct } from '../../model';
 
 export const budgetLabel = (b: Pick<Budget, 'kind' | 'number'>) => `${b.kind} ${b.number}`;
 

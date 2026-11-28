@@ -10,9 +10,11 @@ import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { downloadCsv } from '../../lib/downloads';
-import { useLookups, useStore, money, uid, lineCost, linePrice } from '../../store';
-import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../data';
-import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, pct, setBudgetStatus, totals } from './budgets';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money, uid, lineCost, linePrice, pct } from '../../model';
+import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from './types';
+import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, totals } from './budgets';
 import { useCloneBudget } from './Budgets';
 
 const CONFIRM: Partial<Record<BudgetStatus, string>> = {

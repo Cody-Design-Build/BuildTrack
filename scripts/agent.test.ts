@@ -4,7 +4,8 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
-import { seed, type Db, type PluginChoices } from '../src/data';
+import type { Db, PluginChoices } from '../src/data';
+import { seed } from '../src/seed';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';

@@ -1,8 +1,8 @@
 // Agent tools for tasks (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkParty, commit, defineTool, find, findJob, names, type PluginTools } from '../../agent/sdk';
-import type { Task } from '../../data';
 import { uid } from '../../model';
+import type { Task } from './types';
 
 export default {
   plugin: 'buildtrack.tasks',

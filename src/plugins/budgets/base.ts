@@ -1,10 +1,12 @@
 import { definePluginBase } from '../sdk';
 import { budgetCostEntries } from './budgets';
+import { sampleBudgets } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.budgets',
   name: 'Budgets',
   description: 'Proposals and change orders: lines with cost and markup, a customer document, signing and approval.',
+  sample: sampleBudgets,
   collections: ['budgets', 'budgetLines'],
   costEntries: budgetCostEntries,
   filesInUse: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [b.signedCopy.fileId] : [])),

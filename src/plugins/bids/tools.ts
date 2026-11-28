@@ -1,8 +1,8 @@
 // Agent tools for bids (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkCostCode, checkParty, commit, defineTool, find, findJob, names, usd, type PluginTools } from '../../agent/sdk';
-import type { Db } from '../../data';
 import { uid } from '../../model';
+import type { Db } from '../../data';
 import { todayYmd } from '../invoices/invoices';
 import { awardBid, createPackage, declineBid, importItems, inviteVendors, isPackageOpen, markSent, packageBids, packageLabel, packageSummary, recordBid } from './bids';
 

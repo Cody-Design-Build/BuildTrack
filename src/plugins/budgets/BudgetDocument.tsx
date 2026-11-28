@@ -1,8 +1,10 @@
 // The customer-facing document for a proposal or change order. It shows prices only (never
 // cost or markup), and is what gets printed or saved as a PDF.
-import { DEFAULT_DISPLAY, type Budget, type BudgetLine, type Db } from '../../data';
+import type { Lookups } from '../../lookups';
+import { linePrice, money } from '../../model';
+import type { Db } from '../../data';
+import { DEFAULT_DISPLAY, type Budget, type BudgetLine } from './types';
 import { approvedBefore, totals } from './budgets';
-import { linePrice, money, type Lookups } from '../../store';
 
 const longDate = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const cents = (n: number) => money(n, true);

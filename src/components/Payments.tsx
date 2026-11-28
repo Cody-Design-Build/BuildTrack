@@ -6,8 +6,11 @@ import { Trash2 } from 'lucide-react';
 import { Modal } from './Layout';
 import { Field } from './Forms';
 import { Button } from '@/components/ui/button';
-import { useStore, money } from '../store';
-import { PAYMENT_METHODS, type Bill, type Invoice, type Payment, type PaymentMethod } from '../data';
+import { useStore } from '../store';
+import { money } from '../model';
+import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../data';
+import type { Bill } from '../plugins/bills/types';
+import type { Invoice } from '../plugins/invoices/types';
 import { deletePayment, invoiceLabel, invoiceMoney, recordPayment, todayYmd } from '../plugins/invoices/invoices';
 import { billLabel, billMoney, deleteBillPayment, recordBillPayment } from '../plugins/bills/bills';
 

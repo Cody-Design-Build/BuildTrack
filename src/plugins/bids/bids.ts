@@ -9,8 +9,10 @@
 // Awarding a bid creates a Draft bill from that sub for the bid amount, linked to the bid, so it
 // can be checked before it's approved to pay. More bills can be made against the same award
 // (progress billing), and the package shows awarded vs billed vs paid.
-import type { Activity, Bid, BidItem, BidPackage, BidPackageStatus, BidStatus, Bill, Db } from '../../data';
-import { meOf, localIso, money, uid } from '../../model';
+import { addDays, meOf, localIso, money, round2, uid } from '../../model';
+import type { Activity, Db } from '../../data';
+import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
+import type { Bill } from '../bills/types';
 import type { CostEntry } from '../sdk';
 import { billAmount, nextBillNumber, logBill } from '../bills/bills';
 import { todayYmd } from '../invoices/invoices';
@@ -33,14 +35,6 @@ export const BID_STATUS_COLOR: Record<BidStatus, string> = {
 
 export const packageLabel = (p: Pick<BidPackage, 'number'>) => `Bid package ${p.number}`;
 export const isPackageOpen = (p: Pick<BidPackage, 'status'>) => p.status === 'Draft' || p.status === 'Out for bid';
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-function addDays(ymd: string, n: number) {
-  const d = new Date(`${ymd}T12:00:00`);
-  d.setDate(d.getDate() + n);
-  return localIso(d).slice(0, 10);
-}
 
 export const packageBids = (db: Db, packageId: string) => db.bids.filter((b) => b.packageId === packageId);
 

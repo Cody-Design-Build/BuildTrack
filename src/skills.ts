@@ -7,9 +7,9 @@
 // keeps improving as BuildTrack does. Agents get them over MCP (src/agent/).
 //
 // Plain TypeScript, no browser or React: the app and the agent server both use it.
+import { localIso } from './model';
 import type { Db, SkillRecord } from './data';
 import type { PluginBase, SkillDefault } from './plugins/sdk';
-import { localIso } from './model';
 import { WRITING_PLUGINS } from './plugins/authoring';
 
 export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -75,7 +75,7 @@ export function defaultSkills(plugins: PluginBase[]): (SkillDefault & { source: 
 
 /** The company's skills: defaults (as changed), then its own. Includes ones turned off; agents get `agentSkills`. */
 export function companySkills(db: Db, plugins: PluginBase[]): Skill[] {
-  const records = new Map((db.skills ?? []).map((r) => [r.name, r] as const));
+  const records = new Map(db.skills.map((r) => [r.name, r] as const));
   const defaults = defaultSkills(plugins);
   const out: Skill[] = defaults.map((d) => {
     const r = records.get(d.name);
@@ -87,7 +87,7 @@ export function companySkills(db: Db, plugins: PluginBase[]): Skill[] {
     };
   });
   const installed = new Set(defaults.map((d) => d.name));
-  for (const r of db.skills ?? []) {
+  for (const r of db.skills) {
     // a changed default whose plugin is off stays hidden until the plugin is back on
     if (installed.has(r.name) || r.plugin) continue;
     out.push({ name: r.name, description: r.description, body: r.body, updated: r.updated, updatedBy: r.updatedBy, status: r.off ? 'off' : 'custom', own: true });
@@ -122,14 +122,14 @@ export function saveSkill(db: Db, plugins: PluginBase[], s: { name: string; desc
     ...(s.off ? { off: true } : {}),
     updated: localIso(), updatedBy: by,
   };
-  const list = db.skills ?? [];
+  const list = db.skills;
   const exists = list.some((r) => r.name === s.name);
   return { ...db, skills: exists ? list.map((r) => (r.name === s.name ? record : r)) : [...list, record] };
 }
 
 /** Back to BuildTrack's version of a default skill, or deletes one of the company's own. */
 export function resetSkill(db: Db, name: string): Db {
-  return { ...db, skills: (db.skills ?? []).filter((r) => r.name !== name) };
+  return { ...db, skills: db.skills.filter((r) => r.name !== name) };
 }
 
 /** The skill as a SKILL.md file: YAML front matter (name, description) and the body. */

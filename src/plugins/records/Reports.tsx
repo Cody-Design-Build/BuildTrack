@@ -1,5 +1,6 @@
 import { PageHeader } from '../../components/Layout';
-import { useStore, money } from '../../store';
+import { useStore } from '../../store';
+import { money } from '../../model';
 import { JOB_STATUSES } from '../../data';
 import { tone } from '../../colors';
 

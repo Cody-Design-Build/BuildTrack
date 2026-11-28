@@ -2,8 +2,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import type { Job, ScheduleEntry } from '../../data';
 import { useStore } from '../../store';
+import type { Job } from '../../data';
+import type { ScheduleEntry } from './types';
 import { ScheduleEntryForm, ScheduleTable } from './Schedule';
 
 export function JobSchedule({ job }: { job: Job }) {

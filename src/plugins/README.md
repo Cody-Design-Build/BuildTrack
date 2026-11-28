@@ -28,6 +28,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `removeParty`     | Tidy its records when a person or company is deleted                    |
+| `sample`          | Its sample records (see `src/seed.ts`), skipping any whose job isn't there |
 | `requires`        | Other plugins it needs; it's turned off while any of them is off        |
 | `role`            | Plugins with the same role replace each other; Settings offers a choice |
 | `core`            | Always on                                                               |
@@ -77,8 +78,9 @@ To change a plugin without keeping the original, edit its folder directly.
 
 ## Not done yet
 
-- Each plugin's records are still declared in the shared `Db` type in `src/data.ts`, with their
-  upgrades in `src/store.tsx` (`parseDb`). Moving those into the plugins is still to do.
+- Each plugin declares its records beside it (`types.ts`) and its sample records (`sample.ts`,
+  through the `sample` hook), but its lists are still named in the shared `Db` type in
+  `src/data.ts`.
 - Some plugins still import helpers from others (e.g. Invoices uses Budgets' totals, Bids
   creates bills). Those are listed in `requires`.
 - These plugins are built into the app. A company can also install its own without rebuilding,

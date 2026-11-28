@@ -1,9 +1,11 @@
 import { definePluginBase } from '../sdk';
+import { sampleInvoices } from './sample';
 
 export default definePluginBase({
   id: 'buildtrack.invoices',
   name: 'Invoices',
   description: 'Progress billing to customers against approved budgets, with payments received.',
+  sample: sampleInvoices,
   requires: ['buildtrack.budgets'],
   collections: ['invoices', 'payments'],
   skills: [

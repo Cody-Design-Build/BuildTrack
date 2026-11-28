@@ -1,0 +1,46 @@
+// The sample data, and data from any source (this browser, a backup file, the database) made
+// ready for the app. No React or browser code: the agent server uses it too.
+import { coreSample, LIST_NAMES, withEveryList, type Db } from './data';
+import { PLUGIN_BASES } from './plugins/bases';
+
+type Records = { id: string }[];
+
+/**
+ * Data saved before budgets had their own lines (one budget table per job, `items`), or before
+ * the schedule had its own list (`todos`), or before people and accounts (`contacts`). Only
+ * browsers that ran BuildTrack in the days before it went live can hold it: it's sample data.
+ */
+function isPreLaunch(saved: Record<string, unknown>) {
+  const has = (k: string) => Array.isArray(saved[k]);
+  return (has('items') && !has('budgetLines')) || (has('todos') && !has('scheduleEntries')) || (has('contacts') && !has('people'));
+}
+
+/**
+ * Data saved by any version, ready for the app: every list present, and a list the company has
+ * never had (a feature newer than its data) filled with the owning plugin's sample records. Each
+ * plugin's `sample` skips records for jobs, vendors and budgets that aren't there, so a company's
+ * own data gets only empty lists. Pre-launch browser data becomes the sample data.
+ */
+export function readyDb(saved: unknown): Db {
+  const raw = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
+  if (isPreLaunch(raw)) return seed();
+  const missing = new Set<string>(LIST_NAMES.filter((k) => !Array.isArray(raw[k])));
+  let db = withEveryList(raw as unknown as Db);
+  for (const p of PLUGIN_BASES) {
+    if (!missing.size) break;
+    const sample = p.sample ? (Object.entries(p.sample(db)).filter(([, v]) => Array.isArray(v)) as [keyof Db, Records][]) : [];
+    if (!sample.some(([k]) => missing.has(k))) continue;
+    // a missing list takes the samples; a list it shares with other plugins (e.g. bills'
+    // payments, alongside invoices') gets the sample records it doesn't have yet
+    const next: Record<string, unknown> = { ...db };
+    for (const [k, records] of sample) {
+      const have = new Set((db[k] as Records).map((r) => r.id));
+      next[k] = missing.delete(k) ? records : [...(db[k] as Records), ...records.filter((r) => !have.has(r.id))];
+    }
+    db = next as unknown as Db;
+  }
+  return db;
+}
+
+/** The sample data: the core records plus every plugin's samples. */
+export const seed = (): Db => readyDb(coreSample());

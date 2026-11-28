@@ -9,9 +9,10 @@ import { blockedBy, builtInPlugins, dependents, installedPlugins, isOn, isSwitch
 import { addsOf, problemsWith, withoutPluginData, type DataHook, type InstalledPlugin, type PluginManifest, type PluginProposal, type Trust } from '../plugins/installed';
 import { inspectPlugin, isSafeMode } from '../plugins/loader';
 import type { Plugin } from '../plugins/sdk';
+import { useStore } from '../store';
+import { localIso, meOf } from '../model';
 import type { PluginChoices } from '../data';
 import { defaultSkills } from '../skills';
-import { localIso, meOf, useStore } from '../store';
 import { signedInAccount } from '../cloud';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { Modal } from '../components/Layout';
@@ -87,8 +88,8 @@ function Review({ c, existing, onClose }: { c: Candidate; existing?: InstalledPl
       : { id: m.id, manifest: m, code: c.code, css: c.css, trust, installed: now, installedBy: who };
     update((d) => ({
       ...d,
-      installedPlugins: [...(d.installedPlugins ?? []).filter((r) => r.id !== rec.id), rec],
-      pluginProposals: c.proposal ? (d.pluginProposals ?? []).filter((p) => p.id !== c.proposal!.id) : d.pluginProposals,
+      installedPlugins: [...d.installedPlugins.filter((r) => r.id !== rec.id), rec],
+      pluginProposals: c.proposal ? d.pluginProposals.filter((p) => p.id !== c.proposal!.id) : d.pluginProposals,
     }));
     onClose();
   };
@@ -157,7 +158,7 @@ function RemoveDialog({ rec, onClose }: { rec: InstalledPlugin; onClose: () => v
   const total = counts.reduce((a, b) => a + b, 0);
   const remove = (keepData: boolean) => {
     update((d) => {
-      const without = { ...d, installedPlugins: (d.installedPlugins ?? []).filter((r) => r.id !== rec.id) };
+      const without = { ...d, installedPlugins: d.installedPlugins.filter((r) => r.id !== rec.id) };
       return keepData ? without : withoutPluginData(without, rec);
     });
     onClose();
@@ -204,7 +205,7 @@ function InstallCard({ onReview }: { onReview: (c: Candidate) => void }) {
   const { db, update } = useStore();
   const file = useRef<HTMLInputElement>(null);
   const { error, busy, fromFile, fromProposal } = useInspect(onReview);
-  const proposals = db.pluginProposals ?? [];
+  const proposals = db.pluginProposals;
   return (
     <section className="card">
       <div className="card-head"><h2>Install a plugin</h2></div>
@@ -226,7 +227,7 @@ function InstallCard({ onReview }: { onReview: (c: Candidate) => void }) {
                   <div className="text-xs text-muted-foreground">{p.note} · {p.proposedBy}, {dateOf(p.proposed)}</div>
                 </div>
                 <button type="button" className="btn btn-sm" disabled={busy} onClick={() => fromProposal(p)}>Review</button>
-                <button type="button" className="btn btn-sm" aria-label={`Dismiss ${p.manifest.name}`} onClick={() => update((d) => ({ ...d, pluginProposals: (d.pluginProposals ?? []).filter((x) => x.id !== p.id) }))}><Trash2 size={14} /></button>
+                <button type="button" className="btn btn-sm" aria-label={`Dismiss ${p.manifest.name}`} onClick={() => update((d) => ({ ...d, pluginProposals: d.pluginProposals.filter((x) => x.id !== p.id) }))}><Trash2 size={14} /></button>
               </div>
             ))}
           </div>
@@ -260,7 +261,7 @@ export function PluginSettings() {
   const [review, setReview] = useState<{ c: Candidate; existing?: InstalledPlugin } | null>(null);
   // company-wide: saved in the data, so it syncs to the whole team
   const save = (plugins: PluginChoices) => update((d) => ({ ...d, plugins }));
-  const installedRecs = db.installedPlugins ?? [];
+  const installedRecs = db.installedPlugins;
   const recOf = (id: string) => installedRecs.find((r) => r.id === id);
   // a choice card only for roles with more than one plugin to pick from
   const count = (role: string) => all.filter((p) => p.role?.id === role).length;

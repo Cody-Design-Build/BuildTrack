@@ -12,9 +12,11 @@
 // Payments are separate records against one invoice. An invoice's balance is its amount minus
 // its payments; it turns Paid when the balance reaches zero and back to Sent if a payment is
 // removed. Paid is never set by hand.
-import type { Activity, Budget, BudgetLine, Db, Invoice, InvoiceStatus, Payment } from '../../data';
+import { addDays, meOf, linePrice, localIso, round2, uid } from '../../model';
+import type { Activity, Db, Payment } from '../../data';
+import type { Budget, BudgetLine } from '../budgets/types';
+import type { Invoice, InvoiceStatus } from './types';
 import { linesByBudget, totals } from '../budgets/budgets';
-import { meOf, linePrice, localIso, uid } from '../../model';
 
 export const INVOICE_STATUS_COLOR: Record<InvoiceStatus, string> = {
   Draft: '#2b7fff',
@@ -34,7 +36,6 @@ export const INVOICE_NEXT: Record<InvoiceStatus, InvoiceStatus[]> = {
 export const invoiceLabel = (i: Pick<Invoice, 'number'>) => `Invoice ${i.number}`;
 export const isInvoiceEditable = (i: Pick<Invoice, 'status'>) => i.status === 'Draft';
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
 const clampPct = (n: number) => Math.min(100, Math.max(0, n));
 
 /** Approved budgets on a job, proposals first, in the order they were created. */
@@ -188,12 +189,6 @@ export function nextInvoiceNumber(db: Db, jobId: string) {
   const seqs = db.invoices.filter((i) => i.jobId === jobId && i.number.startsWith(prefix)).map((i) => Number(i.number.slice(prefix.length)));
   return prefix + (Math.max(0, ...seqs.filter(Number.isFinite)) + 1);
 }
-
-const addDays = (ymd: string, n: number) => {
-  const d = new Date(`${ymd}T12:00:00`);
-  d.setDate(d.getDate() + n);
-  return localIso(d).slice(0, 10);
-};
 
 export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
   const p = d.people.find((x) => x.id === inv.partyId);

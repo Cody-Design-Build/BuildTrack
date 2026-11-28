@@ -1,8 +1,8 @@
 // Agent tools for people and accounts (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { commit, defineTool, find, type PluginTools } from '../../agent/sdk';
-import { ACCOUNT_TYPES, type Account, type Person } from '../../data';
 import { colorFor, uid } from '../../model';
+import { ACCOUNT_TYPES, type Account, type Person } from '../../data';
 
 const COLORS = ['#0284c7', '#d97706', '#16a34a', '#c026d3', '#e11d48', '#ea580c', '#7c3aed', '#0d9488'];
 

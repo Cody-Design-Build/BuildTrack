@@ -1,8 +1,10 @@
 // Budget lines that name this company as the one doing or supplying the work.
 import { Link } from 'react-router-dom';
 import { Hammer } from 'lucide-react';
+import { useStore } from '../../store';
+import { useLookups } from '../../lookups';
+import { money } from '../../model';
 import type { Account } from '../../data';
-import { useLookups, useStore, money } from '../../store';
 import { Row, Section } from '../../components/Detail';
 
 export function VendorBudgetLines({ account }: { account: Account }) {

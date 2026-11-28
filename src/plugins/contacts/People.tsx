@@ -6,7 +6,9 @@ import { JobLinkForm, MembershipForm, PersonForm, TaskForm } from '../../compone
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
 import { StatusDot } from '../jobs/Jobs';
-import { useLookups, useStore, money, personName } from '../../store';
+import { useStore } from '../../store';
+import { useLookups, personName } from '../../lookups';
+import { money } from '../../model';
 import type { JobLink, Membership, Person } from '../../data';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
