@@ -26,6 +26,7 @@ Local and Preview never touch live data. Only `npm run dev:live` connects your m
    git fetch && git rebase origin/main
    npm run check
    ```
+   For a large or structural change, run `/thermo-nuclear-code-quality-review` (in `.claude/skills/`, from Cursor's plugins, MIT) on the branch and fix what it finds: simpler restructurings, files pushed past 1,000 lines, one-off branches in shared code, logic in the wrong place.
 4. **Open a pull request** (`git push -u origin <task>` then `gh pr create`). GitHub runs the type check and build; Vercel posts a preview link.
 5. **Merging:**
    - **Agents merge their own pull requests** as soon as the checks pass: open it with `gh pr create`, then `gh pr merge --auto --squash` so GitHub merges it the moment the type check, build, database tests and agent tests pass. No need to wait for David's OK. GitHub deletes the branch after merging.
