@@ -49,8 +49,9 @@ export function UndoButton({ known, complete, actor, onUndone }: { known: Change
   const preview = useMemo(() => (full ? planUndo(db, full, actor, { skipConflicts: true }) : undefined), [db, full, actor]);
   const start = () => void readChange(source, known.id).then((rows) => (setRead(changeToUndo(rows, db)), setOpen(true)), () => {});
   if (!allowed) return null;
+  // records changed since don't disable it: the dialog lists them
   const hint = !preview ? '' : preview.refused
-    || (preview.restored.length ? '' : preview.conflicts.length ? 'Everything in this change has changed since.' : 'Already undone: everything is as it was before this change.');
+    || (preview.restored.length || preview.conflicts.length ? '' : 'Already undone: everything is as it was before this change.');
   return (
     <>
       <button type="button" className="btn btn-sm m-2 shrink-0" disabled={!preview || !!hint} title={hint || undefined} aria-label={`Undo: ${known.description}`} onClick={start}>
@@ -95,10 +96,12 @@ function UndoDialog({ change, actor, onClose, onUndone }: { change: ChangeToUndo
               <section aria-label="Changed since">
                 <h3 className="font-medium">Changed since, left as they are</h3>
                 <ul className="list-disc pl-5">{leaves.map((r) => <li key={r}>{r}</li>)}</ul>
-                <p className="mt-1 text-xs text-muted-foreground">Undo never overwrites later work. Undo the rest, or cancel to leave everything as it is.</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {plan.restored.length ? 'Undo never overwrites later work. Undo the rest, or cancel to leave everything as it is.' : 'Undo never overwrites later work, so nothing in this change can be undone now.'}
+                </p>
               </section>
             )}
-            {!plan.restored.length && <p>Nothing is left to undo.</p>}
+            {!plan.restored.length && !leaves.length && <p>Nothing is left to undo.</p>}
             {note && <p className="text-xs text-muted-foreground">{note}</p>}
           </div>
         )}

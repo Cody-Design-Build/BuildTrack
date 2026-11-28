@@ -6,7 +6,7 @@
 import type { Db } from '../../data';
 import { adminOnly, META, SCHEMA, type Key } from '../../records';
 import { UNDO_RULES } from '../../seed';
-import { describeEntry, labelOf, noun } from './describe';
+import { describeEntry, labelOf, noun, words } from './describe';
 import type { HistorySource, ResolvedEntry, Who } from './source';
 import type { RecordChange } from './types';
 
@@ -163,24 +163,40 @@ export const undoDescription = (change: Pick<ChangeToUndo, 'description'>) => `U
 export const notUndone = (change: Pick<ChangeToUndo, 'description'>) =>
   /\bsent\b/i.test(change.description) ? 'Nothing is unsent: BuildTrack never emailed it, so only the record goes back.' : '';
 
-/** One record of a change in words, "invoice Invoice 8-2", "person Ana Mendes". */
+/** One record of a change in words ("invoice 8-2", "person Ana Mendes", "payment of $1,200.00"), or '' when it has no name of its own (a job link). */
 function named(change: ChangeToUndo, k: Key): string {
   if (k.collection === META) return `the ${noun(k.id)}`;
   const r = change.records.find((x) => x.collection === k.collection && x.recordId === k.id);
   const rec = ((r?.before ?? r?.after) ?? { id: k.id }) as Rec;
   const label = labelOf(rec);
-  // a record with no name of its own, such as a payment, by its amount
-  if (label === k.id && typeof rec.amount === 'number') return `${noun(k.collection)} of $${rec.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `${noun(k.collection)} ${label}`;
+  if (label !== k.id) return `${noun(k.collection)} ${label}`;
+  return typeof rec.amount === 'number' ? `${noun(k.collection)} of $${rec.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
 }
 
-/** What a plan puts back and leaves alone, in words, for the confirmation (activity entries aside). */
+/** Records in words, one line each; records with no name of their own counted by kind ("2 job links"). Activity entries aside. */
+function inWords(change: ChangeToUndo, items: { key: Key; line: (what: string) => string }[]): string[] {
+  const out: string[] = [];
+  const unnamed = new Map<string, { line: (what: string) => string; n: number; collection: string }>();
+  for (const { key, line } of items) {
+    if (key.collection === 'activity') continue;
+    const what = named(change, key);
+    if (what) { out.push(line(what)); continue; }
+    const group = `${line('')}\u0000${key.collection}`;
+    const seen = unnamed.get(group);
+    if (seen) seen.n++;
+    else unnamed.set(group, { line, n: 1, collection: key.collection });
+  }
+  for (const { line, n, collection } of unnamed.values()) out.push(line(n === 1 ? `1 ${noun(collection)}` : `${n} ${words(collection)}`));
+  return out;
+}
+
+/** What a plan puts back and leaves alone, in words, for the confirmation. */
 export function undoSummary(change: ChangeToUndo, plan: Pick<UndoPlan, 'restored' | 'conflicts'>) {
   const op = (k: Key) => change.records.find((x) => x.collection === k.collection && x.recordId === k.id)?.op;
-  const restores = plan.restored.filter((k) => k.collection !== 'activity').map((k) => {
-    const what = named(change, k);
-    return op(k) === 'insert' ? `Removes ${what}` : op(k) === 'delete' ? `Brings back ${what}` : `Puts ${what} back as it was`;
-  });
-  const leaves = plan.conflicts.filter((c) => c.key.collection !== 'activity').map((c) => `${named(change, c.key)}: ${c.why}`);
+  const restores = inWords(change, plan.restored.map((key) => ({
+    key,
+    line: op(key) === 'insert' ? (w: string) => `Removes ${w}` : op(key) === 'delete' ? (w: string) => `Brings back ${w}` : (w: string) => `Puts ${w} back as it was`,
+  })));
+  const leaves = inWords(change, plan.conflicts.map((c) => ({ key: c.key, line: (w: string) => `${w}: ${c.why}` })));
   return { restores, leaves };
 }
