@@ -1,20 +1,21 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Award, Ban, FilePlus2, Mail, Pencil, Plus, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
+import { Award, Ban, FilePlus2, Mail, Pencil, Plus, Receipt, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Stat } from '../../components/Stat';
 import { BidPackageDocument } from './BidPackageDocument';
 import { Button } from '@/components/ui/button';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid, pct, fmtDate } from '../../model';
-import type { Bid, BidPackage } from './types';
+import { money, uid, pct, fmtDate, todayYmd } from '../../model';
+import type { Bid, BidPackage, BidsDb } from './types';
 import {
   BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, inviteEmail, isPackageOpen,
   markSent, packageLabel, packageSummary, removeBid, reopenPackage, unawardBid, vendorEmail,
 } from './bids';
-import { billFromAward } from '../../core/money-out/bills';
-import { BillTable } from '../bills/Bills';
+import type { Bill } from '../../core/money-out/types';
+import { BILL_STAGE_COLOR, billFromAward, billLabel, billMoney, billStage } from '../../core/money-out/bills';
+import { PaidOn } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 import { History } from '../../components/History';
 import { STATUS_TONE } from '../../colors';
@@ -31,7 +32,7 @@ const VIEWS: { id: View; label: string }[] = [
 
 export default function BidPackageDetail() {
   const { id = '' } = useParams();
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -90,7 +91,7 @@ export default function BidPackageDetail() {
 const vsBudget = (amount: number, budget: number) => (budget ? `${amount <= budget ? '' : '+'}${pct(((amount - budget) / budget) * 100)} vs budget` : '');
 
 function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const nav = useNavigate();
   const s = packageSummary(db, pkg);
@@ -221,7 +222,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                     <span className="grow" />
                     <button type="button" className="btn btn-sm" onClick={() => newBill(b)}><FilePlus2 size={14} /> New bill against this award</button>
                   </div>
-                  <BillTable bills={bills} showJob={false} showVendor={false} empty="No bills yet." />
+                  <AwardBills bills={bills} />
                 </div>
               );
             })}
@@ -235,6 +236,49 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
       {entering && <BidDialog pkg={pkg} bid={entering} onClose={() => setEntering(null)} />}
       {awarding && <AwardDialog pkg={pkg} bid={awarding} onClose={() => setAwarding(null)} />}
       {emailing && <EmailDialog pkg={pkg} bid={emailing} onClose={() => setEmailing(null)} />}
+    </div>
+  );
+}
+
+/** The bills made against one award: what each is for, where it stands, and what's still owed. */
+function AwardBills({ bills }: { bills: Bill[] }) {
+  const { db } = useStoreOf<BidsDb>();
+  const today = todayYmd();
+  return (
+    <div className="table-wrap">
+      <table className="grid-table bt-table">
+        <thead>
+          <tr>
+            <th>Bill</th>
+            <th>Status</th>
+            <th>Due</th>
+            <th className="num">Amount</th>
+            <th className="num">Paid</th>
+            <th className="num">Owed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bills.map((b) => {
+            const stage = billStage(db, b, today);
+            const m = billMoney(db, b);
+            const counts = b.status === 'Open' || b.status === 'Paid';
+            return (
+              <tr key={b.id} className={b.status === 'Void' ? 'text-muted-foreground' : ''}>
+                <td>
+                  <Link to={`/bills/${b.id}`} className="font-medium text-primary hover:underline"><Receipt size={13} className="mr-1 inline" />{billLabel(b)}</Link>
+                  <div className="text-xs text-muted-foreground">{[b.title || 'Untitled', b.vendorRef && `#${b.vendorRef}`].filter(Boolean).join(' · ')}</div>
+                </td>
+                <td><Pill label={stage} color={BILL_STAGE_COLOR[stage]} /></td>
+                <td className={'whitespace-nowrap' + (stage === 'Overdue' ? ' font-medium text-destructive' : '')}>{fmtDate(b.due)}</td>
+                <td className="num">{money(m.amount, true)}</td>
+                <td className="num">{m.paid ? <>{money(m.paid, true)}<PaidOn count={m.payments} last={m.lastPaid} /></> : <span className="muted">—</span>}</td>
+                <td className="num bold">{counts ? money(m.balance, true) : <span className="muted">—</span>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {bills.length === 0 && <div className="wt-empty">No bills yet.</div>}
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { SettingsCard } from './SettingsCard';
 
 type Table = { key: string; label: string; what: string };
 
-/** Core's lists. Each plugin describes its own (`collectionNotes`); those rows go before LAST. */
+/** Core's lists. Each plugin describes its own (`collectionNotes`); those rows go where they say, else before LAST. */
 const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'people', label: 'people', what: 'People (first/last name, email, phone, address, notes) — one record per real person' },
   { key: 'accounts', label: 'accounts', what: 'Households, companies, vendors and other organisations (name, types, phone, email, address, trade, notes)' },
@@ -20,8 +20,6 @@ const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'costCodes', label: 'cost codes', what: 'Job-costing codes that budget lines and expenses are recorded against' },
   { key: 'expenses', label: 'expenses', what: 'Money spent per job and cost code, optionally linked to a budget line' },
   { key: 'invoices', label: 'invoices', what: 'Progress invoices per job: which approved budgets they bill, percent complete to date per line, status and dates' },
-  { key: 'bidPackages', label: 'bid packages', what: 'Scopes of work sent to subcontractors for pricing: scope text, items, files, cost code and due date' },
-  { key: 'bids', label: 'bids', what: 'Each invited sub per bid package: when it was sent, their price (total and per item), inclusions, exclusions and status' },
   { key: 'bills', label: 'bills', what: 'Bills from vendors and subcontractors per job: their invoice number, dates, charges by cost code, status and attachments' },
   { key: 'payments', label: 'payments', what: 'Money received against invoices and paid out against bills (date, amount, method, check or reference number, notes)' },
   { key: 'docs', label: 'documents', what: 'Invoices, bids, subcontractor agreements, purchase orders and bills' },
@@ -55,7 +53,11 @@ export function DataSettings() {
 function DataCard() {
   const { db, update } = useStore();
   // every installed plugin's lists, on or off: turning one off keeps its data
-  const tables: Table[] = [...TABLES, ...installedPlugins().flatMap((p) => p.collectionNotes ?? []), ...LAST];
+  const tables: Table[] = [...TABLES, ...LAST];
+  for (const n of installedPlugins().flatMap((p) => p.collectionNotes ?? [])) {
+    const after = n.after ? tables.findIndex((t) => t.key === n.after) : -1;
+    tables.splice(after < 0 ? tables.length - LAST.length : after + 1, 0, n);
+  }
   const lists = db as unknown as Record<string, unknown>;
   const file = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState('');

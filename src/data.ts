@@ -1,6 +1,5 @@
 import type { Budget, BudgetLine, CostCode, Invoice } from './core/money-in/types';
 import type { Bill, Expense } from './core/money-out/types';
-import type { Bid, BidPackage } from './plugins/bids/types';
 import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
@@ -204,8 +203,6 @@ export interface Db {
   invoices: Invoice[];
   payments: Payment[];
   bills: Bill[];
-  bidPackages: BidPackage[];
-  bids: Bid[];
   people: Person[];
   accounts: Account[];
   memberships: Membership[];
@@ -233,7 +230,7 @@ export interface Db {
 type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof Db];
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
-  bidPackages: true, bids: true, people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, docs: true, team: true,
+  people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, docs: true, team: true,
   preferences: true, skills: true, installedPlugins: true, pluginProposals: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */

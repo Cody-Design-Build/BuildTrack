@@ -1,14 +1,19 @@
 import { definePluginBase } from '../sdk';
 import { bidCostEntries } from './bids';
 import { sampleBids } from './sample';
+import type { BidsDb } from './types';
 
-export default definePluginBase({
+export default definePluginBase<BidsDb>({
   id: 'buildtrack.bids',
   name: 'Bids',
   description: 'Bid packages sent to subcontractors, bid comparison, and awards that become bills.',
   sample: sampleBids,
   requires: ['buildtrack.bills'], // an award creates a draft bill
   collections: ['bidPackages', 'bids'],
+  collectionNotes: [
+    { key: 'bidPackages', label: 'bid packages', what: 'Scopes of work sent to subcontractors for pricing: scope text, items, files, cost code and due date', after: 'invoices' },
+    { key: 'bids', label: 'bids', what: 'Each invited sub per bid package: when it was sent, their price (total and per item), inclusions, exclusions and status', after: 'bidPackages' },
+  ],
   costEntries: bidCostEntries,
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)

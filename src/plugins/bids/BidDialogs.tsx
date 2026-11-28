@@ -6,16 +6,16 @@ import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Attachments } from '../../components/Attachments';
 import { Button } from '@/components/ui/button';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { usePicked } from '@/lib/usePicked';
 import { money, uid, todayYmd, isVendor } from '../../model';
-import type { Bid, BidPackage } from './types';
+import type { Bid, BidPackage, BidsDb } from './types';
 import { awardBid, editBid, inviteEmail, inviteVendors, markSent, recordBid, vendorEmail } from './bids';
 
 /** Pick subs to invite: vendors whose trade matches the package first. */
 export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const trade = db.costCodes.find((c) => c.id === pkg.costCodeId)?.name.toLowerCase() ?? '';
   const already = new Set(db.bids.filter((b) => b.packageId === pkg.id).map((b) => b.vendorId));
@@ -52,7 +52,7 @@ export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () =>
 
 /** For a sub with no email on file: show the message to copy, and mark it sent. */
 export function EmailDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const e = inviteEmail(db, pkg, bid.vendorId);
   const [copied, setCopied] = useState(false);
@@ -76,7 +76,7 @@ export function EmailDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; 
 
 /** Enter (or correct) a sub's bid as it came back: total, item prices, terms and their quote. */
 export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const live = db.bids.find((b) => b.id === bid.id) ?? bid; // attachments save straight away
   const [received, setReceived] = useState(bid.received || todayYmd());
@@ -140,7 +140,7 @@ export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; on
 }
 
 export function AwardDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const nav = useNavigate();
   const others = db.bids.filter((b) => b.packageId === pkg.id && b.id !== bid.id && b.status === 'Received');

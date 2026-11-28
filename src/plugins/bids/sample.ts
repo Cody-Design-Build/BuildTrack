@@ -1,8 +1,7 @@
 // Sample bid packages: two awarded on 2243 Lincoln (their bills are the sample bills 12-1 and
 // 12-2), and on 87th St. ADU one with bids back to compare, one out for bid and one draft.
 // Packages for jobs that aren't there, and bids from vendors that aren't, are skipped.
-import type { Db } from '../../data';
-import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
+import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus, BidsDb as Db } from './types';
 
 type SampleBid = { vendorId: string; status: BidStatus; invited: string; received?: string; amount?: number; prices?: number[]; inc?: string; exc?: string; notes?: string; valid?: string; awarded?: string };
 

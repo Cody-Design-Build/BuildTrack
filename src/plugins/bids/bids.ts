@@ -10,8 +10,8 @@
 // can be checked before it's approved to pay. More bills can be made against the same award
 // (progress billing), and the package shows awarded vs billed vs paid.
 import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } from '../../model';
-import type { Activity, Db } from '../../data';
-import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus } from './types';
+import type { Activity } from '../../data';
+import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus, BidsDb as Db } from './types';
 import type { CostEntry } from '../sdk';
 import { billAmount, billFromAward } from '../../core/money-out/bills';
 import { costEntries, scopeGroups } from '../registry';

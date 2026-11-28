@@ -156,8 +156,8 @@ export interface Plugin<D extends Db = Db> {
    * installed plugin's own lists are named after it: 'acme.punch-list' keeps 'acme.punch-list.items'.
    */
   collections?: (keyof D | (string & {}))[];
-  /** Its own lists in plain words, for Settings → Data. */
-  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; what: string }[];
+  /** Its own lists in plain words, for Settings → Data: each row after the one named `after`, else after core's. */
+  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; what: string; after?: keyof D & string }[];
   /**
    * Installed plugins only: the company's records it reads, and the ones it may change, besides
    * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
