@@ -24,7 +24,7 @@ export function labelOf(r: Rec): string {
 export const words = (name: string) => name.split('.').pop()!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
 /** One record of a collection: "jobs" → "job", "people" → "person", "activity" → "activity". */
-function noun(collection: string) {
+export function noun(collection: string) {
   const w = words(collection);
   if (w.endsWith('people')) return `${w.slice(0, -6)}person`;
   if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;
