@@ -4,25 +4,27 @@ import { money } from '../model';
 import { longDate, type DocBody, type DocCell, type DocColumn, type DocRow, type DocumentModel } from '../core/documents/model';
 
 const cents = (n: number) => money(n, true);
-const numeric = (c: DocColumn) => c.type === 'money' || c.type === 'percent';
+const numeric = (c: DocColumn) => c.type !== 'text' && c.type !== 'note';
 
-function Cell({ column, value }: { column: DocColumn; value: DocCell }) {
+function Cell({ column, value, sub }: { column: DocColumn; value: DocCell; sub?: string }) {
   switch (column.type) {
     case 'text':
-      return <td>{value ?? <span className="bd-muted">—</span>}</td>;
+      return <td>{value ?? <span className="bd-muted">—</span>}{sub && <div className="bd-muted">{sub}</div>}</td>;
     case 'note':
       return <td className="bd-muted">{value}</td>;
     case 'money':
       return <td className="bd-num">{cents(Number(value))}</td>;
     case 'percent':
       return <td className="bd-num">{`${Math.round(Number(value) * 10) / 10}%`}</td>;
+    case 'quantity':
+      return <td className="bd-num">{value}</td>;
   }
 }
 
 function Row({ row, columns }: { row: DocRow; columns: DocColumn[] }) {
   switch (row.kind) {
     case 'line':
-      return <tr>{row.cells.map((v, c) => <Cell key={c} column={columns[c]} value={v} />)}</tr>;
+      return <tr>{row.cells.map((v, c) => <Cell key={c} column={columns[c]} value={v} sub={c === 0 ? row.sub : undefined} />)}</tr>;
     case 'heading':
       return <tr className="bd-group"><td colSpan={columns.length}>{row.text}{row.title ? ` · ${row.title}` : ''}</td></tr>;
     case 'subheading':
@@ -37,11 +39,42 @@ function Row({ row, columns }: { row: DocRow; columns: DocColumn[] }) {
         </tr>
       );
     }
+    case 'group':
+      return (
+        <tr className="bd-group-only">
+          <td>
+            <div className="bd-strong">{row.name}</div>
+            <div className="bd-muted">{row.items.join(' · ')}</div>
+          </td>
+          {row.cells.map((v, c) => <Cell key={c} column={columns[c + 1]} value={v} />)}
+        </tr>
+      );
   }
 }
 
 function Body({ body, kind }: { body: DocBody; kind: DocumentModel['kind'] }) {
   if (body.kind === 'empty') return <p className="bd-muted bd-empty">{body.text}</p>;
+  if (body.kind === 'scope') {
+    return (
+      <section className="bd-scope">
+        <div className="bd-label">Scope of work</div>
+        {body.groups.map((g) => (
+          <div key={g.name} className="bd-scope-group">
+            <div className="bd-strong">{g.name}</div>
+            <ul>
+              {g.items.map((l, i) => (
+                <li key={i}>
+                  {l.name}
+                  {l.quantity !== undefined && <span className="bd-muted"> · {l.quantity}</span>}
+                  {l.description && <div className="bd-muted">{l.description}</div>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </section>
+    );
+  }
   const { columns, sections } = body;
   return (
     <table className={'bd-lines' + (kind === 'invoice' ? ' bd-invoice' : '')}>
@@ -60,6 +93,40 @@ function Body({ body, kind }: { body: DocBody; kind: DocumentModel['kind'] }) {
 }
 
 export function DocumentView({ doc }: { doc: DocumentModel }) {
+  const closing = (
+    <>
+      <section className="bd-totals">
+        <table>
+          <tbody>
+            {doc.totals.map((t, i) => (
+              <tr key={i} className={t.grand ? 'bd-grand' : undefined}>
+                {t.payment ? (
+                  <th>{`${t.label} `}{longDate(t.payment.date)} <span className="bd-muted">· {t.payment.method}{t.payment.reference ? ` #${t.payment.reference}` : ''}</span></th>
+                ) : (
+                  <th>{t.label}</th>
+                )}
+                <td>{t.payment && '−'}{cents(t.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="bd-sign">
+        <p className="bd-muted">{doc.closing}</p>
+        {doc.approval && <p className="bd-approved">Approved by {doc.approval.by} on {longDate(doc.approval.date)}.</p>}
+        {doc.signatures && (
+          <div className="bd-sign-grid">
+            {doc.signatures.map((s, i) => (
+              <div key={i}>
+                <div className="bd-sign-line">{s.date && longDate(s.date)}</div>
+                <div className="bd-sign-cap">{s.caption}{s.name !== undefined ? ` — ${s.name}` : ''}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
   return (
     <article className="budget-doc" aria-label={`${doc.name} document`}>
       {doc.stamp && <div className={'bd-stamp' + (doc.stamp === 'Paid' ? ' bd-stamp-paid' : '')} aria-hidden>{doc.stamp}</div>}
@@ -95,27 +162,7 @@ export function DocumentView({ doc }: { doc: DocumentModel }) {
 
       <Body body={doc.body} kind={doc.kind} />
 
-      <div className="bd-keep">
-        <section className="bd-totals">
-          <table>
-            <tbody>
-              {doc.totals.map((t, i) => (
-                <tr key={i} className={t.grand ? 'bd-grand' : undefined}>
-                  {t.payment ? (
-                    <th>{`${t.label} `}{longDate(t.payment.date)} <span className="bd-muted">· {t.payment.method}{t.payment.reference ? ` #${t.payment.reference}` : ''}</span></th>
-                  ) : (
-                    <th>{t.label}</th>
-                  )}
-                  <td>{t.payment && '−'}{cents(t.amount)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-        <section className="bd-sign">
-          <p className="bd-muted">{doc.closing}</p>
-        </section>
-      </div>
+      {doc.kind === 'budget' ? closing : <div className="bd-keep">{closing}</div>}
     </article>
   );
 }
