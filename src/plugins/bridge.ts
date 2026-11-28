@@ -4,7 +4,7 @@
 import type { Account, Job } from '../data';
 import type { RecordChange } from './kit';
 import type { PluginManifest } from './installed';
-import type { CostEntry } from './sdk';
+import type { CostEntry, Plugin } from './sdk';
 
 /** Which of the plugin's screens a frame shows, or 'inspect' to only read what it declares. */
 export type Slot =
@@ -43,3 +43,16 @@ export type FromFrame =
   | { bt: 'error'; message: string };
 
 export const isFromFrame = (d: unknown): d is FromFrame => !!d && typeof d === 'object' && typeof (d as { bt?: unknown }).bt === 'string';
+
+/** Imports a plugin module from its code and returns what it exports by default (in the app or in a frame). */
+export async function importPlugin(code: string): Promise<Plugin> {
+  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+  try {
+    const mod = (await import(/* @vite-ignore */ url)) as { default?: Plugin };
+    const p = mod.default;
+    if (!p || typeof p !== 'object' || typeof p.id !== 'string') throw new Error("The file doesn't export a plugin (export default definePlugin({ … })).");
+    return p;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

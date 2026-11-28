@@ -13,7 +13,7 @@ import { signOut } from './CloudGate';
 import { LogoMark } from './LogoMark';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Modal, PageHeaderView, PageView } from './Page';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -334,53 +334,22 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-/** Page title block with breadcrumb and action buttons (which fold into a menu on phones). */
-export function PageHeader({ crumb, title, actions, home }: { crumb?: string; title: string; actions?: ReactNode; home?: boolean }) {
+/** Page title block with breadcrumb (the company's name unless given) and action buttons (which fold into a menu on phones). */
+export function PageHeader({ crumb, ...rest }: { crumb?: string; title: string; actions?: ReactNode; home?: boolean }) {
   const { db } = useStore();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, []);
+  return <PageHeaderView crumb={crumb ?? db.companyName} {...rest} />;
+}
+
+/** A whole page laid out the usual way: the title block, then the content with the usual spacing. */
+export function Page({ title, crumb, actions, narrow, children }: { title: string; crumb?: string; actions?: ReactNode; narrow?: boolean; children: ReactNode }) {
   return (
-    <div className={cn('page-header', home && 'home-header')}>
-      <div className="ph-text">
-        <div className="crumb">{crumb ?? db.companyName}</div>
-        <h1 className="ph-title">{title}</h1>
-      </div>
-      {actions && (
-        <div className="ph-actions" ref={ref}>
-          <div className="btn-group ph-actions-wide">{actions}</div>
-          <Button variant="outline" size="icon" className="ph-menu sm:hidden" aria-label="Menu" onClick={() => setOpen((o) => !o)}>
-            <Ellipsis />
-          </Button>
-          {open && (
-            <div className="ph-dropdown" onClick={() => setOpen(false)}>
-              {actions}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} />} narrow={narrow}>
+      {children}
+    </PageView>
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={cn('max-h-[calc(100svh-2rem)] gap-0 overflow-y-auto p-0 [&>button:last-child]:z-20', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
-        <DialogHeader className="sticky top-0 z-10 border-b bg-background/95 px-6 py-4 backdrop-blur">
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <div className="flex flex-col gap-4 px-6 py-5">{children}</div>
-      </DialogContent>
-    </Dialog>
-  );
-}
+export { Modal };
 
 /** Initials on a round (or, for accounts, square) badge in the theme's version of `color`. */
 export function Avatar({ text, color, size = 24, square, title }: { text: string; color: string; size?: number; square?: boolean; title?: string }) {

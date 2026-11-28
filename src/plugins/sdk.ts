@@ -106,8 +106,8 @@ export interface Plugin {
    * Installed plugins only: the company's records it reads, and the ones it may change, besides
    * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
    */
-  reads?: (keyof Db)[];
-  writes?: (keyof Db)[];
+  reads?: (keyof Db | (string & {}))[];
+  writes?: (keyof Db | (string & {}))[];
   /** Installed plugins: the plugin kit version it was written for (see kit.ts). */
   apiVersion?: number;
   /** Know-how for AI agents using this plugin's data and tools (see SkillDefault). */
