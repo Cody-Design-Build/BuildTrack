@@ -100,14 +100,16 @@ It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP ver
 
 **Sign-in** is Supabase's OAuth 2.1 server (`auth.oauth_server` in `supabase/config.jsonc`). `/.well-known/oauth-protected-resource/mcp` tells clients to sign in there. Clients register themselves automatically (dynamic client registration), and Supabase sends people to `/oauth/consent` to approve.
 
-**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, their rules files (`budgets.ts`, `invoices.ts`…), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app.
+**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, their rules files (`budgets.ts`, `invoices.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`, `payable.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app.
 
 ### Adding a tool or skill to a plugin
 
 - **A skill:** add it to `skills` in the plugin's `base.ts` (name, description, Markdown body).
 - **A tool:** add it to the plugin's `tools.ts` with `defineTool()`. If the plugin has no `tools.ts` yet, create one and add it to `src/agent/plugins.ts`. Use the plugin's own rules functions rather than new arithmetic, and throw an `Error` with a helpful message when the input is wrong; the agent sees the message.
-  - **Changing data:** set `writes: true` and save with `commit(ctx, next, reason)`. It writes only the records that changed, as the signed-in person, and turns a rule's refusal (the data coming back unchanged) into an error. Work out `next` before the first `await`: the server sets the signed-in person and the company's plugins for the shared rules just before the tool starts.
-  - **Changes that matter:** add `confirm(ctx, args)`, returning the sentence the person says yes or no to. Throw there if the change isn't allowed. The server handles the form or the `confirmed: true` round trip.
+  - **Changing data:** set `writes: true`, work out the new data with the plugin's rules and save it with `ctx.save(next)`, which writes only the records that changed, as the signed-in person.
+  - **When a rule can say no**, it has a reason function beside it (`whyNotAward(db, bidId)`: '' when allowed, otherwise why not, in words a person understands). The rule itself, the app's buttons and the tool all use it, so an agent is refused exactly when the app would refuse. Call `refuseIf(whyNot…(…))` before changing anything; don't write the check again.
+  - **Changes that matter:** add `confirm(ctx, args)`, returning the sentence the person says yes or no to. Refuse there (`refuseIf`) if the change isn't allowed; the server always calls it before `run`, and handles the form or the `confirmed: true` round trip.
+  - Shared rules ask who is signed in and which plugins are on (`signedInAccount()`, contracts in `registry.ts`). The server runs each tool call in its own request scope (`AsyncLocalStorage`), so concurrent requests never see each other's answers.
 - **Test** with `npm run test:agent`. A real MCP client connects to the server on the sample data and runs every tool. Add a check for anything new.
 
 ### Not done yet

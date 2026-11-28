@@ -9,7 +9,7 @@ import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases, type PluginProposal } from '../plugins/installed';
 import { THEME_PACKS } from '../theming/packs';
 import type { Look } from '../theming/types';
-import { commit, defineTool, type AgentContext, type AgentTool } from './sdk';
+import { defineTool, type AgentContext, type AgentTool } from './sdk';
 
 type TeamEntry = { user_id: string | null; email: string; role: 'owner' | 'admin' | 'member'; since: string; pending: boolean; expires_at: string | null };
 
@@ -81,7 +81,7 @@ export function settingsTools(): AgentTool[] {
       run: async (ctx, { pluginId, on }) => {
         const choices = normalizeChoices(ctx.db.plugins);
         const off = on ? choices.off.filter((x) => x !== pluginId) : [...new Set([...choices.off, pluginId])];
-        if (off.length !== choices.off.length) await commit(ctx, { ...ctx.db, plugins: { ...choices, off } }, '');
+        if (off.length !== choices.off.length) await ctx.save({ ...ctx.db, plugins: { ...choices, off } });
         return { plugins: pluginStates({ db: { ...ctx.db, plugins: { ...choices, off } } }) };
       },
     }),
@@ -101,7 +101,7 @@ export function settingsTools(): AgentTool[] {
       run: async (ctx, { role, pluginId }) => {
         const choices = normalizeChoices(ctx.db.plugins);
         const next: PluginChoices = { roles: { ...choices.roles, [role]: pluginId }, off: choices.off.filter((x) => x !== pluginId) };
-        await commit(ctx, { ...ctx.db, plugins: next }, '');
+        await ctx.save({ ...ctx.db, plugins: next });
         return { plugins: pluginStates({ db: { ...ctx.db, plugins: next } }) };
       },
     }),
@@ -129,7 +129,7 @@ export function settingsTools(): AgentTool[] {
           proposed: localIso(),
           proposedBy: `${ctx.user.name}'s agent`,
         };
-        await commit(ctx, { ...ctx.db, pluginProposals: [...ctx.db.pluginProposals.filter((p) => p.id !== id), proposal] }, '');
+        await ctx.save({ ...ctx.db, pluginProposals: [...ctx.db.pluginProposals.filter((p) => p.id !== id), proposal] });
         return { proposed: id, next: `Tell the person it's ready for an owner or admin to review and install in Settings → Plugins (Install a plugin → Proposed).` };
       },
     }),

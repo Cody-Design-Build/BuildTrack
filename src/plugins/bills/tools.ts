@@ -1,9 +1,10 @@
 // Agent tools for vendor bills (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkCostCode, checkParty, commit, defineTool, find, findJob, names, usd, type PluginTools } from '../../agent/sdk';
+import { checkCostCode, checkParty, defineTool, find, findJob, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { uid, todayYmd } from '../../model';
 import { PAYMENT_METHODS, type Db } from '../../data';
-import { BILL_NEXT, billAmount, billLabel, billMoney, billStage, canMoveBill, createBill, editBill, payables, recordBillPayment, setBillStatus } from './bills';
+import base from './base';
+import { billAmount, billLabel, billMoney, billStage, createBill, editBill, payables, recordBillPayment, setBillStatus, whyNotMoveBill, whyNotPayBill } from './bills';
 
 const billSummary = (db: Db, id: string) => {
   const b = db.bills.find((x) => x.id === id)!;
@@ -12,7 +13,7 @@ const billSummary = (db: Db, id: string) => {
 };
 
 export default {
-  plugin: 'buildtrack.bills',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'bills_owed',
@@ -60,7 +61,7 @@ export default {
           vendorRef: a.vendorRef ?? '', title: a.title ?? '', notes: a.notes ?? '', date: a.date ?? b.date, due: a.due ?? b.due,
           lines: a.lines.map((l) => ({ id: uid('bl'), description: l.description, costCodeId: l.costCodeId, amount: l.amount })),
         }));
-        await commit(ctx, next, 'The bill could not be created.');
+        await ctx.save(next);
         return billSummary(next, id);
       },
     }),
@@ -73,14 +74,13 @@ export default {
       writes: true,
       confirm: ({ db }, { billId, status }) => {
         const b = find(db.bills, billId, 'bill');
-        if (!canMoveBill(db, b, status)) throw new Error(`${billLabel(b)} is ${b.status}${db.payments.some((p) => p.billId === billId) ? ' with payments recorded' : ''}; it can move to ${BILL_NEXT[b.status].join(', ') || 'nothing else'}.`);
-        if (status === 'Open' && !(billAmount(b) > 0)) throw new Error(`${billLabel(b)} has no amount yet.`);
+        refuseIf(whyNotMoveBill(db, b, status));
         const what = status === 'Open' ? 'Approve to pay' : status === 'Draft' ? 'Move back to draft' : 'Void';
         return `${what} ${billLabel(b)} from ${names(db).party(b.vendorId)} for ${usd(billAmount(b))} on ${names(db).job(b.jobId)}?`;
       },
       run: async (ctx, { billId, status }) => {
         const next = setBillStatus(ctx.db, billId, status);
-        await commit(ctx, next, 'The status could not be changed.');
+        await ctx.save(next);
         return billSummary(next, billId);
       },
     }),
@@ -100,13 +100,13 @@ export default {
       writes: true,
       confirm: ({ db }, { billId, amount, date, method, reference }) => {
         const b = find(db.bills, billId, 'bill');
-        if (b.status !== 'Open') throw new Error(`${billLabel(b)} is ${b.status}; payments go against approved (open) bills.`);
+        refuseIf(whyNotPayBill(db, billId, amount));
         const { balance } = billMoney(db, b);
         return `Record a ${method}${reference ? ` #${reference}` : ''} payment of ${usd(amount)} on ${date} to ${names(db).party(b.vendorId)} for ${billLabel(b)} (${usd(balance)} owed)?${amount > balance + 0.005 ? ' That is more than is owed.' : ''}`;
       },
       run: async (ctx, { billId, amount, date, method, reference, notes }) => {
         const next = recordBillPayment(ctx.db, { billId, amount, date, method, reference: reference ?? '', notes: notes ?? '' });
-        await commit(ctx, next, 'The payment could not be recorded.');
+        await ctx.save(next);
         return billSummary(next, billId);
       },
     }),

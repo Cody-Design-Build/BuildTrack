@@ -108,7 +108,7 @@ type Notice = { kind: 'ok' | 'error'; text: string };
 const changedLine = (s: Skill) => (s.updatedBy ? `by ${s.updatedBy}${s.updated ? ` · ${s.updated.slice(0, 10)}` : ''}` : '');
 
 function StatusBadge({ s }: { s: Skill }) {
-  const label = s.status === 'off' ? 'Off' : s.status === 'changed' ? 'Changed' : s.own ? 'Your own' : '';
+  const label = s.status === 'off' ? 'Off' : s.status === 'changed' ? 'Changed' : !s.source ? 'Your own' : '';
   if (!label) return null;
   return <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', s.status === 'changed' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>{label}</span>;
 }
@@ -126,8 +126,7 @@ function useSetOn() {
   const plugins = usePlugins();
   return (s: Skill, on: boolean) =>
     update((x) => {
-      const def = defaultSkills(plugins).find((d) => d.name === s.name);
-      if (on && def && def.description === s.description && def.body === s.body) return resetSkill(x, s.name);
+      if (on && s.source && !s.changed) return resetSkill(x, s.name);
       return saveSkill(x, plugins, { name: s.name, description: s.description, body: s.body, off: !on }, meOf(x)?.name ?? 'Someone');
     });
 }
@@ -140,7 +139,7 @@ function SkillPanel({ s, onClose }: { s: Skill | null; onClose: () => void }) {
   const [showChanges, setShowChanges] = useState(false);
   useEffect(() => setShowChanges(false), [s?.name]);
   const def = s ? defaultSkills(plugins).find((d) => d.name === s.name) : undefined;
-  const changed = !!def && !!s && (def.body !== s.body || def.description !== s.description);
+  const changed = !!def && !!s?.changed;
   return (
     <Sheet open={!!s} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full gap-0 sm:max-w-2xl">
@@ -172,7 +171,7 @@ function SkillPanel({ s, onClose }: { s: Skill | null; onClose: () => void }) {
                     <RotateCcw size={14} /> Reset
                   </button>
                 )}
-                {s.own && (
+                {!s.source && (
                   <button type="button" className="btn btn-sm" onClick={() => window.confirm(`Delete the skill "${s.name}"? Agents stop using it.`) && (update((x) => resetSkill(x, s.name)), onClose())}>
                     <Trash2 size={14} /> Delete
                   </button>
@@ -230,7 +229,7 @@ function Skills() {
   // grouped by where they come from: BuildTrack, each plugin, then the company's own
   const groups: { label: string; items: Skill[] }[] = [];
   for (const s of skills) {
-    const label = s.own ? 'Your company' : s.sourceName ?? 'BuildTrack';
+    const label = !s.source ? 'Your company' : s.sourceName ?? 'BuildTrack';
     let g = groups.find((x) => x.label === label);
     if (!g) groups.push((g = { label, items: [] }));
     g.items.push(s);
@@ -247,7 +246,7 @@ function Skills() {
         const problem = skillProblem(parsed);
         if (problem) throw new Error(problem);
         const existing = companySkills(db, plugins).find((s) => s.name === parsed.name);
-        if (existing && !window.confirm(existing.own ? `Replace your skill "${parsed.name}" with this file?` : `"${parsed.name}" is one of ${existing.sourceName}'s skills. Use this file as your company's version? (Reset goes back to theirs.)`)) continue;
+        if (existing && !window.confirm(!existing.source ? `Replace your skill "${parsed.name}" with this file?` : `"${parsed.name}" is one of ${existing.sourceName}'s skills. Use this file as your company's version? (Reset goes back to theirs.)`)) continue;
         update((x) => saveSkill(x, plugins, parsed, meOf(x)?.name ?? 'Someone'));
         done.push(parsed.name);
       } catch (e) {

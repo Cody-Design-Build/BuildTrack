@@ -70,6 +70,16 @@ any of them can be rewritten without touching the others.
 price. Budgets provides each live budget's lines; Bids reads them with `scopeGroups(db, jobId)`
 to import items into a bid package.
 
+## Rules: each decided once
+
+A plugin's rules (`budgets.ts`, `invoices.ts`, `bills.ts`, `bids.ts`…) are pure functions on the
+data. When a change can be refused, the rule has a reason function beside it, e.g.
+`whyNotAward(db, bidId)`: '' when it's allowed, otherwise the reason. The rule returns the data
+unchanged when there's a reason; screens use it to disable or hide what isn't allowed; agents' tools
+refuse with it (`refuseIf`). So the app and agents can't disagree about what's allowed, or why.
+Jobs, people, accounts and tasks are built the same way by the forms and by agents, through
+`src/jobs.ts`, `src/contacts.ts` and `src/tasks.ts` (kernel, like the forms that use them).
+
 Generic pieces any plugin needs (dates, `plural`, document numbers, `isVendor` in `src/model.ts`;
 status colours in `src/colors.ts`; `Pill`, `StatusDot`, `History` and file uploads in
 `src/components/`) live in the kernel, never in the plugin that needed them first.
@@ -92,7 +102,7 @@ Give your plugin the same `role` as the one it replaces (job costing has `role: 
 3. Change what you like. Read data from `useStore()` and other plugins' data through contracts.
    Rename its tools and skills too: names are unique across plugins.
 4. Add it to the lists in `src/plugins/index.ts` and `src/plugins/bases.ts`, and its tools (if
-   any) to `src/agent/plugins.ts`.
+   any) to `src/agent/plugins.ts`. `npm run test:agent` fails if the three disagree.
 5. Pick it in Settings → Plugins.
 
 To change a plugin without keeping the original, edit its folder directly.

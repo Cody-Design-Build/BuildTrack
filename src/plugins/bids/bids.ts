@@ -40,10 +40,13 @@ export const packageBids = (db: Db, packageId: string) => db.bids.filter((b) => 
 /** What a bid's status reads as in lists: an invite that hasn't gone out yet is "Not sent". */
 export const bidStatusLabel = (b: Bid) => (b.status === 'Invited' && !b.invited ? 'Not sent' : b.status);
 
+/** A bid with a price we can compare: received (or since awarded or not selected) and above zero. */
+export const isPriced = (b: Bid) => (b.status === 'Received' || b.status === 'Awarded' || b.status === 'Not selected') && b.amount > 0;
+
 /** A package at a glance: who's bidding, the low bid, what's been awarded, billed and paid. */
 export function packageSummary(db: Db, p: BidPackage) {
   const bids = packageBids(db, p.id);
-  const priced = bids.filter((b) => (b.status === 'Received' || b.status === 'Awarded' || b.status === 'Not selected') && b.amount > 0);
+  const priced = bids.filter(isPriced);
   const low = priced.reduce<Bid | null>((m, b) => (!m || b.amount < m.amount ? b : m), null);
   const awarded = bids.filter((b) => b.status === 'Awarded');
   const awardIds = new Set(awarded.map((b) => b.id));
@@ -52,6 +55,7 @@ export function packageSummary(db: Db, p: BidPackage) {
   const paid = db.payments.filter((x) => x.billId && bills.some((b) => b.id === x.billId)).reduce((s, x) => s + x.amount, 0);
   return {
     bids,
+    priced,
     invited: bids.filter((b) => b.invited).length,
     notSent: bids.filter((b) => b.status === 'Invited' && !b.invited).length,
     received: priced.length,
@@ -136,10 +140,22 @@ export function importItems(d: Db, packageId: string, lineIds: string[]): Db {
   return editPackage(d, packageId, (p) => ({ items: [...p.items, ...items], costCodeId: p.costCodeId || lines[0]?.costCodeId || '' }));
 }
 
+const NO_PACKAGE = 'That bid package no longer exists.';
+const NO_BID = 'That bid no longer exists.';
+
+/** Why these subs can't be invited ('' when they can): only open packages take invites, and only subs not on it yet. */
+export function whyNotInvite(d: Db, packageId: string, vendorIds: string[]): string {
+  const p = d.bidPackages.find((x) => x.id === packageId);
+  if (!p) return NO_PACKAGE;
+  if (!isPackageOpen(p)) return `${packageLabel(p)} is ${p.status}; only open packages take new invites.`;
+  const have = new Set(packageBids(d, packageId).map((b) => b.vendorId));
+  return vendorIds.some((v) => !have.has(v)) ? '' : 'Those subcontractors are already invited.';
+}
+
 /** Adds subs to a package's invite list (not sent yet). Subs already on it are skipped. */
 export function inviteVendors(d: Db, packageId: string, vendorIds: string[]): Db {
-  const p = d.bidPackages.find((x) => x.id === packageId);
-  if (!p || !isPackageOpen(p)) return d;
+  if (whyNotInvite(d, packageId, vendorIds)) return d;
+  const p = d.bidPackages.find((x) => x.id === packageId)!;
   const have = new Set(packageBids(d, packageId).map((b) => b.vendorId));
   const added: Bid[] = vendorIds.filter((v) => !have.has(v)).map((vendorId) => ({
     id: uid('bid'), packageId, jobId: p.jobId, vendorId, status: 'Invited', invited: '', received: '', amount: 0, itemPrices: {},
@@ -155,10 +171,19 @@ export function removeBid(d: Db, bidId: string): Db {
   return { ...d, bids: d.bids.filter((x) => x.id !== bidId) };
 }
 
+/** Why the package can't be marked sent to these bids ('' when it can): it's open and one of them hasn't been sent it yet. */
+export function whyNotMarkSent(d: Db, packageId: string, bidIds: string[]): string {
+  const p = d.bidPackages.find((x) => x.id === packageId);
+  if (!p) return NO_PACKAGE;
+  if (!isPackageOpen(p)) return `${packageLabel(p)} is ${p.status}; only open packages go out to subcontractors.`;
+  const waiting = packageBids(d, packageId).some((b) => bidIds.includes(b.id) && !b.invited);
+  return waiting ? '' : 'Nothing to mark: no invited subcontractor is waiting to be sent this package.';
+}
+
 /** Records that the package went out to these subs today (or on `date`); the package is then Out for bid. */
 export function markSent(d: Db, packageId: string, bidIds: string[], date = todayYmd()): Db {
-  let p = d.bidPackages.find((x) => x.id === packageId);
-  if (!p || !isPackageOpen(p)) return d;
+  if (whyNotMarkSent(d, packageId, bidIds)) return d;
+  let p = d.bidPackages.find((x) => x.id === packageId)!;
   let next: Db = { ...d, bids: d.bids.map((b) => (bidIds.includes(b.id) && b.packageId === packageId && !b.invited ? { ...b, invited: date } : b)) };
   const names = bidIds.map((id) => d.bids.find((b) => b.id === id)).filter((b): b is Bid => !!b && !b.invited).map((b) => vendorName(d, b.vendorId));
   if (p.status === 'Draft') {
@@ -178,26 +203,55 @@ export function editBid(d: Db, bidId: string, fn: (b: Bid) => Partial<Bid>): Db 
   return putBid(d, { ...b, ...patch });
 }
 
+/** A bid's total: the amount given, else the sum of its item prices. */
+export const bidTotal = (bid: Pick<Bid, 'amount' | 'itemPrices'>) =>
+  round2(bid.amount || Object.values(bid.itemPrices).reduce((s, n) => s + (Number(n) || 0), 0));
+
+/** Why a sub's price can't be recorded ('' when it can): not once awarded, and only a total above zero. */
+export function whyNotRecordBid(d: Db, bidId: string, bid: Pick<Bid, 'amount' | 'itemPrices'>): string {
+  const b = d.bids.find((x) => x.id === bidId);
+  if (!b || !d.bidPackages.some((x) => x.id === b.packageId)) return NO_BID;
+  if (b.status === 'Awarded') return 'That bid has been awarded and can no longer change.';
+  if (!(bidTotal(bid) > 0)) return 'A bid needs a total above zero (or item prices that add up to one).';
+  return '';
+}
+
 /** Records a sub's price as received. If only item prices are given, the total is their sum. */
 export function recordBid(d: Db, bidId: string, bid: Pick<Bid, 'amount' | 'itemPrices' | 'inclusions' | 'exclusions' | 'notes' | 'validUntil' | 'received'>): Db {
-  const b = d.bids.find((x) => x.id === bidId);
-  const p = b && d.bidPackages.find((x) => x.id === b.packageId);
-  if (!b || !p || b.status === 'Awarded') return d;
-  const itemSum = round2(Object.values(bid.itemPrices).reduce((s, n) => s + (Number(n) || 0), 0));
-  const amount = round2(bid.amount || itemSum);
-  if (!(amount > 0)) return d;
+  if (whyNotRecordBid(d, bidId, bid)) return d;
+  const b = d.bids.find((x) => x.id === bidId)!;
+  const p = d.bidPackages.find((x) => x.id === b.packageId)!;
+  const amount = bidTotal(bid);
   let next = putBid(d, { ...b, ...bid, amount, status: b.status === 'Not selected' ? 'Not selected' : 'Received', invited: b.invited || bid.received });
   if (p.status === 'Draft') next = putPackage(next, withStatus(p, 'Out for bid'));
   const pk = next.bidPackages.find((x) => x.id === p.id)!;
   return { ...next, activity: [...next.activity, logPackage(next, pk, `Bid of ${money(amount)} received from ${vendorName(d, b.vendorId)}`, { partyId: b.vendorId, amount: Math.round(amount) })] };
 }
 
-export function declineBid(d: Db, bidId: string): Db {
+/** Why a sub can't be marked as declining ('' when they can): not once awarded. */
+export function whyNotDecline(d: Db, bidId: string): string {
   const b = d.bids.find((x) => x.id === bidId);
-  const p = b && d.bidPackages.find((x) => x.id === b.packageId);
-  if (!b || !p || b.status === 'Awarded') return d;
+  if (!b || !d.bidPackages.some((x) => x.id === b.packageId)) return NO_BID;
+  return b.status === 'Awarded' ? "An awarded bid can't be declined." : '';
+}
+
+export function declineBid(d: Db, bidId: string): Db {
+  if (whyNotDecline(d, bidId)) return d;
+  const b = d.bids.find((x) => x.id === bidId)!;
+  const p = d.bidPackages.find((x) => x.id === b.packageId)!;
   const next = putBid(d, { ...b, status: 'Declined' });
   return { ...next, activity: [...next.activity, logPackage(next, p, `${vendorName(d, b.vendorId)} declined to bid`, { partyId: b.vendorId })] };
+}
+
+/** Why a bid can't be awarded ('' when it can): it needs a price, isn't awarded yet, and its package isn't cancelled. */
+export function whyNotAward(d: Db, bidId: string): string {
+  const b = d.bids.find((x) => x.id === bidId);
+  const p = b && d.bidPackages.find((x) => x.id === b.packageId);
+  if (!b || !p) return NO_BID;
+  if (b.status === 'Awarded') return 'That bid is already awarded.';
+  if (p.status === 'Cancelled') return `${packageLabel(p)} is cancelled.`;
+  if (!(b.amount > 0)) return 'That bid has no price yet.';
+  return '';
 }
 
 /**
@@ -206,9 +260,9 @@ export function declineBid(d: Db, bidId: string): Db {
  * package's cost code. With `othersNotSelected`, every other priced bid is marked Not selected.
  */
 export function awardBid(d: Db, bidId: string, othersNotSelected: boolean, billId = uid('bill')): Db {
-  const b = d.bids.find((x) => x.id === bidId);
-  const p = b && d.bidPackages.find((x) => x.id === b.packageId);
-  if (!b || !p || p.status === 'Cancelled' || b.status === 'Awarded' || !(b.amount > 0)) return d;
+  if (whyNotAward(d, bidId)) return d;
+  const b = d.bids.find((x) => x.id === bidId)!;
+  const p = d.bidPackages.find((x) => x.id === b.packageId)!;
   const today = todayYmd();
   const priced = p.items.filter((i) => (b.itemPrices[i.id] ?? 0) !== 0);
   const itemSum = round2(priced.reduce((s, i) => s + b.itemPrices[i.id], 0));
@@ -319,7 +373,7 @@ export function inviteEmail(db: Db, p: BidPackage, vendorId: string) {
 export function budgetForCode(db: Db, jobId: string, costCodeId: string) {
   if (!costCodeId) return 0;
   const total = costEntries(db, jobId).filter((e) => e.kind === 'budget' && e.costCodeId === costCodeId).reduce((s, e) => s + e.amount, 0);
-  return Math.round(total * 100) / 100;
+  return round2(total);
 }
 
 /** costs/v1: each awarded bid is money committed against its package's cost code. */

@@ -10,7 +10,7 @@ import type { Activity, Db, Payment } from '../../data';
 import type { Bill, BillLine, BillStatus } from './types';
 import type { CostEntry, WaitingItem } from '../sdk';
 import { STATUS_TONE } from '../../colors';
-import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, type Payable, type PayableStage } from '../../payable';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../payable';
 
 export const BILL_STATUS_COLOR: Record<BillStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -168,12 +168,21 @@ export function editBill(d: Db, id: string, fn: (b: Bill) => Partial<Bill>): Db 
   return { ...d, bills: d.bills.map((x) => (x.id === id ? { ...x, ...p, updated: localIso() } : x)) };
 }
 
-/** Whether the status menu can move a bill to `to` right now (no going back or voiding once paid on). */
-export function canMoveBill(db: Db, bill: Bill, to: BillStatus) {
-  if (!BILL_NEXT[bill.status].includes(to)) return false;
-  if ((to === 'Void' || to === 'Draft') && db.payments.some((p) => p.billId === bill.id)) return false;
-  return true;
+/**
+ * Why a bill can't move to `to` right now ('' when it can): only along BILL_NEXT, never back or
+ * void once paid on, and only approved to pay when it's for something.
+ */
+export function whyNotMoveBill(db: Db, bill: Bill, to: BillStatus): string {
+  const label = billLabel(bill);
+  if (!BILL_NEXT[bill.status].includes(to)) return `${label} is ${bill.status}; it can move to ${BILL_NEXT[bill.status].join(', ') || 'nothing else'}.`;
+  if ((to === 'Void' || to === 'Draft') && db.payments.some((p) => p.billId === bill.id)) return `${label} has payments recorded; remove them before ${to === 'Void' ? 'voiding it' : 'moving it back to draft'}.`;
+  // A credit from a vendor (a negative amount) can be approved; a bill for nothing can't.
+  if (to === 'Open' && Math.abs(billAmount(bill)) < 0.005) return `${label} has no amount yet.`;
+  return '';
 }
+
+/** Whether the status menu can move a bill to `to` right now. */
+export const canMoveBill = (db: Db, bill: Bill, to: BillStatus) => !whyNotMoveBill(db, bill, to);
 
 export function setBillStatus(d: Db, id: string, status: BillStatus): Db {
   const src = d.bills.find((x) => x.id === id);
@@ -192,6 +201,9 @@ export function deleteBill(d: Db, id: string): Db {
   if (!bill || !isBillEditable(bill)) return d;
   return { ...d, bills: d.bills.filter((x) => x.id !== id) };
 }
+
+/** Why a payment can't be recorded on this bill ('' when it can). */
+export const whyNotPayBill = (d: Db, billId: string, amount: number) => whyNotPay(billPayable, d, billId, amount);
 
 /** Records money paid on an open bill; the bill turns Paid when it's covered. */
 export const recordBillPayment = (d: Db, p: Omit<Payment, 'id' | 'jobId' | 'created' | 'invoiceId'> & { billId: string; id?: string }): Db =>

@@ -1,9 +1,13 @@
 // Agent tools for bids (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkCostCode, checkParty, commit, defineTool, find, findJob, names, usd, type PluginTools } from '../../agent/sdk';
-import { uid, todayYmd } from '../../model';
+import { checkCostCode, checkParty, defineTool, find, findJob, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
+import { round2, uid, todayYmd } from '../../model';
 import type { Db } from '../../data';
-import { awardBid, createPackage, declineBid, importItems, inviteVendors, isPackageOpen, markSent, packageBids, packageLabel, packageSummary, recordBid } from './bids';
+import base from './base';
+import {
+  awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
+  whyNotAward, whyNotDecline, whyNotInvite, whyNotMarkSent, whyNotRecordBid,
+} from './bids';
 
 const pkgSummary = (db: Db, id: string) => {
   const p = db.bidPackages.find((x) => x.id === id)!;
@@ -16,7 +20,7 @@ const pkgSummary = (db: Db, id: string) => {
 const bidOf = (db: Db, bidId: string) => find(db.bids, bidId, 'bid', 'bid_comparison or list_records with collection "bids" lists them.');
 
 export default {
-  plugin: 'buildtrack.bids',
+  plugin: base.id,
   tools: [
     defineTool({
       name: 'bid_comparison',
@@ -29,18 +33,17 @@ export default {
         const n = names(db);
         const s = packageSummary(db, p);
         const today = todayYmd();
-        const priced = s.bids.filter((b) => b.amount > 0 && b.status !== 'Declined' && b.status !== 'Invited');
         return {
           package: { id: p.id, label: packageLabel(p), title: p.title, job: n.job(p.jobId), status: p.status, costCode: n.code(p.costCodeId), due: p.due, scope: p.scope },
           budgetedCost: s.budget,
           lowestTotal: s.low ? { vendor: n.party(s.low.vendorId), amount: s.low.amount } : null,
           items: p.items.map((it) => {
-            const prices = priced.filter((b) => b.itemPrices[it.id] != null).map((b) => ({ vendor: n.party(b.vendorId), price: b.itemPrices[it.id] }));
+            const prices = s.priced.filter((b) => b.itemPrices[it.id] != null).map((b) => ({ vendor: n.party(b.vendorId), price: b.itemPrices[it.id] }));
             const low = prices.reduce<(typeof prices)[number] | null>((m, x) => (!m || x.price < m.price ? x : m), null);
             return { item: it, prices, lowest: low?.vendor ?? null };
           }),
           bids: s.bids.map((b) => ({
-            id: b.id, vendor: n.party(b.vendorId), status: b.status, amount: b.amount, vsBudget: s.budget ? Math.round((b.amount - s.budget) * 100) / 100 : null,
+            id: b.id, vendor: n.party(b.vendorId), status: b.status, amount: b.amount, vsBudget: s.budget ? round2(b.amount - s.budget) : null,
             received: b.received, validUntil: b.validUntil, expired: !!b.validUntil && b.validUntil < today,
             inclusions: b.inclusions, exclusions: b.exclusions, notes: b.notes,
           })),
@@ -72,7 +75,7 @@ export default {
           items: (a.items ?? []).map((i) => ({ id: uid('bi'), ...i })),
         });
         if (a.budgetLineIds?.length) next = importItems(next, id, a.budgetLineIds);
-        await commit(ctx, next, 'The bid package could not be created.');
+        await ctx.save(next);
         return pkgSummary(next, id);
       },
     }),
@@ -84,11 +87,11 @@ export default {
       input: z.object({ packageId: z.string(), vendorIds: z.array(z.string()).min(1) }),
       writes: true,
       run: async (ctx, { packageId, vendorIds }) => {
-        const p = find(ctx.db.bidPackages, packageId, 'bid package');
-        if (!isPackageOpen(p)) throw new Error(`${packageLabel(p)} is ${p.status}; only open packages take new invites.`);
+        find(ctx.db.bidPackages, packageId, 'bid package');
         vendorIds.forEach((v) => checkParty(ctx.db, v, 'vendor'));
+        refuseIf(whyNotInvite(ctx.db, packageId, vendorIds));
         const next = inviteVendors(ctx.db, packageId, vendorIds);
-        await commit(ctx, next, 'Those subcontractors are already invited.');
+        await ctx.save(next);
         return pkgSummary(next, packageId);
       },
     }),
@@ -102,8 +105,9 @@ export default {
       run: async (ctx, { packageId, bidIds, date }) => {
         find(ctx.db.bidPackages, packageId, 'bid package');
         const ids = bidIds ?? packageBids(ctx.db, packageId).filter((b) => b.status === 'Invited' && !b.invited).map((b) => b.id);
+        refuseIf(whyNotMarkSent(ctx.db, packageId, ids));
         const next = markSent(ctx.db, packageId, ids, date);
-        await commit(ctx, next, 'Nothing to mark: no invited subcontractor is waiting to be sent this package.');
+        await ctx.save(next);
         return pkgSummary(next, packageId);
       },
     }),
@@ -125,12 +129,13 @@ export default {
       writes: true,
       run: async (ctx, a) => {
         const b = bidOf(ctx.db, a.bidId);
-        if (b.status === 'Awarded') throw new Error('That bid has been awarded and can no longer change.');
-        const next = recordBid(ctx.db, a.bidId, {
+        const bid = {
           amount: a.amount ?? 0, itemPrices: a.itemPrices ?? {}, inclusions: a.inclusions ?? '', exclusions: a.exclusions ?? '', notes: a.notes ?? '',
           validUntil: a.validUntil ?? '', received: a.received ?? todayYmd(),
-        });
-        await commit(ctx, next, 'A bid needs a total above zero (or item prices that add up to one).');
+        };
+        refuseIf(whyNotRecordBid(ctx.db, a.bidId, bid));
+        const next = recordBid(ctx.db, a.bidId, bid);
+        await ctx.save(next);
         return pkgSummary(next, b.packageId);
       },
     }),
@@ -143,8 +148,9 @@ export default {
       writes: true,
       run: async (ctx, { bidId }) => {
         const b = bidOf(ctx.db, bidId);
+        refuseIf(whyNotDecline(ctx.db, bidId));
         const next = declineBid(ctx.db, bidId);
-        await commit(ctx, next, 'An awarded bid can\'t be declined.');
+        await ctx.save(next);
         return pkgSummary(next, b.packageId);
       },
     }),
@@ -158,7 +164,7 @@ export default {
       confirm: ({ db }, { bidId, othersNotSelected }) => {
         const b = bidOf(db, bidId);
         const p = find(db.bidPackages, b.packageId, 'bid package');
-        if (p.status === 'Cancelled' || b.status === 'Awarded' || !(b.amount > 0)) throw new Error(b.status === 'Awarded' ? 'That bid is already awarded.' : p.status === 'Cancelled' ? 'The package is cancelled.' : 'That bid has no price yet; record_bid first.');
+        refuseIf(whyNotAward(db, bidId));
         const n = names(db);
         return `Award ${packageLabel(p)}${p.title ? ` (${p.title})` : ''} on ${n.job(p.jobId)} to ${n.party(b.vendorId)} for ${usd(b.amount)}? A draft bill will be created${othersNotSelected ? ' and the other bids marked Not selected' : ''}.`;
       },
@@ -166,7 +172,7 @@ export default {
         const b = bidOf(ctx.db, bidId);
         const billId = uid('bill');
         const next = awardBid(ctx.db, bidId, othersNotSelected, billId);
-        await commit(ctx, next, 'The bid could not be awarded.');
+        await ctx.save(next);
         return { ...pkgSummary(next, b.packageId), draftBillId: billId };
       },
     }),

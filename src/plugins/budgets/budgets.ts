@@ -124,9 +124,18 @@ export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
   return { ...next, activity: [...next.activity, logBudget(next, b, `Cloned from ${budgetLabel(src)}`)] };
 }
 
+/** Why a budget can't move to `status` ('' when it can): only along NEXT_STATUSES. */
+export function whyNotBudgetStatus(d: Db, id: string, status: BudgetStatus): string {
+  const b = d.budgets.find((x) => x.id === id);
+  if (!b) return 'That budget no longer exists.';
+  if (NEXT_STATUSES[b.status].includes(status)) return '';
+  if (status === 'Approved') return `${budgetLabel(b)} is ${b.status}; only a sent budget can be approved.`;
+  return `${budgetLabel(b)} is ${b.status}; it can move to ${NEXT_STATUSES[b.status].join(', ') || 'nothing else'}.`;
+}
+
 export function setBudgetStatus(d: Db, id: string, status: BudgetStatus): Db {
-  const src = d.budgets.find((b) => b.id === id);
-  if (!src || !NEXT_STATUSES[src.status].includes(status)) return d;
+  if (whyNotBudgetStatus(d, id, status)) return d;
+  const src = d.budgets.find((b) => b.id === id)!;
   const t = nowIso();
   const b = { ...src, status, updated: t, statusDates: { ...src.statusDates, [status]: t } };
   const next = { ...d, budgets: d.budgets.map((x) => (x.id === id ? b : x)) };
@@ -142,8 +151,8 @@ export const openAlternates = (db: Db, b: Budget) =>
  * optionally declines the alternates that weren't chosen.
  */
 export function approveBudget(d: Db, id: string, opts: { signedBy: string; date: string; signedCopy?: StoredFile; declineIds?: string[] }): Db {
-  const src = d.budgets.find((b) => b.id === id);
-  if (!src || !NEXT_STATUSES[src.status].includes('Approved')) return d;
+  if (whyNotBudgetStatus(d, id, 'Approved')) return d;
+  const src = d.budgets.find((b) => b.id === id)!;
   const t = nowIso();
   const signedAt = `${opts.date}T12:00:00`;
   const b: Budget = {
@@ -187,7 +196,6 @@ export function deleteBudget(d: Db, id: string): Db {
   };
 }
 
-/** Edits a draft budget's own fields or lines; refuses anything locked. */
 /**
  * What was approved on the job before this budget: every approved proposal and change order
  * created before it. Gives a change-order document its "previously approved / this / new" summary.
@@ -199,9 +207,17 @@ export function approvedBefore(db: Db, b: Budget) {
     .reduce((s, x) => s + totals(byBudget.get(x.id) ?? []).price, 0);
 }
 
-export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[]) => { budget?: Partial<Budget>; lines?: BudgetLine[] }): Db {
+/** Why a budget can't be edited ('' when it can): only drafts change. */
+export function whyNotEditBudget(d: Db, id: string): string {
   const b = d.budgets.find((x) => x.id === id);
-  if (!b || !isEditable(b)) return d;
+  if (!b) return 'That budget no longer exists.';
+  return isEditable(b) ? '' : `${budgetLabel(b)} is ${b.status} and locked. Clone it to make an editable copy.`;
+}
+
+/** Edits a draft budget's own fields or lines; refuses anything locked. */
+export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[]) => { budget?: Partial<Budget>; lines?: BudgetLine[] }): Db {
+  if (whyNotEditBudget(d, id)) return d;
+  const b = d.budgets.find((x) => x.id === id)!;
   const own = d.budgetLines.filter((l) => l.budgetId === id);
   const res = fn(b, own);
   const budgets = d.budgets.map((x) => (x.id === id ? { ...x, ...res.budget, updated: nowIso() } : x));

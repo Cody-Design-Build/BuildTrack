@@ -36,13 +36,10 @@ export interface AgentTool<S extends z.ZodObject = z.ZodObject> {
    * sentence the person can say yes or no to. The server asks the person before running the tool:
    * with a form in the agent (MCP elicitation) where the client supports it, otherwise by making
    * the agent show it and call again with `confirmed: true`. Return '' to skip asking this time.
-   * Throw here, too, when the change isn't allowed, so nobody is asked about something that would fail.
+   * Refuse here, too, when the change isn't allowed (`refuseIf(whyNot…)`), so nobody is asked
+   * about something that would fail. The server always calls it before `run`.
    */
   confirm?(ctx: AgentContext, args: z.infer<S>): string;
-  /**
-   * Must work out the new data synchronously before its first await: the server sets the signed-in
-   * person and the company's plugins for the shared rules (activity "by", contracts) just before.
-   */
   run(ctx: AgentContext, args: z.infer<S>): unknown | Promise<unknown>;
 }
 
@@ -70,12 +67,12 @@ export function names(db: Db) {
 }
 
 /**
- * Saves a change made with a plugin's rules. Those rules return the data unchanged when the change
- * isn't allowed (e.g. editing a sent invoice), so that becomes an error with the reason given.
+ * Refuses a change with a rule's reason. Each rule that can say no has a reason function beside it
+ * (`whyNotAward`, `whyNotInvoiceStatus`…: '' when the change is allowed), which the rule itself and
+ * the app's buttons use too, so an agent is refused exactly when the app would refuse, in the same words.
  */
-export async function commit(ctx: AgentContext, next: Db, refused: string) {
-  if (next === ctx.db) throw new Error(refused);
-  await ctx.save(next);
+export function refuseIf(reason: string) {
+  if (reason) throw new Error(reason);
 }
 
 /** A record by id, or a readable error. */

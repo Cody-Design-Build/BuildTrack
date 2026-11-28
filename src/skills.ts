@@ -55,12 +55,12 @@ export interface Skill {
   name: string;
   description: string;
   body: string;
-  /** Where the default came from: a plugin id, or 'buildtrack' for BuildTrack's own. Missing for the company's own skills. */
+  /** Where the default came from: a plugin id, or 'buildtrack' for BuildTrack's own. Missing for the company's own skills (`!source`). */
   source?: string;
   sourceName?: string;
   status: 'default' | 'changed' | 'off' | 'custom';
-  /** One of the company's own skills (not from BuildTrack or a plugin), on or off. */
-  own?: boolean;
+  /** A default the company has changed from BuildTrack's version (whether it's on or off). */
+  changed: boolean;
   updated?: string;
   updatedBy?: string;
 }
@@ -79,18 +79,19 @@ export function companySkills(db: Db, plugins: PluginBase[]): Skill[] {
   const defaults = defaultSkills(plugins);
   const out: Skill[] = defaults.map((d) => {
     const r = records.get(d.name);
-    if (!r) return { ...d, status: 'default' };
+    if (!r) return { ...d, status: 'default', changed: false };
+    const changed = r.body !== d.body || r.description !== d.description;
     return {
       name: d.name, source: d.source, sourceName: d.sourceName,
       description: r.description, body: r.body, updated: r.updated, updatedBy: r.updatedBy,
-      status: r.off ? 'off' : 'changed',
+      status: r.off ? 'off' : 'changed', changed,
     };
   });
   const installed = new Set(defaults.map((d) => d.name));
   for (const r of db.skills) {
     // a changed default whose plugin is off stays hidden until the plugin is back on
     if (installed.has(r.name) || r.plugin) continue;
-    out.push({ name: r.name, description: r.description, body: r.body, updated: r.updated, updatedBy: r.updatedBy, status: r.off ? 'off' : 'custom', own: true });
+    out.push({ name: r.name, description: r.description, body: r.body, updated: r.updated, updatedBy: r.updatedBy, status: r.off ? 'off' : 'custom', changed: false });
   }
   return out;
 }
