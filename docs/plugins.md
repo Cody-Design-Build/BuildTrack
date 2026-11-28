@@ -95,6 +95,10 @@ At run time the browser maps `'@buildtrack/sdk'`, `'react'` and `'react/jsx-runt
 
 The kit is a promise: things are added to it, never changed or removed, without bumping its version (`KIT_API_VERSION` in [`src/plugins/installed.ts`](../src/plugins/installed.ts)). A plugin built for a newer kit than the app has is refused at install.
 
+BuildTrack's own plugins still use more of the app than the kit offers (core's money rules, the
+contact and job forms, document pages). `node scripts/kit-gap.mjs` lists what, so it can be added to
+the kit deliberately: once something is in the kit it can't change without a new `KIT_API_VERSION`.
+
 ### Rules
 
 - Records are plain JSON with a unique string `id` (`uid('pl')`); dates are `yyyy-mm-dd` strings. Keep them small and separate, as in [AGENTS.md](../AGENTS.md).
