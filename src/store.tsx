@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Db, TeamMember } from './data';
-import { readyDb, seed } from './seed';
+import { isPreLaunch, readyDb, seed } from './seed';
 import { filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
 import { useCloudSync } from './cloud';
@@ -9,7 +9,13 @@ import { uid, initials, colorFor } from './model';
 export const KEY = 'buildtrack-db-v6';
 
 /** Reads saved data or a backup file (see readyDb in seed.ts). */
-export const parseDb = (raw: string): Db => readyDb(JSON.parse(raw));
+export function parseDb(raw: string): Db {
+  const saved = JSON.parse(raw);
+  // Data from the days before go-live can't be converted any more: this browser starts over
+  // with the sample data (loadLocal), and such a backup isn't restored.
+  if (saved && typeof saved === 'object' && isPreLaunch(saved)) throw new Error('saved before BuildTrack went live');
+  return readyDb(saved);
+}
 
 /** Data loaded from the database, made ready for the app in the same way as browser data. */
 export const fromCloud = (loaded: Db): Db => readyDb(loaded);

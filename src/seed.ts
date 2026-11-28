@@ -10,7 +10,7 @@ type Records = { id: string }[];
  * the schedule had its own list (`todos`), or before people and accounts (`contacts`). Only
  * browsers that ran BuildTrack in the days before it went live can hold it: it's sample data.
  */
-function isPreLaunch(saved: Record<string, unknown>) {
+export function isPreLaunch(saved: Record<string, unknown>) {
   const has = (k: string) => Array.isArray(saved[k]);
   return (has('items') && !has('budgetLines')) || (has('todos') && !has('scheduleEntries')) || (has('contacts') && !has('people'));
 }
@@ -23,7 +23,6 @@ function isPreLaunch(saved: Record<string, unknown>) {
  */
 export function readyDb(saved: unknown): Db {
   const raw = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
-  if (isPreLaunch(raw)) return seed();
   const missing = new Set<string>(LIST_NAMES.filter((k) => !Array.isArray(raw[k])));
   let db = withEveryList(raw as unknown as Db);
   for (const p of PLUGIN_BASES) {
