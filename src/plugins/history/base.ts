@@ -20,6 +20,7 @@ BuildTrack keeps every version of every record. Each save is one **change**: a d
 - **One record** ("what happened to invoice 8-2?"): find its id (\`search_records\`), then \`record_history\` with its kind and id. Deleted records keep their history.
 - **Across the company** ("what did Dana do this week?", "what have agents changed today?"): \`recent_changes\` with \`by\` (a team member's id or name), \`via\`, \`collection\` and \`since\`.
 - More than one page: pass the answer's \`before\` to get older changes.
+- **Undoing** ("undo that", "put it back"): \`undo_change\` with the change's id puts each record back as it was before, as a new change "Undo: …" that can itself be undone, and applies BuildTrack's rules, so it may refuse with a reason to pass on. It never overwrites a record changed since: it lists those, and you pass \`skipConflicts\` only if the person wants the rest undone.
 
 ## Explaining it
 

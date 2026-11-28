@@ -45,9 +45,10 @@ export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = D
    * with a form in the agent (MCP elicitation) where the client supports it, otherwise by making
    * the agent show it and call again with `confirmed: true`. Return '' to skip asking this time.
    * Refuse here, too, when the change isn't allowed (`refuseIf(whyNot…)`), so nobody is asked
-   * about something that would fail. The server always calls it before `run`.
+   * about something that would fail. The server always calls it before `run`. It may read first
+   * (history, the team) and return a promise.
    */
-  confirm?(ctx: AgentContext<D>, args: z.infer<S>): string;
+  confirm?(ctx: AgentContext<D>, args: z.infer<S>): string | Promise<string>;
   run(ctx: AgentContext<D>, args: z.infer<S>): unknown | Promise<unknown>;
 }
 

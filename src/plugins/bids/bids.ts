@@ -13,6 +13,8 @@ import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } 
 import type { Activity } from '../../data';
 import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus, BidsDb as Db } from './types';
 import type { CostEntry } from '../sdk';
+import type { RecordChange } from '../../core/history/types';
+import type { ChangeToUndo } from '../../core/history/undo';
 import { billAmount, billFromAward } from '../../core/money-out/bills';
 import { costEntries, scopeGroups } from '../registry';
 import { STATUS_TONE } from '../../colors';
@@ -311,6 +313,22 @@ export function unawardBid(d: Db, bidId: string): Db {
     next = { ...next, bids: next.bids.map((x) => (x.packageId === p.id && x.status === 'Not selected' ? { ...x, status: 'Received' as const } : x)) };
   }
   return { ...next, activity: [...next.activity, logPackage(next, pk, `Award to ${vendorName(d, b.vendorId)} undone`, { partyId: b.vendorId })] };
+}
+
+/** The bids a change awarded (or, read from an undo's restored records, the awards it takes back). */
+const awardedIn = (records: RecordChange[]) =>
+  records.filter((r) => r.collection === 'bids' && (r.after as Bid | null)?.status === 'Awarded' && (r.before as Bid | null)?.status !== 'Awarded').map((r) => r.recordId);
+
+/** Undoing an award unawards it: refused once its bill is approved, as the Undo award button is (canUnaward). */
+export function whyNotUndoAward(d: Db, change: ChangeToUndo): string {
+  return awardedIn(change.records).some((id) => !canUnaward(d, id)) ? 'Its bill has been approved, so this award can no longer be undone. Void or change the bill instead.' : '';
+}
+
+/** After an undo takes an award back, its draft bills go with it, as unawardBid does, even one edited since. */
+export function dropUnawardedBills(d: Db, restored: RecordChange[]): Db {
+  const gone = new Set(awardedIn(restored).filter((id) => d.bids.find((b) => b.id === id)?.status !== 'Awarded'));
+  if (!gone.size) return d;
+  return { ...d, bills: d.bills.filter((x) => !(x.bidId && gone.has(x.bidId) && x.status === 'Draft')) };
 }
 
 export function cancelPackage(d: Db, id: string): Db {

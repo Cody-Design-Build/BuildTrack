@@ -16,7 +16,9 @@ import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/s
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
-import { describeChange, recordChanges } from '../src/core/history/describe';
+import { describeChange, describedAs, recordChanges } from '../src/core/history/describe';
+import { changeToUndo, notUndone, planUndo, readChange, undoDescription, whyNotUndoBy, type ChangeToUndo, type UndoActor } from '../src/core/history/undo';
+import { CORE_AREAS } from '../src/core/areas';
 import { fieldChanges, groupChanges, madeBy } from '../src/core/history/changes';
 import { CLI_MARKER, viaOf, whoOf, type ResolvedEntry } from '../src/core/history/source';
 import { lastChanges } from '../src/core/history/query';
@@ -32,9 +34,9 @@ import { todayYmd } from '../src/model';
 import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
 import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contacts';
 import { buildTask, putTask, setTaskDone } from '../src/plugins/tasks/tasks';
-import { billableBudgets, createInvoice, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/core/money-in/invoices';
-import { canMoveBill, setBillStatus, whyNotMoveBill } from '../src/core/money-out/bills';
-import { whyNotBudgetStatus } from '../src/core/money-in/budgets';
+import { billableBudgets, createInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayments, nextInvoiceNumber, recordPayment, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/core/money-in/invoices';
+import { billMoney, canMoveBill, createBill, editBill, recordBillPayment, setBillStatus, whyNotMoveBill } from '../src/core/money-out/bills';
+import { approveBudget, budgetLabel, jobRollup, openAlternates, whyNotBudgetStatus } from '../src/core/money-in/budgets';
 import { awardBid, whyNotAward, whyNotRecordBid } from '../src/plugins/bids/bids';
 
 let failures = 0;
@@ -542,6 +544,206 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(asked[0].before === undefined && asked[1].before === first.entries[49].seq && asked[2].before === second.entries[99].seq, 'each page asks for the rows older than the last seq of the page before');
   check(asked.every((f) => f.collection === 'invoices' && f.limit === 50), 'every page keeps the filters');
   check(first.more && second.more && !third.more && third.entries.length === 120 && new Set(third.entries.map((e) => e.seq)).size === 120, 'pages add up to every row once, and the last says there are no more');
+}
+
+// ── Undo (src/core/history/undo.ts, the undo hooks, and the tool undo_change) ────────────────
+{
+  const db0 = seed();
+  const dana = db0.team[0];
+  let seq = 10_000;
+  /** What history keeps of saving `next` over `prev` as one change, made by `by` (team member `memberId`). */
+  const rowsOf = (prev: Db, next: Db, changeId: string, by = 'u-dana', memberId: string | undefined = dana.id): ResolvedEntry[] => {
+    const [a, b] = [prev as unknown as AnyDb, next as unknown as AnyDb];
+    const c = diffRecords(a, b, new Map(), 't');
+    const description = describeChange(a, b, c);
+    return recordChanges(a, c).map((r) => ({ ...r, seq: ++seq, at: '2026-11-28T10:00:00Z', by, clientId: null, changeId, description, context: null, who: memberId ? { memberId, name: dana.name } : { name: 'Former member' }, via: { kind: 'person' as const } }));
+  };
+  const changeOf = (prev: Db, next: Db, by?: string, memberId?: string) => changeToUndo(rowsOf(prev, next, `c${seq}`, by, memberId), next)!;
+  const owner: UndoActor = { memberId: 'someone-else', accountId: 'u-boss', admin: true };
+  const undo = (db: Db, change: ChangeToUndo, skipConflicts = false) => planUndo(db, change, owner, { skipConflicts });
+  /** The data as JSON, each list sorted by id and keys in order: undo promises the records, not their place in the list. */
+  const norm = (db: Db) => JSON.stringify(Object.fromEntries(Object.keys(db).sort().map((k) => {
+    const v = (db as unknown as Record<string, unknown>)[k];
+    return [k, Array.isArray(v) ? [...v].sort((x, y) => (String(x.id) < String(y.id) ? -1 : 1)) : v];
+  })), (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+  const back = (db: Db, change: ChangeToUndo, to: Db, what: string) => {
+    const plan = undo(db, change);
+    check(!plan.refused && !plan.conflicts.length && norm(plan.next) === norm(to), what);
+    return plan;
+  };
+
+  // an edit, a create and a delete each put back the exact earlier data
+  const job = db0.jobs[0];
+  const moved = putJob(db0, { ...job, address: '1 New Street' });
+  const editPlan = back(moved, changeOf(db0, moved), db0, 'undo of an edit restores the exact earlier data');
+  const made = putJob(db0, buildJob({ name: '2243 Lincoln' }));
+  back(made, changeOf(db0, made), db0, 'undo of a create removes the record');
+  const ana = db0.people[1];
+  const gone = { ...db0, people: db0.people.filter((p) => p !== ana) };
+  const delPlan = back(gone, changeOf(db0, gone), db0, 'undo of a delete brings the record back exactly');
+  check(delPlan.next.people.at(-1) === changeOf(db0, gone).records[0].before, 'a record brought back goes at the end of its list');
+  check(undoDescription({ description: 'Edited address on job X' }) === 'Undo: Edited address on job X', 'an undo is described "Undo: <description>"');
+
+  // a record changed afterwards is in conflict and left byte for byte; with skipConflicts the rest goes back
+  const addressChange = changeOf(db0, moved);
+  const renamed = putJob(moved, { ...moved.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' });
+  const blocked = undo(renamed, addressChange);
+  check(blocked.conflicts.length === 1 && blocked.conflicts[0].key.id === job.id && blocked.conflicts[0].why === 'changed since' && blocked.restored.length === 0, 'a record edited after the change is reported in conflict');
+  check(blocked.next === renamed && JSON.stringify(blocked.next.jobs.find((j) => j.id === job.id)) === JSON.stringify(renamed.jobs.find((j) => j.id === job.id)), 'and with conflicts nothing is undone: the record is left byte for byte as it was');
+  const withTask = putTask(moved, buildTask({ name: 'Check the address', jobId: job.id }));
+  const both = changeOf(db0, withTask);
+  const rest = undo(putJob(withTask, { ...withTask.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' }), both, true);
+  check(rest.conflicts.length === 1 && rest.restored.some((k) => k.collection === 'tasks') && rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && rest.next.tasks.length === db0.tasks.length, 'with skipConflicts the rest is undone and the record in conflict keeps its later edit');
+
+  // idempotent; and an undo is a change that can be undone
+  check(undo(editPlan.next, addressChange).restored.length === 0 && undo(editPlan.next, addressChange).conflicts.length === 0, 'planUndo run again after applying returns no records to restore');
+  const undone = changeOf(moved, editPlan.next);
+  back(editPlan.next, undone, moved, 'undoing an undo returns the data to the state after the original change');
+
+  // who may undo
+  const member: UndoActor = { memberId: db0.team[1].id, accountId: 'u-sam', admin: false };
+  check(whyNotUndoBy(addressChange, member).includes(dana.name) && planUndo(moved, addressChange, member, { skipConflicts: false }).next === moved, "a member can't undo another member's change, and is told who made it");
+  check(whyNotUndoBy(addressChange, owner) === '', 'an owner or admin can undo anyone\'s change');
+  check(whyNotUndoBy(addressChange, { memberId: dana.id, admin: false }) === '' && whyNotUndoBy(addressChange, { accountId: 'u-dana', admin: false }) === '', 'a member can undo their own change, made in the app or through their agent');
+  const pluginsOff = { ...db0, plugins: { off: ['buildtrack.bids'], roles: {} } };
+  const offChange = changeOf(db0, pluginsOff);
+  check(whyNotUndoBy(offChange, { memberId: dana.id, admin: false }).includes('owners and admins') && !undo(pluginsOff, offChange).refused && undo(pluginsOff, offChange).next.plugins === undefined, 'admin-only records: only owners and admins undo them, even the person who made the change');
+
+  // payments: the payment goes, and the invoice is open or paid as the remaining payments say
+  const inv = db0.invoices.find((i) => i.status === 'Sent' && invoiceMoney(db0, i).balance > 2 && !invoicePayments(db0, i.id).length)!;
+  const owed = invoiceMoney(db0, inv).balance;
+  const pay = (d: Db, amount: number) => recordPayment(d, { invoiceId: inv.id, amount, date: '2026-11-28', method: 'Check', reference: '', notes: '' });
+  const paidAll = pay(db0, owed);
+  check(paidAll.invoices.find((i) => i.id === inv.id)!.status === 'Paid', `(a payment of ${owed} pays ${invoiceLabel(inv)} in full)`);
+  const full = back(paidAll, changeOf(db0, paidAll), db0, 'payments: undoing a payment removes it and puts the invoice back to Sent with the same amount owed');
+  check(invoiceMoney(full.next, full.next.invoices.find((i) => i.id === inv.id)!).balance === owed, 'payments: the same amount is owed as before');
+  const part = pay(db0, 1);
+  const rest2 = pay(part, owed - 1);
+  const p1 = changeOf(db0, part);
+  const settled = undo(rest2, p1);
+  const after = settled.next.invoices.find((i) => i.id === inv.id)!;
+  check(!settled.conflicts.length && after.status === 'Sent' && invoiceMoney(settled.next, after).paid === owed - 1, 'payments: undoing an earlier payment reopens a paid invoice from the payments that remain');
+  const bill = db0.bills.find((b) => b.status === 'Open' && billMoney(db0, b).balance > 0)!;
+  const billPaid = recordBillPayment(db0, { billId: bill.id, amount: billMoney(db0, bill).balance, date: '2026-11-28', method: 'Check', reference: '', notes: '' });
+  back(billPaid, changeOf(db0, billPaid), db0, 'payments: undoing a bill payment removes it and the bill is Open again');
+
+  // budget approval: refused while an invoice bills it; otherwise back to Sent with its declined alternates and the job total
+  const sentBudget = db0.budgets.find((b) => b.status === 'Sent' && b.kind === 'Proposal')!;
+  const alts = openAlternates(db0, sentBudget).map((b) => b.id);
+  const approved = approveBudget(db0, sentBudget.id, { signedBy: 'Pat', date: '2026-11-28', declineIds: alts });
+  check(approved.budgets.find((b) => b.id === sentBudget.id)!.status === 'Approved', `(${budgetLabel(sentBudget)} approved, ${alts.length} alternates declined)`);
+  const approval = changeOf(db0, approved);
+  const unapproved = back(approved, approval, db0, 'budget approval: undo puts the budget back to Sent, the declined alternates back, and the job total as it was');
+  check(alts.every((id) => unapproved.next.budgets.find((b) => b.id === id)!.status === 'Sent'), 'budget approval: the alternates declined in that change are Sent again');
+  const billedOn = createInvoice(approved, sentBudget.jobId, sentBudget.partyId);
+  const refusedApproval = undo(billedOn, approval);
+  check(refusedApproval.refused.includes('is billed on Invoice') && refusedApproval.next === billedOn, `budget approval: refused while an invoice bills it ("${refusedApproval.refused}")`);
+  const jobEdited = putJob(approved, { ...approved.jobs.find((j) => j.id === sentBudget.jobId)!, name: 'Renamed after signing' });
+  const recomputed = undo(jobEdited, approval, true);
+  const rollup = jobRollup(recomputed.next, sentBudget.jobId);
+  check(recomputed.next.budgets.find((b) => b.id === sentBudget.id)!.status === 'Sent' && (rollup.approvedCount === 0 || recomputed.next.jobs.find((j) => j.id === sentBudget.jobId)!.total === Math.round(rollup.contract.price)), 'budget approval: with the job in conflict, its total is recomputed from the budgets still approved');
+
+  // status moves: an earlier status that takes no payments is refused while payments remain
+  const billJob = bill.jobId;
+  const drafted = editBill(createBill(db0, billJob, bill.vendorId, 'bill-undo'), 'bill-undo', (b) => ({ lines: b.lines.map((l) => ({ ...l, amount: 500 })) }));
+  const opened = setBillStatus(drafted, 'bill-undo', 'Open');
+  const openChange = changeOf(drafted, opened);
+  const paidOn = recordBillPayment(opened, { billId: 'bill-undo', amount: 100, date: '2026-11-28', method: 'Check', reference: '', notes: '' });
+  const moveBack = undo(paidOn, openChange);
+  const why = whyNotMoveBill(paidOn, paidOn.bills.find((b) => b.id === 'bill-undo')!, 'Draft');
+  check(moveBack.refused === why && moveBack.next === paidOn, `status moves: undoing "approved to pay" is refused while payments exist, in whyNotMoveBill's words ("${why}")`);
+  check(!undo(opened, openChange).refused, 'status moves: without payments it goes back to draft');
+  const invJob = sentBudget.jobId;
+  const newInv = editInvoice(createInvoice(approved, invJob, sentBudget.partyId, 'inv-undo'), 'inv-undo', (i) => ({ progress: Object.fromEntries(approved.budgetLines.filter((l) => l.budgetId === sentBudget.id).slice(0, 1).map((l) => [l.id, 50])) }));
+  const sentInv = setInvoiceStatus(newInv, 'inv-undo', 'Sent');
+  const paidInv = recordPayment(sentInv, { invoiceId: 'inv-undo', amount: 5, date: '2026-11-28', method: 'Check', reference: '', notes: '' });
+  const sendChange = changeOf(newInv, sentInv);
+  check(undo(paidInv, sendChange).refused.includes('has payments recorded; remove them before moving it back to draft'), 'status moves: undoing "marked as sent" is refused while payments exist on the invoice');
+  check(notUndone(sendChange).includes('unsent'), 'undoing "marked as sent" says nothing is unsent, only the record');
+
+  // creating a numbered document: removed only while unchanged, and its number may be reused
+  const invCreated = createInvoice(approved, invJob, sentBudget.partyId, 'inv-num');
+  const number = invCreated.invoices.find((i) => i.id === 'inv-num')!.number;
+  const createChange = changeOf(approved, invCreated);
+  const removed = back(invCreated, createChange, approved, 'creating a numbered document: undo removes it while unchanged');
+  check(nextInvoiceNumber(removed.next, invJob) === number, `and its number (${number}) is free again`);
+  const retitled = editInvoice(invCreated, 'inv-num', () => ({ title: 'Changed since' }));
+  check(undo(retitled, createChange).conflicts.some((c) => c.key.id === 'inv-num') && undo(retitled, createChange, true).next.invoices.some((i) => i.id === 'inv-num'), 'creating a numbered document: once changed, it is in conflict and stays');
+
+  // bid award: refused once its bill is approved; otherwise its draft bill goes with it
+  const bid = db0.bids.find((b) => !whyNotAward(db0, b.id))!;
+  const awarded = awardBid(db0, bid.id, true, 'bill-award');
+  const award = changeOf(db0, awarded);
+  back(awarded, award, db0, 'bid award: undo puts the bids and package back and removes the draft bill');
+  const approvedBill = setBillStatus(awarded, 'bill-award', 'Open');
+  check(undo(approvedBill, award).refused.includes('can no longer be undone'), 'bid award: refused once its bill is approved (canUnaward)');
+  const billEdited = editBill(awarded, 'bill-award', () => ({ notes: 'Checked against their invoice' }));
+  const withEdit = undo(billEdited, award, true);
+  check(withEdit.conflicts.some((c) => c.key.id === 'bill-award') && !withEdit.next.bills.some((b) => b.id === 'bill-award') && withEdit.next.bids.find((b) => b.id === bid.id)!.status !== 'Awarded', 'bid award: the draft bill goes with the award even when edited since');
+
+  // deleting a contact: everything tidied in that change comes back
+  const vendor = db0.accounts.find((a) => db0.bids.some((b) => b.vendorId === a.id && b.status !== 'Awarded') && db0.jobLinks.some((l) => l.partyId === a.id))!;
+  const kernel: Db = { ...db0, accounts: db0.accounts.filter((a) => a.id !== vendor.id), memberships: db0.memberships.filter((m) => m.accountId !== vendor.id), jobLinks: db0.jobLinks.filter((l) => l.partyId !== vendor.id), docs: db0.docs.map((x) => (x.partyId === vendor.id ? { ...x, partyId: '' } : x)) };
+  const deleted = [...CORE_AREAS, ...PLUGIN_BASES].reduce((d, p) => (p.removeParty ? p.removeParty(d, vendor.id) : d), kernel);
+  const delVendor = changeOf(db0, deleted);
+  check(delVendor.records.length > 3, `(deleting ${vendor.name} touched ${delVendor.records.length} records)`);
+  const restoredVendor = back(deleted, delVendor, db0, 'deleting a contact: undo brings it back with its job links, memberships, bids and everything tidied');
+  check(JSON.stringify(restoredVendor.next.jobLinks.filter((l) => l.partyId === vendor.id).map((l) => l.id).sort()) === JSON.stringify(db0.jobLinks.filter((l) => l.partyId === vendor.id).map((l) => l.id).sort()), 'deleting a contact: the same job links');
+
+  // describedAs: the app's own words reach the save
+  const words = describedAs({ ...moved }, 'Undo: moved');
+  check(describeChange(db0 as unknown as AnyDb, words as unknown as AnyDb, diffRecords(db0 as unknown as AnyDb, words as unknown as AnyDb, new Map(), 't')) === 'Undo: moved', 'a change given its words (describedAs) is saved with them');
+
+  // a change of more than a page of rows is read page by page
+  const many: ResolvedEntry[] = Array.from({ length: 2500 }, (_, i) => ({ ...rowsOf(db0, moved, 'big')[0], seq: 2500 - i, recordId: `t${i}` }));
+  const pages = await readChange({ list: async ({ before, limit }) => many.filter((e) => before === undefined || e.seq < before).slice(0, limit) }, 'big');
+  check(pages.length === 2500, 'readChange reads a change of 2,500 rows in pages');
+
+  // timing: planUndo on a change of 2,000 records
+  const tasks = Array.from({ length: 2000 }, (_, i) => buildTask({ name: `Task ${i}`, jobId: job.id }));
+  const bigDb = { ...db0, tasks: [...db0.tasks, ...tasks] };
+  const bigChange = changeOf(db0, bigDb);
+  const t0 = performance.now();
+  const bigPlan = undo(bigDb, bigChange);
+  const ms = performance.now() - t0;
+  check(bigPlan.restored.length === 2000 && ms < 200, `planUndo on a change of 2,000 records: ${ms.toFixed(1)} ms (bar 200 ms)`);
+}
+
+// ── undo_change through a real MCP client ────────────────────────────────────────────────────
+{
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  fake.by = 'u-dana';
+  const c = await connect(st);
+  const inv = st.db.invoices.find((i) => i.status === 'Sent' && invoiceMoney(st.db, i).balance > 2)!;
+  const owedBefore = invoiceMoney(st.db, inv).balance;
+  await call(c, 'record_payment', { invoiceId: inv.id, amount: owedBefore, date: '2026-11-28', method: 'Check', confirmed: true });
+  const payChange = fake.history.at(-1)!.change_id;
+  check(st.db.invoices.find((i) => i.id === inv.id)!.status === 'Paid', '(record_payment paid the invoice in full)');
+  const asked = await call(c, 'undo_change', { changeId: payChange });
+  check(asked.data?.needsConfirmation && asked.data.change.includes('Removes payment of $') && asked.data.change.includes(`Puts invoice ${inv.number} back as it was`) && st.db.payments.length === store.db.payments.length + 1, `undo_change asks first, saying what goes back ("${asked.data?.change}")`);
+  const done = await call(c, 'undo_change', { changeId: payChange, confirmed: true });
+  const now = st.db.invoices.find((i) => i.id === inv.id)!;
+  check(done.data?.description?.startsWith('Undo: ') && now.status === 'Sent' && invoiceMoney(st.db, now).balance === owedBefore && st.db.payments.length === store.db.payments.length, 'undo_change with confirmation removes the payment; the invoice is Sent with the same amount owed');
+  const undoRows = fake.history.filter((h) => h.description === done.data?.description);
+  check(undoRows.length > 0 && undoRows.every((h) => h.context?.tool === 'undo_change' && h.change_id === undoRows[0].change_id), 'the undo is one ordinary change in history, by undo_change');
+  await call(c, 'undo_change', { changeId: undoRows[0].change_id, confirmed: true });
+  check(st.db.invoices.find((i) => i.id === inv.id)!.status === 'Paid' && st.db.payments.length === store.db.payments.length + 1, 'undo_change on the undo brings the payment back and the invoice is Paid again');
+  check((await call(c, 'undo_change', { changeId: undoRows[0].change_id, confirmed: true })).error.includes('Nothing to undo'), 'an undo already undone has nothing left to undo');
+
+  const job = st.db.jobs[1];
+  await call(c, 'update_job', { jobId: job.id, address: '9 Conflict Way' });
+  const addressChange = fake.history.at(-1)!.change_id;
+  await call(c, 'update_job', { jobId: job.id, name: 'Renamed since' });
+  const conflict = await call(c, 'undo_change', { changeId: addressChange, confirmed: true });
+  check(conflict.error.includes(`job ${job.name}: changed since`) && st.db.jobs.find((j) => j.id === job.id)!.name === 'Renamed since', 'undo_change refuses a change whose records changed since, lists them, and changes nothing');
+  check((await call(c, 'undo_change', { changeId: 'nope' })).error.includes('No change'), 'undo_change on an unknown id says where ids come from');
+  const sam = await connect(st, { user: { email: 'sam@example.com', name: 'Sam' } });
+  check((await call(sam, 'undo_change', { changeId: payChange })).error.includes('Only the person who made a change'), "undo_change refuses someone else's change before anyone is asked");
+  const askedInForm: string[] = [];
+  const form = await connect(st, { modern: true, elicit: 'decline', asked: askedInForm });
+  const declined = await call(form, 'undo_change', { changeId: payChange });
+  check(askedInForm[0]?.startsWith('Undo "') && declined.data?.changed === false && st.db.invoices.find((i) => i.id === inv.id)!.status === 'Paid', 'undo_change asks in a form where the client has one; declining changes nothing');
 }
 
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────

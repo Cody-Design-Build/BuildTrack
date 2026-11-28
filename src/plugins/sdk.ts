@@ -11,6 +11,7 @@ import type { Account, Db, Job } from '../data';
 import type { Payable } from '../core/payable';
 import type { Notable } from '../core/notes/types';
 import type { RecordChange } from '../core/history/types';
+import type { ChangeToUndo } from '../core/history/undo';
 
 export interface PluginNavItem {
   to: string;
@@ -221,6 +222,13 @@ export interface Plugin<D extends Db = Db> {
    * hook, then the generic one. See src/core/history/describe.ts.
    */
   describe?(entry: RecordChange, db: D): string | undefined;
+  /**
+   * Why undoing this change would break this plugin's rules ('' or undefined: no objection), in
+   * the words of its `whyNot…` rule where it has one. See src/core/history/undo.ts.
+   */
+  whyNotUndo?(db: D, change: ChangeToUndo): string | undefined;
+  /** Recomputes what this plugin's rules derive, after an undo put `restored` back (each with the state restored as `before`). */
+  afterUndo?(db: D, restored: RecordChange[]): D;
   /**
    * Its sample records, given the sample data so far (core records, then the plugins before it in
    * bases.ts). Also used when a company's data predates the plugin, so skip records whose job,

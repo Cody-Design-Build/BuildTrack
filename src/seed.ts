@@ -6,6 +6,7 @@ import { CORE_AREAS } from './core/areas';
 import type { Notable } from './core/notes/types';
 import type { RecordChange } from './core/history/types';
 import type { PluginBase } from './plugins/sdk';
+import type { ChangeToUndo } from './core/history/undo';
 
 type Records = { id: string }[];
 
@@ -24,6 +25,12 @@ export const NOTABLE: Notable[] = notableOf(PLUGIN_BASES);
 
 /** The `describe` hooks of core areas and plugins, in that order, for history's descriptions (src/core/history/describe.ts). */
 export const DESCRIBERS: ((entry: RecordChange, db: Db) => string | undefined)[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.describe ? [p.describe] : []));
+
+/** The undo hooks of core areas and plugins, for src/core/history/undo.ts: reasons to refuse, and what to recompute after. */
+export const UNDO_RULES = {
+  whyNot: [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.whyNotUndo ? [p.whyNotUndo] : [])) as ((db: Db, change: ChangeToUndo) => string | undefined)[],
+  after: [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.afterUndo ? [p.afterUndo] : [])) as ((db: Db, restored: RecordChange[]) => Db)[],
+};
 
 /**
  * Data saved before budgets had their own lines (one budget table per job, `items`), or before

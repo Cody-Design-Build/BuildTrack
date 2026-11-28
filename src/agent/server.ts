@@ -58,9 +58,9 @@ const CONFIRM = z.object({ confirm: z.boolean().describe('Yes, go ahead') });
  * Asks the person before a tool that matters runs. Returns what to answer instead of running the
  * tool, or how the person said yes (nothing when nobody was asked) to go ahead.
  */
-function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): { answer: CallToolResult | InputRequiredResult } | { confirmed?: 'form' | 'agent' } {
+async function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext): Promise<{ answer: CallToolResult | InputRequiredResult } | { confirmed?: 'form' | 'agent' }> {
   if (!tool.confirm) return {};
-  const message = tool.confirm(ctx, args as never);
+  const message = await tool.confirm(ctx, args as never);
   if (!message) return {};
   const answer = inputResponse(sctx?.mcpReq.inputResponses, 'confirm');
   if (answer.kind === 'elicit') {
@@ -90,7 +90,7 @@ export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string,
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
-      const asked = confirmation(ctx, tool, args, sctx);
+      const asked = await confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;
       // the flag only says how a yes that was in fact given came about
       if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;

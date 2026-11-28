@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { bidCostEntries } from './bids';
+import { bidCostEntries, dropUnawardedBills, whyNotUndoAward } from './bids';
 import { sampleBids } from './sample';
 import type { Bid, BidPackage, BidsDb } from './types';
 import { jobRef, partyRef } from '../../core/notes/notes';
@@ -31,6 +31,8 @@ export default definePluginBase<BidsDb>({
     const b = e.after as Bid;
     return `Invited ${partyName(db, b.vendorId) || 'a vendor'} to bid on ${db.bidPackages.find((p) => p.id === b.packageId)?.title ?? 'a bid package'}`;
   },
+  whyNotUndo: whyNotUndoAward,
+  afterUndo: dropUnawardedBills,
   costEntries: bidCostEntries,
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)
