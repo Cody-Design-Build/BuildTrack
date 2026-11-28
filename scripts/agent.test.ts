@@ -631,6 +631,42 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   console.log(`  seed(): ${((performance.now() - t0) / runs).toFixed(3)} ms over ${runs} runs; sample data ${lists.reduce((s, l) => s + l.length, 0)} records, ${JSON.stringify(db).length} bytes`);
 }
 
+// ── The Log (src/plugins/notes/): notes and activity in one timeline, its filters, and notes only on plugins that are on ──
+{
+  const { logOf } = await import('../src/plugins/notes/timeline');
+  const { notableOf } = await import('../src/seed');
+  const db = seed();
+  const job = buildJob({ name: 'Log test job' });
+  const ref = { collection: 'jobs', id: job.id };
+  const ev = (id: string, date: string): Activity => ({ id, date, partyId: 'c1', jobId: job.id, title: '', doc: 'Bill 1', amount: 0, text: id, color: '' });
+  const n = (id: string, date: string, created: string, extra: Partial<NoteInput> = {}) => ({ id, about: [ref], kind: 'call' as const, date, author: 'u1', body: id, created, updated: created, ...extra });
+  const base = putJob(db, job);
+  const d: Db = {
+    ...base,
+    activity: [...base.activity, ev('e-early', '2026-11-20T10:00:00'), ev('e-same', '2026-11-20T15:00:00'), ev('e-same-later', '2026-11-20T15:00:00')],
+    notes: [
+      ...base.notes,
+      n('n-late', '2026-11-19', '2026-11-25T12:00:00'),
+      n('n-same', '2026-11-20T15:00', '2026-11-21T09:00:00'),
+      n('n-dec', '2026-11-21', '2026-11-21T10:00:00', { kind: 'decision', decision: { status: 'decided' } }),
+      n('n-day-b', '2026-11-22', '2026-11-22T11:00:00'),
+      n('n-day-a', '2026-11-22', '2026-11-22T08:00:00'),
+    ],
+  };
+  const ids = (es: ReturnType<typeof logOf>) => es.map((e) => (e.type === 'note' ? e.note.id : e.activity.id)).join(' ');
+  check(
+    ids(logOf(d, ref)) === 'n-day-b n-day-a n-dec n-same e-same-later e-same e-early n-late',
+    'the Log is newest first: notes with the same date by when written, a note before an event in the same second, events in the same second newest recorded first, a note written later about an earlier day placed on that day',
+  );
+  check(ids(logOf(d, ref, 'call')) === 'n-day-b n-day-a n-same n-late' && ids(logOf(d, ref, 'activity')) === 'e-same-later e-same e-early', 'the Log filters by kind of note, or to activity only');
+  check(ids(logOf(d, ref, 'all', true)) === 'n-dec' && ids(logOf(d, ref, 'call', true)) === '', 'decisions only keeps only decisions, and no activity');
+  check(logOf(d, { collection: 'accounts', id: 'c1' }).some((e) => e.type === 'activity' && e.activity.id === 'e-same'), "a company's Log has the activity events about it");
+
+  const billsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }))).map((x) => x.collection);
+  check(!billsOff.includes('bills') && !billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "with Bills off, notes can't be linked to bills or bids (Bids needs Bills), and still can to jobs and invoices");
+  check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
+}
+
 // ── Requests served at the same time each act as their own person, with their own plugins ──
 {
   const ctxFor = (user: AgentContext['user'], off: string[]): AgentContext => ({
