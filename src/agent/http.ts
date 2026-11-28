@@ -10,6 +10,7 @@ import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelc
 import { readyDb } from '../seed';
 import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
 import { describeChange } from '../core/history/describe';
+import { readHistory } from '../core/history/query';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases } from '../plugins/installed';
@@ -72,6 +73,7 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       if (error) throw new Error(error.message);
       return data as T;
     },
+    history: (filter) => readHistory(sb, company.id, db.team, filter),
   };
 }
 
