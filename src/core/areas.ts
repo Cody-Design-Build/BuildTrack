@@ -11,13 +11,14 @@
 import type { PluginBase } from '../plugins/sdk';
 import { budgetsArea, costCodesArea, invoicesArea } from './money-in/area';
 import { billsArea, expensesArea } from './money-out/area';
+import { notesArea } from './notes/area';
 
 /**
  * One kind of core records and the hooks that keep it whole. An area folder has one for each set
  * of records whose samples go together (budgets with their lines; cost codes), because readyDb()
  * fills in a missing list with its whole `sample`.
  */
-export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty'>;
+export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty' | 'notable'>;
 
 /** In sample order: each one's samples see the ones before it. */
-export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea];
+export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea, notesArea];

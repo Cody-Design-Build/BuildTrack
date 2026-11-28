@@ -6,4 +6,5 @@ export default definePluginBase({
   description: 'Jobs, their status and the people on them. Everything else hangs off a job.',
   core: true,
   collections: ['jobs', 'jobLinks'],
+  notable: [{ collection: 'jobs', about: true }],
 });

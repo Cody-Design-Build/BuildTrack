@@ -6,8 +6,8 @@
 // fixture when the saved shape changes on purpose; never edit or remove an old one.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { readFileSync, readdirSync } from 'node:fs';
-import { ALL_LISTS, readyDb } from '../src/seed';
-import { diffRecords, type AnyDb } from '../src/records';
+import { ALL_LISTS, readyDb, seed } from '../src/seed';
+import { diffRecords, SCHEMA, type AnyDb } from '../src/records';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -25,8 +25,14 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
   check(`${file}: every saved list is core's or a plugin's`, !unknown.length, `nothing owns ${unknown.join(', ')}`);
   const changed = Object.keys(saved).filter((k) => !same(saved[k], loaded[k]));
   check(`${file}: loads with every record as it was saved`, !changed.length, `changed: ${changed.join(', ')}`);
+  // Lists added since it was saved get their samples (for the sample records it has), which are
+  // written once; nothing it already had is written back.
+  const added = ALL_LISTS.filter((k) => !Array.isArray(saved[k]));
+  const fresh = seed() as unknown as AnyDb;
+  check(`${file}: gains the lists added since${added.length ? ` (${added.join(', ')})` : ''}, with their sample records`, added.every((k) => same(loaded[k], fresh[k])));
   const { upserts, deletes } = diffRecords(saved, loaded, new Map(), 'test');
-  check(`${file}: loading it writes nothing back to the database`, !upserts.length && !deletes.length, `${upserts.length} writes, ${deletes.length} deletes`);
+  const rewrites = upserts.filter((r) => r.collection !== SCHEMA && !added.includes(r.collection));
+  check(`${file}: loading it writes none of its records back to the database`, !rewrites.length && !deletes.length, `${rewrites.length} writes, ${deletes.length} deletes`);
 
   // A company whose data predates a feature has no list for it: it gets the feature's samples
   // (for the sample jobs it still has) and loses nothing else.
