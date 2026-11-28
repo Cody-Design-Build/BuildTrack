@@ -9,18 +9,17 @@
 // another invoice later never changes an invoice the customer already has; the voided amount
 // simply becomes billable again on the next draft.
 //
-// Payments are separate records against one invoice (the kernel's, src/payable.ts; how invoices
+// Payments are separate records against one invoice (core's, src/core/payable.ts; how invoices
 // take them is `invoicePayable`). An invoice's balance is its amount minus its payments; it turns
 // Paid when the balance reaches zero and back to Sent if a payment is removed. Paid is never set
 // by hand.
 import { addDays, meOf, linePrice, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
-import type { Budget, BudgetLine } from '../../core/money-in/types';
-import type { Invoice, InvoiceStatus } from './types';
-import { linesByBudget, totals } from '../../core/money-in/budgets';
+import type { Budget, BudgetLine, Invoice, InvoiceStatus } from './types';
+import { linesByBudget, totals } from './budgets';
 import { STATUS_TONE } from '../../colors';
-import type { WaitingItem } from '../sdk';
-import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../payable';
+import type { WaitingItem } from '../../plugins/sdk';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../payable';
 
 export const INVOICE_STATUS_COLOR: Record<InvoiceStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -196,7 +195,7 @@ export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
   };
 }
 
-/** How invoices take payments (src/payable.ts): money received while an invoice is Sent. */
+/** How invoices take payments (src/core/payable.ts): money received while an invoice is Sent. */
 export const invoicePayable: Payable<Invoice> = {
   collection: 'invoices',
   link: 'invoiceId',

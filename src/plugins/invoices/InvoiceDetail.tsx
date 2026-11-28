@@ -11,12 +11,12 @@ import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, fmtDate } from '../../model';
-import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from './types';
+import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from '../../core/money-in/types';
 import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
 import {
   INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
   invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, whyNotInvoiceStatus, type InvoiceRow, type InvoiceSection,
-} from './invoices';
+} from '../../core/money-in/invoices';
 import { tone } from '../../colors';
 import { History } from '../../components/History';
 

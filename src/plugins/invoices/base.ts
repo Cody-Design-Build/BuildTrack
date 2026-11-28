@@ -1,12 +1,10 @@
 import { definePluginBase } from '../sdk';
-import { sampleInvoices } from './sample';
-import { invoicePayable, unpaidInvoices } from './invoices';
+import { invoicePayable, unpaidInvoices } from '../../core/money-in/invoices';
 
 export default definePluginBase({
   id: 'buildtrack.invoices',
   name: 'Invoices',
   description: 'Progress billing to customers against approved budgets, with payments received.',
-  sample: sampleInvoices,
   requires: ['buildtrack.budgets'],
   collections: ['invoices'],
   payable: invoicePayable,

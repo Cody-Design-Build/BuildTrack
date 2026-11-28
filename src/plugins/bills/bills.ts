@@ -3,14 +3,14 @@
 // A bill is a list of charges (each with a cost code, for job costing) entered from the vendor's
 // invoice. It's Draft while someone checks it, Open once it's approved to pay, and Paid when
 // payments cover it. Like invoices, Paid is never set by hand: recording or removing a payment
-// moves the bill between Open and Paid. Payments are the kernel's (src/payable.ts), marked with
+// moves the bill between Open and Paid. Payments are the kernel's (src/core/payable.ts), marked with
 // billId instead of invoiceId; `billPayable` says how bills take them.
 import { addDays, meOf, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Bill, BillLine, BillStatus } from './types';
 import type { CostEntry, WaitingItem } from '../sdk';
 import { STATUS_TONE } from '../../colors';
-import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../payable';
+import { deletePayablePayment, payableDocPayments, payableMoney, payableStage, recordPayablePayment, stageColors, whyNotPay, type Payable, type PayableStage } from '../../core/payable';
 
 export const BILL_STATUS_COLOR: Record<BillStatus, string> = {
   Draft: STATUS_TONE.draft,
@@ -97,7 +97,7 @@ export function logBill(d: Db, bill: Bill, what: string): Activity {
   };
 }
 
-/** How bills take payments (src/payable.ts): money paid out while a bill is Open. */
+/** How bills take payments (src/core/payable.ts): money paid out while a bill is Open. */
 export const billPayable: Payable<Bill> = {
   collection: 'bills',
   link: 'billId',

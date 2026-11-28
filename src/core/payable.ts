@@ -7,9 +7,9 @@
 // its open status and Paid. Paid is never set by hand.
 //
 // Pure: no React or browser APIs, so the agent server can use it too.
-import type { Activity, Db, Payment } from './data';
-import { localIso, round2, uid } from './model';
-import { STATUS_TONE } from './colors';
+import type { Activity, Db, Payment } from '../data';
+import { localIso, round2, uid } from '../model';
+import { STATUS_TONE } from '../colors';
 
 /** What every payable document has. */
 export interface PayableDoc {

@@ -7,7 +7,7 @@ import { definePlugin } from '../sdk';
 import base from './base';
 import Invoices, { JobInvoices } from './Invoices';
 import InvoiceDetail from './InvoiceDetail';
-import { jobBilling } from './invoices';
+import { jobBilling } from '../../core/money-in/invoices';
 
 function Summary({ job }: { job: Job }) {
   const { db } = useStore();

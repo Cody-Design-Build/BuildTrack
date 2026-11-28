@@ -8,7 +8,7 @@ import base from './base';
 import {
   createInvoice, editInvoice, invoiceLabel, invoiceMoney, invoiceSections, invoiceStage, invoiceTotals, jobBilling, recordPayment, setInvoiceStatus,
   whyNotCreateInvoice, whyNotEditInvoice, whyNotInvoiceStatus, whyNotPayInvoice,
-} from './invoices';
+} from '../../core/money-in/invoices';
 
 /** What an invoice bills, section by section and line by line. */
 function invoiceDetail(db: Db, id: string) {
