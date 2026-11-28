@@ -1,5 +1,6 @@
-// The Bids plugin's records: scopes of work sent out for pricing, and the bids that come back.
-import type { StoredFile } from '../../data';
+// The Bids plugin's records: scopes of work sent out for pricing, and the bids that come back,
+// and the data as Bids sees it.
+import type { Db, StoredFile } from '../../data';
 
 export const BID_PACKAGE_STATUSES = ['Draft', 'Out for bid', 'Awarded', 'Cancelled'] as const;
 export type BidPackageStatus = (typeof BID_PACKAGE_STATUSES)[number];
@@ -55,3 +56,6 @@ export interface Bid {
   attachments: StoredFile[]; // their quote
   awarded?: string; // yyyy-mm-dd
 }
+
+/** Core's lists plus Bids' own, which only this plugin can name. */
+export type BidsDb = Db & { bidPackages: BidPackage[]; bids: Bid[] };

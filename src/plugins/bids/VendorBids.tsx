@@ -1,15 +1,16 @@
 // The Bids section on a subcontractor's company page.
 import { Link } from 'react-router-dom';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { money } from '../../model';
 import type { Account } from '../../data';
 import { Row, Section } from '../../components/Detail';
 import { BID_STATUS_COLOR, bidStatusLabel, packageLabel } from './bids';
 import { Pill } from '../../components/Status';
+import type { BidsDb } from './types';
 
 export function VendorBids({ account }: { account: Account }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<BidsDb>();
   const L = useLookups();
   const bids = db.bids.flatMap((b) => {
     const p = b.vendorId === account.id ? db.bidPackages.find((x) => x.id === b.packageId) : undefined;

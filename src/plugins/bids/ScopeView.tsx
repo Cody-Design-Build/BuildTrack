@@ -4,14 +4,14 @@ import { Import, Plus, Trash2 } from 'lucide-react';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { Attachments } from '../../components/Attachments';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { uid, fmtDate } from '../../model';
-import type { BidItem, BidPackage } from './types';
+import type { BidItem, BidPackage, BidsDb } from './types';
 import { editPackage, isPackageOpen } from './bids';
 import { ImportDialog } from './ImportDialog';
 
 export function ScopeView({ pkg }: { pkg: BidPackage }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const editable = isPackageOpen(pkg);
   const [importing, setImporting] = useState(false);
   const edit = (fn: (p: BidPackage) => Partial<BidPackage>) => update((d) => editPackage(d, pkg.id, fn));

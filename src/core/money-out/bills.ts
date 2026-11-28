@@ -122,7 +122,7 @@ interface DraftFill {
   bidId?: string;
 }
 
-function addDraft(d: Db, jobId: string, vendorId: string, id: string, what: string, fill: DraftFill = {}): Db {
+function addDraft<D extends Db>(d: D, jobId: string, vendorId: string, id: string, what: string, fill: DraftFill = {}): D {
   const t = localIso();
   const today = t.slice(0, 10);
   const bill: Bill = {
@@ -152,7 +152,7 @@ export interface BidAward {
  * A draft bill against an awarded bid, linked to it: the one awarding creates, or a later
  * (progress) bill on the same award. `what` is its activity entry.
  */
-export const billFromAward = (d: Db, a: BidAward, id = uid('bill'), what = 'Created'): Db =>
+export const billFromAward = <D extends Db>(d: D, a: BidAward, id = uid('bill'), what = 'Created'): D =>
   addDraft(d, a.jobId, a.vendorId, id, what, { title: a.title, lines: a.lines, costCodeId: a.costCodeId, notes: a.notes, bidId: a.bidId });
 
 /** Edits a draft bill. Attachments can be changed at any status: they don't change what's owed. */

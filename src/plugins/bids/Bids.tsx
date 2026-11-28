@@ -6,17 +6,18 @@ import { SearchInput } from '../../components/Detail';
 import { Modal, PageHeader } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural } from '../../model';
 import type { Job } from '../../data';
 import { BID_PACKAGE_STATUSES, type BidPackage, type BidPackageStatus } from './types';
 import { PACKAGE_STATUS_COLOR, createPackage, packageLabel, packageSummary } from './bids';
 import { Pill } from '../../components/Status';
+import type { BidsDb } from './types';
 
 /** Start a bid package on a job, then open its scope to fill in. */
 export function NewPackageDialog({ jobId: presetJob = '', onClose }: { jobId?: string; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const nav = useNavigate();
   const [jobId, setJobId] = useState(presetJob);
   const [title, setTitle] = useState('');
@@ -60,7 +61,7 @@ export function NewPackageDialog({ jobId: presetJob = '', onClose }: { jobId?: s
 }
 
 export function PackageTable({ packages, showJob = true, empty = 'No bid packages.' }: { packages: BidPackage[]; showJob?: boolean; empty?: string }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<BidsDb>();
   const L = useLookups();
   const today = todayYmd();
   return (
@@ -132,7 +133,7 @@ const sortPackages = (a: BidPackage, b: BidPackage) => order[a.status] - order[b
 
 /** The Bids tab on a job. */
 export function JobBids({ job }: { job: Job }) {
-  const { db } = useStore();
+  const { db } = useStoreOf<BidsDb>();
   const [adding, setAdding] = useState(false);
   const packages = db.bidPackages.filter((p) => p.jobId === job.id).sort(sortPackages);
   return (
@@ -151,7 +152,7 @@ export function JobBids({ job }: { job: Job }) {
 
 /** Every bid package across all jobs. */
 export default function Bids() {
-  const { db } = useStore();
+  const { db } = useStoreOf<BidsDb>();
   const L = useLookups();
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<BidPackageStatus | 'open' | ''>('open');

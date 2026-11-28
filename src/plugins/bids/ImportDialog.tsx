@@ -2,18 +2,18 @@ import { useMemo, useState } from 'react';
 import { Import } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Button } from '@/components/ui/button';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
 import { usePicked } from '@/lib/usePicked';
 import { money } from '../../model';
 import { cn } from '@/lib/utils';
-import type { BidPackage } from './types';
+import type { BidPackage, BidsDb } from './types';
 import { importItems } from './bids';
 import { scopeGroups } from '../registry';
 import type { ScopeLine } from '../sdk';
 
 /** Copy lines from the job's budgets (scope/v1) into the package. Lines for the package's cost code come first. */
 export function ImportDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
-  const { db, update } = useStore();
+  const { db, update } = useStoreOf<BidsDb>();
   const groups = useMemo(() => scopeGroups(db, pkg.jobId), [db, pkg.jobId]);
   const already = new Set(pkg.items.map((i) => i.budgetLineId).filter(Boolean));
   const [onlyCode, setOnlyCode] = useState(!!pkg.costCodeId);

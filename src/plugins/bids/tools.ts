@@ -1,13 +1,15 @@
 // Agent tools for bids (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { checkCostCode, checkParty, defineTool, find, findJob, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
+import { checkCostCode, checkParty, find, findJob, names, refuseIf, toolsFor, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid, todayYmd } from '../../model';
-import type { Db } from '../../data';
 import base from './base';
 import {
   awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
   whyNotAward, whyNotDecline, whyNotInvite, whyNotMarkSent, whyNotRecordBid,
 } from './bids';
+import type { BidsDb as Db } from './types';
+
+const defineTool = toolsFor<Db>();
 
 const pkgSummary = (db: Db, id: string) => {
   const p = db.bidPackages.find((x) => x.id === id)!;

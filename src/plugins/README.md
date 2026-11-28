@@ -45,7 +45,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `payable`         | Its documents take payments (`src/core/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
-| `collectionNotes` | Its own lists in plain words, for Settings → Data                        |
+| `collectionNotes` | Its own lists in plain words, for Settings → Data (`after` places a row) |
 | `removeParty`     | Tidy its records when a person or company is deleted                    |
 | `sample`          | Its sample records (see `src/seed.ts`), skipping any whose job isn't there |
 | `requires`        | Other plugins it needs; it's turned off while any of them is off        |
@@ -103,6 +103,11 @@ can read it. Data only one plugin needs is that plugin's alone:
   Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
   saved and synced like core's.
 
+The Schedule owns `scheduleEntries`, Tasks owns `tasks` and Bids owns `bidPackages` and `bids`
+this way. Job costing
+gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was
+made against: core's bill rules carry that field but never read Bids' lists.
+
 Core's data with rules of its own lives in a core area, `src/core/<area>/`: its types, rules and
 sample records. Budgets, invoices and cost codes are in `src/core/money-in/`, bills and expenses in
 `src/core/money-out/`, and the Budgets, Invoices, Bills, Bids and costing plugins import their rules
@@ -134,9 +139,8 @@ Generic pieces any plugin needs (dates, `plural`, document numbers, `isVendor` i
 status colours in `src/colors.ts`; `Pill`, `StatusDot`, `History` and file uploads in
 `src/components/`) live in the kernel, never in the plugin that needed them first.
 `npm run test:agent` starts with `scripts/boundaries.test.mjs`, which fails when a plugin imports
-another plugin's files (listing it in `requires` doesn't excuse it; the few imports still to be
-moved are listed there and print as a count), the kernel or core imports a plugin, or core uses
-React. `node scripts/move.mjs <from> <to>` moves a file and updates every import of it.
+another plugin's files (listing it in `requires` doesn't excuse it), the kernel or core imports a
+plugin, or core uses React. `node scripts/move.mjs <from> <to>` moves a file and updates every import of it.
 
 ## A company's own plugins
 
@@ -161,12 +165,6 @@ To change a plugin without keeping the original, edit its folder directly.
 
 ## Not done yet
 
-- Most plugins' lists are still named in the shared `Db` type in `src/data.ts`. The Schedule's
-  and Tasks' aren't (see "Who owns which data"); the rest follow, one area at a time.
-- Bids still imports Bills' `BillTable` to list an award's bills (`ALLOWED_CROSS_PLUGIN` in
-  `scripts/boundaries.test.mjs`).
-- `src/data.ts` imports each plugin's record types for the `Db` type (above). The boundaries test
-  allows only this (and `src/agent/plugins.ts`, the list of plugins' agent tools).
 - These plugins are built into the app. A company can also install its own without rebuilding,
   sandboxed or not: see [`docs/plugins.md`](../../docs/plugins.md).
 
