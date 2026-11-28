@@ -4,7 +4,7 @@ import { BrowserRouter, Link, Route, Routes, matchPath, useLocation } from 'reac
 import { StoreProvider, useStore } from './store';
 import { Shell } from './components/Layout';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Placeholder } from './pages/Other';
+import { Placeholder } from './components/Placeholder';
 import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import '@fontsource-variable/inter';

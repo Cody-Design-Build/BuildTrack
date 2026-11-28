@@ -1,24 +1,20 @@
 /* Colour themes.
  *
  * The root element (and any element that previews a theme) carries
- * data-theme="<id>" and data-mode="light|dark". Each theme sets a small set of
- * base colours for both modes; everything else is worked out from them below,
- * so a new theme is just one more pair of blocks. The ids must match THEMES in
- * src/appearance.ts.
- *
- * Only BuildTrack, the default, is written out here (so the first paint has colours
- * before any script runs). Every theme, BuildTrack included, is defined as data in a
- * plugin (src/plugins/themes-*) and turned into CSS by src/theming/engine.ts.
- *
- * Every theme sets the same properties in both modes. A theme's light block
- * (one attribute) would otherwise beat the shared dark defaults (also one
- * attribute) because it comes later in the file.
+ * data-theme="<id>" and data-mode="light|dark". Every theme is data
+ * (src/theming/packs/) turned into a pair of [data-theme] blocks of base colours
+ * by src/theming/engine.ts and injected at start-up (src/theming/registry.ts);
+ * the default theme's blocks are also written into index.html at build time for
+ * the first paint (vite.config.ts). Everything else is worked out from those base
+ * colours below.
  */
 
 /* ---------- Corner rounding (Settings → Appearance → Corners) ----------
- * Set only on the root, so theme previews inherit the chosen corners. Every
- * other radius in the app is worked out from --radius (see src/index.css). */
-:root { --radius: 0.375rem; }
+ * src/appearance.ts sets the look's size inline on the root (index.html restores it
+ * before the first paint); this is only the size before any look is applied. Theme
+ * previews in Settings set their own. Every other radius in the app is worked out
+ * from --radius (see src/index.css). */
+:root { --radius: 6px; }
 
 /* ---------- Font (Settings → Appearance → Font; set by src/appearance.ts) ---------- */
 :root {
@@ -33,8 +29,6 @@
 [data-numbers='mono'] .budget-doc :is(.num, .tabular-nums, .bd-num, .money) {
   font-family: inherit;
 }
-:root[data-corners='sharp'] { --radius: 0.125rem; }
-:root[data-corners='round'] { --radius: 0.75rem; }
 
 /* ---------- Worked out from the base colours, for every theme ---------- */
 :root,
@@ -87,46 +81,5 @@
   --success-strong: color-mix(in oklab, var(--success) 70%, var(--foreground));
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --shadow: 0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.3);
-}
-
-/* ---------- BuildTrack (the original orange) ---------- */
-:root,
-[data-theme='buildtrack'] {
-  --background: oklch(0.985 0.002 75);
-  --foreground: oklch(0.21 0.006 285.885);
-  --text: oklch(0.37 0.013 285.805);
-  --card: oklch(1 0 0);
-  --sidebar: oklch(1 0 0);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --faint: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.954 0.012 60);
-  --primary: oklch(0.64 0.175 44);
-  --primary-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.57 0.19 25);
-  --border: oklch(0.92 0.004 286.32);
-  --border-strong: oklch(0.871 0.006 286.286);
-  --info: oklch(0.58 0.13 258);
-  --success: oklch(0.6 0.12 152);
-  --warning: oklch(0.72 0.13 75);
-}
-[data-theme='buildtrack'][data-mode='dark'] {
-  --background: oklch(0.165 0.004 285.9);
-  --foreground: oklch(0.965 0.003 75);
-  --text: oklch(0.87 0.005 286);
-  --card: oklch(0.205 0.005 285.9);
-  --sidebar: oklch(0.185 0.005 285.9);
-  --muted: oklch(0.265 0.006 286);
-  --muted-foreground: oklch(0.71 0.015 286);
-  --faint: oklch(0.55 0.014 286);
-  --accent: oklch(0.29 0.035 50);
-  --primary: oklch(0.72 0.15 50);
-  --primary-foreground: oklch(0.17 0.02 45);
-  --destructive: oklch(0.7 0.15 22);
-  --border: oklch(0.285 0.006 286);
-  --border-strong: oklch(0.37 0.008 286);
-  --info: oklch(0.72 0.11 258);
-  --success: oklch(0.75 0.12 152);
-  --warning: oklch(0.8 0.12 82);
 }
 

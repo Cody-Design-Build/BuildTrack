@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { themeCss } from './src/theming/engine';
+import { BUILTIN_THEMES } from './src/theming/packs/builtin';
 
 // Which build this is, shown in the status corner. On Vercel the commit and
 // environment come from Vercel; locally from git.
@@ -33,8 +35,23 @@ function versionFile(): Plugin {
   };
 }
 
+/**
+ * Writes the default theme's colours into index.html, so the very first paint (before any
+ * script, with no saved look yet) is already in BuildTrack's colours. Generated from the
+ * theme's definition by the same engine as every other theme, so it's never copied by hand.
+ */
+function defaultThemeCss(): Plugin {
+  return {
+    name: 'buildtrack-default-theme',
+    transformIndexHtml(html) {
+      const css = themeCss(BUILTIN_THEMES.find((t) => t.id === 'buildtrack')!);
+      return html.replace('<style id="bt-theme-default"></style>', `<style id="bt-theme-default">\n${css}\n</style>`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), versionFile()],
+  plugins: [react(), tailwindcss(), versionFile(), defaultThemeCss()],
   base: '/',
   define: { __BUILD__: JSON.stringify(build) },
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },

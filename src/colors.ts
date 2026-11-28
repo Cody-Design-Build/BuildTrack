@@ -3,9 +3,9 @@
 // Statuses, task types, people's avatars and so on are stored as plain hex
 // colours (#2b7fff, #ea580c…). Shown as they are, those are bright Tailwind
 // primaries that ignore the chosen theme. tone() maps any stored colour onto
-// the nearest of a small set of named slots, and each theme defines its own
-// version of every slot in src/palette.css (Catppuccin's pastels, Gruvbox's
-// earth tones, and so on). So data keeps its colour meaning, and the theme
+// the nearest of a small set of named slots, and each theme has its own
+// version of every slot (its palette in src/theming/packs/: Gruvbox's earth
+// tones, Lilac's pastels, and so on). So data keeps its colour meaning, and the theme
 // decides the actual shade.
 import type { CSSProperties } from 'react';
 

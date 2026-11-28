@@ -3,9 +3,6 @@
 // (./engine.ts) works out every other colour from them. Built-in themes spell
 // everything out; imported and agent-written themes can give as little or as much
 // as they like.
-//
-// Add themes from a plugin with `themes: [defineTheme({...})]` (see
-// src/plugins/README.md → Themes).
 
 /** The ten category colours behind statuses, task types, avatars and the Accent choice. */
 export type PaletteSlot = 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'cyan' | 'blue' | 'purple' | 'pink' | 'gray';
@@ -49,12 +46,16 @@ export interface ThemeColors {
 }
 
 export type FontId = 'inter' | 'system' | 'plex' | 'nunito' | 'jetbrains-mono';
+/** The groups in Settings → Appearance → Theme (see THEME_PACKS in ./packs). */
+export type ThemeStyle = 'clean' | 'soft' | 'terminal';
 
 export interface ThemeDefinition {
   /** Lower-case, dashes: 'osaka-jade'. Prefix your own, e.g. 'acme-brand'. */
   id: string;
   name: string;
   note?: string;
+  /** Which group it's shown in. Themes without one (imported ones) are listed on their own. */
+  style?: ThemeStyle;
   /** At least one of light or dark. A theme with only one keeps it whatever mode is chosen. */
   light?: ThemeColors;
   dark?: ThemeColors;

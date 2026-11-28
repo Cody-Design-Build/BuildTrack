@@ -5,6 +5,7 @@ export const BUILTIN_THEMES = [
   defineTheme({
     id: "buildtrack",
     name: "BuildTrack",
+    style: "clean",
     note: "Warm white and safety orange. The default",
     light: {
       background: "oklch(0.985 0.002 75)",
@@ -72,6 +73,7 @@ export const BUILTIN_THEMES = [
   defineTheme({
     id: "graphite",
     name: "Graphite",
+    style: "clean",
     note: "Plain greys, no accent colour",
     radius: 4,
     light: {
@@ -143,6 +145,7 @@ export const BUILTIN_THEMES = [
   defineTheme({
     id: "blueprint",
     name: "Blueprint",
+    style: "clean",
     note: "Drawing-set blues in IBM Plex",
     font: "plex",
     radius: 2,
@@ -158,25 +161,26 @@ export const BUILTIN_THEMES = [
     },
   }),
   defineTheme({
-    id: "kraft",
-    name: "Kraft",
-    note: "Brown paper and rust",
-    font: "nunito",
-    radius: 14,
+    id: "concrete",
+    name: "Concrete",
+    style: "clean",
+    note: "Poured grey with safety yellow",
+    radius: 4,
     light: {
-      background: "#efe6d6", foreground: "#2e2117", text: "#45352a", card: "#f8f2e7", sidebar: "#e7dbc6",
-      muted: "#e5d8c2", mutedForeground: "#6b5746", accent: "#e9d3bc", border: "#d3c2a6", borderStrong: "#b9a584",
-      primary: "#a83f19", primaryForeground: "#fff8ee",
+      background: "#ecedeb", foreground: "#1c1f22", text: "#33383d", card: "#f8f8f7", sidebar: "#e1e3e0",
+      muted: "#e2e4e1", mutedForeground: "#575d63", accent: "#f3ead2", border: "#cdd0cc", borderStrong: "#a9ada8",
+      primary: "#935400", primaryForeground: "#ffffff",
     },
     dark: {
-      background: "#231c16", foreground: "#f1e6d4", text: "#dccdb6", card: "#2c241d", sidebar: "#1e1813",
-      muted: "#3a3027", mutedForeground: "#ab987f", accent: "#3c2b20", border: "#43382d", borderStrong: "#5a4c3e",
-      primary: "#e0794a", primaryForeground: "#231c16",
+      background: "#1e2124", foreground: "#eceeef", text: "#cdd1d4", card: "#262a2e", sidebar: "#1a1d20",
+      muted: "#2e3337", mutedForeground: "#9ca3a9", accent: "#363220", border: "#3a3f44", borderStrong: "#545a60",
+      primary: "#f2b705", primaryForeground: "#1e2124",
     },
   }),
   defineTheme({
     id: "hi-vis",
     name: "Hi-Vis",
+    style: "clean",
     note: "Maximum contrast for bright sun on site",
     radius: 4,
     light: {
@@ -193,6 +197,7 @@ export const BUILTIN_THEMES = [
   defineTheme({
     id: "sage",
     name: "Sage",
+    style: "soft",
     note: "Calm greens and soft greys",
     font: "nunito",
     radius: 14,
@@ -208,8 +213,27 @@ export const BUILTIN_THEMES = [
     },
   }),
   defineTheme({
+    id: "kraft",
+    name: "Kraft",
+    style: "soft",
+    note: "Brown paper and rust",
+    font: "nunito",
+    radius: 14,
+    light: {
+      background: "#efe6d6", foreground: "#2e2117", text: "#45352a", card: "#f8f2e7", sidebar: "#e7dbc6",
+      muted: "#e5d8c2", mutedForeground: "#6b5746", accent: "#e9d3bc", border: "#d3c2a6", borderStrong: "#b9a584",
+      primary: "#a83f19", primaryForeground: "#fff8ee",
+    },
+    dark: {
+      background: "#231c16", foreground: "#f1e6d4", text: "#dccdb6", card: "#2c241d", sidebar: "#1e1813",
+      muted: "#3a3027", mutedForeground: "#ab987f", accent: "#3c2b20", border: "#43382d", borderStrong: "#5a4c3e",
+      primary: "#e0794a", primaryForeground: "#231c16",
+    },
+  }),
+  defineTheme({
     id: "walnut",
     name: "Walnut",
+    style: "soft",
     note: "Warm wood and brass",
     font: "nunito",
     radius: 14,
@@ -225,24 +249,9 @@ export const BUILTIN_THEMES = [
     },
   }),
   defineTheme({
-    id: "concrete",
-    name: "Concrete",
-    note: "Poured grey with safety yellow",
-    radius: 4,
-    light: {
-      background: "#ecedeb", foreground: "#1c1f22", text: "#33383d", card: "#f8f8f7", sidebar: "#e1e3e0",
-      muted: "#e2e4e1", mutedForeground: "#575d63", accent: "#f3ead2", border: "#cdd0cc", borderStrong: "#a9ada8",
-      primary: "#935400", primaryForeground: "#ffffff",
-    },
-    dark: {
-      background: "#1e2124", foreground: "#eceeef", text: "#cdd1d4", card: "#262a2e", sidebar: "#1a1d20",
-      muted: "#2e3337", mutedForeground: "#9ca3a9", accent: "#363220", border: "#3a3f44", borderStrong: "#545a60",
-      primary: "#f2b705", primaryForeground: "#1e2124",
-    },
-  }),
-  defineTheme({
     id: "lilac",
     name: "Lilac",
+    style: "soft",
     note: "Soft violet and grey",
     font: "nunito",
     radius: 14,
