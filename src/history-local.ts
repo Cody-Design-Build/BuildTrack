@@ -45,11 +45,15 @@ async function inStore<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => T
 
 const cursorOf = <C extends IDBCursor>(ev: Event) => (ev.target as IDBRequest<C | null>).result;
 
-/** Adds one change's entries, then drops the changes beyond the last KEEP. */
-const append = (rows: Omit<ResolvedEntry, 'seq'>[]) =>
+type Row = Omit<ResolvedEntry, 'seq'>;
+
+/** Adds one change's entries (unless it's already the newest), then drops the changes beyond the last KEEP. */
+const append = (rows: Row[]) =>
   inStore('readwrite', (s) => {
     s.openCursor(null, 'prev').onsuccess = (ev) => {
-      const change = ((cursorOf<IDBCursorWithValue>(ev)?.value as Stored | undefined)?.change ?? 0) + 1;
+      const newest = cursorOf<IDBCursorWithValue>(ev)?.value as Stored | undefined;
+      if (newest?.changeId === rows[0].changeId) return;
+      const change = (newest?.change ?? 0) + 1;
       for (const r of rows) s.add({ ...r, change });
       s.index('change').openKeyCursor(IDBKeyRange.upperBound(change - KEEP), 'prev').onsuccess = (e) => {
         const old = cursorOf<IDBCursor>(e);
@@ -58,13 +62,41 @@ const append = (rows: Omit<ResolvedEntry, 'seq'>[]) =>
     };
   });
 
-/** Keeps the change from `prev` to `next` in history, as the person using the app. */
-async function record(prev: Db, next: Db) {
+// Changes are worked out and queued in localStorage at once, which survives the page closing
+// (reload, a closed tab), then moved into IndexedDB, which may not finish before it closes.
+const QUEUE = 'buildtrack-history-queue';
+const QUEUE_MAX = 20; // changes; only reached when IndexedDB can't be used, so the queue never crowds out the data
+function queued(): Row[][] {
+  try {
+    return JSON.parse(localStorage.getItem(QUEUE) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+function setQueue(q: Row[][]) {
+  try {
+    if (q.length) localStorage.setItem(QUEUE, JSON.stringify(q.slice(-QUEUE_MAX)));
+    else localStorage.removeItem(QUEUE);
+  } catch {
+    /* private window */
+  }
+}
+
+/** Moves the queued changes into IndexedDB, oldest first. */
+async function drain() {
+  for (let q = queued(); q.length; q = queued()) {
+    await append(q[0]);
+    setQueue(queued().slice(1)); // read again: a change may have been queued meanwhile
+  }
+}
+
+/** The change from `prev` to `next` as history entries by the person using the app; empty when nothing a person would call a change. */
+function entriesOf(prev: Db, next: Db): Row[] {
   const [a, b] = [prev as unknown as AnyDb, next as unknown as AnyDb];
   const changes = diffRecords(a, b, new Map(), 'local');
   // as the database does, an update that leaves the record as it was (a list reordered) isn't history
   const rows = recordChanges(a, changes).filter((e) => e.op !== 'update' || JSON.stringify(e.before) !== JSON.stringify(e.after));
-  if (!rows.length) return;
+  if (!rows.length) return [];
   const me = meOf(next);
   const shared = {
     at: new Date().toISOString(),
@@ -76,7 +108,7 @@ async function record(prev: Db, next: Db) {
     who: me ? { memberId: me.id, name: me.name } : { name: 'Someone' },
     via: { kind: 'person' as const },
   };
-  await append(rows.map((r) => ({ ...r, ...shared })));
+  return rows.map((r) => ({ ...r, ...shared }));
 }
 
 let flush: () => Promise<void> = async () => {};
@@ -89,13 +121,15 @@ export function useLocalHistory(db: Db) {
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (cloud) return;
-    let writing = Promise.resolve();
+    const keep = () => drain().catch((e) => console.warn("Couldn't keep a change in history", e));
+    let writing = keep(); // anything queued when the page last closed
     flush = () => {
       window.clearTimeout(timer.current);
       const [prev, next] = [recorded.current, latest.current];
       recorded.current = next;
-      if (prev !== next) writing = writing.then(() => record(prev, next)).catch((e) => console.warn("Couldn't keep this change in history", e));
-      return writing;
+      const rows = prev === next ? [] : entriesOf(prev, next);
+      if (rows.length) setQueue([...queued(), rows]);
+      return (writing = writing.then(keep));
     };
     const flushNow = () => void flush();
     window.addEventListener('pagehide', flushNow);

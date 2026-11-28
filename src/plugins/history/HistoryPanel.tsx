@@ -120,10 +120,13 @@ const label = (field: string) => {
   return w.charAt(0).toUpperCase() + w.slice(1);
 };
 
-/** A field's value in a few words: empty is a dash, lists and objects are shortened. */
+const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+/** A field's value in a few words: empty is a dash, a moment is a date and time, lists and objects are shortened. */
 function show(v: unknown): string {
   if (v === undefined || v === null || v === '') return '—';
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-  const s = typeof v === 'string' || typeof v === 'number' ? String(v) : JSON.stringify(v);
+  if (typeof v === 'string' && MOMENT.test(v)) return `${new Date(v).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${timeLabel(v)}`;
+  const s = Array.isArray(v) ? v.map(show).join(', ') : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k}: ${show(x)}`).join(', ') : String(v);
   return s.length > 200 ? `${s.slice(0, 200)}…` : s;
 }

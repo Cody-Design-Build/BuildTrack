@@ -43,6 +43,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `jobOverview`     | Cards on a job's Overview, after Money (gets `go(tab)` to open a tab)   |
 | `partyActions`    | Buttons at the top of a person's or company's page                      |
 | `partySections`   | Sections beside Documents on a person's or company's page               |
+| `recordActions`   | Buttons at the top of any record's page: a job, person, company or document (gets `collection` and `id`; History uses it) |
 | `homeStats`       | Figures at the top of Home (render a `<Stat>`)                          |
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
