@@ -3,7 +3,9 @@
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { seed } from '../src/seed';
 import { billAmount, billMoney, billPayments } from '../src/core/money-out/bills';
+import { invoiceMoney, invoicePayments, invoiceTotals } from '../src/core/money-in/invoices';
 import { billDocument } from '../src/core/documents/bill';
+import { invoiceDocument } from '../src/core/documents/invoice';
 import type { DocumentModel } from '../src/core/documents/model';
 
 let failed = 0;
@@ -14,6 +16,10 @@ function check(what: string, ok: boolean, detail = '') {
 const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
 const row = (doc: DocumentModel, label: string) => doc.totals.find((t) => t.label === label);
 const grand = (doc: DocumentModel) => doc.totals.find((t) => t.grand);
+const paidOn = (doc: DocumentModel) => doc.totals.filter((t) => t.payment).reduce((s, t) => s + t.amount, 0);
+/** The sum of one column over a document's lines (not its headings or subtotals). */
+const column = (doc: DocumentModel, i: number) =>
+  doc.body.kind === 'table' ? doc.body.sections.flat().reduce((s, r) => s + (r.kind === 'line' ? Number(r.cells[i]) : 0), 0) : 0;
 
 const db = seed();
 
@@ -21,9 +27,9 @@ check('the sample data has bills', db.bills.length > 0);
 for (const bill of db.bills) {
   const doc = billDocument(db, bill);
   const m = billMoney(db, bill);
-  const paid = doc.totals.filter((t) => t.payment).reduce((s, t) => s + t.amount, 0);
+  const paid = paidOn(doc);
   const owed = billPayments(db, bill.id).length || bill.status === 'Paid' ? Math.abs(m.balance) : billAmount(bill);
-  const lines = doc.table.sections.flat().reduce((s, l) => s + Number(l.cells[2]), 0);
+  const lines = column(doc, 2);
   const problems = [
     !near(row(doc, 'Bill total')?.amount ?? NaN, billAmount(bill)) && `total ${row(doc, 'Bill total')?.amount} ≠ billAmount ${billAmount(bill)}`,
     !near(lines, billAmount(bill)) && `lines add to ${lines}`,
@@ -31,6 +37,24 @@ for (const bill of db.bills) {
     !near(grand(doc)?.amount ?? NaN, owed) && `bottom line ${grand(doc)?.amount} ≠ ${owed}`,
   ].filter(Boolean);
   check(`${doc.name}: document totals match the bill's rules`, !problems.length, problems.join('; '));
+}
+
+check('the sample data has invoices', db.invoices.length > 0);
+for (const inv of db.invoices) {
+  const doc = invoiceDocument(db, inv);
+  const t = invoiceTotals(db, inv);
+  const m = invoiceMoney(db, inv);
+  const owed = m.paid > 0 || inv.status === 'Paid' ? Math.abs(m.balance) : t.amount;
+  const expect: [string, number][] = [['Contract total', t.value], ['Previously billed', t.previous], ['Billed to date', t.toDate], ['Balance to finish', t.remaining], ['This invoice', t.amount]];
+  const problems = [
+    ...expect.filter(([label, n]) => !near(row(doc, label)?.amount ?? NaN, n)).map(([label, n]) => `${label} ${row(doc, label)?.amount} ≠ ${n}`),
+    !near(column(doc, 1), t.value) && `contract column adds to ${column(doc, 1)}`,
+    !near(column(doc, 4), t.amount) && `this-invoice column adds to ${column(doc, 4)}`,
+    !near(paidOn(doc), m.paid) && `payments ${paidOn(doc)} ≠ paid ${m.paid}`,
+    invoicePayments(db, inv.id).length !== doc.totals.filter((x) => x.payment).length && 'payment count differs',
+    !near(grand(doc)?.amount ?? NaN, owed) && `bottom line ${grand(doc)?.amount} ≠ ${owed}`,
+  ].filter(Boolean);
+  check(`${doc.name}: document totals match the invoice's rules`, !problems.length, problems.join('; '));
 }
 
 if (failed) {

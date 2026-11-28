@@ -13,9 +13,10 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
   its amount, label and activity wording) and gets payments, paid/owed, Overdue / Partially paid,
   and Paid set automatically. Invoices and Bills both use it; the `payments` list is core's.
 - what is on a printed document, in one shape (`DocumentModel`, `src/core/documents/model.ts`),
-  built from core's data and rules by a pure function per kind (`billDocument()`), and drawn
-  black on white by one renderer, `src/components/DocumentView.tsx`, for the page's Document view
-  and Print / PDF. Restyling documents means changing that one component.
+  built from core's data and rules by a pure function per kind (`billDocument()`,
+  `invoiceDocument()`), and drawn black on white by one renderer,
+  `src/components/DocumentView.tsx`, for the page's Document view and Print / PDF. Restyling
+  documents means changing that one component.
 
 Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses and job costing
 each live in a folder here. Each folder has:
