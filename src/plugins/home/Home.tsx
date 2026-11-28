@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Maximize, RefreshCw, Plus, Settings, ArrowUpRight, FileText, Hammer, ChevronRight, Wrench, Receipt, Target, SquareCheck } from 'lucide-react';
+import { Maximize, RefreshCw, Plus, Settings, FileText, Wrench, Receipt, Target } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf, money, sameDayLabel, timeLabel } from '../../model';
-import { usePlugins, waiting } from '../registry';
+import { useSlot, waiting } from '../registry';
 import type { WaitingItem } from '../sdk';
 import { QuickAdd } from '../../components/QuickAdd';
 import { cn } from '@/lib/utils';
@@ -103,14 +103,15 @@ function IconAction({ label, onClick, children, to }: { label: string; onClick?:
 export default function Home() {
   const { db } = useStore();
   const L = useLookups();
-  usePlugins(); // show the right lists when a plugin is switched on or off
+  // what plugins add to Home; also shows the right lists when a plugin is switched on or off
+  const stats = useSlot('homeStats');
+  const lists = useSlot('homeLists');
   const [filter, setFilter] = useState<'all' | 'customer' | 'vendor'>('all');
   const [adding, setAdding] = useState(false);
   const me = meOf(db);
 
   const partyName = (id: string) => L.party.get(id)?.name ?? '';
   const partyHref = (id: string) => L.party.get(id)?.href ?? '/accounts';
-  const jobName = (id: string) => L.job.get(id)?.name ?? '';
 
   const feed = db.activity
     .filter((a) => {
@@ -131,7 +132,7 @@ export default function Home() {
   const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.label, c: money(d.amount), to: d.href }));
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const sum = (xs: number[]) => money(total(xs));
-  const myTasks = db.tasks.filter((t) => !t.done && !!me && t.assignees.includes(me.id));
+  const figures = 2 + (openInvoices ? 1 : 0) + stats.length;
 
   let lastDay = '';
   return (
@@ -159,12 +160,12 @@ export default function Home() {
         </div>
       </div>
 
-      {/* three across on wide screens when Open invoices is hidden, and the last one full width on phones */}
-      <div className={cn('mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4', openInvoices ? 'xl:grid-cols-[repeat(4,minmax(0,1fr))]' : 'xl:grid-cols-[repeat(3,minmax(0,1fr))] [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1')}>
+      {/* two across on phones, a lone third one full width; three or four across on wide screens */}
+      <div className={cn('mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4', figures >= 4 ? 'xl:grid-cols-[repeat(4,minmax(0,1fr))]' : figures === 3 && 'xl:grid-cols-[repeat(3,minmax(0,1fr))] [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1')}>
         <Stat label="Active contracts" value={sum(activeCustomerJobs.map((j) => j.total))} sub={`${activeCustomerJobs.length} jobs underway`} icon={Wrench} to="/jobs" />
         {openInvoices && <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/invoices" />}
         <Stat label="Pipeline" value={sum(leads.map((j) => j.projectedCost))} sub={`${leads.length} leads & estimates`} icon={Target} to="/jobs" />
-        <Stat label="My tasks" value={String(myTasks.length)} sub={myTasks.length ? 'open and assigned to you' : 'all caught up'} icon={SquareCheck} to="/tasks" />
+        {stats.map(({ id, component: C }) => <C key={id} />)}
       </div>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -218,40 +219,7 @@ export default function Home() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
-          <Card className="gap-0 py-0">
-            <CardHeader className="border-b px-5 py-4 [.border-b]:pb-4">
-              <CardTitle className="text-[15px]">My Open Tasks</CardTitle>
-              <CardAction>
-                <Button variant="ghost" size="sm" asChild className="text-muted-foreground">
-                  <Link to="/tasks">
-                    View all <ArrowUpRight />
-                  </Link>
-                </Button>
-              </CardAction>
-            </CardHeader>
-            <div className="max-h-80 overflow-y-auto p-2">
-              {myTasks.length === 0 && <div className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing to do — nice!</div>}
-              {myTasks.map((t) => (
-                <Link
-                  key={t.id}
-                  to={`/tasks?id=${t.id}`}
-                  className="group flex items-center gap-3 rounded-lg p-3 outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted/60"
-                >
-                  <span className="tint flex size-9 shrink-0 items-center justify-center rounded-lg" style={tint('var(--c-blue)')}>
-                    <Hammer className="size-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">{t.name}</span>
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                      {t.jobId ? jobName(t.jobId) : t.partyId ? partyName(t.partyId) : 'Task'}
-                      {t.due ? ` · due ${t.due}` : ''}
-                    </span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                </Link>
-              ))}
-            </div>
-          </Card>
+          {lists.map(({ id, component: C }) => <C key={id} />)}
 
           <Card className="gap-0 py-0">
             <CardHeader className="border-b px-5 py-4 [.border-b]:pb-4">

@@ -1,10 +1,8 @@
-// Tasks: built and saved the same way by the task form (src/components/Forms.tsx) and agents'
-// tools (src/plugins/tasks/tools.ts). Kernel code, like the form, because several plugins open it.
+// Tasks: built and saved the same way by the task form (TaskForm.tsx) and agents' tools (tools.ts).
 // Pure: no React or browser, so the agent server runs it.
-import type { Db } from './data';
-import { uid } from './model';
-
-type Task = Db['tasks'][number];
+import type { Db } from '../../data';
+import { uid } from '../../model';
+import type { Task } from './types';
 
 export type TaskFields = Pick<Task, 'name'> & Partial<Omit<Task, 'id' | 'name'>>;
 

@@ -11,7 +11,8 @@ Tasks lets a person add a to-do, tie it to a job and a due date, assign it, and 
 ## How to get to it (user POV)
 
 - Choose `Tasks` in the sidebar, then `Task`.
-- Choose `Task` at the top of a job's page.
+- Choose `Task` at the top of a job's page, or of a person's or company's page.
+- Choose `New` on Home, then `Task`.
 - `My tasks` on Home links to the Tasks page.
 
 ## Driving it with bt
@@ -37,3 +38,4 @@ Preconditions:
 - New tasks are assigned to the signed-in person (Dana Cole) unless you change `Assigned to`.
 - The task's name and due date are editable fields in the row, so `bt text` on the row leaves them out. Use `bt snapshot` on the row, or `bt value`.
 - The `Save` button in the page toolbar belongs to in-table edits, not to the New Task form.
+- Everything about tasks on other pages (the `Task` buttons, `Open tasks`, `My tasks`, Home's `New` → `Task`) comes from the Tasks plugin. With `Tasks on` switched off in `/settings?section=plugins` none of it shows, but `bt db tasks` still lists every task.

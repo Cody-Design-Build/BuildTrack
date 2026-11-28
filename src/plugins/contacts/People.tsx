@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Mail, MapPin, Pencil, Phone, Plus, StickyNote, Star, Building2, Wrench } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
-import { JobLinkForm, MembershipForm, PersonForm, TaskForm } from '../../components/Forms';
+import { JobLinkForm, MembershipForm, PersonForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
+import { useSlot } from '../registry';
 import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
 import { money } from '../../model';
 import type { JobLink, Membership, Person } from '../../data';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -23,11 +25,11 @@ function PersonDetail({ person }: { person: Person }) {
   const [editing, setEditing] = useState(false);
   const [membership, setMembership] = useState<Membership | 'new' | null>(null);
   const [jobLink, setJobLink] = useState<JobLink | 'new' | null>(null);
-  const [newTask, setNewTask] = useState(false);
   const memberships = L.accountsOf.get(person.id) ?? [];
   const links = L.linksByParty.get(person.id) ?? [];
   const docs = db.docs.filter((d) => d.partyId === person.id);
-  const tasks = db.tasks.filter((t) => t.partyId === person.id && !t.done);
+  const actions = useSlot('partyActions');
+  const sections = useSlot('partySections');
 
   return (
     <div className="page scroll">
@@ -38,7 +40,7 @@ function PersonDetail({ person }: { person: Person }) {
           <>
             <Button variant="outline" onClick={() => setJobLink('new')}><Wrench /> Add to job</Button>
             <Button variant="outline" onClick={() => setMembership('new')}><Building2 /> Add to account</Button>
-            <Button variant="outline" onClick={() => setNewTask(true)}><Plus /> Task</Button>
+            {actions.map(({ id, component: C }) => <C key={id} partyId={person.id} />)}
             <Button onClick={() => setEditing(true)}><Pencil /> Edit</Button>
           </>
         }
@@ -107,7 +109,8 @@ function PersonDetail({ person }: { person: Person }) {
               })}
             </Section>
 
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+            {/* Documents takes the whole row unless a plugin adds a section beside it */}
+            <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', sections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
               <Section title="Documents" count={docs.length}>
                 {docs.length === 0 && <Empty>No documents</Empty>}
                 {docs.map((d) => (
@@ -118,15 +121,7 @@ function PersonDetail({ person }: { person: Person }) {
                   </Row>
                 ))}
               </Section>
-              <Section title="Open tasks" count={tasks.length} action={<Button size="sm" variant="ghost" onClick={() => setNewTask(true)}><Plus /> Add</Button>}>
-                {tasks.length === 0 && <Empty>Nothing open</Empty>}
-                {tasks.map((t) => (
-                  <Row key={t.id}>
-                    <Link to={`/tasks?id=${t.id}`} className="line-clamp-2 text-sm text-foreground hover:text-primary">{t.name}</Link>
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.due}</span>
-                  </Row>
-                ))}
-              </Section>
+              {sections.map(({ id, component: C }) => <C key={id} partyId={person.id} />)}
             </div>
           </div>
         </div>
@@ -134,7 +129,6 @@ function PersonDetail({ person }: { person: Person }) {
       {editing && <PersonForm person={person} onClose={() => setEditing(false)} />}
       {membership && <MembershipForm personId={person.id} membership={membership === 'new' ? undefined : membership} onClose={() => setMembership(null)} />}
       {jobLink && <JobLinkForm partyId={person.id} link={jobLink === 'new' ? undefined : jobLink} onClose={() => setJobLink(null)} />}
-      {newTask && <TaskForm presetPartyId={person.id} onClose={() => setNewTask(false)} />}
     </div>
   );
 }

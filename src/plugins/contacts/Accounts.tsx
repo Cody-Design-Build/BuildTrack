@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Mail, MapPin, Pencil, Phone, Plus, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
-import { AccountForm, JobForm, JobLinkForm, MembershipForm, TaskForm } from '../../components/Forms';
+import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
-import { usePlugins } from '../registry';
+import { useSlot } from '../registry';
 import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
 import { money } from '../../model';
 import type { Account, JobLink, Membership } from '../../data';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -25,15 +26,15 @@ function AccountDetail({ account }: { account: Account }) {
   const [membership, setMembership] = useState<Membership | 'new' | null>(null);
   const [jobLink, setJobLink] = useState<JobLink | 'new' | null>(null);
   const [newJob, setNewJob] = useState(false);
-  const [newTask, setNewTask] = useState(false);
   const members = [...(L.membersOf.get(account.id) ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary));
   const links = L.linksByParty.get(account.id) ?? [];
   // jobs its people are on without the account itself being linked, e.g. a vendor's estimator
   const linkedJobs = new Set(links.map((l) => l.jobId));
   const viaPeople = members.flatMap((m) => (L.linksByParty.get(m.personId) ?? []).filter((l) => !linkedJobs.has(l.jobId)));
   const docs = db.docs.filter((d) => d.partyId === account.id);
-  const tasks = db.tasks.filter((t) => t.partyId === account.id && !t.done);
-  const sections = usePlugins().flatMap((p) => p.accountSections ?? []).sort((a, b) => a.order - b.order);
+  const actions = useSlot('partyActions');
+  const partySections = useSlot('partySections');
+  const sections = useSlot('accountSections');
 
   return (
     <div className="page scroll">
@@ -45,7 +46,7 @@ function AccountDetail({ account }: { account: Account }) {
             <Button variant="outline" onClick={() => setMembership('new')}><UserPlus /> Add person</Button>
             <Button variant="outline" onClick={() => setJobLink('new')}><Wrench /> Add to job</Button>
             {account.types.includes('Customer') && <Button variant="outline" onClick={() => setNewJob(true)}><Plus /> New job</Button>}
-            <Button variant="outline" onClick={() => setNewTask(true)}><Plus /> Task</Button>
+            {actions.map(({ id, component: C }) => <C key={id} partyId={account.id} />)}
             <Button onClick={() => setEditing(true)}><Pencil /> Edit</Button>
           </>
         }
@@ -127,7 +128,8 @@ function AccountDetail({ account }: { account: Account }) {
               )}
             </Section>
 
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[repeat(2,minmax(0,1fr))]">
+            {/* Documents takes the whole row unless a plugin adds a section beside it */}
+            <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', partySections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
               <Section title="Documents" count={docs.length}>
                 {docs.length === 0 && <Empty>No documents</Empty>}
                 {docs.map((d) => (
@@ -138,15 +140,7 @@ function AccountDetail({ account }: { account: Account }) {
                   </Row>
                 ))}
               </Section>
-              <Section title="Open tasks" count={tasks.length} action={<Button size="sm" variant="ghost" onClick={() => setNewTask(true)}><Plus /> Add</Button>}>
-                {tasks.length === 0 && <Empty>Nothing open</Empty>}
-                {tasks.map((t) => (
-                  <Row key={t.id}>
-                    <Link to={`/tasks?id=${t.id}`} className="line-clamp-2 text-sm text-foreground hover:text-primary">{t.name}</Link>
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.due}</span>
-                  </Row>
-                ))}
-              </Section>
+              {partySections.map(({ id, component: C }) => <C key={id} partyId={account.id} />)}
             </div>
 
             {/* sections added by plugins (bills, bids, budget lines…) */}
@@ -158,7 +152,6 @@ function AccountDetail({ account }: { account: Account }) {
       {membership && <MembershipForm accountId={account.id} membership={membership === 'new' ? undefined : membership} onClose={() => setMembership(null)} />}
       {jobLink && <JobLinkForm partyId={account.id} link={jobLink === 'new' ? undefined : jobLink} onClose={() => setJobLink(null)} />}
       {newJob && <JobForm presetCustomerId={account.id} onClose={() => setNewJob(false)} />}
-      {newTask && <TaskForm presetPartyId={account.id} onClose={() => setNewTask(false)} />}
     </div>
   );
 }
