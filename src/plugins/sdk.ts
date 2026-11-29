@@ -77,6 +77,22 @@ export interface SettingsPage {
   component: ComponentType;
 }
 
+/**
+ * Somewhere else files on a record can come from (Dropbox): its button beside Attach files, and
+ * how to open one of its files. It gives files as StoredFiles whose id starts with `prefix`
+ * (isLinked in src/data.ts); the record keeps them like uploads, and nothing is copied.
+ */
+export interface AttachmentSource {
+  id: string;
+  order: number;
+  prefix: string; // 'dropbox:'
+  label: string; // 'Dropbox': a file from it reads "In Dropbox"
+  /** Its button, which gives the files picked. */
+  component: ComponentType<{ onPick: (files: StoredFile[]) => void }>;
+  /** A short-lived address for one of its files' bytes; throws with a sentence saying why not. */
+  url(file: StoredFile): Promise<string>;
+}
+
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -131,8 +147,9 @@ export interface ScopeLine {
 }
 
 /**
- * Contract fileUses/v1: a stored file one of a plugin's records holds (a bill's attachment, a
- * proposal's signed copy), for the Files page. One entry per file per record.
+ * Contract fileUses/v1: a file one of a plugin's records holds (a bill's attachment, a
+ * proposal's signed copy), uploaded or linked from Dropbox, for the Files page. One entry per file
+ * per record.
  */
 export interface FileUse {
   file: StoredFile;
@@ -226,6 +243,8 @@ export interface Plugin<D extends Db = Db> {
   quickAdd?: QuickAddItem[];
   /** Pages in Settings. */
   settingsPages?: SettingsPage[];
+  /** Other places files on a record can come from, offered beside Attach files. */
+  attachmentSources?: AttachmentSource[];
 
   /**
    * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
@@ -285,7 +304,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'attachmentSources'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

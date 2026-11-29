@@ -43,12 +43,13 @@ function FileDetails({ entry }: { entry: FileEntry }) {
   const ready = url !== '' && url !== 'missing';
   const held = places.filter((p) => !p.link);
   const linked = places.filter((p) => p.link);
-  const folder = entry.dropbox && (entry.dropbox.path.slice(0, entry.dropbox.path.lastIndexOf('/')) || '/');
+  const path = dropbox?.entry?.path || entry.dropbox?.path; // a linked attachment's path is known once Dropbox answers
+  const folder = path && (path.slice(0, path.lastIndexOf('/')) || '/');
   return (
     <>
       <div className="space-y-1 border-b p-5 pr-12">
         <SheetTitle className="text-base break-all">{file.name}</SheetTitle>
-        <SheetDescription>{entry.dropbox ? `In Dropbox${places.length ? `, linked to ${plural(places.length, 'record')}` : ''}.` : `On ${plural(places.length, 'record')}.`}</SheetDescription>
+        <SheetDescription>{entry.dropbox ? `In Dropbox${places.length ? `, on ${plural(places.length, 'record')}` : ''}.` : `On ${plural(places.length, 'record')}.`}</SheetDescription>
       </div>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
         {dropbox ? <DropboxPreview entry={entry} found={dropbox} /> : <Preview file={file} url={url} />}

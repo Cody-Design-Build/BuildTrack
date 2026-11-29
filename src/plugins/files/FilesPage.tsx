@@ -43,7 +43,7 @@ export function FilesPage() {
   const [source, setSource] = useRememberedChoice<Source>('buildtrack-files-source', ['dropbox', 'stored'], hasFilesService ? 'dropbox' : 'stored');
   const [view, setView] = useRememberedChoice<View>('buildtrack-files-view', ['folders', 'linked', 'tags'], 'linked');
   const [q, setQ] = useState('');
-  const { uses, entries } = useFileEntries();
+  const { entries } = useFileEntries();
   const stored = useMemo(() => entries.filter((e) => !e.dropbox), [entries]);
   const dropbox = useMemo(() => entries.filter((e) => e.dropbox), [entries]);
   const list = view === 'folders' ? 'linked' : view; // the storage side has no Folders
@@ -56,7 +56,7 @@ export function FilesPage() {
         </div>
         {source === 'dropbox' ? (
           <DropboxSide view={view} setView={setView} q={q} setQ={setQ} entries={dropbox} />
-        ) : uses.length === 0 && stored.length === 0 ? (
+        ) : stored.length === 0 ? (
           <div className="card b-empty mt-4"><p>Files attached to bills, bid packages and bids, and signed copies of proposals and change orders, show here. Attach one on any of those pages, then tag it and link it to any job, person, company or document.</p></div>
         ) : (
           <>

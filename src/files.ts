@@ -7,7 +7,12 @@
 //
 // An upload that fails (offline, say) is kept locally and sent at the next start-up by
 // syncFiles(). Files are not part of Settings → backups.
+//
+// A linked file (isLinked: a Dropbox file attached without a copy) has no bytes here: getFile
+// returns nothing for it, so it never reaches this browser's store or the bucket, and pruning and
+// syncing, which only walk what the store holds, never see it.
 import { cloud, currentCompany } from './cloud';
+import { isLinked } from './data';
 
 const BUCKET = 'files';
 // Each company's files live in a folder named after it; the storage rules only let a
@@ -59,6 +64,7 @@ export async function putFile(id: string, blob: Blob) {
 
 /** A stored file: this browser's copy, or the team's (downloaded once, then kept here). */
 export async function getFile(id: string): Promise<Blob | undefined> {
+  if (isLinked(id)) return undefined;
   const local = await getLocal(id).catch(() => undefined);
   if (local || !cloud || !currentCompany()) return local;
   const { data, error } = await cloud.storage.from(BUCKET).download(path(id));

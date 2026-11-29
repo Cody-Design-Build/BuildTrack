@@ -1,19 +1,21 @@
 // Recording a customer's signature on a budget: the approve dialog, the signed copy, and the
 // budget's history.
+// A signed copy is always an upload BuildTrack holds, never a file linked from Dropbox, which
+// anyone with access there could change or delete: it is the record of what was agreed.
 import { useRef, useState } from 'react';
-import { Download, Eye, FileCheck2, Paperclip, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, ExternalLink, Eye, FileCheck2, Paperclip, RefreshCw, Trash2 } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { todayYmd } from '../../model';
-import type { StoredFile } from '../../data';
+import { isLinked, type StoredFile } from '../../data';
 import type { Budget } from '../../core/money-in/types';
 import { approveBudget, budgetLabel, openAlternates, setSignedCopy } from '../../core/money-in/budgets';
 import { scheduleProblem } from '../../core/money-in/schedule';
 import { MISSING_FILE, fileSize, filesShared } from '../../files';
 import { History } from '../../components/History';
-import { storeUpload, useFileUrl } from '../../components/Attachments';
+import { openFile, storeUpload, useFileUrl, useLinkedSource } from '../../components/Attachments';
 
 const ACCEPT = 'application/pdf,image/*';
 
@@ -92,6 +94,7 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
   const [busy, setBusy] = useState(false);
   const f = budget.signedCopy;
   const url = useFileUrl(f?.fileId);
+  const from = useLinkedSource(f?.fileId);
   const canChange = budget.status === 'Sent' || budget.status === 'Approved';
   if (!f && !canChange) return null;
 
@@ -139,9 +142,11 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
           <div className="flex flex-wrap items-center gap-2">
             <FileCheck2 size={16} className="text-muted-foreground" />
             <span className="min-w-0 truncate text-sm font-medium">{f.name}</span>
-            <span className="text-xs text-muted-foreground">{fileSize(f.size)}</span>
+            <span className="text-xs text-muted-foreground">{[from && `In ${from}`, fileSize(f.size)].filter(Boolean).join(' · ')}</span>
             <span className="grow" />
-            {url === 'missing' ? (
+            {isLinked(f.fileId) ? (
+              <button type="button" className="btn btn-sm" onClick={() => void openFile(f)}><ExternalLink size={14} /> Open</button>
+            ) : url === 'missing' ? (
               <span className="text-xs text-muted-foreground">{filesShared ? "Not uploaded yet" : "Not stored in this browser"}</span>
             ) : (
               <>
@@ -176,6 +181,15 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
 
 export function SignedCopyViewer({ file }: { file: StoredFile }) {
   const url = useFileUrl(file.fileId);
+  const from = useLinkedSource(file.fileId);
+  if (from) {
+    return (
+      <div className="card b-empty flex flex-col items-center gap-2">
+        <p>{file.name} is kept in {from}, not in BuildTrack.</p>
+        <button type="button" className="btn" onClick={() => void openFile(file)}><ExternalLink size={14} /> Open</button>
+      </div>
+    );
+  }
   if (url === 'missing') return <div className="card b-empty"><p>This signed copy {MISSING_FILE}</p></div>;
   if (!url) return <div className="card b-empty"><p>Loading…</p></div>;
   return file.type.startsWith('image/') ? (

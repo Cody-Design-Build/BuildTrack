@@ -38,6 +38,12 @@ The count is kept in each function instance's memory, so it is best-effort: requ
 
 A Dropbox file's id in BuildTrack's records is `dropbox:` and its Dropbox id. Its tags and links are records like a stored file's (`fileTaggings`, `fileLinks`). Its first tag or link also writes one `fileRefs` record of last-known facts (name, path, size, modified), so the file can be listed and searched without asking Dropbox. Later tag and link changes leave that record alone. When the file is shown (in a folder, in search, or in its panel) and Dropbox's facts differ, the record is refreshed. The Files page, record pages and Settings → Files all count from one list (`fileEntries`), which includes tagged or linked Dropbox files.
 
+### Dropbox files as attachments
+
+On a bill, a bid package or a bid, **Link from Files** sits beside Attach files while Dropbox is connected. It browses and searches the chosen folders, and the record keeps the chosen file as a `StoredFile` whose `fileId` is the Dropbox file's id here (`dropbox:id:…`), with its name, type, size and modified date as they were when it was picked. No copy is made: `getFile()` (`src/files.ts`) returns nothing for such an id, so it never reaches the browser's file store or the bucket. Opening it asks `/api/files` for a temporary link, so a file moved out of the chosen folders or deleted opens as "isn't in the chosen Dropbox folders any more". The attachment is the same file the Files page tags and links: one entry, with the record under **Attached to**. A browser tab still running older code lists such an attachment, says it can't open it, and keeps it when another attachment is added or removed. Where there is no Files service (local, previews, the demo) the button says to connect Dropbox on the live app.
+
+A proposal's signed copy is always uploaded, never linked. It is the record of what the customer agreed to, and a Dropbox file can be changed, replaced or deleted by anyone with access to it there. A signed copy that holds a linked file anyway (written by hand or by an early build) still shows its name, reads "In Dropbox" and opens from Dropbox.
+
 ### Connection health
 
 - `status` says when Dropbox refuses the connection (`problem.fix: "reconnect"`), when the server's own settings are at fault (`"server"`), or has passing trouble (`"retry"`). The Files page shows **Dropbox is no longer connected** with Dropbox's sentence to everyone, and no folder list; owners and admins get **Connect again**. The other two show their sentence with **Try again**.

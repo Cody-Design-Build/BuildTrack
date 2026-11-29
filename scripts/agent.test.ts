@@ -1196,6 +1196,73 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(kindsOf().map(([k]) => k)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && kindsOf('no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
 }
 
+// ── Linked attachments (Link from Files): a Dropbox file kept on a record as a StoredFile whose id is 'dropbox:id:…', no copy ──
+{
+  const F = await import('../src/plugins/files/files');
+  const { isLinked } = await import('../src/data');
+  const { editPackage } = await import('../src/plugins/bids/bids');
+  type FilesTestDb = FilesDb & BidsDb;
+  const uploaded: StoredFile = { fileId: 'f-lien', name: 'Lien release.pdf', type: 'application/pdf', size: 2048, uploaded: '2026-11-20T09:00:00' };
+  // what Link from Files keeps: the StoredFile the Files page draws for the Dropbox file
+  const listed = { kind: 'file' as const, id: 'id:plans-b', name: 'A101 Plans rev B.pdf', path: '/Jobs/2243 Lincoln/Plans/A101 Plans rev B.pdf', root: 'jobs' as const, size: 9_000_000, modified: '2026-11-18T15:00:00Z', thumbnail: false };
+  const linked = F.linkedFile(listed);
+  check(linked.fileId === 'dropbox:id:plans-b' && linked.fileId === F.refOf(listed).id && linked.name === listed.name && linked.type === 'application/pdf' && linked.size === listed.size && linked.uploaded === listed.modified, "a linked file is a StoredFile with the Dropbox file's id here ('dropbox:id:…'), name, type, size and date as picked");
+  check(isLinked(linked.fileId) && !isLinked(uploaded.fileId) && !isLinked(F.storedRefId(uploaded.fileId)), 'isLinked tells a linked file from an upload by its id alone');
+
+  const sample = seed() as FilesTestDb;
+  const [bill] = sample.bills;
+  const pkg = sample.bidPackages[0];
+  const before = editBill(sample, bill.id, () => ({ attachments: [uploaded] })) as FilesTestDb;
+  let d = editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb;
+  d = editPackage(d, pkg.id, () => ({ attachments: [linked] }));
+  const usesOf = (db: FilesTestDb) => PLUGIN_BASES.flatMap((p) => p.fileUses?.(db) ?? []);
+  const entriesOf = (db: FilesTestDb) => F.fileEntries(db, NOTABLE, usesOf(db));
+
+  // the keep set: start-up pruning and syncing only walk this browser's file store, which a linked id never enters (getFile returns before it)
+  const keep = (db: Db) => new Set([...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.filesInUse?.(db) ?? []));
+  const kept = keep(before), keptNow = keep(d);
+  check([...kept].every((id) => keptNow.has(id)) && [...keptNow].filter((id) => !kept.has(id)).every(isLinked), 'filesInUse with linked files keeps every file it kept before, and adds only linked ids, which no file store holds');
+
+  const uses = usesOf(d);
+  check(uses.filter((u) => u.file.fileId === linked.fileId).map((u) => u.record.collection).sort().join() === 'bidPackages,bills', 'fileUses reports a linked file on each record that holds it, like an upload');
+  let entries = entriesOf(d);
+  const e = entries.find((x) => x.ref === linked.fileId);
+  check(entries.length === 2 && !entries.some((x) => x.ref.startsWith('stored:dropbox:')), `the Files page lists a linked file once, as the Dropbox file, never as a stored one (${entries.map((x) => x.ref).join(', ')})`);
+  check(!!e?.dropbox && e.places.length === 2 && e.file.name === linked.name && e.dropbox.path === '' && e.file.size === linked.size, 'with no Dropbox details kept, it shows what the record kept, under both records');
+  check(entries.find((x) => x.ref === F.storedRefId(uploaded.fileId))?.dropbox === undefined, 'the upload beside it is still a stored file');
+
+  // the same Dropbox file, tagged and linked on the Files page: one file everywhere
+  const subject = F.subjectOf(F.dropboxEntry(new Map(), listed));
+  d = F.tagFiles(d, [subject], ['tag-plans']);
+  d = F.linkFiles(d, NOTABLE, [subject], { collection: 'jobs', id: bill.jobId });
+  entries = entriesOf(d);
+  const one = entries.filter((x) => x.ref === linked.fileId);
+  check(one.length === 1 && one[0].tags.map((t) => t.id).join() === 'tag-plans' && one[0].places.length === 3 && one[0].places.some((p) => p.link), "a linked attachment and the same file tagged and linked on the Files page are one entry, with the tag, both records and the link");
+  check(d.fileRefs.length === 1 && d.fileRefs[0].path === listed.path, 'tagging it from the folder listing keeps its Dropbox details (fileRefs)');
+  const renamed = { ...d, fileRefs: [{ ...d.fileRefs[0], name: 'A101 Plans rev C.pdf' }] };
+  check(entriesOf(renamed).find((x) => x.ref === linked.fileId)?.file.name === 'A101 Plans rev C.pdf' && renamed.bills[0].attachments[1].name === linked.name, "the Files page shows Dropbox's newer name; the record keeps the name it was picked with");
+  const tagCount = F.tagCounts(entries).get('tag-plans');
+  check(tagCount === 1, `Settings counts the tag once for the file (${tagCount})`);
+  check(F.filesOn(entries, { collection: 'jobs', id: bill.jobId }).filter((f) => f.entry.ref === linked.fileId).length === 1, "a job's Files tab lists it once");
+
+  // tagging a linked attachment the page knows only from the record writes no Dropbox details it doesn't have
+  const bare = entriesOf(editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb).find((x) => x.ref === linked.fileId)!;
+  const tagged = F.tagFiles(editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb, [F.subjectOf(bare)], ['tag-plans']);
+  check(tagged.fileTaggings.length === 1 && tagged.fileTaggings[0].file === linked.fileId && tagged.fileRefs.length === 0, 'tagging a linked attachment from a record tags the Dropbox file and writes no FileRef without a path');
+
+  // removing the upload keeps the linked file, and removing the linked file keeps the upload
+  const lessUpload = editBill(d, bill.id, (b) => ({ attachments: b.attachments.filter((x) => x.fileId !== uploaded.fileId) })) as FilesTestDb;
+  check(lessUpload.bills[0].attachments.map((x) => x.fileId).join() === linked.fileId, 'removing the upload beside a linked file keeps the linked file');
+
+  // agents read a linked attachment like any other, and get no Dropbox link
+  const agentStore: Store = { db: d };
+  const agent = await connect(agentStore);
+  const got = await call(agent, 'get_record', { collection: 'bills', id: bill.id });
+  const atts = (got.data?.attachments ?? []) as StoredFile[];
+  check(atts.some((a) => a.fileId === linked.fileId && a.name === linked.name) && !/https?:|dropboxusercontent/.test(JSON.stringify(got.data)), "get_record shows a linked attachment by its id and name, with no link to Dropbox's copy");
+  await agent.close();
+}
+
 // ── Tags and links on files (src/plugins/files/files.ts): the rules, and what the Files page lists ──
 {
   const F = await import('../src/plugins/files/files');
