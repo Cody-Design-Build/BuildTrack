@@ -71,7 +71,7 @@ export const moneyRule = (b: Pick<Budget, 'moneyRule'>): MoneyRule => (b.moneyRu
 export const NEW_BUDGET_RULE = { moneyRule: 2 } as const satisfies Pick<Budget, 'moneyRule'>;
 
 /** An amount in whole cents, as money() prints it. */
-const printedCents = (n: number) => Math.round(Number(money(n, true).replace(/[$,]/g, '')) * 100);
+export const printedCents = (n: number) => Math.round(Number(money(n, true).replace(/[$,]/g, '')) * 100);
 
 /**
  * Figures of several budgets added up, e.g. a job's contract. With no figure from an EXACT budget

@@ -11,13 +11,14 @@ import type { Db } from '../src/data';
 import { seed } from '../src/seed';
 import { money, round2 } from '../src/model';
 import { buildJob, putJob } from '../src/jobs';
-import { approveBudget, cloneBudget, createBudget, editBudget, jobRollup, setBudgetStatus } from '../src/core/money-in/budgets';
+import { approveBudget, cloneBudget, createBudget, editBudget, jobRollup, setBudgetStatus, setPaymentSchedule, whyNotBudgetStatus } from '../src/core/money-in/budgets';
+import { scheduleOf, splitTotal, whyNotSchedule } from '../src/core/money-in/schedule';
 import { billedAt, createInvoice, deleteInvoice, editInvoice, invoiceMoney, invoiceTotals, jobBilling, recordPayment, setInvoiceStatus, unpaidInvoices } from '../src/core/money-in/invoices';
 import { EXACT, LEGACY, moneyRule } from '../src/core/money-in/rules';
 import { budgetDocument } from '../src/core/documents/budget';
 import { invoiceDocument } from '../src/core/documents/invoice';
 import type { DocumentModel } from '../src/core/documents/model';
-import type { Budget, BudgetKind, BudgetLine, Invoice } from '../src/core/money-in/types';
+import type { Budget, BudgetKind, BudgetLine, Invoice, PaymentStep } from '../src/core/money-in/types';
 import { printedFigures } from './printed-figures';
 
 let failed = 0;
@@ -387,6 +388,118 @@ for (const [what, lines] of [
   const src = sent.budgets.find((b2) => b2.id === ids[0])!;
   const copy: Budget = { ...src, id: 'old-copy', number: '1-9', status: 'Draft', statusDates: {}, approval: undefined, clonedFromId: src.id };
   check('a copy an older browser makes of an exact budget is exact too', moneyRule(copy) === EXACT);
+}
+
+// ── Payment schedules (src/core/money-in/schedule.ts) ───────────────────────────────────────
+// A proposal's payments add up to exactly the total its document prints, under either money rule:
+// percents are of the whole total, rounded to the cent, and the balance (or else the last percent
+// step) takes the rounding. Through the real rules, on drafts made now and made before exact money.
+
+/** A draft proposal with these lines, made now or (legacy) before exact money. */
+function draft(lines: Partial<BudgetLine>[], legacy = false) {
+  const j = buildJob({ name: 'Schedule', address: 'x' });
+  const id = `${j.id}-p`;
+  let d = createBudget(putJob(base, j), j.id, 'Proposal', '', id);
+  if (legacy) d = madeBefore(d, id);
+  d = editBudget(d, id, () => ({ lines: lines.map((l, i) => ({ id: `${id}-${i}`, budgetId: id, group: 'Work', costCodeId: d.costCodes[0].id, name: `Item ${i}`, description: '', costType: 'Labor', quantity: 1, unit: 'ea', unitCost: 100, markup: 0, vendorId: '', ...l } as BudgetLine)) }));
+  return { d, id };
+}
+const budgetOf = (d: Db, id: string) => d.budgets.find((b) => b.id === id)!;
+const pctSteps = (...ps: number[]): PaymentStep[] => ps.map((percent, i) => ({ id: `s${i}`, label: `Step ${i + 1}`, when: '', percent }));
+const sumOf = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+{
+  const problems: string[] = [];
+  const CASES = Number(process.env.MONEY_CASES ?? 400);
+  let fixed = 0, balances = 0, negative = 0;
+  for (let c = 0; c < CASES; c++) {
+    const legacy = c % 2 === 1;
+    const { d, id } = draft(Array.from({ length: 1 + Math.floor(rand() * 10) }, randomLine), legacy);
+    const printedTotal = centsOf(total(docOf(d, id), 'Total'));
+    // percents with up to two decimals that add up to 100, sometimes after a fixed deposit and ending on the balance
+    const n = 1 + Math.floor(rand() * 6);
+    const cuts = Array.from({ length: n - 1 }, () => Math.floor(rand() * 10000)).sort((a, b) => a - b);
+    const percents = [...cuts, 10000].map((x, i) => (x - (i ? cuts[i - 1] : 0)) / 100).filter((p) => p > 0);
+    let steps = pctSteps(...percents);
+    if (rand() < 0.4 && printedTotal > 100) {
+      const deposit = Math.floor(rand() * (printedTotal / 2)) / 100 || 0.01;
+      steps = [{ id: 'dep', label: 'Deposit', when: 'At signing', amount: deposit }, ...pctSteps(...percents.map((p) => dp(p / 2, 2))), { id: 'bal', label: 'Balance', when: '', balance: true }];
+      fixed++;
+      balances++;
+    } else if (rand() < 0.3) {
+      steps = [...steps.slice(0, -1), { id: 'bal', label: 'Balance', when: '', balance: true }];
+      balances++;
+    }
+    const split = scheduleOf(setPaymentSchedule(d, id, steps), budgetOf(setPaymentSchedule(d, id, steps), id));
+    const where = `case ${c} (${legacy ? 'legacy' : 'exact'}, total ${printedTotal}¢, ${steps.map((st) => ('percent' in st ? `${st.percent}%` : 'amount' in st ? `$${st.amount}` : 'balance')).join(' ')})`;
+    if (printedTotal <= 0) {
+      if (!split.why.startsWith('There is nothing to pay')) problems.push(`${where}: a total of $0.00 or less is not refused`);
+      negative++;
+      continue;
+    }
+    if (split.why) problems.push(`${where}: refused: ${split.why}`);
+    if (!split.why && sumOf(split.amounts) !== printedTotal) problems.push(`${where}: payments add to ${sumOf(split.amounts)}¢`);
+    if (split.total !== printedTotal) problems.push(`${where}: total ${split.total}¢ is not the printed ${printedTotal}¢`);
+    // every percent step but the one taking the rounding is its own share, rounded to the cent
+    const taker = steps.some((st) => 'balance' in st) ? -1 : steps.map((st) => 'percent' in st).lastIndexOf(true);
+    const off = steps.flatMap((st, i) => ('percent' in st && i !== taker && split.amounts[i] !== Math.round((printedTotal * st.percent) / 100 + (printedTotal < 0 ? -1e-9 : 1e-9)) ? [`${st.percent}% → ${split.amounts[i]}`] : []));
+    if (off.length) problems.push(`${where}: ${off.join(', ')}`);
+    if (taker >= 0 && Math.abs(split.amounts[taker] - (printedTotal * (steps[taker] as { percent: number }).percent) / 100) > steps.length) problems.push(`${where}: the last percent step took ${split.amounts[taker]}¢`);
+  }
+  check(`${CASES} random proposals, half made before exact money (${fixed} with a fixed deposit, ${balances} ending on the balance, ${negative} with nothing to pay refused): the payments add up to exactly the total the document prints`, !problems.length, `${problems.length} wrong, e.g. ${problems.slice(0, 3).join('; ')}`);
+}
+{
+  // A total that doesn't split evenly: the last percent step takes the cent.
+  const split = splitTotal(1000001, pctSteps(33.33, 33.33, 33.34));
+  check(`$10,000.01 as 33.33%, 33.33%, 33.34% is ${split.amounts.map((a) => a / 100).join(', ')}, exactly the total`, !split.why && JSON.stringify(split.amounts) === JSON.stringify([333300, 333300, 333401]));
+  const thirds = splitTotal(10000, [...pctSteps(33.33, 33.33), { id: 'b', label: 'Rest', when: '', balance: true }]);
+  check(`$100.00 as 33.33%, 33.33% and the balance is ${thirds.amounts.map((a) => a / 100).join(', ')}`, !thirds.why && JSON.stringify(thirds.amounts) === JSON.stringify([3333, 3333, 3334]));
+  const short = splitTotal(6471300, pctSteps(10, 40, 40));
+  check(`steps that don't add up are refused with the difference ("${short.why}")`, short.why === 'The payments come to $58,241.70, $6,471.30 short of the total $64,713.00.' && short.left === 647130);
+  const over = splitTotal(6471300, pctSteps(10, 40, 40, 20));
+  check(`steps that come to more are refused with the difference ("${over.why}")`, over.why === 'The payments come to $71,184.30, $6,471.30 more than the total $64,713.00.' && over.left === -647130);
+  const fixedOnly = (a: number, b: number) => splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: a }, { id: 'b', label: 'Final', when: '', amount: b }]);
+  check('fixed amounts alone must add up to the total to the cent', !fixedOnly(2500, 7500).why && fixedOnly(2500, 7499.99).why === 'The payments come to $9,999.99, $0.01 short of the total $10,000.00.');
+  const mixed = splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: 1000 }, ...pctSteps(45, 45)]);
+  check(`a fixed deposit and percents of the whole total add up when they do ($1,000 + 45% + 45% of $10,000: ${mixed.amounts.map((a) => a / 100).join(', ')})`, !mixed.why && JSON.stringify(mixed.amounts) === JSON.stringify([100000, 450000, 450000]));
+  const overBalance = splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: 12000 }, { id: 'b', label: 'Rest', when: '', balance: true }]);
+  check(`a balance can't be negative ("${overBalance.why}")`, overBalance.why.includes('$2,000.00 more than the total'));
+  const twoBalances = splitTotal(1000000, [{ id: 'a', label: 'A', when: '', balance: true }, { id: 'b', label: 'B', when: '', balance: true }]);
+  check('only one payment can be the balance', twoBalances.why === 'Only one payment can be the balance.');
+  check('a payment needs a name, and a percent above 0 and at most 100 or an amount above 0', splitTotal(100, [{ id: 'a', label: ' ', when: '', percent: 100 }]).why === 'Payment 1 needs a name.' && splitTotal(100, pctSteps(0, 100)).why.includes('more than 0%') && splitTotal(100, pctSteps(150)).why.includes('at most 100%') && splitTotal(100, [{ id: 'a', label: 'A', when: '', amount: -5 }]).why.includes('more than $0.00'));
+  check('no steps is no schedule, and fine', splitTotal(100, []).why === '' && splitTotal(100, []).amounts.length === 0);
+}
+{
+  // Percent steps follow the total when a line changes; fixed ones don't, and then it can't be sent.
+  for (const legacy of [false, true]) {
+    const rule = legacy ? 'made before exact money' : 'made now';
+    let { d, id } = draft([{ unitCost: 1234.57, markup: 17.5 }, { quantity: 3.333, unitCost: 45.15, markup: 33.3 }], legacy);
+    d = setPaymentSchedule(d, id, pctSteps(10, 40, 40, 10));
+    const before = scheduleOf(d, budgetOf(d, id));
+    d = editBudget(d, id, (_, ls) => ({ lines: ls.map((l, i) => (i === 0 ? { ...l, unitCost: 2000.01 } : l)) }));
+    const after = scheduleOf(d, budgetOf(d, id));
+    check(`a proposal ${rule}: percent steps follow the total when a line changes (${before.amounts.map((a) => a / 100).join(', ')} → ${after.amounts.map((a) => a / 100).join(', ')}, total ${after.total / 100})`, !after.why && after.total !== before.total && sumOf(after.amounts) === after.total && after.total === centsOf(total(docOf(d, id), 'Total')));
+    const sendable = setBudgetStatus(d, id, 'Sent');
+    check(`a proposal ${rule} whose schedule adds up can be sent, and its schedule is then locked`, budgetOf(sendable, id).status === 'Sent' && setPaymentSchedule(sendable, id, []) === sendable);
+  }
+  let { d, id } = draft([{ unitCost: 10000 }]);
+  d = setPaymentSchedule(d, id, [{ id: 'a', label: 'Deposit', when: '', amount: 2500 }, { id: 'b', label: 'Final', when: '', amount: 7500 }]);
+  d = editBudget(d, id, (_, ls) => ({ lines: ls.map((l) => ({ ...l, unitCost: 10500 })) }));
+  const why = whyNotBudgetStatus(d, id, 'Sent');
+  check(`fixed amounts that no longer add up after a line changes keep the proposal from being sent ("${why}")`, why.includes('$500.00 short of the total $10,500.00') && budgetOf(setBudgetStatus(d, id, 'Sent'), id).status === 'Draft');
+}
+{
+  // Only a draft proposal's schedule changes; a clone copies it; a budget saved before has none.
+  let { d, id } = draft([{ unitCost: 1000, markup: 10 }], true);
+  const co = createBudget(d, budgetOf(d, id).jobId, 'Change Order', '', 'co-x');
+  check('a change order has no payment schedule', setPaymentSchedule(co, 'co-x', pctSteps(100)) === co && whyNotSchedule(co, budgetOf(co, 'co-x'), pctSteps(100)).startsWith('Only a proposal'));
+  d = setPaymentSchedule(d, id, [{ id: 'a', label: 'Deposit', when: 'At signing', amount: 100 }, { id: 'b', label: 'Rest', when: 'At completion', balance: true }]);
+  const copy = cloneBudget(d, id, 'clone-x');
+  const cb = budgetOf(copy, 'clone-x');
+  check('cloning a proposal copies its schedule, which still adds up under the clone\'s exact rule', JSON.stringify(cb.paymentSchedule) === JSON.stringify(budgetOf(d, id).paymentSchedule) && moneyRule(cb) === EXACT && !scheduleOf(copy, cb).why);
+  const old: Budget = (({ paymentSchedule: _, ...was }) => was)(budgetOf(d, id));
+  const none = scheduleOf(d, old);
+  check('a budget saved before payment schedules reads as having none, and can still be sent', !('paymentSchedule' in old) && !none.why && none.amounts.length === 0 && whyNotSchedule(d, old) === '');
+  check('removing every payment removes the schedule', !('paymentSchedule' in JSON.parse(JSON.stringify(budgetOf(setPaymentSchedule(d, id, []), id)))));
 }
 
 console.log(failed ? `\n${failed} money check(s) failed` : '\nAll money checks passed');

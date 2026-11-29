@@ -1,8 +1,9 @@
 // Budget rules, core's: the Budgets screens and tools, Invoices, Bids and job costing all use them.
 import { meOf, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
-import type { Budget, BudgetKind, BudgetLine, BudgetStatus } from './types';
+import type { Budget, BudgetKind, BudgetLine, BudgetStatus, PaymentStep } from './types';
 import { addUp, LEGACY, moneyRule, NEW_BUDGET_RULE, type Totals } from './rules';
+import { whyNotSchedule } from './schedule';
 import type { CostEntry, ScopeGroup, WaitingItem } from '../../plugins/sdk';
 import { STATUS_TONE } from '../../colors';
 
@@ -139,11 +140,14 @@ export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
   return { ...next, activity: [...next.activity, logBudget(next, b, `Cloned from ${budgetLabel(src)}`)] };
 }
 
-/** Why a budget can't move to `status` ('' when it can): only along NEXT_STATUSES. */
+/** Why a budget can't move to `status` ('' when it can): only along NEXT_STATUSES, and sent only with a payment schedule that adds up. */
 export function whyNotBudgetStatus(d: Db, id: string, status: BudgetStatus): string {
   const b = d.budgets.find((x) => x.id === id);
   if (!b) return 'That budget no longer exists.';
-  if (NEXT_STATUSES[b.status].includes(status)) return '';
+  if (NEXT_STATUSES[b.status].includes(status)) {
+    const why = status === 'Sent' ? whyNotSchedule(d, b) : '';
+    return why && `Fix ${budgetLabel(b)}'s payment schedule before sending it, since sending locks it. ${why}`;
+  }
   if (status === 'Approved') return `${budgetLabel(b)} is ${b.status}; only a sent budget can be approved.`;
   return `${budgetLabel(b)} is ${b.status}; it can move to ${NEXT_STATUSES[b.status].join(', ') || 'nothing else'}.`;
 }
@@ -240,6 +244,15 @@ export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[
   const others = d.budgetLines.filter((l) => l.budgetId !== id);
   const at = first < 0 ? others.length : d.budgetLines.slice(0, first).filter((l) => l.budgetId !== id).length;
   return { ...d, budgets, budgetLines: [...others.slice(0, at), ...res.lines, ...others.slice(at)] };
+}
+
+/**
+ * Sets a draft proposal's payment schedule (schedule.ts) as it is being written: steps that don't
+ * add up yet are kept, so the card can say what's left, but the proposal can't be sent with them.
+ */
+export function setPaymentSchedule(d: Db, id: string, steps: PaymentStep[]): Db {
+  if (d.budgets.find((x) => x.id === id)?.kind !== 'Proposal') return d;
+  return editBudget(d, id, () => ({ budget: { paymentSchedule: steps.length ? steps : undefined } }));
 }
 
 /** costs/v1: each line of an approved proposal or change order is budgeted cost (and price). */
