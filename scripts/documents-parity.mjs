@@ -31,6 +31,13 @@ const CACHE = path.join(ROOT, 'node_modules/.cache/documents-parity');
 const DIFFS = path.join(CACHE, 'diffs');
 const started = performance.now();
 let failed = 0;
+// Where the time goes: wall time per phase, and the time workers spent in each kind of step
+// (summed over the parallel workers, so it can exceed the wall time).
+const phases = [];
+let phaseStart = started;
+function phase(name) { const now = performance.now(); phases.push(`${name} ${((now - phaseStart) / 1000).toFixed(1)} s`); phaseStart = now; }
+const steps = {};
+async function step(name, fn) { const t0 = performance.now(); try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + performance.now() - t0; } }
 function check(what, ok, detail = '') {
   if (!ok) failed++;
   console.log(`${ok ? '✓' : '✗'} ${what}${!ok && detail ? `: ${detail}` : ''}`);
@@ -118,6 +125,8 @@ const perDoc = docs.map((d) => {
 }).sort((a, b) => a - b);
 console.log(`  renderDocument, warm: median ${perDoc[perDoc.length >> 1].toFixed(0)} µs per document (range ${perDoc[0].toFixed(0)}–${perDoc[perDoc.length - 1].toFixed(0)} µs over ${docs.length})`);
 
+phase('documents and checks');
+
 // ---- The two controls: the same bundle with one glyph, or one colour, changed ----
 
 function changed(text, from, to) {
@@ -156,11 +165,13 @@ await esbuild({
   bundle: true, format: 'iife', minify: true, jsx: 'automatic', logLevel: 'warning', plugins: [fromComponents],
   define: { 'process.env.NODE_ENV': '"production"' },
 });
+phase('reference bundle');
 // The app's CSS exactly as it ships: a fresh build of the app, so it can't be stale.
 const APP = path.join(CACHE, 'app');
 await viteBuild({ root: ROOT, logLevel: 'error', build: { outDir: APP, emptyOutDir: true } });
 const appCss = [...fs.readFileSync(path.join(APP, 'index.html'), 'utf8').matchAll(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"/g)].map((m) => m[1]);
 if (!appCss.length) throw new Error('no stylesheet in the app build');
+phase('app build');
 const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8">${appCss.map((h) => `<link rel="stylesheet" href="${h}">`).join('')}</head><body><div class="bt-doc-col" id="screen"></div><div class="print-only" id="print"></div><script src="/reference.js"></script></body></html>`;
 
 // ---- One server for both: the reference page, the app's assets, and the bundle's pages and fonts ----
@@ -212,7 +223,9 @@ function differingPdfPixels(a, b, tmp) {
     execFileSync('pdftoppm', ['-r', '150', '-png', path.join(tmp, `${tag}.pdf`), path.join(tmp, tag)], { stdio: 'ignore' });
     return fs.readdirSync(tmp).filter((f) => f.endsWith('.png')).sort().map((f) => fs.readFileSync(path.join(tmp, f)));
   };
+  const t0 = performance.now();
   const pa = raster(a, 'a'), pb = raster(b, 'b');
+  steps.pdftoppm = (steps.pdftoppm ?? 0) + performance.now() - t0;
   return pa.length !== pb.length ? Infinity : pa.reduce((s, p, i) => s + differingPixels(p, pb[i]), 0);
 }
 
@@ -234,9 +247,11 @@ function chrome() {
   return found;
 }
 
+phase('server');
 const browser = await chromium.launch({ executablePath: chrome() });
 console.log(`  ${browser.version()}`);
 const contexts = await Promise.all(MODES.map((m) => browser.newContext({ deviceScaleFactor: m.scale ?? 1, viewport: m.viewport })));
+phase('browser launch');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-parity-'));
 const results = Object.fromEntries(MODES.map((m) => [m.id, { differing: [], identicalPdfs: 0 }]));
 const glyphFailed = new Set();
@@ -267,20 +282,21 @@ await Promise.all(Array.from({ length: 8 }, async (_, w) => {
     const glyph = pages.get(main) === renderDocument(doc.model, glyphControl) ? null : serve(`${doc.id}.glyph`, glyphControl, doc.model);
     for (const [m, mode] of MODES.entries()) {
       const page = tabs[m];
-      const ref = await capture(page, mode, '/reference.html', doc.model);
-      const { px, sameBytes } = await compare(page, mode, ref, doc.id, main, tmp);
+      const ref = await step(`reference ${mode.id}`, () => capture(page, mode, '/reference.html', doc.model));
+      const { px, sameBytes } = await step(`standard ${mode.id}`, () => compare(page, mode, ref, doc.id, main, tmp));
       if (px) results[mode.id].differing.push(`${doc.id} (${px} px)`);
       if (sameBytes) results[mode.id].identicalPdfs++;
       // keep only matters where a page breaks, so its control is the PDF.
-      if (mode.pdf && (await compare(page, mode, ref, `${doc.id}.keep`, serve(`${doc.id}.keep`, keepControl, doc.model), tmp)).px) keepFailed.push(doc.id);
+      if (mode.pdf && (await step('control keep', () => compare(page, mode, ref, `${doc.id}.keep`, serve(`${doc.id}.keep`, keepControl, doc.model), tmp))).px) keepFailed.push(doc.id);
       // The controls need one capture to fail, so they use the phone's, the smallest image. A
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
       if (mode.id !== 'phone 390') continue;
-      if (glyph && (await compare(page, mode, ref, `${doc.id}.glyph`, glyph, tmp)).px) glyphFailed.add(doc.id);
-      if ((await compare(page, mode, ref, `${doc.id}.colour`, serve(`${doc.id}.colour`, colourControl, doc.model), tmp)).px) colourFailed.push(doc.id);
+      if (glyph && (await step('control glyph', () => compare(page, mode, ref, `${doc.id}.glyph`, glyph, tmp))).px) glyphFailed.add(doc.id);
+      if ((await step('control colour', () => compare(page, mode, ref, `${doc.id}.colour`, serve(`${doc.id}.colour`, colourControl, doc.model), tmp))).px) colourFailed.push(doc.id);
     }
   }
 }));
+phase('captures');
 await browser.close();
 server.close();
 fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -296,6 +312,9 @@ check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expecte
 const keepBudgets = keepFailed.filter((id) => id.startsWith('budget-')).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} budgets and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
 check(`control, --bd-muted one unit off in style.css: the run fails (${colourFailed.length} of ${docs.length} documents differ at 390 px)`, colourFailed.length > 0);
+phase('results');
+console.log(`  phases: ${phases.join(', ')}`);
+console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
 console.log(`  ${((performance.now() - started) / 1000).toFixed(1)} s${failed ? `; differing captures saved in ${path.relative(ROOT, DIFFS)}` : ''}`);
 if (failed) {
   console.log(`\n${failed} document parity check(s) failed`);
