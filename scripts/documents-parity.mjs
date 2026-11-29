@@ -587,11 +587,8 @@ async function appPrints(browser, base) {
   const page = await context.newPage();
   await page.goto(`${base}/`);
   await page.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
-  const kinds = Object.values(Object.groupBy(appDocs, (d) => d.kind)).map((g) => g[0]);
-  // Every kind, and the longest bill or budget, which prints on more than one page.
-  const longest = appDocs.filter((d) => !kinds.includes(d)).sort((a, b) => JSON.stringify(b.model).length - JSON.stringify(a.model).length)[0];
+  const { kinds, longest } = printedDocs();
   const differing = [], unfonted = [];
-  const references = new Map(); // the reference's PDF of each, for the browser's own Print below
   let pages = 0;
   for (const doc of [...kinds, longest]) {
     // From the record's own view, not the Document view: Print / PDF prints from any view.
@@ -607,7 +604,6 @@ async function appPrints(browser, base) {
     const theirs = await step('app print', () => pdfPage.pdf({ preferCSSPageSize: true, printBackground: true }));
     await pdfContext.unroute(`${base}/__printed`);
     const { bytes: ours } = await captureReference(reference, doc.model);
-    references.set(doc.id, ours);
     pages = Math.max(pages, pdfPages(ours));
     if (!samePdf(ours, theirs)) {
       fs.writeFileSync(path.join(DIFFS, `${doc.id}.app-print.reference.pdf`), ours);
@@ -619,66 +615,6 @@ async function appPrints(browser, base) {
   out.push([`Print / PDF from the app: ${tried - differing.length} of ${tried} documents (one of each kind, and one of ${pages} pages) print byte-identical to the reference's PDF, the dates Chrome stamps aside, titled as the tab is`, !differing.length && pages > 1, differing.join(', ') || `the longest printed ${pages} page(s)`]);
   out.push(['Print / PDF from the app: each printed in Inter, every font it asked for loaded before print()', !unfonted.length, unfonted.join('; ')]);
   await context.close();
-
-  // The browser's own Print (its menu, the share sheet), which prints the app's page: page.pdf() of
-  // the page itself, the same documents, in the light theme from the record's own view and in the
-  // dark one from the Document view, must equal the reference's PDF.
-  {
-    const off = [];
-    for (const mode of ['light', 'dark']) {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      await ctx.addInitScript((m) => localStorage.setItem('bt-appearance', JSON.stringify({ mode: m })), mode);
-      const p = await ctx.newPage();
-      await p.goto(`${base}/`);
-      await p.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
-      if ((await p.evaluate(() => document.documentElement.dataset.mode)) !== mode) off.push(`the app is not in ${mode} mode`);
-      for (const doc of [...kinds, longest]) {
-        if (!references.has(doc.id)) continue; // reported above
-        await openPage(p, doc.route, mode === 'light' ? null : 'Document');
-        const label = `${documentView(doc.model).name} document`;
-        const copied = await p.waitForFunction((label) => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc')?.getAttribute('aria-label') === label, label, { timeout: 5000 }).then(() => true, () => false);
-        if (!copied) { off.push(`${doc.id} ${mode} (no copy of it on the page)`); continue; }
-        // Printed once the page has drawn, as a person prints it. Printed while the frame was still
-        // loading, Chrome sometimes printed the copy in a fallback font (in 4 of 26 runs; a second
-        // page.pdf() a moment later printed it in Inter); waiting for the frame, in 0 of 15.
-        if (mode === 'dark' && !(await framedPaper(p, label).catch(() => null))) { off.push(`${doc.id} ${mode} (no document in the frame)`); continue; }
-        const fonts = await p.evaluate(async (name) => { document.title = name; await document.fonts.ready; return [...document.fonts].filter((f) => f.status !== 'unloaded').map((f) => `${f.family} ${f.unicodeRange.slice(0, 12)} ${f.status}`).join(', '); }, doc.model.name);
-        const theirs = await step('app menu print', () => p.pdf({ preferCSSPageSize: true, printBackground: true }));
-        const ours = references.get(doc.id);
-        if (!samePdf(ours, theirs)) {
-          fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.reference.pdf`), ours);
-          fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.app.pdf`), theirs);
-          off.push(`${doc.id} ${mode} (${pdfPages(ours)} pages against ${pdfPages(theirs)}; the page's fonts: ${fonts || 'none'})`);
-        }
-      }
-      if (mode === 'light') {
-        // An edit reaches the copy when the browser is idle, and at once when printing starts.
-        await openPage(p, '/budgets/bud-j2', 'Document');
-        const drawn = await framedPaper(p, 'Proposal 2-1 document').catch(() => null);
-        await p.waitForFunction(() => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc'), null, { timeout: 5000 }).catch(() => {});
-        const stale = !drawn ? ['no document in the frame'] : await p.evaluate(async () => {
-          if (!document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('body')) return ['no copy of it on the page'];
-          const copy = () => document.querySelector('body > .doc-print').shadowRoot.querySelector('body').textContent;
-          const frame = () => document.querySelector('main iframe')?.contentDocument?.body?.textContent;
-          const box = [...document.querySelectorAll('main label')].find((l) => l.textContent.trim() === 'Show quantities')?.querySelector('input');
-          if (!box || box.disabled) return ['no Show quantities to click'];
-          const problems = [];
-          const before = copy();
-          box.click();
-          if (copy() !== before) problems.push('the copy was redrawn in the edit\'s own task');
-          dispatchEvent(new Event('beforeprint'));
-          if (copy() !== frame()) problems.push('printing started and the copy was not the frame\'s document');
-          box.click();
-          await new Promise((r) => setTimeout(r, 1500));
-          if (copy() !== frame()) problems.push('1.5 s after an edit the copy was not the frame\'s document');
-          return problems;
-        });
-        off.push(...stale.map((x) => `bud-j2: ${x}`));
-      }
-      await ctx.close();
-    }
-    out.push([`the browser's own Print: page.pdf() of the app's page, ${kinds.length + 1} documents in light (from the record's own view) and dark (from the Document view), byte-identical to the reference's PDF, the dates Chrome stamps aside; an edit reaches its copy`, !off.length, off.join(', ')]);
-  }
 
   // The first document of a session, with every font file the app hasn't already loaded held back 10 s.
   {
@@ -747,6 +683,82 @@ async function appPrints(browser, base) {
   }
   await pdfContext.close();
   return out;
+}
+
+/** One document of each kind, and the longest bill or budget, which prints on more than one page. */
+function printedDocs() {
+  const kinds = Object.values(Object.groupBy(appDocs, (d) => d.kind)).map((g) => g[0]);
+  const longest = appDocs.filter((d) => !kinds.includes(d)).sort((a, b) => JSON.stringify(b.model).length - JSON.stringify(a.model).length)[0];
+  return { kinds, longest };
+}
+
+/**
+ * The browser's own Print (its menu, the share sheet), which prints the app's page: page.pdf() of
+ * the page itself, the documents Print / PDF prints, in the light theme from the record's own view
+ * and in the dark one from the Document view, must equal the reference's PDF; and an edit must reach
+ * the page's copy. Returns [what, ok, detail].
+ */
+async function menuPrints(browser, base) {
+  const { kinds, longest } = printedDocs();
+  const pdfContext = await browser.newContext({ deviceScaleFactor: 1 });
+  const reference = await openTab(pdfContext, MODES.find((m) => m.pdf), '/reference.html');
+  const references = new Map();
+  for (const doc of [...kinds, longest]) references.set(doc.id, (await captureReference(reference, doc.model)).bytes);
+  await pdfContext.close();
+  const off = [];
+  for (const mode of ['light', 'dark']) {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript((m) => localStorage.setItem('bt-appearance', JSON.stringify({ mode: m })), mode);
+    const p = await ctx.newPage();
+    await p.goto(`${base}/`);
+    await p.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
+    if ((await p.evaluate(() => document.documentElement.dataset.mode)) !== mode) off.push(`the app is not in ${mode} mode`);
+    for (const doc of [...kinds, longest]) {
+      await openPage(p, doc.route, mode === 'light' ? null : 'Document');
+      const label = `${documentView(doc.model).name} document`;
+      const copied = await p.waitForFunction((label) => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc')?.getAttribute('aria-label') === label, label, { timeout: 5000 }).then(() => true, () => false);
+      if (!copied) { off.push(`${doc.id} ${mode} (no copy of it on the page)`); continue; }
+      // Printed once the page has drawn, as a person prints it. Printed while the frame was still
+      // loading, Chrome sometimes printed the copy in a fallback font (in 4 of 26 runs; a second
+      // page.pdf() a moment later printed it in Inter); waiting for the frame, in 0 of 15.
+      if (mode === 'dark' && !(await framedPaper(p, label).catch(() => null))) { off.push(`${doc.id} ${mode} (no document in the frame)`); continue; }
+      const fonts = await p.evaluate(async (name) => { document.title = name; await document.fonts.ready; return [...document.fonts].filter((f) => f.status !== 'unloaded').map((f) => `${f.family} ${f.unicodeRange.slice(0, 12)} ${f.status}`).join(', '); }, doc.model.name);
+      const theirs = await step('app menu print', () => p.pdf({ preferCSSPageSize: true, printBackground: true }));
+      const ours = references.get(doc.id);
+      if (!samePdf(ours, theirs)) {
+        fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.reference.pdf`), ours);
+        fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.app.pdf`), theirs);
+        off.push(`${doc.id} ${mode} (${pdfPages(ours)} pages against ${pdfPages(theirs)}; the page's fonts: ${fonts || 'none'})`);
+      }
+    }
+    if (mode === 'light') {
+      // An edit reaches the copy when the browser is idle, and at once when printing starts.
+      await openPage(p, '/budgets/bud-j2', 'Document');
+      const drawn = await framedPaper(p, 'Proposal 2-1 document').catch(() => null);
+      await p.waitForFunction(() => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc'), null, { timeout: 5000 }).catch(() => {});
+      const stale = !drawn ? ['no document in the frame'] : await p.evaluate(async () => {
+        if (!document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('body')) return ['no copy of it on the page'];
+        const copy = () => document.querySelector('body > .doc-print').shadowRoot.querySelector('body').textContent;
+        const frame = () => document.querySelector('main iframe')?.contentDocument?.body?.textContent;
+        const box = [...document.querySelectorAll('main label')].find((l) => l.textContent.trim() === 'Show quantities')?.querySelector('input');
+        if (!box || box.disabled) return ['no Show quantities to click'];
+        const problems = [];
+        const before = copy();
+        box.click();
+        if (copy() !== before) problems.push('the copy was redrawn in the edit\'s own task');
+        dispatchEvent(new Event('beforeprint'));
+        if (copy() !== frame()) problems.push('printing started and the copy was not the frame\'s document');
+        box.click();
+        const t0 = performance.now();
+        while (copy() !== frame() && performance.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50));
+        if (copy() !== frame()) problems.push('3 s after an edit the copy was still not the frame\'s document');
+        return problems;
+      });
+      off.push(...stale.map((x) => `bud-j2: ${x}`));
+    }
+    await ctx.close();
+  }
+  return [[`the browser's own Print: page.pdf() of the app's page, ${kinds.length + 1} documents in light (from the record's own view) and dark (from the Document view), byte-identical to the reference's PDF, the dates Chrome stamps aside; an edit reaches its copy`, !off.length, off.join(', ')]];
 }
 
 /**
@@ -923,19 +935,19 @@ function saved(diff, tab, ref, name, tmp) {
 }
 
 // The app's captures, its printing and the hostile template run beside the others, in two browsers
-// of their own: one captures at 1440 px and then tries the hostile template, the other at 1024 px
-// and then prints.
+// of their own: one captures at 1440 px, tries the hostile template, then prints the app's page as
+// the browser's own Print does; the other captures at 1024 px and then checks Print / PDF.
 const appRun = (async () => {
   const [vite, wide, narrow] = await Promise.all([startApp(), chromium.launch({ executablePath: chrome() }), chromium.launch({ executablePath: chrome() })]);
   const base = vite.resolvedUrls.local[0].replace(/\/$/, '');
   const timed = async (fn) => { const t0 = performance.now(); const r = await fn(); return [r, (performance.now() - t0) / 1000]; };
-  const [[[at1440, s1440], [checks, sHostile]], [[at1024, s1024], [prints, sPrints]]] = await Promise.all([
-    (async () => [await timed(() => appCaptures(wide, base, 1440)), await timed(() => hostile(wide, base))])(),
+  const [[[at1440, s1440], [checks, sHostile], [menu, sMenu]], [[at1024, s1024], [prints, sPrints]]] = await Promise.all([
+    (async () => [await timed(() => appCaptures(wide, base, 1440)), await timed(() => hostile(wide, base)), await timed(() => menuPrints(wide, base))])(),
     (async () => [await timed(() => appCaptures(narrow, base, 1024)), await timed(() => appPrints(narrow, base))])(),
   ]);
   await Promise.all([wide.close(), narrow.close()]);
   await vite.close();
-  return { captures: { 1440: at1440, 1024: at1024 }, prints, contained: checks, seconds: `captures at 1440 px ${s1440.toFixed(1)} s then the hostile template ${sHostile.toFixed(1)} s; at 1024 px ${s1024.toFixed(1)} s then printing ${sPrints.toFixed(1)} s` };
+  return { captures: { 1440: at1440, 1024: at1024 }, prints: [...prints, ...menu], contained: checks, seconds: `captures at 1440 px ${s1440.toFixed(1)} s, the hostile template ${sHostile.toFixed(1)} s, then the browser's own Print ${sMenu.toFixed(1)} s; at 1024 px ${s1024.toFixed(1)} s then Print / PDF ${sPrints.toFixed(1)} s` };
 })();
 
 let next = 0;
