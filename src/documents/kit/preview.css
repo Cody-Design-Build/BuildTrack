@@ -1,0 +1,68 @@
+/* The kit's preview.html: a document tool, black on white. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: #fff; color: #111; font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid #111; outline-offset: 2px; }
+
+.app { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100%; }
+
+.side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #ddd; }
+.brand { padding: 16px 16px 12px; border-bottom: 1px solid #ddd; }
+.brand h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.brand p { margin: 2px 0 0; color: #666; }
+.list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 24px; }
+.list h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 14px 16px 4px; background: #fff; font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: #666; }
+.list h2 span { font-weight: 500; color: #999; }
+.list ul { list-style: none; margin: 0; padding: 0; }
+.list a { display: block; scroll-margin: 40px 0 8px; padding: 5px 16px 5px 13px; border-left: 3px solid transparent; color: inherit; text-decoration: none; }
+.list a:hover { background: #f4f4f4; }
+.list a[aria-current] { border-left-color: #111; background: #f0f0f0; }
+.list a[aria-current] span { font-weight: 650; }
+.list a span, .list a small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list a small { font-size: 11.5px; color: #777; }
+
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border-bottom: 1px solid #ddd; }
+.what { flex: 1 1 220px; min-width: 0; }
+.what strong { display: block; font-size: 15px; font-weight: 650; }
+.what span { display: block; color: #666; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tools > button, .seg button { height: 28px; padding: 0 10px; border: 1px solid #c9c9c9; border-radius: 6px; background: #fff; white-space: nowrap; }
+.tools > button:hover, .seg button:hover { border-color: #111; }
+.tools > button[aria-pressed='true'] { background: #111; border-color: #111; color: #fff; }
+.tools > button.strong { background: #111; border-color: #111; color: #fff; }
+.tools > button.strong:hover { background: #333; }
+.seg { display: inline-flex; }
+.seg[hidden] { display: none; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button[aria-pressed='true'] { position: relative; background: #111; border-color: #111; color: #fff; }
+
+.source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 16px; border-bottom: 1px solid #eee; color: #666; font-size: 12px; }
+.source button { padding: 0; border: 0; background: none; text-decoration: underline; color: #111; }
+.problems { margin: 12px 16px 0; padding: 10px 12px 10px 36px; border: 2px solid #111; border-radius: 6px; position: relative; font-weight: 550; }
+.problems::before { content: '!'; position: absolute; left: 12px; top: 9px; width: 16px; height: 16px; border-radius: 50%; background: #111; color: #fff; font-size: 11px; font-weight: 800; line-height: 16px; text-align: center; }
+.problems div + div { margin-top: 4px; }
+
+.stage { flex: 1; min-height: 0; display: flex; gap: 0; overflow: auto; background: #ececec; }
+.paper { position: relative; flex: none; margin: 24px auto 48px; }
+.paper.sheet { background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 6px 24px rgb(0 0 0 / 0.12); }
+.frame { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.frame iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.paper.sheet .frame iframe { background: #fff; }
+.breaks { position: absolute; inset: 0; pointer-events: none; }
+.breaks div { position: absolute; left: 0; right: 0; padding-right: 6px; border-top: 1px dashed #888; color: #666; font-size: 11px; line-height: 18px; text-align: right; }
+.json { flex: none; width: min(44%, 520px); margin: 0; padding: 16px; overflow: auto; border-left: 1px solid #ddd; background: #fff; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; }
+.stage.with-data .paper { margin-left: 24px; margin-right: 24px; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .side { max-height: 34vh; border-right: 0; border-bottom: 1px solid #ddd; }
+  .stage { flex-direction: column; }
+  .json { width: auto; border-left: 0; border-top: 1px solid #ddd; }
+}
+@media print {
+  .side, .bar, .source, .problems, .json, .breaks { display: none !important; }
+}

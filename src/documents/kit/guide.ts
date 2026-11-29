@@ -1,0 +1,257 @@
+// Writes the kit's GUIDE.md. Its list of keys walks VIEW_SCHEMA with the words in about.ts, and
+// its examples are drawn from the kit's own samples with Mustache, so the guide says what the
+// templates are really given and cannot fall behind the view.
+import Mustache from 'mustache';
+import type { DocumentKind } from '../../core/documents/kinds';
+import { renderDocument } from '../render';
+import { documentView, VIEW_SCHEMA, type DocumentViewData } from '../view';
+import { VIEW_ABOUT } from './about';
+import { KIT, samplePath, templatePath } from './layout';
+import type { SampleDocument } from './samples';
+
+export interface GuideInput {
+  company: string;
+  kinds: Pick<DocumentKind, 'id' | 'label' | 'plural'>[];
+  samples: SampleDocument[];
+  /** Every path in the kit. */
+  files: string[];
+}
+
+/** Where later versions of BuildTrack add pages, data pages and layouts to the guide. */
+export const LATER = '<!-- BuildTrack: pages, data pages and layouts are described here once they exist -->';
+
+type Entry = { [k: string]: unknown; empty?: string; each?: Entry; keys?: Record<string, Entry> };
+/** Each kind of value: the key about.ts words it with, and its name in the guide, one and many. */
+const TYPES: [string, string, string][] = [['text', 'text', 'text'], ['number', 'number', 'numbers'], ['yes', 'yes/no', 'yes/no'], ['group', 'group', 'groups'], ['oneOf', 'choice', 'choices'], ['list', 'list', 'lists']];
+export interface KeyRow { path: string; type: string; words: string; choice: boolean; keys: string[] }
+
+/** One row per key, at every depth, in the schema's order: its path, what kind of value it is, and what it holds. */
+export function keyRows(schema: unknown = VIEW_SCHEMA, about: Record<string, Entry> = VIEW_ABOUT as Record<string, Entry>, at = ''): KeyRow[] {
+  return Object.entries(schema as Record<string, unknown>).flatMap(([key, node]) => {
+    const entry = about[key];
+    if (!entry) throw new Error(`GUIDE: no words for ${at}${key} in about.ts`);
+    const path = `${at}${key}`;
+    const [kind, one] = TYPES.find(([k]) => k in entry)!;
+    const item = entry.each && TYPES.find(([k]) => k in entry.each!)!;
+    const choice = (item ?? [kind])[0] === 'oneOf';
+    const words = [entry[kind] as string, choice && item ? `Each is ${(entry.each!.oneOf as string).replace(/^./, (c) => c.toLowerCase())}` : '', entry.empty ? `Null when ${entry.empty}.` : '']
+      .filter(Boolean).join(' ');
+    const child = Array.isArray(node) ? node[0] : node;
+    const childAbout = entry.each ?? entry;
+    const row = { path, type: `${item ? `list of ${item[2]}` : one}${entry.empty ? ' or null' : ''}`, words, choice, keys: child === true ? [] : Object.keys(child as object) };
+    if (child === true || !childAbout.keys) return [row];
+    return [row, ...keyRows(child, childAbout.keys, `${path}${Array.isArray(node) ? '[]' : ''}.`)];
+  });
+}
+
+/** JSON with short parts kept on one line. */
+function compact(value: unknown, indent = ''): string {
+  const flat = JSON.stringify(value);
+  if (flat.length + indent.length <= 132 || value === null || typeof value !== 'object') return flat;
+  const inner = `${indent}  `;
+  if (Array.isArray(value)) return `[\n${value.map((v) => inner + compact(v, inner)).join(',\n')}\n${indent}]`;
+  return `{\n${Object.entries(value).map(([k, v]) => `${inner}${JSON.stringify(k)}: ${compact(v, inner)}`).join(',\n')}\n${indent}}`;
+}
+
+const HEAD = `{{type}}: {{name}}
+{{#meta}}
+{{label}}: {{text}}
+{{/meta}}
+`;
+const BODY: Record<string, string> = {
+  table: `{{#body.table}}
+{{#sections}}
+{{#rows}}
+{{#heading}}
+== {{text}} ==
+{{/heading}}
+{{#subheading}}
+-- {{text}} --
+{{/subheading}}
+{{#line}}
+{{#cells}}| {{#text}}{{value}}{{/text}}{{#note}}{{value}}{{/note}}{{#money}}{{value}}{{/money}}{{#percent}}{{value}}{{/percent}}{{#quantity}}{{value}}{{/quantity}} {{/cells}}|
+{{/line}}
+{{#group}}
+{{name}} ({{items}}) {{#cells}}| {{#money}}{{value}}{{/money}} {{/cells}}|
+{{/group}}
+{{#subtotal}}
+{{of}} subtotal {{#cells}}| {{#money}}{{value}}{{/money}} {{/cells}}|
+{{/subtotal}}
+{{#total}}
+{{label}} {{#cells}}| {{#money}}{{value}}{{/money}} {{/cells}}|
+{{/total}}
+{{/rows}}
+{{/sections}}
+{{/body.table}}
+`,
+  scope: `{{#body.scope}}
+{{#groups}}
+{{name}}
+{{#items}}
+  - {{name}}{{#has_quantity}} · {{quantity}}{{/has_quantity}}
+{{/items}}
+{{/groups}}
+{{/body.scope}}
+`,
+  empty: `{{#body.empty}}
+{{text}}
+{{/body.empty}}
+`,
+};
+const TOTALS = `{{#totals}}
+{{label}}: {{#payment}}-{{/payment}}{{amount}}
+{{/totals}}
+`;
+
+/** A view cut down to what an example prints: the head, the start of the body, and the totals. */
+function excerpt(view: DocumentViewData) {
+  const b = view.body;
+  const body = !b ? null
+    : b.table ? { ...b, table: { ...b.table, sections: b.table.sections.slice(0, 1).map((s) => ({ rows: s.rows.slice(0, 3) })) } }
+    : b.scope ? { ...b, scope: { groups: b.scope.groups.slice(0, 2).map((g) => ({ ...g, items: g.items.slice(0, 3) })) } }
+    : b;
+  return { type: view.type, name: view.name, meta: view.meta.slice(0, 2), body, totals: view.totals };
+}
+
+function example(kind: GuideInput['kinds'][number], sample: SampleDocument): string {
+  const view = excerpt(documentView(sample.model));
+  const branch = view.body && (Object.keys(BODY).find((k) => (view.body as Record<string, unknown>)[k]) ?? '');
+  const template = HEAD + (branch ? BODY[branch] : '') + (view.totals ? TOTALS : '');
+  const rows = branch === 'table' ? ' Only the first rows are shown.' : '';
+  return `### ${kind.label}: \`${kind.id}\`
+
+\`${samplePath(sample)}\`, cut down to what the template below prints.${rows} ${branch ? `Its body is a ${branch}: \`body.${branch}\` is set and the other body keys are null.` : 'It has no body.'}
+
+\`\`\`json
+${compact(view)}
+\`\`\`
+
+\`\`\`mustache
+${template.trimEnd()}
+\`\`\`
+
+prints
+
+\`\`\`html
+${Mustache.render(template, view).trimEnd()}
+\`\`\`
+`;
+}
+
+/** The choices, one row per set of kinds: the cells of the four kinds of row that have cells share one. */
+function choiceRows(keys: KeyRow[]): string {
+  const rows = new Map<string, string[]>();
+  for (const r of keys.filter((k) => k.choice)) rows.set(r.keys.join(), [...(rows.get(r.keys.join()) ?? []), `\`${r.path}${r.type.startsWith('list') ? '[]' : ''}\``]);
+  return [...rows].map(([kinds, paths]) => `| ${paths.join('<br>')} | ${kinds.split(',').map((k) => `\`${k}\``).join(', ')} |`).join('\n');
+}
+
+export function guide({ company, kinds, samples, files }: GuideInput): string {
+  const own = (kind: string) => files.includes(templatePath(kind));
+  const fonts = files.filter((f) => f.startsWith(KIT.assets));
+  const partials = files.filter((f) => f.startsWith(KIT.templates) && f !== templatePath(KIT.layout) && !kinds.some((k) => f === templatePath(k.id)));
+  const first = (kind: string) => samples.find((s) => s.kind === kind && !s.about) ?? samples.find((s) => s.kind === kind);
+  const trap = samples.find((s) => s.model.totals.length && !s.about);
+  const wrapper = trap && renderDocument(trap.model, { document: '…your layout…', partials: {}, css: '…theme/style.css…' }).replace(/<title>[^<]*<\/title>/, '<title>…name…</title>');
+  const keys = keyRows();
+  return `# ${company} documents
+
+This kit is how ${company}'s documents look: ${kinds.map((k) => k.plural.toLowerCase()).join(', ')}. Change its templates and its stylesheet, by hand or with an AI agent, and check every change in \`${KIT.preview}\`.
+
+BuildTrack can't take a kit back yet: uploading your own design comes in a later version, in Settings → Document templates. Until then the kit is for designing and previewing.
+
+## What's in it
+
+| Path | What it is |
+|---|---|
+| \`${KIT.guide}\` | This guide. |
+| \`${KIT.css}\` | The stylesheet every document uses. |
+| \`${KIT.assets}\` | Files the stylesheet uses, named relative to it: \`url(assets/<file>)\`. Now ${fonts.length} font files (Inter). Put a logo or other fonts here too. |
+| \`${templatePath(KIT.layout)}\` | The layout every kind of document uses, unless it has its own (below). |
+${partials.map((f) => `| \`${f}\` | A partial, used as \`{{> ${f.slice(KIT.templates.length, -'.mustache'.length)}}}\`. |`).join('\n')}
+| \`${KIT.samples}<kind>/*.json\` | Sample documents for every kind, exactly as a template sees them: ${samples.filter((x) => !x.about).length} from the sample data and ${samples.filter((x) => x.about).length} made up to reach awkward cases. |
+| \`${KIT.preview}\` | Shows every sample with these templates. Open it from disk: it works offline. |
+
+## Previewing
+
+Open \`${KIT.preview}\` in a browser. Pick a document on the left; **Screen** shows it as BuildTrack shows it on screen, at a desktop, tablet or phone width, and **Print size** shows it on a Letter page with the print rules applied. **Data** shows the sample it was drawn from. **Print…** opens the browser's print preview, which shows the exact page breaks.
+
+As downloaded it shows the templates inside it. To see your edits, press **Use my folder…** and choose this kit's folder. In Chrome and Edge it then redraws every time you save a file; in other browsers choose the folder again after a change. It also reads \`${KIT.samples}\` from your folder, so you can add a sample of your own. An error in a template shows above the document, naming the file.
+
+Keys: ↑ and ↓ (or k and j) move between documents, p switches Screen and Print size, d shows the data.
+
+## Kinds of document
+
+| Kind | Name | Drawn with | Samples |
+|---|---|---|---|
+${kinds.map((k) => `| \`${k.id}\` | ${k.label} | \`${own(k.id) ? templatePath(k.id) : templatePath(KIT.layout)}\` | ${samples.filter((s) => s.kind === k.id).length} |`).join('\n')}
+
+A kind draws with \`${templatePath('<kind>')}\` when the folder has one, and with \`${templatePath(KIT.layout)}\` when it doesn't. ${kinds.some((k) => own(k.id)) ? '' : `This kit has none of its own, so every kind uses \`${templatePath(KIT.layout)}\` and tells kinds apart with \`{{kind}}\` where it must. `}To give invoices a layout of their own, copy \`${templatePath(KIT.layout)}\` to \`${templatePath('invoice')}\` and change the copy. Every \`.mustache\` file in \`${KIT.templates}\` can also be used as a partial, by its file name.
+
+## How templates work
+
+Templates are [Mustache](https://mustache.github.io/mustache.5.html), which has no logic. BuildTrack hands each one a **view**: the document with every figure already worked out and formatted (money as $1,250.00, dates as March 3, 2027). A template lays the document out; it cannot compute or format a number, so no design can print a wrong figure.
+
+- \`{{name}}\` prints a value. Mustache escapes HTML, so \`&\` prints as \`&amp;\`. Unescaped output (\`{{{name}}}\` or \`{{& name}}\`) is not allowed.
+- \`{{#key}}…{{/key}}\` is a section. It shows nothing when the key is null, false or an empty list. For a list it repeats once per item; for a group it shows once. Inside it, names are looked up on that item or group first.
+- \`{{^key}}…{{/key}}\` shows only when the key is null, false or an empty list.
+- \`{{.}}\` is the current item of a list of words, such as \`{{#files}}<li>{{.}}</li>{{/files}}\`.
+- \`{{#files.length}}…{{/files.length}}\` shows once when a list has items, where \`{{#files}}\` would repeat.
+- \`{{> cell}}\` draws the partial \`${templatePath('cell')}\` in place, with the same names.
+- Text printed in parts (\`closing\`, a party's \`note\`) is a list: print each part and put \`<!---->\` between parts, as \`{{#closing}}{{.}}<!---->{{/closing}}\`. The empty comment keeps the parts apart, so the words land exactly where BuildTrack's on-screen document puts them.
+
+### Every key is always there
+
+When Mustache can't find a name, it looks in the sections around it, out to the whole document. So the view always holds every key, set to null when it's empty: a key you use where the list below says it is never picks up a value from further out. A name that isn't a key where you use it does.${trap ? ` In this example, \`name\` is not a key of a total, so inside \`{{#totals}}\` it prints the document's name:
+
+\`\`\`mustache
+{{#totals}}{{label}}, {{name}}; {{/totals}}
+\`\`\`
+
+prints \`${Mustache.render('{{#totals}}{{label}}, {{name}}; {{/totals}}', documentView(trap.model)).trim()}\`.` : ''}
+
+### One key per kind
+
+Where something is one of several kinds (a **choice** in the list of keys), it is a group with one key per kind, and only the key of its kind is set; the others are null. A section on a kind's key then draws only that kind, and inside it the names are that kind's:
+
+| What | Its kinds |
+|---|---|
+${choiceRows(keys)}
+
+For example, \`"body": { "table": {…}, "scope": null, "empty": null }\` is a table, and \`{{#body.table}}…{{/body.table}}\` draws it. A table row is \`{ "line": null, "heading": null, "subtotal": { "of": "Framing", … }, … }\`, and a cell \`{ "money": { "value": "$1,250.00" }, "text": null, … }\`. The examples below show each kind of document.
+
+## Worked examples
+
+${kinds.map((k) => (first(k.id) ? example(k, first(k.id)!) : '')).filter(Boolean).join('\n')}
+## Printing
+
+- BuildTrack puts your layout in a page of its own, twice: once for the screen and once for print. Only the \`.print-only\` copy prints:
+
+\`\`\`html
+${wrapper ?? ''}
+\`\`\`
+
+- Standard's stylesheet sets the printed page with \`@page { size: letter; margin: 0.5in; }\`, hides everything but \`.print-only\` when printing, and gives the print copy its own rules under \`@media print\`. **Print size** in the preview applies those rules on screen.
+- \`break-inside: avoid\` keeps a block on one page. \`keep\` is yes for kinds whose totals and closing should stay together; Standard wraps them in \`.bd-keep\` for that.
+- Documents are customer documents: keep them black on white.
+
+## Rules
+
+- No scripts: documents are drawn with scripts turned off, so a \`<script>\` never runs.
+- Nothing from outside: fonts, logos and images come from \`${KIT.assets}\`, never from a web address. A document is drawn with outside requests blocked.
+- Use only the keys below, where the list says they are.
+
+## Pages, data pages and layouts
+
+${LATER}
+
+Not in this version. Later versions of BuildTrack add pages written in Markdown with merge fields, data pages, and layouts that put several into one package, and describe them here. This kit has document layouts only.
+
+## Every key
+
+Paths join keys with dots; \`[]\` is each item of a list. Every key is present in every view.
+
+| Key | Type | What it holds |
+|---|---|---|
+${keys.map((r) => `| \`${r.path}\` | ${r.type} | ${r.words.replace(/\|/g, '\\|')} |`).join('\n')}
+`;
+}

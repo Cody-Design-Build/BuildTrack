@@ -51,7 +51,7 @@ Elements are found by role and accessible name or by label, never by position. G
 
 | Command | Does |
 |---|---|
-| `bt goto /jobs` | Opens a page and waits for the app shell |
+| `bt goto /jobs` | Opens a page and waits for the app shell; `bt goto file:///…` opens a saved file (a kit's `preview.html`) as it is |
 | `bt snapshot [--in main]` | Prints the accessibility tree: the roles and names to drive by |
 | `bt click --role button --name "New job"` | Clicks |
 | `bt fill --label "Job name" --value "12 Main St"` | Replaces a field's contents |
@@ -59,6 +59,7 @@ Elements are found by role and accessible name or by label, never by position. G
 | `bt type --value Patel` | Types into whatever has focus (a search box a menu just opened); with an element, types into it |
 | `bt press --key Enter` | Presses a key (`Escape`, `Tab`, `Control+k` …) |
 | `bt upload --css 'input[type=file]' --file path` | Attaches a file |
+| `bt download --role button --name "Download kit" --path kit.zip` | Clicks what starts a download and saves the file in the evidence folder |
 | `bt dialog accept` | Answers OK to the **next** browser confirm box; without it they are cancelled |
 | `bt wait --text "Saved"` / `--state hidden` | Waits for something to appear or go |
 | `bt text [--role row --name "Invoice 8-2"]` | Visible text of an element, or of the page's main area |
@@ -69,7 +70,7 @@ Elements are found by role and accessible name or by label, never by position. G
 
 Picking the element: `--role R [--name N] [--exact]`, `--label L`, `--placeholder P`, `--text T` or `--css S`; narrow with `--in "<role>:<name>"` (a dialog, a table row) and `--nth N`. Names match by substring unless `--exact`. Example: `bt click --in "dialog:New Task" --role button --name Save`.
 
-Where things are: the sidebar is `navigation "Main"` (Home, Jobs, Tasks, Schedule, Budgets, Bids, Invoices, Bills, Documents, People, Accounts, Reports, Settings); pages are at `/jobs`, `/tasks`, `/schedule`, `/budgets`, `/budgets/:id`, `/bids`, `/invoices`, `/invoices/:id`, `/bills`, `/people`, `/accounts`, `/documents`, `/reports`, `/settings?section=general|appearance|plugins|agents|data`. Forms open as a `dialog` named after their heading ("New Job", "New Task", "Record payment · Invoice 8-2"); status changes are a `menu` opened by the button named `Status: <current>. Change status`.
+Where things are: the sidebar is `navigation "Main"` (Home, Jobs, Tasks, Schedule, Budgets, Bids, Invoices, Bills, Documents, People, Accounts, Reports, Settings); pages are at `/jobs`, `/tasks`, `/schedule`, `/budgets`, `/budgets/:id`, `/bids`, `/invoices`, `/invoices/:id`, `/bills`, `/people`, `/accounts`, `/documents`, `/reports`, `/settings?section=general|appearance|document-templates|plugins|agents|data`. Forms open as a `dialog` named after their heading ("New Job", "New Task", "Record payment · Invoice 8-2"); status changes are a `menu` opened by the button named `Status: <current>. Change status`.
 
 ## Evidence
 
