@@ -10,12 +10,13 @@ import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type C
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-type Row = [id: string, group: string, name: string, costType: CostType, quantity: number, unit: string, unitCost: number, markup: number, vendorId?: string, more?: { code?: string; description?: string }];
+type Row = [id: string, group: string, name: string, costType: CostType, quantity: number, unit: string, unitCost: number, markup: number, vendorId?: string, more?: { code?: string; description?: string; allowance?: true }];
 
 /** A budget's lines. Each is costed to the code named like its group unless `more.code` says otherwise. */
 const on = (budgetId: string, rows: Row[]): BudgetLine[] =>
   rows.map(([id, group, name, costType, quantity, unit, unitCost, markup, vendorId = '', more = {}]) => ({
     id, budgetId, group, costCodeId: more.code ?? `cc-${slug(group)}`, name, description: more.description ?? '', costType, quantity, unit, unitCost, markup, vendorId,
+    ...(more.allowance && { allowance: true }),
   }));
 
 const BUDGETS: Budget[] = [
@@ -48,7 +49,7 @@ const LINES: BudgetLine[] = [
     ['j6-1', 'Demolition', 'Demo existing bathrooms', 'Labor', 40, 'hr', 85, 25],
     ['j6-2', 'Plumbing', 'Rough & finish plumbing', 'Subcontractor', 1, 'lump', 18200, 15],
     ['j6-3', 'Tile', 'Tile install, two baths', 'Subcontractor', 1, 'lump', 20150, 15, 'v1'],
-    ['j6-4', 'Fixtures', 'Vanities, toilets & fixtures', 'Materials', 1, 'lump', 12750, 20],
+    ['j6-4', 'Fixtures', 'Vanities, toilets & fixtures', 'Materials', 1, 'lump', 12750, 20, '', { allowance: true }],
     ['j6-5', 'Electrical', 'Lighting & fans', 'Subcontractor', 1, 'lump', 5450, 15, 'v4'],
     ['j6-6', 'Painting', 'Paint both baths', 'Labor', 60, 'hr', 80, 25],
     ['j6-7', 'Project Management', 'Project management', 'Labor', 80, 'hr', 100, 20],
@@ -106,7 +107,7 @@ const LINES: BudgetLine[] = [
     ['b3', 'Framing', 'Framing labor', 'Labor', 120, 'hr', 90, 25],
     ['b4', 'Framing', 'Lumber package', 'Materials', 1, 'lump', 12750, 20],
     ['b5', 'Tile', 'Bathroom tile install', 'Subcontractor', 1, 'lump', 24050, 15, 'v1'],
-    ['b6', 'Tile', 'Tile material allowance', 'Materials', 420, 'sqft', 16, 15],
+    ['b6', 'Tile', 'Tile material allowance', 'Materials', 420, 'sqft', 16, 15, '', { allowance: true }],
     ['b7', 'Painting', 'Interior paint', 'Subcontractor', 1, 'lump', 42900, 15, 'v2'],
     ['b8', 'Electrical', 'Rough & finish electrical', 'Subcontractor', 1, 'lump', 31850, 15, 'v4'],
     ['b19', 'Foundation & Structure', 'Foundation & structural work', 'Subcontractor', 1, 'lump', 127400, 15],

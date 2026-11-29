@@ -58,6 +58,7 @@ export interface BudgetLine {
   unitCost: number;
   markup: number; // percent
   vendorId: string; // account doing or supplying the work, optional
+  allowance?: boolean; // its price is a budget the customer may spend (tile, fixtures still to choose), not a fixed price; missing means false
 }
 
 // Cost codes: the buckets job costing totals by. Budget lines, bills, bids and expenses point at one.

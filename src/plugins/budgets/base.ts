@@ -4,7 +4,7 @@ import { jobRef, partyRef } from '../../core/notes/notes';
 import { budgetDocument } from '../../core/documents/budget';
 import { localYmd } from '../../core/documents/model';
 import type { DocumentKind } from '../../core/documents/kinds';
-import { contractSummary, scopeByArea } from '../../core/money-in/sources';
+import { allowances, contractSummary, scopeByArea } from '../../core/money-in/sources';
 import type { Db } from '../../data';
 import type { Budget, BudgetKind } from '../../core/money-in/types';
 
@@ -42,7 +42,7 @@ export default definePluginBase({
   waiting: { unsignedOrders: unsignedBudgets },
   fileUses: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [{ file: b.signedCopy, record: { collection: 'budgets', id: b.id }, kind: 'Signed proposals and change orders', jobId: b.jobId, partyId: b.partyId, label: budgetLabel(b), href: `/budgets/${b.id}` }] : [])),
   documentKinds: [budgetKind('Proposal', 'proposal', 'Proposal', 'Proposals'), budgetKind('Change Order', 'change-order', 'Change order', 'Change orders')],
-  dataSources: [scopeByArea, contractSummary],
+  dataSources: [scopeByArea, allowances, contractSummary],
   skills: [
     {
       name: 'proposals-and-change-orders',
