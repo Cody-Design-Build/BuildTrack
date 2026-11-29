@@ -1,14 +1,11 @@
 // Money in as data sources (sources/v1, src/core/documents/data.ts), each from core's own rules:
 // Budgets offers a document's scope by area and the job's contract, Invoices the job's billing.
-import { money } from '../../model';
-import { defineSource, list, text } from '../documents/data';
-import { budgetDocument } from '../documents/budget';
+import { amount, defineSource, list, text } from '../documents/data';
+import { budgetDocument, showsQuantities } from '../documents/budget';
 import { longDate } from '../documents/model';
-import { budgetLabel, jobRollup, linesByBudget, totals } from './budgets';
+import { budgetLabel, linesByBudget, totals } from './budgets';
 import { billableBudgets, jobBilling } from './invoices';
 import { DEFAULT_DISPLAY, type Budget } from './types';
-
-const cents = (n: number) => money(n, true);
 
 export const scopeByArea = defineSource({
   id: 'scope_by_area',
@@ -26,7 +23,7 @@ export const scopeByArea = defineSource({
     const budget = ref?.collection === 'budgets' ? db.budgets.find((b) => b.id === ref.id) : undefined;
     if (!budget) return undefined;
     // the document's own scope of work: its body with one price for it all, which shows no prices
-    const display = { detail: 'total' as const, quantities: (budget.display ?? DEFAULT_DISPLAY).quantities };
+    const display = { detail: 'total' as const, quantities: showsQuantities(budget.display ?? DEFAULT_DISPLAY) };
     const body = budgetDocument(db, { ...budget, display }).body;
     const groups = body?.kind === 'scope' ? body.groups : [];
     return {
@@ -41,11 +38,11 @@ const signed = { name: text('e.g. Proposal 12-1'), title: text('What it is about
 export const contractSummary = defineSource({
   id: 'contract_summary',
   label: 'Contract summary',
-  about: "The job's contract: each approved proposal and change order with its price, and the contract total (all of them together).",
+  about: "The job's contract: each approved proposal and change order with its price as its own document prints it, and the contract total, the same figure as billing_summary's contract.",
   fields: {
     proposals: list('Each approved proposal, oldest first', signed),
     change_orders: list('Each approved change order, oldest first', signed),
-    total: text('The contract total, e.g. $72,413.00'),
+    total: text("The contract total, the same figure as billing_summary's contract, e.g. $72,413.00"),
   },
   build(db, at) {
     const byBudget = linesByBudget(db);
@@ -54,13 +51,13 @@ export const contractSummary = defineSource({
       title: b.title,
       signed_by: b.approval?.signedBy ?? '',
       date: longDate(b.approval?.date ?? b.statusDates?.Approved ?? b.updated),
-      amount: cents(totals(byBudget.get(b.id) ?? []).price),
+      amount: amount(totals(byBudget.get(b.id) ?? []).price),
     });
     const approved = billableBudgets(db, at.jobId);
     return {
       proposals: approved.filter((b) => b.kind === 'Proposal').map(row),
       change_orders: approved.filter((b) => b.kind === 'Change Order').map(row),
-      total: cents(jobRollup(db, at.jobId).contract.price),
+      total: amount(jobBilling(db, at.jobId).contract),
     };
   },
 });
@@ -79,6 +76,6 @@ export const billingSummary = defineSource({
   },
   build(db, at) {
     const b = jobBilling(db, at.jobId);
-    return { contract: cents(b.contract), billed: cents(b.billed), paid: cents(b.received), owed: cents(b.outstanding), overdue: cents(b.overdue), left_to_bill: cents(b.left) };
+    return { contract: amount(b.contract), billed: amount(b.billed), paid: amount(b.received), owed: amount(b.outstanding), overdue: amount(b.overdue), left_to_bill: amount(b.left) };
   },
 });

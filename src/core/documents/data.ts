@@ -4,6 +4,7 @@
 // can't format or compute, so no design can print a wrong number. Each source describes its output
 // in `fields`, which is what a page's fields are checked against.
 import type { Db } from '../../data';
+import { money } from '../../model';
 import type { PluginBase } from '../../plugins/sdk';
 import { findDocument, type DocumentKind, type DocumentRef } from './kinds';
 import { longDate, type DocumentModel } from './model';
@@ -44,6 +45,9 @@ export interface DataSource<D extends Db = Db, S extends FieldSchema = any> {
   /** Its data here, or undefined when it has nothing to say here (it needs a document and there's none of its kind). */
   build(db: D, at: DataAt): DataOf<S> | undefined;
 }
+
+/** An amount with cents, as documents print it, except that lines cancelling out to a hair below zero read $0.00, not -$0.00. */
+export const amount = (n: number) => money(Math.abs(n) < 0.005 ? 0 : n, true);
 
 /** Sources whose `db` is a plugin's own view of the data: `sourceFor<ScheduleDb>()({…})`. */
 export const sourceFor = <D extends Db>() => <S extends FieldSchema>(s: DataSource<D, S>) => s;

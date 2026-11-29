@@ -188,8 +188,8 @@ const misshapen = places.flatMap((at) => [
 ]);
 check(`every source's output and the merge fields match their own fields (${places.length} places)`, !misshapen.length, misshapen.slice(0, 5).join('; '));
 
-const wrongContract = db.jobs.filter((j) => source('contract_summary').build(db, dataAt(db, kinds, j.id))?.total !== money(jobRollup(db, j.id).contract.price, true)).map((j) => j.name);
-check(`contract_summary's total equals the job's contract by core's rule on every sample job (${db.jobs.length})`, !wrongContract.length, wrongContract.join(', '));
+const wrongContract = db.jobs.filter((j) => source('contract_summary').build(db, dataAt(db, kinds, j.id))?.total !== money(jobBilling(db, j.id).contract, true)).map((j) => j.name);
+check(`contract_summary's total is the contract invoices bill against (jobBilling) on every sample job (${db.jobs.length})`, !wrongContract.length, wrongContract.join(', '));
 const approvedCounts = db.jobs.every((j) => {
   const out = source('contract_summary').build(db, dataAt(db, kinds, j.id))!;
   return out.proposals.length + out.change_orders.length === jobRollup(db, j.id).approvedCount;

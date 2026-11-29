@@ -2,11 +2,11 @@
 // every one a string formatted as documents format it. MERGE_FIELDS describes them, as a source's
 // `fields` does (src/core/documents/data.ts), so a page is checked against it.
 import type { Db } from '../../data';
-import { meOf, money, todayYmd } from '../../model';
+import { meOf, todayYmd } from '../../model';
 import { signedInAccount } from '../../session';
 import { aboutId } from '../notes/notes';
-import { group, text, type DataAt, type DataOf, type FieldSchema } from './data';
-import { longDate } from './model';
+import { amount, group, text, type DataAt, type DataOf, type FieldSchema } from './data';
+import { longDate, partyOf } from './model';
 
 const PARTY = {
   name: text('Their name, e.g. Harper Household or Maya Harper'),
@@ -17,8 +17,8 @@ const PARTY = {
 
 export const MERGE_FIELDS = {
   company: group('The company sending it', { name: text('Its name'), license: text("Its contractor's licence number") }),
-  customer: group("The job's customer", PARTY),
-  party: group('Who this copy goes to: the one named for it, else the document\'s customer or vendor, else the job\'s customer', PARTY),
+  customer: group("The job's customer, as the job's page shows it: an account linked as Customer before a person. The same on every document of the job", PARTY),
+  party: group("Who this document is addressed to: the one named for this copy, else the document's own customer or vendor, else the job's customer", PARTY),
   job: group('The job', {
     name: text('Its name'),
     address: text('The job site'),
@@ -42,17 +42,14 @@ export const MERGE_FIELDS = {
 
 /** A person's or company's name and contact details ('' for each when there's nobody). */
 export function partyFields(db: Db, id: string): DataOf<typeof PARTY> {
-  const a = db.accounts.find((x) => x.id === id);
-  const p = a ? undefined : db.people.find((x) => x.id === id);
-  const name = a?.name ?? (p ? `${p.firstName} ${p.lastName}`.trim() : '');
-  const c = a ?? p;
-  return { name, address: c?.address ?? '', email: c?.email ?? '', phone: c?.phone ?? '' };
+  const c = db.accounts.find((x) => x.id === id) ?? db.people.find((x) => x.id === id);
+  return { name: partyOf(db, id)?.name ?? '', address: c?.address ?? '', email: c?.email ?? '', phone: c?.phone ?? '' };
 }
 
-/** The job's customer: an account linked as Customer before a person, so a household or company reads as the customer, as on the job's page. */
+/** The job's customer, as on the job's page: an account linked as Customer before a person, so a household or company reads as the customer, skipping links to anyone deleted. */
 export function customerOf(db: Db, jobId: string): string {
   const ids = db.jobLinks.filter((l) => l.jobId === jobId && l.role === 'Customer').map((l) => l.partyId);
-  return ids.find((id) => db.accounts.some((a) => a.id === id)) ?? ids[0] ?? '';
+  return ids.find((id) => db.accounts.some((a) => a.id === id)) ?? ids.find((id) => db.people.some((p) => p.id === id)) ?? '';
 }
 
 /** Every merge field for a page drawn here. */
@@ -80,7 +77,7 @@ export function mergeFields(db: Db, at: DataAt): DataOf<typeof MERGE_FIELDS> {
       number: ref?.number ?? '',
       status: ref?.status ?? '',
       date: longDate(ref?.date),
-      amount: ref?.amount === undefined ? '' : money(ref.amount, true),
+      amount: ref?.amount === undefined ? '' : amount(ref.amount),
     },
     today: longDate(todayYmd()),
     sender: { name: me?.name ?? '', email: me?.email ?? '' },
