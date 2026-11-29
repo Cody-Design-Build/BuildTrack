@@ -237,6 +237,37 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
   return [...entries.values()];
 }
 
+// ── What a record's page lists ─────────────────────────────────────────────────────────────
+
+/** A file on a record's page, with the places that put it there; `link` is its own link to this record (what Unlink removes). */
+export interface RecordFile {
+  entry: FileEntry;
+  places: Place[];
+  link?: string;
+}
+
+/** Besides the record itself, the places whose file shows on a record's page, by its kind: a job's documents, a person's or company's. */
+const UNDER: Partial<Record<string, (p: Place, id: string) => boolean>> = {
+  jobs: (p, id) => p.jobId === id,
+  people: (p, id) => p.partyId === id,
+  accounts: (p, id) => p.partyId === id,
+};
+
+/**
+ * The files on a record's page: the ones it holds or is linked to, and for a job, person or company
+ * the ones on records under it. Each file once, newest first. Read from the Files page's own list
+ * (fileEntries), so a page never lists a file that page leaves out.
+ */
+export function filesOn(entries: FileEntry[], on: RecordRef): RecordFile[] {
+  const under = UNDER[on.collection];
+  return entries
+    .flatMap((entry) => {
+      const places = entry.places.filter((p) => sameRef(p.record, on) || !!under?.(p, on.id));
+      return places.length ? [{ entry, places, link: places.find((p) => sameRef(p.record, on))?.link }] : [];
+    })
+    .sort((a, b) => b.entry.file.uploaded.localeCompare(a.entry.file.uploaded));
+}
+
 /** A file in a group: in Linked to, one row per record it's on; in Tags, one row per file. */
 export interface FileRow {
   key: string;
