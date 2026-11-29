@@ -6,7 +6,7 @@
 // and /api/files is the real service on a fake Dropbox and a fake database (scripts/dev-dropbox.ts,
 // served by vite.config.ts). The switch also needs Vite's dev server (import.meta.env.DEV), so no
 // build has it, even `vite build --mode dropbox`.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cloud, currentCompany } from '../../cloud';
 import { useIsAdmin } from '../../lib/useIsAdmin';
 import type { FilesError, FilesOp, FilesReply, FilesRequest, ListReply, SearchReply } from '../../files-server/api';
@@ -53,9 +53,61 @@ export function filesAnswer<T>(status: number, text: string, retryAfter: string 
 
 export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { op: O }>): Promise<FilesReply<O>> {
   if (!hasFilesService) throw new FilesFailure('not_configured', 'Connect Dropbox on the live app.');
+  if (!READS.has(req.op)) listed.clear(); // uploading, making folders, choosing folders: listings may have changed
   const res = await fetch('/api/files', { method: 'POST', headers: { ...(await filesHeaders()), 'content-type': 'application/json' }, body: JSON.stringify(req) });
   return filesAnswer<FilesReply<O>>(res.status, await res.text(), res.headers.get('retry-after'));
 }
+
+/** Requests that change nothing in Dropbox or BuildTrack: any other one forgets the remembered listings. */
+const READS = new Set<FilesOp>(['status', 'list', 'folders', 'search', 'file', 'link', 'thumbnails', 'changes'] as FilesOp[]);
+
+/**
+ * How long a folder's listing is reused: going back, a breadcrumb, or opening a folder the pointer
+ * rested on shows at once instead of asking Dropbox again. Short, because others change folders too.
+ */
+const LISTED_FOR = 30_000;
+type Listed = 'list' | 'folders';
+const listed = new Map<string, { at: number; answer: Promise<unknown>; value?: unknown }>();
+const listedKey = (req: { op: string; folder: string }) => `${currentCompany() ?? ''}:${req.op}:${req.folder}`;
+
+/** A folder's listing, remembered for LISTED_FOR; `fresh` asks Dropbox again whatever is remembered. */
+export function askListed<O extends Listed>(req: { op: O; folder: string }, fresh = false): Promise<FilesReply<O>> {
+  const key = listedKey(req);
+  const held = listed.get(key);
+  if (!fresh && held && Date.now() - held.at < LISTED_FOR) return held.answer as Promise<FilesReply<O>>;
+  const entry: { at: number; answer: Promise<unknown>; value?: unknown } = { at: Date.now(), answer: Promise.resolve() };
+  entry.answer = askFiles(req as Extract<FilesRequest, { op: Listed }>).then(
+    (v) => {
+      entry.value = v;
+      return v;
+    },
+    (e: unknown) => {
+      if (listed.get(key) === entry) listed.delete(key);
+      throw e;
+    },
+  );
+  listed.set(key, entry);
+  return entry.answer as Promise<FilesReply<O>>;
+}
+
+/** The remembered listing, if it has arrived and is still fresh: drawn straight away, with no Loading in between. */
+export function rememberedListing<O extends Listed>(req: { op: O; folder: string }): FilesReply<O> | undefined {
+  const held = listed.get(listedKey(req));
+  return held && Date.now() - held.at < LISTED_FOR ? (held.value as FilesReply<O> | undefined) : undefined;
+}
+
+let warming: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Starts reading the folder the pointer rests on (after a moment, one at a time), so opening it is
+ * instant. Sweeping the pointer down a list starts nothing, so it stays well inside the Files
+ * service's allowance per person (src/files-server/throttle.ts).
+ */
+export function warmListing(req: { op: Listed; folder: string }) {
+  clearTimeout(warming);
+  if (!hasFilesService || rememberedListing(req)) return;
+  warming = setTimeout(() => void askListed(req).catch(() => undefined), 150);
+}
+export const stopWarming = () => clearTimeout(warming);
 
 /** How long one answer to "is Dropbox connected?" serves Link from Files and attachments. */
 const STATUS_FOR = 60_000;
@@ -75,11 +127,14 @@ const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFail
 /** A folder's listing (`folder` '': the chosen folders; null: none), asked for again when the folder or `tries` changes; no reply yet while it's on its way. */
 export function useListing(folder: string | null, tries = 0): { folder: string; reply?: ListReply; failure?: FilesFailure } | undefined {
   const [listing, setListing] = useState<{ folder: string; reply?: ListReply; failure?: FilesFailure }>();
+  const asked = useRef(tries);
   useEffect(() => {
     if (folder === null) return setListing(undefined);
     let live = true;
-    setListing({ folder });
-    askFiles({ op: 'list', folder }).then((reply) => live && setListing({ folder, reply }), (e) => live && setListing({ folder, failure: asFailure(e) }));
+    const fresh = asked.current !== tries; // Try again, or something changed here: ask Dropbox, not the memory
+    asked.current = tries;
+    setListing({ folder, reply: fresh ? undefined : rememberedListing({ op: 'list', folder }) });
+    askListed({ op: 'list', folder }, fresh).then((reply) => live && setListing({ folder, reply }), (e) => live && setListing({ folder, failure: asFailure(e) }));
     return () => {
       live = false;
     };

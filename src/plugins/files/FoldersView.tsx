@@ -11,7 +11,7 @@ import { fmtDate, plural } from '../../model';
 import type { DropboxEntry, DropboxFile, Folder, ListReply } from '../../files-server/api';
 import type { FilesFailure } from './client';
 import { Link } from 'react-router-dom';
-import { useFilesAdmin, useListing, useSearch } from './client';
+import { stopWarming, useFilesAdmin, useListing, useSearch, warmListing } from './client';
 import { applyChanges, dropboxEntry, seenChanges, type FileEntry } from './files';
 import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
@@ -128,7 +128,7 @@ export function FoldersView({ q, account, clearSearch, home, onHome }: { q: stri
                 <tr key={f.id}>
                   <td />
                   <td className="bt-wrap">
-                    <button type="button" className="inline-flex max-w-full items-center gap-2 text-left font-medium text-primary hover:underline" onClick={() => go(searching ? [{ id: f.id, name: f.name, path: f.path }] : [...trail, { id: f.id, name: f.name, path: f.path }])}>
+                    <button type="button" className="inline-flex max-w-full items-center gap-2 text-left font-medium text-primary hover:underline" onPointerEnter={() => warmListing({ op: 'list', folder: f.id })} onPointerLeave={stopWarming} onFocus={() => warmListing({ op: 'list', folder: f.id })} onClick={() => go(searching ? [{ id: f.id, name: f.name, path: f.path }] : [...trail, { id: f.id, name: f.name, path: f.path }])}>
                       <Thumb kind="folder" />
                       <span className="min-w-0 break-all">{f.name}</span>
                     </button>
@@ -187,7 +187,7 @@ function ChosenFolders({ reply, account, onOpen }: { reply: ListReply; account: 
           <Thumb kind="folder" />
           <div className="min-w-0 grow">
             {r.reachable ? (
-              <button type="button" className="font-medium text-primary hover:underline" onClick={() => onOpen(r.folder)}>{r.folder.name}</button>
+              <button type="button" className="font-medium text-primary hover:underline" onPointerEnter={() => warmListing({ op: 'list', folder: r.folder.id })} onPointerLeave={stopWarming} onClick={() => onOpen(r.folder)}>{r.folder.name}</button>
             ) : (
               <span className="font-medium">{r.folder.name}</span>
             )}
