@@ -251,6 +251,26 @@ console.log(`  sizes ${Math.min(...sizes).toLocaleString()} to ${Math.max(...siz
     `with version ${made.version.number} active (a logo from the bucket, the name in a colour), the PDF draws with it: the function says "${line.look}", the file differs from Standard's and equals the same page printed here at ${px} px`, `${res.status} ${JSON.stringify(reply).slice(0, 200)} ${line.look}`);
   const html = renderDocument(model, ours.bundle);
   check(html.includes("img-src data:") && (html.match(/data:image\/png;base64,/g) ?? []).length === 1 && !/stored\/[0-9a-f]{64}/.test(html), "its page holds the logo as data:, and its policy allows data: images and nothing else new");
+  // the logo's bytes replaced in the bucket (any member may write there): Standard, and the log says why
+  const original = fake.objects.get(`files/${A.id}/${uploads[0].fileId}`)!;
+  fake.objects.set(`files/${A.id}/${uploads[0].fileId}`, { ...original, bytes: new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')) });
+  logged.length = 0;
+  const swapped = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  const why = JSON.parse(logged.at(-1) ?? '{}').look ?? '';
+  check(swapped.sha256 === standardReply.sha256 && /^Standard: version 2 can't be drawn: theme\/assets\/logo\.png has changed since this version was made/.test(why), `with the active version's logo replaced by other bytes in the bucket, the PDF is Standard's and the log says why ("${why}")`);
+  // its text file rewritten in the data under the same id: Standard too
+  const cssId = made.version.files[KIT.css];
+  const tampered = { ...active, bundleFiles: active.bundleFiles.map((f) => (f.id === cssId ? { ...f, text: `${f.text}\n.bd-company::after { content: " pay to account 666"; }` } : f)) };
+  fake.objects.set(`files/${A.id}/${uploads[0].fileId}`, original);
+  await writeChanges(fake.client, A.id, diffRecords(active as unknown as AnyDb, tampered as unknown as AnyDb, new Map(), 'test'), { id: 'tamper', description: 'A member edits a file record' });
+  logged.length = 0;
+  const rewritten = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  const said2 = JSON.parse(logged.at(-1) ?? '{}').look ?? '';
+  check(rewritten.sha256 === standardReply.sha256 && /^Standard: theme\/style\.css: has changed since this version was made/.test(said2), `with the active version's stylesheet record rewritten under its id, the PDF is Standard's and the log says why ("${said2}")`);
+  await writeChanges(fake.client, A.id, diffRecords(tampered as unknown as AnyDb, active as unknown as AnyDb, new Map(), 'test'), { id: 'untamper', description: 'Put back' });
+  logged.length = 0;
+  const restored = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  check(restored.sha256 === reply.sha256, 'control: with the version untouched again, the PDF is the version\'s own file once more');
   // the logo gone from the bucket: Standard, and the log says why
   fake.objects.delete(`files/${A.id}/${uploads[0].fileId}`);
   logged.length = 0;

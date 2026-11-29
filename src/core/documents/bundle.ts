@@ -17,6 +17,8 @@ import { KIT } from '../../documents/kit/layout';
 import { describedAs } from '../history/described';
 import { STANDARD_FONT_FILES } from './fonts';
 import { problemText } from './problem';
+import { sha256 } from './sha256';
+import { bundleVersionId, storedFileId } from './ids';
 import { analyseBundle, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
 
 export { assetType, checkBundle, type BundleProblem } from './bundle-check';
@@ -31,7 +33,7 @@ export interface BundleFile {
 
 /** One uploaded version of a company's document templates. */
 export interface BundleVersion {
-  id: string;
+  id: string; // bundleVersionId(files): the version is its content, so activating it pins exactly these files
   number: number; // 1, 2, 3… in the order they were made
   note: string; // what changed, in the uploader's words
   files: Record<string, string>; // path in the kit → file id
@@ -46,8 +48,7 @@ export type BundleDb = Pick<Db, 'documentBundles' | 'bundleFiles' | 'documentBun
 
 export { STANDARD_FONT_FILES } from './fonts';
 
-/** The id a stored bundle file has in the `files` bucket. */
-export const storedFileId = (id: string) => `bundle-${id}`;
+export { bundleVersionId, storedFileId } from './ids';
 
 
 /** A bundle as BuildTrack draws it, or why it can't be. */
@@ -70,7 +71,12 @@ export function bundleOf(db: BundleDb, version: BundleVersion): BundleState {
   return state;
 }
 
+const CHANGED = 'has changed since this version was made: it isn\'t the file the version names, so it can\'t be drawn. Upload the templates again as a new version.';
+
 function compile(records: BundleFile[], version: BundleVersion): BundleState {
+  if (version.id !== bundleVersionId(version.files)) {
+    return { bundle: STANDARD, version, problems: [{ path: '', what: `Version ${version.number}'s list of files has changed since it was made, so it can't be drawn. Upload the templates again as a new version.`, stops: true }] };
+  }
   const byId = new Map(records.map((f) => [f.id, f]));
   const input: BundleInput = {};
   const missing: BundleProblem[] = [];
@@ -78,9 +84,13 @@ function compile(records: BundleFile[], version: BundleVersion): BundleState {
     const font = STANDARD_FONT_FILES[id];
     const record = byId.get(id);
     if (font) input[path] = { size: font.size };
-    else if (record?.text !== undefined) input[path] = record.text;
-    else if (record?.file) input[path] = { size: record.file.size };
-    else missing.push({ path, what: "isn't in the data yet (it may still be on its way from another device).", stops: true });
+    else if (record?.text !== undefined) {
+      if (sha256(record.text) !== id) missing.push({ path, what: CHANGED, stops: true });
+      else input[path] = record.text;
+    } else if (record?.file) {
+      if (record.file.fileId !== storedFileId(id)) missing.push({ path, what: CHANGED, stops: true });
+      else input[path] = { size: record.file.size };
+    } else missing.push({ path, what: "isn't in the data yet (it may still be on its way from another device).", stops: true });
   }
   const { problems, addresses } = analyseBundle(input);
   const stops = [...missing, ...problems.filter((p) => p.stops)];
@@ -128,11 +138,17 @@ export type NewBundleFiles = Record<string, { id: string; text?: string; file?: 
 /**
  * Adds a version made of `files` (path → file, each already named by its hash), keeping only the
  * file records the company doesn't have yet. `problems` are the check's (none may stop it). The
- * change is described for history as "Uploaded document templates version N".
+ * change is described for history as "Uploaded document templates version N". The same files
+ * uploaded again are the same version (its id is its content): the data is returned as it was,
+ * with that version and `existing` set.
  */
-export function addBundleVersion<D extends BundleDb>(db: D, files: NewBundleFiles, meta: { note: string; createdBy: string; created: string; problems: BundleProblem[]; from?: string }): { db: D; version: BundleVersion } {
+export function addBundleVersion<D extends BundleDb>(db: D, files: NewBundleFiles, meta: { note: string; createdBy: string; created: string; problems: BundleProblem[]; from?: string }): { db: D; version: BundleVersion; existing?: true } {
   if (meta.problems.some((p) => p.stops)) throw new Error('A bundle with a problem that stops it is not kept.');
   const versions = db.documentBundles ?? [];
+  const map = Object.fromEntries(Object.entries(files).map(([path, f]) => [path, f.id]));
+  const id = bundleVersionId(map);
+  const same = versions.find((v) => v.id === id);
+  if (same) return { db, version: same, existing: true };
   const have = new Set((db.bundleFiles ?? []).map((f) => f.id));
   const added: BundleFile[] = [];
   for (const f of Object.values(files)) {
@@ -141,16 +157,7 @@ export function addBundleVersion<D extends BundleDb>(db: D, files: NewBundleFile
     added.push(f.text !== undefined ? { id: f.id, text: f.text } : { id: f.id, file: f.file });
   }
   const number = Math.max(0, ...versions.map((v) => v.number)) + 1;
-  const version: BundleVersion = {
-    id: `bv-${number}-${meta.created.replace(/\D/g, '').slice(0, 14)}`,
-    number,
-    note: meta.note,
-    files: Object.fromEntries(Object.entries(files).map(([path, f]) => [path, f.id])),
-    problems: meta.problems,
-    created: meta.created,
-    createdBy: meta.createdBy,
-    ...(meta.from ? { from: meta.from } : {}),
-  };
+  const version: BundleVersion = { id, number, note: meta.note, files: map, problems: meta.problems, created: meta.created, createdBy: meta.createdBy, ...(meta.from ? { from: meta.from } : {}) };
   const next = { ...db, documentBundles: [...versions, version], bundleFiles: added.length ? [...(db.bundleFiles ?? []), ...added] : db.bundleFiles ?? [] };
   return { db: describedAs(next, `Uploaded document templates version ${number}`), version };
 }

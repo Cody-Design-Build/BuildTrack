@@ -232,7 +232,7 @@ export function PrintCopy({ model, bundle = SCREEN }: { model: DocumentModel; bu
   return createPortal(
     allowed
       ? <div key="copy" ref={ref} className="doc-print" />
-      : <div key="note" className="doc-print doc-print-note"><p>To print this document, use the Print / PDF button on its page.</p></div>,
+      : <div key="note" className="doc-print doc-print-note"><p>To print this document, use Download PDF or Print on its page.</p></div>,
     document.body,
   );
 }

@@ -8,6 +8,9 @@
 // Bundle.stored): in the stylesheet as url(…), and in a company's templates as url(…) or the value
 // of src, href, xlink:href or poster (src/core/documents/bundle.ts puts them there).
 import type { Bundle } from './render';
+import type { StoredFile } from '../data';
+import { sha256 } from '../core/documents/sha256';
+import { storedFileId } from '../core/documents/ids';
 
 /** A file a bundle names (e.g. "fonts/inter-latin-wght-normal.woff2"), as a data: URL; undefined when there's no such file. */
 export type FindFile = (path: string) => string | undefined | Promise<string | undefined>;
@@ -59,4 +62,22 @@ export function dataUrl(type: string, bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${type || 'application/octet-stream'};base64,${btoa(binary)}`;
+}
+
+/** The SHA-256 of bytes, in hex: Web Crypto where there is one (browsers on https or localhost, Node), else plain JavaScript. */
+export async function hashBytes(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return sha256(bytes);
+  return [...new Uint8Array(await subtle.digest('SHA-256', bytes as BufferSource))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A company's stored image or font (Bundle.stored, named stored/<id>) as a data: URL, refusing
+ * bytes that aren't the file the version names: its id is the hash of its content, and the bucket
+ * can be written by any member, so whoever draws checks before writing it into a customer's page.
+ */
+export async function storedDataUrl(key: string, file: StoredFile, bytes: Uint8Array): Promise<string> {
+  const id = key.slice(key.indexOf('/') + 1);
+  if (file.fileId !== storedFileId(id) || (await hashBytes(bytes)) !== id) throw new Error(`${file.name} has changed since this version was made: it isn't the file the version names, so it can't be drawn. Upload the templates again as a new version.`);
+  return dataUrl(file.type, bytes);
 }

@@ -25,7 +25,7 @@ const KIT_PARTS: [string, string][] = [
 ];
 
 type Status = { state: 'idle' } | { state: 'busy'; what: string } | { state: 'done'; what: string } | { state: 'failed'; error: string };
-type Uploaded = { state: 'idle' } | { state: 'checking' } | { state: 'refused'; name: string; problems: BundleProblem[] } | { state: 'kept'; number: number; problems: BundleProblem[] } | { state: 'failed'; error: string };
+type Uploaded = { state: 'idle' } | { state: 'checking' } | { state: 'refused'; name: string; problems: BundleProblem[] } | { state: 'kept'; number: number; problems: BundleProblem[] } | { state: 'same'; name: string; number: number } | { state: 'failed'; error: string };
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -71,9 +71,11 @@ export default function BundleSettings() {
       if (read.problems.some((p) => p.stops)) return setUploaded({ state: 'refused', name: file.name, problems: read.problems.filter((p) => p.stops) });
       const created = new Date().toISOString();
       const { files, uploads } = bundleFilesOf(read.files, new Set((db.bundleFiles ?? []).map((f) => f.id)), created);
-      for (const u of uploads) await putFile(u.fileId, new Blob([u.bytes as BlobPart], { type: u.type }));
       const meta = { note: note.trim() || file.name, createdBy: meOf(db)?.id ?? '', created, problems: read.problems };
-      const number = addBundleVersion(db, files, meta).version.number;
+      const made = addBundleVersion(db, files, meta);
+      if (made.existing) return setUploaded({ state: 'same', name: file.name, number: made.version.number });
+      for (const u of uploads) await putFile(u.fileId, new Blob([u.bytes as BlobPart], { type: u.type }));
+      const number = made.version.number;
       update((d) => addBundleVersion(d, files, meta).db);
       setNote('');
       setUploaded({ state: 'kept', number, problems: read.problems });
@@ -153,6 +155,7 @@ export default function BundleSettings() {
                 {uploaded.problems.length > 0 && <Problems problems={uploaded.problems} />}
               </div>
             )}
+            {uploaded.state === 'same' && <p>{`${uploaded.name} is exactly version ${uploaded.number}, so nothing new was kept.`}</p>}
             {uploaded.state === 'failed' && <p role="alert" className="text-destructive">{`Couldn't upload: ${uploaded.error}`}</p>}
           </div>
         </div>

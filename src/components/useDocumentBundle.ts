@@ -10,7 +10,7 @@ import { useStore } from '../store';
 import type { BundleProblem, BundleState, BundleVersion } from '../core/documents/bundle';
 import type { StoredFile } from '../data';
 import type { Bundle } from '../documents/render';
-import { dataUrl, withFiles } from '../documents/inline';
+import { storedDataUrl, withFiles } from '../documents/inline';
 import { getFile, MISSING_FILE } from '../files';
 import { INTER, SCREEN } from './DocumentFrame';
 
@@ -23,17 +23,17 @@ export interface ScreenBundle {
   problems: BundleProblem[];
 }
 
-/** Each stored file's data: URL, once per page load: versions share files, and pages open often. */
+/** Each stored file's data: URL, once per page load (versions share files, and pages open often), its bytes checked against its id. */
 const loaded = new Map<string, Promise<string>>();
-function urlOf(file: StoredFile): Promise<string> {
-  let url = loaded.get(file.fileId);
+function urlOf(key: string, file: StoredFile): Promise<string> {
+  let url = loaded.get(key);
   if (!url) {
     url = getFile(file.fileId).then(async (blob) => {
       if (!blob) throw new Error(`${file.name} ${MISSING_FILE}`);
-      return dataUrl(file.type, new Uint8Array(await blob.arrayBuffer()));
+      return storedDataUrl(key, file, new Uint8Array(await blob.arrayBuffer()));
     });
-    url.catch(() => loaded.delete(file.fileId)); // a later try may find it
-    loaded.set(file.fileId, url);
+    url.catch(() => loaded.delete(key)); // a later try may find it
+    loaded.set(key, url);
   }
   return url;
 }
@@ -58,7 +58,7 @@ export function useScreenBundle(state: BundleState | undefined): ScreenBundle {
     if (ready || !state || !bundle) return;
     let gone = false;
     const version = state.version;
-    Promise.all(Object.entries(bundle.stored ?? {}).map(async ([key, file]) => [key, await urlOf(file)] as const))
+    Promise.all(Object.entries(bundle.stored ?? {}).map(async ([key, file]) => [key, await urlOf(key, file)] as const))
       .then((urls) => ({ bundle: withFiles(bundle, { ...INTER, ...Object.fromEntries(urls) }).bundle, version, problems: [] }))
       .catch((e: Error) => ({ bundle: SCREEN, version, problems: problem('', e.message) }))
       .then((drawn) => !gone && setLater({ for: bundle, drawn }));

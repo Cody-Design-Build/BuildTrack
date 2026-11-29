@@ -856,8 +856,8 @@ async function hostile(browser, base, own = false) {
       ours.every((u) => u.startsWith(FONTS)) && !ours.some((u) => u.includes('/api/')), ours.join(', ')],
     [`${as}each link and the form were clicked, and the page and the frame stayed where they were, and nothing opened`, !unclicked.length && state.top === '/__frame-harness' && state.frameUrl === 'about:srcdoc' && !popups.length, `${unclicked.length ? `could not click ${unclicked.join(', ')}; ` : ''}${state.top} ${state.frameUrl} ${popups.join(', ')}`],
     [`${as}its styles stayed inside the frame`, state.background === 'rgba(0, 0, 0, 0)', state.background],
-    [`${as}its PrintCopy put none of it in the app's page (drawableInApp: only the built-in Standard), shadow roots included, and printed the page prints only "use the Print / PDF button"; Standard's copy, shown the same way, is found in its shadow root`,
-      untrusted.template === false && printedNote.length === 1 && /Print \/ PDF button/.test(printedNote[0]) && trusted.documents === 1,
+    [`${as}its PrintCopy put none of it in the app's page (drawableInApp: only the built-in Standard), shadow roots included, and printed the page prints only "use Download PDF or Print on its page"; Standard's copy, shown the same way, is found in its shadow root`,
+      untrusted.template === false && printedNote.length === 1 && /use Download PDF or Print on its page/.test(printedNote[0]) && trusted.documents === 1,
       `untrusted ${JSON.stringify(untrusted)}, printed ${JSON.stringify(printedNote)}, Standard ${JSON.stringify(trusted)}`],
   ];
 }

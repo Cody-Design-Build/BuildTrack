@@ -24,7 +24,7 @@ import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type S
 import type { PdfReply } from '../../agent/sdk';
 import { renderDocument, type Bundle } from '../render';
 import { STANDARD } from '../standard';
-import { dataUrl, inlineBundle } from '../inline';
+import { inlineBundle, storedDataUrl } from '../inline';
 import { activeBundleState, problemText } from '../../core/documents/bundle';
 import { STANDARD_FONTS } from './fonts';
 import { browser } from './chromium';
@@ -58,7 +58,7 @@ async function companyBundle(sb: SupabaseClient, companyId: string, db: Paramete
       if (!file) return undefined;
       const { data, error } = await sb.storage.from(BUCKET).download(`${companyId}/${file.fileId}`);
       if (error || !data) throw new Error(`${file.name} isn't in the company's files${error ? ` (${error.message})` : ''}.`);
-      return dataUrl(file.type, new Uint8Array(await data.arrayBuffer()));
+      return storedDataUrl(path, file, new Uint8Array(await data.arrayBuffer()));
     });
     return { ...inlined, look: `version ${state.bundle.version.number}` };
   } catch (e) {

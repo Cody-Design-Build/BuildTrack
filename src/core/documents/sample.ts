@@ -8,6 +8,7 @@ import type { Db } from '../../data';
 import { STANDARD } from '../../documents/standard';
 import { bundleFiles as kitTextFiles, fontFiles, KIT } from '../../documents/kit/layout';
 import type { BundleFile, BundleVersion } from './bundle';
+import { bundleVersionId } from './ids';
 import { STANDARD_FONT_FILES } from './fonts';
 import { sha256 } from './sha256';
 
@@ -33,6 +34,6 @@ export function sampleBundles(db: Pick<Db, 'team'>): Pick<Db, 'documentBundles' 
     records.push({ id, text: content });
   }
   for (const name of fontFiles(STANDARD)) files[`${KIT.assets}${name}`] = fontIds[name];
-  const version: BundleVersion = { id: 'bv-sample', number: 1, note: 'Sample look: the company name, headings and grand total in blue', files, problems: [], created: '2026-11-20T10:00:00', createdBy: 'u1' };
+  const version: BundleVersion = { id: bundleVersionId(files), number: 1, note: 'Sample look: the company name, headings and grand total in blue', files, problems: [], created: '2026-11-20T10:00:00', createdBy: 'u1' };
   return { documentBundles: [version], bundleFiles: records };
 }

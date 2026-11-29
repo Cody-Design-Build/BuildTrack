@@ -13,13 +13,13 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { diffRecords, adminOnly, type AnyDb } from '../src/records';
 import { describeChange } from '../src/core/history/describe';
 import { sha256 } from '../src/core/documents/sha256';
-import { activateBundle, activeBundle, activeBundleState, addBundleVersion, checkBundle, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
+import { activateBundle, activeBundle, activeBundleState, addBundleVersion, bundleVersionId, storedFileId, checkBundle, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
 import { MAX_BUNDLE_FILE, type BundleInput } from '../src/core/documents/bundle-check';
 import { SAMPLE_LOOK } from '../src/core/documents/sample';
 import { documentBundlesArea } from '../src/core/documents/area';
 import { renderDocument, DOCUMENT_POLICY, documentPolicy } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
-import { inlineBundle, dataUrl } from '../src/documents/inline';
+import { inlineBundle, dataUrl, hashBytes, storedDataUrl } from '../src/documents/inline';
 import { STANDARD_FONTS } from '../src/documents/server/fonts';
 import { kitZip } from '../src/documents/kit';
 import { bundleFiles as kitText, fontFiles, KIT } from '../src/documents/kit/layout';
@@ -167,7 +167,57 @@ const model = invoiceKind.build(db, invoice as never);
   const lost = { ...db, documentBundle: sample.id, bundleFiles: db.bundleFiles.filter((f) => f.id !== layoutId) };
   check("so does one whose file isn't in the data, naming the file", activeBundleState(lost).bundle === STANDARD && activeBundleState(lost).problems[0]?.path === LAYOUT);
   check('such a version cannot be activated', /can't be used/.test(whyNotActivate(broken, sample.id)));
-  check('and a missing active version falls back too', activeBundleState({ ...db, documentBundle: 'nope' }).bundle === STANDARD);
+  const gone = activeBundleState({ ...db, documentBundle: sample.id, documentBundles: [] });
+  check(`deleting the active version's record falls back to Standard with the banner's reason ("${gone.problems[0]?.what}")`, gone.bundle === STANDARD && gone.problems[0]?.stops && /isn't in the data/.test(gone.problems[0].what));
+}
+
+// ---- Activating pins content: a member can't change what an active version draws ----
+{
+  const sample = db.documentBundles[0];
+  const on = activateBundle(db, sample.id);
+  check(`a version's id is the hash of its files map (${sample.id.slice(0, 12)}…), and the untouched active version draws (control)`, sample.id === bundleVersionId(sample.files) && activeBundle(on).version?.id === sample.id && !activeBundleState(on).problems.length);
+  // (a) the active version's files map edited in place: the stylesheet pointed at another, valid file
+  const evilCss = `${db.bundleFiles.find((f) => f.id === sample.files[KIT.css])!.text}\n.bd-company::after { content: " pay to account 666"; }\n`;
+  const evil = { id: sha256(evilCss), text: evilCss };
+  const remapped = { ...on, bundleFiles: [...on.bundleFiles, evil], documentBundles: on.documentBundles.map((v) => (v.id === sample.id ? { ...v, files: { ...v.files, [KIT.css]: evil.id } } : v)) };
+  const a = activeBundleState(remapped);
+  check(`the active version's files map edited in place draws Standard and says why ("${a.problems[0]?.what}")`, a.bundle === STANDARD && a.problems[0]?.stops && /list of files has changed/.test(a.problems[0].what) && !renderDocument(model, a.bundle).includes('666'));
+  // (b) a text file record the active version uses rewritten, keeping its id
+  const rewritten = { ...on, bundleFiles: on.bundleFiles.map((f) => (f.id === sample.files[KIT.css] ? { ...f, text: evilCss } : f)) };
+  const b = activeBundleState(rewritten);
+  check(`an active version's text file rewritten under the same id draws Standard, naming the file ("${b.problems[0]?.path}: ${b.problems[0]?.what}")`, b.bundle === STANDARD && b.problems[0]?.path === KIT.css && /has changed since this version was made/.test(b.problems[0].what));
+  // (c) a stored file record pointed at other bytes in the bucket
+  const logoBytes = new Uint8Array(randomBytes(4096));
+  const logoId = sha256(logoBytes);
+  const file = { fileId: storedFileId(logoId), name: 'theme/assets/logo.png', type: 'image/png', size: logoBytes.length, uploaded: '2026-11-29T12:00:00Z' };
+  const withLogo = addBundleVersion(db, { ...Object.fromEntries(Object.entries(sample.files).map(([p, id]) => [p, { id, text: db.bundleFiles.find((f) => f.id === id)?.text }])), 'theme/assets/logo.png': { id: logoId, file } }, { note: 'logo', createdBy: 'u1', created: '2026-11-29T12:00:00Z', problems: [] });
+  const logoOn = activateBundle(withLogo.db, withLogo.version.id);
+  const repointed = { ...logoOn, bundleFiles: logoOn.bundleFiles.map((f) => (f.id === logoId ? { ...f, file: { ...f.file!, fileId: 'bundle-someone-elses' } } : f)) };
+  check('a stored file record pointed at other bytes draws Standard, naming the file', activeBundleState(repointed).bundle === STANDARD && activeBundleState(repointed).problems[0]?.path === 'theme/assets/logo.png');
+  // (d) the bytes themselves replaced, as whoever draws reads them (browser and server share storedDataUrl)
+  const key = `stored/${logoId}`;
+  const good = await storedDataUrl(key, file, logoBytes).then((u) => u.startsWith('data:image/png;base64,'), () => false);
+  const swapped = await storedDataUrl(key, file, new Uint8Array(randomBytes(4096))).then(() => '', (e: Error) => e.message);
+  check(`a stored file's bytes are written in only when they hash to its id; others are refused ("${swapped}")`, good && /theme\/assets\/logo\.png has changed since this version was made/.test(swapped));
+  const big = new Uint8Array(randomBytes(1024 * 1024));
+  const t = performance.now();
+  const h = await hashBytes(big);
+  check(`hashBytes (Web Crypto) equals Node's sha256, and hashes 1 MB in ${(performance.now() - t).toFixed(1)} ms`, h === createHash('sha256').update(big).digest('hex'));
+  // the same content uploaded again is the same version
+  const again = addBundleVersion(on, Object.fromEntries(Object.entries(sample.files).map(([p, id]) => [p, { id, text: db.bundleFiles.find((f) => f.id === id)?.text }])), { note: 'again', createdBy: 'u1', created: '2026-11-29T13:00:00Z', problems: [] });
+  check('the same files uploaded again are the same version: nothing is added', again.existing && again.version.id === sample.id && again.db === on);
+  // the cost: drawing state cached per version and data, hashing once
+  const fresh = () => ({ ...on, documentBundles: on.documentBundles.map((v) => ({ ...v })), bundleFiles: [...on.bundleFiles] });
+  const cold: number[] = [];
+  for (let i = 0; i < 20; i++) { const d = fresh(); const t0 = performance.now(); activeBundleState(d); cold.push(performance.now() - t0); }
+  const warmDb = fresh();
+  activeBundleState(warmDb);
+  const t1 = performance.now();
+  for (let i = 0; i < 1000; i++) activeBundleState(warmDb);
+  const warm = (performance.now() - t1) / 1000;
+  cold.sort((x, y) => x - y);
+  console.log(`  activeBundleState on the sample version: ${cold[10].toFixed(2)} ms median when the bundle data changed (hashing and checking), ${(warm * 1000).toFixed(1)} µs when it didn't (cached)`);
+  check('drawing state is cached: unchanged data costs under 0.05 ms, changed data under 20 ms', warm < 0.05 && cold[10] < 20);
 }
 
 // ---- Download the kit, change it, upload it ----
