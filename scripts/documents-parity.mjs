@@ -8,10 +8,11 @@
 // byte. A sixth runs the app itself (its Vite dev server, on sample data): every sample document
 // that has a page is opened in its Document view in windows 1440 and 1024 px wide, and the paper in
 // the app's sealed frame (src/components/DocumentFrame.tsx) must equal the reference's paper pixel
-// for pixel; Print / PDF's frame is printed with page.pdf() and must equal the reference's PDF; and
-// the first document and every print must not wait on, or print without, Inter. The frame's guard
-// is pinned, and a hostile template inside it must run nothing and reach no server but the app's
-// font files. The reference's files are pinned by their sha256 in scripts/reference.sha256, and the
+// for pixel, where main put it (scripts/documents-paper.mjs); Print / PDF's frame, and the app's
+// page itself (the browser's own Print, light and dark), are printed with page.pdf() and must equal
+// the reference's PDF; and the first document and every print must not wait on, or print without,
+// Inter. The frame's guard is pinned, and a hostile template inside it must run nothing, reach no
+// server but the app's font files, and never reach the app's page through its print copy. The reference's files are pinned by their sha256 in scripts/reference.sha256, and the
 // documents drawn by theirs in scripts/documents.sha256. Controls prove the comparison can fail,
 // and checks keep the stylesheet, the view and the captures honest.
 //
@@ -38,6 +39,7 @@ import { inlineBundle } from '../src/documents/inline';
 import { STANDARD_FONTS } from '../src/documents/server/fonts';
 import { STANDARD as STANDARD_FILES } from '../src/documents/standard';
 import { documentView, VIEW_SCHEMA } from '../src/documents/view';
+import { PAPER_BOX } from './documents-paper.mjs';
 
 const ROOT = process.cwd();
 const REFERENCE = path.join(ROOT, 'scripts/reference');
@@ -410,7 +412,8 @@ const appDocs = samples.filter((d) => d.route);
 
 /**
  * The app's own dev server on sample data: no Supabase settings from the shell or any .env file.
- * It also serves /__frame-harness, a page that shows DocumentFrame alone with any model and bundle.
+ * It also serves /__frame-harness, a page that shows DocumentFrame and its PrintCopy, with the app's
+ * stylesheet and nothing else of it, with any model and bundle.
  */
 async function startApp() {
   for (const k of Object.keys(process.env)) if (k.startsWith('VITE_')) delete process.env[k];
@@ -419,13 +422,18 @@ async function startApp() {
     configureServer(s) {
       s.middlewares.use('/__frame-harness', async (req, res) => {
         const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Frame harness</title></head><body><div id="root"></div><script type="module">
-          import { createElement } from 'react'; import { createRoot } from 'react-dom/client';
+          import { createElement, Fragment } from 'react'; import { createRoot } from 'react-dom/client';
+          import '/src/styles.css';
           import * as frame from '/src/components/DocumentFrame.tsx';
-          const { DocumentFrame } = frame;
+          const { DocumentFrame, PrintCopy = () => null } = frame; // without one, the checks below say so
           window.fonts = frame.FONTS;
           const root = createRoot(document.getElementById('root'));
           let first; // one bundle for the page's life, so a second model patches the frame
-          window.show = (model, bundle) => root.render(createElement(DocumentFrame, { model, bundle: (first ??= bundle), title: 'Harness' }));
+          window.show = (model, bundle) => root.render(createElement(Fragment, null,
+            createElement(DocumentFrame, { model, bundle: (first ??= bundle), title: 'Harness' }),
+            createElement(PrintCopy, { model, bundle: first })));
+          // Standard's copy alone (no bundle given), as a document's page has it.
+          window.showCopy = (model) => createRoot(document.body.appendChild(document.createElement('div'))).render(createElement(PrintCopy, { model }));
         </script></body></html>`;
         res.setHeader('content-type', 'text/html').end(await s.transformIndexHtml('/__frame-harness', html));
       });
@@ -451,7 +459,10 @@ function framedPaper(page, label) {
     if (!paper || paper.getAttribute('aria-label') !== label || frame.style.visibility || doc.fonts.status !== 'loaded' || ![...doc.fonts].some((f) => f.status === 'loaded')) return null;
     if (Math.abs(frame.getBoundingClientRect().height - doc.documentElement.getBoundingClientRect().height) > 0.01) return null;
     const f = frame.getBoundingClientRect(), r = paper.getBoundingClientRect();
-    return { x: f.x + r.x + scrollX, y: f.y + r.y + scrollY, width: r.width, height: r.height, column: { x: f.x + 8 + scrollX, width: f.width - 16 } };
+    // Its box in the page's content column (inside its padding), to compare with main's (PAPER_BOX).
+    const detail = document.querySelector('main .page .detail');
+    const inColumn = detail && { left: f.x + r.x - detail.getBoundingClientRect().x - parseFloat(getComputedStyle(detail).paddingLeft), width: r.width };
+    return { x: f.x + r.x + scrollX, y: f.y + r.y + scrollY, width: r.width, height: r.height, column: { x: f.x + 8 + scrollX, width: f.width - 16 }, inColumn };
   }, label, { timeout: 15000 }).then((h) => h.jsonValue());
 }
 
@@ -465,8 +476,9 @@ async function clip(page, cdp, r, width) {
 /**
  * Opens every sample document that has a page in the app, in its Document view in a window `width`
  * wide, and compares the paper with the reference's paper in a window as wide. Returns the ones
- * that differ, and those whose page has anything written in as data: (on screen, the frame uses
- * the app's own font files).
+ * that differ, those whose paper is not where main put it (PAPER_BOX: the reference is drawn in a
+ * column as wide as the app's frame, so only those numbers know where the paper belongs), and those
+ * whose page has anything written in as data: (on screen, the frame uses the app's own font files).
  */
 async function appCaptures(browser, base, width) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -480,13 +492,17 @@ async function appCaptures(browser, base, width) {
   await page.goto(`${base}/`);
   await page.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
   const differing = [];
+  const misplaced = [];
   const inlined = [];
+  const expected = PAPER_BOX[width];
   for (const doc of appDocs) {
     const label = `${documentView(doc.model).name} document`;
     await page.setViewportSize({ width, height: 900 });
     await openPage(page, doc.route, 'Document');
     const paper = await framedPaper(page, label).catch(() => null);
     if (!paper) { differing.push(`${doc.id} (no document in the frame${errors.length ? `: ${errors.join('; ')}` : ''})`); continue; }
+    const at = paper.inColumn;
+    if (!expected || !at || Math.abs(at.left - expected.left) > 0.01 || Math.abs(at.width - expected.width) > 0.01) misplaced.push(`${doc.id} (${at ? `left ${at.left}, width ${at.width}` : 'no content column'})`);
     if (await page.evaluate(() => /url\(\s*['"]?data:/.test(document.querySelector('main iframe').contentDocument.head.innerHTML))) inlined.push(doc.id);
     const theirs = await step(`app ${width}`, () => clip(page, cdp, paper, width));
     // The paper's rounded corners show what is behind it: the app's page, so the reference's too.
@@ -508,7 +524,7 @@ async function appCaptures(browser, base, width) {
     }
   }
   await context.close();
-  return { differing, inlined };
+  return { differing, misplaced, inlined };
 }
 
 /** Goes to a page by the app's own navigation (no reload) and shows the view named `view`, or the first. */
@@ -575,6 +591,7 @@ async function appPrints(browser, base) {
   // Every kind, and the longest bill or budget, which prints on more than one page.
   const longest = appDocs.filter((d) => !kinds.includes(d)).sort((a, b) => JSON.stringify(b.model).length - JSON.stringify(a.model).length)[0];
   const differing = [], unfonted = [];
+  const references = new Map(); // the reference's PDF of each, for the browser's own Print below
   let pages = 0;
   for (const doc of [...kinds, longest]) {
     // From the record's own view, not the Document view: Print / PDF prints from any view.
@@ -590,6 +607,7 @@ async function appPrints(browser, base) {
     const theirs = await step('app print', () => pdfPage.pdf({ preferCSSPageSize: true, printBackground: true }));
     await pdfContext.unroute(`${base}/__printed`);
     const { bytes: ours } = await captureReference(reference, doc.model);
+    references.set(doc.id, ours);
     pages = Math.max(pages, pdfPages(ours));
     if (!samePdf(ours, theirs)) {
       fs.writeFileSync(path.join(DIFFS, `${doc.id}.app-print.reference.pdf`), ours);
@@ -601,6 +619,65 @@ async function appPrints(browser, base) {
   out.push([`Print / PDF from the app: ${tried - differing.length} of ${tried} documents (one of each kind, and one of ${pages} pages) print byte-identical to the reference's PDF, the dates Chrome stamps aside, titled as the tab is`, !differing.length && pages > 1, differing.join(', ') || `the longest printed ${pages} page(s)`]);
   out.push(['Print / PDF from the app: each printed in Inter, every font it asked for loaded before print()', !unfonted.length, unfonted.join('; ')]);
   await context.close();
+
+  // The browser's own Print (its menu, the share sheet), which prints the app's page: page.pdf() of
+  // the page itself, the same documents, in the light theme from the record's own view and in the
+  // dark one from the Document view, must equal the reference's PDF.
+  {
+    const off = [];
+    for (const mode of ['light', 'dark']) {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await ctx.addInitScript((m) => localStorage.setItem('bt-appearance', JSON.stringify({ mode: m })), mode);
+      const p = await ctx.newPage();
+      await p.goto(`${base}/`);
+      await p.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
+      if ((await p.evaluate(() => document.documentElement.dataset.mode)) !== mode) off.push(`the app is not in ${mode} mode`);
+      for (const doc of [...kinds, longest]) {
+        if (!references.has(doc.id)) continue; // reported above
+        await openPage(p, doc.route, mode === 'light' ? null : 'Document');
+        const label = `${documentView(doc.model).name} document`;
+        const copied = await p.waitForFunction((label) => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc')?.getAttribute('aria-label') === label, label, { timeout: 5000 }).then(() => true, () => false);
+        if (!copied) { off.push(`${doc.id} ${mode} (no copy of it on the page)`); continue; }
+        // Printed once the page has drawn, as a person prints it. Printed while the frame was still
+        // loading, Chrome sometimes printed the copy in a fallback font (in 4 of 26 runs; a second
+        // page.pdf() a moment later printed it in Inter); waiting for the frame, in 0 of 15.
+        if (mode === 'dark' && !(await framedPaper(p, label).catch(() => null))) { off.push(`${doc.id} ${mode} (no document in the frame)`); continue; }
+        const fonts = await p.evaluate(async (name) => { document.title = name; await document.fonts.ready; return [...document.fonts].filter((f) => f.status !== 'unloaded').map((f) => `${f.family} ${f.unicodeRange.slice(0, 12)} ${f.status}`).join(', '); }, doc.model.name);
+        const theirs = await step('app menu print', () => p.pdf({ preferCSSPageSize: true, printBackground: true }));
+        const ours = references.get(doc.id);
+        if (!samePdf(ours, theirs)) {
+          fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.reference.pdf`), ours);
+          fs.writeFileSync(path.join(DIFFS, `${doc.id}.menu-print-${mode}.app.pdf`), theirs);
+          off.push(`${doc.id} ${mode} (${pdfPages(ours)} pages against ${pdfPages(theirs)}; the page's fonts: ${fonts || 'none'})`);
+        }
+      }
+      if (mode === 'light') {
+        // An edit reaches the copy when the browser is idle, and at once when printing starts.
+        await openPage(p, '/budgets/bud-j2', 'Document');
+        await p.waitForFunction(() => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc'), null, { timeout: 5000 }).catch(() => {});
+        const stale = await p.evaluate(async () => {
+          if (!document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('body')) return ['no copy of it on the page'];
+          const copy = () => document.querySelector('body > .doc-print').shadowRoot.querySelector('body').textContent;
+          const frame = () => document.querySelector('main iframe').contentDocument.body.textContent;
+          const box = [...document.querySelectorAll('main label')].find((l) => l.textContent.trim() === 'Show quantities')?.querySelector('input');
+          if (!box || box.disabled) return ['no Show quantities to click'];
+          const problems = [];
+          const before = copy();
+          box.click();
+          if (copy() !== before) problems.push('the copy was redrawn in the edit\'s own task');
+          dispatchEvent(new Event('beforeprint'));
+          if (copy() !== frame()) problems.push('printing started and the copy was not the frame\'s document');
+          box.click();
+          await new Promise((r) => setTimeout(r, 1500));
+          if (copy() !== frame()) problems.push('1.5 s after an edit the copy was not the frame\'s document');
+          return problems;
+        });
+        off.push(...stale.map((x) => `bud-j2: ${x}`));
+      }
+      await ctx.close();
+    }
+    out.push([`the browser's own Print: page.pdf() of the app's page, ${kinds.length + 1} documents in light (from the record's own view) and dark (from the Document view), byte-identical to the reference's PDF, the dates Chrome stamps aside; an edit reaches its copy`, !off.length, off.join(', ')]);
+  }
 
   // The first document of a session, with every font file the app hasn't already loaded held back 10 s.
   {
@@ -737,6 +814,22 @@ async function hostile(browser, base) {
       background: getComputedStyle(document.body).backgroundColor,
     };
   }).catch((e) => ({ error: e.message }));
+  // The app's page itself, every shadow root in it included, must hold nothing of the template;
+  // printed, it shows only the note that says to use Print / PDF. Then Standard's copy, shown the
+  // same way, proves the search reaches into shadow roots.
+  const inPage = () => page.evaluate(() => {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) for (const e of roots[i].querySelectorAll('*')) if (e.shadowRoot) roots.push(e.shadowRoot);
+    const text = roots.map((r) => (r === document ? r.body : r).textContent).join('\n');
+    return { template: roots.some((r) => r.querySelector('#hostile, .hostile-overlay')) || /OVERLAY|Plain link/.test(text), documents: roots.filter((r) => r.querySelector('.budget-doc')).length };
+  });
+  const untrusted = await inPage().catch((e) => ({ error: e.message }));
+  await page.emulateMedia({ media: 'print' });
+  const printedNote = await page.evaluate(() => [...document.body.children].filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.textContent.trim())).catch((e) => [e.message]);
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate((m) => window.showCopy(m), model);
+  const trusted = await page.waitForFunction(() => [...document.querySelectorAll('body > .doc-print')].some((e) => e.shadowRoot?.querySelector('.budget-doc')), null, { timeout: 5000 })
+    .then(inPage, (e) => ({ error: e.message }));
   await context.close();
   evil.close();
   return [
@@ -747,6 +840,9 @@ async function hostile(browser, base) {
       ours.every((u) => u.startsWith(FONTS)) && !ours.some((u) => u.includes('/api/')), ours.join(', ')],
     ['each link and the form were clicked, and the page and the frame stayed where they were, and nothing opened', !unclicked.length && state.top === '/__frame-harness' && state.frameUrl === 'about:srcdoc' && !popups.length, `${unclicked.length ? `could not click ${unclicked.join(', ')}; ` : ''}${state.top} ${state.frameUrl} ${popups.join(', ')}`],
     ['its styles stayed inside the frame', state.background === 'rgba(0, 0, 0, 0)', state.background],
+    ['its PrintCopy put none of it in the app\'s page (drawableInApp: only the built-in Standard), shadow roots included, and printed the page prints only "use the Print / PDF button"; Standard\'s copy, shown the same way, is found in its shadow root',
+      untrusted.template === false && printedNote.length === 1 && /Print \/ PDF button/.test(printedNote[0]) && trusted.documents === 1,
+      `untrusted ${JSON.stringify(untrusted)}, printed ${JSON.stringify(printedNote)}, Standard ${JSON.stringify(trusted)}`],
   ];
 }
 
@@ -890,8 +986,10 @@ check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expecte
 const keepBudgets = keepFailed.filter((id) => ['proposal', 'change-order'].includes(docs.find((d) => d.id === id).kind)).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} proposals and change orders and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
 check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} documents tried, one of each kind, differ at 768 px (${colourFailed.length} differ)`, colourFailed.length === colourDocs.size);
-for (const [width, { differing, inlined }] of Object.entries(app).reverse()) {
+for (const [width, { differing, misplaced, inlined }] of Object.entries(app).reverse()) {
   check(`app ${width}: ${appDocs.length - differing.length} of ${appDocs.length} sample documents with a page at 0 differing pixels inside the paper, in the app's frame`, appDocs.length > 0 && !differing.length, differing.slice(0, 8).join(', '));
+  const box = PAPER_BOX[width];
+  check(`app ${width}: in all ${appDocs.length} the paper is where main put it, ${box?.left} px into the page's content column and ${box?.width} px wide (scripts/documents-paper.mjs)`, appDocs.length > 0 && !misplaced.length, misplaced.slice(0, 8).join(', '));
   check(`app ${width}: nothing is written in as data: on screen, in any of the ${appDocs.length} documents' frames`, !inlined.length, inlined.slice(0, 8).join(', '));
 }
 for (const [what, ok, detail] of prints) check(what, ok, detail);

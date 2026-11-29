@@ -2,7 +2,9 @@
 # Tries to fool `npm run test:documents`. Each attempt makes one edit that changes how a document
 # looks (in a template, the view, Standard's CSS, the app's frame, or the app's formatting helpers
 # that the reference once shared), runs the guard, and puts the files back. The guard must fail on
-# every attempt; the script exits 1 if any attempt passes.
+# every attempt. An attempt whose edit doesn't apply is dead, which proves nothing, so it fails the
+# script as loudly as one that fools the guard. The last line counts them; the script exits 1 unless
+# every attempt was caught.
 #
 # Out of scope, and so not attempted: rules for a dark colour scheme (prefers-color-scheme: dark) or
 # for hover. Documents render black on white and are printed or saved, not hovered, and the guard
@@ -14,7 +16,7 @@ cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "Needs a clean working tree: it edits files and restores them."; exit 2; }
 logs=$(mktemp -d)
 style=src/documents/standard/style.css
-fooled=0
+caught=0 fooled=0 dead=0
 
 # attempt <name> <file> <perl substitution> [command run after the edit] [second file] [its substitution]
 attempt() {
@@ -23,18 +25,18 @@ attempt() {
   cp "$file" "$logs/file.bak"; cp "$style" "$logs/style.bak"
   [ -n "$file2" ] && cp "$file2" "$logs/file2.bak"
   perl -0pi -e "$expr" "$file"
-  if cmp -s "$file" "$logs/file.bak"; then echo "$name: the edit did not apply"; fooled=1; return; fi
+  if cmp -s "$file" "$logs/file.bak"; then echo "$name: DEAD, its edit did not apply to $file"; dead=$((dead + 1)); return; fi
   if [ -n "$file2" ]; then
     perl -0pi -e "$expr2" "$file2"
-    if cmp -s "$file2" "$logs/file2.bak"; then echo "$name: the second edit did not apply"; cp "$logs/file.bak" "$file"; fooled=1; return; fi
+    if cmp -s "$file2" "$logs/file2.bak"; then echo "$name: DEAD, its second edit did not apply to $file2"; cp "$logs/file.bak" "$file"; dead=$((dead + 1)); return; fi
   fi
   [ -n "$after" ] && eval "$after" > /dev/null
   npm run test:documents > "$logs/$name.log" 2>&1
   local rc=$?
   cp "$logs/file.bak" "$file"; cp "$logs/style.bak" "$style"
   [ -n "$file2" ] && cp "$logs/file2.bak" "$file2"
-  if [ $rc -eq 0 ]; then echo "$name: FOOLED, the guard passed"; fooled=1
-  else echo "$name: caught (exit $rc): $( (grep -m1 '^✗' "$logs/$name.log" || grep -m1 -E 'Error|error' "$logs/$name.log") | cut -c1-160)"; fi
+  if [ $rc -eq 0 ]; then echo "$name: FOOLED, the guard passed"; fooled=$((fooled + 1))
+  else echo "$name: caught (exit $rc): $( (grep -m1 '^✗' "$logs/$name.log" || grep -m1 -E 'Error|error' "$logs/$name.log") | cut -c1-160)"; caught=$((caught + 1)); fi
 }
 only=("$@")
 
@@ -67,13 +69,18 @@ attempt style-reset $style 's/box-sizing: border-box;\n  margin: 0;/box-sizing: 
 attempt app-money-no-cents src/model.ts 's/minimumFractionDigits: cents \? 2 : 0, maximumFractionDigits: cents \? 2 : 0/minimumFractionDigits: 0, maximumFractionDigits: 0/'
 attempt app-longdate-short src/core/documents/model.ts "s/month: 'long'/month: 'short'/"
 # A rule that only bites between the phone and the desktop widths.
-attempt clamp-6vw $style 's/padding: clamp\(24px, 5vw, 56px\);/padding: clamp(24px, 6vw, 56px);/'
+attempt clamp-6vw $style 's/padding: clamp\(24px, calc\(5 \* var\(--bd-vw, 1vw\)\), 56px\);/padding: clamp(24px, calc(6 * var(--bd-vw, 1vw)), 56px);/'
 attempt screen-tablet-only $style 's/(\@media \(max-width: 560px\) \{)/\@media screen and (min-width: 600px) and (max-width: 1100px) { .budget-doc .bd-company { color: red; } }\n$1/'
 # Print: a table row left free to split across two pages.
 attempt no-row-break-avoid $style 's/  \.budget-doc \.bd-lines tr \{ break-inside: avoid; \}\n//'
 # The app's frame: narrower than the page's column (so the paper's padding shrinks), and allowed to run scripts.
 attempt frame-narrower src/components/DocumentFrame.tsx 's/w-\[calc\(100%\+16px\)\]/w-[calc(100%-160px)]/'
 attempt frame-scripts src/components/DocumentFrame.tsx "s/DOCUMENT_SANDBOX = 'allow-same-origin allow-modals'/DOCUMENT_SANDBOX = 'allow-same-origin allow-modals allow-scripts'/"
+# The browser's own Print: no copy on the page, any bundle's HTML let into the app's page, the paper's
+# edge left dark in dark mode.
+attempt print-copy-gone src/components/DocPage.tsx 's/\n\s*<PrintCopy model=\{doc\} \/>//'
+attempt print-copy-any-bundle src/components/DocumentFrame.tsx 's/return bundle === SCREEN;/return true;/'
+attempt print-copy-dark-edge src/styles.css 's/  :root:has\(> body > \.doc-print\) \{ color-scheme: light !important; \}\n//'
 # The reference edited the same way as Standard (or as the app it is generated from).
 attempt reference-and-template scripts/reference/DocumentView.tsx 's/License #\{/License No. {/' '' $T 's/License #<!---->/License No. <!---->/'
 attempt reference-and-standard-css scripts/reference/assets/index-Bij7tYVi.css 's/\.budget-doc \.bd-title\{margin:4px 0 6px;font-size:16px/.budget-doc .bd-title{margin:4px 0 6px;font-size:17px/' '' $style 's/\.budget-doc \.bd-title \{ font-size: 16px;/.budget-doc .bd-title { font-size: 17px;/'
@@ -81,4 +88,5 @@ attempt reference-and-app-money scripts/reference/format.ts 's/maximumFractionDi
 attempt reference-font-swap scripts/reference/assets/inter-latin-wght-normal-Dx4kXJAl.woff2 's/^/x/' 'cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-italic.woff2 scripts/reference/assets/inter-latin-wght-normal-Dx4kXJAl.woff2'
 
 rm -rf "$logs"
-exit $fooled
+echo "$caught caught, $fooled fooled, $dead dead"
+[ $fooled -eq 0 ] && [ $dead -eq 0 ]
