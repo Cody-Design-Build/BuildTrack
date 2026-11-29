@@ -1,9 +1,13 @@
 import { definePluginBase } from '../sdk';
-import { bidCostEntries, dropUnawardedBills, whyNotUndoAward } from './bids';
+import { bidCostEntries, dropUnawardedBills, packageLabel, PACKAGE_STATUS_COLOR, whyNotUndoAward } from './bids';
+import { bidPackageDocument } from './document';
 import { sampleBids } from './sample';
 import type { Bid, BidPackage, BidsDb } from './types';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import { partyName } from '../../model';
+
+/** A bid in words, naming its package so two bids from one vendor differ: "Bid from Summit Electric on Electrical rough-in". */
+const bidLabel = (b: Bid, db: BidsDb) => `Bid from ${partyName(db, b.vendorId) || 'a vendor'} on ${db.bidPackages.find((p) => p.id === b.packageId)?.title ?? 'a bid package'}`;
 
 export default definePluginBase<BidsDb>({
   id: 'buildtrack.bids',
@@ -17,7 +21,7 @@ export default definePluginBase<BidsDb>({
     {
       collection: 'bids',
       links: (b: Bid, db) => [{ collection: 'bidPackages', id: b.packageId }, ...jobRef(b.jobId), ...partyRef(db, b.vendorId)],
-      label: (b: Bid, db) => `Bid from ${partyName(db, b.vendorId) || 'a vendor'}`,
+      label: (b: Bid, db) => bidLabel(b, db as BidsDb),
       href: (b: Bid) => `/bids/${b.packageId}`,
     },
   ],
@@ -34,6 +38,28 @@ export default definePluginBase<BidsDb>({
   whyNotUndo: whyNotUndoAward,
   afterUndo: dropUnawardedBills,
   costEntries: bidCostEntries,
+  fileUses: (db) => [
+    ...db.bidPackages.flatMap((p) => p.attachments.map((file) => ({ file, record: { collection: 'bidPackages', id: p.id }, kind: 'Bid packages', jobId: p.jobId, label: p.title, href: `/bids/${p.id}` }))),
+    ...db.bids.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bids', id: b.id }, kind: 'Bids', jobId: b.jobId, partyId: b.vendorId, label: bidLabel(b, db), href: `/bids/${b.packageId}` }))),
+  ],
+  documentKinds: [{
+    id: 'bid-package',
+    label: 'Bid package',
+    plural: 'Bid packages',
+    collection: 'bidPackages',
+    build: bidPackageDocument,
+    // sent to several vendors, so with nobody in particular; it has no amount of its own
+    refs: (_db, packages: BidPackage[]) =>
+      packages.map((p) => ({
+        name: packageLabel(p),
+        title: p.title,
+        partyId: '',
+        status: p.status,
+        color: PACKAGE_STATUS_COLOR[p.status],
+        date: (p.statusDates?.['Out for bid'] ?? p.updated).slice(0, 10),
+        href: `/bids/${p.id}`,
+      })),
+  }],
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)
   removeParty: (d, id) => ({

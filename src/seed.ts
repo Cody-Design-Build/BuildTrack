@@ -26,6 +26,9 @@ export const NOTABLE: Notable[] = notableOf(PLUGIN_BASES);
 /** The `describe` hooks of core areas and plugins, in that order, for history's descriptions (src/core/history/describe.ts). */
 export const DESCRIBERS: ((entry: RecordChange, db: Db) => string | undefined)[] = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.describe ? [p.describe] : []));
 
+/** How plugins name their lists' records in plain words (`collectionNotes`), for history: "fileTaggings" → tags on files, tag on a file. */
+export const LIST_WORDS = new Map(PLUGIN_BASES.flatMap((p) => p.collectionNotes ?? []).map((n) => [n.key as string, { label: n.label, one: n.one }]));
+
 /** The undo hooks of core areas and plugins, for src/core/history/undo.ts: reasons to refuse, and what to recompute after. */
 export const UNDO_RULES = {
   whyNot: [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => (p.whyNotUndo ? [p.whyNotUndo] : [])) as ((db: Db, change: ChangeToUndo) => string | undefined)[],
@@ -65,7 +68,8 @@ export function readyDb(saved: unknown): Db {
     }
     db = next as unknown as Db;
   }
-  return db;
+  // the placeholder `docs` list held only sample rows: emptied, so the next save deletes them
+  return db.docs.length ? { ...db, docs: [] } : db;
 }
 
 /** The sample data: the core records plus every core area's and plugin's samples. */

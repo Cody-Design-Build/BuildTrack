@@ -2,11 +2,14 @@
 // markup), as much detail as the budget's display setting allows, and lines to sign.
 import { linePrice } from '../../model';
 import type { Db } from '../../data';
-import { DEFAULT_DISPLAY, type Budget, type BudgetLine } from '../money-in/types';
+import { DEFAULT_DISPLAY, type Budget, type BudgetDisplay, type BudgetLine } from '../money-in/types';
 import { approvedBefore, budgetLabel, totals } from '../money-in/budgets';
 import { companyOf, localYmd, partyOf, projectOf, type DocBody, type DocRow, type DocumentModel } from './model';
 
 const qty = (l: BudgetLine) => `${Number.isInteger(l.quantity) ? l.quantity : l.quantity.toFixed(2)} ${l.unit}`.trim();
+
+/** Whether the document shows each line's quantity: when asked to, unless it prices whole groups (which list their lines by name only). */
+export const showsQuantities = (display: BudgetDisplay) => display.quantities && display.detail !== 'groups';
 
 export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const display = budget.display ?? DEFAULT_DISPLAY;
@@ -20,8 +23,8 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const approved = approvedOn && budget.status === 'Approved' ? localYmd(approvedOn) : undefined;
   const before = isCO ? approvedBefore(db, budget) : 0;
 
+  const showQty = showsQuantities(display);
   const table = (): DocBody => {
-    const showQty = display.detail === 'lines' && display.quantities;
     return {
       kind: 'table',
       columns: [{ label: 'Description', type: 'text' }, ...(showQty ? [{ label: 'Qty', type: 'quantity' as const }] : []), { label: 'Amount', type: 'money' }],
@@ -39,7 +42,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   };
 
   return {
-    kind: 'budget',
+    kind: isCO ? 'change-order' : 'proposal',
     name: budgetLabel(budget),
     type: budget.kind,
     stamp: budget.status === 'Draft' || budget.status === 'Void' || budget.status === 'Declined' ? budget.status : undefined,
@@ -58,7 +61,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
     body: !lines.length
       ? { kind: 'empty', text: 'No line items yet.' }
       : display.detail === 'total'
-        ? { kind: 'scope', groups: groups.map((g) => ({ name: g, items: inGroup(g).map((l) => ({ name: l.name, quantity: display.quantities ? qty(l) : undefined, description: l.description || undefined })) })) }
+        ? { kind: 'scope', groups: groups.map((g) => ({ name: g, items: inGroup(g).map((l) => ({ name: l.name, quantity: showQty ? qty(l) : undefined, description: l.description || undefined })) })) }
         : table(),
     totals: isCO
       ? [

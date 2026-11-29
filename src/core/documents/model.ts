@@ -81,10 +81,8 @@ export interface DocTotal {
   grand?: true;
 }
 
-export type DocumentKind = 'bill' | 'invoice' | 'budget' | 'bid-request';
-
 export interface DocumentModel {
-  kind: DocumentKind;
+  kind: string; // its kind's id (src/core/documents/kinds.ts): 'proposal', 'invoice'…
   name: string; // what the document is called, e.g. "Bill 12-3"
   type: string; // the kind of document, printed large: "Bill", "Invoice", "Change Order"
   stamp?: string; // a status across the corner: Draft, Paid, Void…

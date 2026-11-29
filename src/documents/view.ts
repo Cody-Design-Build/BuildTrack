@@ -122,10 +122,10 @@ export const VIEW_SCHEMA: Schema<DocumentViewData> = {
 };
 
 /**
- * Whether the totals and closing are kept together on one printed page. Every kind but a budget
- * (proposals and change orders) is, as the React renderer decided.
+ * Whether the totals and closing are kept together on one printed page. Every kind but a proposal
+ * or a change order is, as the React renderer decided.
  */
-const keepsClosingTogether = (kind: DocumentModel['kind']) => kind !== 'budget';
+const keepsClosingTogether = (kind: DocumentModel['kind']) => kind !== 'proposal' && kind !== 'change-order';
 
 const cents = (n: number) => money(n, true);
 const numeric = (c: DocColumn) => c.type !== 'text' && c.type !== 'note';

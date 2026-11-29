@@ -5,10 +5,11 @@
 // sees the same modules. <PluginChoicesSync> in main.tsx passes them in here.
 import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
-import type { CostEntry, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
+import type { CostEntry, FileUse, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
+import type { DocumentKind } from '../core/documents/kinds';
 
 let builtIn: Plugin[] = [];
 let installed: Plugin[] = [];
@@ -126,6 +127,13 @@ export function waiting(db: Db, list: WaitingList): WaitingItem[] | undefined {
 export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
   return on().flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
 }
+
+/** Every fileUses/v1 entry from the plugins that are on: each stored file, once per record that holds it. */
+export function fileUses(db: Db): FileUse[] {
+  return on().flatMap((p) => p.fileUses?.(db) ?? []);
+}
+/** Every documents/v1 kind from the plugins that are on (in a component, pass usePlugins() so the list follows them). */
+export const documentKinds = (plugins: Pick<Plugin, 'documentKinds'>[] = on()): DocumentKind[] => plugins.flatMap((p) => p.documentKinds ?? []);
 
 /** How far along a job is: what a plugin that's on says (the schedule), otherwise the job's own figure. */
 export function jobProgress(db: Db, job: { id: string; progress: number }): number {

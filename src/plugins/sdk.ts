@@ -7,11 +7,13 @@
 // To change how something works, change (or replace) its plugin. See src/plugins/README.md.
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { Account, Db, Job } from '../data';
+import type { Account, Db, Job, StoredFile } from '../data';
 import type { Payable } from '../core/payable';
-import type { Notable } from '../core/notes/types';
+import type { Notable, RecordRef } from '../core/notes/types';
 import type { RecordChange } from '../core/history/types';
 import type { ChangeToUndo } from '../core/history/undo';
+import type { DocumentKind } from '../core/documents/kinds';
+import type { DataSource } from '../core/documents/data';
 
 export interface PluginNavItem {
   to: string;
@@ -64,6 +66,15 @@ export interface QuickAddItem {
   icon: LucideIcon;
   order: number;
   component: ComponentType<{ onClose: () => void }>;
+}
+
+/** A page in Settings, beside General, Plugins and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
+export interface SettingsPage {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  order: number; // General is 10, Members 20, Appearance 30, Plugins 40, Agents 50, Data 60
+  component: ComponentType;
 }
 
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
@@ -119,6 +130,20 @@ export interface ScopeLine {
   cost: number; // our cost, never shown to bidders
 }
 
+/**
+ * Contract fileUses/v1: a stored file one of a plugin's records holds (a bill's attachment, a
+ * proposal's signed copy), for the Files page. One entry per file per record.
+ */
+export interface FileUse {
+  file: StoredFile;
+  record: RecordRef;
+  kind: string; // the kind of record, plural, which the Files page groups by: 'Bills'
+  jobId?: string;
+  partyId?: string; // the vendor or customer
+  label: string; // the record's name, e.g. 'Bill 1042'
+  href: string; // its page
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -159,8 +184,12 @@ export interface Plugin<D extends Db = Db> {
    * installed plugin's own lists are named after it: 'acme.punch-list' keeps 'acme.punch-list.items'.
    */
   collections?: (keyof D | (string & {}))[];
-  /** Its own lists in plain words, for Settings → Data: each row after the one named `after`, else after core's. */
-  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; what: string; after?: keyof D & string }[];
+  /**
+   * Its own lists in plain words, for Settings → Data: each row after the one named `after`, else
+   * after core's. History names their records with `label` (plural) and `one` (a single record),
+   * when `one` isn't just `label` less its last s: "tags on files", "tag on a file".
+   */
+  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; one?: string; what: string; after?: keyof D & string }[];
   /**
    * Installed plugins only: the company's records it reads, and the ones it may change, besides
    * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
@@ -195,6 +224,8 @@ export interface Plugin<D extends Db = Db> {
   homeLists?: PageSlot<object>[];
   /** Entries in Home's New menu. */
   quickAdd?: QuickAddItem[];
+  /** Pages in Settings. */
+  settingsPages?: SettingsPage[];
 
   /**
    * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
@@ -207,10 +238,16 @@ export interface Plugin<D extends Db = Db> {
   waiting?: Partial<Record<WaitingList, (db: D) => WaitingItem[]>>;
   /** scope/v1: a job's lines that can be copied into other documents. */
   scopeGroups?(db: D, jobId: string): ScopeGroup[];
+  /** documents/v1: the kinds of document its records make (src/core/documents/kinds.ts). */
+  documentKinds?: DocumentKind<D, any>[]; // each kind has its own type of record
+  /** sources/v1: named data its rules give, already formatted, for a company's own pages (src/core/documents/data.ts). */
+  dataSources?: DataSource<D>[];
   /** How far along a job is (0 to 100), when this plugin knows better than the job's own figure. */
   jobProgress?(db: D, jobId: string): number | undefined;
   /** Its kinds of record that take notes, and whether each takes an About (src/core/notes/). */
   notable?: Notable[];
+  /** fileUses/v1: the stored files its records hold, one entry per file per record. */
+  fileUses?(db: D): FileUse[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.
@@ -248,7 +285,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

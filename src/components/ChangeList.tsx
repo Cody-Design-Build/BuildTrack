@@ -53,8 +53,8 @@ export function ChangeList({ filter, empty, records = false, runs = false, run }
   const changes = useMemo(() => groupChanges(entries, db), [entries, db]);
   const actor = useUndoActor();
   const toUndo = useMemo(() => new Map(changesToUndo(entries, db).map((c) => [c.id, c])), [entries, db]);
-  // one record's history, or one kind of record's, holds only some of each change's rows
-  const undo = { complete: run !== undefined || (!filter.record && !filter.collection), actor, onUndone: () => setVersion((v) => v + 1) };
+  // one record's history, a file's, or one kind of record's, holds only some of each change's rows
+  const undo = { complete: run !== undefined || (!filter.record && !filter.idsStarting && !filter.collection), actor, onUndone: () => setVersion((v) => v + 1) };
   const blocks = useMemo((): Block[] => (runs || run ? runBlocks(changes) : changes.map((c) => ({ changes: [c] }))), [runs, run, changes]);
   // a run that reaches the oldest change loaded may go on in the next page
   const more = load.kind === 'ready' && load.more;

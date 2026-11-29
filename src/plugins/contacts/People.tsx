@@ -6,9 +6,9 @@ import { JobLinkForm, MembershipForm, PersonForm } from '../../components/Forms'
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
 import { useSlot } from '../registry';
+import { PartyDocuments } from './PartyDocuments';
 import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
-import { money } from '../../model';
 import type { JobLink, Membership, Person } from '../../data';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { StatusDot } from '../../components/Status';
 
 function PersonDetail({ person }: { person: Person }) {
-  const { db } = useStore();
   const L = useLookups();
   const party = L.party.get(person.id)!;
   const [editing, setEditing] = useState(false);
@@ -27,7 +26,6 @@ function PersonDetail({ person }: { person: Person }) {
   const [jobLink, setJobLink] = useState<JobLink | 'new' | null>(null);
   const memberships = L.accountsOf.get(person.id) ?? [];
   const links = L.linksByParty.get(person.id) ?? [];
-  const docs = db.docs.filter((d) => d.partyId === person.id);
   const actions = useSlot('partyActions');
   const sections = useSlot('partySections');
 
@@ -112,16 +110,7 @@ function PersonDetail({ person }: { person: Person }) {
 
             {/* Documents takes the whole row unless a plugin adds a section beside it */}
             <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', sections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
-              <Section title="Documents" count={docs.length}>
-                {docs.length === 0 && <Empty>No documents</Empty>}
-                {docs.map((d) => (
-                  <Row key={d.id}>
-                    <span className="truncate text-sm font-medium text-foreground">{d.kind} {d.number}</span>
-                    <span className="text-xs text-muted-foreground">{d.status}</span>
-                    <span className="ml-auto text-sm tabular-nums">{d.amount ? money(d.amount) : ''}</span>
-                  </Row>
-                ))}
-              </Section>
+              <PartyDocuments partyId={person.id} />
               {sections.map(({ id, component: C }) => <C key={id} partyId={person.id} />)}
             </div>
           </div>

@@ -1,6 +1,10 @@
 import { definePluginBase } from '../sdk';
-import { invoiceLabel, invoicePayable, unpaidInvoices } from '../../core/money-in/invoices';
+import { todayYmd } from '../../model';
+import { linesByBudget } from '../../core/money-in/budgets';
+import { invoiceLabel, invoicePayable, invoiceStage, invoiceTotals, STAGE_COLOR, unpaidInvoices } from '../../core/money-in/invoices';
 import { jobRef, partyRef } from '../../core/notes/notes';
+import { invoiceDocument } from '../../core/documents/invoice';
+import { billingSummary } from '../../core/money-in/sources';
 import type { Invoice } from '../../core/money-in/types';
 
 export default definePluginBase({
@@ -12,6 +16,22 @@ export default definePluginBase({
   notable: [{ collection: 'invoices', links: (i: Invoice, db) => [...jobRef(i.jobId), ...partyRef(db, i.partyId)], label: (i: Invoice) => invoiceLabel(i), href: (i) => `/invoices/${i.id}` }],
   payable: invoicePayable,
   waiting: { unpaidInvoices },
+  documentKinds: [{
+    id: 'invoice',
+    label: 'Invoice',
+    plural: 'Invoices',
+    collection: 'invoices',
+    build: invoiceDocument,
+    refs: (db, invoices: Invoice[]) => {
+      const byBudget = linesByBudget(db);
+      const today = todayYmd();
+      return invoices.map((i) => {
+        const status = invoiceStage(db, i, byBudget, today);
+        return { name: invoiceLabel(i), title: i.title, partyId: i.partyId, status, color: STAGE_COLOR[status], date: i.date, amount: invoiceTotals(db, i, byBudget).amount, href: `/invoices/${i.id}` };
+      });
+    },
+  }],
+  dataSources: [billingSummary],
   skills: [
     {
       name: 'progress-billing',

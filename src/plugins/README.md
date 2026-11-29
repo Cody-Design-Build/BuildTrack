@@ -48,9 +48,13 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `homeStats`       | Figures at the top of Home (render a `<Stat>`)                          |
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
+| `settingsPages`   | Pages in Settings (`label`, `icon`, `order` among General 10 … Data 60, and the page) |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
+| `fileUses`        | Its share of the **fileUses/v1** contract: the stored files its records hold (below) |
+| `documentKinds`   | Its share of the **documents/v1** contract: kinds of document (below)   |
+| `dataSources`     | Its share of the **sources/v1** contract: named data for documents (below) |
 | `payable`         | Its documents take payments (`src/core/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
@@ -96,6 +100,34 @@ any of them can be rewritten without touching the others.
 price. Budgets provides each live budget's lines; Bids reads them with `scopeGroups(db, jobId)`
 to import items into a bid package.
 
+**fileUses/v1** (`FileUse`): a stored file one of a plugin's records holds, once per record, with
+the kind of record (which the Files page groups by), its name, job, party and page. Bills provides
+bills' attachments, Bids its packages' attachments and bids' quotes, and Budgets signed copies; the
+Files plugin reads them with `fileUses(db)` and never reads their lists. A plugin whose records
+hold files provides both this and `filesInUse`: this lists them while it's on, `filesInUse` keeps
+them whether it's on or off.
+
+**documents/v1** (`DocumentKind`, `src/core/documents/kinds.ts`): a kind of document its records
+make. Budgets registers `proposal` and `change-order`, Invoices `invoice`, Bills `bill` and Bids
+`bid-package`; each says which list its records are in, how to build its `DocumentModel`, and
+how its records appear in a list (`refs`: name, party, status and amount, by its own rules). The Documents
+page, a job's Documents tab and the Documents on a person's or company's page list them all with
+`documentRefs(db, documentKinds(plugins))`, so a kind whose plugin is off isn't listed or offered.
+`findDocument` finds one by kind and id or number. A kind's id is stable: filters use it, and
+`DocumentModel.kind` is set to it.
+
+**sources/v1** (`DataSource`, `src/core/documents/data.ts`): named data a company's own document
+pages can show, worked out by the rules of whoever knows the facts. Budgets offers `scope_by_area`
+and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
+`schedule_milestones`, and core `signatures`. Each says what it holds in `fields` (text, a list of
+rows or a group) and returns exactly that, every value a string already formatted the way documents
+format it, so a template never formats or computes. `build(db, at)` is given the job and, when
+there is one, the document with its model built once (`dataAt`); it returns undefined when it needs
+a document it wasn't given. `dataSources(plugins)` lists core's and those of the plugins that are
+on. Merge fields (`mergeFields`, `src/core/documents/merge.ts`) are the facts any page can name
+(`company`, `customer`, `party`, `job` with its About, `document`, `today`, `sender`), described by
+`MERGE_FIELDS` the same way. Agents read both with `document_data`.
+
 ## Who owns which data
 
 Data more than one plugin needs is core's: it's in the `Db` type (`src/data.ts`) and anything
@@ -112,8 +144,8 @@ can read it. Data only one plugin needs is that plugin's alone:
   Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
   saved and synced like core's.
 
-The Schedule owns `scheduleEntries`, Tasks owns `tasks` and Bids owns `bidPackages` and `bids`
-this way. Job costing
+The Schedule owns `scheduleEntries`, Tasks owns `tasks`, Bids owns `bidPackages` and `bids`, and
+Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs` this way. Job costing
 gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was
 made against: core's bill rules carry that field but never read Bids' lists.
 

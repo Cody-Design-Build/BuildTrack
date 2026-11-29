@@ -1,7 +1,35 @@
 import { definePluginBase } from '../sdk';
-import { budgetCostEntries, budgetLabel, budgetScopeGroups, unsignedBudgets } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, budgetCostEntries, budgetLabel, budgetScopeGroups, linesByBudget, totals, unsignedBudgets } from '../../core/money-in/budgets';
 import { jobRef, partyRef } from '../../core/notes/notes';
-import type { Budget } from '../../core/money-in/types';
+import { budgetDocument } from '../../core/documents/budget';
+import { localYmd } from '../../core/documents/model';
+import type { DocumentKind } from '../../core/documents/kinds';
+import { contractSummary, scopeByArea } from '../../core/money-in/sources';
+import type { Db } from '../../data';
+import type { Budget, BudgetKind } from '../../core/money-in/types';
+
+/** Proposals and change orders are both budgets: each is a kind of document of its own. */
+const budgetKind = (kind: BudgetKind, id: string, label: string, plural: string): DocumentKind<Db, Budget> => ({
+  id,
+  label,
+  plural,
+  collection: 'budgets',
+  is: (b) => b.kind === kind,
+  build: budgetDocument,
+  refs: (db, budgets) => {
+    const byBudget = linesByBudget(db);
+    return budgets.map((b) => ({
+      name: budgetLabel(b),
+      title: b.title,
+      partyId: b.partyId,
+      status: b.status,
+      color: BUDGET_STATUS_COLOR[b.status],
+      date: localYmd(b.statusDates?.Sent ?? b.updated),
+      amount: totals(byBudget.get(b.id) ?? []).price,
+      href: `/budgets/${b.id}`,
+    }));
+  },
+});
 
 export default definePluginBase({
   id: 'buildtrack.budgets',
@@ -12,6 +40,9 @@ export default definePluginBase({
   costEntries: budgetCostEntries,
   scopeGroups: budgetScopeGroups,
   waiting: { unsignedOrders: unsignedBudgets },
+  fileUses: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [{ file: b.signedCopy, record: { collection: 'budgets', id: b.id }, kind: 'Signed proposals and change orders', jobId: b.jobId, partyId: b.partyId, label: budgetLabel(b), href: `/budgets/${b.id}` }] : [])),
+  documentKinds: [budgetKind('Proposal', 'proposal', 'Proposal', 'Proposals'), budgetKind('Change Order', 'change-order', 'Change order', 'Change orders')],
+  dataSources: [scopeByArea, contractSummary],
   skills: [
     {
       name: 'proposals-and-change-orders',

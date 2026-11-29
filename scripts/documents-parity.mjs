@@ -77,8 +77,8 @@ function sampleDocuments() {
  * stamp, no signatures, a subtotal with a blank figure, a payment with no method).
  */
 function madeUpDocuments(docs) {
-  const pick = (kind, pred = () => true) => structuredClone(docs.find((d) => d.model.kind === kind && pred(d.model)).model);
-  const approved = pick('budget', (m) => m.signatures);
+  const pick = (kinds, pred = () => true) => structuredClone(docs.find((d) => kinds.split(' ').includes(d.model.kind) && pred(d.model)).model);
+  const approved = pick('proposal change-order', (m) => m.signatures);
   approved.approval = { by: 'Maya Harper', date: '2026-10-03' };
   approved.signatures = [{ caption: 'Customer signature', name: 'Maya Harper', date: '2026-10-03' }, { caption: 'Date', name: '' }];
   const files = pick('bill');
@@ -99,7 +99,7 @@ function madeUpDocuments(docs) {
   table.sections[0].push({ kind: 'line', cells: ['', ...table.columns.slice(1).map((c) => (c.type === 'money' ? 0 : c.type === 'text' || c.type === 'note' ? null : ''))] });
   table.sections[0].push({ kind: 'heading', text: 'A heading', title: 'with a title' });
   table.sections[0].push({ kind: 'total', label: 'Grand <total>', cells: [1234567.891] });
-  const scope = pick('budget', (m) => m.body?.kind === 'scope');
+  const scope = pick('proposal change-order', (m) => m.body?.kind === 'scope');
   scope.body.groups[0].items.push({ name: 'Blank quantity', quantity: '' }, { name: 'With description', description: 'Two\nlines' });
   const percent = pick('invoice', (m) => m.body?.kind === 'table');
   for (const r of percent.body.sections.flat()) if (r.kind === 'line') r.cells = r.cells.map((v, i) => (percent.body.columns[i].type === 'percent' ? 33.333 + i : v));
@@ -108,7 +108,7 @@ function madeUpDocuments(docs) {
   noBody.closing = [];
   // A table with a quantity column: a line whose quantity is null, then a subtotal and a total
   // whose figures fill every column but the first (a span of 1), and every column (no span).
-  const spans = pick('budget', (m) => m.body?.kind === 'table' && m.body.columns.some((c) => c.type === 'quantity'));
+  const spans = pick('proposal change-order', (m) => m.body?.kind === 'table' && m.body.columns.some((c) => c.type === 'quantity'));
   const columns = spans.body.columns;
   const q = columns.findIndex((c) => c.type === 'quantity');
   const line = spans.body.sections.flat().find((r) => r.kind === 'line');
@@ -131,7 +131,7 @@ function madeUpDocuments(docs) {
     cells: [`${i + 1}. ${Array.from({ length: 12 + ((i * 17) % 70) }, (_, w) => words[(i + w) % words.length]).join(' ')}`, `0${(i % 9) + 1}-100 Rough carpentry`, 250 + ((i * 137) % 4000)],
   }))];
   // A change order that takes work out: its lines, subtotals and total are negative.
-  const deduct = pick('budget', (m) => m.type === 'Change Order' && m.body?.kind === 'table');
+  const deduct = pick('change-order', (m) => m.body?.kind === 'table');
   const negate = (cells) => cells.map((v) => (typeof v === 'number' ? -Math.abs(v) - 0.25 : v));
   for (const r of deduct.body.sections.flat()) if (r.cells) r.cells = negate(r.cells);
   const before = deduct.totals[0].amount;
@@ -349,8 +349,13 @@ async function capture(tab) {
   if (tab.mode.pdf) return { bytes: await tab.page.pdf({ preferCSSPageSize: true, printBackground: true }), state };
   return { bytes: await screenshot(tab, state), state };
 }
+/**
+ * The kinds the frozen renderer knew: a proposal and a change order were both a 'budget' then, and
+ * a bid package a 'bid-request'. The app's renderer tells them apart the same way today.
+ */
+const FROZEN_KINDS = { proposal: 'budget', 'change-order': 'budget', 'bid-package': 'bid-request' };
 async function captureReference(tab, model) {
-  await tab.page.evaluate((m) => window.renderReact(m), model);
+  await tab.page.evaluate((m) => window.renderReact(m), { ...model, kind: FROZEN_KINDS[model.kind] ?? model.kind });
   return capture(tab);
 }
 async function captureStandard(tab, url) {

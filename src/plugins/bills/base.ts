@@ -1,6 +1,7 @@
 import { definePluginBase } from '../sdk';
-import { billCostEntries, billLabel, billPayable, draftBills } from '../../core/money-out/bills';
+import { BILL_STAGE_COLOR, billAmount, billCostEntries, billLabel, billPayable, billStage, draftBills } from '../../core/money-out/bills';
 import { jobRef, partyRef } from '../../core/notes/notes';
+import { billDocument } from '../../core/documents/bill';
 import type { Bill } from '../../core/money-out/types';
 
 export default definePluginBase({
@@ -12,6 +13,19 @@ export default definePluginBase({
   payable: billPayable,
   costEntries: billCostEntries,
   waiting: { draftBills },
+  fileUses: (db) => db.bills.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bills', id: b.id }, kind: 'Bills', jobId: b.jobId, partyId: b.vendorId, label: billLabel(b), href: `/bills/${b.id}` }))),
+  documentKinds: [{
+    id: 'bill',
+    label: 'Bill',
+    plural: 'Bills',
+    collection: 'bills',
+    build: billDocument,
+    refs: (db, bills: Bill[]) =>
+      bills.map((b) => {
+        const status = billStage(db, b);
+        return { name: billLabel(b), title: b.title, partyId: b.vendorId, status, color: BILL_STAGE_COLOR[status], date: b.date, amount: billAmount(b), href: `/bills/${b.id}` };
+      }),
+  }],
   skills: [
     {
       name: 'vendor-bills',

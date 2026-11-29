@@ -4,19 +4,23 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
-import type { Db, PluginChoices } from '../src/data';
+import type { Db, PluginChoices, StoredFile } from '../src/data';
 import { NOTABLE, readyDb, seed } from '../src/seed';
 import { aboutId, deleteNote, editNote, liveLinks, notesAbout, putAbout, putNote, rollUp, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../src/core/notes/notes';
 import type { RecordRef } from '../src/core/notes/types';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import type { PluginBase } from '../src/plugins/sdk';
+import type { BidsDb } from '../src/plugins/bids/types';
+import type { FilesDb } from '../src/plugins/files/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
-import { describeChange, describedAs, recordChanges } from '../src/core/history/describe';
+import { describeChange, recordChanges } from '../src/core/history/describe';
+import { describedAs } from '../src/core/history/described';
 import { changeToUndo, notUndone, planUndo, readChange, undoDescription, whyNotUndoBy, type ChangeToUndo, type UndoActor } from '../src/core/history/undo';
 import { CORE_AREAS } from '../src/core/areas';
 import { fieldChanges, groupChanges, madeBy } from '../src/core/history/changes';
@@ -141,7 +145,7 @@ const client = await connect(store);
 const tools = (await client.listTools()).tools;
 const names = tools.map((t) => t.name);
 console.log(`  tools: ${names.join(', ')}`);
-for (const n of ['company_overview', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs']) check(names.includes(n), `offers ${n}`);
+for (const n of ['company_overview', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
 check(tools.find((t) => t.name === 'job_costs')?.annotations?.readOnlyHint === true, 'read tools are marked read-only');
 check(tools.find((t) => t.name === 'save_skill')?.annotations?.readOnlyHint === false, 'save_skill is not marked read-only');
 
@@ -155,6 +159,16 @@ const budgets = await call(client, 'job_budgets', { jobId: job.id });
 check(budgets.data?.contract.price > 0, 'job_budgets has a contract price');
 const billing = await call(client, 'job_billing', { jobId: job.id });
 check(billing.data?.contract === Math.round(budgets.data.contract.price * 100) / 100, 'job_billing contract matches the approved budgets');
+const docData = await call(client, 'document_data', { jobId: job.id });
+check(docData.data?.mergeFields.job.name === job.name && docData.data.sources.some((s: { id: string; hasData: boolean; fields: object }) => s.id === 'contract_summary' && s.hasData && s.fields), 'document_data lists the merge fields and the sources for a job');
+const usdFormat = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const summary = await call(client, 'document_data', { jobId: job.id, source: 'contract_summary' });
+check(summary.data?.data.total === usdFormat(budgets.data.contract.price), `document_data's contract summary total is job_budgets' contract (${summary.data?.data.total})`);
+const proposalOf = store.db.budgets.find((b) => b.jobId === job.id && b.kind === 'Proposal')!;
+const scope = await call(client, 'document_data', { jobId: job.id, document: `proposal ${proposalOf.number}`, source: 'scope_by_area' });
+check(scope.data?.document === `Proposal ${proposalOf.number}` && scope.data.data.areas.length > 0 && !JSON.stringify(scope.data.data).includes('$'), 'document_data reads a proposal\'s scope by area, by its name, with no amounts');
+check((await call(client, 'document_data', { jobId: job.id, source: 'scope_by_area' })).error.includes('Needs a proposal'), 'a source that needs a document says so');
+check((await call(client, 'document_data', { jobId: job.id, document: 'Invoice 999-9' })).error.includes('Its documents:'), 'an unknown document lists the job\'s documents');
 check(Array.isArray((await call(client, 'open_invoices')).data?.invoices), 'open_invoices lists invoices');
 check(typeof (await call(client, 'bills_owed')).data?.totals.owed === 'number', 'bills_owed totals what is owed');
 const pkg = store.db.bidPackages[0];
@@ -217,6 +231,9 @@ store.db = { ...store.db, plugins: { off: ['buildtrack.tasks'], roles: {} } };
 const noTasks = await connect(store);
 const noTasksNames = (await noTasks.listTools()).tools.map((t) => t.name);
 check(!noTasksNames.includes('create_task') && (await call(noTasks, 'list_records', { collection: 'tasks' })).error !== '', 'Tasks off: its tools are gone and its records hidden');
+store.db = { ...store.db, plugins: { off: ['buildtrack.schedule'], roles: {} } };
+const noSchedule = await call(await connect(store), 'document_data', { jobId: job.id });
+check(noSchedule.data && !noSchedule.data.sources.some((s: { id: string }) => s.id === 'schedule_milestones'), 'Schedule off: document_data no longer offers schedule_milestones');
 store.db = { ...store.db, plugins: { off: ['buildtrack.budgets'], roles: {} } };
 const noBudgets = (await (await connect(store)).listTools()).tools.map((t) => t.name);
 check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it) loses its tools too');
@@ -684,7 +701,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
   // deleting a contact: everything tidied in that change comes back
   const vendor = db0.accounts.find((a) => db0.bids.some((b) => b.vendorId === a.id && b.status !== 'Awarded') && db0.jobLinks.some((l) => l.partyId === a.id))!;
-  const kernel: Db = { ...db0, accounts: db0.accounts.filter((a) => a.id !== vendor.id), memberships: db0.memberships.filter((m) => m.accountId !== vendor.id), jobLinks: db0.jobLinks.filter((l) => l.partyId !== vendor.id), docs: db0.docs.map((x) => (x.partyId === vendor.id ? { ...x, partyId: '' } : x)) };
+  const kernel: Db = { ...db0, accounts: db0.accounts.filter((a) => a.id !== vendor.id), memberships: db0.memberships.filter((m) => m.accountId !== vendor.id), jobLinks: db0.jobLinks.filter((l) => l.partyId !== vendor.id) };
   const deleted = [...CORE_AREAS, ...PLUGIN_BASES].reduce((d, p) => (p.removeParty ? p.removeParty(d, vendor.id) : d), kernel);
   const delVendor = changeOf(db0, deleted);
   check(delVendor.records.length > 3, `(deleting ${vendor.name} touched ${delVendor.records.length} records)`);
@@ -1095,6 +1112,184 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const billsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }))).map((x) => x.collection);
   check(!billsOff.includes('bills') && !billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "with Bills off, notes can't be linked to bills or bids (Bids needs Bills), and still can to jobs and invoices");
   check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
+}
+
+// ── The Files page (src/plugins/files/): every stored file through fileUses/v1, under the record that holds it ──
+{
+  const { fileEntries, linkedGroups } = await import('../src/plugins/files/files');
+  const { setSignedCopy } = await import('../src/core/money-in/budgets');
+  const { editBid, editPackage } = await import('../src/plugins/bids/bids');
+  type FilesTestDb = FilesDb & BidsDb;
+  const usesFor = (plugins: PluginBase[], d: Db) => plugins.flatMap((p) => p.fileUses?.(d) ?? []);
+  const file = (fileId: string, name: string, uploaded: string, type = 'application/pdf'): StoredFile => ({ fileId, name, type, size: 2048, uploaded });
+
+  const sample = seed() as FilesTestDb;
+  check(usesFor(PLUGIN_BASES, sample).length === 0, 'the sample data holds no files, so a new company sees the Files page empty');
+
+  const bill = sample.bills[0];
+  const bid = sample.bids[0];
+  const pkg = sample.bidPackages.find((p) => p.id === bid.packageId)!;
+  const budget = sample.budgets.find((b) => b.status === 'Approved' || b.status === 'Sent')!;
+  let d: FilesTestDb = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as FilesTestDb;
+  d = editPackage(d, pkg.id, () => ({ attachments: [file('f-plans', 'Plans rev B.pdf', '2026-11-21T09:00:00'), file('f-photo', 'Site photo.jpg', '2026-11-22T09:00:00', 'image/jpeg')] }));
+  d = editBid(d, bid.id, () => ({ attachments: [file('f-quote', 'Quote.pdf', '2026-11-23T09:00:00')] }));
+  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-24T09:00:00')) as FilesTestDb;
+
+  // every StoredFile in the data, found by walking each record (not through the providers)
+  const held: string[] = [];
+  const walk = (v: unknown, at: string) => {
+    if (Array.isArray(v)) v.forEach((x) => walk(x, at));
+    else if (v && typeof v === 'object') {
+      if (typeof (v as { fileId?: unknown }).fileId === 'string') held.push(`${at}|${(v as StoredFile).fileId}`);
+      else Object.values(v).forEach((x) => walk(x, at));
+    }
+  };
+  for (const [collection, list] of Object.entries(d)) if (Array.isArray(list)) list.forEach((r: { id: string }) => walk(r, `${collection}:${r.id}`));
+  const uses = usesFor(PLUGIN_BASES, d);
+  const listed = uses.map((u) => `${u.record.collection}:${u.record.id}|${u.file.fileId}`);
+  check(held.length === 5 && listed.length === held.length && held.every((h) => listed.filter((x) => x === h).length === 1), `every stored file appears exactly once in fileUses, under the record that holds it (${listed.length} of ${held.length})`);
+  const expected: Record<string, [string, string]> = {
+    'f-bill': ['Bills', `/bills/${bill.id}`],
+    'f-plans': ['Bid packages', `/bids/${pkg.id}`],
+    'f-photo': ['Bid packages', `/bids/${pkg.id}`],
+    'f-quote': ['Bids', `/bids/${pkg.id}`],
+    'f-signed': ['Signed proposals and change orders', `/budgets/${budget.id}`],
+  };
+  check(uses.every((u) => expected[u.file.fileId]?.[0] === u.kind && expected[u.file.fileId]?.[1] === u.href), 'each file has its kind and the page of its record');
+  check(uses.find((u) => u.file.fileId === 'f-bill')?.partyId === bill.vendorId && uses.find((u) => u.file.fileId === 'f-signed')?.jobId === budget.jobId, "a bill's file names its vendor, a signed copy its job");
+
+  const inUse = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.filesInUse?.(d) ?? []);
+  check(JSON.stringify([...new Set(uses.map((u) => u.file.fileId))].sort()) === JSON.stringify([...new Set(inUse)].sort()), 'the files listed are exactly the files kept (filesInUse)');
+
+  const bidsOff = usesFor(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })), d).map((u) => u.file.fileId).sort();
+  check(JSON.stringify(bidsOff) === JSON.stringify(['f-bill', 'f-signed']), "with Bids off, its packages' and bids' files aren't listed, and the bill's and signed copy still are");
+
+  const jobName = d.jobs.find((j) => j.id === pkg.jobId)!.name;
+  const entries = fileEntries(d, NOTABLE, uses);
+  const kindsOf = (q = '') => linkedGroups(d, entries, q).map((g) => [g.label, g.rows.map((r) => r.entry.file.fileId)]);
+  const byJob = linkedGroups(d, entries, jobName.toUpperCase());
+  check(byJob.some((g) => g.label === 'Bid packages' && g.rows.length === 2 && g.rows[0].entry.file.fileId === 'f-photo'), `search finds files by their job's name, any case, newest first ("${jobName}")`);
+  check(JSON.stringify(kindsOf('lien')) === JSON.stringify([['Bills', ['f-bill']]]), 'search finds a file by its name');
+  check(JSON.stringify(kindsOf().map(([k]) => k)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && kindsOf('no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
+}
+
+// ── Tags and links on files (src/plugins/files/files.ts): the rules, and what the Files page lists ──
+{
+  const F = await import('../src/plugins/files/files');
+  const { givenDescription } = await import('../src/core/history/described');
+  const { notableOf } = await import('../src/seed');
+  const { noun, words } = await import('../src/core/history/describe');
+  const { editBid } = await import('../src/plugins/bids/bids');
+  type FilesTestDb = FilesDb & BidsDb;
+  const file = (fileId: string, name: string, uploaded: string): StoredFile => ({ fileId, name, type: 'application/pdf', size: 4096, uploaded });
+  const sample = seed() as FilesTestDb;
+  check(JSON.stringify(sample.fileTags.map((t) => t.name)) === JSON.stringify(['Plans', 'Permit', 'Contract', 'Insurance', 'Photo']) && !sample.fileTaggings.length && !sample.fileLinks.length && !sample.fileRefs.length, 'the sample data has starter tags and, holding no files, no tagged or linked files');
+  const [billA, billB] = sample.bills;
+  let d = editBill(sample, billA.id, () => ({ attachments: [file('f-lien', 'Lien release.pdf', '2026-11-20T09:00:00'), file('f-coi', 'COI.pdf', '2026-11-21T09:00:00')] })) as FilesTestDb;
+  d = editBill(d, billB.id, () => ({ attachments: [file('f-permit', 'Permit.pdf', '2026-11-22T09:00:00')] })) as FilesTestDb;
+  const subject = (fileId: string) => F.storedSubject(d.bills.flatMap((b) => b.attachments).find((a) => a.fileId === fileId)!);
+  const entriesOf = (db: FilesTestDb) => F.fileEntries(db, NOTABLE, PLUGIN_BASES.flatMap((p) => p.fileUses?.(db) ?? []));
+  const tagsOn = (db: FilesTestDb, fileId: string) => entriesOf(db).find((e) => e.file.fileId === fileId)?.tags.map((t) => t.id) ?? [];
+  const job2 = d.jobs.find((j) => j.id !== billA.jobId && j.id !== billB.jobId)!;
+  const person = d.people[0];
+  const toJob = { collection: 'jobs', id: job2.id };
+  const toPerson = { collection: 'people', id: person.id };
+  const permit = 'tag-permit';
+
+  // tagging three attachments: one record per file and tag, and no file record
+  const tagged = F.tagFiles(d, ['f-lien', 'f-coi', 'f-permit'].map(subject), [permit]);
+  check(tagged.fileTaggings.length === 3 && tagged.fileTaggings.every((t) => t.tag === permit && t.id === F.taggingId(t.file, permit)) && !tagged.fileRefs.length, 'tagging three files makes one tagging record each, id file|tag:<tag>, and no file record');
+  check(givenDescription(tagged) === 'Tagged 3 files “Permit”', `a tag change names itself for history ("${givenDescription(tagged)}")`);
+  check(F.tagFiles(tagged, [subject('f-lien')], [permit]) === tagged, 'tagging a file with a tag it has changes nothing');
+  check(F.whyNotTagFiles(d, [subject('f-lien')], ['tag-nope']).startsWith("There's no tag tag-nope") && F.tagFiles(d, [subject('f-lien')], ['tag-nope']) === d, 'an unknown tag is refused with a reason, and nothing changes');
+  const plans = F.tagFiles(tagged, [subject('f-lien')], ['tag-plans']);
+  check(JSON.stringify(tagsOn(plans, 'f-lien')) === JSON.stringify(['tag-plans', permit]), "a file's tags are listed in the company's order of tags, whatever order they were added in");
+
+  // two links to one file, made in two separate saves, both exist; the same link twice is one record
+  const once = F.linkFiles(tagged, NOTABLE, [subject('f-lien')], toJob);
+  const twice = F.linkFiles(once, NOTABLE, [subject('f-lien')], toPerson);
+  check(twice.fileLinks.length === 2 && twice.fileLinks.every((l) => l.file === F.storedRefId('f-lien')), 'two links to one file made in two saves both exist, each its own record');
+  check(F.linkFiles(twice, NOTABLE, [subject('f-lien')], toJob) === twice && new Set(twice.fileLinks.map((l) => l.id)).size === 2, 'the same link made again is one record (its id is file and record)');
+  check(givenDescription(once) === `Linked Lien release.pdf to ${job2.name}`, `a link names itself for history ("${givenDescription(once)}")`);
+  check(once.fileTaggings === tagged.fileTaggings && twice.fileTaggings === tagged.fileTaggings, "linking a file leaves its taggings untouched (the same records), so a tagging's undo never meets a link");
+
+  // a link must point at an existing record of a kind that takes notes
+  const line = d.budgetLines[0];
+  const toLine = { collection: 'budgetLines', id: line.id };
+  const lineWhy = F.whyNotLinkFiles(d, NOTABLE, [subject('f-lien')], toLine);
+  check(lineWhy.startsWith("Files can't be linked to budget lines.") && F.linkFiles(d, NOTABLE, [subject('f-lien')], toLine) === d, `a link to a budget line is refused with a reason ("${lineWhy}")`);
+  check(F.whyNotLinkFiles(d, NOTABLE, [subject('f-lien')], { collection: 'jobs', id: 'no-such-job' }) !== '', 'a link to a job that does not exist is refused');
+  const bidsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })));
+  check(F.whyNotLinkFiles(d, bidsOff, [subject('f-lien')], { collection: 'bidPackages', id: d.bidPackages[0].id }) !== '', 'with Bids off, files cannot be linked to bid packages');
+
+  // untagging and unlinking remove only their own records
+  const untagged = F.untagFiles(twice, [subject('f-lien')], [permit]);
+  check(!untagged.fileTaggings.some((t) => t.file === F.storedRefId('f-lien')) && untagged.fileTaggings.length === 2 && untagged.fileLinks === twice.fileLinks, "untagging a file removes its tagging record and nothing else; its links are the same records");
+  check(givenDescription(untagged) === 'Removed “Permit” from Lien release.pdf', `an untag names itself for history ("${givenDescription(untagged)}")`);
+  const one = F.unlinkFiles(untagged, NOTABLE, [subject('f-lien')], toJob);
+  check(one.fileLinks.length === 1 && one.fileTaggings === untagged.fileTaggings && givenDescription(one) === `Unlinked Lien release.pdf from ${job2.name}`, 'unlinking removes the one link record, leaves the taggings alone, and names itself for history');
+
+  // what the page lists: tags, links, the job view, and a deleted job's link ignored
+  const linked = F.linkFiles(tagged, NOTABLE, [subject('f-coi')], toJob);
+  const entries = entriesOf(linked);
+  const coi = entries.find((e) => e.file.fileId === 'f-coi')!;
+  check(coi.places.length === 2 && coi.places[1].link === F.linkId(F.storedRefId('f-coi'), toJob) && coi.places[1].kind === 'Jobs' && coi.places[1].jobId === job2.id && coi.places[1].label === job2.name && coi.places[1].href === `/jobs?job=${job2.id}`, 'a linked file is listed on its bill and under the job it is linked to');
+  const jobs = F.linkedGroups(linked, entries).find((g) => g.label === 'Jobs');
+  check(jobs?.rows.length === 1 && jobs.rows[0].entry.file.fileId === 'f-coi', 'Linked to lists the file under Jobs');
+  check(JSON.stringify(F.linkedGroups(linked, entries, job2.name.toLowerCase()).map((g) => g.label)) === JSON.stringify(['Bills', 'Jobs']), "search finds a file by the job it's linked to");
+  const tagView = F.tagGroups(linked, entries);
+  check(tagView.length === 1 && tagView[0].tag?.id === permit && tagView[0].rows.length === 3, 'Tags lists the three tagged files under Permit, once each');
+  check(F.tagGroups(linked, entries, 'permit').length === 1 && F.tagGroups(linked, entries, 'insurance').length === 0, 'search finds files by tag name');
+  const withoutJob = { ...linked, jobs: linked.jobs.filter((j) => j.id !== job2.id) };
+  const after = entriesOf(withoutJob);
+  check(withoutJob.fileLinks.length === 1 && after.find((e) => e.file.fileId === 'f-coi')?.places.length === 1 && after.length === 3, 'after a linked job is deleted, the link is kept and ignored, and the file is still listed');
+
+  // a removed attachment's tags and links stay in the data, ignored by the page and by Settings' counts alike
+  const removed = editBill(linked, billA.id, () => ({ attachments: [] })) as FilesTestDb;
+  const gone = entriesOf(removed);
+  check(!gone.some((e) => e.file.fileId === 'f-coi') && removed.fileLinks.length === 1 && removed.fileTaggings.length === 3, 'a tagged and linked file removed from its bill is not listed, and its taggings and links are kept');
+  check(F.tagCounts(gone).get(permit) === 1 && F.tagCounts(entriesOf(linked)).get(permit) === 3, "Settings counts a tag's files from the same list the page shows: 1 after two of the three files left their bill, 3 before");
+  const restored = editBill(removed, billA.id, () => ({ attachments: linked.bills.find((b) => b.id === billA.id)!.attachments })) as FilesTestDb;
+  check(F.tagCounts(entriesOf(restored)).get(permit) === 3 && entriesOf(restored).find((e) => e.file.fileId === 'f-coi')?.places.length === 2, 'putting the attachments back (as undoing the removal does) brings their tags and links back');
+  const orphan = { ...tagged, fileTaggings: [...tagged.fileTaggings, { id: F.taggingId(F.storedRefId('f-lien'), 'tag-gone'), file: F.storedRefId('f-lien'), tag: 'tag-gone' }] };
+  check(JSON.stringify(tagsOn(orphan, 'f-lien')) === JSON.stringify([permit]), 'a tagging of a tag deleted since is ignored');
+
+  // a deleted contact loses its links (removeParty)
+  const toPersonOnly = F.linkFiles(d, NOTABLE, [subject('f-permit')], toPerson);
+  const dropped = [...CORE_AREAS, ...PLUGIN_BASES].reduce((x, p) => (p.removeParty ? p.removeParty(x, person.id) : x), toPersonOnly as Db) as FilesTestDb;
+  check(dropped.fileLinks.length === 0, "deleting a person drops the files' links to them");
+
+  // the company's tags
+  const fresh = { ...F.newTag(), name: ' Lien release ', color: 'green' as const, description: 'Conditional and unconditional lien releases.' };
+  const added = F.putTag(d, fresh);
+  check(added.fileTags.at(-1)?.name === 'Lien release' && givenDescription(added) === 'Created tag “Lien release”', 'a new tag is added, its name trimmed');
+  check(F.whyNotPutTag(added, { ...F.newTag(), name: 'permit' }) === "There's already a tag called permit." && F.whyNotPutTag(d, { ...F.newTag(), name: '  ' }) !== '' && F.whyNotPutTag(d, { ...fresh, color: '#ff0000' as never }) !== '', 'a tag needs a name no other tag has, and a theme colour');
+  const long = { ...F.newTag(), name: 'x'.repeat(F.TAG_NAME_MAX + 1) };
+  check(F.whyNotPutTag(d, long) === `A tag's name is at most 40 characters; this one has 41.` && F.putTag(d, long) === d && F.whyNotPutTag(d, { ...long, name: 'x'.repeat(F.TAG_NAME_MAX) }) === '', 'a tag name over 40 characters is refused with a reason; 40 is allowed');
+  const made = F.tagFilesWithNew(d, fresh, [subject('f-lien'), subject('f-coi')]);
+  check(made.fileTags.at(-1)?.id === fresh.id && made.fileTaggings.length === 2 && made.fileTaggings.every((t) => t.tag === fresh.id) && givenDescription(made) === 'Created tag “Lien release” and tagged 2 files with it', `a tag made from the Tag menu is created and put on the chosen files in one change ("${givenDescription(made)}")`);
+  check(F.tagFilesWithNew(added, { ...F.newTag(), name: 'lien release' }, [subject('f-lien')]) === added, 'a new tag with a name another tag has is refused, and no file is tagged');
+  const deleted = F.removeTag(F.linkFiles(tagged, NOTABLE, [subject('f-coi')], toJob), permit);
+  check(!deleted.fileTags.some((t) => t.id === permit) && !deleted.fileTaggings.length && deleted.fileLinks.length === 1 && givenDescription(deleted) === 'Deleted tag “Permit”', 'deleting a tag takes it off every file in the same change, and leaves links alone');
+
+  // history names the plugin's records with its own words, never "file ref" or "file tagging"
+  check(noun('fileTaggings') === 'tag on a file' && words('fileTaggings') === 'tags on files' && noun('fileLinks') === 'file link' && noun('fileTags') === 'file tag' && noun('jobs') === 'job' && noun('people') === 'person', `history's words for the lists come from their labels ("${noun('fileTaggings')}", "${words('fileTaggings')}")`);
+
+  // the history of a file: its taggings and links, by id prefix, and nobody else's
+  const { startsWithin } = await import('../src/core/history/source');
+  const within = { collections: [...F.ANNOTATIONS], prefix: F.annotationPrefix(F.storedRefId('f-lien')) };
+  const keys = [...twice.fileTaggings, ...twice.fileLinks].map((r) => ({ collection: twice.fileTaggings.includes(r as never) ? 'fileTaggings' : 'fileLinks', recordId: r.id }));
+  check(keys.filter((k) => startsWithin(k, within)).length === 3 && !startsWithin({ collection: 'fileTaggings', recordId: F.taggingId(F.storedRefId('f-lienx'), permit) }, within) && !startsWithin({ collection: 'bills', recordId: `${within.prefix}x` }, within), "a file's History finds its own taggings and links (3 here), not a file whose id only starts the same, nor another list");
+
+  // a bid's label names its package, so two bids from one vendor read differently
+  const bid = d.bids[0];
+  const pkg = d.bidPackages.find((p) => p.id === bid.packageId)!;
+  const bidName = NOTABLE.find((n) => n.collection === 'bids')!.label!(bid, d);
+  check(bidName.endsWith(` on ${pkg.title}`) && PLUGIN_BASES.flatMap((p) => p.fileUses?.(editBid(d, bid.id, () => ({ attachments: [file('f-quote', 'Quote.pdf', '2026-11-23T09:00:00')] })) as FilesTestDb) ?? []).some((u) => u.label === bidName), `a bid is named with its package, in the record finder and on the Files page ("${bidName}")`);
+
+  // every record is plain JSON with a string id (AGENTS.md)
+  const all = [...made.fileTaggings, ...linked.fileLinks, ...linked.fileTags];
+  check(JSON.stringify(JSON.parse(JSON.stringify(all))) === JSON.stringify(all) && all.every((r) => typeof r.id === 'string'), "the plugin's records are plain JSON with string ids");
 }
 
 // ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──
