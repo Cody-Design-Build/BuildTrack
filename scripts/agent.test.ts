@@ -1101,6 +1101,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
 // ── The Files page (src/plugins/files/): every stored file through fileUses/v1, under the record that holds it ──
 {
+  const { fileGroups } = await import('../src/plugins/files/files');
   const { setSignedCopy } = await import('../src/core/money-in/budgets');
   const { editBid, editPackage } = await import('../src/plugins/bids/bids');
   type FilesTestDb = Db & BidsDb;
@@ -1147,6 +1148,13 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
   const bidsOff = usesFor(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })), d).map((u) => u.file.fileId).sort();
   check(JSON.stringify(bidsOff) === JSON.stringify(['f-bill', 'f-signed']), "with Bids off, its packages' and bids' files aren't listed, and the bill's and signed copy still are");
+
+  const jobName = d.jobs.find((j) => j.id === pkg.jobId)!.name;
+  const byJob = fileGroups(d, uses, jobName.toUpperCase());
+  check(byJob.some((g) => g.kind === 'Bid packages' && g.uses.length === 2 && g.uses[0].file.fileId === 'f-photo'), `search finds files by their job's name, any case, newest first ("${jobName}")`);
+  const byName = fileGroups(d, uses, 'lien');
+  check(byName.length === 1 && byName[0].kind === 'Bills' && byName[0].uses[0].file.fileId === 'f-bill', 'search finds a file by its name');
+  check(JSON.stringify(fileGroups(d, uses).map((g) => g.kind)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && fileGroups(d, uses, 'no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
 }
 
 // ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──
