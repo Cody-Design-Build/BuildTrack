@@ -6,15 +6,17 @@
 // rule returns the data unchanged when there's a reason. Plain code, no React: the agent server
 // runs it too.
 import { isLinked } from '../../data';
-import { meOf } from '../../model';
+import { meOf, partyName } from '../../model';
 import { describedAs } from '../../core/history/described';
 import { documentRefs, findDocument, type DocumentKind, type DocumentRef } from '../../core/documents/kinds';
 import { dataAt, type DataAt, type DataSource } from '../../core/documents/data';
 import { customerOf } from '../../core/documents/merge';
 import { MAX_PARTS, nameAsWords, resolveParts, type Layout, type PartSpec, type ResolvedPart } from '../../core/documents/package';
 import { partProblem } from '../../core/documents/layout-check';
+import { localYmd } from '../../core/documents/model';
+import { sendDocuments, usualRecipients, whyNotSendDocuments, type DocKey } from '../../core/documents/sent';
 import type { FileUse } from '../sdk';
-import type { DocPackage, DocumentsDb, PackagePart } from './types';
+import type { DocPackage, DocumentsDb, PackagePart, PackageSent } from './types';
 
 /** What the rules need to know from the features that are on: their kinds of document, their data sources and the files their records hold (fileUses/v1). */
 export interface PackageContext {
@@ -128,13 +130,15 @@ export function newPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, input: New
   if (whyNotNewPackage(db, ctx, input)) return db;
   const ref = input.about && refOf(db, ctx.kinds, input.about);
   const job = db.jobs.find((j) => j.id === input.jobId)!;
+  // its kind's usual recipients (a bid package's vendors), else the document's party, else the job's customer
+  const usual = ref && usualRecipients(db, ctx.kinds, ref);
   const party = ref?.partyId || customerOf(db, input.jobId);
   const pkg: DocPackage = {
     id: input.id,
     jobId: input.jobId,
     name: input.name?.trim() || (ref ? `${ref.name} package` : `${job.name} package`),
     ...(ref ? { about: { kind: ref.kind, id: ref.id } } : {}),
-    to: input.to ?? (party ? [party] : []),
+    to: input.to ?? (usual?.length ? usual : party ? [party] : []),
     status: 'Draft',
     created: input.at,
     createdBy: input.by,
@@ -269,14 +273,66 @@ export function deletePackage(db: D, packageId: string): D {
   );
 }
 
-/** Customize… on a document's Download PDF: a draft about it, from its kind's first layout (or just the document when its kind has none). */
-export function customize(db: D, ctx: PackageContext, doc: DocumentRef, layout: Layout | undefined, id: string, at: string): D {
+/**
+ * Customize… on a document's Download PDF: a draft about it, from its kind's first layout (or just
+ * the document when its kind has none). Also the package Mark as sent saves after a one-click
+ * download, named `name` (the document's name for the document alone).
+ */
+export function customize(db: D, ctx: PackageContext, doc: DocumentRef, layout: Layout | undefined, id: string, at: string, name = `${doc.name} - ${layout?.label ?? 'Package'}`): D {
   const by = meOf(db)?.id ?? '';
-  const made = newPackage(db, ctx, { id, jobId: doc.jobId, about: { kind: doc.kind, id: doc.id }, name: `${doc.name} - ${layout?.label ?? 'Package'}`, by, at });
+  const made = newPackage(db, ctx, { id, jobId: doc.jobId, about: { kind: doc.kind, id: doc.id }, name, by, at });
   if (made === db) return db;
   const next = layout ? fromLayout(made, ctx, id, layout, at) : addPart(made, ctx, id, { document: 'this' });
   const pkg = packageOf(next, id)!;
   return describedAs(next, `Created package ${pkg.name}`);
+}
+
+// ---------- Marking as sent ----------
+
+/** The documents a package sends: the one it's about, then each document part, once each, as they are now (a document gone is left out). */
+export function sentDocuments(db: D, ctx: Pick<PackageContext, 'kinds'>, pkg: DocPackage): DocKey[] {
+  const keys = [...(pkg.about ? [pkg.about] : []), ...partsOf(db, pkg.id).flatMap(({ part }) => ('document' in part && part.document !== 'this' ? [part.document] : []))];
+  const seen = new Set<string>();
+  return keys.filter((k) => {
+    const key = `${k.kind}:${k.id}`;
+    if (seen.has(key) || !refOf(db, ctx.kinds, k)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Who a package goes to, in words: "Maya Harper", "Summit Electric and Ridge Plumbing". */
+export function recipientWords(db: D, to: string[]): string {
+  const names = to.map((id) => partyName(db, id) || 'someone deleted');
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Why the package can't be marked as sent: it's gone or sent already, it goes to nobody, it has no
+ * parts, or a document in it can't move, in its kind's own words (src/core/documents/sent.ts).
+ */
+export function whyNotSend(db: D, ctx: Pick<PackageContext, 'kinds'>, pkg: DocPackage): string {
+  const locked = whyNotEditPackage(db, pkg.id);
+  if (locked) return locked;
+  if (!pkg.to.length) return `Choose who ${pkg.name} goes to before marking it as sent.`;
+  if (!partsOf(db, pkg.id).length) return `${pkg.name} has no parts to send.`;
+  return whyNotSendDocuments(db, ctx.kinds, sentDocuments(db, ctx, pkg), pkg.to);
+}
+
+/**
+ * Marks the package as sent, in one change: each document in it moves by its kind's rule (a draft
+ * proposal reads Sent, a bid package records its vendors and goes Out for bid; a bill never
+ * changes), and the package is locked with what `sent` keeps (who, when, the copies and the
+ * snapshot). One undo takes it all back. Unchanged when anything refuses.
+ */
+export function sendPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, packageId: string, sent: PackageSent): D {
+  const pkg = packageOf(db, packageId);
+  if (!pkg || whyNotSend(db, ctx, pkg)) return db;
+  const moved = sendDocuments(db, ctx.kinds, sentDocuments(db, ctx, pkg), pkg.to, localYmd(sent.at)) as D;
+  return describedAs(
+    { ...moved, packages: moved.packages.map((p) => (p.id === packageId ? { ...p, status: 'Sent' as const, sent, updated: sent.at } : p)) },
+    `Sent ${pkg.name} to ${recipientWords(db, pkg.to)}`,
+  );
 }
 
 // ---------- Drawing and downloading ----------

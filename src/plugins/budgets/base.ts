@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { BUDGET_STATUS_COLOR, budgetCostEntries, budgetLabel, budgetScopeGroups, budgetTotals, linesByBudget, unsignedBudgets } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, budgetCostEntries, budgetLabel, budgetScopeGroups, budgetTotals, linesByBudget, setBudgetStatus, unsignedBudgets, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import { budgetDocument } from '../../core/documents/budget';
 import { localYmd } from '../../core/documents/model';
@@ -28,6 +28,11 @@ const budgetKind = (kind: BudgetKind, id: string, label: string, plural: string)
       amount: budgetTotals(byBudget, b).price,
       href: `/budgets/${b.id}`,
     }));
+  },
+  // a draft goes Draft → Sent by the budget's own rule (its payment schedule must add up); a budget sent already, or further along, stays as it is
+  sent: {
+    whyNot: (db, id) => (db.budgets.find((b) => b.id === id)?.status === 'Draft' ? whyNotBudgetStatus(db, id, 'Sent') : ''),
+    apply: (db, id) => (db.budgets.find((b) => b.id === id)?.status === 'Draft' ? setBudgetStatus(db, id, 'Sent') : db),
   },
 });
 

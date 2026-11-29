@@ -612,6 +612,15 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const co = db.budgets.find((b) => b.kind === 'Change Order')!;
   const coPkg = await (await ask({ document: { kind: 'change-order', id: co.id }, layout: 'change-order-agreement' })).json();
   check(coPkg.pages > 2 && /Change Order/.test(pdfText(stored(coPkg.sha256)!.bytes) ?? ''), `a change order downloads "${coPkg.name}" (${coPkg.pages} pages)`);
+  // recipient override (`to`) renders pages for that party and returns `fileId` (`pdf-<sha256>`)
+  const bidPkg = { kind: 'bid-package', id: 'bp-j7-3' };
+  const [v1, v2] = ['v3', 'v8'].map((id) => db.accounts.find((a) => a.id === id)!);
+  const copy1 = await (await ask({ document: bidPkg, parts: [{ page: 'cover-letter' }, { document: 'this' }], to: v1.id })).json();
+  const copy2 = await (await ask({ document: bidPkg, parts: [{ page: 'cover-letter' }, { document: 'this' }], to: v2.id })).json();
+  const text1 = pdfText(stored(copy1.sha256)!.bytes) ?? '';
+  const text2 = pdfText(stored(copy2.sha256)!.bytes) ?? '';
+  check(copy1.fileId === `pdf-${copy1.sha256}` && copy2.fileId === `pdf-${copy2.sha256}` && copy1.sha256 !== copy2.sha256 && text1.includes(v1.name) && !text1.includes(v2.name) && text2.includes(v2.name) && !text2.includes(v1.name),
+    `to: "<party>" makes a copy naming each vendor separately (${v1.name} vs ${v2.name}) with fileId pdf-<sha256>`);
 }
 
 // ---- Layouts in a company's templates ----

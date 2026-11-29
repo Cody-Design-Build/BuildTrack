@@ -31,6 +31,7 @@ export interface PdfAsk {
   layout?: string;
   parts?: PartSpec[];
   numbering?: boolean;
+  to?: string; // a person's or company's id: the copy for them (with parts or a layout)
 }
 
 /** A PDF of one document, or of a package: a link to the stored file, good for 10 minutes. `headers` say who asks, for which company. */

@@ -5,7 +5,7 @@ import Mustache from 'mustache';
 import type { DocumentModel } from '../core/documents/model';
 import type { StoredFile } from '../data';
 import type { Layout } from '../core/documents/package';
-import { documentView } from './view';
+import { documentView, type DocumentViewData } from './view';
 import { STANDARD } from './standard';
 
 /**
@@ -64,7 +64,12 @@ export const DOCUMENT_POLICY = documentPolicy('data:');
 
 /** The document itself: what goes in the page's `<body>`, and what a live update replaces. */
 export function documentBody(model: DocumentModel, bundle: Bundle = STANDARD): string {
-  return `<div class="bd-page">${Mustache.render(layoutFor(bundle, model.kind), documentView(model), bundle.partials)}</div>`;
+  return viewBody(documentView(model), bundle);
+}
+
+/** A document's body from its view as it was made (a sent package's snapshot keeps views, so what was sent never changes). */
+export function viewBody(view: DocumentViewData, bundle: Bundle = STANDARD): string {
+  return `<div class="bd-page">${Mustache.render(layoutFor(bundle, view.kind), view, bundle.partials)}</div>`;
 }
 
 /** The template a kind of document draws with: its own layout when the bundle has one, else `document`. */
@@ -75,5 +80,10 @@ export const layoutFor = (bundle: Bundle, kind: string) => (Object.prototype.has
  * PDF. `fonts` is where its policy lets fonts load from (see documentPolicy).
  */
 export function renderDocument(model: DocumentModel, bundle: Bundle = STANDARD, fonts = 'data:'): string {
-  return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${documentPolicy(fonts, !!bundle.version)}"><meta charset="utf-8"><title>${Mustache.escape(model.name)}</title><style>${bundle.css}</style></head><body>${documentBody(model, bundle)}</body></html>`;
+  return renderView(documentView(model), bundle, fonts);
+}
+
+/** renderDocument from a view as it was made. */
+export function renderView(view: DocumentViewData, bundle: Bundle = STANDARD, fonts = 'data:'): string {
+  return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${documentPolicy(fonts, !!bundle.version)}"><meta charset="utf-8"><title>${Mustache.escape(view.name)}</title><style>${bundle.css}</style></head><body>${viewBody(view, bundle)}</body></html>`;
 }

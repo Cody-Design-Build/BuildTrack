@@ -4,6 +4,7 @@
 // one with findDocument() and draw it with the kind's own builder.
 import type { Db } from '../../data';
 import type { DocumentModel } from './model';
+import type { SentRule } from './sent';
 
 /** One document in a list: what it is, who and which job it's for, where it stands, and where its page is. */
 export interface DocumentRef {
@@ -43,6 +44,8 @@ export interface DocumentKind<D extends Db = Db, R extends DocumentRecord = Docu
   build(db: D, record: R): DocumentModel;
   /** How each of these records appears in a list, in the same order. Given many at once, so lookups are made once. */
   refs(db: D, records: R[]): DocumentFacts[];
+  /** How one of these is marked as sent, by the kind's own status rules (./sent.ts). None: it never changes when sent (a bill). */
+  sent?: SentRule<D>;
 }
 
 const recordsOf = (db: Db, kind: DocumentKind): DocumentRecord[] => {

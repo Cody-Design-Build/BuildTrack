@@ -6,7 +6,12 @@
 //
 //   POST /api/pdf  { document, layout: "proposal-contract" }          a package from a layout
 //   POST /api/pdf  { document, parts: [PartSpec…], numbering?: true }  a package of these parts
-//   → { url, pages, bytes, sha256, name, warnings }
+//   POST /api/pdf  { document, parts | layout, to: "<party id>" }      its copy for one recipient
+//   → { url, pages, bytes, sha256, name, fileId, warnings }
+//
+// `to` makes the copy for that person or company: its pages' merge fields name them as the party
+// (a bid package's copy for each vendor). `fileId` is the stored file's id in the company's folder
+// (pdf-<sha256>), so marking a package as sent keeps the very file made here, uploaded once.
 //
 // A package (src/core/documents/package.ts) is the document with pages around it, and files from
 // the company's folder of the `files` bucket, read as the person: each document and page drawn on
@@ -105,11 +110,12 @@ interface Asked {
   layout?: string;
   parts?: PartSpec[];
   numbering?: boolean;
+  to?: string;
 }
 
-/** Reads `{ document: { kind, id }, layout? | parts? }`, or says what's wrong with it. */
+/** Reads `{ document: { kind, id }, layout? | parts?, to? }`, or says what's wrong with it. */
 function asked(body: unknown): Asked | string {
-  const b = (body ?? {}) as { document?: { kind?: unknown; id?: unknown }; layout?: unknown; parts?: unknown; numbering?: unknown };
+  const b = (body ?? {}) as { document?: { kind?: unknown; id?: unknown }; layout?: unknown; parts?: unknown; numbering?: unknown; to?: unknown };
   const d = b.document;
   if (!d || typeof d.kind !== 'string' || !d.kind || typeof d.id !== 'string' || !d.id) return 'Send {"document": {"kind": "invoice", "id": "<its id or number>"}}.';
   const out: Asked = { document: { kind: d.kind, id: d.id } };
@@ -127,6 +133,10 @@ function asked(body: unknown): Asked | string {
   if (b.numbering !== undefined) {
     if (typeof b.numbering !== 'boolean' || !out.parts) return '"numbering" (true or false) goes with "parts"; a layout says its own.';
     out.numbering = b.numbering;
+  }
+  if (b.to !== undefined) {
+    if (typeof b.to !== 'string' || !b.to || (!out.parts && !out.layout)) return '"to" (a person\'s or company\'s id) goes with "parts" or a layout.';
+    out.to = b.to;
   }
   return out;
 }
@@ -160,7 +170,7 @@ function notFound(kinds: DocumentKind[], asked: { kind: string; id: string }, co
 }
 
 /** Stores a PDF in the company's folder as pdf-<sha256> and signs a link to it, or says why it couldn't. */
-async function store(sb: SupabaseClient, companyId: string, pdf: Uint8Array, name: string): Promise<{ url: string; sha256: string } | Response> {
+async function store(sb: SupabaseClient, companyId: string, pdf: Uint8Array, name: string): Promise<{ url: string; sha256: string; fileId: string } | Response> {
   const sha256 = createHash('sha256').update(pdf).digest('hex');
   const path = `${companyId}/pdf-${sha256}`;
   const files = sb.storage.from(BUCKET);
@@ -168,7 +178,7 @@ async function store(sb: SupabaseClient, companyId: string, pdf: Uint8Array, nam
   if (uploaded.error) return json(500, { error: 'server_error', error_description: `The PDF couldn't be stored: ${uploaded.error.message}` });
   const signed = await files.createSignedUrl(path, LINK_SECONDS, { download: name });
   if (signed.error || !signed.data) return json(500, { error: 'server_error', error_description: `The PDF was stored but no link could be made: ${signed.error?.message}` });
-  return { url: signed.data.signedUrl, sha256 };
+  return { url: signed.data.signedUrl, sha256, fileId: `pdf-${sha256}` };
 }
 
 async function makePdf(sb: SupabaseClient, company: { id: string; name: string }, asked: { kind: string; id: string }): Promise<Response> {
@@ -192,7 +202,7 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
   if (kept instanceof Response) return kept;
   const t3 = performance.now();
 
-  const reply: PdfReply = { url: kept.url, pages: pdfPages(pdf), bytes: pdf.length, sha256: kept.sha256, name };
+  const reply: PdfReply = { url: kept.url, pages: pdfPages(pdf), bytes: pdf.length, sha256: kept.sha256, name, fileId: kept.fileId };
   const ms = (a: number, b: number) => Math.round(b - a);
   console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
   return json(200, reply);
@@ -227,7 +237,8 @@ async function makePackage({ sb, company, user }: SignedIn, ask: Asked): Promise
     if (!layout) return json(404, { error: 'not_found', error_description: `No layout "${ask.layout}" for ${found.kind.plural.toLowerCase()}. ${layouts.length ? `Layouts: ${layouts.map((l) => l.name).join(', ')}.` : 'There are none.'}` });
     ({ parts, numbering, label } = layout);
   }
-  const at = dataAt(db, kinds, ref.jobId, ref);
+  if (ask.to && !db.people.some((p) => p.id === ask.to) && !db.accounts.some((a) => a.id === ask.to)) return json(404, { error: 'not_found', error_description: `No person or company "${ask.to}" in ${company.name}.` });
+  const at = dataAt(db, kinds, ref.jobId, ref, ask.to);
   const sources = dataSources(plugins);
   const resolved = resolveParts(db, kinds, sources, at, parts);
   // who sends it: the person asking, as the team knows them (the server has no signed-in session of its own)
@@ -264,7 +275,7 @@ async function makePackage({ sb, company, user }: SignedIn, ask: Asked): Promise
   if (kept instanceof Response) return kept;
   const t4 = performance.now();
 
-  const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name, warnings };
+  const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name, fileId: kept.fileId, warnings };
   const ms = (a: number, b: number) => Math.round(b - a);
   console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
   return json(200, reply);

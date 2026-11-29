@@ -196,6 +196,47 @@ export function markSent(d: Db, packageId: string, bidIds: string[], date = toda
   return { ...next, activity: [...next.activity, logPackage(next, p, `Sent to ${names.join(', ')}`)] };
 }
 
+/**
+ * A document package marked as sent to `vendorIds` (src/core/documents/sent.ts), by the rules above:
+ * vendors not on the package yet are invited (whyNotInvite), then each vendor not yet sent it is
+ * marked sent (whyNotMarkSent), and a draft goes Out for bid. Vendors sent it already are left as
+ * they are, so a package sent to all of them changes nothing. Returns the bids to mark, or why not.
+ */
+function sendToVendors(d: Db, packageId: string, vendorIds: string[]): { d: Db; bidIds: string[] } | string {
+  if (!d.bidPackages.some((p) => p.id === packageId)) return NO_PACKAGE;
+  if (!vendorIds.length) return 'Choose the subcontractors it goes to.';
+  const have = new Set(packageBids(d, packageId).map((b) => b.vendorId));
+  const fresh = vendorIds.filter((v) => !have.has(v));
+  if (fresh.length) {
+    const why = whyNotInvite(d, packageId, fresh);
+    if (why) return why;
+    d = inviteVendors(d, packageId, fresh);
+  }
+  const bidIds = packageBids(d, packageId).filter((b) => vendorIds.includes(b.vendorId) && !b.invited).map((b) => b.id);
+  if (!bidIds.length) return { d, bidIds };
+  return whyNotMarkSent(d, packageId, bidIds) || { d, bidIds };
+}
+
+/** Why the package can't be marked as sent to these vendors, in Bids' own words ('' when it can). */
+export function whyNotSendToVendors(d: Db, packageId: string, vendorIds: string[]): string {
+  const r = sendToVendors(d, packageId, vendorIds);
+  return typeof r === 'string' ? r : '';
+}
+
+/** Invites the vendors not on the package yet and marks it sent to each that hadn't been sent it, on `date`. */
+export function sendToVendorsOn(d: Db, packageId: string, vendorIds: string[], date: string): Db {
+  const r = sendToVendors(d, packageId, vendorIds);
+  if (typeof r === 'string') return d;
+  return r.bidIds.length ? markSent(r.d, packageId, r.bidIds, date) : d;
+}
+
+/** Who a package usually goes to: the invited vendors not sent it yet, else every vendor on it. */
+export function vendorsToSend(d: Db, packageId: string): string[] {
+  const bids = packageBids(d, packageId).filter((b) => b.vendorId);
+  const waiting = bids.filter((b) => !b.invited);
+  return (waiting.length ? waiting : bids).map((b) => b.vendorId);
+}
+
 /** Edits a sub's bid (amount, item prices, inclusions, notes, attachments…). */
 export function editBid(d: Db, bidId: string, fn: (b: Bid) => Partial<Bid>): Db {
   const b = d.bids.find((x) => x.id === bidId);

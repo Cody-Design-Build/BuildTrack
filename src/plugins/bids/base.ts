@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { bidCostEntries, dropUnawardedBills, packageLabel, PACKAGE_STATUS_COLOR, whyNotUndoAward } from './bids';
+import { bidCostEntries, dropUnawardedBills, packageLabel, PACKAGE_STATUS_COLOR, sendToVendorsOn, vendorsToSend, whyNotSendToVendors, whyNotUndoAward } from './bids';
 import { bidPackageDocument } from './document';
 import { sampleBids } from './sample';
 import type { Bid, BidPackage, BidsDb } from './types';
@@ -60,6 +60,8 @@ export default definePluginBase<BidsDb>({
         date: (p.statusDates?.['Out for bid'] ?? p.updated).slice(0, 10),
         href: `/bids/${p.id}`,
       })),
+    // sent to the vendors chosen: they're invited and marked sent by Bids' own rules, and a draft goes Out for bid
+    sent: { whyNot: whyNotSendToVendors, apply: sendToVendorsOn, recipients: vendorsToSend },
   }],
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)

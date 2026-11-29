@@ -41,6 +41,8 @@ export interface PdfReply {
   bytes: number;
   sha256: string;
   name: string; // the file name, e.g. "Invoice 12-1.pdf"
+  /** The stored file's id in the company's folder of the `files` bucket (pdf-<sha256>), as a StoredFile names it. */
+  fileId: string;
   /** A package's only (a layout or parts asked for): what was left out of it and why, and what its pages say is empty. */
   warnings?: string[];
 }

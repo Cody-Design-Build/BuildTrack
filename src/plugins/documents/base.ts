@@ -1,7 +1,46 @@
 import { definePluginBase } from '../sdk';
 import { samplePackages } from './sample';
 import { nameAsWords, type PartSpec } from '../../core/documents/package';
-import type { DocumentsDb, PackagePart } from './types';
+import type { DocPackage, DocumentsDb, PackagePart } from './types';
+import type { ChangeToUndo } from '../../core/history/undo';
+import type { RecordChange } from '../../core/history/types';
+
+type Rec = Record<string, unknown>;
+const str = (r: Rec, k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
+/** A document record in a few words, without the features' kinds: "Proposal 12-1", a title, its number. */
+const docWords = (r: Rec) => [str(r, 'kind'), str(r, 'number')].filter(Boolean).join(' ') || str(r, 'title') || str(r, 'number') || str(r, 'id');
+const isSend = (r: RecordChange) => r.collection === 'packages' && (r.after as DocPackage | null)?.status === 'Sent' && (r.before as DocPackage | null)?.status !== 'Sent';
+
+/**
+ * Undoing a send puts back every status it moved. Refused once something rests on one of those
+ * documents: it has moved on since (approved, paid, awarded). Payments on an invoice it sent are
+ * also refused by the invoices' own undo rule.
+ */
+function whyNotUndoSend(db: DocumentsDb, change: ChangeToUndo): string {
+  const send = change.records.find(isSend);
+  if (!send) return '';
+  const lists = db as unknown as Record<string, Rec[] | undefined>;
+  for (const r of change.records) {
+    if (r.collection === 'packages' || r.op !== 'update') continue;
+    const [was, left] = [r.before as Rec, r.after as Rec];
+    if (!('status' in left) || was.status === left.status) continue;
+    const now = lists[r.collection]?.find((x) => x.id === r.recordId);
+    if (now && now.status !== left.status) return `${docWords(now)} is ${String(now.status)} now, so marking ${(send.after as DocPackage).name} as sent can't be undone.`;
+  }
+  return '';
+}
+
+/** A document an undo put back to Draft is no longer sent: a sent package about it, or holding it, that the undo didn't restore itself goes back to Draft too. */
+function draftAfterUndo(db: DocumentsDb, restored: RecordChange[]): DocumentsDb {
+  const packages = new Set(restored.filter((r) => r.collection === 'packages').map((r) => r.recordId));
+  const drafts = new Set(restored.filter((r) => r.collection !== 'packages' && (r.before as Rec | null)?.status === 'Draft').map((r) => r.recordId));
+  if (!drafts.size) return db;
+  const holds = (p: DocPackage) => (p.about && drafts.has(p.about.id))
+    || db.packageParts.some((x) => x.packageId === p.id && 'document' in x.part && x.part.document !== 'this' && drafts.has(x.part.document.id));
+  const back = db.packages.filter((p) => p.status === 'Sent' && !packages.has(p.id) && holds(p));
+  if (!back.length) return db;
+  return { ...db, packages: db.packages.map((p) => (back.includes(p) ? (({ sent: _, ...rest }) => ({ ...rest, status: 'Draft' as const }))(p) : p)) };
+}
 
 /** A part in a few words for history, without the features' lists of kinds and sources (the rules' partName has them). */
 const partWords = (part: PartSpec) =>
@@ -33,8 +72,13 @@ export default definePluginBase<DocumentsDb>({
     const name = partWords(part);
     return e.op === 'insert' ? `Added ${name} to ${pkg?.name ?? 'a package'}` : `Removed ${name} from ${pkg?.name ?? 'a package'}`;
   },
-  // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it
-  filesInUse: (db) => db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
+  // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it, and every sent package's snapshot and PDFs
+  filesInUse: (db) => [
+    ...db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
+    ...db.packages.flatMap((p) => (p.sent ? [p.sent.snapshot.fileId, ...p.sent.copies.flatMap((c) => (c.pdf ? [c.pdf.fileId] : []))] : [])),
+  ],
+  whyNotUndo: whyNotUndoSend,
+  afterUndo: draftAfterUndo,
   removeParty: (db, id) => (db.packages.some((p) => p.to.includes(id)) ? { ...db, packages: db.packages.map((p) => (p.to.includes(id) ? { ...p, to: p.to.filter((x) => x !== id) } : p)) } : db),
   skills: [
     {

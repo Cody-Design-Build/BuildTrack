@@ -11,36 +11,46 @@
 // page, in a fixed order, and the package's order only places them (CSS `order`): a frame moved in
 // the page would load its document again.
 //
+// Mark as sent (./send.ts, then sendPackage in ./packages.ts) keeps a snapshot of every part and,
+// with a server, each recipient's PDF, and moves each document by its kind's rule in one change.
+// After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF, and
+// draws the parts from the snapshot (./snapshot.ts) with the templates it was sent with, so a later
+// edit to the job or the document doesn't change it.
+//
 // Download PDF sends the draft's parts to the PDF function as they are (the server draws its own
 // copy of the data, so a draft the server hasn't seen still works); with no server it prints the
 // documents and pages in one frame, without job files, as a layout's entry does. Loaded only when a
 // package page opens, so micromark stays out of the app's first load.
-import { useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Download, FileText, GripVertical, Printer, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, FileText, GripVertical, Printer, Send, Trash2, TriangleAlert, X } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Page';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
-import { DocumentFrame, FONTS, type FramedPage } from '../../components/DocumentFrame';
-import { useDocumentBundle } from '../../components/useDocumentBundle';
+import { DocumentFrame, FONTS, SCREEN, type FramedPage } from '../../components/DocumentFrame';
+import { useDocumentBundle, useScreenBundle } from '../../components/useDocumentBundle';
+import { bundleOf, type BundleState } from '../../core/documents/bundle';
+import { localYmd } from '../../core/documents/model';
+import { getFile, MISSING_FILE } from '../../files';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { fmtDate } from '../../model';
+import { fmtDate, meOf, partyName } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
 import { pageFiles, pageTitle } from '../../documents/pages';
 import { documentKinds, fileUses, usePlugins } from '../registry';
 import {
-  aboutRef, addPart, deletePackage, fromLayout, movePart, packageAsk, partsOf, removePart, setRecipients,
-  whyNotAddPart, whyNotDeletePackage, whyNotEditPackage, type PackageContext,
+  aboutRef, addPart, deletePackage, fromLayout, movePart, packageAsk, partName, partsOf, partType, recipientWords, removePart, sendPackage, sentDocuments, setRecipients,
+  whyNotAddPart, whyNotDeletePackage, whyNotEditPackage, whyNotSend, type PackageContext,
 } from './packages';
 import { drawPackage, type DrawnPackagePart } from './draw';
+import { drawSnapshot, readSnapshot, type DrawnSnapshotPart } from './snapshot';
 import { download, hasPdfServer } from './DownloadPdf';
 import { PACKAGE_STATUS_COLOR } from './PackageList';
-import type { DocPackage, DocumentsDb } from './types';
+import type { DocPackage, DocumentsDb, PackageSent, PackageSnapshot } from './types';
 
 const now = () => new Date().toISOString();
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -61,6 +71,8 @@ export default function PackagePage() {
 
 function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const { db, update } = useStoreOf<DocumentsDb>();
+  const latest = useRef(db);
+  latest.current = db;
   const navigate = useNavigate();
   const L = useLookups();
   const plugins = usePlugins();
@@ -70,7 +82,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const ctx = useMemo<PackageContext>(() => ({ kinds, sources, files }), [kinds, sources, files]);
   const look = useDocumentBundle();
   const bundle = look.bundle;
-  const drawn = useMemo(() => (bundle ? drawPackage(db, ctx, pkg, bundle, FONTS) : undefined), [db, ctx, pkg, bundle]);
+  const drawn = useMemo(() => (bundle && !pkg.sent ? drawPackage(db, ctx, pkg, bundle, FONTS) : undefined), [db, ctx, pkg, bundle]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [notes, setNotes] = useState<string[]>();
@@ -111,6 +123,26 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const toggleRecipient = (partyId: string, on: boolean) =>
     update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
   const crumbItems = useJobRecordCrumb(pkg.jobId, pkg.name);
+  const sendWhy = whyNotSend(db, ctx, pkg);
+  const markSent = async () => {
+    if (sendWhy || !bundle) return;
+    const moves = sentDocuments(db, ctx, pkg).map((d) => kinds.find((k) => k.id === d.kind)?.sent ? documentRefs(db, kinds, { jobId: pkg.jobId }).find((r) => r.kind === d.kind && r.id === d.id)?.name : undefined).filter(Boolean);
+    if (!confirm(`Mark ${pkg.name} as sent to ${recipientWords(db, pkg.to)}?${moves.length ? ` ${moves.join(', ')} will be marked as sent.` : ''} The package can't change afterwards.`)) return;
+    setBusy(true);
+    try {
+      const { freeze } = await import('./send');
+      const sent: PackageSent = await freeze({ db, ctx, pkg, bundle, numbering: layout?.numbering ?? true, by: meOf(db)?.id ?? '', at: now() });
+      const current = latest.current;
+      const still = current.packages.find((p) => p.id === pkg.id);
+      const why = still ? whyNotSend(current, ctx, still) : 'The package was deleted.';
+      if (why) setProblem(why);
+      else update((d) => sendPackage(d as DocumentsDb, ctx, pkg.id, sent));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
@@ -149,11 +181,12 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
     if (from) move(from, to);
   };
 
-  const actions = (
+  const actions = pkg.sent ? null : (
     <>
       <button type="button" className="btn" disabled={busy || !bundle} onClick={downloadPdf}>
         {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
       </button>
+      <button type="button" className="btn primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}><Send size={14} /> Mark as sent</button>
       <button type="button" className="btn danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}><Trash2 size={14} /> Delete package</button>
     </>
   );
@@ -183,6 +216,8 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
             </div>
           </section>
 
+          {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} />}
+
           <section className="card">
             <div className="card-head"><h2>For</h2></div>
             <div className="card-body grid gap-1.5 text-sm" role="group" aria-label="For">
@@ -203,7 +238,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
                 {parts.map((p, i) => {
                   const shown = drawn?.parts.find((x) => x.record.id === p.id);
-                  const name = shown?.name ?? '…';
+                  const name = shown?.name ?? (pkg.sent ? partName(db, ctx, pkg, p.part) : '…');
                   return (
                     <li
                       key={p.id}
@@ -220,7 +255,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                       <span className="min-w-0 grow">
                         <span className="block truncate font-medium">{name}</span>
                         <span className="block text-xs text-muted-foreground">
-                          {shown?.type}
+                          {shown?.type ?? partType(p.part)}
                           {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
                         </span>
                       </span>
@@ -261,7 +296,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
             </div>
           </section>
 
-          {warnings.length > 0 && (
+          {!pkg.sent && warnings.length > 0 && (
             <section className="card border-[var(--warning)]">
               <div className="card-head"><h2>Warnings</h2></div>
               <ul aria-label="Warnings" className="card-body list-disc space-y-1 pl-8 text-sm">
@@ -269,13 +304,17 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
               </ul>
             </section>
           )}
-          {!server && <p className="text-xs text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</p>}
+          {!server && !pkg.sent && <p className="text-xs text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</p>}
         </div>
 
         <section aria-label="Preview" className="min-w-0">
-          {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company's document templates can't be drawn, so this is Standard.</p>}
-          {!drawn && <p className="text-sm text-muted-foreground" role="status">Loading the document templates…</p>}
-          {drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
+          {pkg.sent ? <SentPreview pkg={pkg} sent={pkg.sent} /> : (
+            <>
+              {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company's document templates can't be drawn, so this is Standard.</p>}
+              {!drawn && <p className="text-sm text-muted-foreground" role="status">Loading the document templates…</p>}
+              {drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
+            </>
+          )}
         </section>
       </div>
       {problem && (
@@ -316,7 +355,7 @@ function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: s
   );
 }
 
-function PartPreview({ part, bundle }: { part: DrawnPackagePart; bundle: Parameters<typeof DocumentFrame>[0]['bundle'] }) {
+function PartPreview({ part, bundle }: { part: Pick<DrawnPackagePart, 'name' | 'drawn' | 'warnings'>; bundle: Parameters<typeof DocumentFrame>[0]['bundle'] }) {
   const d = part.drawn;
   const framed = useMemo<FramedPage | undefined>(() => (d && 'html' in d ? { body: d.body, html: () => d.html } : undefined), [d]);
   if (d && 'file' in d) {
@@ -342,6 +381,95 @@ function PartPreview({ part, bundle }: { part: DrawnPackagePart; bundle: Paramet
   return (
     <div className="isolate rounded-md bg-muted/40 px-2">
       <DocumentFrame page={framed} title={`Part: ${part.name}`} bundle={bundle} />
+    </div>
+  );
+}
+
+/** Who sent it, to whom and when, and each recipient's copy: its PDF, or why there's none. */
+function SentCard({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
+  const { db } = useStoreOf<DocumentsDb>();
+  const [problem, setProblem] = useState('');
+  const by = db.team.find((t) => t.id === sent.by)?.name;
+  const open = async (file: NonNullable<PackageSent['copies'][number]['pdf']>) => {
+    setProblem('');
+    const blob = await getFile(file.fileId);
+    if (!blob) return setProblem(`${file.name} ${MISSING_FILE}`);
+    const url = URL.createObjectURL(blob);
+    const link = Object.assign(window.document.createElement('a'), { href: url, download: file.name, hidden: true });
+    window.document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+  return (
+    <section className="card" aria-label="Sent">
+      <div className="card-head"><h2>Sent</h2></div>
+      <div className="card-body grid gap-2 text-sm">
+        <p>Sent {fmtDate(localYmd(sent.at))}{by ? ` by ${by}` : ''} to {recipientWords(db, pkg.to) || 'nobody now'}.</p>
+        <ul aria-label="Copies" className="grid gap-1.5">
+          {sent.copies.map((c) => (
+            <li key={c.to} className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{partyName(db, c.to) || 'Someone deleted'}</span>
+              {c.pdf
+                ? <button type="button" className="btn" onClick={() => void open(c.pdf!)}><Download size={14} /> {c.pdf.name}</button>
+                : <span className="text-muted-foreground">No PDF kept</span>}
+            </li>
+          ))}
+        </ul>
+        {sent.copies.some((c) => !c.pdf) && <p className="text-xs text-muted-foreground">It was marked as sent where there's no PDF service (on this computer, a preview or the demo), so no PDF was kept. What was sent is drawn here from the copy kept when it was marked.</p>}
+        {problem && <p role="alert" className="text-[var(--destructive)]">{problem}</p>}
+        <p className="text-xs text-muted-foreground">Sent packages can't change. Make a new package to send something else.</p>
+      </div>
+    </section>
+  );
+}
+
+/** The templates a sent package was drawn with: that version when it's still there, else the active ones (Standard for 'standard'). */
+function useSentBundle(sent: PackageSent) {
+  const { db } = useStoreOf<DocumentsDb>();
+  const version = sent.bundle === 'standard' ? undefined : db.documentBundles.find((v) => v.id === sent.bundle);
+  const state = useMemo<BundleState | undefined>(() => (version ? bundleOf(db, version) : sent.bundle === 'standard' ? { bundle: SCREEN, problems: [] } : undefined), [db, version, sent.bundle]);
+  const fixed = useScreenBundle(state);
+  const active = useDocumentBundle();
+  return state ? fixed : active;
+}
+
+/** The parts as they were sent, drawn from the snapshot, for one recipient's copy at a time. */
+function SentPreview({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
+  const { db } = useStoreOf<DocumentsDb>();
+  const look = useSentBundle(sent);
+  const [snapshot, setSnapshot] = useState<PackageSnapshot | string>();
+  const [to, setTo] = useState(sent.copies[0]?.to);
+  useEffect(() => {
+    let gone = false;
+    getFile(sent.snapshot.fileId)
+      .then(async (blob) => (blob ? readSnapshot(await blob.text()) : `The copy kept when it was sent ${MISSING_FILE}`))
+      .catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
+      .then((s) => !gone && setSnapshot(s));
+    return () => { gone = true; };
+  }, [sent.snapshot.fileId]);
+  const parts = useMemo<DrawnSnapshotPart[] | undefined>(
+    () => (look.bundle && snapshot && typeof snapshot !== 'string' ? drawSnapshot(snapshot, to, look.bundle, FONTS) : undefined),
+    [snapshot, to, look.bundle],
+  );
+  if (typeof snapshot === 'string') return <p role="alert" className="rounded-md border border-[var(--warning)] p-3 text-sm">{snapshot}</p>;
+  if (!parts || !look.bundle) return <p className="text-sm text-muted-foreground" role="status">Loading what was sent…</p>;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">As sent{sent.copies.length > 1 ? ', the copy for' : ` to ${partyName(db, to ?? '') || pkg.name}`}</span>
+        {sent.copies.length > 1 && (
+          <select aria-label="Copy for" value={to} onChange={(e) => setTo(e.target.value)}>
+            {sent.copies.map((c) => <option key={c.to} value={c.to}>{partyName(db, c.to) || c.to}</option>)}
+          </select>
+        )}
+      </div>
+      {parts.map((p, i) => (
+        <div key={i} data-part={i}>
+          <div className="mb-1 flex items-baseline gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{i + 1}. {p.name}</span> {p.type}</div>
+          <PartPreview part={p} bundle={look.bundle!} />
+        </div>
+      ))}
     </div>
   );
 }
