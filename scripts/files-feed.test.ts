@@ -380,6 +380,68 @@ let since = '';
   await refresh();
 }
 
+// ---------- A checked file whose path now holds another file: looked up again ----------
+{
+  acct.items.push(
+    { tag: 'file', id: 'id:re9', path: '/Jobs/Lincoln/RE9.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+    { tag: 'file', id: 'id:re10', path: '/Jobs/Lincoln/RE10.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+  );
+  for (const id of ['id:re9', 'id:re10']) db = F.tagFiles(db, [subject(await fact(id))], ['tag-plans']);
+  const before = (id: string) => F.watchedFiles(db).find((f) => f.id === id)!;
+  forgetCursors();
+  await refresh();
+  tick();
+  await refresh(); // warm: both checked at their paths
+  const p9 = dropboxPath('id:re9');
+  dbx.remove(acct, p9);
+  dbx.move(acct, dropboxPath('id:re10'), p9); // another file renamed onto its path
+  tick();
+  await ask('member', { op: 'changes', refs: [before('id:a101')] }); // another request reads the feed
+  const r = await ask('member', { op: 'changes', refs: [before('id:re9'), before('id:re10')] });
+  const gone = changeOf(r, 'id:re9');
+  check(gone?.kind === 'gone' && gone.candidate?.id === 'id:re10' && changeOf(r, 'id:re10')?.kind === 'seen',
+    `a file whose path now holds a file renamed onto it is reported gone, with that file as the candidate (${JSON.stringify(r.body.changes).slice(0, 200)})`);
+  dbx.move(acct, p9, '/Jobs/Lincoln/RE10.pdf');
+  dbx.restore(acct, 'id:re9');
+  tick();
+  await refresh();
+}
+
+// ---------- A lookup in flight while another request reads the file's deletion ----------
+{
+  acct.items.push({ tag: 'file', id: 'id:rg12', path: '/Jobs/Lincoln/RG12.pdf', size: 10, modified: '2026-11-01T00:00:00Z' });
+  const fresh = { id: 'id:rg12', path: '/Jobs/Lincoln/RG12.pdf' }; // not checked yet on this instance
+  forgetCursors();
+  await refresh();
+  tick();
+  await refresh();
+  tick();
+  await ask('member', { op: 'changes', refs: [] }); // the feed was just read; the next read is a minute away
+  let fired = false;
+  const racing = {
+    ...unlimited,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await dbx.fetch(input, init);
+      if (!fired && String(input).endsWith('/files/get_metadata') && String(init?.body ?? '').includes('"id:rg12"')) {
+        fired = true;
+        dbx.remove(acct, fresh.path); // deleted just after Dropbox answered the lookup
+        tick();
+        await ask('member', { op: 'changes', refs: [] }); // another person's request reads the deletion meanwhile
+      }
+      return res;
+    }) as typeof fetch,
+  };
+  const a = await ask('member', { op: 'changes', refs: [fresh] }, racing);
+  check(fired && changeOf(a, 'id:rg12')?.kind === 'seen', 'the lookup answered before the deletion says it is there');
+  let gone = false;
+  for (let k = 0; k < 2 && !gone; k++) {
+    tick(10_000);
+    gone = changeOf(await ask('member', { op: 'changes', refs: [fresh] }), 'id:rg12')?.kind === 'gone';
+  }
+  check(gone, 'the next request looks it up again and reports it gone: a lookup that raced a deletion read elsewhere is not counted as checked');
+  dbx.restore(acct, 'id:rg12');
+}
+
 // ---------- What was found in a chosen folder that can't be reached now is not told from memory ----------
 {
   dbx.rename(acct, dropboxPath('id:photo'), 'Kitchen SECRET.jpg'); // in Customers
