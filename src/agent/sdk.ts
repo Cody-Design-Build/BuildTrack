@@ -28,6 +28,17 @@ export interface AgentContext<D extends Db = Db> {
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
   /** The company's history as the signed-in person, under the same access rules: entries matching the filter, newest first. */
   history(filter: HistoryFilter): Promise<ResolvedEntry[]>;
+  /** A PDF of one document, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
+  pdf(document: { kind: string; id: string }): Promise<PdfReply>;
+}
+
+/** What the PDF function (/api/pdf) answers: a link to the stored file, signed for 10 minutes, and what it holds. */
+export interface PdfReply {
+  url: string;
+  pages: number;
+  bytes: number;
+  sha256: string;
+  name: string; // the file name, e.g. "Invoice 12-1.pdf"
 }
 
 export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = Db> {

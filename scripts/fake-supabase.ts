@@ -1,6 +1,9 @@
 // A small in-memory stand-in for the Supabase client, enough for the record sync (src/records.ts)
 // and the agent server's database functions: reading the `records` and `record_history` tables
 // (select with eq, in, is null, not null, not in, gte, lt and gt filters, order, range and limit), and rpc().
+// Also the signed-in person's `companies`, and storage: upload to and signed links from a bucket,
+// only inside a folder named after one of their companies, as the storage rules allow
+// (supabase/migrations/20261127200000_companies.sql).
 // save_records() follows the SQL
 // (supabase/migrations/20261128223744_record_history.sql): one call is all or nothing, a row
 // without `sort` keeps its place, and each insert, update (of data) and delete adds a row to
@@ -20,7 +23,12 @@ type Result = { data: unknown; error: { message: string; code?: string } | null 
 export class FakeSupabase {
   rows = new Map<string, FakeRow>();
   history: FakeHistoryRow[] = [];
-  calls = { select: 0, save_records: 0 };
+  calls = { select: 0, save_records: 0, upload: 0 };
+  /** The companies the signed-in person is a member of, as the `companies` table shows them. */
+  companies: { id: string; name: string; created_at: string }[] = [];
+  /** Stored files by "<bucket>/<path>". Signed links point at `storageUrl`. */
+  objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
+  storageUrl = 'http://storage.test';
   /** Rows the access rules refuse (e.g. an admin-only record for a member); a refused row fails its whole call. */
   refuse: (k: Key) => boolean = () => false;
   /** Who the token signs in (auth.uid()) and the OAuth client it came from. */
@@ -40,7 +48,12 @@ export class FakeSupabase {
   from(table: string) {
     if (table === 'records') return new Query(this, () => [...this.rows.values()], ({ collection, id, data, sort }) => ({ collection, id, data: clone(data), sort }));
     if (table === 'record_history') return new Query(this, () => this.history, clone);
+    if (table === 'companies') return new Query(this, () => this.companies, ({ id, name }) => ({ id, name }));
     throw new Error(`fake supabase: no table ${table}`);
+  }
+
+  get storage() {
+    return { from: (bucket: string) => new Bucket(this, bucket) };
   }
 
   /** One company's rows, as plain objects. */
@@ -80,6 +93,27 @@ export class FakeSupabase {
       log(d, 'delete', old.data, null);
     }
     return { data: null, error: null };
+  }
+}
+
+/** One storage bucket: a member may write and sign links only inside their company's folder. */
+class Bucket {
+  constructor(private db: FakeSupabase, private bucket: string) {}
+  private allowed(path: string) {
+    return this.db.companies.some((c) => path.startsWith(`${c.id}/`));
+  }
+  async upload(path: string, body: Uint8Array, opts: { contentType?: string; upsert?: boolean } = {}): Promise<Result> {
+    this.db.calls.upload++;
+    if (!this.allowed(path)) return { data: null, error: { message: 'new row violates row-level security policy' } };
+    const k = `${this.bucket}/${path}`;
+    if (this.db.objects.has(k) && !opts.upsert) return { data: null, error: { message: 'The resource already exists' } };
+    this.db.objects.set(k, { bytes: new Uint8Array(body), contentType: opts.contentType ?? 'application/octet-stream' });
+    return { data: { path }, error: null };
+  }
+  async createSignedUrl(path: string, expiresIn: number, opts: { download?: string } = {}): Promise<{ data: { signedUrl: string } | null; error: { message: string } | null }> {
+    if (!this.allowed(path) || !this.db.objects.has(`${this.bucket}/${path}`)) return { data: null, error: { message: 'Object not found' } };
+    const q = new URLSearchParams({ token: `expires-in-${expiresIn}`, ...(opts.download ? { download: opts.download } : {}) });
+    return { data: { signedUrl: `${this.db.storageUrl}/object/sign/${this.bucket}/${path}?${q}` }, error: null };
   }
 }
 

@@ -1,0 +1,291 @@
+// The PDF function (src/documents/server/), run as Vercel runs it: handlePdfRequest against a fake
+// Supabase holding the sample data (scripts/fake-supabase.ts) and a real Chrome. It checks that
+// every sample document's PDF equals what the parity guard (scripts/documents-parity.mjs) prints
+// from the Standard bundle, that sign-in and companies are enforced, that a hostile template
+// reaches nothing, that the same request stores one file, that an agent's download_pdf returns a
+// link that downloads the file, and that /mcp's bundle never holds the browser.
+//
+// Run with `npm run test:agent` (bundled by scripts/agent-test.mjs). It needs a Chrome or
+// Chromium: CHROME_PATH, else the usual places, as the parity guard finds one. Without one it
+// fails; it never skips.
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { seed } from '../src/seed';
+import { diffRecords, writeChanges, type AnyDb } from '../src/records';
+import { activeOf, normalizeChoices } from '../src/plugins/activation';
+import { PLUGIN_BASES } from '../src/plugins/bases';
+import { allBases } from '../src/plugins/installed';
+import { documentRefs } from '../src/core/documents/kinds';
+import { renderDocument } from '../src/documents/render';
+import { STANDARD } from '../src/documents/standard';
+import { inlineBundle } from '../src/documents/inline';
+import { handlePdfRequest, type PdfEnv } from '../src/documents/server/http';
+import { browser } from '../src/documents/server/chromium';
+import { pdfPages, renderPdf } from '../src/documents/server/guard';
+import { STANDARD_FONTS } from '../src/documents/server/fonts';
+import { handleAgentRequest } from '../src/agent/http';
+import type { SignIn } from '../src/agent/signin';
+import { FakeSupabase } from './fake-supabase';
+
+const started = performance.now();
+// the function logs one line per PDF (for Vercel's logs); keep them out of the test's output
+const logged: string[] = [];
+const log = console.log;
+console.log = (...a: unknown[]) => (typeof a[0] === 'string' && a[0].startsWith('{"pdf"') ? void logged.push(a[0]) : log(...a));
+let failures = 0;
+const check = (ok: unknown, what: string, detail = '') => {
+  console.log(`${ok ? '✓' : '✗'} ${what}${!ok && detail ? `: ${detail}` : ''}`);
+  if (!ok) failures++;
+};
+
+// ---- A Chrome, found as the parity guard finds one ----
+const playwrightChrome = () => {
+  try {
+    return chromium.executablePath();
+  } catch {
+    return undefined;
+  }
+};
+const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', playwrightChrome()].find((p) => p && fs.existsSync(p));
+if (!CHROME) {
+  console.log('✗ No Chrome or Chromium found for the PDF tests. Set CHROME_PATH.');
+  process.exit(1);
+}
+process.env.CHROME_PATH = CHROME; // the function's browser (src/documents/server/chromium.ts)
+
+// ---- Two companies in a fake Supabase; the person signed in is a member of A only ----
+const A = { id: '11111111-1111-4111-8111-111111111111', name: 'Acme Design Build Co.' };
+const B = { id: '22222222-2222-4222-8222-222222222222', name: 'Other Builders' };
+const fake = new FakeSupabase();
+fake.companies = [{ ...A, created_at: '2026-11-01' }];
+const db = seed();
+await writeChanges(fake.client, A.id, diffRecords({}, db as unknown as AnyDb, new Map(), 'test'), { id: 'a', description: 'Sample data' });
+const onlyB = { ...db.invoices[0], id: 'only-in-b', number: '99-9' };
+await writeChanges(fake.client, B.id, diffRecords({}, { ...db, invoices: [onlyB] } as unknown as AnyDb, new Map(), 'test'), { id: 'b', description: 'Sample data' });
+
+/** The database client a signed-in request gets: the fake, and Realtime that does nothing. */
+const sb = {
+  from: (t: string) => fake.from(t),
+  rpc: (fn: string, args?: Record<string, unknown>) => fake.rpc(fn, args),
+  storage: fake.storage,
+  realtime: { setAuth() {} },
+  channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+  removeChannel: async () => {},
+} as unknown as SupabaseClient;
+const TOKEN = 'dana-token';
+const signIn: SignIn = async (token) => ({ sb, claims: token === TOKEN ? { sub: 'u-dana', email: 'dana@example.com', user_metadata: { full_name: 'Dana Cole' } } : undefined });
+const ENV: PdfEnv = { supabaseUrl: 'http://supabase.test', supabaseKey: 'publishable', vercelEnv: 'preview' };
+
+const ask = (body: unknown, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) =>
+  handlePdfRequest(new Request('http://app.test/api/pdf', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }), ENV, signIn);
+const stored = (sha256: string) => fake.objects.get(`files/${A.id}/pdf-${sha256}`);
+
+// ---- The probe ----
+{
+  const res = await handlePdfRequest(new Request('http://app.test/api/pdf?probe=1'), ENV, signIn);
+  const body = await res.json();
+  check(res.status === 200 && /Chrom/.test(body.chromium) && typeof body.launchMs === 'number', `the probe launches the browser: ${body.chromium}, ${body.launchMs} ms`);
+  const prod = await handlePdfRequest(new Request('http://app.test/api/pdf?probe=1'), { ...ENV, vercelEnv: 'production' }, signIn);
+  check(prod.status === 404, 'the probe is refused on production');
+}
+
+// ---- Sign-in and companies ----
+{
+  const invoice = db.invoices[0];
+  check((await ask({ document: { kind: 'invoice', id: invoice.id } }, {})).status === 401, 'no token gives 401');
+  check((await ask({ document: { kind: 'invoice', id: invoice.id } }, { authorization: 'Bearer expired' })).status === 401, 'a token that is not valid gives 401');
+  check((await ask({ document: { kind: 'invoice' } })).status === 400, 'a request without a document id gives 400');
+  const other = await ask({ document: { kind: 'invoice', id: onlyB.id } });
+  check(other.status === 404 && (await other.json()).error === 'not_found', "another company's document gives not found");
+  const named = await ask({ document: { kind: 'invoice', id: onlyB.number } }, { authorization: `Bearer ${TOKEN}`, 'x-buildtrack-company': B.id });
+  check(named.status === 404, "naming another company in X-BuildTrack-Company still gives not found");
+  check((await ask({ document: { kind: 'letter', id: invoice.id } })).status === 404, 'an unknown kind gives not found');
+  check(fake.calls.upload === 0, 'nothing was stored for a refused request');
+}
+
+// ---- Fonts ----
+const inlined = await inlineBundle(STANDARD, (p) => STANDARD_FONTS[p]);
+check(!/url\((?!data:)/.test(inlined.bundle.css), `every font is written into the page as data: (${inlined.bytes.toLocaleString()} bytes added to each document)`);
+check(await inlineBundle(STANDARD, () => undefined).then(() => false, (e: Error) => /fonts\/inter-.*isn't available/.test(e.message)), 'a font that cannot be found is an error, not a fallback');
+
+// ---- Every sample document equals the parity guard's PDF ----
+// The guard's PDF path: the page renderDocument() makes, served over HTTP with Inter from
+// node_modules, in Playwright, print media, page.pdf() with the same options.
+const kinds = activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)).flatMap((p) => p.documentKinds ?? []);
+const refs = documentRefs(db, kinds);
+const pages = new Map<string, string>();
+const FONTS = path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files');
+const refServer = http.createServer((req, res) => {
+  const url = decodeURIComponent((req.url ?? '').split('?')[0]);
+  if (pages.has(url)) return res.writeHead(200, { 'content-type': 'text/html' }).end(pages.get(url));
+  if (url.startsWith('/standard/fonts/')) return res.writeHead(200, { 'content-type': 'font/woff2' }).end(fs.readFileSync(path.join(FONTS, path.basename(url))));
+  res.writeHead(404).end();
+});
+await new Promise<void>((r) => refServer.listen(0, '127.0.0.1', r));
+const REF = `http://127.0.0.1:${(refServer.address() as { port: number }).port}`;
+const refBrowser = await chromium.launch({ executablePath: CHROME });
+const refPage = await (await refBrowser.newContext()).newPage();
+async function referencePdf(i: number, model: Parameters<typeof renderDocument>[0]) {
+  const url = `/standard/${i}.html`;
+  pages.set(url, renderDocument(model, STANDARD));
+  await refPage.goto(REF + url, { waitUntil: 'load' });
+  await refPage.emulateMedia({ media: 'print' });
+  const inter = await refPage.evaluate(async () => (await document.fonts.ready, [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded')));
+  if (!inter) throw new Error(`Inter did not load on ${url}`);
+  return refPage.pdf({ preferCSSPageSize: true, printBackground: true });
+}
+const withoutDates = (b: Uint8Array) => Buffer.from(b).toString('latin1').replace(/\/(CreationDate|ModDate) \([^)]*\)/g, '');
+let pdftoppm = true;
+/** Differing pixels at 96 dpi, or a reason they can't be counted. */
+function differingPixels(a: Uint8Array, b: Uint8Array): number | string {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-test-'));
+  try {
+    const raster = (pdf: Uint8Array, tag: string) => {
+      fs.writeFileSync(path.join(tmp, `${tag}.pdf`), pdf);
+      execFileSync('pdftoppm', ['-r', '96', '-gray', path.join(tmp, `${tag}.pdf`), path.join(tmp, tag)], { stdio: 'ignore' });
+      return fs.readdirSync(tmp).filter((f) => f.startsWith(`${tag}-`)).sort().map((f) => fs.readFileSync(path.join(tmp, f)));
+    };
+    const pa = raster(a, 'a'), pb = raster(b, 'b');
+    if (pa.length !== pb.length) return `${pa.length} pages against ${pb.length}`;
+    let n = 0;
+    pa.forEach((p, i) => { for (let j = 0; j < p.length; j++) if (p[j] !== pb[i][j]) n++; });
+    return n;
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOENT') { pdftoppm = false; return 'pdftoppm is not installed'; }
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const sizes: number[] = [];
+const times: number[] = [];
+const differing: string[] = [];
+let byteIdentical = 0, pageCount = 0;
+let firstReply: { kind: string; id: string; sha256: string; date: string; bytes: Uint8Array } | undefined;
+let control: Uint8Array | undefined;
+for (const [i, ref] of refs.entries()) {
+  const t = performance.now();
+  const res = await ask({ document: { kind: ref.kind, id: ref.id } });
+  times.push(performance.now() - t);
+  const reply = await res.json();
+  const file = res.status === 200 ? stored(reply.sha256) : undefined;
+  if (!file) { differing.push(`${ref.name}: ${res.status} ${reply.error_description ?? ''}`); continue; }
+  firstReply ??= { kind: ref.kind, id: ref.id, sha256: reply.sha256, date: ref.date, bytes: file.bytes };
+  const sha = createHash('sha256').update(file.bytes).digest('hex');
+  if (sha !== reply.sha256 || file.bytes.length !== reply.bytes || reply.pages !== pdfPages(file.bytes) || reply.name !== `${ref.name}.pdf` || file.contentType !== 'application/pdf') {
+    differing.push(`${ref.name}: the reply doesn't describe the stored file`);
+    continue;
+  }
+  sizes.push(reply.bytes);
+  pageCount += reply.pages;
+  const found = kinds.find((k) => k.id === ref.kind)!;
+  const record = ((db as unknown as Record<string, { id: string }[]>)[found.collection]).find((r) => r.id === ref.id)!;
+  const expected = await referencePdf(i, found.build(db, record as never));
+  if (i === 1) control = expected;
+  if (withoutDates(expected) === withoutDates(file.bytes)) { byteIdentical++; continue; }
+  const px = differingPixels(expected, file.bytes);
+  if (px !== 0) differing.push(`${ref.name}: ${px}${typeof px === 'number' ? ' px' : ''}`);
+}
+check(control && firstReply && withoutDates(control) !== withoutDates(firstReply.bytes) && differingPixels(control, firstReply.bytes) !== 0, 'control: the comparison tells two documents apart');
+check(refs.length > 30 && !differing.length, `every sample document (${refs.length}, ${pageCount} pages) equals the parity guard's PDF: ${byteIdentical} byte for byte apart from dates, ${refs.length - byteIdentical - differing.length} at 0 pixels`, differing.slice(0, 6).join('; '));
+const median = (xs: number[]) => xs.toSorted((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+console.log(`  sizes ${Math.min(...sizes).toLocaleString()} to ${Math.max(...sizes).toLocaleString()} bytes (median ${median(sizes).toLocaleString()}); request to reply ${Math.round(median(times))} ms median, ${Math.round(Math.max(...times))} ms slowest${pdftoppm ? '' : '; pdftoppm missing, so only bytes could be compared'}`);
+await refBrowser.close();
+refServer.close();
+
+// ---- The same request twice: the same file, stored once ----
+if (firstReply) {
+  const stamp = `D:${firstReply.date.replace(/-/g, '')}000000+00'00'`;
+  const dates = Buffer.from(firstReply.bytes).toString('latin1').match(/\/(CreationDate|ModDate) \(([^)]*)\)/g) ?? [];
+  check(dates.length > 0 && dates.every((d) => d.endsWith(`(${stamp})`)), `the PDF is dated with the document's own date, not the time it was made (${dates.join(', ')})`);
+  await new Promise((r) => setTimeout(r, 1100)); // past the second Chromium stamps
+  const before = fake.objects.size;
+  const again = await (await ask({ document: { kind: firstReply.kind, id: firstReply.id } })).json();
+  check(again.sha256 === firstReply.sha256 && fake.objects.size === before, `the same request twice returns the same sha256 (${again.sha256.slice(0, 12)}…) and stores one file`);
+}
+
+// ---- A hostile template reaches nothing ----
+{
+  const hits: string[] = [];
+  const logger = http.createServer((req, res) => { hits.push(req.url ?? ''); res.end(req.url?.endsWith('.css') ? 'body{background:red}' : ''); });
+  await new Promise<void>((r) => logger.listen(0, '127.0.0.1', r));
+  const at = `http://127.0.0.1:${(logger.address() as { port: number }).port}`;
+  const hostile = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${at}/refresh">
+<link rel="stylesheet" href="${at}/link.css"><style>@import url(${at}/import.css); @font-face { font-family: X; src: url(${at}/font.woff2); }
+body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${at}/fetch'); document.title = 'SCRIPT RAN';</script></head>
+<body><h1>Hostile</h1><img src="${at}/img.png"><img src="x" onerror="fetch('${at}/onerror')"><iframe src="${at}/frame"></iframe><object data="${at}/object"></object>
+<svg><image href="${at}/svgimage"/></svg></body></html>`;
+  const { browser: b } = await browser();
+  const open = await b.newPage();
+  await open.setContent(hostile, { waitUntil: 'load' }).catch(() => {});
+  await new Promise((r) => setTimeout(r, 500));
+  await open.close().catch(() => {});
+  const unguarded = hits.length;
+  hits.length = 0;
+  const pdf = await renderPdf(b, hostile);
+  await new Promise((r) => setTimeout(r, 500)); // late requests: the refresh, lazy loads
+  check(unguarded > 0, `control: unguarded, the hostile template reaches the logging server (${unguarded} requests)`);
+  check(hits.length === 0 && pdfPages(pdf) >= 1, `guarded, the hostile template renders with 0 requests to the logging server (${pdfPages(pdf)} page)`, hits.join(' '));
+  logger.close();
+}
+
+// ---- An agent's download_pdf gives a link that downloads the PDF ----
+{
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+    const url = `${origin}${req.url}`;
+    const request = new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Buffer.concat(chunks) });
+    const p = new URL(url).pathname;
+    let response: Response;
+    if (p === '/mcp') response = await handleAgentRequest(request, ENV, signIn);
+    else if (p === '/api/pdf') response = await handlePdfRequest(request, ENV, signIn);
+    else if (p.startsWith('/object/sign/')) {
+      const file = fake.objects.get(decodeURIComponent(p.slice('/object/sign/'.length)));
+      response = file ? new Response(file.bytes, { headers: { 'content-type': file.contentType } }) : new Response(null, { status: 404 });
+    } else response = new Response(null, { status: 404 });
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    if (response.body) for await (const c of response.body) res.write(c);
+    res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  fake.storageUrl = origin;
+  const client = new Client({ name: 'pdf-test', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
+  const tool = (await client.listTools()).tools.find((t) => t.name === 'download_pdf');
+  check(tool?.annotations?.readOnlyHint === true, 'agents are offered download_pdf, marked read-only');
+  const invoice = db.invoices.find((i) => i.number)!;
+  const r = await client.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: invoice.number } });
+  const reply = JSON.parse((r.content as { text: string }[])[0].text);
+  const got = r.isError ? undefined : new Uint8Array(await (await fetch(reply.url)).arrayBuffer());
+  const text = got ? (() => { try { const f = path.join(os.tmpdir(), `pdf-test-${process.pid}.pdf`); fs.writeFileSync(f, got); return execFileSync('pdftotext', [f, '-'], { encoding: 'utf8' }); } catch { return undefined; } })() : undefined;
+  check(got && createHash('sha256').update(got).digest('hex') === reply.sha256 && pdfPages(got) === reply.pages && Buffer.from(got.subarray(0, 5)).toString() === '%PDF-' && (text === undefined || text.includes(invoice.number)),
+    `download_pdf for invoice ${invoice.number} returns a link that downloads it: ${reply.name}, ${reply.pages} page, ${reply.bytes?.toLocaleString()} bytes${text === undefined ? '' : ', its number in the text'}`, r.isError ? reply : '');
+  check(!r.isError && new URL(reply.url).searchParams.get('token') === 'expires-in-600' && new URL(reply.url).pathname === `/object/sign/files/${A.id}/pdf-${reply.sha256}`, "the link is signed for 10 minutes, to the file in the company's folder");
+  const missing = await client.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: onlyB.number } });
+  check(missing.isError, "download_pdf can't reach another company's invoice");
+  await client.close();
+  server.close();
+}
+
+// ---- /mcp's bundle holds no browser ----
+execFileSync(process.execPath, ['scripts/build-agent.mjs'], { stdio: 'ignore' });
+const agentBundle = fs.readFileSync('api/_agent.mjs', 'utf8');
+check(!/puppeteer|chromium/i.test(agentBundle) && /puppeteer-core/.test(fs.readFileSync('api/_pdf.mjs', 'utf8')), `api/_agent.mjs (${agentBundle.length.toLocaleString()} bytes) contains neither puppeteer nor chromium; api/_pdf.mjs does`);
+
+const timing = logged.map((l) => JSON.parse(l)).at(-1);
+log(`  the function's log line: ${JSON.stringify(timing)}`);
+await (await browser()).browser.close();
+log(failures ? `\n${failures} failed` : `\nAll passed in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+process.exit(failures ? 1 : 0);

@@ -69,7 +69,7 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 
 | From | Reads | Changes |
 |---|---|---|
-| BuildTrack | `company_overview` (start here), `list_records`, `get_record`, `search_records`, `document_data`, `list_skills`, `read_skill` | `save_skill`, `reset_skill` |
+| BuildTrack | `company_overview` (start here), `list_records`, `get_record`, `search_records`, `document_data`, `download_pdf`, `list_skills`, `read_skill` | `save_skill`, `reset_skill` |
 | Settings | `get_settings`, `list_members` | `propose_plugin`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `create_person` |
@@ -82,7 +82,7 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 | History | `record_history`, `recent_changes` | `undo_change`\*, `undo_run`\* |
 | Notes | `brief`, `search_notes` | `add_note`, `update_about` |
 
-\* asks the person first. `propose_plugin` saves a plugin the agent wrote (it reads the `writing-plugins` skill first) for an owner or admin to review and install in Settings → Plugins; nothing runs until they do ([plugins.md](plugins.md)). Installed plugins' records and skills reach agents like BuildTrack's own. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents.
+\* asks the person first. `propose_plugin` saves a plugin the agent wrote (it reads the `writing-plugins` skill first) for an owner or admin to review and install in Settings → Plugins; nothing runs until they do ([plugins.md](plugins.md)). Installed plugins' records and skills reach agents like BuildTrack's own. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. `download_pdf` makes a PDF of one document (a proposal, change order, invoice, bill or bid package, by kind and its number or id) and returns a link to it signed for 10 minutes, with its file name, page count, size and sha256. It asks the PDF function (`/api/pdf`, see [PDFs](#pdfs)) with the person's own token, so it's the same file a person or the command line gets. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents.
 
 **History** is always on. `record_history` lists one record's changes. `recent_changes` lists the company's, filtered by team member (`by`, an id or a name), by `via` (`person` in the app, `agent`, or `cli` for the buildtrack command line), by kind of record and by date (`since`). Both list newest first. Each change has its description, who made it, which agent or command-line connection made it for them if one did (with the CLI's label), the tool and reason the agent gave, and each record's fields before and after. A reply holds at most 100 changes (20 by default) and 10 records per change. Long values are cut with a marker, and `before` in the answer pages back. The tools read `record_history` with the person's own token (`ctx.history`, through `src/core/history/query.ts`, which the app's History panel uses too). `undo_change` undoes one change by its id: each record goes back to how it was before, saved as a new change "Undo: …" that can be undone in turn. A record changed since is never overwritten. The tool refuses and lists such records, and with `skipConflicts` it undoes the rest. Core's and plugins' rules still apply through their `whyNotUndo` and `afterUndo` hooks (`src/core/history/undo.ts`): an approval billed on an invoice or an award whose bill is approved can't be undone, and an invoice or bill settles again from its remaining payments. Only the person who made the change (in the app or through their agents), or an owner or admin, may undo it. `undo_run` undoes everything one **agent run** did: the changes one connection (an agent, or a command-line login) made for one person with no pause over 30 minutes (`RUN_GAP_MINUTES` in `src/core/history/changes.ts`). Runs aren't stored: core works them out when history is read (`groupRuns`), and `recent_changes` gives each agent or command-line change its `run` id, made of the connection, the person and the run's oldest change, so it is the same on every page. The tool reads the whole run back and forward from that change (`readRun`), undoes its changes newest first as one new change "Undo: Claude's run for Dana Cole, 3 changes, …" (`planUndoRun`), leaves alone any record changed since in all of the run's changes (or refuses, without `skipConflicts`), and refuses the whole run if a rule refuses any one change. Its confirmation lists what goes back and what is left alone; the run an agent is working in is a run too, so the tool's description tells agents to undo only a run the person asked about and to show them that list. The Changes page groups each run's changes under a heading with **Undo this run** and a link to the run alone (`/changes?run=<id>`). The `reading-history` skill says how to explain a change and when to undo one. Team changes (invites, roles) aren't records, so they aren't in history.
 
@@ -128,11 +128,29 @@ Skills the company hasn't changed aren't stored. They keep improving as BuildTra
 - **Changes need a yes.** See [Confirmations](#confirmations). Every change is saved as the person (`updated_by`), and activity says "by" them, as in the app.
 - With access to several companies, an agent uses the oldest one. A client can send the `X-BuildTrack-Company` header with a company id to pick another.
 
+## PDFs
+
+`/api/pdf` makes a PDF of any document, the same file whoever asks: the app, an agent (`download_pdf`) or the command line.
+
+```
+POST /api/pdf  {"document": {"kind": "invoice", "id": "<its id or number>"}}   Authorization: Bearer <the person's token>
+→ {"url": "<a link to the file, signed for 10 minutes>", "pages": 2, "bytes": 158222, "sha256": "…", "name": "Invoice 12-1.pdf"}
+```
+
+It signs in as the person (`src/agent/signin.ts`, shared with `/mcp`), loads the company's data, builds the document with its kind's own builder (`documents/v1`, `src/core/documents/kinds.ts`) and draws it from the Standard bundle (`src/documents/`) in headless Chromium. It stores the file in the company's folder of the `files` bucket as `pdf-<sha256>`, as the person, so asking twice for the same content stores it once, and answers with a link rather than the file (a package with photos would pass Vercel's 4.5 MB response limit). Kinds whose plugin is off aren't offered; another company's document is not found. `X-BuildTrack-Company` picks the company, as for `/mcp`.
+
+The render is locked down: a fresh browser context per PDF, JavaScript off, the browser offline, every request that isn't `data:` refused, and a content policy in the page. So everything a document needs is written into the page first (`inlineBundle()` in `src/documents/inline.ts`): Standard's Inter fonts, about 291 kB. A font that can't be found stops the PDF rather than printing in another typeface. Chromium's date in the file is replaced by the document's own date, so the same document gives the same bytes and sha256 while the browser and fonts stay the same version.
+
+`GET /api/pdf?probe=1` launches the browser and answers `{"chromium": "<version>", "launchMs": …}`, to prove on a preview deployment that Chromium starts on Vercel. It takes no input and is refused on production. Previews have no database, so a PDF itself needs the live site. Locally, set `CHROME_PATH` to a Chrome or Chromium: the function's own browser, `@sparticuz/chromium`, runs on Linux x64 only (as Vercel does).
+
 ## How it's built
 
 ```
 api/mcp.js            Vercel function at /mcp; runs api/_agent.mjs (built by scripts/build-agent.mjs)
-src/agent/http.ts     sign-in (bearer token), loading the company's data, saving, sign-in metadata
+api/pdf.js            Vercel function at /api/pdf; runs api/_pdf.mjs (built by scripts/build-agent.mjs too)
+src/agent/signin.ts   sign-in (bearer token) and company choice, loading the company's data: shared by both functions
+src/agent/http.ts     the tools' context: saving, history, PDFs (ctx.pdf), sign-in metadata
+src/documents/server/ the PDF function: http.ts (handlePdfRequest), chromium.ts (one browser per instance), guard.ts (the locked-down render)
 src/agent/server.ts   the MCP server for one request: tools and skills from the plugins that are on
 src/agent/tools.ts    BuildTrack's own tools
 src/agent/settings.ts settings and team tools
@@ -149,7 +167,7 @@ It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP ver
 
 **Sign-in** is Supabase's OAuth 2.1 server (`auth.oauth_server` in `supabase/config.jsonc`). `/.well-known/oauth-protected-resource/mcp` tells clients to sign in there. Clients register themselves automatically (dynamic client registration), and Supabase sends people to `/oauth/consent` to approve.
 
-**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, including `payable.ts`; plugins' `bids.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app.
+**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, including `payable.ts`; plugins' `bids.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app, and if `api/_agent.mjs` comes to hold the PDF renderer: Chromium belongs in `api/pdf.js` only (about 79 MB traced, against 5 MB for `/mcp`), and tools reach it through `ctx.pdf`.
 
 ### Adding a tool or skill to a plugin
 
@@ -159,7 +177,7 @@ It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP ver
   - **When a rule can say no**, it has a reason function beside it (`whyNotAward(db, bidId)`: '' when allowed, otherwise why not, in words a person understands). The rule itself, the app's buttons and the tool all use it, so an agent is refused exactly when the app would refuse. Call `refuseIf(whyNot…(…))` before changing anything; don't write the check again.
   - **Changes that matter:** add `confirm(ctx, args)`, returning the sentence the person says yes or no to. Refuse there (`refuseIf`) if the change isn't allowed; the server always calls it before `run`, and handles the form or the `confirmed: true` round trip.
   - Shared rules ask who is signed in and which plugins are on (`signedInAccount()`, contracts in `registry.ts`). The server runs each tool call in its own request scope (`AsyncLocalStorage`), so concurrent requests never see each other's answers.
-- **Test** with `npm run test:agent`. A real MCP client connects to the server on the sample data and runs every tool. Add a check for anything new.
+- **Test** with `npm run test:agent`. A real MCP client connects to the server on the sample data and runs every tool. Add a check for anything new. Its PDF part (`scripts/pdf.test.ts`) runs the PDF function in a real Chrome (`CHROME_PATH`, else the usual places) and fails without one.
 
 ### Not done yet
 
