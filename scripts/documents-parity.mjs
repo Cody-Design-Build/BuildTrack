@@ -215,6 +215,8 @@ function changed(text, from, to) {
 }
 const glyphControl = { ...STANDARD, document: changed(STANDARD.document, '<!----> subtotal', '<!----> subtotaI') };
 const colourControl = { ...STANDARD, css: changed(STANDARD.css, '--bd-muted: #6b7280;', '--bd-muted: #6b7281;') };
+// Every document has muted text, so the colour control needs only one document of each kind.
+const colourDocs = new Set(Object.values(Object.groupBy(docs, (d) => d.model.kind)).map((g) => g[0].id));
 // keep wrong: the totals and closing kept on one page where they should not be, and the reverse.
 if (STANDARD.document.split('{{#keep}}').length !== 3) throw new Error('control: expected {{#keep}} twice');
 const keepControl = { ...STANDARD, document: STANDARD.document.replaceAll('{{#keep}}', '{{^keep}}') };
@@ -545,7 +547,7 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
       if (id !== 'tablet 768') continue;
       if (glyph && (await step('control glyph', () => controlDiffers(tab, ref, glyph)))) glyphFailed.add(doc.id);
-      if (await step('control colour', () => controlDiffers(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
+      if (colourDocs.has(doc.id) && await step('control colour', () => controlDiffers(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
     }
   }
 }));
@@ -569,7 +571,7 @@ check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expecte
   [unexpected.length && `also ${unexpected.join(', ')}`, caught.length < expected.length && `missed ${expected.filter((id) => !glyphFailed.has(id)).join(', ')}`].filter(Boolean).join('; '));
 const keepBudgets = keepFailed.filter((id) => id.startsWith('budget-')).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} budgets and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
-check(`control, --bd-muted one unit off in style.css: the run fails (${colourFailed.length} of ${docs.length} documents differ at 768 px)`, colourFailed.length > 0);
+check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} documents tried, one of each kind, differ at 768 px (${colourFailed.length} differ)`, colourFailed.length === colourDocs.size);
 phase('results');
 console.log(`  phases: ${phases.join(', ')}`);
 console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
