@@ -247,20 +247,27 @@ const sameFacts = (a: FileRef, b: FileRef) => a.name === b.name && a.path === b.
  * service's `changes`, a folder listed, a panel opened). A file seen inside the chosen folders gets
  * its current facts and loses any missing mark; one gone gets marked missing, keeping when it was
  * first found and where it was last seen. Only files with a tag or link get a FileRef, a file seen
- * for the first time since it was annotated gets one, and only a fact that changed is written, so
- * the same changes applied twice, or by two people at once, write nothing the second time. Tags
- * and links are never touched.
+ * for the first time since it was annotated gets one, a gone one whose facts a relink moved away
+ * gets them back (`replaced`), and only a fact that changed is written, so the same changes
+ * applied twice, or by two people at once, write nothing the second time. Tags and links are
+ * never touched.
  */
 export function applyChanges(db: FilesDb, changes: FileChange[]): FilesDb {
   const annotated = new Set([...db.fileTaggings, ...db.fileLinks].map((a) => a.file));
   const held = new Map(db.fileRefs.map((r) => [r.id, r]));
+  const relinked = new Map(db.fileRefs.flatMap((r) => (r.replaced ?? []).map((was) => [was.id, { was, to: r.id.slice('dropbox:'.length) }] as const)));
   const next = new Map<string, FileRef>();
   for (const c of changes) {
     const id = dropboxRefId(c.kind === 'seen' ? c.file.id : c.id);
     const now = next.get(id) ?? held.get(id);
     let fresh: FileRef | undefined;
-    if (c.kind === 'seen') fresh = annotated.has(id) ? refOf(c.file) : undefined;
+    if (c.kind === 'seen') fresh = annotated.has(id) ? { ...refOf(c.file), ...(now?.replaced ? { replaced: now.replaced } : {}) } : undefined;
     else if (now) fresh = { ...now, missing: { since: now.missing?.since ?? c.since, ...(c.candidate ? { candidate: c.candidate.id } : {}) } };
+    else if (annotated.has(id) && relinked.has(id)) {
+      // tagged or linked during a relink that moved its facts away: as it was then, offering the file it was relinked to
+      const { was, to } = relinked.get(id)!;
+      fresh = { ...was, missing: { since: was.missing?.since ?? c.since, candidate: c.candidate?.id ?? to } };
+    }
     if (fresh && (!now || !sameFacts(now, fresh))) next.set(id, fresh);
   }
   if (!next.size) return db;
@@ -270,14 +277,15 @@ export function applyChanges(db: FilesDb, changes: FileChange[]): FilesDb {
 
 /**
  * Every tagged or linked Dropbox file, as the Files service's `changes` asks about it: its Dropbox
- * id and the path it was last seen at. Those in `first` (ids in this plugin's records: the ones on
- * screen) come first, since a request looks up only so many by id; at most WATCHED_MAX.
+ * id, the path it was last seen at, and whether it is marked missing. Those in `first` (ids in
+ * this plugin's records: the ones on screen) come first, since a request looks up only so many by
+ * id; at most WATCHED_MAX.
  */
 export function watchedFiles(db: FilesDb, first: string[] = []): WatchedFile[] {
   const annotated = new Set([...db.fileTaggings, ...db.fileLinks].map((a) => a.file).filter(isDropbox));
-  const paths = new Map(db.fileRefs.map((r) => [r.id, r.path]));
+  const refs = new Map(db.fileRefs.map((r) => [r.id, r]));
   const ids = new Set([...first.filter((id) => annotated.has(id)), ...annotated]);
-  return [...ids].slice(0, WATCHED_MAX).map((id) => ({ id: id.slice('dropbox:'.length), path: paths.get(id) ?? '' }));
+  return [...ids].slice(0, WATCHED_MAX).map((id) => ({ id: id.slice('dropbox:'.length), path: refs.get(id)?.path ?? '', ...(refs.get(id)?.missing ? { missing: true } : {}) }));
 }
 
 /** Facts Dropbox just showed for these files, as changes: what a folder listing or a panel brings. */
@@ -311,7 +319,10 @@ export function relinkFile(db: FilesDb, from: string, to: FileRef): FilesDb {
   for (const t of db.fileTaggings) if (t.file === from && !taggings.has(taggingId(to.id, t.tag))) taggings.set(taggingId(to.id, t.tag), { id: taggingId(to.id, t.tag), file: to.id, tag: t.tag });
   const links = new Map(db.fileLinks.filter((l) => l.file !== from).map((l) => [l.id, l]));
   for (const l of db.fileLinks) if (l.file === from && !links.has(linkId(to.id, l.to))) links.set(linkId(to.id, l.to), { id: linkId(to.id, l.to), file: to.id, to: l.to });
-  const fresh: FileRef = { id: to.id, name: to.name, path: to.path, size: to.size, modified: to.modified };
+  // the old file as last known goes with the new one, should someone tag or link the old id meanwhile (applyChanges)
+  const { replaced: before = [], ...was } = old;
+  const kept = (db.fileRefs.find((r) => r.id === to.id)?.replaced ?? []).filter((r) => r.id !== from);
+  const fresh: FileRef = { id: to.id, name: to.name, path: to.path, size: to.size, modified: to.modified, replaced: [...kept, ...before, was] };
   const fileRefs = [...db.fileRefs.filter((r) => r.id !== from && r.id !== to.id), fresh];
   return describedAs(
     { ...db, fileTaggings: [...taggings.values()], fileLinks: [...links.values()], fileRefs },

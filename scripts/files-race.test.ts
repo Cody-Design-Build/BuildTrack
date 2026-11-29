@@ -194,6 +194,25 @@ const tagLinkRecords = fileRecords;
   const back = plan.next as unknown as FilesDb;
   check(!plan.conflicts.length && shown(back, 'dropbox:id:a101').tags.join() === 'tag-plans' && same(shown(back, 'dropbox:id:a101').links, ids([A])) && !!back.fileRefs.find((r) => r.id === 'dropbox:id:a101')?.missing && !shown(back, 'dropbox:id:a101-new').tags.length,
     `undoing the relink (${plan.conflicts.length} conflicts) puts the tag, the link and the missing fileRef back on the old id`);
+
+  // Ana relinks while Ben, who loaded before, tags or links the old file: Ben's record lands on the
+  // old id, which has no fileRef any more. The next `changes` reports the old id gone (the app sends
+  // it with no path, so with no candidate), and the row must read like any other missing file.
+  const ben: [string, (d: FilesDb) => FilesDb][] = [['tags the old file Permit', (d) => tag(d, 'tag-permit', [a101])], ['links the old file to job B', (d) => link(d, B, [a101])]];
+  for (const [what, edit] of ben) for (const order of [['ana', 'ben'], ['ben', 'ana']] as const) {
+    const relink = (d: FilesDb) => F.relinkFile(d, 'dropbox:id:a101', to);
+    const { end } = await race(gone, order[0] === 'ana' ? ['ana', relink] : ['ben', edit], order[0] === 'ana' ? ['ben', edit] : ['ana', relink]);
+    const told = F.applyChanges(end, [{ kind: 'gone', id: 'id:a101', since: '2026-11-29T12:00:00.000Z' }]);
+    const ref = told.fileRefs.find((r) => r.id === 'dropbox:id:a101');
+    const entry = F.fileEntries(told, NOTABLE, []).find((e) => e.ref === 'dropbox:id:a101');
+    const offered = F.whyNotRelink(told, 'dropbox:id:a101', to);
+    const after = F.relinkFile(told, 'dropbox:id:a101', to);
+    const stranded = [...after.fileTaggings, ...after.fileLinks].filter((x) => x.file === 'dropbox:id:a101').length;
+    const onNew = shown(after, 'dropbox:id:a101-new');
+    check(entry?.file.name === 'A101.pdf' && ref?.missing?.since === '2026-11-29T10:00:00.000Z' && ref.missing.candidate === 'id:a101-new' && offered === '' && !stranded
+      && (what.includes('Permit') ? onNew.tags.includes('tag-permit') : onNew.links.includes(`jobs:${B.id}`)),
+      `Ben ${what} while Ana relinks, ${order[1] === 'ana' ? 'Ana' : 'Ben'} saves last: the row reads ${entry?.file.name}, missing since ${ref?.missing?.since} with the new file as the candidate (${offered || 'relink offered'}), and relinking moves Ben's change too (new file: tags [${onNew.tags}], links [${onNew.links}])`);
+  }
 }
 
 check(tagLinkRecords === 0, `no tag or link change wrote a file record (${tagLinkRecords} after all the races)`);

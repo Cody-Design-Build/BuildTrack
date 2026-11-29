@@ -4,8 +4,9 @@
 // side is staged the way people change it: rename, move, move out, delete, restore, save anew.
 // Run with `node scripts/agent-test.mjs scripts/files-feed.test.ts` (part of `npm run test:agent`).
 import { format } from 'node:util';
-import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
+import { handleFilesRequest, type FilesDeps, type FilesEnv } from '../src/files-server/http';
 import { FEED_PAGES, LOOKUPS_MAX, forgetCursors } from '../src/files-server/feed';
+import { Throttle } from '../src/files-server/throttle';
 import { WATCHED_MAX, type DropboxFile, type FileChange } from '../src/files-server/api';
 import { givenDescription } from '../src/core/history/described';
 import * as F from '../src/plugins/files/files';
@@ -28,6 +29,7 @@ const showLogs = () => process.stdout.write(logs.join('\n') + '\n');
 const COMPANY = 'company-a';
 const sb = new FakeSupabase((fn) => (fn === 'company_team' ? [] : null));
 for (const who of ['owner', 'member']) sb.roles.set(`${COMPANY}:u-${who}`, who as 'owner' | 'member');
+for (let n = 0; n < 20; n++) sb.roles.set(`${COMPANY}:u-m${n}`, 'member'); // a company of 20, for the limits
 const signIn = async (token: string) => {
   const who = token.replace(/^tok-/, '');
   sb.by = `u-${who}`;
@@ -56,10 +58,12 @@ let clock = Date.parse('2026-11-29T12:00:00Z');
 const tick = () => (clock += 61_000);
 const taken: string[] = [];
 const replies: string[] = [];
-async function ask(who: string, body: unknown) {
+/** Every request but the limits' own tests goes unlimited; those pass the server's real Throttles in `limits`. */
+const unlimited: Pick<FilesDeps, 'throttle' | 'lookups'> = { throttle: { take: (w) => (taken.push(w), 0) }, lookups: { grant: (_w, _now, wanted) => wanted } };
+async function ask(who: string, body: unknown, limits = unlimited) {
   const res = await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', {
     method: 'POST', headers: { authorization: `Bearer tok-${who}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
-  }), env, { signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle: { take: (w) => (taken.push(w), 0) } });
+  }), env, { signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, ...limits });
   const text = await res.text();
   replies.push(text);
   return { status: res.status, body: JSON.parse(text) as any };
@@ -80,6 +84,8 @@ const subject = (f: DropboxFile) => ({ id: F.dropboxRefId(f.id), name: f.name, r
 for (const id of ['id:a101', 'id:a201', 'id:permit', 'id:photo', 'id:scope', 'id:contract']) db = F.tagFiles(db, [subject(await fact(id))], ['tag-plans']);
 db = { ...db, fileLinks: ['id:scope', 'id:a101'].map((id) => ({ id: F.linkId(F.dropboxRefId(id), { collection: 'jobs', id: 'j1' }), file: F.dropboxRefId(id), to: { collection: 'jobs', id: 'j1' } })) };
 const refOf = (id: string): FileRef | undefined => db.fileRefs.find((r) => r.id === F.dropboxRefId(id));
+/** Where a file is in the fake Dropbox now. */
+const dropboxPath = (id: string) => acct.items.find((i) => i.id === id)!.path;
 const routes = (from: number) => dbx.calls.slice(from).map((c) => c.route);
 const metadataOf = (from: number) => dbx.calls.slice(from).filter((c) => c.route === 'files/get_metadata').map((c) => JSON.parse(c.body).path as string);
 /** What the app does when Files opens: ask with every watched file, and apply the answer. */
@@ -286,6 +292,151 @@ let since = '';
   const r = await refresh();
   check(r.status === 200 && !r.body.changes.some((c: FileChange) => c.kind === 'gone') && !refOf('id:photo')?.missing, 'with Customers unreachable, its files are not marked missing');
   acct.items = saved;
+}
+
+// ---------- A reply lost before its browser saved it: told again on the next request ----------
+{
+  forgetCursors();
+  await refresh();
+  tick();
+  await refresh(); // warm: cursors held, every file checked
+  dbx.rename(acct, dropboxPath('id:photo'), 'Kitchen LOST.jpg');
+  dbx.remove(acct, dropboxPath('id:contract'));
+  tick();
+  const lost = await ask('member', { op: 'changes', refs: F.watchedFiles(db) }); // the tab closes before it saves the answer
+  check(changeOf(lost, 'id:photo')?.kind === 'seen' && changeOf(lost, 'id:contract')?.kind === 'gone', 'a rename and a deletion are answered, and the browser closes before saving them');
+  tick(10_000);
+  const next = await refresh();
+  check(refOf('id:photo')?.name === 'Kitchen LOST.jpg' && !!refOf('id:contract')?.missing,
+    `the next request, within the minute, tells both again (name ${refOf('id:photo')?.name}, contract missing: ${!!refOf('id:contract')?.missing})`);
+  check(!metadataOf(next.from).some((p) => p === 'id:photo' || p === 'id:contract'), 'from what this instance found, without asking Dropbox again');
+  check(F.watchedFiles(db).find((f) => f.id === 'id:contract')?.missing === true, 'the app says which files it has marked missing');
+  tick();
+  const quiet = await refresh();
+  check(quiet.body.changes.length === 0 && !quiet.wrote, `once saved, nothing is told again (${quiet.body.changes.length} changes)`);
+  dbx.restore(acct, 'id:contract');
+  tick();
+  await refresh();
+  check(!refOf('id:contract')?.missing, 'restored: the mark clears');
+}
+
+// ---------- What was found in a chosen folder that can't be reached now is not told from memory ----------
+{
+  dbx.rename(acct, dropboxPath('id:photo'), 'Kitchen SECRET.jpg'); // in Customers
+  tick();
+  const lost = await ask('member', { op: 'changes', refs: F.watchedFiles(db) });
+  check(changeOf(lost, 'id:photo')?.kind === 'seen', 'a rename in Customers is answered, and not saved');
+  const saved = acct.items;
+  acct.items = acct.items.filter((i) => i.id !== 'id:cust');
+  tick(10_000);
+  const r = await refresh();
+  check(r.status === 200 && !replies.at(-1)!.includes('SECRET') && refOf('id:photo')?.name === 'Kitchen LOST.jpg' && !refOf('id:photo')?.missing,
+    `with Customers unreachable, the next request says nothing about the file in it (${JSON.stringify(changeOf(r, 'id:photo') ?? 'not mentioned')})`);
+  acct.items = saved;
+  tick(10_000);
+  await refresh();
+  check(refOf('id:photo')?.name === 'Kitchen SECRET.jpg', `reachable again, the rename is told (${refOf('id:photo')?.name})`);
+}
+
+// ---------- A link added to a file while someone relinks it: missing, and offered the same relink ----------
+{
+  tick();
+  await refresh(); // A201 is checked, and its browser has the mark
+  const to = F.refOf(await fact('id:a201-new'));
+  db = F.relinkFile(db, 'dropbox:id:a201', to);
+  // meanwhile someone who loaded before the relink links the old file to a job; the sync keeps both changes
+  const j2 = { collection: 'jobs', id: 'j2' } as const;
+  db = { ...db, fileLinks: [...db.fileLinks, { id: F.linkId('dropbox:id:a201', j2), file: 'dropbox:id:a201', to: j2 }] };
+  check(!refOf('id:a201') && F.watchedFiles(db).some((f) => f.id === 'id:a201' && f.path === ''), 'the old file has a link and no facts');
+  tick(10_000);
+  const r = await refresh();
+  const ref = refOf('id:a201');
+  check(changeOf(r, 'id:a201')?.kind === 'gone' && !!ref?.missing && ref.name === 'A201.pdf' && ref.path === to.path && ref.missing.candidate === 'id:a201-new',
+    `the next request reports it gone, and it is marked missing with its name, where it was, and the file in its place (${JSON.stringify(ref)})`);
+  check(F.whyNotRelink(db, 'dropbox:id:a201', to) === '', 'so its panel offers the same relink');
+  db = F.relinkFile(db, 'dropbox:id:a201', to);
+  const left = [...db.fileTaggings, ...db.fileLinks].filter((x) => x.file === 'dropbox:id:a201').length + db.fileRefs.filter((x) => x.id === 'dropbox:id:a201').length;
+  check(db.fileLinks.some((l) => l.id === F.linkId('dropbox:id:a201-new', j2)) && !left, 'relinked: the link moves to the new file and nothing is left on the old id');
+}
+
+// ---------- Files Dropbox doesn't have: one log line a request, not one a lookup ----------
+{
+  const from = logs.length;
+  const r = await ask('member', { op: 'changes', refs: Array.from({ length: 40 }, (_, n) => ({ id: `id:nothing${n}`, path: '' })) });
+  const lines = logs.slice(from);
+  check(r.status === 200 && lines.length === 1 && /\b40\b/.test(lines[0] ?? ''), `40 ids Dropbox doesn't have: ${lines.length} log line${lines.length === 1 ? '' : 's'} (${lines[0]})`);
+}
+
+// ---------- Made-up ids don't grow what an instance remembers without bound ----------
+{
+  forgetCursors();
+  await refresh();
+  tick();
+  await refresh(); // warm: every watched file checked
+  const real = F.watchedFiles(db).map((f) => f.id);
+  let i = 0;
+  const flood = async (ids: number) => {
+    for (const end = i + ids / LOOKUPS_MAX; i < end; i++) await ask('member', { op: 'changes', refs: Array.from({ length: LOOKUPS_MAX }, (_, n) => ({ id: `id:flood${i}-${n}`, path: '' })) });
+  };
+  await flood(WATCHED_MAX + 1000); // more answers than an instance keeps (WATCHED_MAX), fewer checked files (twice that)
+  const from = dbx.calls.length;
+  const first = await ask('member', { op: 'changes', refs: [{ id: 'id:flood0-0', path: '' }] });
+  check(metadataOf(from).includes('id:flood0-0') && changeOf(first, 'id:flood0-0')?.kind === 'gone', `after ${i * LOOKUPS_MAX} made-up ids, what was answered for the first is forgotten, so it is looked up again`);
+  await flood(WATCHED_MAX);
+  tick(10_000);
+  const r = await refresh();
+  check(real.every((id) => metadataOf(r.from).includes(id)), `after ${i * LOOKUPS_MAX}, the files checked first are forgotten too, oldest first, and looked up again`);
+}
+
+// ---------- One member looping: held to the Dropbox calls throttle.ts allows ----------
+{
+  forgetCursors();
+  const limits = { throttle: new Throttle() }; // the server's own allowance for lookups
+  let n = 0;
+  const minute = async () => {
+    const from = dbx.calls.length, t0 = clock;
+    let served = 0;
+    while (clock - t0 < 60_000) {
+      const refs = Array.from({ length: LOOKUPS_MAX }, () => ({ id: `id:loop${n}`, path: `/Jobs/Elm/loop ${n++}.pdf` }));
+      const r = await ask('member', { op: 'changes', refs }, limits);
+      if (r.status === 200) served++;
+      clock += r.status === 429 ? 2000 : 100;
+    }
+    return { calls: dbx.calls.length - from, served };
+  };
+  const first = await minute();
+  const second = await minute();
+  const third = await minute();
+  check(first.calls <= 1500 && second.calls <= 800 && third.calls <= 800,
+    `a member looping changes with made-up ids makes ${first.calls}, ${second.calls}, ${third.calls} Dropbox calls in its first three minutes (throttle.ts allows about 800 a minute; ${first.served}, ${second.served}, ${third.served} requests answered)`);
+}
+
+// ---------- A company of 20, each with Files open: never held back ----------
+{
+  acct.items.push({ tag: 'folder', id: 'id:many', path: '/Jobs/Elm/Many' });
+  const refs = Array.from({ length: 300 }, (_, i) => ({ id: `id:many${i}`, path: `/Jobs/Elm/Many/f${String(i).padStart(3, '0')}.pdf` }));
+  for (const r of refs) acct.items.push({ tag: 'file', id: r.id, path: r.path, size: 1 });
+  const limits = { throttle: new Throttle() };
+  const statuses: number[] = [];
+  const looked: number[] = [];
+  const more: boolean[] = [];
+  const t0 = clock;
+  for (let minute = 0; minute < 10; minute++) {
+    if (minute % 5 === 0) forgetCursors(); // a cold instance, twice
+    for (let k = 0; k < 20; k++) {
+      clock = t0 + minute * 60_000 + k * 3000;
+      const from = dbx.calls.length;
+      const r = await ask(`m${k}`, { op: 'changes', refs }, limits);
+      statuses.push(r.status);
+      looked.push(metadataOf(from).filter((p) => p.startsWith('id:many')).length);
+      more.push(r.body.more);
+    }
+  }
+  const cold = [0, 100];
+  check(statuses.every((s) => s === 200) && cold.every((c) => looked[c] === LOOKUPS_MAX && looked[c + 1] === LOOKUPS_MAX && looked[c + 2] === LOOKUPS_MAX && more[c + 1] && !more[c + 2])
+    && looked.reduce((a, b) => a + b) === 600,
+    `20 people, 300 tagged files, each asking once a minute for 10 minutes on an instance that starts cold twice: ${statuses.filter((s) => s === 200).length} of ${statuses.length} answered, every file looked up as soon as asked (${looked.reduce((a, b) => a + b)} lookups)`);
+  clock = t0 + 10 * 60_000;
 }
 
 // ---------- applyChanges: twice, and two people at once ----------

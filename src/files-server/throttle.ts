@@ -7,8 +7,19 @@
 // through folders asks for, and holds a loop of thumbnails of ids never listed (27 Dropbox calls
 // each with one chosen folder) to about 800 Dropbox calls a minute. Dropbox doesn't publish its
 // own limit.
+//
+// A `changes` request is one of those 30, which pays for its chosen folders and the change feed
+// (read at most once a minute per connection). It may also look up to 100 files by id, each with one
+// more call for the file now at a gone one's path; those lookups come out of a second allowance
+// per person (`grant`): LOOKUP_BURST at once, then LOOKUPS_PER_SECOND. A request with fewer left
+// looks up what it may and leaves the rest for a later one (`more`), so it is never refused. 300
+// at once is three cold requests' worth, and 300 a minute three times what one open browser asks
+// for (one request a minute). It holds a loop of made-up ids to about 600 lookup calls a minute,
+// plus each request's few for the chosen folders: under the 800 above.
 export const BURST = 60;
 export const PER_SECOND = 0.5;
+export const LOOKUP_BURST = 300;
+export const LOOKUPS_PER_SECOND = 5;
 /** Past this many people, those whose buckets are full again are forgotten. */
 const KEPT = 10_000;
 
@@ -19,11 +30,17 @@ export class Throttle {
 
   /** Counts one request for `who`: 0 when it may go ahead, else the whole seconds until one may. */
   take(who: string, now: number): number {
+    return this.grant(who, now, 1) ? 0 : Math.ceil((1 - this.buckets.get(who)!.tokens) / this.perSecond);
+  }
+
+  /** Takes up to `wanted` of what `who` has left: how much of the work may go ahead now (0 when none). */
+  grant(who: string, now: number, wanted: number): number {
     const held = this.buckets.get(who);
     const tokens = held ? this.refilled(held, now) : this.burst;
+    const granted = Math.max(0, Math.min(wanted, Math.floor(tokens)));
     if (this.buckets.size > KEPT) for (const [k, b] of this.buckets) if (this.refilled(b, now) >= this.burst) this.buckets.delete(k);
-    this.buckets.set(who, { tokens: tokens >= 1 ? tokens - 1 : tokens, at: now });
-    return tokens >= 1 ? 0 : Math.ceil((1 - tokens) / this.perSecond);
+    this.buckets.set(who, { tokens: tokens - granted, at: now });
+    return granted;
   }
 
   private refilled(b: { tokens: number; at: number }, now: number) {
