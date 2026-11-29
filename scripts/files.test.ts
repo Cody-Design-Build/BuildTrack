@@ -301,7 +301,8 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   check(rotated.status === 200 && !rotated.body.problem && rotated.body.connection.account.name === 'Dana Cole', 'with a second key in front, the old row still decrypts (FILES_TOKEN_KEY_PREVIOUS set)');
   env = { ...env, tokenKeyPrevious: undefined };
   const dropped = await ask('member', { op: 'status' });
-  check(/no longer has/.test(dropped.body.problem?.message ?? '') && dropped.body.problem.fix === 'reconnect', 'without FILES_TOKEN_KEY_PREVIOUS, a row sealed with the previous key says to reconnect');
+  check(/no longer has/.test(dropped.body.problem?.message ?? '') && /FILES_TOKEN_KEY_PREVIOUS/.test(dropped.body.problem.message) && dropped.body.problem.fix === 'server',
+    `without FILES_TOKEN_KEY_PREVIOUS, a row sealed with the previous key says whoever runs BuildTrack restores the key, not to connect again (${JSON.stringify(dropped.body.problem)})`);
   env = { ...env, tokenKeyPrevious: KEY1 };
   const ring = keyring(KEY2, KEY1);
   const s2 = seal(ring, A, 'dropbox', 'secret');
@@ -453,6 +454,98 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   unstage();
   await ask('admin', { op: 'disconnect' });
   check(dbx.liveGrants() === 0, 'and no grant is left live at the end');
+}
+
+// ---------- Connecting again when the grant it replaces can't be revoked ----------
+{
+  await connectAs('admin', personal.account_id);
+  const saved = env;
+  env = { ...env, tokenKey: randomBytes(32).toString('base64'), tokenKeyPrevious: undefined }; // the key was rotated without FILES_TOKEN_KEY_PREVIOUS
+  const s = await ask('admin', { op: 'status' });
+  check(s.body.problem?.fix === 'server' && /FILES_TOKEN_KEY/.test(s.body.problem.message), `with the row's key missing, status tells the admin the server's key must be restored, not to connect again (${JSON.stringify(s.body.problem)})`);
+  const again = (await connectAs('admin', teamFolders.account_id)).finish!;
+  check(again.status === 200 && again.body.connection?.account.name === 'Old Model' && /connected apps/.test(again.body.warning ?? '') && dbx.linked(personal.account_id),
+    `connecting again anyway connects, and warns that the earlier connection is still live at Dropbox (${again.status} ${again.body.warning ?? 'no warning'})`);
+  dbx.unlink(personal.account_id);
+
+  stage('auth/token/revoke', () => textReply(503, 'Service Unavailable'));
+  const down = (await connectAs('admin', teamSpace.account_id)).finish!;
+  unstage();
+  check(down.status === 200 && /connected apps/.test(down.body.warning ?? '') && dbx.linked(teamFolders.account_id),
+    `when Dropbox can't revoke the grant it replaced, finish says so (${down.status} ${down.body.warning ?? 'no warning'})`);
+  dbx.unlink(teamFolders.account_id);
+  await ask('admin', { op: 'disconnect' });
+  env = saved;
+}
+
+// ---------- A read-back that fails after connect_files ----------
+{
+  await connectAs('admin', personal.account_id);
+  const st = await ask('admin', { op: 'start' });
+  const q = linkOf(st.body.url, teamFolders.account_id);
+  // the finish reads the row three times: the one it replaces, the late state check, and the read-back
+  let reads = 0;
+  const from = sb.from.bind(sb);
+  sb.from = ((t: string) => (t === 'file_connections' && ++reads === 3 ? { select: () => ({ eq: () => ({ eq: () => ({ limit: async () => ({ data: null, error: { message: 'network error' } }) }) }) }) } : from(t))) as typeof sb.from;
+  const f = await ask('admin', { op: 'finish', code: q.get('code')!, state: q.get('state')! });
+  sb.from = from;
+  check(f.status === 503 && dbx.linked(teamFolders.account_id) && dbx.linked(personal.account_id),
+    `when the read-back fails, the outcome is unknown: nothing is revoked and the reply is a retryable error (${f.status} ${f.body.error_description})`);
+  const s = await ask('member', { op: 'status' });
+  check(s.body.connection?.account.name === 'Old Model' && !s.body.problem, 'the stored connection still works');
+  dbx.unlink(personal.account_id);
+  await ask('admin', { op: 'disconnect' });
+}
+
+// ---------- Dropbox's words, and answers that aren't JSON ----------
+{
+  await connectAs('admin', personal.account_id);
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:jobs' } });
+  const token = `sl.u.AFake${'Q'.repeat(40)}`;
+  const logged = logs.length;
+  stage('files/get_metadata', () => jsonReply(409, { error_summary: 'other/..', error: { '.tag': 'other' }, user_message: { text: `Your token Bearer ${token} was refused. ${'x'.repeat(5000)}` } }));
+  const long = await ask('admin', { op: 'folders', folder: 'id:jobs' });
+  stage('auth/token/revoke', () => jsonReply(409, { error_summary: 'other/..', error: { '.tag': 'other' }, user_message: { text: `Revoke refused for ${token}` } }));
+  const d = await ask('admin', { op: 'disconnect' });
+  unstage();
+  const lines = logs.slice(logged).join('\n');
+  check(long.status === 502 && /was refused/.test(long.body.error_description) && !long.body.error_description.includes(token) && long.body.error_description.length <= 300,
+    `Dropbox's user_message reaches the browser with tokens removed, and capped (${long.body.error_description.length} characters)`);
+  check(!!d.body.warning && /Revoke refused/.test(lines) && !lines.includes(token), `and the log line has the token removed too (${lines.split('\n').find((l) => /Revoke refused/.test(l))})`);
+  dbx.unlink(personal.account_id);
+
+  await connectAs('admin', personal.account_id);
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:jobs' } });
+  const from = logs.length;
+  stage('files/get_metadata', (c) => new Response(`<html>${c.headers.authorization}</html>`, { status: 200, headers: { 'content-type': 'text/html' } }));
+  const t = await ask('member', { op: 'test' });
+  dbx.expireAccessTokens();
+  stage('/oauth2/token', () => new Response('<html>grant_type=refresh_token</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+  const s = await ask('member', { op: 'status' });
+  unstage();
+  const said = JSON.stringify([t.body, s.body]);
+  const told = logs.slice(from).join('\n');
+  check(t.status === 200 && t.body.roots[0]?.ok === false && !!s.body.problem && !/not valid JSON|<html|Bearer|grant_type/.test(said),
+    `a 200 answer that isn't JSON gets BuildTrack's own sentence (${t.body.roots[0]?.problem} / ${s.body.problem?.message})`);
+  check(!/not valid JSON/.test(told) && !dbx.issued().some((x) => told.includes(x)), `and the log has what Dropbox sent, with the token removed (${told.split('\n')[0]})`);
+  dbx.expireAccessTokens();
+  await ask('admin', { op: 'disconnect' });
+}
+
+// ---------- Disconnect on a server without its Dropbox settings ----------
+{
+  for (const [what, broken] of [['without the app\'s settings', { dropboxAppSecret: undefined }], ['with a FILES_TOKEN_KEY that isn\'t valid', { tokenKey: 'too-short' }]] as const) {
+    await connectAs('admin', personal.account_id);
+    const saved = env;
+    env = { ...env, ...broken };
+    const s = await ask('member', { op: 'status' });
+    check(s.status === 200 && s.body.connection?.account.name === 'Dana Cole' && s.body.problem?.fix === 'server', `${what}, status still shows the connection, for whoever runs BuildTrack to fix (${s.status} ${JSON.stringify(s.body.problem ?? s.body.error_description)})`);
+    const d = await ask('admin', { op: 'disconnect' });
+    check(d.status === 200 && !rowOf(A) && /connected apps/.test(d.body.warning ?? ''), `${what}, an admin can still disconnect, told that Dropbox wasn't (${d.status} ${d.body.warning ?? d.body.error_description})`);
+    env = saved;
+    dbx.unlink(personal.account_id);
+  }
+  check(dbx.liveGrants() === 0, 'no grant is left live after these');
 }
 
 // ---------- Nothing secret leaves ----------
