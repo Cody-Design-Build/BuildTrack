@@ -61,6 +61,16 @@ Bills are what we owe vendors and subcontractors on a job (`src/core/money-out/b
 - Payments made on bills share the payments table with payments received on invoices (`billId` instead of `invoiceId`).
 - The **Bills** page lists every bill (owed, overdue, due this week, paid this month, drafts to review); each job has a **Bills** tab and each vendor's account page lists its bills. A bill prints or saves as a PDF record of what was paid.
 
+## Document templates
+
+Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. In **Settings → Document templates**:
+
+- **Download kit** saves the templates as a zip: HTML templates, a stylesheet, its fonts, a `GUIDE.md` listing every field a document gives them, sample documents of every kind, and a `preview.html` that shows your changes from disk. Change them by hand or with an AI agent; add a logo or fonts in `theme/assets/`.
+- **Upload kit** checks the zip and keeps it as a new version, with a note of what changed. One with a script, a link or image from a web address, a field BuildTrack doesn't have, a file over 2 MB or more than 10 MB in all is refused, naming the file and line, and nothing is kept. Anyone on the team can upload.
+- **Preview** shows any document of any job drawn with a version, before anyone sees it.
+- **Activate** makes a version the one every document and PDF uses (agents' PDFs included); **Roll back** goes to the version before, and **Reset to Standard** goes back to BuildTrack's design. Only owners and admins can do these. History lists each upload, activation and reset.
+- If the active version can't be drawn (a file it needs is missing), documents use Standard and their pages say why.
+
 ## Plugins
 
 Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages, job tabs, company-page sections and Overview rows. **Settings → Plugins** turns them on and off for the whole company (their data is kept) and, where several plugins do the same job, chooses between them. Plugins share data through small contracts instead of reading each other's records; job costing, for example, adds up cost entries that Budgets, Bids, Bills and Expenses provide. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.

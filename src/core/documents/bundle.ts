@@ -17,9 +17,9 @@ import { KIT } from '../../documents/kit/layout';
 import { describedAs } from '../history/described';
 import { STANDARD_FONT_FILES } from './fonts';
 import { problemText } from './problem';
-import { analyseBundle, ASSET_TYPES, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
+import { analyseBundle, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
 
-export { checkBundle, type BundleProblem } from './bundle-check';
+export { assetType, checkBundle, type BundleProblem } from './bundle-check';
 export { problemText } from './problem';
 
 /** One file of a bundle: its id is the SHA-256 of its content. Text for a template or the stylesheet; a stored file for an image or font. */
@@ -49,8 +49,6 @@ export { STANDARD_FONT_FILES } from './fonts';
 /** The id a stored bundle file has in the `files` bucket. */
 export const storedFileId = (id: string) => `bundle-${id}`;
 
-/** A file's media type, from its path. */
-export const assetType = (path: string) => ASSET_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
 
 /** A bundle as BuildTrack draws it, or why it can't be. */
 export interface BundleState {

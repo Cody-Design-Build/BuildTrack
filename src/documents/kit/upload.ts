@@ -5,12 +5,11 @@
 // screen stores the images and fonts (src/files.ts) and saves the version.
 import { unzipSync } from 'fflate';
 import { checkBundle, type BundleProblem } from '../../core/documents/bundle';
-import { MAX_BUNDLE, MAX_BUNDLE_FILE, leftOut, partOf, type BundleInput } from '../../core/documents/bundle-check';
+import { MAX_BUNDLE, MAX_BUNDLE_FILE, leftOut, mb, partOf, type BundleInput } from '../../core/documents/bundle-check';
 import { assetType, STANDARD_FONT_FILES, storedFileId, type NewBundleFiles } from '../../core/documents/bundle';
 import { sha256 } from '../../core/documents/sha256';
 import { KIT } from './layout';
 
-const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 
 /** A kit read from a zip: its files by path inside the kit (templates and the stylesheet as text), and what's wrong with it. */
 export interface ReadKit {
@@ -32,6 +31,7 @@ export function readKitZip(zip: Uint8Array): ReadKit {
   const problems: BundleProblem[] = [];
   if (zip.length > MAX_BUNDLE + MAX_BUNDLE_FILE) return { files: {}, problems: [{ path: '', what: `The zip is ${mb(zip.length)}; a bundle can be at most ${mb(MAX_BUNDLE)}.`, stops: true }] };
   let total = 0;
+  const tooBig: Record<string, number> = {}; // left packed: the check reports their size
   let unzipped: Record<string, Uint8Array>;
   try {
     // sizes are checked before anything is unpacked, so a zip that unpacks to far more is never held
@@ -40,7 +40,7 @@ export function readKitZip(zip: Uint8Array): ReadKit {
         if (f.name.endsWith('/') || leftOut(f.name.split('/').slice(1).join('/')) || leftOut(f.name)) return false;
         total += f.originalSize;
         if (f.originalSize > MAX_BUNDLE_FILE) {
-          problems.push({ path: f.name, what: `is ${mb(f.originalSize)}; a file can be at most ${mb(MAX_BUNDLE_FILE)}.`, stops: true });
+          tooBig[f.name] = f.originalSize;
           return false;
         }
         return total <= MAX_BUNDLE;
@@ -66,8 +66,8 @@ export function readKitZip(zip: Uint8Array): ReadKit {
       }
     } else files[path] = bytes;
   }
-  for (const p of problems) if (p.path.startsWith(root)) p.path = p.path.slice(root.length);
   const input: BundleInput = Object.fromEntries(Object.entries(files).map(([p, c]) => [p, typeof c === 'string' ? c : { size: c.length }]));
+  for (const [name, size] of Object.entries(tooBig)) if (name.startsWith(root)) input[name.slice(root.length)] = { size };
   return { files, problems: [...problems, ...checkBundle(input)] };
 }
 

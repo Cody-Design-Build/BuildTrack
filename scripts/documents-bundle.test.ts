@@ -101,9 +101,9 @@ const at3 = (t: string, add: string) => t.replace('<header class="bd-head">', `$
   refuse('a stylesheet loading a web font', asInput({ ...standardKit(), [KIT.css]: `${kitText(STANDARD)[KIT.css]}\n@font-face { font-family: X; src: url(https://fonts.example.com/x.woff2); }\n` }), KIT.css, /loads https:\/\/fonts\.example\.com/, 'https://fonts');
   refuse('a stylesheet using a missing image', asInput({ ...standardKit(), [KIT.css]: `${kitText(STANDARD)[KIT.css]}\n.bd-head { background: url(assets/missing.png); }\n` }), KIT.css, /missing\.png/, 'missing.png');
   refuse('@import', asInput({ ...standardKit(), [KIT.css]: `@import url(other.css);\n${kitText(STANDARD)[KIT.css]}` }), KIT.css, /@import/, '@import');
-  refuse('a file over 2 MB', asInput({ ...standardKit(), 'theme/assets/photo.jpg': { size: MAX_BUNDLE_FILE + 1 } }), 'theme/assets/photo.jpg', /at most 2\.0 MB/);
+  refuse('a file over 2 MB', asInput({ ...standardKit(), 'theme/assets/photo.jpg': { size: MAX_BUNDLE_FILE + 1 } }), 'theme/assets/photo.jpg', /at most 2 MB/);
   const many = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`theme/assets/big-${i}.png`, { size: MAX_BUNDLE_FILE - 1 }]));
-  refuse('a bundle over 10 MB', asInput({ ...standardKit(), ...many }), '', /at most 10\.0 MB/);
+  refuse('a bundle over 10 MB', asInput({ ...standardKit(), ...many }), '', /at most 10 MB/);
   refuse('unescaped output', withLayout((t) => at3(t, '<p>{{{notes}}}</p>')), LAYOUT, /unescaped/, '{{{notes}}}');
   refuse('a field inside <style>', withLayout((t) => at3(t, '<style>.x { color: {{company.name}} }</style>')), LAYOUT, /inside <style>/, '<style>');
   refuse("a tag's name from a field", withLayout((t) => at3(t, '<{{type}}>x</{{type}}>')), LAYOUT, /tag whose name/, '<{{type}}>');
@@ -226,6 +226,11 @@ const zipOf = (files: Record<string, string | Uint8Array>, folder = 'acme-design
   let threw = false;
   try { addBundleVersion(db, bundleFilesOf(read.files, new Set(), 'x').files, { note: '', createdBy: '', created: 'x', problems: read.problems }); } catch { threw = true; }
   check('and a version with a problem that stops is never kept', threw);
+  const big = standardKit();
+  big['theme/assets/photo.png'] = new Uint8Array(randomBytes(MAX_BUNDLE_FILE + 1024));
+  big[LAYOUT] = (big[LAYOUT] as string).replace('<div class="bd-company">', '<img alt="" src="../theme/assets/photo.png"><div class="bd-company">');
+  const tooBig = readKitZip(zipOf(big));
+  check(`a zip holding a file over 2 MB is refused once, naming it, and the file isn't unpacked ("${show(tooBig.problems)}")`, tooBig.problems.length === 1 && tooBig.problems[0].path === 'theme/assets/photo.png' && !('theme/assets/photo.png' in tooBig.files));
   const notZip = readKitZip(new TextEncoder().encode('not a zip'));
   check(`a file that isn't a zip is refused: "${notZip.problems[0]?.what}"`, notZip.problems[0]?.stops && !Object.keys(notZip.files).length);
 }

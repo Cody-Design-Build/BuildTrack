@@ -29,6 +29,9 @@ export const ASSET_TYPES: Record<string, string> = {
   woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf',
 };
 
+/** A file's media type, from its path. */
+export const assetType = (path: string) => ASSET_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
+
 /** The kinds of document BuildTrack has: a template named after one is that kind's layout. */
 export const BUILT_IN_KINDS = ['proposal', 'change-order', 'invoice', 'bill', 'bid-package'];
 
@@ -51,7 +54,8 @@ const extension = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowe
 /** A template's name: documents/invoice.mustache → invoice. */
 export const templateName = (path: string) => path.slice(KIT.templates.length, -'.mustache'.length);
 const size = (v: string | { size: number }) => (typeof v === 'string' ? new TextEncoder().encode(v).length : v.size);
-const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+/** A size in MB: two decimals, so a file just over a limit never reads as the limit; a limit as a whole number. */
+export const mb = (n: number) => `${Number.isInteger(n / 1024 / 1024) ? n / 1024 / 1024 : (n / 1024 / 1024).toFixed(2)} MB`;
 const lineAt = (text: string, offset: number) => text.slice(0, offset).split('\n').length;
 
 /** Where a file a bundle names is: `ref` read from the folder `base` is in. Undefined when it leaves the kit or points outside it. */
