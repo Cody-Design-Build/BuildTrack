@@ -1,7 +1,9 @@
 // Link existing jobs to their folders already in Dropbox: every job without a folder, with the
 // folder in Jobs that fits it best by the template's name, the job's name or its address, to accept
-// or change. Nothing is linked until the person presses Link, and nothing is made in Dropbox: a
-// linked folder's missing subfolders are made from the job's Files tab. Owners and admins.
+// or change. Nothing is linked until the person presses Link, and nothing is made in Dropbox: each
+// chosen folder is read for the template subfolders already in it, which are stored with the link,
+// and the missing ones are made from the job's Files tab. A folder another job has is never offered,
+// and refused with that job's name. Owners and admins.
 import { useEffect, useState } from 'react';
 import { Link2 } from 'lucide-react';
 import { Modal } from '../../components/Page';
@@ -9,6 +11,7 @@ import { useStoreOf } from '../../store';
 import { plural } from '../../model';
 import type { Folder } from '../../files-server/api';
 import { askFiles } from './client';
+import { subfoldersOf } from './JobFolder';
 import { linkJobFolders, suggestFolders, whyNotLinkJobFolders, type MatchReason, type Suggestion } from './folders';
 import type { FilesDb, FolderTemplate } from './types';
 
@@ -32,6 +35,7 @@ function MatchDialog({ template, onClose }: { template: FolderTemplate; onClose:
   const [problem, setProblem] = useState('');
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const [reading, setReading] = useState('');
 
   // the folders in Jobs, read once when the dialog opens; suggestions from the data as it is then
   useEffect(() => {
@@ -61,15 +65,29 @@ function MatchDialog({ template, onClose }: { template: FolderTemplate; onClose:
 
   const linked = new Set(db.recordFolders.map((f) => f.folderId));
   const free = found?.folders.filter((f) => !linked.has(f.id)) ?? [];
-  const pairs = (found?.suggestions ?? []).flatMap((s) => {
+  const pairs: { job: Suggestion['job']; folder: Folder; subfolders?: Record<string, string> }[] = (found?.suggestions ?? []).flatMap((s) => {
     const folder = free.find((f) => f.id === chosen[s.job.id]);
     return ticked[s.job.id] && folder ? [{ job: s.job, folder }] : [];
   });
-  const link = () => {
+  // the subfolders in each chosen folder are read first, so a subfolder renamed in the template later still finds its folder
+  const link = async () => {
     const why = whyNotLinkJobFolders(db, pairs);
     if (why) return setProblem(why);
-    update((d) => linkJobFolders(d, pairs));
-    onClose(`Linked ${plural(pairs.length, 'job')}. Missing subfolders can be made from each job's Files tab.`);
+    setProblem('');
+    const read: typeof pairs = [];
+    const unread: string[] = [];
+    for (const [i, p] of pairs.entries()) {
+      setReading(`Reading ${i + 1} of ${plural(pairs.length, 'folder')}…`);
+      try {
+        read.push({ ...p, subfolders: await subfoldersOf(template, p.folder.id) });
+      } catch (e) {
+        unread.push(`${p.folder.name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    setReading('');
+    if (read.length) update((d) => linkJobFolders(d, read));
+    if (unread.length) return setProblem(`Linked ${plural(read.length, 'job')}. These folders couldn't be read, so their jobs weren't linked: ${unread.join('; ')}`);
+    onClose(`Linked ${plural(read.length, 'job')}. Missing subfolders can be made from each job's Files tab.`);
   };
   const suggested = found?.suggestions.filter((s) => s.folder).length ?? 0;
 
@@ -100,10 +118,11 @@ function MatchDialog({ template, onClose }: { template: FolderTemplate; onClose:
           </ul>
         </div>
       )}
+      {reading && <p role="status" className="text-sm text-muted-foreground">{reading}</p>}
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       <div className="row-end mt-3 gap-2">
         <button type="button" className="btn" onClick={() => onClose()}>Cancel</button>
-        <button type="button" className="btn primary" disabled={!pairs.length} onClick={link}>{pairs.length ? `Link ${plural(pairs.length, 'job')}` : 'Link'}</button>
+        <button type="button" className="btn primary" disabled={!pairs.length || !!reading} onClick={() => void link()}>{pairs.length ? `Link ${plural(pairs.length, 'job')}` : 'Link'}</button>
       </div>
     </Modal>
   );

@@ -24,7 +24,7 @@ import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
 import { changes } from './feed';
 import { LOOKUP_BURST, LOOKUPS_PER_SECOND, slowDown, Throttle } from './throttle';
-import { ensureJobFolder } from './folders';
+import { ensureJobFolder, FOLDER_BURST, FOLDERS_PER_SECOND } from './folders';
 import { sameName } from './names';
 import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
@@ -36,7 +36,7 @@ export interface FilesEnv extends AgentEnv {
 }
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting, the throttles and the allowance for lookups. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant' | 'take'> }
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'>; folders?: Pick<Throttle, 'take'> }
 
 /**
  * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
@@ -46,8 +46,10 @@ export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => 
 const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir', 'jobFolder']);
 const throttle = new Throttle();
 const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
-/** Files one person's `changes` may look up by id, and folders their `jobFolder` may make (./throttle.ts). */
+/** Files one person's `changes` may look up by id (./throttle.ts); nothing else draws on it. */
 const lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+/** Folders one person's `jobFolder` may make (./folders.ts). */
+const folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
 
 const PROVIDER = 'dropbox';
 
@@ -75,7 +77,7 @@ interface Ctx {
   now: () => number;
   /** How many of `wanted` lookups by id this person may make now. */
   lookups: (wanted: number) => number;
-  /** Takes `n` folders to make from the same allowance, all or none: 0 when they may be made now, else the seconds until they may. */
+  /** Takes `n` folders to make from this person's allowance for folders, all or none: 0 when they may be made now, else the seconds until they may. */
   writes: (n: number) => number;
 }
 
@@ -175,6 +177,8 @@ const bound = (c: Ctx, row: Row | undefined) => ({ c: c.me.company.id, u: String
 const invalid = (message: string) => new Refused(400, 'invalid_request', message);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const FOLDER_ID = /^id:[\w-]+$/;
+/** The most folders of other jobs one `jobFolder` names. */
+const OTHERS_MAX = 10_000;
 const text = (v: unknown, name: string) => {
   if (typeof v !== 'string' || !v || v.length > 2000) throw invalid(`${name} is missing or not valid.`);
   return v;
@@ -277,7 +281,9 @@ function parseRequest(raw: unknown, bytes?: Uint8Array): FilesRequest {
         return { key: w.key, name: name(w.name), ...(w.id === undefined || w.id === '' ? {} : { id: folderId(w.id) }) };
       });
       if (subfolders.some((w, i) => subfolders.findIndex((x) => x.key === w.key || sameName(x.name, w.name)) !== i)) throw invalid('Each subfolder has its own key and name.');
-      return { op: 'jobFolder', name: name(raw.name), ...(raw.folder === undefined || raw.folder === '' ? {} : { folder: folderId(raw.folder) }), subfolders };
+      if (raw.others !== undefined && (!Array.isArray(raw.others) || raw.others.length > OTHERS_MAX)) throw invalid(`Name at most ${OTHERS_MAX} folders other jobs have.`);
+      const others = ((raw.others as unknown[] | undefined) ?? []).map(folderId);
+      return { op: 'jobFolder', name: name(raw.name), ...(raw.folder === undefined || raw.folder === '' ? {} : { folder: folderId(raw.folder) }), ...(others.length ? { others } : {}), subfolders };
     }
     default:
       throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
@@ -465,7 +471,7 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
     const req = parseRequest(raw, bytes);
     const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
     const now = deps.now ?? Date.now;
-    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.lookups ?? lookups).take(who, now(), n) };
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.folders ?? folders).take(who, now(), n) };
     const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {

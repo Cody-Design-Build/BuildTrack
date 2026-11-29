@@ -27,6 +27,8 @@ const PLACES: Record<string, (job: Job) => string> = {
   year: (job) => job.start.slice(0, 4),
 };
 export const PLACEHOLDERS = Object.keys(PLACES).map((k) => `{${k}}`);
+/** Each placeholder's field, as Edit Job names it. */
+const FIELDS: Record<string, string> = { name: 'name', address: 'site address', year: 'start date' };
 const PLACE = /\{([^{}]*)\}/g;
 export const HOLDS_MAX = 300;
 
@@ -52,16 +54,20 @@ export function whyNotTemplate(t: FolderTemplate, job?: Job): string {
   return '';
 }
 
-/** Saves the template (by its id), as one change. */
+/** Saves the template (by its id), as one change. A subfolder added in the form (id `new-…`) gets its id from its name here. */
 export function putTemplate(db: FilesDb, t: FolderTemplate): FilesDb {
   if (whyNotTemplate(t)) return db;
-  const clean: FolderTemplate = { id: t.id, name: t.name.trim(), subfolders: t.subfolders.map((f) => ({ id: f.id, name: f.name, holds: f.holds.trim() })) };
+  const clean: FolderTemplate = { id: t.id, name: t.name.trim(), subfolders: [] };
+  for (const f of t.subfolders) clean.subfolders.push({ id: f.id.startsWith(NEW) ? subfolderId(clean, f.name) : f.id, name: f.name, holds: f.holds.trim() });
   const old = db.folderTemplates.find((x) => x.id === t.id);
   if (old && JSON.stringify(old) === JSON.stringify(clean)) return db;
   return describedAs({ ...db, folderTemplates: old ? db.folderTemplates.map((x) => (x.id === t.id ? clean : x)) : [...db.folderTemplates, clean] }, 'Changed the job folder template');
 }
 
-/** A new subfolder's id: from its name, kept when the name changes later. */
+/** The id a subfolder added in the form has until the template is saved. */
+export const NEW = 'new-';
+
+/** A new subfolder's id: from its name when the template is saved, kept when the name changes later. */
 export function subfolderId(t: FolderTemplate, name: string): string {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'folder';
   let id = base;
@@ -74,17 +80,57 @@ export function subfolderId(t: FolderTemplate, name: string): string {
 export const recordFolderId = (of: RecordRef) => `dropbox|${of.collection}:${of.id}`;
 const jobRef = (job: Pick<Job, 'id'>): RecordRef => ({ collection: 'jobs', id: job.id });
 export const jobFolderOf = (db: Pick<FilesDb, 'recordFolders'>, job: Pick<Job, 'id'>) => db.recordFolders.find((f) => f.id === recordFolderId(jobRef(job)));
+/** Folders of jobs that exist, by Dropbox id. A job deleted since keeps its record and is ignored. */
+const jobsFolders = (db: FilesDb) => db.recordFolders.filter((f) => f.of.collection === 'jobs' && db.jobs.some((j) => j.id === f.of.id));
+/** The job whose folder this is, if any: two jobs never share one. */
+export const folderOwner = (db: FilesDb, folderId: string): Job | undefined => {
+  const f = jobsFolders(db).find((x) => x.folderId === folderId);
+  return f && db.jobs.find((j) => j.id === f.of.id);
+};
+/** The Dropbox ids of the folders other jobs have, which a request for this job's folder names so the server refuses them. */
+export const otherJobsFolders = (db: FilesDb, job: Pick<Job, 'id'>) => jobsFolders(db).filter((f) => f.of.id !== job.id).map((f) => f.folderId);
+const taken = (db: FilesDb, job: Pick<Job, 'id'>, folderId: string, name: string) => {
+  const owner = folderOwner(db, folderId);
+  return owner && owner.id !== job.id ? `“${name}” is already the folder of ${owner.name}. Two jobs never share a folder.` : '';
+};
+
+/** Why the template's name for this job can't be made, '' when it can: an empty name says which of the job's details to fill in. */
+export function whyNotFolderName(t: FolderTemplate, job: Job): string {
+  const name = folderName(t, job);
+  if (!name) {
+    const blank = [...new Set([...t.name.matchAll(PLACE)].map((m) => m[1]).filter((k) => PLACES[k]))];
+    const fields = blank.map((k) => FIELDS[k]).join(' and ');
+    return blank.length
+      ? `The template names this job's folder from ${blank.map((k) => `{${k}}`).join(' and ')}, which ${blank.length > 1 ? 'are' : 'is'} empty for this job. Fill in the job's ${fields} with Edit Job, or change the template in Settings → Files.`
+      : 'The template gives this job\'s folder no name. An owner or admin can change it in Settings → Files.';
+  }
+  const problem = nameProblem(name);
+  return problem ? `This job's folder would be “${name}”. ${problem} Change the job's details or the template in Settings → Files.` : '';
+}
+
+/**
+ * A name for this job's folder that tells it apart, when the template's name is taken by another
+ * job's folder: the template's name and the job's own name, which is what people see in BuildTrack;
+ * else its start date, else its id. One Dropbox can take, and not among `used` or other jobs' folders.
+ */
+export function distinctFolderName(db: FilesDb, t: FolderTemplate, job: Job, used: string[]): string {
+  const base = folderName(t, job);
+  const theirs = jobsFolders(db).filter((f) => f.of.id !== job.id).map((f) => f.lastPath.slice(f.lastPath.lastIndexOf('/') + 1));
+  const ends = [job.name.trim(), job.start, job.id].filter((e) => e && !sameName(e, base));
+  return ends.map((e) => `${base} - ${e}`).find((n) => !nameProblem(n) && ![...used, ...theirs].some((u) => sameName(u, n))) ?? '';
+}
 
 /**
  * What to ask the Files service for to make or find the job's folder: by its stored id when it has
  * one (`fresh`: forget it, and find or make a folder by name), else by the template's name.
  */
-export function jobFolderRequest(t: FolderTemplate, job: Job, folder?: RecordFolder, fresh = false): Extract<FilesRequest, { op: 'jobFolder' }> {
+export function jobFolderRequest(t: FolderTemplate, job: Job, folder?: RecordFolder, fresh = false, extra: { others?: string[]; name?: string } = {}): Extract<FilesRequest, { op: 'jobFolder' }> {
   const known = fresh ? undefined : folder;
   return {
     op: 'jobFolder',
-    name: folderName(t, job),
+    name: extra.name ?? folderName(t, job),
     ...(known ? { folder: known.folderId } : {}),
+    ...(extra.others?.length ? { others: extra.others } : {}),
     subfolders: t.subfolders.map((f) => ({ key: f.id, name: f.name, ...(known?.subfolders[f.id] ? { id: known.subfolders[f.id] } : {}) })),
   };
 }
@@ -103,6 +149,7 @@ function putFolder(db: FilesDb, next: RecordFolder, words: string): FilesDb {
  * ids, unless the job's folder itself is another one now.
  */
 export function saveJobFolder(db: FilesDb, job: Job, reply: JobFolderReply): FilesDb {
+  if (whyNotSaveJobFolder(db, job, reply)) return db;
   const of = jobRef(job);
   const old = jobFolderOf(db, job);
   const kept = old && old.folderId === reply.folder.id ? old.subfolders : {};
@@ -115,6 +162,18 @@ export function saveJobFolder(db: FilesDb, job: Job, reply: JobFolderReply): Fil
     : made ? `Made ${plural(made, 'missing folder')} in ${job.name}'s Dropbox folder`
     : `Linked ${job.name} to the Dropbox folder ${reply.folder.path}`;
   return putFolder(db, next, words);
+}
+
+/** Why what the Files service found can't be this job's folder, '' when it can: another job has it (made by two people at once, say). */
+export const whyNotSaveJobFolder = (db: FilesDb, job: Job, reply: JobFolderReply) => taken(db, job, reply.folder.id, reply.folder.name);
+
+/** The template's subfolders found by name in a listing of a folder, by the template's subfolder ids: stored when a job is linked to it. */
+export function subfoldersFound(t: FolderTemplate | undefined, entries: DropboxEntry[]): Record<string, string> {
+  const here = entries.filter((e) => e.kind === 'folder');
+  return Object.fromEntries((t?.subfolders ?? []).flatMap((f) => {
+    const found = findSubfolder(here, f.name);
+    return found ? [[f.id, found.id]] : [];
+  }));
 }
 
 /**
@@ -173,7 +232,7 @@ function fit(t: FolderTemplate, job: Job, name: string): MatchReason | undefined
  * that fit nothing come last, with no folder.
  */
 export function suggestFolders(db: FilesDb, t: FolderTemplate, folders: Folder[]): Suggestion[] {
-  const linked = new Set(db.recordFolders.filter((f) => f.of.collection === 'jobs' && db.jobs.some((j) => j.id === f.of.id)).map((f) => f.folderId));
+  const linked = new Set(jobsFolders(db).map((f) => f.folderId));
   const free = folders.filter((f) => !linked.has(f.id));
   const best = db.jobs.filter((j) => !jobFolderOf(db, j)).map((job) => {
     const fits = free.flatMap((folder) => {
@@ -192,20 +251,22 @@ export function suggestFolders(db: FilesDb, t: FolderTemplate, folders: Folder[]
 
 /** Why these jobs can't be linked to these folders, '' when they can. */
 export function whyNotLinkJobFolders(db: FilesDb, pairs: { job: Job; folder: Folder }[]): string {
-  const taken = new Map(db.recordFolders.filter((f) => f.of.collection === 'jobs' && db.jobs.some((j) => j.id === f.of.id)).map((f) => [f.folderId, f.of.id]));
   for (const [i, { job, folder }] of pairs.entries()) {
     if (jobFolderOf(db, job)) return `${job.name} has a folder already.`;
-    if (taken.has(folder.id) || pairs.findIndex((p) => p.folder.id === folder.id) !== i) return `${folder.name} is chosen for two jobs.`;
+    const theirs = taken(db, job, folder.id, folder.name);
+    if (theirs) return theirs;
+    if (pairs.findIndex((p) => p.folder.id === folder.id) !== i) return `${folder.name} is chosen for two jobs.`;
   }
   return '';
 }
 
 /**
- * Links each job to the folder chosen for it, as one change. Nothing is made in Dropbox: the
- * subfolders are found when the job's Files tab next lists its folder.
+ * Links each job to the folder chosen for it, as one change, with the template subfolders found in
+ * it then (subfoldersFound), so a subfolder renamed in the template later still finds its folder.
+ * Nothing is made in Dropbox.
  */
-export function linkJobFolders(db: FilesDb, pairs: { job: Job; folder: Folder }[]): FilesDb {
+export function linkJobFolders(db: FilesDb, pairs: { job: Job; folder: Folder; subfolders?: Record<string, string> }[]): FilesDb {
   if (!pairs.length || whyNotLinkJobFolders(db, pairs)) return db;
-  const made = pairs.map(({ job, folder }): RecordFolder => ({ id: recordFolderId(jobRef(job)), of: jobRef(job), provider: 'dropbox', folderId: folder.id, lastPath: folder.path, subfolders: {} }));
+  const made = pairs.map(({ job, folder, subfolders }): RecordFolder => ({ id: recordFolderId(jobRef(job)), of: jobRef(job), provider: 'dropbox', folderId: folder.id, lastPath: folder.path, subfolders: subfolders ?? {} }));
   return describedAs({ ...db, recordFolders: [...db.recordFolders, ...made] }, pairs.length === 1 ? `Linked ${pairs[0].job.name} to the Dropbox folder ${pairs[0].folder.path}` : `Linked ${plural(pairs.length, 'job')} to their Dropbox folders`);
 }

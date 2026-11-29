@@ -175,7 +175,8 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
     if (res.status === 409 && /^(path|path_lookup)\/not_found/.test(summary)) {
       throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.', summary);
     }
-    logDropbox(route, res.status, text);
+    // nor is a folder already there when one is made: its maker adopts it
+    if (!(res.status === 409 && route === 'files/create_folder_v2' && summary.startsWith('path/conflict/folder'))) logDropbox(route, res.status, text);
     if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
     throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, summary, body.error);
   }

@@ -10,9 +10,11 @@
 // ".~", are never synced (help.dropbox.com/sync/files-not-syncing).
 //
 // BuildTrack also refuses characters that make a name deceive: C1 controls, line and paragraph
-// separators, bidirectional overrides and isolates, and broken surrogates. Look-alike slashes and
-// dots (∕, ／, ․) stay allowed: inside one name they are ordinary characters, and Dropbox treats
-// them so (the path is built here, so they can't add a folder).
+// separators, bidirectional overrides and isolates, broken surrogates, and invisible characters
+// (zero-width spaces and joiners, the word joiner, a byte order mark, soft hyphens), except a
+// joiner inside an emoji sequence. Look-alike slashes and dots (∕, ／, ․) stay allowed: inside
+// one name they are ordinary characters, and Dropbox treats them so (the path is built here, so
+// they can't add a folder).
 
 /** Dropbox counts a path's characters as UTF-16, as JavaScript does: a path is at most this long. */
 export const PATH_MAX = 259;
@@ -21,6 +23,10 @@ const IGNORED = new Set(['desktop.ini', 'thumbs.db', '.ds_store', '.dropbox', '.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** Bidirectional embeddings, overrides and isolates: they make "plan\u202Efdp.exe" read as "planexe.pdf". */
 const BIDI = /[\u202a-\u202e\u2066-\u2069]/;
+/** Characters that show nothing: zero-width space, non-joiner and joiner, word joiner, byte order mark, soft hyphen. Two names that look alike can differ by one. */
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u00ad]/;
+/** A zero-width joiner between two emoji (👨‍👩‍👧, 🏳️‍🌈): part of the picture, not hidden, so the only place one is taken. */
+const EMOJI_JOIN = /(\p{Extended_Pictographic}[\u{fe0f}\u{1f3fb}-\u{1f3ff}]?)\u200d(?=\p{Extended_Pictographic})/gu;
 /** Half of a UTF-16 surrogate pair on its own: not a character at all. */
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
@@ -31,6 +37,7 @@ export function nameProblem(name: string): string | undefined {
   if (CONTROL.test(name)) return 'A name can\'t contain tabs, line breaks or other control characters.';
   if (BIDI.test(name)) return 'A name can\'t contain characters that reverse the direction of text: they can make a name read as something else.';
   if (LONE.test(name)) return 'A name can\'t contain a broken character (half of a pair).';
+  if (INVISIBLE.test(name.replace(EMOJI_JOIN, '$1'))) return 'A name can\'t contain invisible characters (zero-width spaces and joiners, soft hyphens): they make two names that look the same differ.';
   if (name === '.' || name === '..') return `“${name}” can't be a name.`;
   if (name !== name.trimStart()) return 'A name can\'t start with a space.';
   if (/[\s.]$/.test(name)) return 'A name can\'t end with a space or a period.';
@@ -50,11 +57,12 @@ export function childPath(parent: string, name: string): { path: string } | { pr
 }
 
 /**
- * Whether Dropbox would take two names in one folder as the same: it ignores case. Used only to
- * find a folder that is already there; a miss just means Dropbox reports the conflict and BuildTrack
- * adopts the folder then, so it never decides what anyone may see.
+ * Whether two folder names are the same folder to a person: Dropbox ignores case, and a folder
+ * made by hand with a space at either end is the one meant. Used only to find a folder that is
+ * already there; a miss just means Dropbox reports the conflict and BuildTrack adopts the folder
+ * then, so it never decides what anyone may see.
  */
-export const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** The folder among `folders` that holds a template subfolder: the one BuildTrack stored (`id`), whatever it is called now, else the one with its name. */
 export const findSubfolder = <F extends { id: string; name: string }>(folders: readonly F[], name: string, id?: string): F | undefined =>
