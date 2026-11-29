@@ -47,7 +47,8 @@ async function token(): Promise<string> {
  * can't be saved no PDF is asked for: the server draws what the database holds.
  */
 export async function download(ask: PdfAsk): Promise<PdfReply> {
-  const unsaved = await savedOrWhyNot();
+  // (developing against the fake database there's no database to save to: it holds the sample data)
+  const unsaved = cloud ? await savedOrWhyNot() : '';
   if (unsaved) throw new PdfFailure(`Your latest changes aren't saved yet, so the PDF would be missing them. ${unsaved}`);
   const reply = await askPdf(ask, { authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
   const link = window.document.createElement('a');
