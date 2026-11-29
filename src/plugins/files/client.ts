@@ -16,9 +16,14 @@ export const DEV_DROPBOX = import.meta.env.DEV && import.meta.env.MODE === 'drop
 
 export const hasFilesService = !!cloud || DEV_DROPBOX;
 
-/** A refusal from the Files service: its sentence, and its code (`outside`, `not_connected`, `dropbox_auth`…). */
+/**
+ * A refusal from the Files service: its sentence, and its code (`outside`, `not_connected`,
+ * `dropbox_auth`…). `status` is the HTTP status (0 when no answer came); `retryAfter` the seconds
+ * a rate limit asked to wait, Dropbox's or BuildTrack's own.
+ */
 export class FilesFailure extends Error {
-  constructor(public code: string, message: string) {
+  /** `damaged`: with `hash_mismatch`, the copy Dropbox saved with the wrong bytes. */
+  constructor(public code: string, message: string, public status = 0, public retryAfter?: number, public damaged?: string) {
     super(message);
   }
 }
@@ -29,19 +34,27 @@ async function token(): Promise<string> {
   return data.session?.access_token ?? '';
 }
 
+/** The headers every request to /api/files carries: who is asking, for which company. */
+export const filesHeaders = async () => ({ authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
+
+/** The Files service's answer to one request: its reply, or the FilesFailure it stands for. */
+export function filesAnswer<T>(status: number, text: string, retryAfter: string | null): T {
+  let body: T | FilesError | null = null;
+  try {
+    body = JSON.parse(text) as T | FilesError;
+  } catch {
+    // not JSON: a proxy's or the platform's page
+  }
+  if (status >= 200 && status < 300 && body) return body as T;
+  const err = body as FilesError | null;
+  const wait = Number(retryAfter);
+  throw new FilesFailure(err?.error ?? (status === 429 ? 'rate_limited' : 'unavailable'), err?.error_description || `The Files service answered ${status}.`, status, Number.isFinite(wait) && wait > 0 ? wait : undefined, err?.damaged);
+}
+
 export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { op: O }>): Promise<FilesReply<O>> {
   if (!hasFilesService) throw new FilesFailure('not_configured', 'Connect Dropbox on the live app.');
-  const res = await fetch('/api/files', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json', 'x-buildtrack-company': currentCompany() ?? '' },
-    body: JSON.stringify(req),
-  });
-  const body = (await res.json().catch(() => null)) as FilesReply<O> | FilesError | null;
-  if (!res.ok || !body) {
-    const err = body as FilesError | null;
-    throw new FilesFailure(err?.error ?? 'unavailable', err?.error_description || `The Files service answered ${res.status}.`);
-  }
-  return body as FilesReply<O>;
+  const res = await fetch('/api/files', { method: 'POST', headers: { ...(await filesHeaders()), 'content-type': 'application/json' }, body: JSON.stringify(req) });
+  return filesAnswer<FilesReply<O>>(res.status, await res.text(), res.headers.get('retry-after'));
 }
 
 const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFailure('unavailable', e instanceof Error ? e.message : String(e)));

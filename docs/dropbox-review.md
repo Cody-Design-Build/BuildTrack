@@ -19,8 +19,6 @@ Paste as the app's description:
 
 > BuildTrack is job management for construction companies. An owner or admin connects the company's Dropbox once and chooses the folders that hold its job files. Everyone in the company can then browse and search those folders in BuildTrack, open files, upload into them and make new folders, and tag files or link them to jobs, customers and vendors. Tags and links are kept in BuildTrack, not written to Dropbox. Only owners and admins see folder names outside the chosen folders, while choosing them. When browsing, searching, previewing or opening, members see nothing outside the chosen folders. Settings shows every member the connected account's name and email address, the team's name, who connected it, and the chosen folders' full paths. BuildTrack keeps no copies of files, and never deletes in Dropbox. The connection's token is stored encrypted, and Disconnect revokes it.
 
-"upload into them and make new folders" needs #94 merged. Without it, cut those words.
-
 ## Scopes
 
 Dropbox grants every scope the app has registered: BuildTrack's authorize link names none (`authorizeUrl` in `src/files-server/oauth.ts`). Each Dropbox route's scope is from Dropbox's API spec ([dropbox-api-spec](https://github.com/dropbox/dropbox-api-spec), `files.stone`, `users.stone`, `sharing.stone`). `scripts/dropbox-scopes.test.ts` checks this table against the server (see below).
@@ -30,7 +28,7 @@ Dropbox grants every scope the app has registered: BuildTrack's authorize link n
 | `account_info.read` | Keep | We read the connected account's name and whether it is a personal or team account, to show who the connection acts as and to reach team folders. | Settings → Files: "Connected as", the kind of account, whether Dropbox still accepts the connection | `users/get_current_account` |
 | `files.metadata.read` | Keep | We list the folders the company chooses and the files in them, and search them, so people can find job files. We follow changes in those folders, so renamed, moved and deleted files show correctly. | Settings → Files folder picker. Files → Dropbox: Folders, search, a tagged or linked file's current name. **Link from Files** on bills, bid packages and bids | `files/get_metadata`, `files/list_folder`, `files/list_folder/continue`, `files/list_folder/get_latest_cursor`, `files/search_v2`, `files/search/continue_v2` |
 | `files.content.read` | Keep | We show thumbnails of images and open a file with a temporary link, so people can see job files without downloading them. | Files → Dropbox: thumbnails, a file's **Open** | `files/get_temporary_link`, `files/get_thumbnail_batch` |
-| `files.content.write` | Keep | People upload files into the chosen folders and make new folders there. BuildTrack never overwrites or deletes. | Files → Dropbox → Folders: **Upload files**, **New folder** [needs #94] | `files/get_temporary_upload_link`, `files/upload_session/start`, `files/upload_session/append_v2`, `files/upload_session/finish`, `files/create_folder_v2` |
+| `files.content.write` | Keep | People upload files into the chosen folders and make new folders there. BuildTrack never overwrites or deletes. | Files → Dropbox → Folders: **Upload files**, **New folder** | `files/get_temporary_upload_link`, `files/upload_session/start`, `files/upload_session/append_v2`, `files/upload_session/finish`, `files/create_folder_v2` |
 | `files.metadata.write` | Drop | Not used. | Nothing | |
 | `sharing.read` | Drop | Not used. | Nothing | |
 
@@ -49,7 +47,7 @@ Dropbox's developer guide says "Saved permission changes do not affect existing 
 
 - It calls no Dropbox route that deletes. `scripts/build-agent.mjs` and `scripts/files.test.ts` fail if the server's bundle names one (`scripts/dropbox-deletes.mjs`).
 - Browsing, search, thumbnails and links answer only about items inside the chosen folders, checked on every request (`src/files-server/confine.ts`). The folder picker, for owners and admins only, lists folder names anywhere in the account. Settings → Files shows every member the account's name and email, the team's name, who connected it and the chosen folders' full paths (`status` in `src/files-server/http.ts`, `src/plugins/files/DropboxSettings.tsx`).
-- It never sends a Dropbox token to the browser. File bytes go between Dropbox and the browser by temporary links, except thumbnails, and large uploads in 4 MiB pieces [needs #94], which pass through and are not kept.
+- It never sends a Dropbox token to the browser. File bytes go between Dropbox and the browser by temporary links, except thumbnails, and uploads over 150 MiB in 4 MiB pieces, which pass through and are not kept.
 
 ## Other answers the form may ask for
 

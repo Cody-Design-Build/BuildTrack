@@ -25,7 +25,7 @@ const remember = (s: Session, entries: DropboxEntry[]) => shownFiles.add(s.cache
 const extension = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
 
 /** Dropbox's metadata as BuildTrack shows it, inside `root`. */
-function entryOf(m: Meta, root: RootKind, kind: 'file' | 'folder'): DropboxEntry {
+export function entryOf(m: Meta, root: RootKind, kind: 'file' | 'folder'): DropboxEntry {
   const base = { id: m.id ?? '', name: m.name, path: m.path_display ?? '', root };
   if (kind === 'folder') return { kind: 'folder', ...base };
   const size = m.size ?? 0;

@@ -16,7 +16,7 @@
 // Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, THUMBNAILS_MAX, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
+import { ROOT_KINDS, THUMBNAILS_MAX, UPLOAD_CHUNK, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
 import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
@@ -24,6 +24,7 @@ import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
 import { changes } from './feed';
 import { slowDown, Throttle } from './throttle';
+import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
 export interface FilesEnv extends AgentEnv {
   dropboxAppKey?: string;
@@ -33,11 +34,16 @@ export interface FilesEnv extends AgentEnv {
 }
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting and the throttle. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'> }
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'> }
 
-/** Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and admins' own operations never are, so Disconnect always works. */
-const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes']);
+/**
+ * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
+ * admins' own operations never are, so Disconnect always works. Upload chunks have their own
+ * allowance (./upload.ts), so one large file doesn't use up browsing's.
+ */
+const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir']);
 const throttle = new Throttle();
+const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
 
 const PROVIDER = 'dropbox';
 
@@ -175,8 +181,27 @@ const itemId = (v: unknown) => {
   return v;
 };
 
-/** The body as one FilesRequest, holding only its own fields, or a 400. Nothing else reaches an operation. */
-function parseRequest(raw: unknown): FilesRequest {
+/** The largest file Dropbox takes in an upload session: 2^41 - 2^22 bytes (files/upload_session/start). */
+const FILE_MAX = 2 ** 41 - 2 ** 22;
+const name = (v: unknown) => {
+  if (typeof v !== 'string' || !v || v.length > 1000) throw invalid('Give the file or folder a name.');
+  return v;
+};
+const bytesCount = (v: unknown, what: string, min = 0) => {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min || v > FILE_MAX) throw invalid(`${what} isn't a size Dropbox takes.`);
+  return v;
+};
+const hash = (v: unknown) => {
+  if (typeof v !== 'string' || !/^[0-9a-f]{64}$/.test(v)) throw invalid('A content hash is 64 lower-case hex digits.');
+  return v;
+};
+const session = (v: unknown) => {
+  if (typeof v !== 'string' || !/^[\w:.-]{1,500}$/.test(v)) throw invalid('That isn\'t an upload session.');
+  return v;
+};
+
+/** The body as one FilesRequest, holding only its own fields, or a 400. Nothing else reaches an operation. `bytes`: a chunk's body. */
+function parseRequest(raw: unknown, bytes?: Uint8Array): FilesRequest {
   if (!isRecord(raw) || typeof raw.op !== 'string') throw invalid('Send one Files operation, as {"op": "status"}.');
   switch (raw.op) {
     case 'status':
@@ -222,6 +247,21 @@ function parseRequest(raw: unknown): FilesRequest {
         return { id: itemId(r.id), path };
       }) };
     }
+    case 'upload':
+      return { op: 'upload', folder: folderId(raw.folder), name: name(raw.name), size: bytesCount(raw.size, 'The file') };
+    case 'chunk': {
+      if (!bytes?.length) throw invalid('A chunk is sent as its bytes, with its arguments in a header.');
+      if (typeof raw.close !== 'boolean') throw invalid('Say whether this is the last chunk.');
+      const offset = bytesCount(raw.offset, 'The chunk\'s offset');
+      if (offset % UPLOAD_CHUNK || (!raw.close && bytes.length !== UPLOAD_CHUNK)) throw invalid(`Chunks are ${UPLOAD_CHUNK} bytes, except the last.`);
+      return { op: 'chunk', session: session(raw.session), offset, hash: hash(raw.hash), close: raw.close, bytes };
+    }
+    case 'commit':
+      return { op: 'commit', folder: folderId(raw.folder), name: name(raw.name), size: bytesCount(raw.size, 'The file', 1), session: session(raw.session), hash: hash(raw.hash) };
+    case 'uploaded':
+      return { op: 'uploaded', folder: folderId(raw.folder), name: name(raw.name), hash: hash(raw.hash) };
+    case 'mkdir':
+      return { op: 'mkdir', folder: folderId(raw.folder), name: name(raw.name) };
     default:
       throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
   }
@@ -351,6 +391,28 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
     const { row, s } = await connected(c);
     return changes(s, row.roots ?? {}, req.refs, c.now());
   },
+
+  // uploading and new folders: any member, only into the chosen folders (./upload.ts)
+  upload: async (c, req) => {
+    const { row, s } = await connected(c);
+    return startUpload(s, row.roots ?? {}, req.folder, req.name, req.size);
+  },
+  chunk: async (c, req) => {
+    const { s } = await connected(c);
+    return appendChunk(s, req, req.bytes);
+  },
+  commit: async (c, req) => {
+    const { row, s } = await connected(c);
+    return commitUpload(s, row.roots ?? {}, req);
+  },
+  uploaded: async (c, req) => {
+    const { row, s } = await connected(c);
+    return findUploaded(s, row.roots ?? {}, req);
+  },
+  mkdir: async (c, req) => {
+    const { row, s } = await connected(c);
+    return makeFolder(s, row.roots ?? {}, req);
+  },
 };
 
 /** Runs one parsed request. Its reply is the only thing the handler serialises. */
@@ -364,16 +426,24 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   if (signedIn instanceof Response) return signedIn;
 
   let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    return json(400, { error: 'invalid_request', error_description: 'The request must be JSON.' });
+  let bytes: Uint8Array | undefined;
+  if (request.headers.get('content-type')?.startsWith('application/octet-stream')) {
+    const chunk = await readChunk(request);
+    if (chunk instanceof UploadProblem) return json(chunk.status, { error: chunk.code, error_description: chunk.message });
+    ({ raw, bytes } = chunk);
+  } else {
+    try {
+      raw = await request.json();
+    } catch {
+      return json(400, { error: 'invalid_request', error_description: 'The request must be JSON.' });
+    }
   }
 
   try {
-    const req = parseRequest(raw);
+    const req = parseRequest(raw, bytes);
     const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
-    const wait = THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(`${signedIn.company.id}:${String(signedIn.claims.sub)}`, c.now()) : 0;
+    const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
+    const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
       try {
@@ -389,8 +459,9 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   } catch (e) {
     if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
     if (e instanceof Outside) return json(404, { error: 'outside', error_description: e.message });
+    if (e instanceof UploadProblem) return json(e.status, { error: e.code, error_description: e.message, ...(e.damaged ? { damaged: e.damaged } : {}) });
     if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });
-    if (e instanceof DropboxError) return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: e.message });
+    if (e instanceof DropboxError) return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: e.message }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
     console.error('[files]', e);
     return json(500, { error: 'server_error', error_description: 'Something went wrong in BuildTrack\'s Files service.' });
   }

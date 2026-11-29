@@ -16,9 +16,22 @@
 //   {"replace": "/Jobs/…/a.pdf"}             saved anew: same name and folder, a new id
 //   {"expire": true}                         every change-feed cursor expires (409 reset)
 //   {"reset": true}                          back to the start
-// GET /__dev/dropbox reads who requests are signed in as, and how many times each operation was asked for.
+//   {"limit": 30}                            Dropbox answers the next call 429 with Retry-After: 30 (once per entry: [30, 30])
+//   {"failAppends": 2}                       Dropbox answers the next 2 upload_session/append_v2 calls 503
+//   {"loseAnswer": "finish" | "lastAppend"}  the next commit, or closing chunk, reaches Dropbox but its answer is lost (504)
+//   {"damageNext": true}                     the next file Dropbox writes holds other bytes than were sent
+// GET /__dev/dropbox reads who requests are signed in as, how many times each operation was asked
+// for, how many requests reached /api/files and the largest (its body, and
+// body plus headers), to check no upload sends more than Vercel's 4.5 MB to it, and the size of each
+// body POSTed to an upload link.
+//
+// Temporary upload links point at a second small server on another port of the same host, standing
+// in for Dropbox's content.dropboxapi.com: the browser's POST to it is cross-origin, as it is to
+// Dropbox, and answers as the fake's link does (scripts/fake-dropbox.ts, `upload()`).
 // Connecting goes the whole way round: Connect sends the browser to /__dev/dropbox/authorize (the
 // fake's stand-in for Dropbox's page), which allows the app and returns through the callback.
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { FakeDropbox, type FakeAccount } from './fake-dropbox';
 import { FakeSupabase } from './fake-supabase';
@@ -59,6 +72,29 @@ function account(): FakeAccount {
 
 interface World { dbx: FakeDropbox; sb: FakeSupabase; as: Role; ready: Promise<void>; asked: Record<string, number> }
 let world: World | undefined;
+/** Requests that reached /api/files: how many, and the largest body and whole request (body, header names and values); and the bodies POSTed to upload links. */
+const NO_SIZES = { requests: 0, largestBody: 0, largestTotal: 0, linkPosts: [] as number[] };
+let sizes = { ...NO_SIZES, linkPosts: [] as number[] };
+
+let uploadHost: Promise<string> | undefined;
+/** The stand-in for Dropbox's upload host: one server for the dev server's life, answering for whichever fake is current. */
+function startUploadHost(hostname: string): Promise<string> {
+  uploadHost ??= new Promise((resolve) => {
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
+      const w = world!;
+      if (req.method === 'POST') sizes.linkPosts.push(Buffer.concat(chunks).length);
+      const answer = await w.dbx.fetch(`${w.dbx.uploadBase}${(req.url ?? '').replace(/^\/apitul\/1\//, '')}`, { method: req.method, headers, ...(chunks.length ? { body: new Uint8Array(Buffer.concat(chunks)) } : {}) });
+      res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()));
+    });
+    server.listen(0, hostname, () => resolve(`http://${hostname}:${(server.address() as AddressInfo).port}/apitul/1/`));
+    server.unref();
+  });
+  return uploadHost;
+}
 
 const env = (dbx: FakeDropbox): FilesEnv => ({
   supabaseUrl: 'https://fake-supabase.dev', supabaseKey: 'publishable', dropboxAppKey: dbx.key, dropboxAppSecret: dbx.secret,
@@ -92,6 +128,7 @@ function start(origin: string): World {
   for (const r of ROLES) sb.roles.set(`${COMPANY}:u-${r}`, r);
   const w: World = { dbx, sb, as: 'owner', ready: Promise.resolve(), asked: {} };
   w.ready = (async () => {
+    dbx.uploadBase = await startUploadHost(new URL(origin).hostname);
     const begun = (await (await ask(w, origin, { op: 'start' })).json()) as { url: string };
     const back = dbx.authorize(begun.url, acct.account_id);
     if (!('redirect' in back)) throw new Error(back.error);
@@ -111,8 +148,12 @@ export async function devFiles(request: Request): Promise<Response> {
   const w = world;
   await w.ready;
   if (url.pathname === '/api/files') {
-    const op = String(((await request.clone().json().catch(() => ({}))) as { op?: unknown }).op ?? '');
+    const op = request.headers.get('content-type')?.startsWith('application/octet-stream') ? 'chunk' : String(((await request.clone().json().catch(() => ({}))) as { op?: unknown }).op ?? '');
     w.asked[op] = (w.asked[op] ?? 0) + 1;
+    const body = (await request.clone().arrayBuffer()).byteLength;
+    let total = body;
+    request.headers.forEach((v, k) => (total += k.length + v.length + 4));
+    sizes = { ...sizes, requests: sizes.requests + 1, largestBody: Math.max(sizes.largestBody, body), largestTotal: Math.max(sizes.largestTotal, total) };
     const res = await handleFilesRequest(request, env(w.dbx), deps(w));
     if (res.ok && res.headers.get('content-type')?.includes('json')) {
       // Connect points at Dropbox's own page: here, at the fake's stand-in for it
@@ -130,12 +171,27 @@ export async function devFiles(request: Request): Promise<Response> {
   if (url.pathname.startsWith('/__dev/dropbox/link/')) return w.dbx.content(`${w.dbx.linkBase}${url.pathname.slice('/__dev/dropbox/link/'.length)}`);
   if (url.pathname === '/__dev/dropbox') {
     if (request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean };
+      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean; limit?: number | number[]; failAppends?: number; loseAnswer?: 'finish' | 'lastAppend'; damageNext?: boolean };
       const acct = w.dbx.accounts.get('dbid:AADevOffice')!;
       if (body.reset) {
         world = start(url.origin);
+        sizes = { ...NO_SIZES, linkPosts: [] };
         await world.ready;
-        return reply(200, { as: world.as, asked: world.asked });
+        return reply(200, { as: world.as, asked: world.asked, apiFiles: sizes });
+      }
+      if (body.limit !== undefined) w.dbx.rateLimits = [body.limit].flat();
+      if (body.damageNext) w.dbx.damageNext = true;
+      if (body.loseAnswer) {
+        const route = body.loseAnswer === 'finish' ? 'files/upload_session/finish' : 'files/upload_session/append_v2';
+        w.dbx.intercept = (c, bytes) => {
+          if (c.route !== route || (body.loseAnswer === 'lastAppend' && !/"close":true/.test(c.headers['dropbox-api-arg'] ?? ''))) return undefined;
+          w.dbx.intercept = undefined;
+          return w.dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: bytes as Uint8Array<ArrayBuffer> }).then(() => new Response('', { status: 504 })) as unknown as Response;
+        };
+      }
+      if (body.failAppends) {
+        let left = body.failAppends;
+        w.dbx.intercept = (c) => (c.route === 'files/upload_session/append_v2' && left-- > 0 ? new Response('upstream trouble', { status: 503 }) : undefined);
       }
       if (body.as && ROLES.includes(body.as)) w.as = body.as;
       if (body.unlink) w.dbx.unlink(acct.account_id);
@@ -151,7 +207,7 @@ export async function devFiles(request: Request): Promise<Response> {
         return reply(400, { error: e instanceof Error ? e.message : String(e) });
       }
     }
-    return reply(200, { as: w.as, asked: w.asked });
+    return reply(200, { as: w.as, asked: w.asked, apiFiles: sizes });
   }
   return reply(404, { error: 'not_found' });
 }

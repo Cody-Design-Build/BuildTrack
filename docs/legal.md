@@ -22,7 +22,6 @@ Each placeholder appears in square brackets in the drafts.
 | `[GOVERNING STATE]`, `[VENUE]` | terms | The law and courts that apply |
 | `[PRIVACY URL]`, `[TERMS URL]` | dropbox-review | Where the two pages are published |
 | `[REVIEWER ACCESS]` | dropbox-review | How Dropbox's reviewer can try the app, such as an invite to a test company |
-| `[needs #94]` | all three | The sentence describes uploading and making folders in Dropbox (pull request #94). Remove the marker once it has merged, or the sentence if it doesn't |
 
 `dropbox-review.md` ships to everyone who runs BuildTrack, so it names no company or person: "the operator" is whoever runs the install and owns its Dropbox app.
 

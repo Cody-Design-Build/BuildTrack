@@ -44,7 +44,12 @@ export type FilesRequest =
   | { op: 'file'; id: string }
   | { op: 'thumbnails'; ids: string[]; size: ThumbnailSize }
   | { op: 'link'; id: string }
-  | { op: 'changes'; refs: WatchedFile[] };
+  | { op: 'changes'; refs: WatchedFile[] }
+  | { op: 'upload'; folder: string; name: string; size: number }
+  | ({ op: 'chunk'; bytes: Uint8Array } & ChunkArg)
+  | { op: 'commit'; folder: string; name: string; size: number; session: string; hash: string }
+  | { op: 'uploaded'; folder: string; name: string; hash: string }
+  | { op: 'mkdir'; folder: string; name: string };
 
 export type FilesOp = FilesRequest['op'];
 
@@ -126,6 +131,44 @@ export type FileChange =
 /** `more`: Dropbox had more changes, or files were left unchecked; they come with a later request. */
 export interface ChangesReply { changes: FileChange[]; more: boolean }
 
+// ---------- Uploading and new folders: any member, only into the chosen folders ----------
+
+/**
+ * Files up to UPLOAD_DIRECT_MAX go from the browser straight to a one-use Dropbox upload link the
+ * server made; larger ones go through /api/files in UPLOAD_CHUNK pieces, so no request to it is
+ * over Vercel's 4.5 MB. 150 MiB is Dropbox's limit for files/upload; that a temporary upload link
+ * shares it is inferred (its reference says it "acts as a delayed upload()"), not measured.
+ */
+export const UPLOAD_DIRECT_MAX = 150 * 1024 * 1024;
+export const UPLOAD_CHUNK = 4 * 1024 * 1024;
+/** The header that carries a chunk's ChunkArg, as JSON; the body is the chunk's bytes. */
+export const CHUNK_HEADER = 'x-buildtrack-files-arg';
+
+/**
+ * One chunk of an upload session: its bytes start at `offset` in the file; `hash` is Dropbox's
+ * content hash of those bytes (files/upload_session/append_v2 refuses them when it doesn't match);
+ * `close` on the last.
+ */
+export interface ChunkArg { session: string; offset: number; hash: string; close: boolean }
+
+/**
+ * Where an upload goes (`path`, which the server built from the folder and the name) and how:
+ * `link`, a one-use Dropbox address the browser POSTs the file to, or `session`, an upload session
+ * fed chunk by chunk through /api/files and then committed.
+ */
+export type UploadStart = { via: 'link'; url: string; path: string } | { via: 'session'; session: string; path: string };
+
+/**
+ * The file Dropbox saved, inside a chosen folder. `renamed` when a file of that name was already
+ * there and Dropbox saved this one under its own numbered name (`entry.name`); `hash` is Dropbox's
+ * content hash of what it holds, which equals the browser's own hash of what it sent, or null when
+ * Dropbox gave none (the field is optional in its answers).
+ */
+export interface UploadedReply { entry: DropboxFile; renamed: boolean; hash: string | null }
+
+/** A new folder, or the one of that name already there (`existed`): never a second one. */
+export interface FolderMade { entry: Extract<DropboxEntry, { kind: 'folder' }>; existed: boolean }
+
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
@@ -140,8 +183,14 @@ export interface FilesReplies {
   thumbnails: ThumbnailsReply;
   link: LinkReply;
   changes: ChangesReply;
+  upload: UploadStart;
+  chunk: { offset: number };
+  commit: UploadedReply;
+  uploaded: UploadedReply;
+  mkdir: FolderMade;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];
 
-export interface FilesError { error: string; error_description: string }
+/** `damaged`: with `hash_mismatch`, the name of the copy Dropbox saved with the wrong bytes. */
+export interface FilesError { error: string; error_description: string; damaged?: string }
