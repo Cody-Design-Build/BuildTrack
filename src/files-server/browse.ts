@@ -12,7 +12,7 @@ import { call, CONTENT, type Session } from './dropbox';
 
 /** Dropbox converts these to thumbnails, up to 20 MB (files/get_thumbnail_batch). */
 const THUMBNAIL_TYPES = new Set(['jpg', 'jpeg', 'png', 'tiff', 'tif', 'gif', 'webp', 'ppm', 'bmp']);
-const THUMBNAIL_BYTES = 20 * 1024 * 1024;
+const THUMBNAIL_BYTES = 20_000_000; // Dropbox says 20MB; the smaller reading, so none is asked for that it refuses
 const SIZES: Record<ThumbnailSize, string> = { small: 'w128h128', large: 'w960h640' };
 /** Entries a folder lists at most: a folder of 5,000 is three pages; past this the list stops. */
 export const LIST_MAX = 10_000;
@@ -112,18 +112,20 @@ type ThumbnailEntry = { '.tag': 'success'; metadata: Meta; thumbnail: string } |
 /**
  * Thumbnails of up to 25 images by id. Dropbox answers each with the file's metadata, which is
  * checked against the chosen folders, looked up at the same time: a thumbnail of anything outside
- * is dropped, as is one whose metadata names a different file than was asked for.
+ * is dropped, as is one whose metadata names a file that wasn't asked for.
  */
 export async function thumbnails(s: Session, roots: Roots, ids: string[], size: ThumbnailSize): Promise<ThumbnailsReply> {
   const [resolved, batch] = await Promise.all([
     resolveRoots(s, roots),
     call<{ entries: ThumbnailEntry[] }>(s, 'files/get_thumbnail_batch', { entries: ids.map((path) => ({ path, format: 'jpeg', size: SIZES[size], mode: 'bestfit' })) }, CONTENT),
   ]);
+  // paired by the metadata's id, not by position: Dropbox doesn't promise the order
+  const asked = new Set(ids);
   const out: ThumbnailsReply['thumbnails'] = [];
-  batch.entries.forEach((e, i) => {
-    if (e['.tag'] !== 'success' || !('thumbnail' in e)) return;
-    if (e.metadata.id === ids[i] && inside(resolved, e.metadata.path_lower)) out.push({ id: ids[i], jpeg: e.thumbnail });
-  });
+  for (const e of batch.entries) {
+    if (e['.tag'] !== 'success' || !('thumbnail' in e) || !e.metadata.id || !asked.has(e.metadata.id)) continue;
+    if (inside(resolved, e.metadata.path_lower)) out.push({ id: e.metadata.id, jpeg: e.thumbnail });
+  }
   return { thumbnails: out };
 }
 

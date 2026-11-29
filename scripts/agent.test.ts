@@ -1298,6 +1298,31 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   // every record is plain JSON with a string id (AGENTS.md)
   const all = [...made.fileTaggings, ...linked.fileLinks, ...linked.fileTags];
   check(JSON.stringify(JSON.parse(JSON.stringify(all))) === JSON.stringify(all) && all.every((r) => typeof r.id === 'string'), "the plugin's records are plain JSON with string ids");
+
+  // Dropbox files: a fileRef of last-known facts, written when a file is first tagged or linked
+  const dbxFile = (id: string, name: string, path: string, size = 1000, modified = '2026-11-12T09:30:00Z') => ({ kind: 'file' as const, id, name, path, root: 'jobs' as const, size, modified, thumbnail: false });
+  const a101 = dbxFile('id:a101', 'A101.pdf', '/Jobs/2243 Lincoln/Plans/A101.pdf', 2_400_000);
+  const asEntry = (db: FilesTestDb, f: ReturnType<typeof dbxFile>) => F.dropboxEntry(new Map(entriesOf(db).map((e) => [e.ref, e])), f);
+  const dTagged = F.tagFiles(d, [F.subjectOf(asEntry(d, a101))], [permit]);
+  check(dTagged.fileRefs.length === 1 && JSON.stringify(dTagged.fileRefs[0]) === JSON.stringify({ id: 'dropbox:id:a101', name: 'A101.pdf', path: '/Jobs/2243 Lincoln/Plans/A101.pdf', size: 2_400_000, modified: '2026-11-12T09:30:00Z' })
+    && dTagged.fileTaggings.some((t) => t.id === 'dropbox:id:a101|tag:tag-permit'), 'tagging a Dropbox file writes its fileRef (id dropbox:<Dropbox id>) and a tagging, id <file>|tag:<tag>');
+  const renamedA101 = { ...a101, name: 'A101 rev B.pdf', path: '/Jobs/2243 Lincoln/Plans/A101 rev B.pdf' };
+  const dLinked = F.linkFiles(dTagged, NOTABLE, [F.subjectOf(asEntry(dTagged, renamedA101))], toJob);
+  check(dLinked.fileRefs === dTagged.fileRefs && dLinked.fileLinks.some((l) => l.id === `dropbox:id:a101|jobs:${job2.id}`), 'linking it afterwards adds a link and leaves its fileRef alone, even with newer facts');
+  const dUntagged = F.untagFiles(dLinked, [F.subjectOf(asEntry(dLinked, a101))], [permit]);
+  check(dUntagged.fileRefs === dLinked.fileRefs, 'untagging leaves the fileRef alone');
+  const listed = entriesOf(dLinked).find((e) => e.ref === 'dropbox:id:a101');
+  check(!!listed && listed.dropbox?.path === a101.path && listed.tags.map((t) => t.id).join() === permit && listed.places.length === 1 && listed.places[0].record.id === job2.id && listed.file.type === 'application/pdf',
+    'fileEntries lists a tagged and linked Dropbox file by its fileRef, with its tag and its link');
+  check(F.filesOn(entriesOf(dLinked), toJob).some((f) => f.entry.ref === 'dropbox:id:a101') && (F.tagCounts(entriesOf(dLinked)).get(permit) ?? 0) === 1, 'so the job\'s Files tab lists it and Settings counts it under its tag');
+  const refreshed = F.refreshRefs(dLinked, [F.refOf(renamedA101), F.refOf(dbxFile('id:other', 'Other.pdf', '/Jobs/Other.pdf'))]);
+  check(refreshed.fileRefs.length === 1 && refreshed.fileRefs[0].name === 'A101 rev B.pdf' && givenDescription(refreshed) === 'Updated the Dropbox details of A101 rev B.pdf',
+    `showing it with new facts refreshes its fileRef, and a file without tags or links gets none ("${givenDescription(refreshed)}")`);
+  check(F.refreshRefs(refreshed, [F.refOf(renamedA101)]) === refreshed, 'showing it again unchanged writes nothing');
+  const noRef = { ...dLinked, fileRefs: [] };
+  check(entriesOf(noRef).find((e) => e.ref === 'dropbox:id:a101')?.file.name === 'id:a101', 'a Dropbox file whose fileRef is missing still lists, by its Dropbox id');
+  const dGone = F.unlinkFiles(F.untagFiles(dLinked, [F.subjectOf(asEntry(dLinked, a101))], [permit]), NOTABLE, [F.subjectOf(asEntry(dLinked, a101))], toJob);
+  check(!entriesOf(dGone).some((e) => e.ref === 'dropbox:id:a101'), 'with its last tag and link removed, a Dropbox file is no longer listed');
 }
 
 // ── Files on a record's page (filesOn in src/plugins/files/files.ts): a job's Files tab, a person's, company's or document's Files section ──

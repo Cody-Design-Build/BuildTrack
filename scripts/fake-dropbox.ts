@@ -19,7 +19,9 @@
 //
 // Each route is served on its own host only (get_thumbnail_batch on content.dropboxapi.com, the rest
 // on api.dropboxapi.com), and its arguments are checked against the route's documented argument
-// struct: an unknown field, a missing required one or a value out of range is Dropbox's 400.
+// struct: an unknown field, a missing required one, a wrong type or a value out of range is
+// Dropbox's 400. A few documented arguments are accepted and then refused as not part of this fake
+// (recursive listing, shared links, png and webp thumbnails), saying so.
 // Every image gets one of three small stand-in pictures, whatever size is asked for.
 //
 // Errors are Dropbox's: 400 for a malformed call (as text), 401 `invalid_access_token` and
@@ -67,6 +69,8 @@ const routeError = (summary: string, error: unknown) => json(409, { error_summar
 const notFound = () => routeError('path/not_found', { '.tag': 'path', path: { '.tag': 'not_found' } });
 
 const token = (prefix: string) => `${prefix}.${randomBytes(24).toString('base64url')}`;
+/** A union value's tag, from either form: "jpeg" or {".tag": "jpeg"}. */
+const tagOf = (v: unknown) => (typeof v === 'object' && v !== null ? String((v as { '.tag'?: unknown })['.tag']) : String(v));
 
 // files.ThumbnailArg's enumerations (get_thumbnail_batch in Dropbox's API reference), and the
 // extensions it converts
@@ -239,7 +243,7 @@ export class FakeDropbox {
       case 'users/get_current_account':
         return json(200, this.fullAccount(account));
       case 'files/get_metadata': {
-        const bad = this.badArgs(route, args, { path: 'string' }, ['path']);
+        const bad = this.badArgs(route, args, { path: 'string', include_media_info: 'boolean', include_deleted: 'boolean', include_has_explicit_shared_members: 'boolean', include_property_groups: 'object' }, ['path']);
         if (bad) return bad;
         const path = String(args?.path ?? '');
         if (path === '') return text(400, 'Error in call to API function "files/get_metadata": request body: path: The root folder is unsupported.');
@@ -247,12 +251,12 @@ export class FakeDropbox {
         return item ? json(200, this.metadata(account, root, item)) : notFound();
       }
       case 'files/list_folder': {
-        const bad = this.badArgs(route, args, { path: 'string', recursive: 'boolean', include_mounted_folders: 'boolean', include_deleted: 'boolean', include_non_downloadable_files: 'boolean', limit: 'number' }, ['path']);
+        const bad = this.badArgs(route, args, { path: 'string', recursive: 'boolean', include_media_info: 'boolean', include_deleted: 'boolean', include_has_explicit_shared_members: 'boolean', include_mounted_folders: 'boolean', include_non_downloadable_files: 'boolean', include_restorable_info: 'boolean', include_property_groups: 'object', shared_link: 'object', limit: 'number' }, ['path']);
         if (bad) return bad;
         const limit = args?.limit === undefined ? 2000 : Number(args.limit);
         if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return text(400, `Error in call to API function "${route}": request body: limit: ${args?.limit} is not within range [1, 2000]`);
         const path = String(args?.path ?? '');
-        if (args?.recursive) return text(400, 'recursive listing is not part of this fake');
+        if (args?.recursive || args?.shared_link) return text(400, 'recursive listing and shared links are valid at Dropbox, and not part of this fake');
         let parent = '';
         if (path !== '') {
           const item = this.find(account, root, path);
@@ -270,10 +274,10 @@ export class FakeDropbox {
         return json(200, this.page(account, c.root, c.parent, c.offset, c.limit));
       }
       case 'files/search_v2': {
-        const bad = this.badArgs(route, args, { query: 'string', options: 'object', match_field_options: 'object' }, ['query']);
+        const bad = this.badArgs(route, args, { query: 'string', options: 'object', match_field_options: 'object', include_highlights: 'boolean' }, ['query']);
         if (bad) return bad;
         const options = (args?.options ?? {}) as Record<string, unknown>;
-        const badOptions = this.badArgs(`${route} options`, options, { path: 'string', max_results: 'number', order_by: 'object', file_status: 'object', filename_only: 'boolean', file_extensions: 'object', file_categories: 'object', account_id: 'string' }, []);
+        const badOptions = this.badArgs(`${route} options`, options, { path: 'string', max_results: 'number', order_by: 'union', file_status: 'union', filename_only: 'boolean', file_extensions: 'object', file_categories: 'object', account_id: 'string' }, []);
         if (badOptions) return badOptions;
         const query = String(args!.query);
         if (query.length > 1000) return text(400, `Error in call to API function "${route}": request body: query: '${query.slice(0, 20)}…' must be at most 1000 characters`);
@@ -309,12 +313,12 @@ export class FakeDropbox {
         const results = [];
         for (const [n, raw] of entries.entries()) {
           const e = (raw ?? {}) as Record<string, unknown>;
-          const badEntry = this.badArgs(`${route} entries[${n}]`, e, { path: 'string', format: 'string', size: 'string', mode: 'string', exclude_media_info: 'boolean' }, ['path']);
+          const badEntry = this.badArgs(`${route} entries[${n}]`, e, { path: 'string', format: 'union', size: 'union', mode: 'union', exclude_media_info: 'boolean' }, ['path']);
           if (badEntry) return badEntry;
           for (const [field, allowed] of [['format', THUMBNAIL_FORMATS], ['size', THUMBNAIL_SIZES], ['mode', THUMBNAIL_MODES]] as const) {
-            if (e[field] !== undefined && !(allowed as readonly string[]).includes(String(e[field]))) return text(400, `Error in call to API function "${route}": request body: entries[${n}].${field}: unknown tag '${e[field]}'`);
+            if (e[field] !== undefined && !(allowed as readonly string[]).includes(tagOf(e[field]))) return text(400, `Error in call to API function "${route}": request body: entries[${n}].${field}: unknown tag '${tagOf(e[field])}'`);
           }
-          if (e.format !== undefined && e.format !== 'jpeg') return text(400, `Error in call to API function "${route}": this fake makes only jpeg thumbnails`);
+          if (e.format !== undefined && tagOf(e.format) !== 'jpeg') return text(400, `Error in call to API function "${route}": png and webp are valid at Dropbox; this fake makes only jpeg thumbnails`);
           const item = this.find(account, root, String(e.path));
           if (!item) results.push({ '.tag': 'failure', failure: { '.tag': 'path', path: { '.tag': 'not_found' } } });
           else if (item.tag !== 'file') results.push({ '.tag': 'failure', failure: { '.tag': 'path', path: { '.tag': 'not_file' } } });
@@ -389,11 +393,18 @@ export class FakeDropbox {
   private pathRoot(headers: Record<string, string>, a: FakeAccount): string | null | Response {
     const raw = headers['dropbox-api-path-root'];
     if (!raw) return a.rootNs === a.homeNs ? a.rootNs : null;
-    let h: { '.tag'?: string; root?: string };
+    let h: { '.tag'?: string; root?: string; namespace_id?: string };
     try {
       h = JSON.parse(raw);
     } catch {
       return text(400, 'Error in call to API function: Invalid value in HTTP header "Dropbox-API-Path-Root"');
+    }
+    // the three modes of Dropbox's path-root header: home (as with no header), root, and namespace_id
+    if (h['.tag'] === 'home') return a.rootNs === a.homeNs ? a.rootNs : null;
+    if (h['.tag'] === 'namespace_id') {
+      if (h.namespace_id === a.rootNs) return a.rootNs;
+      if (h.namespace_id === a.homeNs) return a.rootNs === a.homeNs ? a.rootNs : null;
+      return json(422, { error_summary: 'no_permission/..', error: { '.tag': 'no_permission' } });
     }
     if (h['.tag'] !== 'root' || h.root !== a.rootNs) {
       return json(422, { error_summary: 'invalid_root/..', error: { '.tag': 'invalid_root', invalid_root: this.rootInfo(a) } });
@@ -465,12 +476,14 @@ export class FakeDropbox {
   }
 
   /** A 400 when `args` has a field the route doesn't take, lacks a required one, or has one of the wrong JSON type. */
-  private badArgs(route: string, args: Record<string, unknown> | null, fields: Record<string, 'string' | 'boolean' | 'number' | 'object'>, required: string[]): Response | undefined {
+  private badArgs(route: string, args: Record<string, unknown> | null, fields: Record<string, 'string' | 'boolean' | 'number' | 'object' | 'union'>, required: string[]): Response | undefined {
     const given = args ?? {};
     for (const r of required) if (given[r] === undefined) return text(400, `Error in call to API function "${route}": request body: missing required field '${r}'`);
     for (const [k, v] of Object.entries(given)) {
       if (!(k in fields)) return text(400, `Error in call to API function "${route}": request body: unknown field '${k}'`);
-      if (v !== null && typeof v !== fields[k]) return text(400, `Error in call to API function "${route}": request body: ${k}: expected ${fields[k]}, got ${typeof v}`);
+      // a union member with no value is sent either as its tag ("jpeg") or as {".tag": "jpeg"} (Dropbox's request and response formats)
+      const ok = fields[k] === 'union' ? typeof v === 'string' || (typeof v === 'object' && v !== null && typeof (v as { '.tag'?: unknown })['.tag'] === 'string') : typeof v === fields[k];
+      if (v !== null && !ok) return text(400, `Error in call to API function "${route}": request body: ${k}: expected ${fields[k]}, got ${typeof v}`);
     }
     return undefined;
   }

@@ -690,6 +690,22 @@ for (let i = 0; i < 5000; i++) browsing.items.push({ tag: 'file', id: `id:b-big-
     `thumbnails: the photo gets a JPEG; the PDF, the 25 MB image, a missing id and an image outside the chosen folders get none (${thumbs.body.thumbnails?.map((t: any) => t.id).join(', ')})`);
   check(batch.url === 'https://content.dropboxapi.com/2/files/get_thumbnail_batch' && JSON.stringify(JSON.parse(batch.body).entries[0]) === JSON.stringify({ path: 'id:b-photo', format: 'jpeg', size: 'w128h128', mode: 'bestfit' }),
     'thumbnails come from get_thumbnail_batch on the content host, by id');
+  stage('files/get_thumbnail_batch', (c) => {
+    const ok = dbx.intercept;
+    dbx.intercept = undefined;
+    return dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: c.body }).then(async (r) => {
+      dbx.intercept = ok;
+      const body = await r.json() as any;
+      const extra = { '.tag': 'success', metadata: { ...body.entries[0].metadata, id: 'id:b-a102', name: 'A102 elevations.pdf' }, thumbnail: 'bm90IGFza2Vk' };
+      return jsonReply(200, { entries: [extra, ...body.entries.reverse()] });
+    }) as unknown as Response;
+  });
+  const shuffled = await ask('member', { op: 'thumbnails', ids: ['id:b-a101', 'id:b-photo'], size: 'small' });
+  unstage();
+  check(shuffled.body.thumbnails.map((t: any) => t.id).join() === 'id:b-photo' && shuffled.body.thumbnails[0].jpeg === thumbs.body.thumbnails[0].jpeg,
+    'thumbnails are paired with files by id, not position: answered out of order, each lands on its own file, and one that wasn\'t asked for is dropped');
+  const raw = await dbx.fetch('https://api.dropboxapi.com/2/files/get_thumbnail_batch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"entries":[]}' });
+  check(raw.status === 400, 'the fake serves get_thumbnail_batch only on the content host, as Dropbox does');
   const twentySix = Array.from({ length: 26 }, (_, i) => `id:b-big-${i}`);
   check((await ask('member', { op: 'thumbnails', ids: twentySix, size: 'small' })).status === 400, 'more than 25 thumbnails at once are refused');
   const large = await ask('member', { op: 'thumbnails', ids: ['id:b-photo'], size: 'large' });
