@@ -22,7 +22,8 @@ export const hasFilesService = !!cloud || DEV_DROPBOX;
  * a rate limit asked to wait, Dropbox's or BuildTrack's own.
  */
 export class FilesFailure extends Error {
-  constructor(public code: string, message: string, public status = 0, public retryAfter?: number) {
+  /** `damaged`: with `hash_mismatch`, the copy Dropbox saved with the wrong bytes. */
+  constructor(public code: string, message: string, public status = 0, public retryAfter?: number, public damaged?: string) {
     super(message);
   }
 }
@@ -47,7 +48,7 @@ export function filesAnswer<T>(status: number, text: string, retryAfter: string 
   if (status >= 200 && status < 300 && body) return body as T;
   const err = body as FilesError | null;
   const wait = Number(retryAfter);
-  throw new FilesFailure(err?.error ?? (status === 429 ? 'rate_limited' : 'unavailable'), err?.error_description || `The Files service answered ${status}.`, status, Number.isFinite(wait) && wait > 0 ? wait : undefined);
+  throw new FilesFailure(err?.error ?? (status === 429 ? 'rate_limited' : 'unavailable'), err?.error_description || `The Files service answered ${status}.`, status, Number.isFinite(wait) && wait > 0 ? wait : undefined, err?.damaged);
 }
 
 export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { op: O }>): Promise<FilesReply<O>> {

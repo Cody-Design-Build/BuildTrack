@@ -21,7 +21,8 @@ type State =
   | { at: 'failed'; message: string }
   | { at: 'cancelled'; maybeSaved: boolean };
 
-interface Item { key: number; file: File; folder: Folder; state: State }
+/** `damaged`: a copy Dropbox saved with the wrong bytes on an earlier try, still in the folder for the person to remove. */
+interface Item { key: number; file: File; folder: Folder; state: State; damaged?: string }
 
 const isFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
 const reason = (e: unknown) => (e instanceof FilesFailure || e instanceof Error ? e.message : String(e));
@@ -38,7 +39,7 @@ export function FolderActions({ folder, onChanged }: { folder?: Folder; onChange
   const changed = useRef(onChanged);
   changed.current = onChanged;
 
-  const set = (key: number, state: State) => setItems((all) => all.map((i) => (i.key === key ? { ...i, state } : i)));
+  const set = (key: number, state: State, damaged?: string) => setItems((all) => all.map((i) => (i.key === key ? { ...i, state, damaged: damaged ?? i.damaged } : i)));
   const add = (into: Folder, files: File[]) => setItems((all) => [...all, ...files.map((file) => ({ key: next.current++, file, folder: into, state: { at: 'queued' } as State }))]);
   const live = items.some((i) => i.state.at === 'queued' || i.state.at === 'running');
 
@@ -89,7 +90,7 @@ export function FolderActions({ folder, onChanged }: { folder?: Folder; onChange
         set(item.key, { at: 'saved', entry: saved.entry, renamed: saved.renamed });
         changed.current();
       },
-      (e) => set(item.key, abort.signal.aborted ? { at: 'cancelled', maybeSaved: sending && item.file.size <= UPLOAD_DIRECT_MAX } : { at: 'failed', message: reason(e) }),
+      (e) => set(item.key, abort.signal.aborted ? { at: 'cancelled', maybeSaved: sending && item.file.size <= UPLOAD_DIRECT_MAX } : { at: 'failed', message: reason(e) }, e instanceof FilesFailure ? e.damaged : undefined),
     ).finally(() => {
       running.current = undefined;
       setItems((all) => [...all]); // wake the runner for the next one
@@ -143,7 +144,10 @@ function UploadRow({ item, onCancel, onAgain }: { item: Item; onCancel: () => vo
         if (state.step === 'waiting') return `Waiting ${state.seconds} s: too many requests right now`;
         if (state.step === 'saving') return 'Saving in Dropbox…';
         return `${pct}% of ${fileSize(file.size)}`;
-      case 'saved': return state.renamed ? `Saved as “${state.entry.name}”: a file called “${file.name}” was already there` : `Saved in ${item.folder.name}`;
+      case 'saved': {
+        const said = state.renamed ? `Saved as “${state.entry.name}”: a file called “${file.name}” was already there` : `Saved in ${item.folder.name}`;
+        return item.damaged && item.damaged !== state.entry.name ? `${said}. The damaged copy “${item.damaged}” is still in ${item.folder.name}: remove it in Dropbox.` : said;
+      }
       case 'failed': return state.message;
       case 'cancelled': return state.maybeSaved ? 'Cancelled. If it had already reached Dropbox, it is in the folder.' : 'Cancelled. Nothing was saved.';
     }

@@ -47,11 +47,12 @@ const passing = (e: unknown) => (e instanceof FilesFailure ? e.status === 0 || (
 const limited = (e: unknown): e is FilesFailure => e instanceof FilesFailure && (e.status === 429 || e.code === 'dropbox_busy');
 
 /**
- * Runs `step`, waiting out rate limits and trying once more after a passing failure; `again` runs
- * before that second try (a fresh link, say). Cancelling stops it at once.
+ * Runs `step`, waiting out rate limits and trying once more after a passing failure (`once`
+ * false: not at all); `again` runs before that second try (a fresh link, say). Cancelling stops it
+ * at once.
  */
-async function attempt<T>(step: () => Promise<T>, signal: AbortSignal, onWait: (seconds: number) => void, again?: () => Promise<void>): Promise<T> {
-  let retried = false;
+async function attempt<T>(step: () => Promise<T>, signal: AbortSignal, onWait: (seconds: number) => void, again?: () => Promise<void>, once = true): Promise<T> {
+  let retried = !once;
   for (let waits = 0; ; ) {
     signal.throwIfAborted();
     try {
@@ -74,14 +75,18 @@ async function attempt<T>(step: () => Promise<T>, signal: AbortSignal, onWait: (
   }
 }
 
-/** POSTs `body` with upload progress (fetch reports none), answering the status, the text and Retry-After. */
+/**
+ * POSTs `body` with upload progress (fetch reports none), answering the status, the text and, from
+ * BuildTrack's own origin only, Retry-After (a browser refuses, noisily, to show it from Dropbox's).
+ */
 function post(url: string, headers: Record<string, string>, body: Blob, signal: AbortSignal, onSent: (n: number) => void) {
+  const ours = new URL(url, location.href).origin === location.origin;
   return new Promise<{ status: number; text: string; retryAfter: string | null }>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url);
     for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => onSent(e.loaded);
-    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText, retryAfter: xhr.getResponseHeader('retry-after') });
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText, retryAfter: ours ? xhr.getResponseHeader('retry-after') : null });
     xhr.onerror = () => reject(new FilesFailure('unavailable', 'The upload was cut off. Check the connection and try again.'));
     const abort = () => xhr.abort();
     signal.addEventListener('abort', abort, { once: true });
@@ -114,7 +119,7 @@ export async function sendFile(file: File, folder: string, name: string, signal:
       } catch {
         // checked below
       }
-      if (got !== hash) throw new FilesFailure('hash_mismatch', 'What Dropbox received isn\'t what was sent. Try again.', 502);
+      if (got !== hash) throw await damagedCopy(folder, name, got);
     }, signal, onWait, async () => {
       start = await begin();
     });
@@ -135,12 +140,38 @@ export async function sendFile(file: File, folder: string, name: string, signal:
     offset = sent.offset;
   }
   onProgress({ step: 'saving' });
-  // a commit whose answer was lost has saved the file: find it before committing again
-  const commit = () => askFiles({ op: 'commit', folder, name, size: file.size, session, hash });
-  try {
-    return await attempt(commit, signal, onWait);
-  } catch (e) {
-    if (!passing(e)) throw e;
-    return askFiles({ op: 'uploaded', folder, name, hash });
+  // a commit whose answer was lost may have saved the file, and committing it again is refused:
+  // after any failure that could mean that, look the file up before committing again or giving up
+  let failure: unknown;
+  for (let n = 0; n < 2; n++) {
+    try {
+      return await attempt(() => askFiles({ op: 'commit', folder, name, size: file.size, session, hash }), signal, onWait, undefined, false);
+    } catch (e) {
+      if (signal.aborted) throw signal.reason;
+      if (e instanceof FilesFailure && NOT_SAVED.has(e.code)) throw e;
+      failure = e;
+    }
+    try {
+      return await attempt(() => askFiles({ op: 'uploaded', folder, name, hash }), signal, onWait, undefined, false);
+    } catch (e) {
+      if (signal.aborted) throw signal.reason;
+      if (e instanceof FilesFailure && e.code === 'no_longer_chosen') throw e;
+    }
   }
+  throw failure;
+}
+
+/** Commit answers after which looking the file up can't help: a damaged copy, a refused connection, a folder outside. */
+const NOT_SAVED = new Set(['hash_mismatch', 'dropbox_auth', 'outside', 'unwritable', 'invalid_request']);
+
+/** Dropbox answered a link's POST with another hash than the file's: the copy it saved, named when it can be found. */
+async function damagedCopy(folder: string, name: string, got: string): Promise<FilesFailure> {
+  let saved = '';
+  if (/^[0-9a-f]{64}$/.test(got)) {
+    // the server refuses to return it (its hash isn't the file's), but its answer names the damaged copy
+    saved = await askFiles({ op: 'uploaded', folder, name, hash: got }).then((r) => r.entry.name, (e) => (e instanceof FilesFailure ? e.damaged ?? '' : ''));
+  }
+  return new FilesFailure('hash_mismatch', saved
+    ? `A damaged copy named “${saved}” was saved in Dropbox: what it holds isn't what was sent. BuildTrack never deletes in Dropbox, so remove it in Dropbox, then upload the file again.`
+    : 'What Dropbox received isn\'t what was sent, and it may have saved a damaged copy. Check the folder in Dropbox, remove any damaged copy, then upload the file again.', 502, undefined, saved || undefined);
 }
