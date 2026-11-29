@@ -77,7 +77,7 @@ function Connection() {
   return (
     <SettingsCard title="Dropbox" note="Show the company's Dropbox folders in BuildTrack. One connection for the whole company: everyone sees what that Dropbox account can see, inside the folders chosen here.">
       {!status && !problem && <p role="status" className="text-sm text-muted-foreground">Checking the connection…</p>}
-      {status && !status.configured && (
+      {status && !status.configured && !c && (
         <p className="text-sm">This BuildTrack has no Dropbox app set up yet. Whoever runs it adds DROPBOX_APP_KEY, DROPBOX_APP_SECRET and FILES_TOKEN_KEY to its settings (docs/files.md).</p>
       )}
 

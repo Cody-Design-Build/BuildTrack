@@ -44,16 +44,17 @@ export type FilesOp = FilesRequest['op'];
 
 /**
  * Why the stored connection isn't working right now, in words for people, and what helps:
- * `reconnect` when Dropbox refused the connection itself (revoked, unlinked) or this server can't
- * open it; `retry` for anything that passes (Dropbox down, a rate limit, a refused request).
+ * `reconnect` when Dropbox refused the connection itself (revoked, unlinked) or no key opens it;
+ * `server` when whoever runs BuildTrack must fix its settings (the app's, or the key that sealed the
+ * row); `retry` for anything that passes (Dropbox down, a rate limit, a refused request).
  */
-export interface Problem { message: string; fix: 'reconnect' | 'retry' }
+export interface Problem { message: string; fix: 'reconnect' | 'server' | 'retry' }
 
-/** `configured`: this BuildTrack has a Dropbox app and an encryption key. */
+/** `configured`: this BuildTrack has a Dropbox app and a valid encryption key. A stored connection shows either way. */
 export interface StatusReply { configured: boolean; connection: Connection | null; problem?: Problem }
 
-/** `warning`: the row is gone, but Dropbox couldn't be told to revoke the grant. */
-export interface DisconnectReply extends StatusReply { warning?: string }
+/** `warning`: a grant BuildTrack no longer stores (the one disconnected, or the one a connect replaced) couldn't be revoked at Dropbox. */
+export interface WarnedReply extends StatusReply { warning?: string }
 
 export interface TestReply {
   account: string;
@@ -67,11 +68,11 @@ export interface FoldersReply { folder: Folder; folders: Folder[] }
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
-  finish: StatusReply;
+  finish: WarnedReply;
   test: TestReply;
   folders: FoldersReply;
   roots: StatusReply;
-  disconnect: DisconnectReply;
+  disconnect: WarnedReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

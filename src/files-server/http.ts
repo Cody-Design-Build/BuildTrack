@@ -10,12 +10,13 @@
 // The request body is parsed into one FilesRequest before anything runs (parseRequest), and only
 // an operation's own reply is ever serialised.
 //
-// Every grant Dropbox gives is either stored or revoked: finish revokes the new one if it isn't
-// stored and the one it replaced if it is, and Disconnect revokes the current one. A revoke that
-// fails is logged; Disconnect then removes the row anyway and tells the admin.
+// finish revokes the new grant if it isn't stored and the one it replaced if it is, and Disconnect
+// revokes the current one. A revoke that fails is logged, and the reply's `warning` tells the admin
+// to remove BuildTrack in Dropbox. Disconnect removes the row even when this server can't reach
+// Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, type Connection, type DisconnectReply, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply } from './api';
+import { ROOT_KINDS, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
 import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
@@ -51,12 +52,16 @@ interface Ctx {
   origin: string;
   app?: DropboxApp;
   ring?: Keyring;
+  /** Set when FILES_TOKEN_KEY or FILES_TOKEN_KEY_PREVIOUS isn't a valid key: then there is no app. */
+  keyProblem?: KeyProblem;
   now: () => number;
 }
 
 const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
+const NOT_SET_UP = 'This BuildTrack has no Dropbox app set up. Whoever runs it sets DROPBOX_APP_KEY, DROPBOX_APP_SECRET and FILES_TOKEN_KEY (docs/files.md).';
 function needApp(c: Ctx): asserts c is Ctx & { app: DropboxApp; ring: Keyring } {
-  if (!configured(c)) throw new Refused(503, 'not_configured', 'This BuildTrack has no Dropbox app set up (DROPBOX_APP_KEY, DROPBOX_APP_SECRET and FILES_TOKEN_KEY). See docs/files.md.');
+  if (c.keyProblem) throw c.keyProblem;
+  if (!configured(c)) throw new Refused(503, 'not_configured', NOT_SET_UP);
 }
 
 async function rpc<T>(c: Ctx, fn: string, args: Record<string, unknown>): Promise<T> {
@@ -94,6 +99,7 @@ async function revokeQuietly(what: string, session: () => Session): Promise<bool
 }
 
 const NOT_TOLD = 'BuildTrack is disconnected, but Dropbox couldn\'t be told to end the connection. To be sure it stops working, remove BuildTrack from the connected apps in your Dropbox settings (dropbox.com/account/connected_apps).';
+const EARLIER_LIVE = 'Dropbox is connected, but the earlier connection could not be removed at Dropbox. Remove BuildTrack under connected apps in that Dropbox account\'s settings (dropbox.com/account/connected_apps), then connect again.';
 
 async function connected(c: Ctx): Promise<{ row: Row; s: Session }> {
   needApp(c);
@@ -117,9 +123,8 @@ async function connectedBy(c: Ctx, row: Row): Promise<string> {
 
 /** The connection as Settings shows it, asking Dropbox who it is (which also shows whether it still works). */
 async function status(c: Ctx, known?: Account): Promise<StatusReply> {
-  if (!configured(c)) return { configured: false, connection: null };
   const row = await readRow(c);
-  if (!row) return { configured: true, connection: null };
+  if (!row) return { configured: configured(c), connection: null };
   const stored: Connection = {
     provider: PROVIDER,
     account: { id: row.account_id, name: row.account_name, email: '' },
@@ -128,6 +133,7 @@ async function status(c: Ctx, known?: Account): Promise<StatusReply> {
     connectedAt: row.connected_at,
     roots: row.roots ?? {},
   };
+  if (!configured(c)) return { configured: false, connection: stored, problem: { message: c.keyProblem?.message ?? NOT_SET_UP, fix: 'server' } };
   try {
     const a = known ?? (await currentAccount(sessionOf(c, row)));
     return { configured: true, connection: { ...stored, account: { id: a.account_id, name: a.name.display_name, email: a.email }, space: spaceOf(a) } };
@@ -138,7 +144,7 @@ async function status(c: Ctx, known?: Account): Promise<StatusReply> {
 }
 
 const problemOf = (e: DropboxError | KeyProblem): Problem =>
-  ({ message: e.message, fix: e instanceof KeyProblem || e.kind === 'auth' ? 'reconnect' : 'retry' });
+  ({ message: e.message, fix: e instanceof KeyProblem ? e.fix : e.kind === 'auth' ? 'reconnect' : 'retry' });
 
 const bound = (c: Ctx, row: Row | undefined) => ({ c: c.me.company.id, u: String(c.me.claims.sub), r: redirectFor(c.origin), v: row?.updated_at ?? '' });
 
@@ -206,7 +212,7 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
     const { sealed, keyId } = seal(c.ring, c.me.company.id, PROVIDER, got.refresh_token ?? '');
     const fresh: Session = { app: c.app, cacheKey: sessionKey(c.me.company.id, PROVIDER, sealed), refreshToken: got.refresh_token ?? '', root: null };
     remember(fresh.cacheKey, got.access_token, got.expires_in);
-    let stored = false;
+    let keep = false; // the new grant is stored, or may be
     try {
       if (!got.refresh_token) throw new Refused(502, 'no_refresh_token', 'Dropbox didn\'t give BuildTrack a lasting connection. Start again from Settings → Files.');
       const account = await currentAccount(fresh);
@@ -215,12 +221,17 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
       if (late) throw new Refused(400, 'invalid_state', late);
       await rpc(c, 'connect_files', { kind: PROVIDER, sealed_token: sealed, sealed_key: keyId, account: account.account_id, account_label: account.name.display_name, team: account.team?.id ?? null, team_root: rootOf(account) });
       // the row this finish wrote may already be overwritten by one that raced it: then that one's grant is the stored one
-      stored = (await readRow(c))?.refresh_token === sealed;
-      if (!stored) return status(c);
-      if (replaced) await revokeQuietly('the connection it replaced', () => sessionOf(c, replaced));
-      return status(c, account);
+      const after = await readRow(c).catch(() => {
+        // connect_files may have stored this grant: revoking either grant could end the one that is stored
+        keep = true;
+        throw new Refused(503, 'unconfirmed', 'Dropbox may be connected, but BuildTrack couldn\'t check. Open Settings → Files to see, and connect again if it isn\'t.');
+      });
+      keep = after?.refresh_token === sealed;
+      if (!keep) return status(c);
+      const revoked = !replaced || (await revokeQuietly('the connection it replaced', () => sessionOf(c, replaced)));
+      return { ...(await status(c, account)), ...(revoked ? {} : { warning: EARLIER_LIVE }) };
     } finally {
-      if (!stored) await revokeQuietly('a new connection that wasn\'t stored', () => fresh);
+      if (!keep) await revokeQuietly('a new connection that wasn\'t stored', () => fresh);
     }
   },
 
@@ -263,16 +274,18 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
     return status(c);
   },
 
-  disconnect: async (c): Promise<DisconnectReply> => {
+  disconnect: async (c): Promise<WarnedReply> => {
     await needAdmin(c);
-    needApp(c);
     const row = await readRow(c);
-    if (!row) return { configured: true, connection: null };
+    if (!row) return { configured: configured(c), connection: null };
     // the row goes whatever Dropbox says: a grant it already refuses counts as revoked, and one it
-    // couldn't be told about (down, the app's secret changed, a key this server lacks) is the admin's to remove there
-    const revoked = await revokeQuietly('the connection being disconnected', () => sessionOf(c, row));
+    // couldn't be told about (down, the app's secret changed, a key or settings this server lacks) is the admin's to remove there
+    const revoked = await revokeQuietly('the connection being disconnected', () => {
+      needApp(c);
+      return sessionOf(c, row);
+    });
     await rpc(c, 'disconnect_files', { kind: PROVIDER });
-    return { configured: true, connection: null, ...(revoked ? {} : { warning: NOT_TOLD }) };
+    return { configured: configured(c), connection: null, ...(revoked ? {} : { warning: NOT_TOLD }) };
   },
 };
 
@@ -297,8 +310,13 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
     const req = parseRequest(raw);
     const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
-      c.ring = keyring(env.tokenKey, env.tokenKeyPrevious);
-      c.app = { key: env.dropboxAppKey, secret: env.dropboxAppSecret, fetch: deps.fetch ?? fetch, sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) };
+      try {
+        c.ring = keyring(env.tokenKey, env.tokenKeyPrevious);
+        c.app = { key: env.dropboxAppKey, secret: env.dropboxAppSecret, fetch: deps.fetch ?? fetch, sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) };
+      } catch (e) {
+        if (!(e instanceof KeyProblem)) throw e;
+        c.keyProblem = e; // status and Disconnect still work; everything else answers with this
+      }
     }
     const reply: FilesReplies[FilesOp] = await run(c, req);
     return json(200, reply);
