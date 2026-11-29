@@ -1,6 +1,6 @@
 # Files and Dropbox
 
-The Files page lists every file BuildTrack stores, with the company's tags and links. A company can also connect its Dropbox, so that BuildTrack can show the Dropbox folders an owner or admin chooses. This page covers the connection. Browsing Dropbox files comes next.
+The Files page lists every file BuildTrack stores, with the company's tags and links. A company can also connect its Dropbox, so that BuildTrack can show the Dropbox folders an owner or admin chooses. This page covers the connection and browsing.
 
 ## Connecting
 
@@ -14,6 +14,27 @@ An owner or admin connects in **Settings → Files**:
 Members see who the connection acts as, what kind of Dropbox it is, when it was connected and by whom. Anyone can press **Test**, which reaches each chosen folder by id. Only owners and admins see **Connect**, the folder picker and **Disconnect**. The database enforces the same rule.
 
 Local, preview and demo have no Supabase and no Dropbox. Settings says "Connect Dropbox on the live app" there.
+
+## Browsing
+
+On the Files page, **Dropbox** shows the chosen folders to everyone in the company: **Folders** browses them (a breadcrumb, folders, then files with thumbnails, size, modified and Open in Dropbox) and searches across them, and **Linked to** and **Tags** list the Dropbox files that have tags or links. A file's side panel previews an image as a large thumbnail, and opens any file with **Open** (a temporary link in a new tab) or **Open in Dropbox**. Dropbox makes no thumbnails of PDFs, so a PDF shows its kind and opens in a tab. File bytes never pass through BuildTrack; only thumbnails do.
+
+### Only the chosen folders
+
+Every operation that takes a Dropbox id proves it is inside a chosen folder before it answers anything about it (`src/files-server/confine.ts`). Dropbox metadata has no parent id, so the check is by path: the chosen folders and the item are looked up by id in the same request, and the item's `path_lower` must equal a chosen folder's or start with it plus `/`. Both paths are read at that moment, so renaming or moving a chosen folder doesn't break it. A null path (an item that isn't mounted), a relative path, and a path with an empty, `.` or `..` segment are refused. Requests name items only by id (`id:…`): a path, or a path from an id (`id:abc/../x`), is refused before Dropbox is asked.
+
+- A folder's listing, search results and thumbnails are filtered by the same check. Thumbnails are matched to files by the id in Dropbox's answer, not by their order.
+- A temporary link is made only after the file passed the check, and its metadata is checked again before the link is passed on.
+- An id outside the chosen folders and an id that isn't in Dropbox get the same answer (`outside`), so a refusal says nothing about what lies outside.
+
+### Tags and links on Dropbox files
+
+A Dropbox file's id in BuildTrack's records is `dropbox:` and its Dropbox id. Its tags and links are records like a stored file's (`fileTaggings`, `fileLinks`). Its first tag or link also writes one `fileRefs` record of last-known facts (name, path, size, modified), so the file can be listed and searched without asking Dropbox. Later tag and link changes leave that record alone. When the file is shown (in a folder, in search, or in its panel) and Dropbox's facts differ, the record is refreshed. The Files page, record pages and Settings → Files all count from one list (`fileEntries`), which includes tagged or linked Dropbox files.
+
+### Connection health
+
+- `status` says when Dropbox refuses the connection (`problem.fix: "reconnect"`), when the server's own settings are at fault (`"server"`), or has passing trouble (`"retry"`). The Files page shows **Dropbox is no longer connected** with Dropbox's sentence to everyone, and no folder list; owners and admins get **Connect again**. The other two show their sentence with **Try again**.
+- `list` of the top says which chosen folders the account can still reach. One it can't reach shows "*folder* can no longer be reached by *account*", and the other folders still list.
 
 ## One account for the company
 
@@ -73,6 +94,13 @@ BuildTrack does not use PKCE. Dropbox's OAuth guide offers the `code_verifier` t
 | `folders` | owners and admins | A folder's subfolders by id (`''` is the top), every page |
 | `roots` | owners and admins | Looks up each chosen id, then calls `set_file_roots` |
 | `disconnect` | owners and admins | Revokes at Dropbox, then calls `disconnect_files`, even without the server's Dropbox settings. `warning` says when Dropbox couldn't be told |
+| `list` | any member | `folder: ''`: the chosen folders, each reachable or not. A folder id inside one: everything in it, every page (`list_folder`, `list_folder/continue`), folders first |
+| `search` | any member | `search_v2` scoped to each reachable chosen folder by id, paged with `search/continue_v2`, at most 200 matches, each id once |
+| `file` | any member | One item's facts by id |
+| `thumbnails` | any member | Up to 25 ids, `small` (`w128h128`) or `large` (`w960h640`), from `get_thumbnail_batch` on the content host. Base64 JPEG |
+| `link` | any member | A temporary link (`get_temporary_link`, about 4 hours) to a file |
+
+`list`, `search`, `file`, `thumbnails` and `link` answer only about what is inside the chosen folders, and refuse anything else with 404 `outside`.
 
 The server parses each request into one of the operations in `src/files-server/api.ts`, with its fields checked, before anything runs. Any other `op`, including names every JavaScript object has such as `constructor`, gets a 400.
 
@@ -87,9 +115,13 @@ BuildTrack never deletes in Dropbox. `scripts/build-agent.mjs` fails the build, 
 
 In development, `vite.config.ts` does the callback's redirect and serves `/api/files` with the mode's settings. `npm run dev:live` connects with the Dropbox app's settings in `.env.live.local`.
 
+## Looking at the connected screens without Dropbox
+
+`npm run dev:dropbox` runs the app on its browser sample data, with `/api/files` served by the real Files service on `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts` (`scripts/dev-dropbox.ts`, loaded by `vite.config.ts` only in `--mode dropbox`). It starts connected as the owner with Jobs and Customers chosen. POST JSON to `/__dev/dropbox` to sign in as a member, revoke the connection, lose a chosen folder, rename a file, or start over. Connect goes the whole way round through a stand-in for Dropbox's page. Nothing of it is in a build: `vite.config.ts` loads it only in the dev server, and the app's own switch is `import.meta.env.MODE`, which a build fixes to `production`.
+
 ## Tests
 
-`scripts/files.test.ts` (in `npm run test:agent`) runs the real `handleFilesRequest` against `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts`. The fake Dropbox follows Dropbox's documented OAuth, the routes above, and their errors. It refuses any delete route.
+`scripts/files.test.ts` (in `npm run test:agent`) runs the real `handleFilesRequest` against `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts`. The fake Dropbox follows Dropbox's documented OAuth, the routes above, their arguments and their errors, each on its own host. It refuses any delete route. The confinement checks in it cover a file outside every chosen folder, a `..` path, a renamed chosen folder (a file inside it allowed, one at its old path refused), a deleted one, case differences, and a sibling whose name starts with the chosen folder's (`/Jobs` against `/Jobs Archive`).
 
 ## Not yet tried with a real Dropbox
 

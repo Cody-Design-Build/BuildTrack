@@ -11,6 +11,18 @@
 //   /2/users/get_current_account                  the account, its root_info and team
 //   /2/files/get_metadata, list_folder, list_folder/continue
 //                                                 by path or `id:`; paths are relative to the root the request uses
+//   /2/files/search_v2, search/continue_v2         names containing the query, under options.path, paged by max_results
+//   content.dropboxapi.com/2/files/get_thumbnail_batch
+//                                                 up to 25 entries, each a success (untagged FileMetadata and a base64
+//                                                 JPEG) or a failure (path, unsupported_extension, unsupported_image)
+//   /2/files/get_temporary_link                   untagged FileMetadata and a link, which `content()` serves
+//
+// Each route is served on its own host only (get_thumbnail_batch on content.dropboxapi.com, the rest
+// on api.dropboxapi.com), and its arguments are checked against the route's documented argument
+// struct: an unknown field, a missing required one, a wrong type or a value out of range is
+// Dropbox's 400. A few documented arguments are accepted and then refused as not part of this fake
+// (recursive listing, shared links, png and webp thumbnails), saying so.
+// Every image gets one of three small stand-in pictures, whatever size is asked for.
 //
 // Errors are Dropbox's: 400 for a malformed call (as text), 401 `invalid_access_token` and
 // `expired_access_token`, 409 with `error_summary` (`path/not_found/..`, `reset/..`), 422
@@ -25,7 +37,8 @@
 // It refuses (and records) any route that deletes, so a test notices one at once.
 import { randomBytes } from 'node:crypto';
 
-export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string } // path from the account's root namespace, e.g. '/Jobs/2243 Lincoln'
+/** `path` is from the account's root namespace, e.g. '/Jobs/2243 Lincoln'. A file has a size (1024 unless given) and a modified time; `unmounted` gives it a null path, as Dropbox does for an item that isn't mounted. */
+export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string; size?: number; modified?: string; unmounted?: boolean }
 
 export interface FakeAccount {
   account_id: string;
@@ -42,6 +55,9 @@ export interface FakeAccount {
 export interface FakeCall { url: string; route: string; headers: Record<string, string>; body: string }
 
 const API = 'https://api.dropboxapi.com';
+const CONTENT = 'https://content.dropboxapi.com';
+/** The routes BuildTrack calls on the content host; every other route is on the API host. */
+const ON_CONTENT = new Set(['files/get_thumbnail_batch']);
 const AUTHORIZE = 'https://www.dropbox.com/oauth2/authorize';
 const HOUR4 = 14_400;
 
@@ -53,6 +69,47 @@ const routeError = (summary: string, error: unknown) => json(409, { error_summar
 const notFound = () => routeError('path/not_found', { '.tag': 'path', path: { '.tag': 'not_found' } });
 
 const token = (prefix: string) => `${prefix}.${randomBytes(24).toString('base64url')}`;
+/** A union value's tag, from either form: "jpeg" or {".tag": "jpeg"}. */
+const tagOf = (v: unknown) => (typeof v === 'object' && v !== null ? String((v as { '.tag'?: unknown })['.tag']) : String(v));
+
+// files.ThumbnailArg's enumerations (get_thumbnail_batch in Dropbox's API reference), and the
+// extensions it converts
+const THUMBNAIL_FORMATS = ['jpeg', 'png', 'webp'] as const;
+const THUMBNAIL_SIZES = ['w32h32', 'w64h64', 'w128h128', 'w256h256', 'w480h320', 'w640h480', 'w960h640', 'w1024h768', 'w2048h1536'] as const;
+const THUMBNAIL_MODES = ['strict', 'bestfit', 'fitone_bestfit', 'original'] as const;
+const THUMBNAIL_TYPES = /\.(jpe?g|png|tiff?|gif|webp|ppm|bmp)$/i;
+
+// Three small JPEGs (128×85, made with ImageMagick's plasma:fractal), one per image by its id
+const PICTURES = [
+  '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',
+];
+const picture = (id: string) => PICTURES[[...id].reduce((n, c) => n + c.charCodeAt(0), 0) % PICTURES.length];
+
+/** A one-page PDF that says its name, for temporary links to PDFs. */
+function pdf(name: string): string {
+  const safe = name.replace(/[()\\]/g, '').replace(/[^\x20-\x7e]/g, '?'); // ASCII, so the offsets below count bytes
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  const stream = `BT /F1 24 Tf 72 700 Td (${safe}) Tj ET`;
+  objects[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
 
 export class FakeDropbox {
   readonly key = 'fake-app-key';
@@ -64,6 +121,10 @@ export class FakeDropbox {
   deleteCalls: string[] = [];
   /** Entries per list_folder page (Dropbox's `limit` is approximate); small, so paging is exercised. */
   pageSize = 2;
+  /** Matches per search page, at most the request's max_results; small, so search paging is exercised. */
+  searchPageSize = 3;
+  /** Where temporary links point; the development harness serves them itself. */
+  linkBase = 'https://ucfake.dl.dropboxusercontent.com/cd/0/get/';
   /** Seconds the next calls are told to wait (429 with Retry-After), one call each. */
   rateLimits: number[] = [];
   now = () => Date.now();
@@ -73,7 +134,9 @@ export class FakeDropbox {
   private codes = new Map<string, { account: string; redirectUri: string; used: boolean }>();
   private refreshTokens = new Map<string, { account: string; revoked: boolean }>();
   private accessTokens = new Map<string, { refresh: string; expiresAt: number }>();
-  private cursors = new Map<string, { account: string; root: string | null; parent: string; offset: number }>();
+  private cursors = new Map<string, { account: string; root: string | null; parent: string; offset: number; limit: number }>();
+  private searches = new Map<string, { account: string; root: string | null; matches: FakeItem[]; offset: number; size: number }>();
+  private links = new Map<string, { account: string; id: string; expiresAt: number }>();
 
   add(account: FakeAccount) {
     this.accounts.set(account.account_id, account);
@@ -135,7 +198,8 @@ export class FakeDropbox {
     const headers: Record<string, string> = {};
     new Headers(init.headers).forEach((v, k) => (headers[k] = v));
     const body = init.body == null ? '' : String(init.body);
-    const route = url.startsWith(`${API}/2/`) ? url.slice(`${API}/2/`.length) : url.replace(API, '');
+    const host = url.startsWith(`${CONTENT}/2/`) ? CONTENT : API;
+    const route = url.startsWith(`${host}/2/`) ? url.slice(`${host}/2/`.length) : url.replace(API, '');
     const call = { url, route, headers, body };
     this.calls.push(call);
     const staged = this.intercept?.(call);
@@ -146,7 +210,8 @@ export class FakeDropbox {
     }
     if (init.method !== 'POST') return text(405, 'Dropbox API calls are POST.');
     if (url === `${API}/oauth2/token`) return this.tokenEndpoint(headers, body);
-    if (!url.startsWith(`${API}/2/`)) return text(404, 'Not found');
+    if (!url.startsWith(`${host}/2/`)) return text(404, 'Not found');
+    if (ON_CONTENT.has(route) !== (host === CONTENT)) return text(400, `Unknown API function: "${route}"`);
 
     // RPC routes: JSON in, JSON out. No arguments: no body (or `null`) and no Content-Type.
     let args: Record<string, unknown> | null = null;
@@ -178,14 +243,20 @@ export class FakeDropbox {
       case 'users/get_current_account':
         return json(200, this.fullAccount(account));
       case 'files/get_metadata': {
+        const bad = this.badArgs(route, args, { path: 'string', include_media_info: 'boolean', include_deleted: 'boolean', include_has_explicit_shared_members: 'boolean', include_property_groups: 'object' }, ['path']);
+        if (bad) return bad;
         const path = String(args?.path ?? '');
         if (path === '') return text(400, 'Error in call to API function "files/get_metadata": request body: path: The root folder is unsupported.');
         const item = this.find(account, root, path);
         return item ? json(200, this.metadata(account, root, item)) : notFound();
       }
       case 'files/list_folder': {
+        const bad = this.badArgs(route, args, { path: 'string', recursive: 'boolean', include_media_info: 'boolean', include_deleted: 'boolean', include_has_explicit_shared_members: 'boolean', include_mounted_folders: 'boolean', include_non_downloadable_files: 'boolean', include_restorable_info: 'boolean', include_property_groups: 'object', shared_link: 'object', limit: 'number' }, ['path']);
+        if (bad) return bad;
+        const limit = args?.limit === undefined ? 2000 : Number(args.limit);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return text(400, `Error in call to API function "${route}": request body: limit: ${args?.limit} is not within range [1, 2000]`);
         const path = String(args?.path ?? '');
-        if (args?.recursive) return text(400, 'recursive listing is not part of this fake');
+        if (args?.recursive || args?.shared_link) return text(400, 'recursive listing and shared links are valid at Dropbox, and not part of this fake');
         let parent = '';
         if (path !== '') {
           const item = this.find(account, root, path);
@@ -193,12 +264,79 @@ export class FakeDropbox {
           if (item.tag !== 'folder') return routeError('path/not_folder', { '.tag': 'path', path: { '.tag': 'not_folder' } });
           parent = item.path;
         } else parent = root ? '' : account.homePath;
-        return json(200, this.page(account, root, parent, 0));
+        return json(200, this.page(account, root, parent, 0, limit));
       }
       case 'files/list_folder/continue': {
+        const bad = this.badArgs(route, args, { cursor: 'string' }, ['cursor']);
+        if (bad) return bad;
         const c = this.cursors.get(String(args?.cursor ?? ''));
         if (!c || c.account !== account.account_id) return routeError('reset', { '.tag': 'reset' });
-        return json(200, this.page(account, c.root, c.parent, c.offset));
+        return json(200, this.page(account, c.root, c.parent, c.offset, c.limit));
+      }
+      case 'files/search_v2': {
+        const bad = this.badArgs(route, args, { query: 'string', options: 'object', match_field_options: 'object', include_highlights: 'boolean' }, ['query']);
+        if (bad) return bad;
+        const options = (args?.options ?? {}) as Record<string, unknown>;
+        const badOptions = this.badArgs(`${route} options`, options, { path: 'string', max_results: 'number', order_by: 'union', file_status: 'union', filename_only: 'boolean', file_extensions: 'object', file_categories: 'object', account_id: 'string' }, []);
+        if (badOptions) return badOptions;
+        const query = String(args!.query);
+        if (query.length > 1000) return text(400, `Error in call to API function "${route}": request body: query: '${query.slice(0, 20)}…' must be at most 1000 characters`);
+        const max = options.max_results === undefined ? 100 : Number(options.max_results);
+        if (!Number.isInteger(max) || max < 1 || max > 1000) return text(400, `Error in call to API function "${route}": request body: options.max_results: ${options.max_results} is not within range [1, 1000]`);
+        let under = '';
+        if (options.path !== undefined && options.path !== '') {
+          const scope = this.find(account, root, String(options.path));
+          if (!scope) return notFound();
+          under = scope.path;
+        } else if (!root) under = account.homePath;
+        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = account.items.filter((i) => {
+          const seenPath = this.seen(account, root, i);
+          const name = i.path.split('/').pop()!.toLowerCase();
+          return seenPath !== undefined && !i.unmounted && i.path.toLowerCase().startsWith(`${under.toLowerCase()}/`) && words.every((w) => name.includes(w));
+        });
+        return json(200, this.searchPage(account, root, matches, 0, Math.min(max, this.searchPageSize)));
+      }
+      case 'files/search/continue_v2': {
+        const bad = this.badArgs(route, args, { cursor: 'string' }, ['cursor']);
+        if (bad) return bad;
+        const c = this.searches.get(String(args?.cursor ?? ''));
+        if (!c || c.account !== account.account_id) return routeError('invalid_argument', { '.tag': 'invalid_argument', invalid_argument: 'cursor is not valid' });
+        return json(200, this.searchPage(account, c.root, c.matches, c.offset, c.size));
+      }
+      case 'files/get_thumbnail_batch': {
+        const bad = this.badArgs(route, args, { entries: 'object' }, ['entries']);
+        if (bad) return bad;
+        const entries = args!.entries;
+        if (!Array.isArray(entries)) return text(400, `Error in call to API function "${route}": request body: entries: expected list, got ${typeof entries}`);
+        if (entries.length > 25) return routeError('too_many_files', { '.tag': 'too_many_files' });
+        const results = [];
+        for (const [n, raw] of entries.entries()) {
+          const e = (raw ?? {}) as Record<string, unknown>;
+          const badEntry = this.badArgs(`${route} entries[${n}]`, e, { path: 'string', format: 'union', size: 'union', mode: 'union', exclude_media_info: 'boolean' }, ['path']);
+          if (badEntry) return badEntry;
+          for (const [field, allowed] of [['format', THUMBNAIL_FORMATS], ['size', THUMBNAIL_SIZES], ['mode', THUMBNAIL_MODES]] as const) {
+            if (e[field] !== undefined && !(allowed as readonly string[]).includes(tagOf(e[field]))) return text(400, `Error in call to API function "${route}": request body: entries[${n}].${field}: unknown tag '${tagOf(e[field])}'`);
+          }
+          if (e.format !== undefined && tagOf(e.format) !== 'jpeg') return text(400, `Error in call to API function "${route}": png and webp are valid at Dropbox; this fake makes only jpeg thumbnails`);
+          const item = this.find(account, root, String(e.path));
+          if (!item) results.push({ '.tag': 'failure', failure: { '.tag': 'path', path: { '.tag': 'not_found' } } });
+          else if (item.tag !== 'file') results.push({ '.tag': 'failure', failure: { '.tag': 'path', path: { '.tag': 'not_file' } } });
+          else if (!THUMBNAIL_TYPES.test(item.path)) results.push({ '.tag': 'failure', failure: { '.tag': 'unsupported_extension' } });
+          else if ((item.size ?? 1024) >= 20 * 1024 * 1024) results.push({ '.tag': 'failure', failure: { '.tag': 'unsupported_image' } });
+          else results.push({ '.tag': 'success', metadata: this.fileMetadata(account, root, item), thumbnail: picture(item.id) });
+        }
+        return json(200, { entries: results });
+      }
+      case 'files/get_temporary_link': {
+        const bad = this.badArgs(route, args, { path: 'string' }, ['path']);
+        if (bad) return bad;
+        const item = this.find(account, root, String(args!.path));
+        if (!item) return notFound();
+        if (item.tag !== 'file') return routeError('path/not_file', { '.tag': 'path', path: { '.tag': 'not_file' } });
+        const id = randomBytes(18).toString('base64url');
+        this.links.set(id, { account: account.account_id, id: item.id, expiresAt: this.now() + HOUR4 * 1000 });
+        return json(200, { metadata: this.fileMetadata(account, root, item), link: `${this.linkBase}${id}/file` });
       }
       default:
         return text(400, `Unknown API function: "${route}"`);
@@ -255,11 +393,18 @@ export class FakeDropbox {
   private pathRoot(headers: Record<string, string>, a: FakeAccount): string | null | Response {
     const raw = headers['dropbox-api-path-root'];
     if (!raw) return a.rootNs === a.homeNs ? a.rootNs : null;
-    let h: { '.tag'?: string; root?: string };
+    let h: { '.tag'?: string; root?: string; namespace_id?: string };
     try {
       h = JSON.parse(raw);
     } catch {
       return text(400, 'Error in call to API function: Invalid value in HTTP header "Dropbox-API-Path-Root"');
+    }
+    // the three modes of Dropbox's path-root header: home (as with no header), root, and namespace_id
+    if (h['.tag'] === 'home') return a.rootNs === a.homeNs ? a.rootNs : null;
+    if (h['.tag'] === 'namespace_id') {
+      if (h.namespace_id === a.rootNs) return a.rootNs;
+      if (h.namespace_id === a.homeNs) return a.rootNs === a.homeNs ? a.rootNs : null;
+      return json(422, { error_summary: 'no_permission/..', error: { '.tag': 'no_permission' } });
     }
     if (h['.tag'] !== 'root' || h.root !== a.rootNs) {
       return json(422, { error_summary: 'invalid_root/..', error: { '.tag': 'invalid_root', invalid_root: this.rootInfo(a) } });
@@ -300,23 +445,71 @@ export class FakeDropbox {
     return a.items.find((i) => this.seen(a, root, i)?.toLowerCase() === path.toLowerCase());
   }
 
+  /** files.Metadata: tagged, as get_metadata, list_folder and search return it. */
   private metadata(a: FakeAccount, root: string | null, i: FakeItem) {
+    if (i.tag === 'file') return { '.tag': 'file', ...this.fileMetadata(a, root, i) };
     const path = this.seen(a, root, i)!;
-    const name = path.split('/').pop()!;
-    return i.tag === 'folder'
-      ? { '.tag': 'folder', name, id: i.id, path_lower: path.toLowerCase(), path_display: path }
-      : { '.tag': 'file', name, id: i.id, path_lower: path.toLowerCase(), path_display: path, client_modified: '2026-11-01T00:00:00Z', server_modified: '2026-11-01T00:00:00Z', rev: '0123456789abcdef', size: 1024, is_downloadable: true, content_hash: '0'.repeat(64) };
+    return { '.tag': 'folder', name: path.split('/').pop()!, id: i.id, path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path };
+  }
+
+  /** files.FileMetadata: untagged, as get_temporary_link and get_thumbnail_batch return it. */
+  private fileMetadata(a: FakeAccount, root: string | null, i: FakeItem) {
+    const path = this.seen(a, root, i)!;
+    const modified = i.modified ?? '2026-11-01T00:00:00Z';
+    return {
+      name: path.split('/').pop()!, id: i.id, client_modified: modified, server_modified: modified, rev: '0123456789abcdef', size: i.size ?? 1024,
+      path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, content_hash: '0'.repeat(64),
+    };
+  }
+
+  /** Answers a temporary link (as Dropbox's download host does): the file's bytes, or 410 once it has expired. */
+  content(url: string): Response {
+    const id = url.startsWith(this.linkBase) ? url.slice(this.linkBase.length).split('/')[0] : '';
+    const held = this.links.get(id);
+    const item = held && this.accounts.get(held.account)?.items.find((i) => i.id === held.id);
+    if (!held || !item) return text(404, 'Not found');
+    if (held.expiresAt <= this.now()) return text(410, 'Gone');
+    const name = item.path.split('/').pop()!;
+    if (THUMBNAIL_TYPES.test(name)) return new Response(new Uint8Array(Buffer.from(picture(item.id), 'base64')).buffer, { headers: { 'content-type': 'image/jpeg' } });
+    if (/\.pdf$/i.test(name)) return new Response(pdf(name), { headers: { 'content-type': 'application/pdf' } });
+    return text(200, `${name}: a stand-in for the file's bytes.`);
+  }
+
+  /** A 400 when `args` has a field the route doesn't take, lacks a required one, or has one of the wrong JSON type. */
+  private badArgs(route: string, args: Record<string, unknown> | null, fields: Record<string, 'string' | 'boolean' | 'number' | 'object' | 'union'>, required: string[]): Response | undefined {
+    const given = args ?? {};
+    for (const r of required) if (given[r] === undefined) return text(400, `Error in call to API function "${route}": request body: missing required field '${r}'`);
+    for (const [k, v] of Object.entries(given)) {
+      if (!(k in fields)) return text(400, `Error in call to API function "${route}": request body: unknown field '${k}'`);
+      // a union member with no value is sent either as its tag ("jpeg") or as {".tag": "jpeg"} (Dropbox's request and response formats)
+      const ok = fields[k] === 'union' ? typeof v === 'string' || (typeof v === 'object' && v !== null && typeof (v as { '.tag'?: unknown })['.tag'] === 'string') : typeof v === fields[k];
+      if (v !== null && !ok) return text(400, `Error in call to API function "${route}": request body: ${k}: expected ${fields[k]}, got ${typeof v}`);
+    }
+    return undefined;
+  }
+
+  /** One page of search matches, shaped as files.SearchV2Result. */
+  private searchPage(a: FakeAccount, root: string | null, matches: FakeItem[], offset: number, size: number) {
+    const page = matches.slice(offset, offset + size);
+    const has_more = offset + size < matches.length;
+    let cursor: string | null = null;
+    if (has_more) {
+      cursor = token('search');
+      this.searches.set(cursor, { account: a.account_id, root, matches, offset: offset + size, size });
+    }
+    return { matches: page.map((i) => ({ metadata: { '.tag': 'metadata', metadata: this.metadata(a, root, i) }, match_type: { '.tag': 'filename' } })), has_more, cursor };
   }
 
   /** One page of a folder's children (by their path from the root namespace). */
-  private page(a: FakeAccount, root: string | null, parent: string, offset: number) {
+  private page(a: FakeAccount, root: string | null, parent: string, offset: number, limit: number) {
     const children = a.items.filter((i) => {
       const p = i.path.toLowerCase();
       return p.startsWith(`${parent.toLowerCase()}/`) && !p.slice(parent.length + 1).includes('/') && this.seen(a, root, i) !== undefined;
     });
-    const entries = children.slice(offset, offset + this.pageSize).map((i) => this.metadata(a, root, i));
+    const size = Math.min(this.pageSize, limit);
+    const entries = children.slice(offset, offset + size).map((i) => this.metadata(a, root, i));
     const cursor = token('cursor');
-    this.cursors.set(cursor, { account: a.account_id, root, parent, offset: offset + this.pageSize });
-    return { entries, cursor, has_more: offset + this.pageSize < children.length };
+    this.cursors.set(cursor, { account: a.account_id, root, parent, offset: offset + size, limit });
+    return { entries, cursor, has_more: offset + size < children.length };
   }
 }

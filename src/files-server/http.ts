@@ -16,10 +16,12 @@
 // Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
+import { ROOT_KINDS, THUMBNAILS_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
 import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
+import { file, link, list, search, thumbnails } from './browse';
+import { Outside } from './confine';
 
 export interface FilesEnv extends AgentEnv {
   dropboxAppKey?: string;
@@ -161,6 +163,11 @@ const folderId = (v: unknown) => {
   if (typeof v !== 'string' || !FOLDER_ID.test(v)) throw invalid('A folder is chosen by its Dropbox id.');
   return v;
 };
+/** A file or folder's Dropbox id (`id:…`): never a path, and never a path from an id (`id:…/name`). */
+const itemId = (v: unknown) => {
+  if (typeof v !== 'string' || !FOLDER_ID.test(v)) throw invalid('A Dropbox file or folder is asked for by its id.');
+  return v;
+};
 
 /** The body as one FilesRequest, holding only its own fields, or a 400. Nothing else reaches an operation. */
 function parseRequest(raw: unknown): FilesRequest {
@@ -184,6 +191,21 @@ function parseRequest(raw: unknown): FilesRequest {
       }
       if (!roots.jobs) throw invalid('Choose the Jobs folder.');
       return { op: 'roots', roots };
+    }
+    case 'list':
+      return { op: 'list', folder: raw.folder === undefined || raw.folder === '' ? '' : itemId(raw.folder) };
+    case 'search': {
+      const query = typeof raw.query === 'string' ? raw.query.trim() : '';
+      if (!query || query.length > 1000) throw invalid('Search for 1 to 1,000 characters.');
+      return { op: 'search', query };
+    }
+    case 'file':
+    case 'link':
+      return { op: raw.op, id: itemId(raw.id) };
+    case 'thumbnails': {
+      if (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.length > THUMBNAILS_MAX) throw invalid(`Ask for 1 to ${THUMBNAILS_MAX} thumbnails at once.`);
+      if (raw.size !== 'small' && raw.size !== 'large') throw invalid('A thumbnail is small or large.');
+      return { op: 'thumbnails', ids: raw.ids.map(itemId), size: raw.size };
     }
     default:
       throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
@@ -287,6 +309,28 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
     await rpc(c, 'disconnect_files', { kind: PROVIDER });
     return { configured: configured(c), connection: null, ...(revoked ? {} : { warning: NOT_TOLD }) };
   },
+
+  // browsing: any member, only inside the chosen folders (./browse.ts, ./confine.ts)
+  list: async (c, req) => {
+    const { row, s } = await connected(c);
+    return list(s, row.roots ?? {}, req.folder);
+  },
+  search: async (c, req) => {
+    const { row, s } = await connected(c);
+    return search(s, row.roots ?? {}, req.query);
+  },
+  file: async (c, req) => {
+    const { row, s } = await connected(c);
+    return file(s, row.roots ?? {}, req.id);
+  },
+  thumbnails: async (c, req) => {
+    const { row, s } = await connected(c);
+    return thumbnails(s, row.roots ?? {}, req.ids, req.size);
+  },
+  link: async (c, req) => {
+    const { row, s } = await connected(c);
+    return link(s, row.roots ?? {}, req.id);
+  },
 };
 
 /** Runs one parsed request. Its reply is the only thing the handler serialises. */
@@ -322,6 +366,7 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
     return json(200, reply);
   } catch (e) {
     if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
+    if (e instanceof Outside) return json(404, { error: 'outside', error_description: e.message });
     if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });
     if (e instanceof DropboxError) return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: e.message });
     console.error('[files]', e);

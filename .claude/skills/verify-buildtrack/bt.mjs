@@ -149,7 +149,9 @@ async function killRun(run) {
   fs.rmSync(RUN_FILE, { force: true });
 }
 
-async function start() {
+/** `bt start [--dropbox]`: --dropbox runs the dev server in `--mode dropbox`, a connected fake Dropbox (scripts/dev-dropbox.ts). */
+async function start(argv = []) {
+  const mode = argv.includes('--dropbox') ? 'dropbox' : 'development';
   const old = readRun();
   if (old && (alive(old.vitePid) || alive(old.driverPid))) fail(`already running at ${old.url} (run ${old.id}). Use it, or \`bt stop\` first.`);
   if (old) await killRun(old);
@@ -165,14 +167,14 @@ async function start() {
   // Sample data only: no Supabase settings may reach this server, whatever the shell has set.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITE_')));
   const log = (name) => fs.openSync(path.join(stateDir, name), 'a');
-  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', 'development', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+  const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--mode', mode, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
     cwd: REPO,
     env,
     detached: true,
     stdio: ['ignore', log('vite.log'), log('vite.log')],
   });
   vite.unref();
-  const run = { id, url, port, ctlPort, vitePid: vite.pid, driverPid: null, stateDir, evidence, repo: REPO, commit: sh('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: REPO }) };
+  const run = { id, url, port, ctlPort, mode, vitePid: vite.pid, driverPid: null, stateDir, evidence, repo: REPO, commit: sh('git', ['rev-parse', '--short=7', 'HEAD'], { cwd: REPO }) };
   const save = () => fs.writeFileSync(RUN_FILE, JSON.stringify(run, null, 2));
   fs.mkdirSync(HOME, { recursive: true });
   save();
@@ -189,7 +191,7 @@ async function start() {
     await killRun(run);
     fail(`start failed: ${e.message}${tail ? `\n${tail}` : ''}`);
   }
-  console.log(`ready: ${url}  run ${id}\nevidence: ${evidence}`);
+  console.log(`ready: ${url}  run ${id}${mode === 'dropbox' ? '  (fake Dropbox: POST to /__dev/dropbox to stage it)' : ''}\nevidence: ${evidence}`);
 }
 
 /** The driver: owns the browser for the whole run and does one command at a time. */
@@ -453,7 +455,7 @@ async function drive(cmd, argv) {
 }
 
 const [cmd, ...argv] = process.argv.slice(2);
-if (cmd === 'start') await start();
+if (cmd === 'start') await start(argv);
 else if (cmd === '_serve') await serve();
 else if (cmd === 'doctor') await doctor();
 else if (cmd === 'stop') {
@@ -467,7 +469,7 @@ else if (cmd === 'stop') {
 else if (actions[cmd] && !cmd.startsWith('_')) await drive(cmd, argv);
 else {
   console.log(`bt: drive BuildTrack for proof (see SKILL.md next to this file)
-  start | doctor | stop | status
+  start [--dropbox] | doctor | stop | status
   goto <path or file:// URL> | reload | url | errors
   click | fill --value V | type --value V | select --value V | press --key K | upload --file F | download --path F
   wait [--state hidden] | count | text | value | dialog accept

@@ -6,10 +6,9 @@ import { ChevronRight, Folder as FolderIcon, Link2, Plug, RefreshCw, Unplug } fr
 import { SettingsCard } from '../../pages/SettingsCard';
 import { Modal } from '../../components/Page';
 import { useStore } from '../../store';
-import { useIsAdmin } from '../../lib/useIsAdmin';
 import { fmtDate } from '../../model';
 import { ROOT_KINDS, type Folder, type FoldersReply, type RootKind, type Space, type StatusReply, type TestReply } from '../../files-server/api';
-import { askFiles, hasFilesService } from './client';
+import { askFiles, hasFilesService, useFilesAdmin } from './client';
 
 const ROOT_LABELS: Record<RootKind, { label: string; note: string }> = {
   jobs: { label: 'Jobs', note: 'Required: the folder that holds a folder for each job' },
@@ -30,7 +29,7 @@ export function DropboxSettings() {
 }
 
 function Connection() {
-  const admin = useIsAdmin();
+  const admin = useFilesAdmin();
   const { db } = useStore();
   const [status, setStatus] = useState<StatusReply>();
   const [problem, setProblem] = useState('');

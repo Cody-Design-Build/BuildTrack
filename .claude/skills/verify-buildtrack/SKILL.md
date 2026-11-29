@@ -28,6 +28,8 @@ Ready when it prints `ready: http://127.0.0.1:<port>  run <id>` and the evidence
 
 Needs Playwright and a Chromium on the machine (`playwright` on the PATH, e.g. through mise or `npm i -g playwright`, then `playwright install chromium`; a system `/usr/bin/chromium` also works). `PLAYWRIGHT_MODULE` and `CHROMIUM` override where they're found. `bt start` says so plainly if either is missing.
 
+`bt start --dropbox` runs the same app with a connected fake Dropbox behind `/api/files` (`npm run dev:dropbox`, `scripts/dev-dropbox.ts`), for the Files → Dropbox and Settings → Files screens; the data is still sample data in the browser. [features/files.md](features/files.md) has the recipes.
+
 One run per folder: a second `bt start` refuses and names the run that exists. Use it or `bt stop` first.
 
 ## Doctor

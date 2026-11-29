@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:live": "vite --mode live",
+    "dev:dropbox": "vite --mode dropbox",
     "build": "node scripts/plugin-sdk.mjs --check && tsc --noEmit && vite build && node scripts/routes.mjs && node scripts/build-agent.mjs",
     "preview": "vite preview",
     "check": "node scripts/plugin-sdk.mjs --check && tsc --noEmit && vite build && node scripts/build-agent.mjs && node cli/build.mjs",

@@ -13,7 +13,8 @@ import { findRecords, useNotable } from '../../notable';
 import type { RecordRef } from '../../core/notes/types';
 import { words } from '../../core/history/describe';
 import { SLOTS } from '../../colors';
-import { linkFiles, newTag, putTag, storedSubject, tagFiles, tagFilesWithNew, untagFiles, whyNotLinkFiles, whyNotPutTag, type FileEntry } from './files';
+import { plural } from '../../model';
+import { linkFiles, newTag, putTag, subjectOf, tagFiles, tagFilesWithNew, untagFiles, whyNotLinkFiles, whyNotPutTag, type FileEntry } from './files';
 import type { FileTag, FilesDb } from './types';
 
 /** A tag as a coloured label, in the theme's shade of its colour. */
@@ -37,7 +38,7 @@ export function TagPill({ tag, onRemove }: { tag: FileTag; onRemove?: () => void
 export function TagMenu({ files, label = 'Tag' }: { files: FileEntry[]; label?: string }) {
   const { db, update } = useStoreOf<FilesDb>();
   const [making, setMaking] = useState(false);
-  const subjects = files.map((f) => storedSubject(f.file));
+  const subjects = files.map(subjectOf);
   return (
     <>
       <DropdownMenu>
@@ -164,7 +165,7 @@ export function LinkButton({ files, onLinked }: { files: FileEntry[]; onLinked?:
   const [open, setOpen] = useState(false);
   const [why, setWhy] = useState('');
   const link = (to: RecordRef) => {
-    const subjects = files.map((f) => storedSubject(f.file));
+    const subjects = files.map(subjectOf);
     const reason = whyNotLinkFiles(db, notable, subjects, to);
     if (reason) return setWhy(reason);
     update((d) => linkFiles(d, notable, subjects, to));
@@ -182,5 +183,18 @@ export function LinkButton({ files, onLinked }: { files: FileEntry[]; onLinked?:
         </Modal>
       )}
     </>
+  );
+}
+
+/** The bar for chosen files: how many, Tag, Link and Clear. It stays in reach, just under the app's top bar, while the list scrolls under it. */
+export function ChosenFiles({ files, onClear }: { files: FileEntry[]; onClear: () => void }) {
+  return (
+    <div className="toolbar sticky top-[var(--top-h)] z-10 mt-3 flex-wrap rounded-md border bg-card px-3 py-2 shadow-sm" role="group" aria-label="Chosen files">
+      <span className="text-sm font-medium">{plural(files.length, 'file')} chosen</span>
+      <TagMenu files={files} />
+      <LinkButton files={files} onLinked={onClear} />
+      <span className="grow" />
+      <button type="button" className="btn btn-sm" onClick={onClear}>Clear</button>
+    </div>
   );
 }
