@@ -6,7 +6,7 @@ A document's page (a proposal, change order, invoice, bill or bid package) shows
 
 - `document-view` shows the document, sealed in a frame titled after the document (`Invoice 12-1 - Deposit`), black on white in light and dark themes.
 - `document-live` shows an edit (a line's quantity, `Show quantities`, `Customer sees`) without a reload.
-- `document-print` prints the document alone, from any view, with `Print / PDF` or Ctrl+P.
+- `document-print` prints the document alone, from any view, with `Print / PDF` or Ctrl+P, and with the browser's own Print (its menu, the share sheet), which prints a copy kept on the page.
 
 ## How to get to it (user POV)
 
@@ -32,6 +32,6 @@ Preconditions:
 ## Gotchas
 
 - The document's rows and cells are inside the frame: `bt text`, `count`, `click` and `snapshot` find them there, but `--in "<role>:<name>"` only narrows within one frame or the page, not across them.
-- Print / PDF opens the browser's print dialog on a frame of its own, off screen; headless runs show no dialog. Prove printing by comparing PDFs, not with bt.
+- Print / PDF opens the browser's print dialog on a frame of its own, off screen; headless runs show no dialog. Prove printing by comparing PDFs, not with bt. The browser's own Print prints the app's page, where a copy of the document (`body > .doc-print`, in a shadow root, hidden on screen) is all that shows in print: `page.pdf()` of the page itself is that print.
 - The frame is drawn the moment the Document view opens: its fonts are the app's own files, already loaded, so `bt snapshot` straight after the click shows the document's tree. A print that can't load the font doesn't print; the page says why in an `alert` above the view (`bt text --role alert`).
 - `Customer sees` and `Show quantities` are disabled on sent, approved and paid documents; use a draft (`Proposal 2-1`).

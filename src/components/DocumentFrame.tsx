@@ -6,8 +6,11 @@
 // reaches in (same origin, so it can) to fit the frame to the document, patch edits in place, match
 // the app's light or dark mode, and tell the document the window's width. Printing prints a frame
 // of its own (printDocument), so Print / PDF gives the same pages from any view. Allowing scripts
-// here would hand a company's template the app's origin and session.
+// here would hand a company's template the app's origin and session. The browser's own Print (its
+// menu, the share sheet) prints the app's page instead, which holds a copy of the document only when
+// its bundle may be drawn in the app (PrintCopy, drawableInApp).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { DocumentModel } from '../core/documents/model';
 import { documentBody, renderDocument, type Bundle } from '../documents/render';
 import { withFiles } from '../documents/inline';
@@ -164,6 +167,72 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
   // Drawn under whatever sits above it (inside an `isolate` parent), so the band its shadow
   // reaches into stays clickable.
   return <iframe ref={ref} title={title} sandbox={DOCUMENT_SANDBOX} className="relative -z-10 -mx-2 -mt-5 -mb-4 block w-[calc(100%+16px)] border-0" />;
+}
+
+/**
+ * Whether a bundle's HTML may be put in the app's own page, outside any frame: only the built-in
+ * Standard, code shipped with the app. Any other bundle is a company's template, untrusted: in the
+ * app's page its inline handlers would run with the app's origin and session, so it stays in its
+ * sandboxed frame and the browser's own Print can't print it (PrintCopy).
+ */
+export function drawableInApp(bundle: Bundle): boolean {
+  return bundle === SCREEN;
+}
+
+/**
+ * The copy of a document that the browser's own Print prints (from its menu or the share sheet,
+ * where no key handler runs; the app's CSS shows it alone in print and hides it on screen): the
+ * page Print / PDF prints, in a shadow root so the bundle's styles and the app's never meet. Kept
+ * on the page and up to date while hidden, as the printed copy always was, rather than made on
+ * `beforeprint`: a print can't wait for it, and not every way to print (the iOS share sheet) is
+ * known to send it first. A bundle not drawableInApp prints a page that says to use Print / PDF.
+ */
+export function PrintCopy({ model, bundle = SCREEN }: { model: DocumentModel; bundle?: Bundle }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drawn = useRef('');
+  const allowed = drawableInApp(bundle);
+
+  useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host || !allowed) return;
+    const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    // The host stands for the page's <html> (Standard's reset styles :host as it does html), a
+    // <body> inside it for its body, and nothing of the app's page is inherited. A page's body
+    // background fills the page rather than its box, so here the app's print CSS paints it.
+    style.textContent = `@layer bt-host { :host { all: initial; } }\n${bundle.css}\nbody { background: none !important; }`;
+    root.replaceChildren(style, document.createElement('body'));
+    drawn.current = '';
+  }, [bundle, allowed]);
+
+  // No one sees this copy until they print, so an edit redraws it when the browser is idle, never
+  // in the edit's own frame, and at once if printing starts first.
+  useEffect(() => {
+    const body = ref.current?.shadowRoot?.querySelector('body');
+    if (!body || !allowed) return;
+    const draw = () => {
+      const html = documentBody(model, bundle);
+      if (html === drawn.current) return;
+      drawn.current = html;
+      body.innerHTML = html;
+    };
+    const idle = 'requestIdleCallback' in window; // not in Safari
+    const later = idle ? requestIdleCallback(draw, { timeout: 1000 }) : window.setTimeout(draw, 50);
+    addEventListener('beforeprint', draw);
+    return () => {
+      if (idle) cancelIdleCallback(later);
+      else window.clearTimeout(later);
+      removeEventListener('beforeprint', draw);
+    };
+  }, [model, bundle, allowed]);
+
+  // Keyed, so the note never reuses a host that holds a copy.
+  return createPortal(
+    allowed
+      ? <div key="copy" ref={ref} className="doc-print" />
+      : <div key="note" className="doc-print doc-print-note"><p>To print this document, use the Print / PDF button on its page.</p></div>,
+    document.body,
+  );
 }
 
 let printing: HTMLIFrameElement | undefined;

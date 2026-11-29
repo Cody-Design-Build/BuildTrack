@@ -1768,6 +1768,19 @@ a.list-row:hover .grow {
   margin-top: 2px;
 }
 
+/* The browser's own Print on a document's page prints the document's copy (PrintCopy in
+   DocumentFrame.tsx) and nothing else; hidden on screen. */
+.doc-print { display: none; }
+@media print {
+  @page { size: letter; margin: 0.5in; }
+  body:has(> .doc-print) > *:not(.doc-print) { display: none !important; }
+  /* White to the paper's edge in dark mode too, as Print / PDF prints it. */
+  :root:has(> body > .doc-print) { color-scheme: light !important; }
+  body:has(> .doc-print) { background: #fff !important; }
+  .doc-print { display: block; }
+  .doc-print-note { color: #000; font-size: 16px; line-height: 1.5; }
+}
+
 /* A disabled primary button in a header group still needs to look disabled */
 .btn-group .btn.primary:disabled {
   opacity: 0.5;

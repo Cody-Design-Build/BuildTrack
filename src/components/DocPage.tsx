@@ -1,5 +1,6 @@
 // The page for one document (a budget, invoice, bill or bid package): its title block with a
-// Print / PDF button, the bar with the way back, its status and the view switcher, and the views.
+// Print / PDF button, the bar with the way back, its status and the view switcher, the views, and
+// the copy the browser's own Print prints.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
@@ -8,7 +9,7 @@ import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
 // Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
-import { DocumentFrame, printDocument } from './DocumentFrame';
+import { DocumentFrame, PrintCopy, printDocument } from './DocumentFrame';
 
 export interface DocView<V extends string> {
   id: V;
@@ -17,9 +18,9 @@ export interface DocView<V extends string> {
 
 /**
  * A document's page. The `document` view (when `views` has one) shows the document with
- * `documentOptions` above it, and Print / PDF (or Ctrl+P) prints it from any view; `children` are
- * the other views. `docTitle` becomes the browser tab's title and the file name browsers suggest
- * for the PDF.
+ * `documentOptions` above it, and Print / PDF (or Ctrl+P, or the browser's own Print) prints it
+ * from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
+ * file name browsers suggest for the PDF.
  */
 export function DocPage<V extends string>({ crumb, title, docTitle, actions, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
   crumb: string;
@@ -82,7 +83,12 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
           <Segmented label="View" options={views} value={view} onChange={onView} />
         </div>
       }
-      after={dialogs}
+      after={
+        <>
+          {dialogs}
+          <PrintCopy model={doc} />
+        </>
+      }
     >
       {printProblem && <p role="alert" className="mb-3 text-sm text-destructive">{printProblem}</p>}
       {children}
