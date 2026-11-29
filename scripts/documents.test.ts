@@ -14,6 +14,7 @@ import { bidPackageDocument } from '../src/plugins/bids/document';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { DocumentModel } from '../src/core/documents/model';
 import { documentOf, documentRefs, findDocument, pdfChoices } from '../src/core/documents/kinds';
+import { layoutsFor } from '../src/core/documents/package';
 import { documentKinds } from '../src/plugins/registry';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
@@ -165,6 +166,12 @@ check('documentOf finds every document from its list and id, as its own kind', !
 check('documentOf finds nothing for a record that is no document, or whose plugin is off', !documentOf(db, kinds, 'jobs', db.jobs[0].id) && !documentOf(db, kinds, 'invoices', 'no-such') && !documentOf(db, bidsOff, 'bidPackages', refs.find((r) => r.kind === 'bid-package')!.id));
 const menus = kinds.map((k) => `${k.id}: ${pdfChoices(k).map((c) => c.label).join(', ')}`);
 check(`Download PDF's menu offers "<Kind> only" for each registered kind (${menus.join('; ')})`, kinds.length === 5 && kinds.every((k) => pdfChoices(k).some((c) => c.label === `${k.label} only`)));
+{
+  const withLayouts = kinds.map((k) => `${k.id}: ${pdfChoices(k, layoutsFor(undefined, k.id)).map((c) => c.label).join(', ')}`);
+  const proposal = kinds.find((k) => k.id === 'proposal')!;
+  const choices = pdfChoices(proposal, layoutsFor(undefined, 'proposal'));
+  check(`and under it one entry per layout for the kind, Standard's when no templates are active (${withLayouts.join('; ')})`, choices[0].label === 'Proposal only' && !choices[0].layout && choices[1]?.label === 'Proposal + contract' && choices[1].layout === 'proposal-contract' && pdfChoices(kinds.find((k) => k.id === 'invoice')!, layoutsFor(undefined, 'invoice')).length === 1);
+}
 
 // ── Data sources and merge fields (sources/v1, src/core/documents/data.ts and merge.ts) ─────────
 /** Where `value` doesn't hold exactly the fields `schema` describes, each one a string, list or group. */
