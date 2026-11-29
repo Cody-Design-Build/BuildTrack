@@ -1,6 +1,6 @@
 {
   "name": "buildtrack-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Run BuildTrack's agent tools from a terminal: sign in once, then call any tool.",
   "license": "AGPL-3.0-only",
   "type": "module",

@@ -1,9 +1,9 @@
 // Tests the buildtrack CLI (cli/) as a person or script uses it: the built file, run as a child
 // process with its own config directory, against scripts/agent-dev.mjs (the real agent server on
 // the sample data, with a stand-in for Supabase's sign-in server). Part of `npm run test:agent`.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Credentials } from '../cli/src/credentials';
@@ -42,15 +42,15 @@ const noteTokens = () => {
   if (c) tokens.add(c.accessToken).add(c.refreshToken);
 };
 
-/** Runs buildtrack; `talk` sees its stderr as it comes and may write to its stdin. */
-function cli(args: string[], o: { env?: Record<string, string>; talk?: (stderr: string, stdin: NodeJS.WritableStream) => void } = {}): Promise<Run> {
+/** Runs buildtrack; `talk` sees its stderr as it comes and may write to its stdin (or stop it). */
+function cli(args: string[], o: { env?: Record<string, string>; talk?: (stderr: string, stdin: NodeJS.WritableStream, child: ChildProcess) => void } = {}): Promise<Run> {
   const child = spawn(process.execPath, ['cli/dist/buildtrack.js', ...args], { env: { ...process.env, XDG_CONFIG_HOME: home, BROWSER: `${process.execPath} ${browser}`, BUILDTRACK_LABEL: '', ...o.env } });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => (stdout += d));
   child.stderr.on('data', (d) => {
     stderr += d;
-    o.talk?.(stderr, child.stdin);
+    o.talk?.(stderr, child.stdin, child);
   });
   if (!o.talk) child.stdin.end();
   return new Promise((ok) => child.on('close', (code) => {
@@ -159,6 +159,108 @@ const viaAgent = await told('recent_changes', { via: 'agent', limit: 100 });
 check(viaCli.length >= 3 && viaCli.every((c) => c.via === 'cli') && viaCli.some((c) => touches(c, taskId)) && !viaCli.some((c) => touches(c, agentTaskId)), "recent_changes via 'cli': the CLI's changes, not the agent's");
 check(viaAgent.length === 1 && touches(viaAgent[0], agentTaskId), "recent_changes via 'agent': the agent's change, not the CLI's");
 rmSync(agentHome, { recursive: true, force: true });
+
+// ---------- get ----------
+const sample = JSON.parse((await cli(['call', 'company_overview'])).stdout) as { records: Record<string, number>; jobs: { id: string; status: string }[] };
+const paged = await cli(['get', 'jobs', '--json'], { env: { BUILDTRACK_PAGE_SIZE: '5' } });
+const pagedIds = paged.code === 0 ? (JSON.parse(paged.stdout) as { id: string }[]).map((j) => j.id) : [];
+check(sample.jobs.length > 10 && pagedIds.join() === sample.jobs.map((j) => j.id).join(), `get jobs, 5 at a time, returns every sample job (${pagedIds.length})`);
+const inProgress = await cli(['get', 'jobs', '--where', 'status=In Progress', '--json']);
+const ip = JSON.parse(inProgress.stdout) as { status: string }[];
+check(ip.length === sample.jobs.filter((j) => j.status === 'In Progress').length && ip.length > 0 && ip.every((j) => j.status === 'In Progress'), '--where status=… keeps only those records');
+const table = await cli(['get', 'jobs', '--limit', '3']);
+check(table.code === 0 && table.stdout.trim().split('\n').length === 3 && table.stdout.startsWith(`${sample.jobs[0].id} `), 'get prints a table of id and label, up to --limit');
+check((await cli(['get', 'no_such_kind'])).code === 1, 'get of a kind the server doesn\'t have exits 1');
+check((await cli(['get', 'jobs', '--where', 'status'])).code === 2, '--where without = exits 2');
+
+// ---------- export ----------
+const exportDir = join(home, 'export');
+/** Every file under a folder, by path, with its contents. */
+const filesIn = (dir: string, under = ''): Map<string, string> => {
+  const all = new Map<string, string>();
+  for (const f of readdirSync(join(dir, under), { withFileTypes: true })) {
+    const p = join(under, f.name);
+    if (f.isDirectory()) for (const [k, v] of filesIn(dir, p)) all.set(k, v);
+    else all.set(p, readFileSync(join(dir, p), 'utf8'));
+  }
+  return all;
+};
+const exported = await cli(['export', exportDir]);
+const first = existsSync(exportDir) ? filesIn(exportDir) : new Map<string, string>();
+const perCollection = Object.fromEntries(Object.keys(sample.records).map((c) => [c, existsSync(join(exportDir, c)) ? readdirSync(join(exportDir, c)).length : 0]));
+check(exported.code === 0 && JSON.stringify(perCollection) === JSON.stringify(sample.records), `export writes one file per record for every collection, as many as company_overview counts (${Object.values(perCollection).reduce((a, b) => a + b, 0)})`);
+const aboutIds = (JSON.parse((await cli(['get', 'abouts', '--json'])).stdout) as { id: string }[]).map((a) => a.id).sort();
+const aboutFiles = readdirSync(join(exportDir, 'abouts')).map((f) => decodeURIComponent(f.replace(/\.json$/, ''))).sort();
+check(aboutIds.some((id) => id.includes(':')) && aboutFiles.join() === aboutIds.join() && !readdirSync(join(exportDir, 'abouts')).some((f) => f.includes(':')), 'ids with a colon become file names without one, that decode back to the id');
+const job = JSON.parse(first.get(join('jobs', `${sample.jobs[0].id}.json`)) ?? '{}');
+check(job.id === sample.jobs[0].id, 'a record file holds the record');
+const facts = readdirSync(join(exportDir, 'facts'));
+const oneFact = JSON.parse(first.get(join('facts', `${sample.jobs[0].id}.json`)) ?? '{}');
+check(facts.length === sample.jobs.length && oneFact.job_costs && oneFact.job_billing && oneFact.job_budgets, 'one facts file per job, with job_costs, job_billing and job_budgets');
+const manifest = JSON.parse(first.get('manifest.json') ?? '{}');
+check(manifest.exportedBy === 'buildtrack-cli' && manifest.url === app && manifest.company === 'Acme Design Build Co.' && JSON.stringify(manifest.records) === JSON.stringify(Object.fromEntries(Object.keys(sample.records).sort().map((c) => [c, sample.records[c]]))), 'manifest.json: the app, the company and the counts');
+noteTokens();
+check(![...first.values()].some((text) => [...tokens].some((t) => text.includes(t))) && !/token/i.test(first.get('manifest.json') ?? ''), 'no exported file holds a token');
+check(mode(exportDir) === '700', 'the export folder is readable by this user only');
+const again = await cli(['export', exportDir, '--json']);
+const second = filesIn(exportDir);
+const differ = [...new Set([...first.keys(), ...second.keys()])].filter((k) => first.get(k) !== second.get(k));
+check(again.code === 0 && differ.join() === 'manifest.json', 'a second export into the same folder gives byte-identical record and facts files');
+check(JSON.stringify({ ...JSON.parse(second.get('manifest.json')!), exportedAt: 0 }) === JSON.stringify({ ...manifest, exportedAt: 0 }), '…and a manifest that differs only in its time');
+
+/** Starts an export and kills it once it has written its first collection. */
+const stopped = (dir: string) => cli(['export', dir], { env: { BUILDTRACK_PAGE_SIZE: '1' }, talk: (stderr, _, child) => stderr.includes('  ') && child.kill('SIGKILL') });
+const halfDir = join(home, 'half');
+const half = await stopped(halfDir);
+check(half.code !== 0 && !half.stdout.includes('Exported') && !existsSync(halfDir), 'an export killed part-way leaves no folder');
+const kept = await stopped(exportDir);
+check(kept.code !== 0 && JSON.stringify([...filesIn(exportDir)]) === JSON.stringify([...second]), '…and leaves an earlier export as it was');
+const reruns = [await cli(['export', halfDir]), await cli(['export', exportDir])];
+check(reruns.every((r) => r.code === 0) && !readdirSync(home).some((f) => /\.(export|old)-\d+$/.test(f)), 'the next export succeeds and clears what the killed one left');
+
+const otherDir = join(home, 'other');
+mkdirSync(otherDir);
+writeFileSync(join(otherDir, 'notes.txt'), 'mine');
+const refusedExport = await cli(['export', otherDir]);
+check(refusedExport.code === 2 && readdirSync(otherDir).join() === 'notes.txt', 'export refuses a folder holding other files (exit 2) and leaves it alone');
+
+// ---------- history ----------
+type Hist = { changes: { id: string; run?: string; description: string; via: string }[] };
+const hist = async (...args: string[]) => {
+  const r = await cli(['history', ...args, '--json']);
+  return r.code === 0 ? (JSON.parse(r.stdout) as Hist).changes : [];
+};
+const ofTask = await cli(['history', '--record', `tasks/${taskId}`]);
+check(ofTask.code === 0 && ofTask.stdout.includes(made.id) && ofTask.stdout.includes('CLI · laptop for Dana Cole · nightly cost report'), 'history --record lists a change made earlier, who made it and how');
+const byCli = (await hist('--cli', '--limit', '100')).find((c) => c.id === made.id);
+const cliText = await cli(['history', '--cli', '--since', '1h', '--limit', '100']);
+check(!!byCli?.run && cliText.stdout.includes(`run ${byCli.run}`), 'history --cli lists it with its run id');
+check((await hist('--person')).every((c) => c.via === 'person'), 'history --person lists only changes made in the app');
+check((await cli(['history', '--since', 'yesterday'])).code === 2 && (await cli(['history', '--cli', '--agent'])).code === 2, 'a --since it can\'t read, or two of --agent/--cli/--person, exit 2');
+
+// ---------- undo ----------
+const done = await cli(['call', 'complete_task', '--json', JSON.stringify({ taskId })]);
+const [completed] = await hist('--record', `tasks/${taskId}`);
+const isDone = async () => (JSON.parse((await cli(['get', 'tasks', '--where', `id=${taskId}`, '--json'])).stdout) as { done?: boolean }[])[0]?.done === true;
+check(done.code === 0 && (await isDone()), 'a task is ticked off with call');
+const unasked = await cli(['undo', completed.id]);
+check(unasked.code === 1 && (await isDone()) && (await hist('--record', `tasks/${taskId}`))[0].id === completed.id, 'undo without --yes and without a terminal changes nothing and exits 1');
+const undone = await cli(['undo', completed.id, '--yes', '--label', 'put it back']);
+const [undoChange] = await hist('--record', `tasks/${taskId}`);
+check(undone.code === 0 && undone.stdout.includes('Restored:') && !(await isDone()), 'undo <change id> --yes restores the record and says what it restored');
+check(undoChange.description.startsWith('Undo: ') && undoChange.via === 'cli', 'history then shows the "Undo: …" change, made by the CLI');
+check((await cli(['undo'])).code === 2 && (await cli(['undo', completed.id, '--run', 'r'])).code === 2, 'undo with neither or both of a change id and --run exits 2');
+
+// a run of three changes, from a connection of its own
+check((await cli(['login', '--name', 'nightly'])).code === 0, 'a third login for a run of its own');
+const runTasks: string[] = [];
+for (const name of ['Order tile', 'Call the inspector', 'Send the photos']) runTasks.push(JSON.parse((await cli(['call', 'create_task', '--json', JSON.stringify({ name })], { env: { BUILDTRACK_LABEL: 'three tasks' } })).stdout).id);
+const runChanges = (await hist('--cli', '--limit', '100')).filter((c) => c.description.includes('Order tile') || c.description.includes('Call the inspector') || c.description.includes('Send the photos'));
+const runId = runChanges[0]?.run ?? '';
+check(runChanges.length === 3 && runChanges.every((c) => c.run === runId), 'the three changes share one run id');
+const undoRun = await cli(['undo', '--run', runId, '--yes']);
+const left = (JSON.parse((await cli(['get', 'tasks', '--json'])).stdout) as { id: string }[]).filter((t) => runTasks.includes(t.id));
+check(undoRun.code === 0 && left.length === 0 && (await cli(['get', 'tasks', '--where', `id=${taskId}`, '--json'])).stdout.includes(taskId), 'undo --run undoes the three-change run, and nothing else');
 
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');
