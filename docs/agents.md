@@ -130,7 +130,9 @@ Skills the company hasn't changed aren't stored. They keep improving as BuildTra
 
 ## PDFs
 
-`/api/pdf` makes a PDF of any document, the same file whoever asks: the app, an agent (`download_pdf`) or the command line.
+`/api/pdf` makes a PDF of any document, the same file whoever asks: the app (**Download PDF** on a document's page, `src/plugins/documents/DownloadPdf.tsx`, through `src/documents/pdf-client.ts`), an agent (`download_pdf`) or the command line. The app saves edits still waiting first, since the function draws what the database holds. Where there is no server (local, a preview, the demo) the button is **Print / PDF** and opens the browser's print dialog.
+
+In development, `npm run dev:live` serves `/api/pdf` itself with a Chrome on your machine (`CHROME_PATH`, else the usual places), and `npm run dev:pdf` serves it on a fake database holding the sample data (`scripts/dev-pdf.ts`), so Download PDF can be driven without signing in (`bt start --pdf`).
 
 ```
 POST /api/pdf  {"document": {"kind": "invoice", "id": "<its id or number>"}}   Authorization: Bearer <the person's token>

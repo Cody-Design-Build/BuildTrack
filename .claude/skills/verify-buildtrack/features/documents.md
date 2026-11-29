@@ -1,17 +1,18 @@
 # Customer documents
 
-A document's page (a proposal, change order, invoice, bill or bid package) shows the customer document in its Document view, as the customer gets it: on white paper whatever the app's theme, following edits as they are made, and printed or saved as a PDF with Print / PDF.
+A document's page (a proposal, change order, invoice, bill or bid package) shows the customer document in its Document view, as the customer gets it: on white paper whatever the app's theme, following edits as they are made, printed with Print / PDF, and on the live app downloaded as a PDF the server makes.
 
 ## Sub-features
 
 - `document-view` shows the document, sealed in a frame titled after the document (`Invoice 12-1 - Deposit`), black on white in light and dark themes.
 - `document-live` shows an edit (a line's quantity, `Show quantities`, `Customer sees`) without a reload.
+- `document-download` downloads the document as a PDF named after it (`Invoice 12-1.pdf`) with `Download PDF`, the file the server makes; its menu offers `<Kind> only` and `Print`. Only where there is a server: here, `bt start --pdf`.
 - `document-print` prints the document alone, from any view, with `Print / PDF` or Ctrl+P, and with the browser's own Print (its menu, the share sheet), which prints a copy kept on the page.
 
 ## How to get to it (user POV)
 
 - Open a proposal or change order (`Budgets`), an invoice (`Invoices`), a bill (`Bills`) or a bid package (`Bids`), then `Document` in the `View` switcher.
-- `Print / PDF` at the top of any document's page, in any view.
+- `Print / PDF` at the top of any document's page, in any view. On the live app (and under `bt start --pdf`) the button is `Download PDF`, with a menu button beside it, `More ways to download or print`.
 
 ## Driving it with bt
 
@@ -27,10 +28,16 @@ Preconditions:
 - **Follow an option live.** Run `bt click --label "Show quantities"` and `bt text --role row --name "Selective demolition"`. The quantity `50 hr` is gone from the row, without a reload (`bt url` is unchanged).
 - **Saved.** Run `bt db budgetLines --where "name=Selective demolition" --fields budgetId,quantity`: the `bud-j2` line has `quantity` 50.
 - **Narrow window.** Run `bt viewport --width 800`, open the Document view again and `bt screenshot --full --path documents/proposal-800.png`; `bt viewport --width 1440` to go back.
+- **Download a PDF.** Needs `bt stop` then `bt start --pdf`: `/api/pdf` is then the real function on a fake database holding fresh sample data (`scripts/dev-pdf.ts`), so it draws the baseline documents, not this browser's edits. Run `bt goto /invoices/inv-j12-1` and `bt download --role button --name "Download PDF" --exact --path documents/invoice-12-1.pdf`. It prints `saved Invoice 12-1.pdf`, and `pdftotext` on the file finds `12-1`.
+- **The menu.** Run `bt click --role button --name "More ways to download or print"`; `bt snapshot --in menu` lists `Invoice only` and `Print`. `bt download --role menuitem --name "Invoice only" --path documents/invoice-only.pdf` saves the same bytes (`sha256sum`).
+- **A failure.** Run `curl -X POST -d '{"fail":"The browser that draws PDFs did not start."}' <the run's address>/__dev/pdf`, then `bt click --role button --name "Download PDF" --exact`. `bt text --role dialog` shows `The PDF couldn't be made`, that sentence, and `Print instead`.
+- **On a phone.** Run `bt viewport --width 390 --height 800` and `bt click --role button --name Menu`: the list has `Download PDF`, `Print` and `History` as rows, and each works from there.
 - **Proof.** Run `bt snapshot --in main --path documents/live.aria.txt`, `bt screenshot --path documents/live.png` and `bt errors`.
 
 ## Gotchas
 
+- After a download, `bt errors` lists `request failed: …/__dev/pdf/object/sign/…`: the browser dropped the navigation because the link became a download. That line is expected; anything else is not.
+- Without `--pdf` (and on previews and the demo) there is no server, so the button is `Print / PDF` and no `Download PDF` exists.
 - The document's rows and cells are inside the frame: `bt text`, `count`, `click` and `snapshot` find them there, but `--in "<role>:<name>"` only narrows within one frame or the page, not across them.
 - Print / PDF opens the browser's print dialog on a frame of its own, off screen; headless runs show no dialog. Prove printing by comparing PDFs, not with bt. The browser's own Print prints the app's page, where a copy of the document (`body > .doc-print`, in a shadow root, hidden on screen) is all that shows in print: `page.pdf()` of the page itself is that print.
 - The frame is drawn the moment the Document view opens: its fonts are the app's own files, already loaded, so `bt snapshot` straight after the click shows the document's tree. A print that can't load the font doesn't print; the page says why in an `alert` above the view (`bt text --role alert`).

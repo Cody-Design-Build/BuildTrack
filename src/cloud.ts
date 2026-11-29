@@ -208,6 +208,23 @@ let flushPending: () => Promise<void> = async () => {};
 export const savePending = () => flushPending();
 
 /**
+ * Saves what's waiting and resolves once no save is on its way: with '' when the database holds
+ * everything this browser changed, otherwise with why not. For asking the server about the data
+ * (a PDF of a document), which reads the database, not this browser.
+ */
+export async function savedOrWhyNot(): Promise<string> {
+  for (;;) {
+    await flushPending();
+    if (status !== 'saving') break; // an earlier save was still on its way: wait for it, then save what came since
+    await new Promise<void>((done) => {
+      const changed = () => (statusListeners.delete(changed), done());
+      statusListeners.add(changed);
+    });
+  }
+  return status === 'error' || status === 'outdated' ? lastError || "The latest changes couldn't be saved." : '';
+}
+
+/**
  * Keeps the database in step with the app's Db. `apply` merges a change from
  * elsewhere into the app's state (without adding it to undo); `prepare` turns data
  * loaded from the database into the app's (upgrades, missing lists), as on first load.

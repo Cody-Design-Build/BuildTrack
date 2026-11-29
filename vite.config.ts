@@ -1,12 +1,15 @@
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { themeCss } from './src/theming/engine';
 import { BUILTIN_THEMES } from './src/theming/packs/builtin';
+import { build as bundle } from 'esbuild';
+import { pathToFileURL } from 'node:url';
 import { onward } from './api/dropbox/callback.js';
+import { loaders } from './scripts/loaders.mjs';
 
 // Which build this is, shown in the status corner. On Vercel the commit and
 // environment come from Vercel; locally from git.
@@ -51,8 +54,30 @@ function defaultThemeCss(): Plugin {
   };
 }
 
+const bundled = new Map<string, Promise<Record<string, (request: Request, env?: unknown) => Promise<Response>>>>();
 /**
- * The Files functions in development, where Vercel's functions don't run: Dropbox's redirect to
+ * A server module for the dev server, bundled as `npm run build` bundles the functions
+ * (scripts/build-agent.mjs), once per start: the PDF function reads its fonts through `?inline`,
+ * which Vite's own module loader doesn't give it in development.
+ */
+function serverBundle(entry: string) {
+  if (!bundled.has(entry)) {
+    const out = path.resolve(__dirname, `node_modules/.cache/buildtrack/dev-${path.basename(entry).replace(/\.ts$/, '.mjs')}`);
+    bundled.set(entry, bundle({
+      entryPoints: [path.resolve(__dirname, entry)], outfile: out, bundle: true, platform: 'node', format: 'esm', target: 'node22',
+      packages: 'external', resolveExtensions: ['.ts', '.mjs', '.js', '.json'], logLevel: 'warning', plugins: loaders,
+    }).then(() => import(/* @vite-ignore */ `${pathToFileURL(out).href}?${Date.now()}`)));
+  }
+  return bundled.get(entry)!;
+}
+
+/**
+ * The server's functions in development, where Vercel's functions don't run: /api/pdf runs the real
+ * PDF function with this mode's settings and a Chrome on this machine (CHROME_PATH, else the usual
+ * places), so Download PDF works in `npm run dev:live`; plain `npm run dev` has no Supabase, and the
+ * app prints there instead of asking. `npm run dev:pdf` (`--mode pdf`) serves /api/pdf and
+ * /__dev/pdf from scripts/dev-pdf.ts instead: the real function on a fake database holding the
+ * sample data, for driving Download PDF. And the Files functions: Dropbox's redirect to
  * /api/dropbox/callback goes on to /files/connected (api/dropbox/callback.js), and /api/files runs
  * the real Files service with this mode's settings (`npm run dev:live`: .env.live.local, which
  * needs the Dropbox app's settings for connecting to work; plain `npm run dev` has no Supabase, so
@@ -72,7 +97,9 @@ function filesInDevelopment(): Plugin {
           return;
         }
         const fake = server.config.mode === 'dropbox';
-        if (path !== '/api/files' && !(fake && path.startsWith('/__dev/dropbox'))) return next();
+        const fakePdf = server.config.mode === 'pdf';
+        const pdf = path === '/api/pdf' || (fakePdf && path.startsWith('/__dev/pdf'));
+        if (!pdf && path !== '/api/files' && !(fake && path.startsWith('/__dev/dropbox'))) return next();
         try {
           const e = loadEnv(server.config.mode, server.config.root, '');
           const env = {
@@ -84,7 +111,12 @@ function filesInDevelopment(): Plugin {
           const headers = new Headers();
           for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
           const request = new Request(url, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
-          const reply: Response = fake
+          if (pdf) process.env.CHROME_PATH ??= ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => existsSync(p));
+          const reply: Response = fakePdf && pdf
+            ? await (await serverBundle('scripts/dev-pdf.ts')).devPdf(request)
+            : pdf
+            ? await (await serverBundle('src/documents/server/http.ts')).handlePdfRequest(request, env)
+            : fake
             ? await (await server.ssrLoadModule('/scripts/dev-dropbox.ts')).devFiles(request)
             : await (await server.ssrLoadModule('/src/files-server/http.ts')).handleFilesRequest(request, env);
           res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));

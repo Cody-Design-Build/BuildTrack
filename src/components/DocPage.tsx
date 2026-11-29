@@ -1,15 +1,23 @@
-// The page for one document (a budget, invoice, bill or bid package): its title block with a
-// Print / PDF button, the bar with the way back, its status and the view switcher, the views, and
-// the copy the browser's own Print prints.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+// The page for one document (a budget, invoice, bill or bid package): its title block, the bar
+// with the way back, its status and the view switcher, the views, and the copy the browser's own
+// Print prints. Its Download PDF button is the Documents plugin's (`recordActions`), which prints
+// through usePrintDocument().
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Page, type PageRecord } from './Layout';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
 // Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
 import { DocumentFrame, PrintCopy, printDocument } from './DocumentFrame';
+
+const PrintContext = createContext<(() => void) | undefined>(undefined);
+/**
+ * Prints the document of the page this is drawn on, as Ctrl+P there does; undefined anywhere else.
+ * If it can't print, the page says why.
+ */
+export const usePrintDocument = () => useContext(PrintContext);
 
 export interface DocView<V extends string> {
   id: V;
@@ -18,8 +26,8 @@ export interface DocView<V extends string> {
 
 /**
  * A document's page. The `document` view (when `views` has one) shows the document with
- * `documentOptions` above it, and Print / PDF (or Ctrl+P, or the browser's own Print) prints it
- * from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
+ * `documentOptions` above it, and usePrintDocument() (or Ctrl+P, or the browser's own Print) prints
+ * it from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
  * file name browsers suggest for the PDF.
  */
 export function DocPage<V extends string>({ crumb, title, docTitle, actions, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
@@ -51,7 +59,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     setPrintProblem('');
     printDocument(doc, tabTitle).catch((e: Error) => setPrintProblem(e.message));
   };
-  // Ctrl+P (⌘P) prints the document, not the app around it, as Print / PDF does.
+  // Ctrl+P (⌘P) prints the document, not the app around it.
   const printKey = (e: KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
@@ -62,19 +70,16 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     window.addEventListener('keydown', printKey);
     return () => window.removeEventListener('keydown', printKey);
   }, []);
+  const [printNow] = useState(() => () => print.current());
   return (
+    <PrintContext.Provider value={printNow}>
     <Page
       className="job-page"
       plain
       crumb={crumb}
       title={title}
       record={record}
-      actions={
-        <>
-          <button type="button" className="btn" onClick={() => print.current()}><Printer size={14} /> Print / PDF</button>
-          {actions}
-        </>
-      }
+      actions={actions}
       bar={
         <div className="j-bar flex-wrap">
           <Link to={back.to} className="back-link"><ArrowLeft size={14} /> {back.label}</Link>
@@ -99,6 +104,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
         </div>
       )}
     </Page>
+    </PrintContext.Provider>
   );
 }
 

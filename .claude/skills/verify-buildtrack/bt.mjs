@@ -149,9 +149,12 @@ async function killRun(run) {
   fs.rmSync(RUN_FILE, { force: true });
 }
 
-/** `bt start [--dropbox]`: --dropbox runs the dev server in `--mode dropbox`, a connected fake Dropbox (scripts/dev-dropbox.ts). */
+/**
+ * `bt start [--dropbox | --pdf]`: --dropbox runs the dev server in `--mode dropbox`, a connected fake
+ * Dropbox (scripts/dev-dropbox.ts); --pdf in `--mode pdf`, a PDF function on the sample data (scripts/dev-pdf.ts).
+ */
 async function start(argv = []) {
-  const mode = argv.includes('--dropbox') ? 'dropbox' : 'development';
+  const mode = argv.includes('--dropbox') ? 'dropbox' : argv.includes('--pdf') ? 'pdf' : 'development';
   const old = readRun();
   if (old && (alive(old.vitePid) || alive(old.driverPid))) fail(`already running at ${old.url} (run ${old.id}). Use it, or \`bt stop\` first.`);
   if (old) await killRun(old);
@@ -191,7 +194,7 @@ async function start(argv = []) {
     await killRun(run);
     fail(`start failed: ${e.message}${tail ? `\n${tail}` : ''}`);
   }
-  console.log(`ready: ${url}  run ${id}${mode === 'dropbox' ? '  (fake Dropbox: POST to /__dev/dropbox to stage it)' : ''}\nevidence: ${evidence}`);
+  console.log(`ready: ${url}  run ${id}${mode === 'dropbox' ? '  (fake Dropbox: POST to /__dev/dropbox to stage it)' : mode === 'pdf' ? '  (PDF function on sample data: POST to /__dev/pdf to stage it)' : ''}\nevidence: ${evidence}`);
 }
 
 /** The driver: owns the browser for the whole run and does one command at a time. */
@@ -559,7 +562,7 @@ else if (cmd === 'stop') {
 else if (actions[cmd] && !cmd.startsWith('_')) await drive(cmd, argv);
 else {
   console.log(`bt: drive BuildTrack for proof (see SKILL.md next to this file)
-  start [--dropbox] | doctor | stop | status
+  start [--dropbox | --pdf] | doctor | stop | status
   goto <path or file:// URL> | reload | url | errors
   click | fill --value V | type --value V | select --value V | press --key K | upload --file F | download --path F
   wait [--state hidden] | count | text | value | dialog accept

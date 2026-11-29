@@ -72,3 +72,22 @@ export function findDocument(db: Db, kinds: DocumentKind[], kind: string, idOrNu
   const record = records.find((r) => r.id === idOrNumber) ?? records.find((r) => r.number === idOrNumber);
   return record && { kind: k, record };
 }
+
+/** The document a record is, if it is one: the kind of the plugins that are on whose list holds it. */
+export function documentOf(db: Db, kinds: DocumentKind[], collection: string, id: string): { kind: DocumentKind; record: DocumentRecord } | undefined {
+  for (const kind of kinds) {
+    if (kind.collection !== collection) continue;
+    const record = recordsOf(db, kind).find((r) => r.id === id);
+    if (record) return { kind, record };
+  }
+  return undefined;
+}
+
+/** One way to get a document as a PDF, as Download PDF's menu lists it. */
+export interface PdfChoice {
+  id: string;
+  label: string;
+}
+
+/** The ways to download a document of this kind: the document alone, for now. */
+export const pdfChoices = (kind: Pick<DocumentKind, 'label'>): PdfChoice[] => [{ id: 'document', label: `${kind.label} only` }];
