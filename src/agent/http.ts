@@ -70,8 +70,25 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
 }
 
 const noPdf: AgentContext['pdf'] = async () => {
-  throw new Error('PDFs are made by the BuildTrack server, which this connection has no address for.');
+  throw new Error("This BuildTrack doesn't know its own address, so it won't send your sign-in to make a PDF. Its operator sets APP_URL (docs/self-hosting.md).");
 };
+
+/**
+ * This deployment's own address, where the agent server may send the person's token (to /api/pdf).
+ * It comes from settings, never from the request: a request's URL is built from its Host or
+ * X-Forwarded-Host, which whoever sends it chooses. APP_URL when set (a self-host names its
+ * address there); else, on Vercel's production, the project's production domain, which Vercel
+ * sets. Anywhere else there's none, and download_pdf refuses rather than guess.
+ */
+export function ownOrigin(env: Record<string, string | undefined>): string | undefined {
+  const named = env.APP_URL || (env.VERCEL_ENV === 'production' && env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : '');
+  try {
+    const url = new URL(named);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * PDFs from this BuildTrack's own PDF function (/api/pdf), asked for with the person's token, so it
@@ -181,7 +198,7 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
 
   let ctx: AgentContext;
   try {
-    ctx = await agentContext(sb, company, user, pdfFrom(url.origin, token, company.id));
+    ctx = await agentContext(sb, company, user, env.appUrl ? pdfFrom(env.appUrl, token, company.id) : undefined);
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }

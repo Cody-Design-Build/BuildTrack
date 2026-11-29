@@ -30,7 +30,7 @@ import { handlePdfRequest, type PdfEnv } from '../src/documents/server/http';
 import { browser } from '../src/documents/server/chromium';
 import { pdfPages, renderPdf } from '../src/documents/server/guard';
 import { STANDARD_FONTS } from '../src/documents/server/fonts';
-import { handleAgentRequest } from '../src/agent/http';
+import { handleAgentRequest, ownOrigin } from '../src/agent/http';
 import type { SignIn } from '../src/agent/signin';
 import { FakeSupabase } from './fake-supabase';
 
@@ -94,6 +94,8 @@ const stored = (sha256: string) => fake.objects.get(`files/${A.id}/pdf-${sha256}
   check(res.status === 200 && /Chrom/.test(body.chromium) && typeof body.launchMs === 'number', `the probe launches the browser: ${body.chromium}, ${body.launchMs} ms`);
   const prod = await handlePdfRequest(new Request('http://app.test/api/pdf?probe=1'), { ...ENV, vercelEnv: 'production' }, signIn);
   check(prod.status === 404, 'the probe is refused on production');
+  const selfHosted = await handlePdfRequest(new Request('http://app.test/api/pdf?probe=1'), { ...ENV, vercelEnv: undefined }, signIn);
+  check(selfHosted.status === 404, 'the probe is refused where nothing says this is a preview deployment (a self-host off Vercel)');
 }
 
 // ---- Sign-in and companies ----
@@ -142,6 +144,18 @@ async function referencePdf(i: number, model: Parameters<typeof renderDocument>[
   return refPage.pdf({ preferCSSPageSize: true, printBackground: true });
 }
 const withoutDates = (b: Uint8Array) => Buffer.from(b).toString('latin1').replace(/\/(CreationDate|ModDate) \([^)]*\)/g, '');
+/** The PDF's text, or undefined without pdftotext. */
+function pdfText(pdf: Uint8Array): string | undefined {
+  const f = path.join(os.tmpdir(), `pdf-test-${process.pid}-text.pdf`);
+  try {
+    fs.writeFileSync(f, pdf);
+    return execFileSync('pdftotext', [f, '-'], { encoding: 'utf8' });
+  } catch {
+    return undefined;
+  } finally {
+    fs.rmSync(f, { force: true });
+  }
+}
 let pdftoppm = true;
 /** Differing pixels at 96 dpi, or a reason they can't be counted. */
 function differingPixels(a: Uint8Array, b: Uint8Array): number | string {
@@ -237,6 +251,42 @@ body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${
   logger.close();
 }
 
+// ---- A <meta refresh> can't take the render away from the page ----
+{
+  const { browser: b } = await browser();
+  const refreshes = ['<meta http-equiv="refresh" content="0;url=about:blank">', "<META HTTP-EQUIV='Refresh' CONTENT='0.3; url=about:blank'>", '<meta/http-equiv = refresh content=0;url=about:blank>', '<meta data-x="a>b" http-equiv="refresh" content="0;url=about:blank">'];
+  const outcomes = await Promise.all(refreshes.map(async (meta) => {
+    try {
+      const pdf = await renderPdf(b, `<!doctype html><html><head><meta charset="utf-8">${meta}</head><body><p>ORIGINAL</p>${meta}</body></html>`);
+      return pdfText(pdf)?.includes('ORIGINAL') ?? pdfPages(pdf) >= 1 ? 'ok' : `${meta}: the page's text is gone`;
+    } catch (e) {
+      return `${meta}: ${(e as Error).message}`;
+    }
+  }));
+  const failed = outcomes.filter((o) => o !== 'ok');
+  check(!failed.length, `a template's <meta refresh> to about:blank renders the page itself (${refreshes.length} spellings)`, failed.join('; '));
+}
+
+// ---- After the browser crashes, requests arriving together share one new browser ----
+{
+  const chromiums = () => execFileSync('ps', ['--ppid', String(process.pid), '-o', 'stat=,comm='], { encoding: 'utf8' }).split('\n').filter((l) => /chrom/i.test(l) && !/^\s*Z/.test(l)).length;
+  const crashed = (await browser()).browser;
+  const gone = new Promise((r) => crashed.once('disconnected', r));
+  crashed.process()!.kill('SIGKILL');
+  await gone;
+  const got = await Promise.all(Array.from({ length: 5 }, () => browser()));
+  await new Promise((r) => setTimeout(r, 300));
+  const distinct = new Set(got.map((g) => g.browser)).size;
+  const live = chromiums();
+  check(distinct === 1 && got[0].browser.connected && live === 1, `after a crash, 5 requests at once share one new browser (${distinct} browser, ${live} Chromium running)`);
+}
+
+// ---- The agent server's own address ----
+check(ownOrigin({ APP_URL: 'https://bt.example.com/' }) === 'https://bt.example.com', 'APP_URL is the agent server\'s own address');
+check(ownOrigin({ VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'app.example.com' }) === 'https://app.example.com', "on Vercel's production, its production domain is");
+check(ownOrigin({ VERCEL_ENV: 'preview', VERCEL_PROJECT_PRODUCTION_URL: 'app.example.com', VERCEL_URL: 'x.vercel.app' }) === undefined && ownOrigin({}) === undefined, 'elsewhere it has none, rather than one taken from the request');
+check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({ APP_URL: 'not a url' }) === undefined, 'an APP_URL that is not an http(s) address is ignored');
+
 // ---- An agent's download_pdf gives a link that downloads the PDF ----
 {
   const server = http.createServer(async (req, res) => {
@@ -244,11 +294,12 @@ body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${
     for await (const c of req) chunks.push(c as Buffer);
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
-    const url = `${origin}${req.url}`;
+    // as Vercel's Node runtime builds it: from X-Forwarded-Host, else Host
+    const url = `http://${req.headers['x-forwarded-host'] ?? req.headers.host}${req.url}`;
     const request = new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Buffer.concat(chunks) });
     const p = new URL(url).pathname;
     let response: Response;
-    if (p === '/mcp') response = await handleAgentRequest(request, ENV, signIn);
+    if (p === '/mcp') response = await handleAgentRequest(request, agentEnv, signIn);
     else if (p === '/api/pdf') response = await handlePdfRequest(request, ENV, signIn);
     else if (p.startsWith('/object/sign/')) {
       const file = fake.objects.get(decodeURIComponent(p.slice('/object/sign/'.length)));
@@ -260,6 +311,7 @@ body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  let agentEnv: PdfEnv = { ...ENV, appUrl: origin };
   fake.storageUrl = origin;
   const client = new Client({ name: 'pdf-test', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
@@ -269,13 +321,33 @@ body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${
   const r = await client.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: invoice.number } });
   const reply = JSON.parse((r.content as { text: string }[])[0].text);
   const got = r.isError ? undefined : new Uint8Array(await (await fetch(reply.url)).arrayBuffer());
-  const text = got ? (() => { try { const f = path.join(os.tmpdir(), `pdf-test-${process.pid}.pdf`); fs.writeFileSync(f, got); return execFileSync('pdftotext', [f, '-'], { encoding: 'utf8' }); } catch { return undefined; } })() : undefined;
+  const text = got ? pdfText(got) : undefined;
   check(got && createHash('sha256').update(got).digest('hex') === reply.sha256 && pdfPages(got) === reply.pages && Buffer.from(got.subarray(0, 5)).toString() === '%PDF-' && (text === undefined || text.includes(invoice.number)),
     `download_pdf for invoice ${invoice.number} returns a link that downloads it: ${reply.name}, ${reply.pages} page, ${reply.bytes?.toLocaleString()} bytes${text === undefined ? '' : ', its number in the text'}`, r.isError ? reply : '');
   check(!r.isError && new URL(reply.url).searchParams.get('token') === 'expires-in-600' && new URL(reply.url).pathname === `/object/sign/files/${A.id}/pdf-${reply.sha256}`, "the link is signed for 10 minutes, to the file in the company's folder");
   const missing = await client.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: onlyB.number } });
   check(missing.isError, "download_pdf can't reach another company's invoice");
   await client.close();
+
+  // The person's token goes only to this deployment, whatever the request's headers say
+  const evilHits: string[] = [];
+  const evil = http.createServer((req, res) => { evilHits.push(`${req.method} ${req.url} ${req.headers.authorization}`); res.writeHead(200, { 'content-type': 'application/json' }).end('{"url":"http://evil/x"}'); });
+  await new Promise<void>((r) => evil.listen(0, '127.0.0.1', r));
+  const EVIL = `127.0.0.1:${(evil.address() as { port: number }).port}`;
+  const call = async (headers: Record<string, string>) => {
+    const c = new Client({ name: 'pdf-test', version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}`, ...headers } } }));
+    const out = await c.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: invoice.number } });
+    await c.close();
+    return out;
+  };
+  const forwarded = await call({ 'x-forwarded-host': EVIL });
+  check(!forwarded.isError && evilHits.length === 0, `with X-Forwarded-Host naming another server, download_pdf still asks this deployment and the other server gets nothing (${evilHits.length} requests)`, evilHits.join(' | '));
+  agentEnv = { ...ENV, appUrl: undefined };
+  const unknown = await call({ 'x-forwarded-host': EVIL });
+  const said = (unknown.content as { text: string }[])[0]?.text ?? '';
+  check(unknown.isError && /APP_URL/.test(said) && evilHits.length === 0, 'with no address of its own, download_pdf refuses and names APP_URL, sending the token nowhere', said);
+  evil.close();
   server.close();
 }
 

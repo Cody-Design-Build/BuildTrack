@@ -15,13 +15,15 @@ import type { AgentContext } from './sdk';
 export interface AgentEnv {
   supabaseUrl?: string;
   supabaseKey?: string; // the publishable key: safe anywhere, the access rules protect the data
+  /** This deployment's own address (ownOrigin() in ./http.ts), where the person's token may be sent. Never taken from a request. */
+  appUrl?: string;
 }
 
 export const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
 
 /** Who a bearer token signs in (its claims, or none when it isn't valid), and a database client acting as them. */
-export type SignIn = (token: string, env: Required<AgentEnv>) => Promise<{ sb: SupabaseClient; claims?: Record<string, unknown> }>;
+export type SignIn = (token: string, env: { supabaseUrl: string; supabaseKey: string }) => Promise<{ sb: SupabaseClient; claims?: Record<string, unknown> }>;
 
 /** Production sign-in: Supabase checks the token, and every read and write carries it. */
 export const supabaseSignIn: SignIn = async (token, env) => {

@@ -3,11 +3,12 @@
 //
 // The work is in src/agent/. `npm run build` bundles it into api/_agent.mjs (one file, so
 // Node can load it as it is; Vercel's own per-file build would leave imports Node can't resolve).
-import { handleAgentRequest } from './_agent.mjs';
+import { handleAgentRequest, ownOrigin } from './_agent.mjs';
 
 const env = {
   supabaseUrl: process.env.VITE_SUPABASE_URL,
   supabaseKey: process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  appUrl: ownOrigin(process.env),
 };
 
 const handle = (request) => handleAgentRequest(request, env);
