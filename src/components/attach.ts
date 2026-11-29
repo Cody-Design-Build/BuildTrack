@@ -52,3 +52,17 @@ export function withoutOne(current: StoredFile[], at: number, fileId: string): S
   const i = current[at]?.fileId === fileId ? at : current.findIndex((f) => f.fileId === fileId);
   return i < 0 ? current : current.filter((_, j) => j !== i);
 }
+
+/** A change to a record's attachments, applied to them as they are when it is saved (inside `update()`). */
+export type AttachmentsChange = (current: StoredFile[]) => StoredFile[];
+
+/**
+ * Applies `change` to a record's attachments (`current`; undefined when the record is gone) and
+ * saves the result with `put`, or returns `d` itself when the change adds or removes nothing: then
+ * nothing is saved, the record keeps its time, and History gets no entry.
+ */
+export function changeAttachments<D>(d: D, current: StoredFile[] | undefined, change: AttachmentsChange, put: (next: StoredFile[]) => D): D {
+  if (!current) return d;
+  const next = change(current);
+  return next === current ? d : put(next);
+}

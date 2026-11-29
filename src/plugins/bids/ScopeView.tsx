@@ -1,4 +1,5 @@
 // A bid package's Scope view: what's being priced, the items, and the files for bidders.
+import { changeAttachments } from '../../components/attach';
 import { useEffect, useState } from 'react';
 import { Import, Plus, Trash2 } from 'lucide-react';
 import { Field } from '../../components/Forms';
@@ -81,7 +82,7 @@ export function ScopeView({ pkg }: { pkg: BidPackage }) {
       <section className="card mb-4">
         <div className="card-head"><h2>Files for bidders</h2></div>
         <div className="card-body">
-          <Attachments files={pkg.attachments} place={{ record: { collection: 'bidPackages', id: pkg.id }, job: pkg.jobId }} onChange={(change) => edit((p) => ({ attachments: change(p.attachments) }))} hint="Plans, specs and photos. Attach them to the email along with the PDF." />
+          <Attachments files={pkg.attachments} place={{ record: { collection: 'bidPackages', id: pkg.id }, job: pkg.jobId }} onChange={(change) => update((d) => changeAttachments(d, d.bidPackages.find((p) => p.id === pkg.id)?.attachments, change, (next) => editPackage(d, pkg.id, () => ({ attachments: next }))))} hint="Plans, specs and photos. Attach them to the email along with the PDF." />
         </div>
       </section>
       {importing && <ImportDialog pkg={pkg} onClose={() => setImporting(false)} />}

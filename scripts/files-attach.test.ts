@@ -17,7 +17,9 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import billsBase from '../src/plugins/bills/base';
 import { jobTemplate, linkJobFolders, putTemplate, saveJobFolder, savedWords, uploadFolder, uploadPlan, uploadsTo, uploadSubfolder, whyNotUploaded } from '../src/plugins/files/folders';
 import { fileEntries, linkedFile } from '../src/plugins/files/files';
-import { attachFile, withAdded, withoutOne } from '../src/components/attach';
+import { attachFile, changeAttachments, withAdded, withoutOne } from '../src/components/attach';
+import { editBill } from '../src/core/money-out/bills';
+import { editBid, editPackage } from '../src/plugins/bids/bids';
 import { nameProblem } from '../src/files-server/names';
 import { NEW } from '../src/plugins/files/folders';
 import type { FilesDb, FolderTemplate } from '../src/plugins/files/types';
@@ -261,6 +263,22 @@ let lincoln: JobFolderReply;
   const dup = { ...db0, bills: db0.bills.map((b) => (b.id === bill.id ? { ...b, attachments: [f('dropbox:id:dup'), f('dropbox:id:dup')] } : b)) } as FilesDb;
   const entry = fileEntries(dup, [], billsBase.fileUses!(dup)).find((e) => e.ref === 'dropbox:id:dup');
   check(entry?.places.length === 1, 'old data holding one file twice on a bill lists it on the bill once (no two rows with one key on the Files page or the bill\'s Files section)');
+}
+
+// ---------- A change that adds or removes nothing saves nothing ----------
+{
+  const f = (id: string): StoredFile => ({ fileId: id, name: `${id}.pdf`, type: 'application/pdf', size: 1, uploaded: '2026-11-29T12:00' });
+  const base = { ...db0, bills: db0.bills.map((b, i) => (i === 0 ? { ...b, attachments: [f('a')] } : b)), bidPackages: db0.bidPackages.map((p, i) => (i === 0 ? { ...p, attachments: [f('a')] } : p)), bids: db0.bids.map((b, i) => (i === 0 ? { ...b, attachments: [f('a')] } : b)) };
+  const bill = base.bills[0], pkg = base.bidPackages[0], bid = base.bids[0];
+  const onBill = (change: (c: StoredFile[]) => StoredFile[]) => changeAttachments(base, base.bills.find((b) => b.id === bill.id)?.attachments, change, (next) => editBill(base, bill.id, () => ({ attachments: next })));
+  const onPkg = (change: (c: StoredFile[]) => StoredFile[]) => changeAttachments(base, base.bidPackages.find((p) => p.id === pkg.id)?.attachments, change, (next) => editPackage(base, pkg.id, () => ({ attachments: next })));
+  const onBid = (change: (c: StoredFile[]) => StoredFile[]) => changeAttachments(base, base.bids.find((b) => b.id === bid.id)?.attachments, change, (next) => editBid(base, bid.id, () => ({ attachments: next })));
+  for (const [what, on] of [['bill', onBill], ['bid package', onPkg], ['bid', onBid]] as const) {
+    check(on((c) => withAdded(c, [f('a')])) === base, `on a ${what}, an upload that ends with nothing new (the file already there) leaves the data as it was: no save, no new time, no History entry`);
+    check(on((c) => withoutOne(c, 3, 'gone')) === base, `on a ${what}, removing a file already gone leaves the data as it was`);
+    check(on((c) => withAdded(c, [f('b')])) !== base, `on a ${what}, a real change still saves`);
+  }
+  check(changeAttachments(base, undefined, (c) => [...c, f('b')], () => { throw new Error('saved'); }) === base, 'a record that is gone takes no change');
 }
 
 // ---------- Words ----------

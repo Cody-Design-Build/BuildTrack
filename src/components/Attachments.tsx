@@ -14,7 +14,7 @@ import { fmtDate, localIso, uid } from '../model';
 import { useStore } from '../store';
 import { activePlugins, uploadTarget, useSlot } from '../plugins/registry';
 import type { UploadPlace } from '../plugins/sdk';
-import { attachFile, withAdded, withoutOne, type Attached } from './attach';
+import { attachFile, withAdded, withoutOne, type Attached, type AttachmentsChange } from './attach';
 
 const tooBig = (file: File) => `${file.name} is ${fileSize(file.size)}. The limit is ${fileSize(MAX_FILE_BYTES)}.`;
 
@@ -94,12 +94,9 @@ export function useLinkedSource(fileId = ''): string {
   return isLinked(fileId) ? (source?.label ?? 'another place') : '';
 }
 
-/** A change to a record's attachments, applied to them as they are when it is saved (inside `update()`). */
-export type AttachmentsChange = (current: StoredFile[]) => StoredFile[];
-
 /**
- * `onChange` gets a change to apply to the record's attachments as they are then, not a new list:
- * an upload can take a while, and a removal, a link or another person's save made meanwhile must
+ * `onChange` gets a change to apply to the record's attachments as they are then, not a new list
+ * (the caller applies it with changeAttachments in ./attach.ts): an upload can take a while, and a removal, a link or another person's save made meanwhile must
  * stay. `place`: the record these files are on and its job, so a plugin can send new ones elsewhere
  * (Files: the job's Dropbox folder). Without it, files are stored in BuildTrack.
  */
