@@ -8,7 +8,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { CHUNK_HEADER, UPLOAD_CHUNK, UPLOAD_DIRECT_MAX, type ChunkArg } from '../src/files-server/api';
-import { LINK_SECONDS } from '../src/files-server/upload';
+import { CHUNK_BURST, CHUNK_PER_SECOND, LINK_SECONDS } from '../src/files-server/upload';
+import { BURST, Throttle } from '../src/files-server/throttle';
 import { nameProblem, childPath, PATH_MAX } from '../src/files-server/names';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox, fakeContentHash, type FakeCall } from './fake-dropbox';
@@ -60,11 +61,15 @@ const waits: number[] = [];
 const replies: { op: string; text: string }[] = [];
 /** Every request to /api/files: its body's bytes and its whole size (body, header names and values). */
 const sizes: { body: number; total: number }[] = [];
-const deps = { signIn, fetch: dbx.fetch, now: () => clock, sleep: async (ms: number) => void waits.push(ms) };
+// the per-person allowances as production has them (each test run starts them afresh); the clock
+// moves 2 seconds a request, so the flow below never meets them until the throttle checks stop it
+const deps = { signIn, fetch: dbx.fetch, now: () => clock, sleep: async (ms: number) => void waits.push(ms), throttle: new Throttle(), chunkThrottle: new Throttle(CHUNK_BURST, CHUNK_PER_SECOND) };
+let tick = 2000;
 
 async function send(who: string, init: { headers: Record<string, string>; body: string | Uint8Array }, op: string) {
   const headers = { authorization: `Bearer tok-${who}`, ...init.headers };
   const body = typeof init.body === 'string' ? new TextEncoder().encode(init.body) : init.body;
+  clock += tick;
   sizes.push({ body: body.length, total: body.length + Object.entries(headers).reduce((n, [k, v]) => n + k.length + v.length + 4, 0) });
   const res = await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', { method: 'POST', headers, body: body as Uint8Array<ArrayBuffer> }), env, deps);
   const text = await res.text();
@@ -347,6 +352,40 @@ const big = bytesOf(200_000_000, 3);
   const limited = await ask('member', { op: 'upload', folder: 'id:plans', name: 'busy.pdf', size: 10 });
   check(limited.status === 502 && limited.body.error === 'dropbox_busy' && limited.headers.get('retry-after') === '30', `a long one is passed to the browser with Retry-After, to wait and try again (${limited.headers.get('retry-after')})`);
   dbx.rateLimits = [];
+}
+
+// ---------- The per-person allowances ----------
+{
+  tick = 0; // the clock stands still: nothing refills
+  deps.throttle = new Throttle();
+  deps.chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
+  for (let i = 0; i < BURST; i++) await ask('member', { op: 'list', folder: 'id:plans' });
+  const browsingSpent = await ask('member', { op: 'list', folder: 'id:plans' });
+  const begin = await ask('member', { op: 'upload', folder: 'id:plans', name: 'after browsing.bin', size: 200_000_000 });
+  check(browsingSpent.status === 429 && begin.status === 429 && begin.headers.get('retry-after') === '2', `after ${BURST} folder listings, beginning an upload waits with browsing (429, Retry-After ${begin.headers.get('retry-after')})`);
+  clock += 2000;
+  const s = await ask('member', { op: 'upload', folder: 'id:plans', name: 'after browsing.bin', size: 200_000_000 });
+  const file = bytesOf(200_000_000, 11);
+  const answers: number[] = [];
+  for (let offset = 0; offset < file.length;) {
+    const part = file.subarray(offset, offset + UPLOAD_CHUNK);
+    const r = await chunk('member', { session: s.body.session, offset, hash: fakeContentHash(part), close: offset + part.length >= file.length }, part);
+    answers.push(r.status);
+    if (r.status !== 200) break;
+    offset = r.body.offset;
+  }
+  check(s.status === 200 && answers.length === 48 && answers.every((x) => x === 200), `with browsing's allowance spent, all 48 chunks of a 200 MB file go through on their own allowance, the clock standing still (${answers.filter((x) => x === 200).length} of ${answers.length})`);
+  clock += 2000;
+  const done = await ask('member', { op: 'commit', folder: 'id:plans', name: 'after browsing.bin', size: file.length, session: s.body.session, hash: hashOf(file) });
+  check(done.status === 200 && done.body.hash === hashOf(file), 'and the commit, waiting with browsing, saves it');
+  const flood: number[] = [];
+  const part = bytesOf(UPLOAD_CHUNK, 12);
+  for (let i = 0; i < 20; i++) flood.push((await chunk('member', { session: 'pid_upload_session:nothing', offset: 0, hash: fakeContentHash(part), close: false }, part)).status);
+  const spent = await chunk('member', { session: 'pid_upload_session:nothing', offset: 0, hash: fakeContentHash(part), close: false }, part);
+  check(spent.status === 429 && spent.headers.get('retry-after') === '1' && !flood.includes(429), `chunks have a limit too: once the allowance left after the file (20, with 2 seconds' refill) is spent, 429 with Retry-After ${spent.headers.get('retry-after')} (${flood.join(',')} then ${spent.status})`);
+  const other = await ask('admin', { op: 'list', folder: 'id:plans' });
+  check(other.status === 200, 'another person keeps their own allowance');
+  tick = 2000;
 }
 
 // ---------- Another company, and nothing secret leaves ----------

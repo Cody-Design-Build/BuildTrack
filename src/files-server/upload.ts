@@ -17,9 +17,19 @@
 import { createHash } from 'node:crypto';
 import { CHUNK_HEADER, UPLOAD_CHUNK, UPLOAD_DIRECT_MAX, type ChunkArg, type FolderMade, type RootKind, type Roots, type UploadedReply, type UploadStart } from './api';
 import { entryOf } from './browse';
-import { confined, inside, lookup, Outside, type Meta, type Resolved } from './confine';
+import { confined, inside, lookup, Outside, resolveRoots, type Meta, type Resolved } from './confine';
 import { call, CONTENT, DropboxError, UNREADABLE, type Session } from './dropbox';
 import { childPath } from './names';
+
+/**
+ * Chunks have their own allowance per person, apart from browsing's (./throttle.ts: 60 at once,
+ * then 30 a minute), which a 200 MB file's 48 chunks would use up. 60 at once holds a 240 MiB file
+ * without a pause; 4 a second (16 MiB a second, about 134 Mbit/s) is more than one function relays.
+ * Each chunk is one Dropbox call (append_v2), and an upload session is begun only by `upload`,
+ * which is confined and counts against browsing's allowance.
+ */
+export const CHUNK_BURST = 60;
+export const CHUNK_PER_SECOND = 4;
 
 /** Seconds a temporary upload link lasts: it must be used to start the upload within this time (Dropbox allows 60 to 14,400). */
 export const LINK_SECONDS = 900;
@@ -58,16 +68,19 @@ function explained(e: unknown): unknown {
   return words ? new DropboxError('refused', words, e.summary, e.detail) : e;
 }
 
-/** `name` inside the confined folder `folder`: its path, built here, and the chosen folders as just looked up. */
-async function destination(s: Session, roots: Roots, folder: string, name: string): Promise<{ path: string; resolved: Resolved[] }> {
+/** `name` inside the confined folder `folder`: its path, built here. */
+async function destination(s: Session, roots: Roots, folder: string, name: string): Promise<{ path: string }> {
   const { meta, resolved } = await confined(s, roots, folder);
   if (meta['.tag'] !== 'folder' || !meta.path_lower) throw new Outside();
   const built = childPath(meta.path_display ?? meta.path_lower, name);
   if ('problem' in built) throw new UploadProblem(400, 'unwritable', built.problem);
   // belt and braces: the path as Dropbox will compare it is inside a chosen folder too
   if (!inside(resolved, `${meta.path_lower}/${name.toLowerCase()}`)) throw new Outside();
-  return { path: built.path, resolved };
+  return { path: built.path };
 }
+
+/** The chosen folders looked up again after Dropbox wrote, so what is returned is checked against them as they are now. */
+const now = (s: Session, roots: Roots) => resolveRoots(s, roots);
 
 /** What every upload commits with: never overwrite; a name that exists gets Dropbox's numbered name. */
 const commitInfo = (path: string) => ({ path, mode: 'add', autorename: true });
@@ -122,14 +135,14 @@ export async function appendChunk(s: Session, arg: ChunkArg, bytes: Uint8Array):
 
 /** Saves an upload session as `name` in `folder`, confined again now, and returns the file Dropbox saved. */
 export async function commitUpload(s: Session, roots: Roots, req: { folder: string; name: string; size: number; session: string; hash: string }): Promise<UploadedReply> {
-  const { path, resolved } = await destination(s, roots, req.folder, req.name);
+  const { path } = await destination(s, roots, req.folder, req.name);
   let m: FileMeta;
   try {
     m = await call<FileMeta>(s, 'files/upload_session/finish', { cursor: { session_id: req.session, offset: req.size }, commit: commitInfo(path) }, CONTENT, new Uint8Array(0));
   } catch (e) {
     throw explained(e);
   }
-  return saved(resolved, m, req.name, req.hash);
+  return saved(await now(s, roots), m, req.name, req.hash);
 }
 
 /** Autorenamed copies of `name`, as Dropbox makes them for mode `add`: "plan.pdf" becomes "plan (2).pdf". */
@@ -150,9 +163,9 @@ const FIND_MAX = 10_000;
  * the newest when there are several.
  */
 export async function findUploaded(s: Session, roots: Roots, req: { folder: string; name: string; hash: string }): Promise<UploadedReply> {
-  const { path, resolved } = await destination(s, roots, req.folder, req.name);
+  const { path } = await destination(s, roots, req.folder, req.name);
   const at = (await lookup(s, path)) as FileMeta | null;
-  if (at?.['.tag'] === 'file' && at.content_hash === req.hash) return saved(resolved, at, req.name, req.hash);
+  if (at?.['.tag'] === 'file' && at.content_hash === req.hash) return saved(await now(s, roots), at, req.name, req.hash);
   const copy = renamedFrom(req.name);
   let best: FileMeta | undefined;
   let read = 0;
@@ -167,14 +180,14 @@ export async function findUploaded(s: Session, roots: Roots, req: { folder: stri
     page = await call<Page>(s, 'files/list_folder/continue', { cursor: page.cursor });
   }
   if (!best) throw new UploadProblem(404, 'not_found_after_upload', `Dropbox took the file, but BuildTrack can't find ${req.name} in the folder. Refresh the folder to look for it.`);
-  return saved(resolved, best, req.name, req.hash);
+  return saved(await now(s, roots), best, req.name, req.hash);
 }
 
 /** Makes the folder `name` in `folder`, never a renamed copy: when one of that name is there, that one is the answer. */
 export async function makeFolder(s: Session, roots: Roots, req: { folder: string; name: string }): Promise<FolderMade> {
-  const { path, resolved } = await destination(s, roots, req.folder, req.name);
-  const made = (m: Meta, existed: boolean): FolderMade => {
-    const root = inside(resolved, m.path_lower);
+  const { path } = await destination(s, roots, req.folder, req.name);
+  const made = async (m: Meta, existed: boolean): Promise<FolderMade> => {
+    const root = inside(await now(s, roots), m.path_lower);
     if (!root || !m.id) throw new Outside();
     const entry = entryOf(m, root, 'folder');
     if (entry.kind !== 'folder') throw new Outside();

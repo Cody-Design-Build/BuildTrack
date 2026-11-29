@@ -24,7 +24,7 @@ import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
 import { changes } from './feed';
 import { slowDown, Throttle } from './throttle';
-import { appendChunk, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
+import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
 export interface FilesEnv extends AgentEnv {
   dropboxAppKey?: string;
@@ -34,11 +34,16 @@ export interface FilesEnv extends AgentEnv {
 }
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting and the throttle. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'> }
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'> }
 
-/** Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and admins' own operations never are, so Disconnect always works. */
-const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes']);
+/**
+ * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
+ * admins' own operations never are, so Disconnect always works. Upload chunks have their own
+ * allowance (./upload.ts), so one large file doesn't use up browsing's.
+ */
+const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir']);
 const throttle = new Throttle();
+const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
 
 const PROVIDER = 'dropbox';
 
@@ -437,7 +442,8 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   try {
     const req = parseRequest(raw, bytes);
     const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
-    const wait = THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(`${signedIn.company.id}:${String(signedIn.claims.sub)}`, c.now()) : 0;
+    const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
+    const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
       try {

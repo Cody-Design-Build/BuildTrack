@@ -32,6 +32,8 @@ Every operation that takes a Dropbox id proves it is inside a chosen folder befo
 
 All requests share the connected account's Dropbox rate limit, so the server limits how often one person browses: `test`, `list`, `search`, `file`, `thumbnails` and `link` (`src/files-server/throttle.ts`). Each person gets 60 requests at once, then one more every 2 seconds. 60 covers opening a folder of 1,400 images, whose thumbnails are all asked for at once in batches of 25. 30 a minute is more than a person clicking asks for, and holds a loop to about 800 Dropbox calls a minute. Past that, the server answers 429 `too_many_requests` with a `Retry-After` and "Try again in *n* seconds", without asking Dropbox. Owners' and admins' own operations (`start`, `finish`, `folders`, `roots`, `disconnect`) and `status` are never limited, so an admin can always disconnect.
 
+Beginning an upload, committing one, looking one up and making a folder (`upload`, `commit`, `uploaded`, `mkdir`) count against the same allowance. Upload chunks (`chunk`) have their own: 60 at once, then 4 a second (`CHUNK_BURST`, `CHUNK_PER_SECOND` in `src/files-server/upload.ts`), so a 200 MB file's 48 chunks never wait on browsing, and browsing never waits on them. Each chunk is one Dropbox call, and only a confined `upload` begins a session. The page waits out a 429 by its `Retry-After`.
+
 The count is kept in each function instance's memory, so it is best-effort: requests that land on different instances are counted separately, and a new instance starts everyone afresh.
 
 ### Tags and links on Dropbox files
