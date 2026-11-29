@@ -1,4 +1,5 @@
 // The dialogs on a bid package's Bids view: add subs, email one, enter a bid, award one.
+import { changeAttachments } from '../../components/attach';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Award, ClipboardCopy, Send, UserPlus } from 'lucide-react';
@@ -128,7 +129,7 @@ export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; on
       <Field label="Notes"><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Can start Jan 11" /></Field>
       <div className="mb-3">
         <div className="mb-1 text-sm font-medium">Their quote</div>
-        <Attachments files={live.attachments} onChange={(next) => update((d) => editBid(d, bid.id, () => ({ attachments: next })))} hint="Attach the PDF or photo they sent." />
+        <Attachments files={live.attachments} place={{ record: { collection: 'bids', id: live.id }, job: live.jobId }} onChange={(change) => update((d) => changeAttachments(d, d.bids.find((b) => b.id === bid.id)?.attachments, change, (next) => editBid(d, bid.id, () => ({ attachments: next }))))} hint="Attach the PDF or photo they sent." />
       </div>
       <div className="row-end">
         <span style={{ flex: 1 }} />

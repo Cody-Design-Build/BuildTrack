@@ -361,8 +361,9 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
     const linked = isLinked(u.file.fileId);
     const ref = linked ? u.file.fileId : storedRefId(u.file.fileId);
     const e = entries.get(ref);
-    if (e) e.places.push(u);
-    else if (linked) {
+    if (e) {
+      if (!e.places.some((p) => sameRef(p.record, u.record))) e.places.push(u); // old data can hold one file twice on a record: one place
+    } else if (linked) {
       const facts = refs.get(ref) ?? factsOf(u.file);
       entries.set(ref, { file: asStored(facts), ref, tags: sortedTags(ref), places: [u], dropbox: facts });
     } else entries.set(ref, { file: u.file, ref, tags: sortedTags(ref), places: [u] });

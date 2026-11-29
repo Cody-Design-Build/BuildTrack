@@ -12,25 +12,12 @@ import { fmtDate, plural } from '../../model';
 import type { StoredFile } from '../../data';
 import type { DropboxEntry, DropboxFile, Folder } from '../../files-server/api';
 import type { AttachmentSource } from '../sdk';
-import { askFiles, FilesFailure, hasFilesService, useListing, useSearch } from './client';
+import { askFiles, dropboxUsable, FilesFailure, hasFilesService, useListing, useSearch } from './client';
 import { Thumb, useThumbnails } from './dropbox';
 import { linkedFile } from './files';
 
 const PREFIX = 'dropbox:';
 const isFile = (e: DropboxEntry): e is DropboxFile => e.kind === 'file';
-
-/** How long one answer to "is Dropbox connected?" serves every Link from Files button. */
-const STATUS_FOR = 60_000;
-let asked: { at: number; usable: Promise<boolean> } | undefined;
-
-/** Whether Dropbox is connected and the connection works (or only had passing trouble): asked once a minute at most. */
-function dropboxUsable(): Promise<boolean> {
-  if (!asked || Date.now() - asked.at > STATUS_FOR) {
-    const usable = askFiles({ op: 'status' }).then((s) => s.configured && !!s.connection && (!s.problem || s.problem.fix === 'retry'), () => false);
-    asked = { at: Date.now(), usable };
-  }
-  return asked.usable;
-}
 
 /** Link from Files. On the live app it shows only while Dropbox is connected; where there is no Files service it says where Dropbox works. */
 function LinkFromFiles({ onPick }: { onPick: (files: StoredFile[]) => void }) {

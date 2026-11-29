@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { changeAttachments } from '../../components/attach';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Banknote, Lock, Plus, Trash2 } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
@@ -194,7 +195,7 @@ export default function BillDetail() {
             <section className="card">
               <div className="card-head"><h2>Attachments</h2></div>
               <div className="card-body">
-                <Attachments files={bill.attachments} onChange={(next) => edit(() => ({ attachments: next }))} hint="The vendor's invoice, lien release or receipts." />
+                <Attachments files={bill.attachments} place={{ record: { collection: 'bills', id: bill.id }, job: bill.jobId }} onChange={(change) => update((d) => changeAttachments(d, d.bills.find((b) => b.id === id)?.attachments, change, (next) => editBill(d, id, () => ({ attachments: next }))))} hint="The vendor's invoice, lien release or receipts." />
               </div>
             </section>
           </div>

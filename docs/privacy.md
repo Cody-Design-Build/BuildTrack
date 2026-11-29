@@ -24,7 +24,7 @@ It does not cover:
 - **Agents and the command line.** When you approve an AI agent or a command-line login, our sign-in provider's OAuth server stores that approval. Every saved change records which agent or login made it and in which sign-in session. The command line keeps its sign-in on your own computer, readable only by your user.
 - **Your company's records.** Jobs, budgets, proposals, invoices, bills, bids, tasks, notes, and the people and companies you work with, with their contact details.
 - **The history of every change.** Each change to a record is kept: what it was before and after, who made it, when, and which AI agent or command-line login made it for them, if one did. A record deleted in BuildTrack keeps its earlier versions in this history.
-- **Files you upload.** Signed proposals, attachments on bills, bid packages and bids, and PDFs that BuildTrack makes of your documents. They are kept in your company's private file store.
+- **Files you upload.** Signed proposals, attachments on bills, bid packages and bids, and PDFs that BuildTrack makes of your documents. They are kept in your company's private file store. If your company has connected Dropbox and a job has its own Dropbox folder, attachments on that job's bills, bid packages and bids go to that folder in Dropbox instead, and BuildTrack keeps only their name, type, size, date and Dropbox id. A file Dropbox does not take is kept in BuildTrack's file store instead. Signed proposals always stay in BuildTrack's file store.
 - **Plugins your company installs.** An installed plugin's code is stored as one of your company's records.
 - **Your Dropbox connection, if your company makes one.** See Dropbox below.
 - **Server logs.** BuildTrack's server logs can hold some of your company's data: the name of each document it makes a PDF of, error messages from the agent server, and the error text Dropbox sends, with tokens removed.
@@ -53,7 +53,7 @@ What BuildTrack does in Dropbox:
 - While an owner or admin chooses folders, it lists the folder names in the Dropbox account for them.
 - It lists the chosen folders and reads file names, sizes and dates, so members can browse and search them.
 - It asks Dropbox for a short-lived link when someone opens a file, and for small preview images (thumbnails).
-- When someone uploads a file or makes a folder from BuildTrack, it puts it in a folder that is inside the chosen folders when the upload starts. It never overwrites a file already there: a file with the same name is saved under Dropbox's numbered name.
+- When someone uploads a file or makes a folder from BuildTrack, or attaches a file to a bill, bid package or bid on a job that has its own Dropbox folder, it puts it in a folder that is inside the chosen folders when the upload starts. It never overwrites a file already there: a file with the same name is saved under Dropbox's numbered name.
 - When browsing, searching, previewing or opening, it shows members only what is inside the chosen folders.
 - It does not delete anything in your Dropbox. Its server has no call that could, and a check stops any version that adds one from being built.
 

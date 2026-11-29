@@ -57,6 +57,19 @@ export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { o
   return filesAnswer<FilesReply<O>>(res.status, await res.text(), res.headers.get('retry-after'));
 }
 
+/** How long one answer to "is Dropbox connected?" serves Link from Files and attachments. */
+const STATUS_FOR = 60_000;
+let usable: { at: number; answer: Promise<boolean> } | undefined;
+
+/** Whether Dropbox is connected and the connection works (or only had passing trouble): asked once a minute at most. */
+export function dropboxUsable(): Promise<boolean> {
+  if (!usable || Date.now() - usable.at > STATUS_FOR) {
+    const answer = askFiles({ op: 'status' }).then((s) => s.configured && !!s.connection && (!s.problem || s.problem.fix === 'retry'), () => false);
+    usable = { at: Date.now(), answer };
+  }
+  return usable.answer;
+}
+
 const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFailure('unavailable', e instanceof Error ? e.message : String(e)));
 
 /** A folder's listing (`folder` '': the chosen folders; null: none), asked for again when the folder or `tries` changes; no reply yet while it's on its way. */

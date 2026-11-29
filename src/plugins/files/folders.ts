@@ -11,8 +11,9 @@ import type { Job } from '../../data';
 import type { RecordRef } from '../../core/notes/types';
 import { describedAs } from '../../core/history/described';
 import { plural } from '../../model';
-import { TEMPLATE_FOLDERS_MAX, type DropboxEntry, type Folder, type FilesRequest, type JobFolderReply } from '../../files-server/api';
+import { TEMPLATE_FOLDERS_MAX, type DropboxEntry, type Folder, type FilesRequest, type JobFolderReply, type ListReply, type UploadedReply } from '../../files-server/api';
 import { findSubfolder, nameProblem, sameName } from '../../files-server/names';
+import { STARTER_UPLOADS } from './sample';
 import type { FilesDb, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 
 // ── The template ───────────────────────────────────────────────────────────────────────────
@@ -58,7 +59,13 @@ export function whyNotTemplate(t: FolderTemplate, job?: Job): string {
 export function putTemplate(db: FilesDb, t: FolderTemplate): FilesDb {
   if (whyNotTemplate(t)) return db;
   const clean: FolderTemplate = { id: t.id, name: t.name.trim(), subfolders: [] };
-  for (const f of t.subfolders) clean.subfolders.push({ id: f.id.startsWith(NEW) ? subfolderId(clean, f.name) : f.id, name: f.name, holds: f.holds.trim() });
+  const ids = new Map<string, string>();
+  for (const f of t.subfolders) {
+    ids.set(f.id, f.id.startsWith(NEW) ? subfolderId(clean, f.name) : f.id);
+    clean.subfolders.push({ id: ids.get(f.id)!, name: f.name, holds: f.holds.trim() });
+  }
+  // where each kind of attachment goes: to a subfolder added in the form, by its new id; one removed is dropped
+  if (t.uploads) clean.uploads = Object.fromEntries(Object.entries(t.uploads).flatMap(([kind, id]) => (ids.has(id) ? [[kind, ids.get(id)!]] : [])));
   const old = db.folderTemplates.find((x) => x.id === t.id);
   if (old && JSON.stringify(old) === JSON.stringify(clean)) return db;
   return describedAs({ ...db, folderTemplates: old ? db.folderTemplates.map((x) => (x.id === t.id ? clean : x)) : [...db.folderTemplates, clean] }, 'Changed the job folder template');
@@ -74,6 +81,15 @@ export function subfolderId(t: FolderTemplate, name: string): string {
   for (let n = 2; t.subfolders.some((f) => f.id === id); n++) id = `${base}-${n}`;
   return id;
 }
+
+/** Where the template sends each kind of attachment, by subfolder id. A template saved before it chose has the starter template's choices, for the subfolders it has. */
+export function uploadsTo(t: FolderTemplate): Record<string, string> {
+  return t.uploads ?? Object.fromEntries(Object.entries(STARTER_UPLOADS).filter(([, id]) => t.subfolders.some((f) => f.id === id)));
+}
+
+/** The template subfolder that files attached to a record in `collection` go into; undefined for the record's folder itself. */
+export const uploadSubfolder = (t: FolderTemplate | undefined, collection: string): TemplateFolder | undefined =>
+  t && t.subfolders.find((f) => f.id === uploadsTo(t)[collection]);
 
 // ── A record's folder ──────────────────────────────────────────────────────────────────────
 
@@ -203,6 +219,69 @@ export function subfolderStates(t: FolderTemplate, folder: RecordFolder, entries
     if (!found) return { sub, state: 'missing' };
     return { sub, state: sameName(found.name, sub.name) ? 'there' : 'renamed', folder: { id: found.id, name: found.name, path: found.path } };
   });
+}
+
+// ── Attachments into the job's folder ─────────────────────────────────────────────────────
+
+/**
+ * Where a file attached to a job's record goes, decided from the stored folder and asking nothing:
+ * the job's folder (`top`), and the template's subfolder for the record's kind (`sub`). `folder` is
+ * the Dropbox id to upload into, undefined while the subfolder's id isn't known yet (a folder
+ * linked from Settings, whose job's tab hasn't listed it). `where` is its path, for the words.
+ */
+export interface UploadPlan { top: RecordFolder; sub?: TemplateFolder; folder?: string; where: string }
+
+/** The plan for a file attached to a record in `collection` on the job `jobId`; undefined when the job has no folder, so the file is stored as before. */
+export function uploadPlan(db: FilesDb, collection: string, jobId: string): UploadPlan | undefined {
+  const top = jobId ? jobFolderOf(db, { id: jobId }) : undefined;
+  if (!top) return undefined;
+  const sub = uploadSubfolder(jobTemplate(db), collection);
+  if (!sub) return { top, folder: top.folderId, where: top.lastPath };
+  return { top, sub, folder: top.subfolders[sub.id], where: `${top.lastPath}/${sub.name}` };
+}
+
+/**
+ * The Dropbox folder to upload into: the subfolder by its stored id, else the one of its name in the
+ * job's folder (one listing, nothing saved), else the job's folder itself. Nothing is made: a
+ * missing subfolder is made from the job's Files tab, where the person sees it.
+ */
+export async function uploadFolder(plan: UploadPlan, list: (folder: string) => Promise<ListReply>): Promise<string> {
+  if (plan.folder) return plan.folder;
+  const { entries } = await list(plan.top.folderId);
+  return findSubfolder(entries.filter((e) => e.kind === 'folder'), plan.sub?.name ?? '')?.id ?? plan.top.folderId;
+}
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
+
+/**
+ * Where an attached file went, for the person: its folder, and Dropbox's numbered name when one of
+ * that name was there. `missing`: the template subfolder it was meant for, which the job's folder
+ * doesn't have yet.
+ */
+export function savedWords(name: string, saved: Pick<UploadedReply, 'entry' | 'renamed'>, missing?: TemplateFolder): string {
+  const folder = folderOf(saved.entry.path);
+  const said = saved.renamed ? `${name} is in Dropbox as “${saved.entry.name}” in ${folder}: a file called “${name}” was already there.` : `${name} is in Dropbox, in ${folder}.`;
+  return missing ? `${said} The job's folder has no ${missing.name} folder yet: make it from the job's Files tab.` : said;
+}
+
+/**
+ * Why an attached file didn't go to `where` in Dropbox, for the person, who then reads that it was
+ * stored in BuildTrack instead: so nothing here asks them to upload it again.
+ */
+export function whyNotUploaded(e: { code?: string; message: string; damaged?: string }, where: string): string {
+  switch (e.code) {
+    case 'outside': return `${where} can no longer be found in the chosen Dropbox folders.`;
+    case 'hash_mismatch': return e.damaged
+      ? `What reached Dropbox isn't what was sent, and it saved a damaged copy named “${e.damaged}” in ${where}: remove it in Dropbox.`
+      : `What reached Dropbox isn't what was sent, and it may have saved a damaged copy in ${where}: check there and remove it.`;
+    case 'no_longer_chosen':
+    case 'not_found_after_upload': return `BuildTrack couldn't confirm it reached ${where}. If it did, it is in Dropbox as well.`;
+    // the file is kept in BuildTrack, so "try again" would only make a second copy
+    default: {
+      const said = e.message.trim().replace(/\s*Try again[^.]*\.$/, '').replace(/ and try again\.$/, '.');
+      return /[.!?]$/.test(said) ? said : `${said}.`;
+    }
+  }
 }
 
 // ── Matching existing jobs to folders already in Dropbox ──────────────────────────────────

@@ -7,24 +7,35 @@ import { SettingsCard } from '../../pages/SettingsCard';
 import { Field } from '../../components/Page';
 import { useStoreOf } from '../../store';
 import { TEMPLATE_FOLDERS_MAX } from '../../files-server/api';
-import { folderName, HOLDS_MAX, jobTemplate, NEW, PLACEHOLDERS, putTemplate, whyNotTemplate } from './folders';
+import { attachmentKinds, usePlugins } from '../registry';
+import { folderName, HOLDS_MAX, jobTemplate, NEW, PLACEHOLDERS, putTemplate, uploadsTo, uploadSubfolder, whyNotTemplate } from './folders';
 import { uid } from '../../model';
 import type { FilesDb, FolderTemplate as Template } from './types';
+import type { AttachmentKind } from '../sdk';
 import { hasFilesService, useFilesAdmin } from './client';
 import { MatchFolders } from './MatchFolders';
 
-const EMPTY: Template = { id: 'jobs', name: '{address}', subfolders: [] };
+/** `uploads` with `collection` sent to the subfolder `id`, or to the job's folder when `id` is ''. */
+function withUpload(uploads: Template['uploads'], collection: string, id: string): Record<string, string> {
+  const { [collection]: _, ...rest } = uploads ?? {};
+  return id ? { ...rest, [collection]: id } : rest;
+}
+
+const EMPTY: Template = { id: 'jobs', name: '{address}', subfolders: [], uploads: {} };
+/** The template as the form edits it: with where each kind of attachment goes written out, even for a template saved before it chose. */
+const editable = (t: Template): Template => ({ ...structuredClone(t), uploads: { ...uploadsTo(t) } });
 
 export function FolderTemplate() {
   const { db } = useStoreOf<FilesDb>();
   const admin = useFilesAdmin();
   const t = jobTemplate(db);
+  const kinds = attachmentKinds(usePlugins());
   const [editing, setEditing] = useState<Template>();
   // a job to show what the name comes to: the newest that has an address
   const example = [...db.jobs].reverse().find((j) => j.address.trim()) ?? db.jobs[0];
   return (
     <SettingsCard title="Job folders" note="Each job's folder in Dropbox is named and laid out from this template, inside the Jobs folder. Anyone on the team can make a job's folder from its Files tab. BuildTrack never renames, moves or deletes a folder.">
-      {editing ? <TemplateForm draft={editing} onChange={setEditing} onDone={() => setEditing(undefined)} example={example} /> : (
+      {editing ? <TemplateForm draft={editing} onChange={setEditing} onDone={() => setEditing(undefined)} example={example} kinds={kinds} /> : (
         <>
           {!t && <p className="text-sm text-muted-foreground">No template yet.</p>}
           {t && (
@@ -39,12 +50,22 @@ export function FolderTemplate() {
                   </ul>
                 ) : 'No subfolders'}
               </dd>
+              {kinds.length > 0 && (
+                <>
+                  <dt className="text-muted-foreground">Attachments</dt>
+                  <dd className="min-w-0">
+                    <ul aria-label="Where attachments go" className="space-y-1">
+                      {kinds.map((k) => <li key={k.collection} className="break-words">{k.label}: <span className="font-medium">{uploadSubfolder(t, k.collection)?.name ?? "the job's folder"}</span></li>)}
+                    </ul>
+                  </dd>
+                </>
+              )}
             </dl>
           )}
           {admin && (
             <div className="row-end mt-3 flex-wrap gap-2">
               {hasFilesService && t && <MatchFolders template={t} />}
-              <button type="button" className="btn" onClick={() => setEditing(structuredClone(t ?? EMPTY))}>Edit template</button>
+              <button type="button" className="btn" onClick={() => setEditing(editable(t ?? EMPTY))}>Edit template</button>
             </div>
           )}
         </>
@@ -53,8 +74,9 @@ export function FolderTemplate() {
   );
 }
 
-function TemplateForm({ draft, onChange, onDone, example }: { draft: Template; onChange: (t: Template) => void; onDone: () => void; example?: FilesDb['jobs'][number] }) {
+function TemplateForm({ draft, onChange, onDone, example, kinds }: { draft: Template; onChange: (t: Template) => void; onDone: () => void; example?: FilesDb['jobs'][number]; kinds: AttachmentKind[] }) {
   const { db, update } = useStoreOf<FilesDb>();
+  const saved = jobTemplate(db);
   const [why, setWhy] = useState('');
   const set = (patch: Partial<Template>) => (onChange({ ...draft, ...patch }), setWhy(''));
   const setSub = (i: number, patch: Partial<Template['subfolders'][number]>) => set({ subfolders: draft.subfolders.map((f, j) => (j === i ? { ...f, ...patch } : f)) });
@@ -99,11 +121,27 @@ function TemplateForm({ draft, onChange, onDone, example }: { draft: Template; o
           <button type="button" className="btn btn-sm" onClick={() => set({ subfolders: [...draft.subfolders, { id: uid(NEW), name: '', holds: '' }] })}><Plus size={14} /> Add subfolder</button>
         )}
       </fieldset>
+      {kinds.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="mb-1 text-sm font-medium">Where attachments go</legend>
+          <p className="form-note text-muted-foreground">With Dropbox connected, a file attached to a job's bill, bid package or bid goes to the job's folder, into the subfolder chosen here. Signed proposals are always kept in BuildTrack.</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {kinds.map((k) => (
+              <Field key={k.collection} label={k.label}>
+                <select value={draft.uploads?.[k.collection] ?? ''} onChange={(e) => set({ uploads: withUpload(draft.uploads, k.collection, e.target.value) })}>
+                  <option value="">The job's folder</option>
+                  {draft.subfolders.filter((f) => f.name.trim()).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                </select>
+              </Field>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <p className="form-note text-muted-foreground">Folders already made keep their names: a subfolder renamed here is matched to the one made before, which shows as named differently.</p>
       {why && <p role="alert" className="text-sm text-destructive">{why}</p>}
       <div className="row-end gap-2">
         <button type="button" className="btn" onClick={onDone}>Cancel</button>
-        <button type="submit" className="btn primary" disabled={JSON.stringify(jobTemplate(db)) === JSON.stringify(draft)}>Save template</button>
+        <button type="submit" className="btn primary" disabled={JSON.stringify(saved && editable(saved)) === JSON.stringify(draft)}>Save template</button>
       </div>
     </form>
   );
