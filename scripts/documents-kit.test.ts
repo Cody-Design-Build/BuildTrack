@@ -15,9 +15,14 @@ import { seed } from '../src/seed';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { renderDocument } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
+import { STANDARD_PAGES } from '../src/documents/standard/pages';
+import { dataSources } from '../src/core/documents/data';
 import { documentView, VIEW_SCHEMA } from '../src/documents/view';
 import { kitName, kitZip } from '../src/documents/kit';
-import { LATER } from '../src/documents/kit/guide';
+import { fieldRows, LATER } from '../src/documents/kit/guide';
+import { MERGE_FIELDS } from '../src/core/documents/merge';
+import { checkBundle } from '../src/core/documents/check';
+import { leftOut, partOf } from '../src/core/documents/bundle-check';
 import { fontFiles, KIT, samplePath } from '../src/documents/kit/layout';
 import { PREVIEW_POLICY } from '../src/documents/kit/preview';
 import { allSamples } from '../src/documents/kit/samples';
@@ -37,7 +42,8 @@ const kinds = PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []);
 const samples = allSamples(db, kinds);
 const FONTS = path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files');
 const fonts = Object.fromEntries(fontFiles(STANDARD).map((f) => [f, new Uint8Array(fs.readFileSync(path.join(FONTS, f)))]));
-const input = { company: db.companyName, kinds, samples, bundle: STANDARD, fonts };
+const sources = dataSources(PLUGIN_BASES);
+const input = { company: db.companyName, kinds, sources, samples, bundle: { ...STANDARD, pages: STANDARD_PAGES }, fonts };
 for (let i = 0; i < 2; i++) kitZip(input); // warm
 const times: number[] = [];
 let zip!: ReturnType<typeof kitZip>;
@@ -60,7 +66,7 @@ check(`everything is inside one folder, ${folder}/`, !outside.length, outside.jo
 const files = Object.fromEntries(Object.entries(zipped).map(([p, b]) => [p.slice(folder.length + 1), b]));
 const text = (p: string) => new TextDecoder().decode(files[p]);
 const top = [...new Set(Object.keys(files).map((p) => p.split('/')[0] + (p.includes('/') ? '/' : '')))].sort();
-check(`it unpacks to the layout in the brief: ${top.join(', ')}`, JSON.stringify(top) === JSON.stringify(['GUIDE.md', 'documents/', 'preview.html', 'samples/', 'theme/']));
+check(`it unpacks to the layout in the brief, and pages: ${top.join(', ')}`, JSON.stringify(top) === JSON.stringify(['GUIDE.md', 'blocks/', 'data-pages/', 'documents/', 'pages/', 'preview.html', 'samples/', 'theme/']));
 console.log('  files:');
 for (const [p, b] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) if (!p.startsWith(KIT.samples)) console.log(`    ${p.padEnd(52)} ${kb(b.length)}`);
 const sampleBytes = Object.entries(files).filter(([p]) => p.startsWith(KIT.samples));
@@ -129,7 +135,38 @@ const notOne = samples.flatMap((s) => choices.flatMap((c) => at(documentView(s.m
 check(`its ${choices.length} choices (${choices.join(', ')}) have exactly one key set in every sample`, choices.length === 6 && !notOne.length, notOne.slice(0, 3).join(', '));
 check('GUIDE.md has a worked example for every kind', kinds.every((k) => guide.includes(`### ${k.label}: \`${k.id}\``) && guide.includes(`\`samples/${k.id}/`)));
 check('GUIDE.md says what a kind with no layout of its own draws with', guide.includes('when the folder has one, and with `documents/document.mustache` when it doesn\'t'));
-check('GUIDE.md has the section later versions fill', guide.includes('## Pages, data pages and layouts') && guide.includes(LATER));
+check('GUIDE.md has the section later versions fill', guide.includes('## Layouts') && guide.includes(LATER));
+
+// ---- Pages in the kit, and in its guide ----
+{
+  const expect = { ...Object.fromEntries(Object.entries(STANDARD_PAGES.written).map(([n, t]) => [`pages/${n}.md`, t])), 'pages/page.mustache': `${STANDARD_PAGES.frame}\n`, 'theme/pages.css': STANDARD_PAGES.css,
+    ...Object.fromEntries(sources.flatMap((src) => [[`data-pages/${src.id}.mustache`, `${STANDARD_PAGES.data[src.id]}\n`], [`blocks/${src.id}.mustache`, `${STANDARD_PAGES.blocks[src.id]}\n`]])) };
+  const off = Object.entries(expect).filter(([p, t]) => !files[p] || text(p) !== t).map(([p]) => p);
+  const extra = Object.keys(files).filter((p) => /^(pages|data-pages|blocks)\//.test(p) && !(p in expect));
+  check(`pages/, data-pages/ and blocks/ hold Standard's ${Object.keys(STANDARD_PAGES.written).length} pages, its frame and a data page and block for each of the ${sources.length} sources, and theme/pages.css its page stylesheet`, !off.length && !extra.length, [...off, ...extra].join(', '));
+  // the guide's fields come from the schemas: every merge field and every field of every source, by path
+  const rows = (fields: Parameters<typeof fieldRows>[0]) => fieldRows(fields).map((r) => r.path);
+  const pagesPart = guide.slice(guide.indexOf('\n## Pages and data pages\n'), guide.indexOf('\n## Layouts\n'));
+  const missing = [
+    ...rows(MERGE_FIELDS).filter((p) => !pagesPart.slice(pagesPart.indexOf('### Merge fields'), pagesPart.indexOf('### Data sources')).includes(`| \`${p}\` |`)).map((p) => `merge field ${p}`),
+    ...sources.flatMap((src) => {
+      const part = pagesPart.slice(pagesPart.indexOf(`#### ${src.label}: \`${src.id}\``));
+      const own = part.slice(0, part.indexOf('\n#### ', 5) < 0 ? undefined : part.indexOf('\n#### ', 5));
+      return pagesPart.includes(`#### ${src.label}: \`${src.id}\`\n\n${src.about}`) ? rows(src.fields).filter((p) => !own.includes(`| \`${p}\` |`)).map((p) => `${src.id}.${p}`) : [`source ${src.id}`];
+    }),
+  ];
+  check(`GUIDE.md lists every merge field (${rows(MERGE_FIELDS).length}) and every source (${sources.length}) with each of its fields, from their schemas`, !missing.length, missing.slice(0, 5).join(', '));
+  check('GUIDE.md names every page in the kit and says how blocks and sections are written', Object.keys(STANDARD_PAGES.written).every((n) => pagesPart.includes(`\`pages/${n}.md\``)) && pagesPart.includes('{{block contract_summary}}') && pagesPart.includes('{{#job.start}}'));
+  // with Schedule off, its data page and block are left out, and the guide doesn't offer it
+  const noSchedule = sources.filter((src) => src.id !== 'schedule_milestones');
+  const partial = unpackZip(kitZip({ ...input, sources: noSchedule }).bytes);
+  const partialGuide = new TextDecoder().decode(partial[`${folder}/${KIT.guide}`]);
+  check('with Schedule off, schedule_milestones has no data page or block in the kit, and the guide leaves it out', !Object.keys(partial).some((p) => p.includes('schedule_milestones')) && !partialGuide.includes('schedule_milestones'));
+  // the kit as downloaded passes the check, pages and all
+  const kitInput = Object.fromEntries(Object.entries(files).filter(([p]) => !leftOut(p)).map(([p, b]) => [p, partOf(p) === 'asset' ? { size: b.length } : text(p)]));
+  const problems = checkBundle(kitInput, { offered: sources });
+  check('the kit as downloaded passes the check with its pages, against the sources that are on, with no problems at all', !problems.length, problems.map((p) => `${p.path}:${p.line ?? ''} ${p.what}`).slice(0, 3).join(' | '));
+}
 
 // ---- preview.html, from file:// ----
 

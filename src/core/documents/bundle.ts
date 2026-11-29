@@ -11,7 +11,7 @@
 // value `documentBundle`, which only owners and admins may change (src/records.ts, enforced by the
 // database): templates are what customers are sent. Plain code: the app and the server both use it.
 import type { Db, StoredFile } from '../../data';
-import type { Bundle } from '../../documents/render';
+import type { Bundle, PageFiles } from '../../documents/render';
 import { STANDARD } from '../../documents/standard';
 import { KIT } from '../../documents/kit/layout';
 import { describedAs } from '../history/described';
@@ -19,9 +19,9 @@ import { STANDARD_FONT_FILES } from './fonts';
 import { problemText } from './problem';
 import { sha256 } from './sha256';
 import { bundleVersionId, storedFileId } from './ids';
-import { analyseBundle, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
+import { analyseBundle, pageFileOf, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
 
-export { assetType, checkBundle, type BundleProblem } from './bundle-check';
+export { assetType, type BundleProblem } from './bundle-check';
 export { problemText } from './problem';
 
 /** One file of a bundle: its id is the SHA-256 of its content. Text for a template or the stylesheet; a stored file for an image or font. */
@@ -114,8 +114,18 @@ function compile(records: BundleFile[], version: BundleVersion): BundleState {
   const template = (path: string) => named(path, input[path] as string).replace(/\n$/, ''); // as Standard's: a last newline would print between cells
   const partials: Record<string, string> = {};
   for (const path of Object.keys(input)) if (partOf(path) === 'template' && path !== `${KIT.templates}${KIT.layout}.mustache`) partials[templateName(path)] = template(path);
+  // Its pages, the ones it has: whoever draws a page uses Standard's for the rest (src/documents/pages.ts).
+  const pages: Partial<PageFiles> = {};
+  for (const path of Object.keys(input)) {
+    const file = pageFileOf(path);
+    if (!file) continue;
+    if (file.kind === 'frame') pages.frame = template(path);
+    else if (file.kind === 'written') (pages.written ??= {})[file.name] = input[path] as string;
+    else (pages[file.kind === 'data' ? 'data' : 'blocks'] ??= {})[file.name] = template(path);
+  }
+  if (typeof input[KIT.pageCss] === 'string') pages.css = named(KIT.pageCss, input[KIT.pageCss] as string);
   return {
-    bundle: { document: template(`${KIT.templates}${KIT.layout}.mustache`), partials, css: named(KIT.css, input[KIT.css] as string), version: { id: version.id, number: version.number }, stored },
+    bundle: { document: template(`${KIT.templates}${KIT.layout}.mustache`), partials, css: named(KIT.css, input[KIT.css] as string), version: { id: version.id, number: version.number }, stored, ...(Object.keys(pages).length ? { pages } : {}) },
     version,
     problems: [],
   };

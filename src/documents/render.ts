@@ -22,6 +22,26 @@ export interface Bundle {
    * `files` bucket (src/files.ts). Whoever draws the bundle writes them in as data: (./inline.ts).
    */
   stored?: Record<string, StoredFile>;
+  /**
+   * Its pages (./pages.ts): a company's own, where it has them. Whoever draws a page uses
+   * Standard's for anything missing here, so Standard itself carries none (they load only where
+   * pages are drawn), and a version uploaded before pages existed draws Standard's.
+   */
+  pages?: Partial<PageFiles>;
+}
+
+/** What draws pages: written pages (Markdown), a data page and a block for each data source, the frame they're all drawn in, and its stylesheet. */
+export interface PageFiles {
+  /** The frame every page is drawn in: the words go where it says {{> content}}. */
+  frame: string;
+  /** Added to the bundle's stylesheet on every page. */
+  css: string;
+  /** Written pages by name (pages/<name>.md): Markdown with merge fields and blocks. */
+  written: Record<string, string>;
+  /** A data page's layout by source id. */
+  data: Record<string, string>;
+  /** A block's template by source id. */
+  blocks: Record<string, string>;
 }
 
 /**

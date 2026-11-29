@@ -12,6 +12,7 @@ import { useIsAdmin } from '../../lib/useIsAdmin';
 import { putFile } from '../../files';
 import { meOf } from '../../model';
 import { activateBundle, activeBundleState, addBundleVersion, bundleOf, problemText, resetBundle, rollBackTarget, whyNotActivate, type BundleProblem, type BundleVersion } from '../../core/documents/bundle';
+import { dataSources } from '../../core/documents/data';
 import { documentKinds, installedPlugins, usePlugins } from '../registry';
 
 const BundlePreview = lazy(() => import('./BundlePreview'));
@@ -20,6 +21,8 @@ const KIT_PARTS: [string, string][] = [
   ['GUIDE.md', 'how the templates work, every field a document gives them, and a worked example for each kind'],
   ['theme/', 'the stylesheet, its fonts, and any images (a logo) it uses'],
   ['documents/', 'the templates'],
+  ['pages/', 'written pages in Markdown (a cover letter, terms, a construction agreement) and the frame every page is drawn in'],
+  ['data-pages/ and blocks/', "how each kind of data (a contract summary, a payment schedule…) is laid out on a page of its own and inside a written page"],
   ['samples/', 'sample documents of every kind, awkward ones included'],
   ['preview.html', 'open it from disk to see every sample drawn with your changes'],
 ];
@@ -40,7 +43,8 @@ function Problems({ problems }: { problems: BundleProblem[] }) {
 export default function BundleSettings() {
   const { db, update } = useStore();
   const admin = useIsAdmin();
-  const kinds = documentKinds(usePlugins());
+  const plugins = usePlugins();
+  const kinds = documentKinds(plugins);
   const [kit, setKit] = useState<Status>({ state: 'idle' });
   const [uploaded, setUploaded] = useState<Uploaded>({ state: 'idle' });
   const [note, setNote] = useState('');
@@ -56,7 +60,7 @@ export default function BundleSettings() {
     setKit({ state: 'busy', what: 'Building the kit…' });
     try {
       const { downloadKit } = await import('../../documents/kit/browser');
-      const { name, bytes } = await downloadKit(db.companyName, kinds, documentKinds(installedPlugins()));
+      const { name, bytes } = await downloadKit(db.companyName, kinds, documentKinds(installedPlugins()), dataSources(plugins));
       setKit({ state: 'done', what: `Saved ${name} (${Math.round(bytes / 1024)} KB).` });
     } catch (e) {
       setKit({ state: 'failed', error: e instanceof Error ? e.message : String(e) });
@@ -67,7 +71,7 @@ export default function BundleSettings() {
     setUploaded({ state: 'checking' });
     try {
       const { readKitZip, bundleFilesOf } = await import('../../documents/kit/upload');
-      const read = readKitZip(new Uint8Array(await file.arrayBuffer()));
+      const read = readKitZip(new Uint8Array(await file.arrayBuffer()), { offered: dataSources(plugins), known: dataSources(installedPlugins()) });
       if (read.problems.some((p) => p.stops)) return setUploaded({ state: 'refused', name: file.name, problems: read.problems.filter((p) => p.stops) });
       const created = new Date().toISOString();
       const { files, uploads } = bundleFilesOf(read.files, new Set((db.bundleFiles ?? []).map((f) => f.id)), created);

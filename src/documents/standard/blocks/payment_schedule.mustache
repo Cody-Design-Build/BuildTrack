@@ -1,0 +1,7 @@
+<table class="bd-lines bd-block">
+<thead><tr><th>Payment</th><th>Due</th><th class="bd-num">Share</th><th class="bd-num">Amount</th></tr></thead>
+<tbody>
+{{#payments}}<tr><td>{{label}}</td><td>{{when}}</td><td class="bd-num">{{percent}}</td><td class="bd-num">{{amount}}</td></tr>{{/payments}}
+</tbody>
+</table>
+<section class="bd-totals"><table><tbody><tr class="bd-grand"><th>Total</th><td>{{total}}</td></tr></tbody></table></section>

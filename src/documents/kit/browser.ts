@@ -9,8 +9,10 @@ import latinExt from '@fontsource-variable/inter/files/inter-latin-ext-wght-norm
 import latin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 import vietnamese from '@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?url';
 import type { DocumentKind } from '../../core/documents/kinds';
+import type { DataSource } from '../../core/documents/data';
 import { seed } from '../../seed';
 import { STANDARD } from '../standard';
+import { STANDARD_PAGES } from '../standard/pages';
 import { kitZip } from '.';
 import { allSamples } from './samples';
 
@@ -34,13 +36,13 @@ async function fonts(): Promise<Record<string, Uint8Array>> {
 }
 
 /**
- * Builds the kit of Standard for these kinds (the ones that are on) and saves it. `every` is every
- * kind there is: the made-up samples start from kinds that may be off.
+ * Builds the kit of Standard for these kinds and data sources (the ones that are on) and saves it.
+ * `every` is every kind there is: the made-up samples start from kinds that may be off.
  */
-export async function downloadKit(company: string, kinds: DocumentKind[], every: DocumentKind[]): Promise<{ name: string; bytes: number; ms: number }> {
+export async function downloadKit(company: string, kinds: DocumentKind[], every: DocumentKind[], sources: DataSource[]): Promise<{ name: string; bytes: number; ms: number }> {
   const font = await fonts();
   const started = performance.now();
-  const { name, bytes } = kitZip({ company, kinds, samples: allSamples(seed(), every), bundle: STANDARD, fonts: font });
+  const { name, bytes } = kitZip({ company, kinds, sources, samples: allSamples(seed(), every), bundle: { ...STANDARD, pages: STANDARD_PAGES }, fonts: font });
   const ms = performance.now() - started;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));

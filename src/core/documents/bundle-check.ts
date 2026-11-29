@@ -1,6 +1,6 @@
 // The checks a company's document templates pass before BuildTrack keeps or draws them
-// (checkBundle), and where each names a file, so the templates can be drawn with those files written
-// in (bundle.ts). A company's bundle is untrusted: it is drawn only in a sandboxed frame with
+// (analyseBundle; checkBundle in ./check.ts adds pages' names and links), and where each names a
+// file, so the templates can be drawn with those files written in (bundle.ts). A company's bundle is untrusted: it is drawn only in a sandboxed frame with
 // scripts off and nothing loading from any address, or by the server with JavaScript off and every
 // request refused. These checks don't replace that; they say what's wrong, by file and line, before
 // anyone is surprised by a blank field or a missing logo.
@@ -9,6 +9,12 @@
 // of the same name, so every name is resolved against the view's schema (VIEW_SCHEMA) at the
 // section where it appears: inside a list, only that list's item's fields, and the groups opened
 // inside it.
+//
+// Pages (src/documents/pages.ts) are checked the same way: the frame, data pages and blocks are
+// templates like any other, and a written page's Markdown is read as Mustache, its blocks made
+// partial calls as the drawing makes them. Their names resolve against the merge fields and the
+// data sources, which only the screen knows (the plugins that are on), so they're checked when it
+// passes them (`PageCheck`, see ./check.ts); drawing checks everything else.
 import Mustache from 'mustache';
 import { KIT } from '../../documents/kit/layout';
 import { VIEW_SCHEMA } from '../../documents/view';
@@ -19,6 +25,15 @@ export type { BundleProblem } from './problem';
 
 /** A bundle's files by their path in the kit: text, or a binary file's size. */
 export type BundleInput = Record<string, string | { size: number }>;
+
+/** What checking pages' names needs: the schema (merge fields and every source by id), which sources a plugin that's on offers, and Standard's blocks, which a bundle without its own uses. */
+export interface PageCheck {
+  schema: Schema;
+  offered: string[];
+  /** Every source any plugin has, on or off. */
+  known: string[];
+  blocks: Record<string, string>;
+}
 
 export const MAX_BUNDLE_FILE = 2 * 1024 * 1024;
 export const MAX_BUNDLE = 10 * 1024 * 1024;
@@ -42,10 +57,33 @@ const LAYOUT = `${KIT.templates}${KIT.layout}.mustache`;
 export const leftOut = (path: string) =>
   path === KIT.guide || path === KIT.preview || path.startsWith(KIT.samples) || path.split('/').some((p) => p.startsWith('.') || p === '__MACOSX');
 
-/** What a path in a kit is to BuildTrack. */
-export function partOf(path: string): 'template' | 'css' | 'asset' | 'unused' {
-  if (path === KIT.css) return 'css';
+/** A file `<folder><name><ext>` directly in the folder, its name lowercase words: the name, else undefined. */
+const nameIn = (path: string, folder: string, ext: string, words: RegExp) => {
+  if (!path.startsWith(folder) || !path.endsWith(ext)) return undefined;
+  const name = path.slice(folder.length, -ext.length);
+  return words.test(name) ? name : undefined;
+};
+const PAGE_NAME = /^[a-z0-9][a-z0-9-]*$/;
+const SOURCE_ID = /^[a-z0-9][a-z0-9_]*$/;
+
+/** What a page file is: the frame, a written page, a data page or a block, and its name (a page's file name, a source's id). */
+export function pageFileOf(path: string): { kind: 'frame' | 'written' | 'data' | 'block'; name: string } | undefined {
+  if (path === KIT.frame) return { kind: 'frame', name: 'page' };
+  const written = nameIn(path, KIT.pages, '.md', PAGE_NAME);
+  if (written) return { kind: 'written', name: written };
+  const data = nameIn(path, KIT.dataPages, '.mustache', SOURCE_ID);
+  if (data) return { kind: 'data', name: data };
+  const block = nameIn(path, KIT.blocks, '.mustache', SOURCE_ID);
+  if (block) return { kind: 'block', name: block };
+  return undefined;
+}
+
+/** What a path in a kit is to BuildTrack: a document template, a stylesheet, an image or font, a written page, a page's template (the frame, a data page or a block), or nothing. */
+export function partOf(path: string): 'template' | 'css' | 'asset' | 'page' | 'page-template' | 'unused' {
+  if (path === KIT.css || path === KIT.pageCss) return 'css';
   if (path.startsWith(KIT.templates) && path.endsWith('.mustache') && !path.slice(KIT.templates.length).includes('/')) return 'template';
+  const page = pageFileOf(path);
+  if (page) return page.kind === 'written' ? 'page' : 'page-template';
   if (path.startsWith(THEME) && ASSET_TYPES[extension(path)]) return 'asset';
   return 'unused';
 }
@@ -243,13 +281,21 @@ function scanHtml(path: string, text: string, skel: string, files: BundleInput, 
 
 // ---------- Templates as Mustache: every name resolved where it appears ----------
 
-type Schema = true | Schema[] | { [key: string]: Schema };
+export type Schema = true | Schema[] | { [key: string]: Schema };
 interface Frame { node: Schema; row?: string } // row: the list whose item this is
 
 const keysOf = (node: Schema) => (node !== true && !Array.isArray(node) ? Object.keys(node) : []);
 
 /** Checks every name and block a template uses, inside `frames`, following blocks into the partials they name. */
-function scanNames(path: string, text: string, tokens: Token[], frames: Frame[], ctx: { templates: Record<string, { path: string; text: string; tokens: Token[] }>; out: Scan; visiting: string[] }) {
+interface Names {
+  templates: Record<string, { path: string; text: string; tokens: Token[] }>;
+  out: Scan;
+  visiting: string[];
+  /** What a name that's nowhere isn't, and where a block's file would be: documents' words unless set. */
+  unknown?: string;
+  blockPath?: (name: string) => string;
+}
+function scanNames(path: string, text: string, tokens: Token[], frames: Frame[], ctx: Names) {
   const problem = (at: number, what: string) => ctx.out.problems.push({ path, line: lineAt(text, at), what, stops: true });
   /** The schema node a name stands for here, or why it stands for nothing. */
   const resolve = (name: string, stack: Frame[]): Schema | string => {
@@ -267,7 +313,7 @@ function scanNames(path: string, text: string, tokens: Token[], frames: Frame[],
         return `{{${name}}} isn't a field of each item of {{#${frame.row}}}${outer ? `; Mustache would quietly print the outer ${first} there instead` : ''}. ${own.length ? `Inside {{#${frame.row}}} the fields are ${own.join(', ')}.` : `Inside {{#${frame.row}}} each item is words: print it with {{.}}.`}`;
       }
     }
-    if (node === undefined) return `{{${name}}} isn't a field BuildTrack gives documents${stack.length > 1 ? ' here' : ''}. GUIDE.md lists every field.`;
+    if (node === undefined) return `{{${name}}} isn't ${ctx.unknown ?? 'a field BuildTrack gives documents'}${stack.length > 1 ? ' here' : ''}. GUIDE.md lists every ${ctx.unknown ? 'one' : 'field'}.`;
     for (const [i, seg] of rest.entries()) {
       if (Array.isArray(node) && seg === 'length' && i === rest.length - 1) return true;
       if (node === true || Array.isArray(node) || !(seg in node)) return `{{${name}}}: ${[first, ...rest.slice(0, i)].join('.')} has no field ${seg}${keysOf(node).length ? `; its fields are ${keysOf(node).join(', ')}` : ''}.`;
@@ -288,7 +334,7 @@ function scanNames(path: string, text: string, tokens: Token[], frames: Frame[],
       scanNames(path, text, t[4] ?? [], inner, ctx);
     } else if (type === '>') {
       const partial = ctx.templates[name];
-      if (!partial) problem(start, `uses the block {{> ${name}}}, but there's no ${KIT.templates}${name}.mustache.`);
+      if (!partial) problem(start, `uses the block {{> ${name}}}, but there's no ${ctx.blockPath ? ctx.blockPath(name) : `${KIT.templates}${name}.mustache`}.`);
       else if (ctx.visiting.includes(name)) problem(start, `uses the block {{> ${name}}} inside itself, which would never end.`);
       else {
         ctx.visiting.push(name);
@@ -304,8 +350,14 @@ const partialsIn = (tokens: Token[]): string[] => tokens.flatMap((t) => (t[0] ==
 
 // ---------- The whole bundle ----------
 
-/** Checks a bundle and finds the files its templates and stylesheet name. */
-export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA as Schema, kinds: string[] = BUILT_IN_KINDS): { problems: BundleProblem[]; addresses: Record<string, Address[]> } {
+const tagsIn = (list: Token[]): Token[] => list.flatMap((t) => [t, ...(t[0] === '#' || t[0] === '^' ? tagsIn(t[4] ?? []) : [])]);
+
+/** A written page's Markdown with each block line made the partial call drawing makes of it, at the same offsets' lines, so names and lines read as in the file. */
+const withBlocks = (text: string) => text.split('\n').map((line) => line.replace(BLOCK_SOURCE_LINE, (_, id: string) => `{{#${id}}}{{> ${id}}}{{/${id}}}`)).join('\n');
+const BLOCK_SOURCE_LINE = /^ {0,3}\{\{block ([a-z0-9_]+)\}\}[ \t]*$/;
+
+/** Checks a bundle and finds the files its templates and stylesheets name. Pages' names are checked when `pages` is given (./check.ts). */
+export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA as Schema, kinds: string[] = BUILT_IN_KINDS, pages?: PageCheck): { problems: BundleProblem[]; addresses: Record<string, Address[]> } {
   const problems: BundleProblem[] = [];
   const addresses: Record<string, Address[]> = {};
   const stop = (path: string, what: string, line?: number) => problems.push({ path, line, what, stops: true });
@@ -313,23 +365,21 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
   for (const [path, content] of Object.entries(files)) {
     const part = partOf(path);
     if (part === 'unused') {
-      problems.push({ path, what: `BuildTrack doesn't use this file, so it isn't kept. Templates go in ${KIT.templates} as .mustache files, the stylesheet is ${KIT.css}, and images and fonts go in ${KIT.assets}.`, stops: false });
+      problems.push({ path, what: `BuildTrack doesn't use this file, so it isn't kept. Templates go in ${KIT.templates} as .mustache files, the stylesheets are ${KIT.css} and ${KIT.pageCss}, images and fonts go in ${KIT.assets}, pages in ${KIT.pages} as .md files (their frame is ${KIT.frame}), and each data source's page and block in ${KIT.dataPages} and ${KIT.blocks} as <source>.mustache. File names are lowercase words.`, stops: false });
       continue;
     }
     const bytes = size(content);
     total += bytes;
     if (bytes > MAX_BUNDLE_FILE) stop(path, `is ${mb(bytes)}; a file can be at most ${mb(MAX_BUNDLE_FILE)}.`);
-    if ((part === 'template' || part === 'css') && typeof content !== 'string') stop(path, 'should be text.');
+    if (part !== 'asset' && typeof content !== 'string') stop(path, 'should be text.');
   }
   if (total > MAX_BUNDLE) stop('', `The bundle is ${mb(total)}; it can be at most ${mb(MAX_BUNDLE)}.`);
   if (!(LAYOUT in files)) stop(LAYOUT, `is missing: every kind of document without its own layout uses it.`);
   if (!(KIT.css in files)) stop(KIT.css, 'is missing.');
   if (problems.some((p) => p.stops)) return { problems, addresses };
 
-  const templates: Record<string, { path: string; text: string; tokens: Token[] }> = {};
-  for (const [path, text] of Object.entries(files)) {
-    if (partOf(path) !== 'template' || typeof text !== 'string') continue;
-    const out: Scan = { problems, addresses: (addresses[path] = []) };
+  /** Reads a template or page as Mustache, refusing what BuildTrack won't draw; undefined when it can't be read. */
+  const parse = (path: string, text: string, refuse: string): Token[] | undefined => {
     let tokens: Token[];
     try {
       tokens = Mustache.parse(text) as Token[];
@@ -337,15 +387,40 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
       const message = e instanceof Error ? e.message : String(e);
       const at = Number(/ at (\d+)/.exec(message)?.[1]);
       stop(path, `isn't a template Mustache can read: ${message.replace(/ at \d+$/, '')}.`, Number.isFinite(at) ? lineAt(text, at) : undefined);
+      return undefined;
+    }
+    const bad = tagsIn(tokens).filter((t) => refuse.includes(t[0]));
+    for (const t of bad) {
+      stop(path, t[0] === '&' ? `prints {{${t[1]}}} unescaped ({{{…}}} or {{&…}}), which BuildTrack won't accept: print it with {{${t[1]}}}.`
+        : t[0] === '=' ? "changes Mustache's delimiters ({{=…=}}), which BuildTrack doesn't accept."
+        : `uses {{> ${t[1]}}}, which a page can't: place a source's block on a line of its own as {{block ${t[1]}}}.`, lineAt(text, t[2]));
+    }
+    return bad.some((t) => t[0] === '=') ? undefined : tokens;
+  };
+
+  const templates: Record<string, { path: string; text: string; tokens: Token[] }> = {};
+  const pageTemplates: Record<string, { path: string; text: string; tokens: Token[] }> = {};
+  const written: Record<string, { path: string; text: string; tokens: Token[] }> = {};
+  for (const [path, text] of Object.entries(files)) {
+    const part = partOf(path);
+    if (typeof text !== 'string' || (part !== 'template' && part !== 'page-template' && part !== 'page')) continue;
+    if (part === 'page') {
+      // Markdown: no HTML of its own (it is escaped), so only its tags are checked here; links in ./check.ts.
+      text.split('\n').forEach((line, i) => {
+        if (line.includes('{{block') && !BLOCK_SOURCE_LINE.test(line)) stop(path, 'has a {{block …}} that isn\'t alone on its line. Put each block on a line of its own, with nothing before it, as {{block contract_summary}}.', i + 1);
+      });
+      if (parse(path, text, '&=>')) written[path] = { path, text: withBlocks(text), tokens: Mustache.parse(withBlocks(text)) as Token[] };
       continue;
     }
-    const tags = (list: Token[]): Token[] => list.flatMap((t) => [t, ...(t[0] === '#' || t[0] === '^' ? tags(t[4] ?? []) : [])]);
-    const bad = tags(tokens).filter((t) => t[0] === '&' || t[0] === '=');
-    for (const t of bad) stop(path, t[0] === '&' ? `prints {{${t[1]}}} unescaped ({{{…}}} or {{&…}}), which BuildTrack won't accept: print it with {{${t[1]}}}.` : "changes Mustache's delimiters ({{=…=}}), which BuildTrack doesn't accept.", lineAt(text, t[2]));
-    if (bad.some((t) => t[0] === '=')) continue;
+    const tokens = parse(path, text, '&=');
+    if (!tokens) continue;
+    const out: Scan = { problems, addresses: (addresses[path] = []) };
     scanHtml(path, text, skeleton(text, tokens), files, out);
-    templates[templateName(path)] = { path, text, tokens };
+    if (part === 'template') templates[templateName(path)] = { path, text, tokens };
+    else pageTemplates[path] = { path, text, tokens };
   }
+  if (typeof files[KIT.frame] === 'string' && !/\{\{>\s*content\s*\}\}/.test(files[KIT.frame] as string)) stop(KIT.frame, 'never places the page with {{> content}}, so no page would show its words.');
+
   // Names: from each layout, following its blocks. A template no layout uses isn't drawn, so its names aren't checked.
   const layouts = Object.keys(templates).filter((name) => name === KIT.layout || kinds.includes(name));
   const used = new Set<string>(layouts);
@@ -360,17 +435,58 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
   for (const name of Object.keys(templates).filter((n) => !used.has(n))) {
     problems.push({ path: templates[name].path, what: `No layout uses this template, so nothing draws it. A kind's own layout is named after the kind (${kinds.map((k) => `${k}.mustache`).join(', ')}); any other template is a block a layout uses with {{> ${name}}}.`, stops: false });
   }
-  if (typeof files[KIT.css] === 'string') {
-    const css = files[KIT.css] as string;
-    const out: Scan = { problems, addresses: (addresses[KIT.css] = []) };
-    scanCss(KIT.css, css, css, 0, THEME, files, out);
+  if (pages) problems.push(...pageNames(pageTemplates, written, pages));
+  for (const css of [KIT.css, KIT.pageCss]) {
+    if (typeof files[css] !== 'string') continue;
+    const out: Scan = { problems, addresses: (addresses[css] = []) };
+    scanCss(css, files[css] as string, files[css] as string, 0, THEME, files, out);
   }
   // one problem once, even when a block is used in several places
   const seen = new Set<string>();
   return { problems: problems.filter((p) => { const k = `${p.path}\u0000${p.line}\u0000${p.what}`; return seen.has(k) ? false : (seen.add(k), true); }), addresses };
 }
 
-/** What's wrong with a bundle, file by file. Any problem that `stops` means it can't be kept or drawn. */
-export function checkBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA as Schema, kinds: string[] = BUILT_IN_KINDS): BundleProblem[] {
-  return analyseBundle(files, schema, kinds).problems;
+/**
+ * Pages' names: every merge field and source a page, data page, block or the frame names must be
+ * one there is, resolved where it appears (inside a list, that list's item's fields). A source no
+ * plugin has stops; one whose plugin is off is noted, since it shows nothing until that's on.
+ */
+function pageNames(templates: Record<string, { path: string; text: string; tokens: Token[] }>, written: Record<string, { path: string; text: string; tokens: Token[] }>, check: PageCheck): BundleProblem[] {
+  const out: Scan = { problems: [], addresses: [] };
+  const top = check.schema as Record<string, Schema>;
+  const blocks: Names['templates'] = {};
+  for (const [id, text] of Object.entries(check.blocks)) blocks[id] = { path: `${KIT.blocks}${id}.mustache`, text, tokens: Mustache.parse(text) as Token[] };
+  for (const t of Object.values(templates)) {
+    const file = pageFileOf(t.path)!;
+    if (file.kind === 'block') blocks[file.name] = t;
+  }
+  blocks.content = { path: KIT.frame, text: '', tokens: [] };
+  const ctx = (name: string): Names => ({ templates: blocks, out, visiting: [name], unknown: 'a merge field or a data source', blockPath: (n) => `${KIT.blocks}${n}.mustache` });
+  const off = new Map<string, Set<string>>(); // path → sources it names whose plugin is off
+  const named = (path: string, tokens: Token[]) => {
+    for (const t of tagsIn(tokens).filter((x) => x[0] === 'name' || x[0] === '#' || x[0] === '^' || x[0] === '>')) {
+      const id = t[0] === '>' ? t[1] : t[1].split('.')[0];
+      if (check.known.includes(id) && !check.offered.includes(id)) off.set(path, (off.get(path) ?? new Set()).add(id));
+    }
+  };
+  for (const t of Object.values(templates)) {
+    const file = pageFileOf(t.path)!;
+    if ((file.kind === 'data' || file.kind === 'block') && !(file.name in top)) {
+      out.problems.push({ path: t.path, what: `is for the data source ${file.name}, which BuildTrack doesn't have. GUIDE.md lists every source; the file is named after the one it lays out.`, stops: true });
+      continue;
+    }
+    named(t.path, t.tokens);
+    if (check.known.includes(file.name) && !check.offered.includes(file.name)) off.set(t.path, (off.get(t.path) ?? new Set()).add(file.name));
+    // a block is drawn inside its source's section, as {{block …}} draws it
+    const frames: Frame[] = file.kind === 'block' ? [{ node: check.schema }, { node: top[file.name] }] : [{ node: check.schema }];
+    scanNames(t.path, t.text, t.tokens, frames, ctx(file.kind === 'block' ? file.name : `${file.kind}:${file.name}`));
+  }
+  for (const t of Object.values(written)) {
+    named(t.path, t.tokens);
+    scanNames(t.path, t.text, t.tokens, [{ node: check.schema }], ctx(`page:${t.path}`));
+  }
+  for (const [path, ids] of off) {
+    for (const id of ids) out.problems.push({ path, what: `uses the data source ${id}, which no feature that's on offers, so it shows nothing until that's turned on.`, stops: false });
+  }
+  return out.problems;
 }

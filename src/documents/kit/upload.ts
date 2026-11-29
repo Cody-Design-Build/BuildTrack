@@ -1,10 +1,12 @@
 // Reads a kit uploaded in Settings → Document templates (the zip Download kit makes, edited):
 // unzips it, finds the kit's folder inside, leaves out what BuildTrack writes fresh for every kit
-// (GUIDE.md, samples/, preview.html), checks the rest (checkBundle) and names every file by its
+// (GUIDE.md, samples/, preview.html), checks the rest (checkBundle, its pages against the data
+// sources of the features that are on) and names every file by its
 // hash, ready to keep as a version. No browser APIs, so the tests run it as the screen does; the
 // screen stores the images and fonts (src/files.ts) and saves the version.
 import { unzipSync } from 'fflate';
-import { checkBundle, type BundleProblem } from '../../core/documents/bundle';
+import type { BundleProblem } from '../../core/documents/bundle';
+import { checkBundle, type CheckSources } from '../../core/documents/check';
 import { MAX_BUNDLE, MAX_BUNDLE_FILE, leftOut, mb, partOf, type BundleInput } from '../../core/documents/bundle-check';
 import { assetType, STANDARD_FONT_FILES, storedFileId, type NewBundleFiles } from '../../core/documents/bundle';
 import { sha256 } from '../../core/documents/sha256';
@@ -26,8 +28,8 @@ function kitRoot(paths: string[]): string {
   return found.slice(0, found.length - marker.length);
 }
 
-/** Unzips and checks a kit. Nothing is kept: a kit whose problems include one that stops is refused. */
-export function readKitZip(zip: Uint8Array): ReadKit {
+/** Unzips and checks a kit, its pages against `sources` (the features that are on). Nothing is kept: a kit whose problems include one that stops is refused. */
+export function readKitZip(zip: Uint8Array, sources?: CheckSources): ReadKit {
   const problems: BundleProblem[] = [];
   if (zip.length > MAX_BUNDLE + MAX_BUNDLE_FILE) return { files: {}, problems: [{ path: '', what: `The zip is ${mb(zip.length)}; a bundle can be at most ${mb(MAX_BUNDLE)}.`, stops: true }] };
   let total = 0;
@@ -58,7 +60,7 @@ export function readKitZip(zip: Uint8Array): ReadKit {
     const path = name.slice(root.length);
     if (leftOut(path)) continue;
     const part = partOf(path);
-    if (part === 'template' || part === 'css') {
+    if (part !== 'asset' && part !== 'unused') {
       try {
         files[path] = decode.decode(bytes).replace(/^﻿/, '');
       } catch {
@@ -68,7 +70,7 @@ export function readKitZip(zip: Uint8Array): ReadKit {
   }
   const input: BundleInput = Object.fromEntries(Object.entries(files).map(([p, c]) => [p, typeof c === 'string' ? c : { size: c.length }]));
   for (const [name, size] of Object.entries(tooBig)) if (name.startsWith(root)) input[name.slice(root.length)] = { size };
-  return { files, problems: [...problems, ...checkBundle(input)] };
+  return { files, problems: [...problems, ...checkBundle(input, sources)] };
 }
 
 /** One image or font to store in the `files` bucket before the version is saved. */

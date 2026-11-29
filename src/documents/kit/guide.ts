@@ -3,22 +3,85 @@
 // templates are really given and cannot fall behind the view.
 import Mustache from 'mustache';
 import type { DocumentKind } from '../../core/documents/kinds';
+import type { DataSource, FieldSchema } from '../../core/documents/data';
+import { MERGE_FIELDS } from '../../core/documents/merge';
 import { renderDocument } from '../render';
 import { documentView, VIEW_SCHEMA, type DocumentViewData } from '../view';
 import { VIEW_ABOUT } from './about';
-import { KIT, samplePath, templatePath } from './layout';
+import { blockPath, dataPagePath, KIT, samplePath, templatePath } from './layout';
 import type { SampleDocument } from './samples';
 
 export interface GuideInput {
   company: string;
   kinds: Pick<DocumentKind, 'id' | 'label' | 'plural'>[];
+  /** The data sources the features that are on offer. */
+  sources: Pick<DataSource, 'id' | 'label' | 'about' | 'fields'>[];
   samples: SampleDocument[];
   /** Every path in the kit. */
   files: string[];
 }
 
-/** Where later versions of BuildTrack add pages, data pages and layouts to the guide. */
-export const LATER = '<!-- BuildTrack: pages, data pages and layouts are described here once they exist -->';
+/** Where later versions of BuildTrack add layouts to the guide. */
+export const LATER = '<!-- BuildTrack: layouts are described here once they exist -->';
+
+/** One row per field of a source or of the merge fields, at every depth: its path (dots between names, [] for each row of a list), its kind and what it holds. */
+export function fieldRows(fields: FieldSchema, at = ''): { path: string; type: string; about: string }[] {
+  return Object.entries(fields).flatMap(([name, f]) => {
+    const path = `${at}${name}`;
+    const row = { path, type: f.type, about: f.about };
+    return f.type === 'text' ? [row] : [row, ...fieldRows(f.fields, `${path}${f.type === 'list' ? '[]' : ''}.`)];
+  });
+}
+const fieldTable = (fields: FieldSchema) => `| Field | Type | What it holds |
+|---|---|---|
+${fieldRows(fields).map((r) => `| \`${r.path}\` | ${r.type} | ${r.about.replace(/\|/g, '\\|')} |`).join('\n')}`;
+
+/** Pages, data pages and blocks: how to write them, and every merge field and source, from their schemas. */
+function pagesSection(files: string[], sources: GuideInput['sources']): string {
+  const pages = files.filter((f) => f.startsWith(KIT.pages) && f.endsWith('.md'));
+  return `## Pages and data pages
+
+Besides documents, a kit draws **pages**: written pages in Markdown, and a **data page** for each kind of data BuildTrack offers (a contract summary, a payment schedule…). Preview them in Settings → Document templates on any real job: **Show** lists the documents, pages and data pages, and **With document** picks the document a page goes with (a payment schedule needs its proposal). \`${KIT.preview}\` shows documents only.
+
+| Path | What it is |
+|---|---|
+| \`${KIT.frame}\` | The frame every page, written or data, is drawn in: the letterhead around it. It places the page with \`{{> content}}\`. |
+| \`${KIT.pageCss}\` | Added to \`${KIT.css}\` on every page. Standard styles the page's words in \`.bd-written\` and each block as \`.bd-block\`. |
+${pages.map((f) => `| \`${f}\` | A written page. |`).join('\n')}
+| \`${KIT.dataPages}<source>.mustache\` | A data page: how a source is laid out on a page of its own. ${sources.length} here, one per source below. |
+| \`${KIT.blocks}<source>.mustache\` | A block: how a source is laid out inside a written page, where it says \`{{block <source>}}\`. |
+
+A kit without one of these files uses Standard's in its place, so a kit made before pages existed still draws every page. To add a page, add \`${KIT.pages}<name>.md\` (its name in lowercase words joined by hyphens).
+
+### Writing a page
+
+A written page is [Markdown](https://commonmark.org/help/): \`# Heading\`, \`## Heading\`, paragraphs, \`**bold**\`, \`*italic*\`, lists (\`-\` or \`1.\`), \`> quotes\` and \`---\`. End a line with \`\\\` to break it without starting a paragraph. HTML isn't drawn: \`<b>\` prints as written. Links and images can't be used (documents are sealed and printed): write an address as words, and put a logo in \`${KIT.frame}\`.
+
+- \`{{customer.name}}\` prints a merge field, and \`{{contract_summary.total}}\` a source's field: every merge field and source is listed below, every value already formatted. A value prints as the words it is: a name typed with \`**\`, \`# \` or \`<b>\` in it can't change the page.
+- \`{{block contract_summary}}\` on a line of its own draws that source's block (\`${blockPath('contract_summary')}\`) there. When the source has nothing to show (a proposal with no payment schedule), the block shows nothing.
+- \`{{#job.start}}…{{/job.start}}\` shows what's between only when the field isn't empty, \`{{^…}}…{{/…}}\` only when it is. On a line of its own, with a blank line before and after, a section tag shows or hides whole paragraphs and headings. \`{{#allowances.items.length}}\` asks whether a list has rows.
+- \`{{! a note }}\` is a note to whoever edits the page; it never prints.
+- The preview warns about every merge field that is empty on the job you're looking at, and about a source whose feature is off.
+
+Upload refuses a page with an unknown merge field or source, a block that isn't alone on its line, a merge field in a link's address, a link or an image, and \`{{{…}}}\`, \`{{&…}}\`, \`{{> …}}\` or \`{{=…=}}\`. A source whose feature is off is only noted: it shows nothing until that feature is on.
+
+### Data pages and blocks
+
+\`${dataPagePath('<source>')}\` and \`${blockPath('<source>')}\` are templates like the documents', with the same rules, and the frame too. They're given the merge fields and every source by its id. A data page opens its source as a section, \`{{#contract_summary}}…{{/contract_summary}}\`, and often uses the block inside, \`{{> contract_summary}}\`. A block is always drawn inside its source's section, so its names are the source's fields: \`{{total}}\` in \`${blockPath('contract_summary')}\` is the contract total. As in documents, inside a list only that list's row's fields can be used.
+
+### Merge fields
+
+${fieldTable(MERGE_FIELDS)}
+
+### Data sources
+
+${sources.map((src) => `#### ${src.label}: \`${src.id}\`
+
+${src.about}
+
+${fieldTable(src.fields)}
+`).join('\n')}`;
+}
 
 type Entry = { [k: string]: unknown; empty?: string; each?: Entry; keys?: Record<string, Entry> };
 /** Each kind of value: the key about.ts words it with, and its name in the guide, one and many. */
@@ -145,7 +208,7 @@ function choiceRows(keys: KeyRow[]): string {
   return [...rows].map(([kinds, paths]) => `| ${paths.join('<br>')} | ${kinds.split(',').map((k) => `\`${k}\``).join(', ')} |`).join('\n');
 }
 
-export function guide({ company, kinds, samples, files }: GuideInput): string {
+export function guide({ company, kinds, sources, samples, files }: GuideInput): string {
   const own = (kind: string) => files.includes(templatePath(kind));
   const fonts = files.filter((f) => f.startsWith(KIT.assets));
   const partials = files.filter((f) => f.startsWith(KIT.templates) && f !== templatePath(KIT.layout) && !kinds.some((k) => f === templatePath(k.id)));
@@ -243,11 +306,12 @@ ${wrapper ?? ''}
 - On screen BuildTrack shows the page in a frame a little narrower than the window. Write a length that grows with the window as \`calc(5 * var(--bd-vw, 1vw))\`, as Standard's padding is, not \`5vw\`: in the frame, \`--bd-vw\` is the window's 1vw.
 - Use only the keys below, where the list says they are. Inside a list's section only that list's item's keys can be used (and those of groups opened inside it): \`{{#meta}}{{name}}{{/meta}}\` is refused, because Mustache would quietly print the document's name on every row.
 
-## Pages, data pages and layouts
+${pagesSection(files, sources)}
+## Layouts
 
 ${LATER}
 
-Not in this version. Later versions of BuildTrack add pages written in Markdown with merge fields, data pages, and layouts that put several into one package, and describe them here. This kit has document layouts only.
+Not in this version. Later versions of BuildTrack add layouts that put a document and pages into one package, and describe them here.
 
 ## Every key
 
