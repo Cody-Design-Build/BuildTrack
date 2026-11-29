@@ -506,6 +506,28 @@ function edit(route: string, change: (body: any) => void) {
   check(unbounded.status === 413 && pulled <= UPLOAD_CHUNK + (3 << 20), `a chunk with no Content-Length is refused once it passes 4 MiB, having read ${pulled} bytes, not all 64 MiB (${unbounded.status})`);
 }
 
+// ---------- Where uploads meet fresh names (#95) ----------
+{
+  tick = 0;
+  deps.throttle = new Throttle();
+  const data = bytesOf(3000, 30);
+  const up = await upload('member', 'id:plans', 'to rename.pdf', data);
+  const id = up.done?.body.entry.id as string;
+  for (const i of office.items) if (i.id === id) i.path = '/Jobs/2243 Lincoln/Plans/renamed after upload.pdf';
+  clock += 61_000; // fresh names asks Dropbox at most once a minute per connection
+  const fresh = await ask('member', { op: 'changes', refs: [{ id, path: up.done?.body.entry.path }] });
+  const seen = fresh.body.changes?.find((c: any) => c.kind === 'seen' && c.file.id === id);
+  check(up.done?.status === 200 && fresh.status === 200 && seen?.file.name === 'renamed after upload.pdf', `a file uploaded here, then renamed in Dropbox, shows its new name through changes (${fresh.status} ${seen?.file.name ?? JSON.stringify(fresh.body).slice(0, 160)})`);
+  deps.throttle = new Throttle();
+  for (let i = 0; i < BURST - 1; i++) await ask('member', { op: 'changes', refs: [] });
+  const lastToken = await ask('member', { op: 'upload', folder: 'id:plans', name: 'shared allowance.pdf', size: 10 });
+  const past = await ask('member', { op: 'upload', folder: 'id:plans', name: 'shared allowance.pdf', size: 10 });
+  const pastChanges = await ask('member', { op: 'changes', refs: [] });
+  check(lastToken.status === 200 && past.status === 429 && pastChanges.status === 429, `changes and uploads share one per-person allowance: ${BURST - 1} changes and an upload, then both refused (${lastToken.status}, ${past.status}, ${pastChanges.status})`);
+  deps.throttle = new Throttle();
+  tick = 2000;
+}
+
 // ---------- Another company, and nothing secret leaves ----------
 {
   const other = await ask('other', { op: 'upload', folder: 'id:plans', name: 'x.pdf', size: 10 });
