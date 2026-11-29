@@ -320,6 +320,66 @@ let since = '';
   check(!refOf('id:contract')?.missing, 'restored: the mark clears');
 }
 
+// ---------- A rename told and lost, then the file deleted or moved out: reported gone, the same either way ----------
+{
+  acct.items.push(
+    { tag: 'file', id: 'id:lr1', path: '/Jobs/Lincoln/LR1.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+    { tag: 'file', id: 'id:lr2', path: '/Jobs/Lincoln/LR2.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+    { tag: 'file', id: 'id:lr3', path: '/Jobs/Lincoln/LR3.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+    { tag: 'file', id: 'id:lr4', path: '/Jobs/Lincoln/LR4.pdf', size: 10, modified: '2026-11-01T00:00:00Z' },
+  );
+  for (const id of ['id:lr1', 'id:lr2', 'id:lr3', 'id:lr4']) db = F.tagFiles(db, [subject(await fact(id))], ['tag-plans']);
+  const before = (id: string) => F.watchedFiles(db).find((f) => f.id === id)!; // what the browser keeps: the path before the rename
+  const norm = (text: string, id: string, name: string) => text.split(id).join('ID').split(name).join('NAME').replace(/"since":"[^"]*"/g, '"since":"S"').replace(/"cursor":"[^"]*"/g, '"cursor":"C"');
+  const callsSince = (from: number, id: string, name: string) => dbx.calls.slice(from).map((c) => norm(`${c.route} ${c.body}`, id, name)).join('\n');
+  const stage = async (a: string, b: string) => {
+    forgetCursors();
+    await refresh();
+    tick();
+    await refresh(); // warm: cursors held, both files checked at their paths
+    dbx.rename(acct, dropboxPath(a), `${a.slice(3).toUpperCase()} renamed.pdf`);
+    dbx.rename(acct, dropboxPath(b), `${b.slice(3).toUpperCase()} renamed.pdf`);
+    tick();
+    const lost = await ask('member', { op: 'changes', refs: [before(a), before(b)] }); // the tab closes before it saves the renames
+    check(changeOf(lost, a)?.kind === 'seen' && changeOf(lost, b)?.kind === 'seen', `the renames of ${a} and ${b} are answered and not saved`);
+    dbx.move(acct, dropboxPath(a), `/Private/${a.slice(3)}.pdf`); // moved out of the chosen folders
+    dbx.remove(acct, dropboxPath(b)); // deleted
+  };
+  const same = async (a: string, b: string, how: string) => {
+    let from = dbx.calls.length;
+    const ra = await ask('member', { op: 'changes', refs: [before(a)] });
+    const ca = callsSince(from, a, a.slice(3).toUpperCase());
+    from = dbx.calls.length;
+    const rb = await ask('member', { op: 'changes', refs: [before(b)] });
+    const cb = callsSince(from, b, b.slice(3).toUpperCase());
+    check(changeOf(ra, a)?.kind === 'gone' && changeOf(rb, b)?.kind === 'gone',
+      `${how}: the browser asking with the path before the rename hears the file is gone, not the remembered rename (${changeOf(ra, a)?.kind ?? 'nothing'}, ${changeOf(rb, b)?.kind ?? 'nothing'})`);
+    const ta = norm(replies.at(-2)!, a, a.slice(3).toUpperCase()), tb = norm(replies.at(-1)!, b, b.slice(3).toUpperCase());
+    check(ta === tb && ca === cb && !/Private/.test(ta), `${how}: moved out and deleted get the same reply after the same Dropbox calls (${ta.slice(0, 160)})`);
+  };
+
+  // the deletions read by a request about other files, then the stale browser asks
+  await stage('id:lr1', 'id:lr2');
+  tick();
+  await ask('member', { op: 'changes', refs: [before('id:a101')] }); // another browser, not watching either file, reads the feed
+  await same('id:lr1', 'id:lr2', 'deletions read by another request first');
+
+  // the deletions read by the stale browser's own request
+  await stage('id:lr3', 'id:lr4');
+  tick();
+  const from = dbx.calls.length;
+  const r = await ask('member', { op: 'changes', refs: [before('id:lr3'), before('id:lr4')] });
+  check(changeOf(r, 'id:lr3')?.kind === 'gone' && changeOf(r, 'id:lr4')?.kind === 'gone' && metadataOf(from).includes('id:lr3') && metadataOf(from).includes('id:lr4'),
+    `deletions read by the same request: both are looked up by id and reported gone (${changeOf(r, 'id:lr3')?.kind ?? 'nothing'}, ${changeOf(r, 'id:lr4')?.kind ?? 'nothing'})`);
+  for (const id of ['id:lr1', 'id:lr3']) dbx.move(acct, dropboxPath(id), `/Jobs/Lincoln/${id.slice(3).toUpperCase()}.pdf`);
+  for (const id of ['id:lr2', 'id:lr4']) {
+    dbx.restore(acct, id);
+    dbx.rename(acct, dropboxPath(id), `${id.slice(3).toUpperCase()}.pdf`);
+  }
+  tick();
+  await refresh();
+}
+
 // ---------- What was found in a chosen folder that can't be reached now is not told from memory ----------
 {
   dbx.rename(acct, dropboxPath('id:photo'), 'Kitchen SECRET.jpg'); // in Customers
