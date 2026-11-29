@@ -15,6 +15,7 @@ Files lets a person see every file BuildTrack stores (bill attachments, bid pack
 - `files-history` the panel's `History` lists each tag and link change to the file, and each undoes on its own.
 - `files-settings` Settings → Files adds, edits and deletes tags (name of at most 40 characters, colour, what it's for), and counts each tag's files from the same list the page shows.
 - `files-on-records` a job's `Files` tab lists the files on its bills, bid packages, bids and signed proposals and the files linked to the job or its documents; a person's or company's `Files` section lists the files on their documents and linked to them; a budget's, invoice's, bill's or bid package's `Files` section lists its attachments and the files linked to it. Each file opens the side panel; `Link a file` links any stored file; `Unlink <file>` removes a link to this record.
+- `files-dropbox` Settings → Files starts with a `Dropbox` card. In a browser-only run (and on previews and the demo) it says `Connect Dropbox on the live app`, and `/files/connected` says the same; neither calls `/api/files`. Connecting, the folder picker, Test and Disconnect need the live app and a real Dropbox; `scripts/files.test.ts` proves them on a fake Dropbox.
 
 ## How to get to it (user POV)
 
@@ -58,6 +59,7 @@ Preconditions:
 - **Files off.** Turn `Files on` off in `/settings?section=plugins`. `bt count --in "navigation:Job sections" --role button --name Files --exact` prints `0` on a job; on `/people?id=p1` and `/bills/bill-j8-1`, `bt count --role list --name Files --exact` prints `0`. Turn it back on: both print `1`.
 - **Bills off, after a reload.** With `favicon.svg` on `Bill 8-1`, turn Bills off in `/settings?section=plugins` (Bids goes off with it), then `bt goto "/jobs?job=j8&tab=files"` and `bt reload`: the tab is empty. Turn Bills back on and reload: the row is back.
 - **Phone.** At 400×800 (a Playwright page) with a file whose name is longer than the screen: the job's Files tab, a company's and a bill's Files section leave the page 400 px wide (the job's table scrolls inside its own box); in `Link a file` the long name truncates inside the dialog; the side panel's `Download` sits above the bottom tab bar; Escape closes the panel (pause a moment after Escape before checking).
+- **Dropbox, browser-only.** `bt goto "/settings?section=files"`: heading `Dropbox` (level 2) above `Tags`, with `Connect Dropbox on the live app`. `bt goto "/files/connected?code=x&state=y"`: heading `Connecting Dropbox` and the same sentence, with `Back to Settings → Files`. `bt errors` reads `none` (no request to `/api/files`).
 - **Proof.** Run `bt goto /files`, `bt reload`, then `bt snapshot --in main --path files/files-list.aria.txt`, `bt screenshot --path files/files-list.png` and `bt errors`.
 
 ## Gotchas
