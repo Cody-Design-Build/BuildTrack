@@ -20,3 +20,15 @@ jobs:
       - run: npm run test:db
       # The agent server: a real MCP client runs every tool on the sample data.
       - run: npm run test:agent
+      # Documents: the Standard templates draw every document exactly as the frozen React renderer,
+      # in the runner's Chrome. A failing run keeps the captures that differ as the document-diffs
+      # artifact (PDFs too: pdftoppm -r 150 -png renders them).
+      - run: npm run test:documents
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: document-diffs
+          path: node_modules/.cache/documents-parity/diffs
+          if-no-files-found: ignore
