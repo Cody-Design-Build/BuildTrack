@@ -12,6 +12,7 @@ export default definePluginBase({
   costEntries: budgetCostEntries,
   scopeGroups: budgetScopeGroups,
   waiting: { unsignedOrders: unsignedBudgets },
+  fileUses: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [{ file: b.signedCopy, record: { collection: 'budgets', id: b.id }, kind: 'Signed proposals and change orders', jobId: b.jobId, partyId: b.partyId, label: budgetLabel(b), href: `/budgets/${b.id}` }] : [])),
   skills: [
     {
       name: 'proposals-and-change-orders',

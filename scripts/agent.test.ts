@@ -4,12 +4,14 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
-import type { Db, PluginChoices } from '../src/data';
+import type { Db, PluginChoices, StoredFile } from '../src/data';
 import { NOTABLE, readyDb, seed } from '../src/seed';
 import { aboutId, deleteNote, editNote, liveLinks, notesAbout, putAbout, putNote, rollUp, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../src/core/notes/notes';
 import type { RecordRef } from '../src/core/notes/types';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import type { PluginBase } from '../src/plugins/sdk';
+import type { BidsDb } from '../src/plugins/bids/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
@@ -1095,6 +1097,64 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const billsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }))).map((x) => x.collection);
   check(!billsOff.includes('bills') && !billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "with Bills off, notes can't be linked to bills or bids (Bids needs Bills), and still can to jobs and invoices");
   check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
+}
+
+// ── The Files page (src/plugins/files/): every stored file through fileUses/v1, under the record that holds it ──
+{
+  const { fileGroups } = await import('../src/plugins/files/files');
+  const { setSignedCopy } = await import('../src/core/money-in/budgets');
+  const { editBid, editPackage } = await import('../src/plugins/bids/bids');
+  type FilesTestDb = Db & BidsDb;
+  const usesFor = (plugins: PluginBase[], d: Db) => plugins.flatMap((p) => p.fileUses?.(d) ?? []);
+  const file = (fileId: string, name: string, uploaded: string, type = 'application/pdf'): StoredFile => ({ fileId, name, type, size: 2048, uploaded });
+
+  const sample = seed() as FilesTestDb;
+  check(usesFor(PLUGIN_BASES, sample).length === 0, 'the sample data holds no files, so a new company sees the Files page empty');
+
+  const bill = sample.bills[0];
+  const bid = sample.bids[0];
+  const pkg = sample.bidPackages.find((p) => p.id === bid.packageId)!;
+  const budget = sample.budgets.find((b) => b.status === 'Approved' || b.status === 'Sent')!;
+  let d: FilesTestDb = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as FilesTestDb;
+  d = editPackage(d, pkg.id, () => ({ attachments: [file('f-plans', 'Plans rev B.pdf', '2026-11-21T09:00:00'), file('f-photo', 'Site photo.jpg', '2026-11-22T09:00:00', 'image/jpeg')] }));
+  d = editBid(d, bid.id, () => ({ attachments: [file('f-quote', 'Quote.pdf', '2026-11-23T09:00:00')] }));
+  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-24T09:00:00')) as FilesTestDb;
+
+  // every StoredFile in the data, found by walking each record (not through the providers)
+  const held: string[] = [];
+  const walk = (v: unknown, at: string) => {
+    if (Array.isArray(v)) v.forEach((x) => walk(x, at));
+    else if (v && typeof v === 'object') {
+      if (typeof (v as { fileId?: unknown }).fileId === 'string') held.push(`${at}|${(v as StoredFile).fileId}`);
+      else Object.values(v).forEach((x) => walk(x, at));
+    }
+  };
+  for (const [collection, list] of Object.entries(d)) if (Array.isArray(list)) list.forEach((r: { id: string }) => walk(r, `${collection}:${r.id}`));
+  const uses = usesFor(PLUGIN_BASES, d);
+  const listed = uses.map((u) => `${u.record.collection}:${u.record.id}|${u.file.fileId}`);
+  check(held.length === 5 && listed.length === held.length && held.every((h) => listed.filter((x) => x === h).length === 1), `every stored file appears exactly once in fileUses, under the record that holds it (${listed.length} of ${held.length})`);
+  const expected: Record<string, [string, string]> = {
+    'f-bill': ['Bills', `/bills/${bill.id}`],
+    'f-plans': ['Bid packages', `/bids/${pkg.id}`],
+    'f-photo': ['Bid packages', `/bids/${pkg.id}`],
+    'f-quote': ['Bids', `/bids/${pkg.id}`],
+    'f-signed': ['Signed proposals and change orders', `/budgets/${budget.id}`],
+  };
+  check(uses.every((u) => expected[u.file.fileId]?.[0] === u.kind && expected[u.file.fileId]?.[1] === u.href), 'each file has its kind and the page of its record');
+  check(uses.find((u) => u.file.fileId === 'f-bill')?.partyId === bill.vendorId && uses.find((u) => u.file.fileId === 'f-signed')?.jobId === budget.jobId, "a bill's file names its vendor, a signed copy its job");
+
+  const inUse = [...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.filesInUse?.(d) ?? []);
+  check(JSON.stringify([...new Set(uses.map((u) => u.file.fileId))].sort()) === JSON.stringify([...new Set(inUse)].sort()), 'the files listed are exactly the files kept (filesInUse)');
+
+  const bidsOff = usesFor(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })), d).map((u) => u.file.fileId).sort();
+  check(JSON.stringify(bidsOff) === JSON.stringify(['f-bill', 'f-signed']), "with Bids off, its packages' and bids' files aren't listed, and the bill's and signed copy still are");
+
+  const jobName = d.jobs.find((j) => j.id === pkg.jobId)!.name;
+  const byJob = fileGroups(d, uses, jobName.toUpperCase());
+  check(byJob.some((g) => g.kind === 'Bid packages' && g.uses.length === 2 && g.uses[0].file.fileId === 'f-photo'), `search finds files by their job's name, any case, newest first ("${jobName}")`);
+  const byName = fileGroups(d, uses, 'lien');
+  check(byName.length === 1 && byName[0].kind === 'Bills' && byName[0].uses[0].file.fileId === 'f-bill', 'search finds a file by its name');
+  check(JSON.stringify(fileGroups(d, uses).map((g) => g.kind)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && fileGroups(d, uses, 'no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
 }
 
 // ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──

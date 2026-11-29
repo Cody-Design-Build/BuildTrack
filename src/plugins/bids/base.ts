@@ -34,6 +34,10 @@ export default definePluginBase<BidsDb>({
   whyNotUndo: whyNotUndoAward,
   afterUndo: dropUnawardedBills,
   costEntries: bidCostEntries,
+  fileUses: (db) => [
+    ...db.bidPackages.flatMap((p) => p.attachments.map((file) => ({ file, record: { collection: 'bidPackages', id: p.id }, kind: 'Bid packages', jobId: p.jobId, label: p.title, href: `/bids/${p.id}` }))),
+    ...db.bids.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bids', id: b.id }, kind: 'Bids', jobId: b.jobId, partyId: b.vendorId, label: `Bid from ${partyName(db, b.vendorId) || 'a vendor'}`, href: `/bids/${b.packageId}` }))),
+  ],
   filesInUse: (db) => [...db.bidPackages.flatMap((p) => p.attachments), ...db.bids.flatMap((b) => b.attachments)].map((f) => f.fileId),
   // drop their invites, but keep an awarded bid (it backs a commitment and bills)
   removeParty: (d, id) => ({

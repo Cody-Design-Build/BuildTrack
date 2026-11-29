@@ -7,9 +7,9 @@
 // To change how something works, change (or replace) its plugin. See src/plugins/README.md.
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { Account, Db, Job } from '../data';
+import type { Account, Db, Job, StoredFile } from '../data';
 import type { Payable } from '../core/payable';
-import type { Notable } from '../core/notes/types';
+import type { Notable, RecordRef } from '../core/notes/types';
 import type { RecordChange } from '../core/history/types';
 import type { ChangeToUndo } from '../core/history/undo';
 
@@ -119,6 +119,20 @@ export interface ScopeLine {
   cost: number; // our cost, never shown to bidders
 }
 
+/**
+ * Contract fileUses/v1: a stored file one of a plugin's records holds (a bill's attachment, a
+ * proposal's signed copy), for the Files page. One entry per file per record.
+ */
+export interface FileUse {
+  file: StoredFile;
+  record: RecordRef;
+  kind: string; // the kind of record, plural, which the Files page groups by: 'Bills'
+  jobId?: string;
+  partyId?: string; // the vendor or customer
+  label: string; // the record's name, e.g. 'Bill 1042'
+  href: string; // its page
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -211,6 +225,8 @@ export interface Plugin<D extends Db = Db> {
   jobProgress?(db: D, jobId: string): number | undefined;
   /** Its kinds of record that take notes, and whether each takes an About (src/core/notes/). */
   notable?: Notable[];
+  /** fileUses/v1: the stored files its records hold, one entry per file per record. */
+  fileUses?(db: D): FileUse[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.

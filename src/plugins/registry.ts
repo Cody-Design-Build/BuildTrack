@@ -5,7 +5,7 @@
 // sees the same modules. <PluginChoicesSync> in main.tsx passes them in here.
 import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
-import type { CostEntry, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
+import type { CostEntry, FileUse, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
@@ -125,6 +125,11 @@ export function waiting(db: Db, list: WaitingList): WaitingItem[] | undefined {
 /** Every scope/v1 group for a job, from the plugins that are on. */
 export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
   return on().flatMap((p) => p.scopeGroups?.(db, jobId) ?? []);
+}
+
+/** Every fileUses/v1 entry from the plugins that are on: each stored file, once per record that holds it. */
+export function fileUses(db: Db): FileUse[] {
+  return on().flatMap((p) => p.fileUses?.(db) ?? []);
 }
 
 /** How far along a job is: what a plugin that's on says (the schedule), otherwise the job's own figure. */
