@@ -3,7 +3,7 @@
 //
 // Each change has a reason function beside it (whyNot…): '' when it's allowed, otherwise why
 // not. The change returns the data unchanged when there is a reason, and names itself for history.
-import type { Db, StoredFile } from '../../data';
+import { isLinked, type Db, type StoredFile } from '../../data';
 import type { FileUse } from '../sdk';
 import type { Notable, RecordRef } from '../../core/notes/types';
 import { recordOf, sameRef } from '../../core/notes/notes';
@@ -45,10 +45,14 @@ export const subjectOf = (e: FileEntry): FileSubject => ({ id: e.ref, name: e.fi
 /** The FileRef of a Dropbox file the Files service listed: its last-known facts. */
 export const refOf = (f: DropboxFile): FileRef => ({ id: dropboxRefId(f.id), name: f.name, path: f.path, size: f.size, modified: f.modified });
 
-/** The data with a FileRef for each annotated subject that brings facts and has none yet. An existing one is left as it is. */
+/**
+ * The data with a FileRef for each annotated subject that brings Dropbox's facts and has none yet.
+ * An existing one is left as it is. A file known only from an attachment brings no path, so it gets
+ * none until Dropbox shows it (refreshRefs).
+ */
 function withRefs(db: FilesDb, files: FileSubject[]): FilesDb {
   const have = new Set(db.fileRefs.map((r) => r.id));
-  const fresh = once(files).flatMap((f) => (f.ref && f.ref.id === f.id && !have.has(f.id) ? [f.ref] : []));
+  const fresh = once(files).flatMap((f) => (f.ref && f.ref.id === f.id && f.ref.path && !have.has(f.id) ? [f.ref] : []));
   return fresh.length ? { ...db, fileRefs: [...db.fileRefs, ...fresh] } : db;
 }
 
@@ -218,6 +222,13 @@ export function typeOf(name: string): string {
   return IMAGE_TYPES[ext] ?? (ext === 'pdf' ? 'application/pdf' : '');
 }
 const asStored = (r: FileRef): StoredFile => ({ fileId: r.id, name: r.name, type: typeOf(r.name), size: r.size, uploaded: r.modified });
+/**
+ * A Dropbox file to keep on a record instead of an upload (Link from Files): the StoredFile this
+ * page draws for it, so its id is its id here ('dropbox:id:…') and it is one file everywhere.
+ */
+export const linkedFile = (f: DropboxFile): StoredFile => asStored(refOf(f));
+/** A linked attachment's facts when no FileRef has them: what the record kept when it was picked. */
+const factsOf = (f: StoredFile): FileRef => ({ id: f.fileId, name: f.name, path: '', size: f.size, modified: f.uploaded });
 
 /** A Dropbox file the Files service listed, with its tags and links when it has any (from `entries`), drawn from what Dropbox says now. */
 export function dropboxEntry(annotated: Map<string, FileEntry>, f: DropboxFile): FileEntry {
@@ -246,9 +257,9 @@ export function refreshRefs(db: FilesDb, seen: FileRef[]): FilesDb {
  * exist and whose kind takes links while its plugin is on (`notable`). The one place the page and
  * Settings read files from, so their counts agree. Taggings and links of a file no record holds now
  * (its attachment removed, or its plugin off), and taggings of a deleted tag, are kept in the data,
- * so undoing the removal brings them back, and ignored here. A Dropbox file is listed while it has
- * a tag or a link to a record that exists, by its last-known facts (fileRefs; by its id when it
- * has none).
+ * so undoing the removal brings them back, and ignored here. A Dropbox file is listed while a
+ * record holds it (a linked attachment) or it has a tag or a link to a record that exists, by its
+ * last-known facts (fileRefs; else what the attachment kept; else its id).
  */
 export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): FileEntry[] {
   const order = new Map(db.fileTags.map((t, i) => [t.id, i]));
@@ -264,22 +275,24 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
     if (!links.has(l.file)) links.set(l.file, []);
     links.get(l.file)!.push(l);
   }
+  const refs = new Map(db.fileRefs.map((r) => [r.id, r]));
+  const sortedTags = (ref: string) => (tagsOf.get(ref) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   const entries = new Map<string, FileEntry>();
   for (const u of uses) {
-    const e = entries.get(u.file.fileId);
+    // a linked attachment is its Dropbox file: one entry with that file's tags and links
+    const linked = isLinked(u.file.fileId);
+    const ref = linked ? u.file.fileId : storedRefId(u.file.fileId);
+    const e = entries.get(ref);
     if (e) e.places.push(u);
-    else {
-      const ref = storedRefId(u.file.fileId);
-      const tags = (tagsOf.get(ref) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-      entries.set(u.file.fileId, { file: u.file, ref, tags, places: [u] });
-    }
+    else if (linked) {
+      const facts = refs.get(ref) ?? factsOf(u.file);
+      entries.set(ref, { file: asStored(facts), ref, tags: sortedTags(ref), places: [u], dropbox: facts });
+    } else entries.set(ref, { file: u.file, ref, tags: sortedTags(ref), places: [u] });
   }
-  const refs = new Map(db.fileRefs.map((r) => [r.id, r]));
   for (const id of new Set([...tagsOf.keys(), ...links.keys()])) {
-    if (!isDropbox(id)) continue;
+    if (!isDropbox(id) || entries.has(id)) continue;
     const facts = refs.get(id) ?? { id, name: id.slice('dropbox:'.length), path: '', size: 0, modified: '' };
-    const tags = (tagsOf.get(id) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-    entries.set(id, { file: asStored(facts), ref: id, tags, places: [], dropbox: facts });
+    entries.set(id, { file: asStored(facts), ref: id, tags: sortedTags(id), places: [], dropbox: facts });
   }
   for (const e of entries.values()) {
     for (const l of links.get(e.ref) ?? []) {

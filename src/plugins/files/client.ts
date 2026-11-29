@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react';
 import { cloud, currentCompany } from '../../cloud';
 import { useIsAdmin } from '../../lib/useIsAdmin';
-import type { FilesError, FilesOp, FilesReply, FilesRequest } from '../../files-server/api';
+import type { FilesError, FilesOp, FilesReply, FilesRequest, ListReply, SearchReply } from '../../files-server/api';
 
 /** Development against the fake Dropbox (`vite --mode dropbox`), only in the dev server. */
 export const DEV_DROPBOX = import.meta.env.DEV && import.meta.env.MODE === 'dropbox';
@@ -42,6 +42,43 @@ export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { o
     throw new FilesFailure(err?.error ?? 'unavailable', err?.error_description || `The Files service answered ${res.status}.`);
   }
   return body as FilesReply<O>;
+}
+
+const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFailure('unavailable', e instanceof Error ? e.message : String(e)));
+
+/** A folder's listing (`folder` '': the chosen folders), asked for again when the folder or `tries` changes; no reply yet while it's on its way. */
+export function useListing(folder: string, tries = 0): { folder: string; reply?: ListReply; failure?: FilesFailure } | undefined {
+  const [listing, setListing] = useState<{ folder: string; reply?: ListReply; failure?: FilesFailure }>();
+  useEffect(() => {
+    let live = true;
+    setListing({ folder });
+    askFiles({ op: 'list', folder }).then((reply) => live && setListing({ folder, reply }), (e) => live && setListing({ folder, failure: asFailure(e) }));
+    return () => {
+      live = false;
+    };
+  }, [folder, tries]);
+  return listing;
+}
+
+/** Search waits this long after typing stops. */
+const SEARCH_DELAY = 350;
+
+/** Matches for `query` in the chosen folders, a moment after typing stops; undefined under 2 characters. */
+export function useSearch(query: string): { q: string; reply?: SearchReply; failure?: FilesFailure } | undefined {
+  const [found, setFound] = useState<{ q: string; reply?: SearchReply; failure?: FilesFailure }>();
+  useEffect(() => {
+    if (query.length < 2) return setFound(undefined);
+    let live = true;
+    const wait = setTimeout(() => {
+      setFound({ q: query });
+      askFiles({ op: 'search', query }).then((reply) => live && setFound({ q: query, reply }), (e) => live && setFound({ q: query, failure: asFailure(e) }));
+    }, SEARCH_DELAY);
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [query]);
+  return query.length < 2 ? undefined : found;
 }
 
 /**

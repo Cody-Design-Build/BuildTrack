@@ -7,9 +7,9 @@ import { ChevronRight, ExternalLink } from 'lucide-react';
 import { useStoreOf } from '../../store';
 import { fileSize } from '../../files';
 import { fmtDate, plural } from '../../model';
-import type { DropboxEntry, DropboxFile, Folder, ListReply, SearchReply } from '../../files-server/api';
+import type { DropboxEntry, DropboxFile, Folder, ListReply } from '../../files-server/api';
 import { Link } from 'react-router-dom';
-import { askFiles, FilesFailure, useFilesAdmin } from './client';
+import { useFilesAdmin, useListing, useSearch } from './client';
 import { dropboxEntry, refOf, refreshRefs, type FileEntry } from './files';
 import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
@@ -19,10 +19,6 @@ import { dropboxWebUrl, Thumb, useThumbnails } from './dropbox';
 
 /** Rows drawn per group until Show all. */
 const GROUP_ROWS = 50;
-/** Search waits this long after typing stops. */
-const SEARCH_DELAY = 350;
-
-const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFailure('unavailable', e instanceof Error ? e.message : String(e)));
 const isFile = (e: DropboxEntry): e is DropboxFile => e.kind === 'file';
 /** Dropbox's own id of a listed file ('id:…'). */
 const dropboxId = (e: FileEntry) => e.ref.slice('dropbox:'.length);
@@ -36,38 +32,18 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
   const [trail, setTrail] = useState<Folder[]>([]);
   const at = trail[trail.length - 1];
   const [tries, setTries] = useState(0);
-  const [listing, setListing] = useState<{ folder: string; reply?: ListReply; failure?: FilesFailure }>();
-  const [found, setFound] = useState<{ q: string; reply?: SearchReply; failure?: FilesFailure }>();
+  const listing = useListing(at?.id ?? '', tries);
+  const query = q.trim();
+  const found = useSearch(query);
   const [chosen, setChosen] = useState<string[]>([]);
   const [shown, setShown] = useState('');
   const [open, setOpen] = useState(false);
   const [whole, setWhole] = useState<string[]>([]);
 
   useEffect(() => {
-    let live = true;
-    const folder = at?.id ?? '';
-    setListing({ folder });
     setChosen([]);
     setWhole([]);
-    askFiles({ op: 'list', folder }).then((reply) => live && setListing({ folder, reply }), (e) => live && setListing({ folder, failure: asFailure(e) }));
-    return () => {
-      live = false;
-    };
   }, [at?.id, tries]);
-
-  const query = q.trim();
-  useEffect(() => {
-    if (query.length < 2) return setFound(undefined);
-    let live = true;
-    const wait = setTimeout(() => {
-      setFound({ q: query });
-      askFiles({ op: 'search', query }).then((reply) => live && setFound({ q: query, reply }), (e) => live && setFound({ q: query, failure: asFailure(e) }));
-    }, SEARCH_DELAY);
-    return () => {
-      live = false;
-      clearTimeout(wait);
-    };
-  }, [query]);
 
   const searching = query.length >= 2;
   const now = searching ? found : listing;

@@ -5,6 +5,7 @@ import { FilesPage } from './FilesPage';
 import { FileSettings } from './FileSettings';
 import { Connected } from './Connected';
 import { DocFiles, JobFiles, PartyFiles } from './RecordFiles';
+import { dropboxSource } from './PickFile';
 
 export default definePlugin({
   ...base,
@@ -14,4 +15,5 @@ export default definePlugin({
   partySections: [{ id: 'files', order: 5, component: PartyFiles }],
   recordSections: [{ id: 'files', order: 5, component: DocFiles }],
   settingsPages: [{ id: 'files', label: 'Files', icon: Folder, order: 45, component: FileSettings }],
+  attachmentSources: [dropboxSource],
 });
