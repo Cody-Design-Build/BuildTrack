@@ -70,6 +70,17 @@ check((await cli(['call'])).code === 2, 'call without a tool exits 2');
 check((await cli(['call', 'company_overview', '--json', '[1]'])).code === 2, 'call with --json that is not an object exits 2');
 check((await cli(['login'])).code === 2, 'the first login without --url exits 2');
 
+// ---------- The docs name every command, and each one explains itself ----------
+const docs = readFileSync('docs/agents.md', 'utf8');
+const section = docs.slice(docs.indexOf('\n## Command line'), docs.indexOf('\n## ', docs.indexOf('\n## Command line') + 1));
+const documented = [...new Set([...section.matchAll(/`buildtrack ([a-z]+)/g)].map((m) => m[1]))];
+const offered = [...new Set([...(await cli(['help'])).stdout.matchAll(/^ {2}buildtrack ([a-z]+)/gm)].map((m) => m[1]))];
+check(documented.length >= 9 && offered.every((c) => documented.includes(c)), `docs/agents.md's Command line section names every command (${documented.join(', ')})`);
+for (const c of documented) {
+  const [flag, word] = [await cli([c, '--help']), await cli(['help', c])];
+  check(flag.code === 0 && word.code === 0 && flag.stdout.includes(`buildtrack ${c}`) && word.stdout === flag.stdout, `${c} --help and help ${c} explain it (exit 0)`);
+}
+
 // ---------- Login by pasted code (no browser) ----------
 let codePage = '';
 const pasted = await cli(['login', '--url', app, '--name', 'build server', '--no-browser'], {
@@ -217,6 +228,9 @@ const kept = await stopped(exportDir);
 check(kept.code !== 0 && JSON.stringify([...filesIn(exportDir)]) === JSON.stringify([...second]), '…and leaves an earlier export as it was');
 const reruns = [await cli(['export', halfDir]), await cli(['export', exportDir])];
 check(reruns.every((r) => r.code === 0) && !readdirSync(home).some((f) => /\.(export|old)-\d+$/.test(f)), 'the next export succeeds and clears what the killed one left');
+
+const nested = join(home, 'backups/weekly/buildtrack');
+check((await cli(['export', nested])).code === 0 && existsSync(join(nested, 'manifest.json')), 'export makes the folders above the export folder when they are missing');
 
 const otherDir = join(home, 'other');
 mkdirSync(otherDir);

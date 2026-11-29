@@ -123,6 +123,8 @@ Don't like how a module works? Change that module or replace it, without touchin
 
 **Skills you can read and change.** Agents also get your company's **skills**: short written guides to how you bill, level bids or cost a job. BuildTrack and each plugin come with some. Change them in **Settings → Agents** to fit how you work, or add your own, or just ask an agent to change one. See [AI agents and skills](docs/agents.md).
 
+**A command line for scripts and scheduled jobs.** `buildtrack` runs the same tools from a terminal, signed in once as you: read and export the company's data, call any tool, and see or undo what a run changed. Each login is its own connection you can disconnect in Settings, and history shows its changes as the command line's, with the label the run gave. See [Command line](docs/agents.md#command-line).
+
 **Change BuildTrack itself** with an AI coding agent such as Claude Code or Codex. Describe what your company needs in plain words; the agent makes the change and you check it before your team sees it.
 
 - **[AGENTS.md](AGENTS.md)** walks any agent through the code, the data and the release process.

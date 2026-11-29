@@ -71,6 +71,7 @@ export function startExport(dir: string): ExportFolder {
   const sibling = (kind: 'export' | 'old') => join(parent, `.${base}.${kind}-${process.pid}`);
   // what an export that was killed left behind: its pid no longer runs
   const leftover = new RegExp(`^\\.${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(export|old)-(\\d+)$`);
+  mkdirSync(parent, { recursive: true }); // export ~/backups/buildtrack makes ~/backups too
   for (const f of readdirSync(parent)) {
     const m = f.match(leftover);
     if (m && !alive(Number(m[2]))) rmSync(join(parent, f), { recursive: true, force: true });
