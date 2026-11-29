@@ -637,6 +637,23 @@ async function appPrints(browser, base) {
     await ctx.close();
   }
 
+  // Print / PDF with Inter's files taking 2 s, the browser's cache off: it waits for them.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const p = await ctx.newPage();
+    await p.goto(`${base}/`);
+    await p.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
+    await (await ctx.newCDPSession(p)).send('Network.setCacheDisabled', { cacheDisabled: true });
+    let held = 0;
+    await ctx.route(/\.woff2$/, async (r) => { held++; await new Promise((x) => setTimeout(x, 2000)); await r.continue().catch(() => {}); });
+    await openPage(p, appDocs[0].route, null);
+    await p.getByRole('heading', { level: 1 }).first().waitFor();
+    const t0 = performance.now();
+    const got = await printed(p);
+    out.push([`Print / PDF with Inter's files taking 2 s waits for them (${held} held, print() after ${((performance.now() - t0) / 1000).toFixed(1)} s): it prints in Inter, every font it asked for loaded`, !!got.html && got.inter && got.fonts.every((f) => f.endsWith(' loaded')), got.html ? got.fonts.join(', ') || 'no fonts' : `nothing printed: ${got.said}`]);
+    await ctx.close();
+  }
+
   // Print / PDF with Inter's files failing: it must say so, and not print.
   {
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
