@@ -256,8 +256,9 @@ async function compare(page, mode, ref, name, url, tmp) {
   return { px };
 }
 
+// Captures wait on Chrome more than they use a core, so even a 4-core runner keeps 8 busy.
 let next = 0;
-await Promise.all(Array.from({ length: Math.min(8, os.cpus().length) }, async (_, w) => {
+await Promise.all(Array.from({ length: 8 }, async (_, w) => {
   const tmp = fs.mkdtempSync(path.join(tmpRoot, `w${w}-`));
   const tabs = await Promise.all(contexts.map((c) => c.newPage()));
   while (next < docs.length) {
