@@ -8,7 +8,7 @@ import type { QuickAddItem } from '../plugins/sdk';
 const BUILT_IN: QuickAddItem[] = [
   { id: 'job', label: 'Job', icon: Wrench, order: 10, component: JobForm },
   { id: 'person', label: 'Person', icon: User, order: 30, component: PersonForm },
-  { id: 'account', label: 'Account', icon: Building2, order: 40, component: AccountForm },
+  { id: 'account', label: 'Company', icon: Building2, order: 40, component: AccountForm },
 ];
 
 /** Home's New menu: the core records, and whatever plugins that are on add (`quickAdd`). */

@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Banknote, Lock, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { DocNotFound, DocPage } from '../../components/DocPage';
+import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
+import { jobHref } from '../../urls';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { useRememberedChoice } from '../../components/DocLayout';
@@ -50,7 +52,8 @@ export default function InvoiceDetail() {
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
   const invoice = db.invoices.find((x) => x.id === id);
-  if (!invoice) return <DocNotFound noun="Invoice" list="/invoices" listLabel="invoices" />;
+  const crumbItems = useJobRecordCrumb(invoice?.jobId ?? '', invoice ? invoiceLabel(invoice) : 'Invoice');
+  if (!invoice) return <DocNotFound noun="Invoice" list="/money?tab=invoices" listLabel="invoices" />;
   const job = L.job.get(invoice.jobId);
   const editable = isInvoiceEditable(invoice);
   const t = invoiceTotals(db, invoice, byBudget);
@@ -88,12 +91,12 @@ export default function InvoiceDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${invoiceLabel(invoice)}? This draft will be removed.`)) return;
     update((d) => deleteInvoice(d, id));
-    nav(`/jobs?job=${invoice.jobId}&tab=invoices`);
+    nav(jobHref(invoice.jobId, 'billing'), { replace: true });
   };
 
   return (
     <DocPage
-      crumb={job?.name ?? 'Invoice'}
+      crumb={<Breadcrumb items={crumbItems} />}
       title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
       docTitle={`Invoice ${invoice.number}${invoice.title ? ` - ${invoice.title}` : ''}`}
       record={{ collection: 'invoices', id: invoice.id }}
@@ -103,7 +106,7 @@ export default function InvoiceDetail() {
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
       }
-      back={{ to: `/jobs?job=${invoice.jobId}&tab=invoices`, label: `${job?.name ?? 'Job'} invoices` }}
+      back={{ to: jobHref(invoice.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
       status={
         <>
           <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />

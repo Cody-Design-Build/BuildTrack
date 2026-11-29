@@ -1,5 +1,6 @@
 import type { Job, JobLink } from '../../data';
 import { partyName } from '../../model';
+import { jobHref } from '../../urls';
 import { definePluginBase } from '../sdk';
 import { defineSource, text } from '../../core/documents/data';
 import { customerOf, partyFields } from '../../core/documents/merge';
@@ -34,7 +35,7 @@ export default definePluginBase({
   core: true,
   collections: ['jobs', 'jobLinks'],
   dataSources: [jobSummary],
-  notable: [{ collection: 'jobs', about: true, label: (j: Job) => j.name, href: (j) => `/jobs?job=${j.id}` }],
+  notable: [{ collection: 'jobs', about: true, label: (j: Job) => j.name, href: (j) => jobHref(j.id) }],
   // a job link has no name of its own: say who it puts on which job
   describe: (e, db) => {
     if (e.collection !== 'jobLinks') return undefined;

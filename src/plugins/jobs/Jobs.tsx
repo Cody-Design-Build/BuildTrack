@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, ChevronDown, ChevronRight, ArrowRight, User, MapPin, Columns3, List, Eye, EyeOff } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
@@ -8,7 +8,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money } from '../../model';
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
-import JobDetail from './JobDetail';
+import { jobHref, normalizeJobTab } from '../../urls';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -16,11 +16,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusDot } from '../../components/Status';
 
-function JobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
+function JobCard({ job }: { job: Job }) {
   const L = useLookups();
   const { update } = useStore();
   const [open, setOpen] = useState(false);
   const customer = L.customers(job.id)[0];
+  const href = jobHref(job.id);
   return (
     <div
       className="group/card shrink-0 cursor-grab rounded-lg border bg-card p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing"
@@ -28,13 +29,12 @@ function JobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
       onDragStart={(e) => e.dataTransfer.setData('text/plain', job.id)}
     >
       <div className="flex items-start gap-2">
-        <button
-          type="button"
-          onClick={onOpen}
+        <Link
+          to={href}
           className="min-w-0 flex-1 text-left text-sm font-semibold leading-snug text-foreground outline-none hover:text-primary focus-visible:text-primary"
         >
           {job.name}
-        </button>
+        </Link>
         <Button
           variant="ghost"
           size="icon"
@@ -65,13 +65,12 @@ function JobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
         <span className="text-sm font-semibold tabular-nums text-foreground">
           {job.total ? money(job.total) : <span className="font-normal text-muted-foreground">No total yet</span>}
         </span>
-        <button
-          type="button"
-          onClick={onOpen}
+        <Link
+          to={href}
           className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground opacity-0 transition-opacity hover:text-primary focus-visible:opacity-100 group-hover/card:opacity-100"
         >
           Open <ArrowRight className="size-3" />
-        </button>
+        </Link>
       </div>
       {open && (
         <div className="mt-3 border-t pt-3">
@@ -100,22 +99,39 @@ function JobCard({ job, onOpen }: { job: Job; onOpen: () => void }) {
 export default function Jobs() {
   const { db, update } = useStore();
   const L = useLookups();
+  const nav = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [q, setQ] = useState(params.get('q') ?? '');
-  const [view, setView] = useState<'kanban' | 'list'>('kanban');
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
   const [creating, setCreating] = useState<JobStatus | null>(null);
   const [over, setOver] = useState<string>('');
 
+  const legacyJob = params.get('job');
   useEffect(() => {
     if (params.get('new')) {
       setCreating('Lead');
-      params.delete('new');
-      setParams(params, { replace: true });
+      setParams((p) => {
+        p.delete('new');
+        return p;
+      }, { replace: true });
     }
-  }, [params, setParams, db.jobs]);
+  }, [params, setParams]);
+
+  // Old links (/jobs?job=j2&tab=invoices) redirect to real job addresses (/jobs/j2/billing).
+  if (legacyJob) {
+    return <Navigate to={jobHref(legacyJob, normalizeJobTab(params.get('tab')))} replace />;
+  }
+
+  const q = params.get('q') ?? '';
+  const view: 'kanban' | 'list' = params.get('view') === 'list' ? 'list' : 'kanban';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
 
   const needle = q.trim().toLowerCase();
   const jobs = db.jobs.filter((j) => {
@@ -125,9 +141,6 @@ export default function Jobs() {
   });
   const move = (id: string, status: JobStatus) => update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
   const columns = JOB_STATUSES.filter((s) => !hideEmpty || jobs.some((j) => j.status === s.name));
-  const openJob = (j: Job) => setParams({ job: j.id });
-  const current = db.jobs.find((j) => j.id === params.get('job'));
-  if (current) return <JobDetail key={current.id} job={current} />;
 
   return (
     <div className="page fill">
@@ -140,7 +153,7 @@ export default function Jobs() {
         }
       />
       <div className="flex flex-col gap-2 px-4 pb-4 sm:flex-row sm:items-center sm:px-6">
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
+        <Tabs value={view} onValueChange={(v) => setParam('view', v === 'list' ? 'list' : '')}>
           <TabsList>
             <TabsTrigger value="kanban">
               <Columns3 /> Board
@@ -150,7 +163,7 @@ export default function Jobs() {
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <SearchInput value={q} onChange={setQ} placeholder="Search jobs" className="w-auto flex-1" />
+        <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
         {view === 'kanban' && (
           <Button variant="outline" className={cn('sm:ml-auto', hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
             {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
@@ -196,7 +209,7 @@ export default function Jobs() {
                 {!isCollapsed && (
                   <div className="k-body">
                     {list.map((j) => (
-                      <JobCard key={j.id} job={j} onOpen={() => openJob(j)} />
+                      <JobCard key={j.id} job={j} />
                     ))}
                     {list.length === 0 && <div className="k-empty">Drop jobs here</div>}
                   </div>
@@ -219,7 +232,7 @@ export default function Jobs() {
             </thead>
             <tbody>
               {jobs.map((j) => (
-                <tr key={j.id} onClick={() => openJob(j)} className="clickable">
+                <tr key={j.id} onClick={() => nav(jobHref(j.id))} className="clickable">
                   <td className="font-medium text-foreground">{j.name}</td>
                   <td className="text-muted-foreground">{L.customerName(j.id)}</td>
                   <td className="text-muted-foreground">{j.address}</td>

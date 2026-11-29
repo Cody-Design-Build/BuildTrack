@@ -1,24 +1,23 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { Mail, MapPin, Pencil, Phone, Plus, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
-import { PageHeader } from '../../components/Layout';
+import { Page, PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
-import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
+import { Empty, InfoLine, Row, Section } from '../../components/Detail';
+import { Breadcrumb, SmartBack } from '../../navigation';
+import { contactHref, jobHref } from '../../urls';
 import { useSlot } from '../registry';
 import { PartyDocuments } from './PartyDocuments';
-import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
 import type { Account, JobLink, Membership } from '../../data';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { StatusDot } from '../../components/Status';
 
-function AccountDetail({ account }: { account: Account }) {
+export function CompanyDetail({ account }: { account: Account }) {
   const L = useLookups();
   const party = L.party.get(account.id)!;
   const [editing, setEditing] = useState(false);
@@ -27,7 +26,7 @@ function AccountDetail({ account }: { account: Account }) {
   const [newJob, setNewJob] = useState(false);
   const members = [...(L.membersOf.get(account.id) ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary));
   const links = L.linksByParty.get(account.id) ?? [];
-  // jobs its people are on without the account itself being linked, e.g. a vendor's estimator
+  // jobs its people are on without the company itself being linked, e.g. a vendor's estimator
   const linkedJobs = new Set(links.map((l) => l.jobId));
   const viaPeople = members.flatMap((m) => (L.linksByParty.get(m.personId) ?? []).filter((l) => !linkedJobs.has(l.jobId)));
   const actions = useSlot('partyActions');
@@ -37,7 +36,15 @@ function AccountDetail({ account }: { account: Account }) {
   return (
     <div className="page scroll">
       <PageHeader
-        crumb="Accounts"
+        crumb={
+          <Breadcrumb
+            items={[
+              { label: 'Contacts', to: '/contacts' },
+              { label: 'Companies', to: '/contacts?tab=companies' },
+              { label: account.name },
+            ]}
+          />
+        }
         title={account.name}
         record={{ collection: 'accounts', id: account.id }}
         actions={
@@ -51,7 +58,7 @@ function AccountDetail({ account }: { account: Account }) {
         }
       />
       <div className="detail">
-        <BackLink to="/accounts">All accounts</BackLink>
+        <SmartBack fallback={{ to: '/contacts?tab=companies', label: 'Contacts · Companies' }} className="mb-4" />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4">
             <Card className="items-center gap-3 px-5 py-6 text-center">
@@ -102,7 +109,7 @@ function AccountDetail({ account }: { account: Account }) {
                 return (
                   <Row key={l.id}>
                     <StatusDot status={job.status} />
-                    <Link to={`/jobs?job=${job.id}`} className="min-w-0 truncate text-sm font-medium text-foreground hover:text-primary">{job.name}</Link>
+                    <Link to={jobHref(job.id)} className="min-w-0 truncate text-sm font-medium text-foreground hover:text-primary">{job.name}</Link>
                     <span className="hidden truncate text-sm text-muted-foreground sm:inline">{job.status}</span>
                     <RoleBadge role={l.role} className="ml-auto" />
                     <Button size="icon" variant="ghost" className="size-8 text-muted-foreground" aria-label="Edit role" onClick={() => setJobLink(l)}><Pencil /></Button>
@@ -118,7 +125,7 @@ function AccountDetail({ account }: { account: Account }) {
                     return (
                       <Row key={l.id}>
                         <StatusDot status={job.status} />
-                        <Link to={`/jobs?job=${job.id}`} className="min-w-0 truncate text-sm text-foreground hover:text-primary">{job.name}</Link>
+                        <Link to={jobHref(job.id)} className="min-w-0 truncate text-sm text-foreground hover:text-primary">{job.name}</Link>
                         <span className="ml-auto truncate text-xs text-muted-foreground">{L.party.get(l.partyId)?.name} · {l.role}</span>
                       </Row>
                     );
@@ -127,13 +134,11 @@ function AccountDetail({ account }: { account: Account }) {
               )}
             </Section>
 
-            {/* Documents takes the whole row unless a plugin adds a section beside it */}
             <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', partySections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
               <PartyDocuments partyId={account.id} />
               {partySections.map(({ id, component: C }) => <C key={id} partyId={account.id} />)}
             </div>
 
-            {/* sections added by plugins (bills, bids, budget lines…) */}
             {sections.map(({ id, component: C }) => <C key={id} account={account} />)}
           </div>
         </div>
@@ -146,94 +151,29 @@ function AccountDetail({ account }: { account: Account }) {
   );
 }
 
-export default function Accounts() {
-  const { db } = useStore();
+/** Route /contacts/companies/:id */
+export function CompanyPage() {
+  const { id = '' } = useParams();
   const L = useLookups();
-  const nav = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const [q, setQ] = useState('');
-  const [type, setType] = useState(params.get('type') ?? 'all');
-  const [creating, setCreating] = useState(false);
+  const account = L.account.get(id);
+  if (!account) {
+    return (
+      <Page title="Company not found" plain>
+        <p className="muted">This company doesn't exist. It may have been deleted. <Link to="/contacts?tab=companies" className="text-primary hover:underline">See all companies</Link></p>
+      </Page>
+    );
+  }
+  return <CompanyDetail key={account.id} account={account} />;
+}
+
+/** Redirects legacy /accounts (?id=…, ?type=…, ?new=1) to Contacts. */
+export default function LegacyAccountsRedirect() {
+  const [params] = useSearchParams();
   const id = params.get('id');
-  useEffect(() => {
-    if (params.get('new')) {
-      setCreating(true);
-      params.delete('new');
-      setParams(params, { replace: true });
-    }
-  }, [params, setParams]);
-
-  const account = id ? L.account.get(id) : undefined;
-  if (account) return <AccountDetail key={account.id} account={account} />;
-
-  const counts = new Map<string, number>();
-  for (const a of db.accounts) for (const t of a.types) counts.set(t, (counts.get(t) ?? 0) + 1);
-  const typeTabs = [...counts.keys()].sort((a, b) => (counts.get(b)! - counts.get(a)!) || a.localeCompare(b)).slice(0, 5);
-  const needle = q.trim().toLowerCase();
-  const accounts = db.accounts
-    .filter((a) => type === 'all' || a.types.includes(type))
-    .filter((a) => {
-      if (!needle) return true;
-      const people = (L.membersOf.get(a.id) ?? []).map((m) => L.party.get(m.personId)?.name).join(' ');
-      return [a.name, a.email, a.phone, a.trade, a.types.join(' '), people].join(' ').toLowerCase().includes(needle);
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  return (
-    <div className="page scroll">
-      <PageHeader title="Accounts" actions={<Button onClick={() => setCreating(true)}><Plus /> New account</Button>} />
-      <div className="flex flex-col gap-2 px-4 pb-4 sm:flex-row sm:items-center sm:px-6">
-        <Tabs value={type} onValueChange={setType}>
-          <TabsList>
-            <TabsTrigger value="all">All</TabsTrigger>
-            {typeTabs.map((t) => <TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
-          </TabsList>
-        </Tabs>
-        <SearchInput value={q} onChange={setQ} placeholder="Search accounts and their people" />
-        <span className="text-sm text-muted-foreground sm:ml-auto">{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span>
-      </div>
-      <div className="px-4 pb-6 sm:px-6">
-        <Card className="overflow-hidden py-0">
-          <Table>
-            <TableHeader className="bg-muted/50">
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-5">Account</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead className="hidden md:table-cell">Main contact</TableHead>
-                <TableHead className="hidden text-right md:table-cell">People</TableHead>
-                <TableHead className="hidden text-right md:table-cell">Jobs</TableHead>
-                <TableHead className="hidden lg:table-cell pr-5">Phone</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {accounts.map((a) => {
-                const ms = L.membersOf.get(a.id) ?? [];
-                const main = ms.find((m) => m.primary) ?? ms[0];
-                const jobs = new Set([...(L.linksByParty.get(a.id) ?? []).map((l) => l.jobId)]).size;
-                return (
-                  <TableRow key={a.id} className="cursor-pointer" onClick={() => nav(`/accounts?id=${a.id}`)}>
-                    <TableCell className="pl-5">
-                      <div className="flex flex-col">
-                        <PartyLink id={a.id} size={28} />
-                        {a.trade && <span className="pl-9 text-xs text-muted-foreground">{a.trade}</span>}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">{a.types.map((t) => <RoleBadge key={t} role={t} />)}</div>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">{main ? <PartyLink id={main.personId} size={22} className="font-normal" /> : <span className="text-muted-foreground">—</span>}</TableCell>
-                    <TableCell className="hidden text-right tabular-nums md:table-cell">{ms.length}</TableCell>
-                    <TableCell className="hidden text-right tabular-nums md:table-cell">{jobs}</TableCell>
-                    <TableCell className="hidden pr-5 text-muted-foreground lg:table-cell">{a.phone}</TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-          {accounts.length === 0 && <Empty>No accounts found</Empty>}
-        </Card>
-      </div>
-      {creating && <AccountForm presetTypes={type !== 'all' ? [type] : undefined} onClose={() => setCreating(false)} onSaved={(nid) => setParams({ id: nid })} />}
-    </div>
-  );
+  if (id) return <Navigate to={contactHref('account', id)} replace />;
+  const next = new URLSearchParams({ tab: 'companies' });
+  const type = params.get('type');
+  if (type) next.set('type', type);
+  if (params.get('new')) next.set('new', 'company');
+  return <Navigate to={`/contacts?${next.toString()}`} replace />;
 }

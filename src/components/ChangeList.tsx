@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { useHistorySource, useStore } from '../store';
 import { usePlugins } from '../plugins/registry';
 import { sameDayLabel, timeLabel } from '../model';
+import { contactHref, jobHref } from '../urls';
 import { groupChanges, groupRuns, madeBy, nextPage, RUN_GAP_MINUTES, runBy, runSpan, type Change, type FieldChange, type RecordDiff, type Run } from '../core/history/changes';
 import { words } from '../core/history/describe';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
@@ -165,9 +166,9 @@ function ChangeItem({ change: c, records, known, ...undo }: { change: Change; re
 
 /** The pages records have, by collection: the route that must be on for the link to work, and the record's address. */
 const PAGES: Record<string, { route: string; to: (id: string) => string }> = {
-  jobs: { route: '/jobs', to: (id) => `/jobs?job=${id}` },
-  people: { route: '/people', to: (id) => `/people?id=${id}` },
-  accounts: { route: '/accounts', to: (id) => `/accounts?id=${id}` },
+  jobs: { route: '/jobs', to: (id) => jobHref(id) },
+  people: { route: '/contacts', to: (id) => contactHref('person', id) },
+  accounts: { route: '/contacts', to: (id) => contactHref('account', id) },
   budgets: { route: '/budgets/:id', to: (id) => `/budgets/${id}` },
   invoices: { route: '/invoices/:id', to: (id) => `/invoices/${id}` },
   bills: { route: '/bills/:id', to: (id) => `/bills/${id}` },

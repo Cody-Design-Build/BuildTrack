@@ -342,7 +342,7 @@ export type PageRecord = { collection: string; id: string };
  * Page title block with breadcrumb (the company's name unless given) and action buttons (which
  * fold into a menu on phones). A record's page passes `record`, and gets the plugins' buttons for it first.
  */
-export function PageHeader({ crumb, record, actions, ...rest }: { crumb?: string; title: string; actions?: ReactNode; home?: boolean; record?: PageRecord }) {
+export function PageHeader({ crumb, record, actions, ...rest }: { crumb?: ReactNode; title: string; actions?: ReactNode; home?: boolean; record?: PageRecord }) {
   const { db } = useStore();
   const extra = useSlot('recordActions');
   const all = record && extra.length ? <>{extra.map(({ id, component: C }) => <C key={id} {...record} />)}{actions}</> : actions;
@@ -350,7 +350,7 @@ export function PageHeader({ crumb, record, actions, ...rest }: { crumb?: string
 }
 
 /** A whole page laid out the usual way: the title block, then the content with the usual spacing. */
-export function Page({ title, crumb, actions, record, children, ...view }: { title: string; crumb?: string; actions?: ReactNode; record?: PageRecord; children: ReactNode } & Omit<ComponentProps<typeof PageView>, 'header' | 'children'>) {
+export function Page({ title, crumb, actions, record, children, ...view }: { title: string; crumb?: ReactNode; actions?: ReactNode; record?: PageRecord; children: ReactNode } & Omit<ComponentProps<typeof PageView>, 'header' | 'children'>) {
   return (
     <PageView header={<PageHeader title={title} crumb={crumb} actions={actions} record={record} />} {...view}>
       {children}

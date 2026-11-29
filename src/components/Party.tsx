@@ -62,7 +62,7 @@ export function PartyPicker({
   value,
   onChange,
   kinds = ['person', 'account'],
-  placeholder = 'Choose a person or account',
+  placeholder = 'Choose a person or company',
   exclude = [],
   allowClear,
   onCreatePerson,
@@ -149,7 +149,7 @@ export function PartyPicker({
             )}
             {people.length > 0 && accounts.length > 0 && <CommandSeparator />}
             {accounts.length > 0 && (
-              <CommandGroup heading="Accounts">
+              <CommandGroup heading="Companies">
                 {accounts.map((a) => {
                   const party = L.party.get(a.id)!;
                   return (

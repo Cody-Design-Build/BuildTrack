@@ -68,6 +68,26 @@ export interface QuickAddItem {
   component: ComponentType<{ onClose: () => void }>;
 }
 
+/** A type tab on the company-level Money page, grouped under Money in or Money out. */
+export interface MoneyTab {
+  id: string;
+  label: string;
+  flow: 'in' | 'out';
+  order: number;
+  component: ComponentType;
+}
+
+/** An entry in the Money page's New ▾ menu, grouped under Money in or Money out. */
+export interface MoneyAction {
+  id: string;
+  label: string;
+  description?: string;
+  flow: 'in' | 'out';
+  icon: LucideIcon;
+  order: number;
+  component: ComponentType<{ jobId?: string; onClose: () => void }>;
+}
+
 /** A page in Settings, beside General, Plugins and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
 export interface SettingsPage {
   id: string;
@@ -262,6 +282,14 @@ export interface Plugin<D extends Db = Db> {
   jobActions?: PageSlot<{ job: Job }>[];
   /** Cards on a job's Overview tab, after Money. `go` opens another of the job's tabs. */
   jobOverview?: PageSlot<{ job: Job; go: (tab: string) => void }>[];
+  /** Sections on a job's Billing tab (proposals & COs, invoices & payments). */
+  jobBilling?: PageSlot<{ job: Job }>[];
+  /** Sections on a job's Costs tab (budget vs actual, bids, bills). */
+  jobCosts?: PageSlot<{ job: Job }>[];
+  /** Type tabs on the company-level Money page, grouped under Money in and Money out. */
+  moneyTabs?: MoneyTab[];
+  /** Entries in the Money page's New ▾ menu. */
+  moneyActions?: MoneyAction[];
   /** Buttons at the top of a person's or company's page, before Edit. */
   partyActions?: PageSlot<{ partyId: string }>[];
   /** Sections beside Documents on a person's or company's page. */
@@ -348,7 +376,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

@@ -5,6 +5,8 @@ import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { DocNotFound, DocPage } from '../../components/DocPage';
+import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
+import { jobHref } from '../../urls';
 import { RecordSections } from '../../components/RecordSections';
 import { ApproveDialog, BudgetHistory, SignedCopyCard, SignedCopyViewer } from './BudgetSigning';
 import { Modal } from '../../components/Layout';
@@ -56,7 +58,8 @@ export default function BudgetDetail() {
   const [approving, setApproving] = useState(false);
 
   const budget = db.budgets.find((b) => b.id === id);
-  if (!budget) return <DocNotFound noun="Budget" list="/budgets" listLabel="budgets" />;
+  const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetLabel(budget) : 'Budget');
+  if (!budget) return <DocNotFound noun="Budget" list="/money?tab=proposals" listLabel="proposals & change orders" />;
   const job = L.job.get(budget.jobId);
   const lines = db.budgetLines.filter((l) => l.budgetId === id);
   const editable = isEditable(budget);
@@ -104,11 +107,11 @@ export default function BudgetDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${budgetLabel(budget)}? This draft and its lines will be removed.`)) return;
     update((d) => deleteBudget(d, id));
-    nav(`/jobs?job=${budget.jobId}&tab=budget`);
+    nav(jobHref(budget.jobId, 'billing'), { replace: true });
   };
   return (
     <DocPage
-      crumb={job?.name ?? 'Budget'}
+      crumb={<Breadcrumb items={crumbItems} />}
       title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
       docTitle={`${budget.kind} ${budget.number}${budget.title ? ` - ${budget.title}` : ''}`}
       record={{ collection: 'budgets', id: budget.id }}
@@ -118,7 +121,7 @@ export default function BudgetDetail() {
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
       }
-      back={{ to: `/jobs?job=${budget.jobId}&tab=budget`, label: `${job?.name ?? 'Job'} budgets` }}
+      back={{ to: jobHref(budget.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
       status={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />

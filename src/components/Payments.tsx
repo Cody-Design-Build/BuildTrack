@@ -8,6 +8,8 @@ import { Modal } from './Layout';
 import { Field } from './Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../store';
+import { useLookups } from '../lookups';
+import { jobHref } from '../urls';
 import { fmtDate, money, todayYmd } from '../model';
 import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../data';
 import { deletePayablePayment, payableMoney, recordPayablePayment, type Payable, type PayableDoc } from '../core/payable';
@@ -88,8 +90,9 @@ export function PaymentForm<T extends PayableDoc>({ kind, doc, onClose }: { kind
 }
 
 /** Payments on one kind of document. With showDoc, each row links to the document it was for. */
-export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, empty = 'No payments recorded yet.' }: { kind: Payable<T>; payments: Payment[]; showDoc?: boolean; empty?: string }) {
+export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, showJob, empty = 'No payments recorded yet.' }: { kind: Payable<T>; payments: Payment[]; showDoc?: boolean; showJob?: boolean; empty?: string }) {
   const { db, update } = useStore();
+  const L = useLookups();
   const docs = db[kind.collection] as unknown as T[];
   const remove = (p: Payment) => {
     const what = kind.noun;
@@ -105,6 +108,7 @@ export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, e
           <tr>
             <th>Date</th>
             {showDoc && <th>For</th>}
+            {showJob && <th>Job</th>}
             <th>Method</th>
             <th>Reference</th>
             <th>Notes</th>
@@ -115,12 +119,23 @@ export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, e
         <tbody>
           {payments.map((p) => {
             const doc = p[kind.link] ? docs.find((x) => x.id === p[kind.link]) : undefined;
+            const job = doc ? L.job.get(doc.jobId) : undefined;
             return (
               <tr key={p.id}>
                 <td className="whitespace-nowrap">{fmtDate(p.date)}</td>
                 {showDoc && (
                   <td className="whitespace-nowrap">
                     {doc ? <Link to={kind.href(doc)} className="text-primary hover:underline">{kind.label(doc)}</Link> : '—'}
+                  </td>
+                )}
+                {showJob && (
+                  <td className="bt-wrap">
+                    {job ? (
+                      <>
+                        <Link to={jobHref(job.id, kind.outgoing ? 'costs' : 'billing')} className="hover:underline">{job.name}</Link>
+                        {L.customerName(job.id) && <div className="text-xs text-muted-foreground">{L.customerName(job.id)}</div>}
+                      </>
+                    ) : '—'}
                   </td>
                 )}
                 <td>{p.method}</td>

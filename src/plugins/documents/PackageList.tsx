@@ -12,6 +12,7 @@ import { Pill } from '../../components/Status';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, meOf, plural, uid } from '../../model';
+import { jobHref } from '../../urls';
 import { STATUS_TONE } from '../../colors';
 import type { Job } from '../../data';
 import { documentRefs } from '../../core/documents/kinds';
@@ -84,7 +85,7 @@ export function PackageList({ job }: { job?: Job }) {
                     {about && <div className="text-xs text-muted-foreground">With {about.name}</div>}
                   </td>
                   <td className="bt-wrap">{p.to.map((id) => L.party.get(id)?.name).filter(Boolean).join(', ') || <span className="muted">—</span>}</td>
-                  {!job && <td className="bt-wrap">{L.job.get(p.jobId)?.name ?? <span className="muted">Deleted job</span>}</td>}
+                  {!job && <td className="bt-wrap">{L.job.get(p.jobId) ? <Link to={jobHref(p.jobId, 'billing')} className="hover:underline">{L.job.get(p.jobId)!.name}</Link> : <span className="muted">Deleted job</span>}</td>}
                   <td className="num">{partsOf(db, p.id).length}</td>
                   <td className="whitespace-nowrap">{fmtDate(p.updated.slice(0, 10))}</td>
                   <td><Pill label={p.status} color={PACKAGE_STATUS_COLOR[p.status]} /></td>
@@ -97,6 +98,49 @@ export function PackageList({ job }: { job?: Job }) {
       </div>
       {adding && <NewPackageDialog jobId={jobId} onClose={() => setAdding(false)} />}
     </>
+  );
+}
+
+/** Packages section inside a job's Billing tab. */
+export function JobPackages({ job }: { job: Job }) {
+  return (
+    <section>
+      <div className="toolbar b-toolbar">
+        <h2 className="text-base font-semibold">Packages</h2>
+        <span className="muted small-text">Multi-part PDFs built from this job's documents, written pages and files.</span>
+      </div>
+      <PackageList job={job} />
+    </section>
+  );
+}
+
+/** Packages built around a specific document, shown on that document's page (`recordSections`). */
+export function RecordPackages({ collection, id }: { collection: string; id: string }) {
+  const { db } = useStoreOf<DocumentsDb>();
+  const kinds = useMemo(() => documentKinds(usePlugins()), []);
+  const matchingKinds = new Set(kinds.filter((k) => k.collection === collection).map((k) => k.id));
+  const pkgs = db.packages
+    .filter((p) => p.about && p.about.id === id && matchingKinds.has(p.about.kind))
+    .sort((a, b) => b.updated.localeCompare(a.updated));
+  if (pkgs.length === 0) return null;
+  return (
+    <section className="card mt-4">
+      <div className="card-head">
+        <h2>Packages</h2>
+        <span className="muted small-text">{plural(pkgs.length, 'package')}</span>
+      </div>
+      <div className="card-body flex flex-col gap-2">
+        {pkgs.map((p) => (
+          <div key={p.id} className="flex items-center justify-between gap-3 text-sm">
+            <Link to={`/packages/${p.id}`} className="font-medium text-primary hover:underline">{p.name}</Link>
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span>{plural(partsOf(db, p.id).length, 'part')}</span>
+              <Pill label={p.status} color={PACKAGE_STATUS_COLOR[p.status]} />
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

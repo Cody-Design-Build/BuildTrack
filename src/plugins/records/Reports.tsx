@@ -3,6 +3,7 @@ import { useStore } from '../../store';
 import { money } from '../../model';
 import { JOB_STATUSES } from '../../data';
 import { tone } from '../../colors';
+import { JobsProfitTable } from './Money';
 
 export function Reports() {
   const { db } = useStore();
@@ -10,13 +11,14 @@ export function Reports() {
   return (
     <div className="page scroll">
       <PageHeader title="Reports" />
-      <div className="detail">
+      <div className="detail flex flex-col gap-4">
         <div className="stat-grid">
           <div className="card stat"><span className="stat-label">Active jobs</span><b>{active.length}</b></div>
           <div className="card stat"><span className="stat-label">Contract value</span><b>{money(active.reduce((s, j) => s + j.total, 0))}</b></div>
           <div className="card stat"><span className="stat-label">People</span><b>{db.people.length}</b></div>
-          <div className="card stat"><span className="stat-label">Accounts</span><b>{db.accounts.length}</b></div>
+          <div className="card stat"><span className="stat-label">Companies</span><b>{db.accounts.length}</b></div>
         </div>
+        <JobsProfitTable />
         <section className="card">
           <div className="card-head"><h2>Jobs by status</h2></div>
           <div className="card-body">

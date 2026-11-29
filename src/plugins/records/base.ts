@@ -3,7 +3,7 @@ import { definePluginBase } from '../sdk';
 export default definePluginBase({
   id: 'buildtrack.records',
   name: 'Records',
-  description: 'Documents, the catalog, files and reports.',
+  description: 'Money overview, the catalog and reports.',
   core: true,
   collections: ['activity'],
 });

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Award, Ban, FilePlus2, Mail, Pencil, Plus, Receipt, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
 import { DocNotFound, DocPage } from '../../components/DocPage';
+import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
+import { jobHref } from '../../urls';
 import { Stat } from '../../components/Stat';
 import { bidPackageDocument } from './document';
 import { Button } from '@/components/ui/button';
@@ -41,7 +43,8 @@ export default function BidPackageDetail() {
   const setView = (v: View) => setParams(v === 'bids' ? {} : { view: v }, { replace: true });
 
   const pkg = db.bidPackages.find((x) => x.id === id);
-  if (!pkg) return <DocNotFound noun="Bid package" list="/bids" listLabel="bid packages" />;
+  const crumbItems = useJobRecordCrumb(pkg?.jobId ?? '', pkg ? packageLabel(pkg) : 'Bid package');
+  if (!pkg) return <DocNotFound noun="Bid package" list="/money?tab=bids" listLabel="bid packages" />;
   const job = L.job.get(pkg.jobId);
   const s = packageSummary(db, pkg);
   const open = isPackageOpen(pkg);
@@ -54,13 +57,13 @@ export default function BidPackageDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${packageLabel(pkg)}? This draft and its invite list will be removed.`)) return;
     update((d) => deletePackage(d, pkg.id));
-    nav(`/jobs?job=${pkg.jobId}&tab=bids`);
+    nav(jobHref(pkg.jobId, 'costs'), { replace: true });
   };
   const cancel = () => window.confirm('Cancel this bid package? It stops counting as out for bid. You can reopen it later.') && update((d) => cancelPackage(d, pkg.id));
 
   return (
     <DocPage
-      crumb={job?.name ?? 'Bid package'}
+      crumb={<Breadcrumb items={crumbItems} />}
       title={`${packageLabel(pkg)}${pkg.title ? ` · ${pkg.title}` : ''}`}
       docTitle={`${packageLabel(pkg)}${pkg.title ? ` - ${pkg.title}` : ''}`}
       record={{ collection: 'bidPackages', id: pkg.id }}
@@ -72,7 +75,7 @@ export default function BidPackageDetail() {
           {pkg.status === 'Cancelled' && <button type="button" className="btn" onClick={() => update((d) => reopenPackage(d, pkg.id))}><RotateCcw size={14} /> Reopen</button>}
         </>
       }
-      back={{ to: `/jobs?job=${pkg.jobId}&tab=bids`, label: `${job?.name ?? 'Job'} bids` }}
+      back={{ to: jobHref(pkg.jobId, 'costs'), label: `${job?.name ?? 'Job'} · Costs` }}
       status={
         <>
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />

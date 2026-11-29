@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 /** Page title block with breadcrumb and action buttons (which fold into a menu on phones). */
-export function PageHeaderView({ crumb, title, actions, home }: { crumb: string; title: string; actions?: ReactNode; home?: boolean }) {
+export function PageHeaderView({ crumb, title, actions, home }: { crumb: ReactNode; title: string; actions?: ReactNode; home?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

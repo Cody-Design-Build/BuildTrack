@@ -1,34 +1,21 @@
-import { Calculator } from 'lucide-react';
-import { useStore } from '../../store';
-import { money, pct } from '../../model';
-import type { Job } from '../../data';
-import { SummaryRow } from '../../components/Detail';
+import { FilePlus2 } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
-import Budgets, { JobBudgets } from './Budgets';
+import Budgets, { JobBudgets, MoneyBudgets, NewChangeOrderDialog, NewProposalDialog } from './Budgets';
 import BudgetDetail from './BudgetDetail';
 import { VendorBudgetLines } from './VendorBudgetLines';
-import { jobRollup } from '../../core/money-in/budgets';
-
-function Summary({ job }: { job: Job }) {
-  const { db } = useStore();
-  const r = jobRollup(db, job.id);
-  return (
-    <>
-      <SummaryRow label={`Approved (${r.approvedCount})`}>{money(r.contract.price)} <span className="muted">({pct(r.contract.price ? ((r.contract.price - r.contract.cost) / r.contract.price) * 100 : NaN)} margin)</span></SummaryRow>
-      <SummaryRow label="Awaiting approval">{money(r.pending.price)}</SummaryRow>
-    </>
-  );
-}
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/budgets', label: 'Budgets', icon: Calculator, group: 'work', order: 40 }],
   routes: [
     { path: '/budgets', component: Budgets },
     { path: '/budgets/:id', component: BudgetDetail },
   ],
-  jobTabs: [{ id: 'budget', label: 'Budgets', order: 10, component: JobBudgets }],
-  jobSummary: [{ order: 10, component: Summary }],
+  jobBilling: [{ id: 'budgets', order: 10, component: JobBudgets }],
+  moneyTabs: [{ id: 'proposals', label: 'Proposals & COs', flow: 'in', order: 10, component: MoneyBudgets }],
+  moneyActions: [
+    { id: 'proposal', label: 'Proposal', description: 'Main scope of work, or an option to price', flow: 'in', icon: FilePlus2, order: 10, component: NewProposalDialog },
+    { id: 'change-order', label: 'Change Order', description: 'Added or changed work on an agreed job', flow: 'in', icon: FilePlus2, order: 20, component: NewChangeOrderDialog },
+  ],
   accountSections: [{ id: 'budget-lines', order: 30, component: VendorBudgetLines }],
 });

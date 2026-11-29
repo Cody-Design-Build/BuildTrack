@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import type { Account, Db, JobLink, Membership, Person } from './data';
 import { colorFor } from './model';
+import { contactHref } from './urls';
 import { useStore } from './store';
 
 export const personName = (p?: Pick<Person, 'firstName' | 'lastName'>) => (p ? `${p.firstName} ${p.lastName}`.trim() : '');
@@ -18,7 +19,7 @@ export interface Party {
   account?: Account;
 }
 
-export const partyHref = (kind: Party['kind'], id: string) => (kind === 'person' ? `/people?id=${id}` : `/accounts?id=${id}`);
+export const partyHref = (kind: Party['kind'], id: string) => contactHref(kind, id);
 
 export function buildLookups(db: Db) {
   const person = new Map(db.people.map((p) => [p.id, p] as const));
