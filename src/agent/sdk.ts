@@ -9,6 +9,17 @@ import type { Db } from '../data';
 import type { PluginBase } from '../plugins/sdk';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
 import type { FilesReply, FilesRequest } from '../files-server/api';
+import type { PartSpec } from '../core/documents/package';
+
+/** What to ask the PDF function (/api/pdf) for: one document, a document with a layout, or a package's parts. */
+export interface PdfRequest {
+  document: { kind: string; id: string };
+  layout?: string;
+  parts?: PartSpec[];
+  numbering?: boolean;
+  to?: string;
+  name?: string;
+}
 
 export interface AgentContext<D extends Db = Db> {
   /** The company's data, as it was when the request came in. */
@@ -29,9 +40,11 @@ export interface AgentContext<D extends Db = Db> {
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
   /** The company's history as the signed-in person, under the same access rules: entries matching the filter, newest first. */
   history(filter: HistoryFilter): Promise<ResolvedEntry[]>;
-  /** A PDF of one document, or a package of it from a layout, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
-  pdf(document: { kind: string; id: string }, opts?: { layout?: string }): Promise<PdfReply>;
-  /** Work on the document templates, done by the PDF function as the signed-in person ({ templates } or { preview }, src/documents/server/bundle.ts). */
+  /** Whether a PDF function (/api/pdf) is available to this request (false when APP_URL isn't set or in non-connected tests). */
+  hasPdf?: boolean;
+  /** A PDF of one document, a layout, or a package's parts, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
+  pdf(request: { kind: string; id: string } | PdfRequest, opts?: { layout?: string }): Promise<PdfReply>;
+  /** Work on the document templates or freezing a sent package, done by the PDF function as the signed-in person ({ templates }, { preview }, { freeze }). */
   templates(request: Record<string, unknown>): Promise<Record<string, unknown>>;
   /**
    * One operation of the company's Files service (src/files-server/http.ts) as the signed-in

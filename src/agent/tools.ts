@@ -4,9 +4,11 @@ import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
-import { documentRefs, pickDocument } from '../core/documents/kinds';
+import { documentRefs, findDocument, pickDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
 import { mergeFields } from '../core/documents/merge';
+import type { PartSpec } from '../core/documents/package';
+import { activeLayouts } from '../core/documents/layout-check';
 import { defineTool, findJob, type AgentContext, type AgentTool } from './sdk';
 
 /** Lists every company has, whatever plugins are on. */
@@ -132,17 +134,42 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
 
     ...(kinds.length ? [defineTool({
       name: 'download_pdf',
-      title: 'Download a document as a PDF',
-      description: `A PDF of one document, the same file a person downloads from its page: a link to it (signed for 10 minutes, so give it to the person rather than keeping it), its file name, page count, size and sha256. Kinds: ${kinds.map((k) => k.id).join(', ')}. Give the document's number ("12-1") or id; list_records or search_records find them. Without kind, the document with that number or id of any kind (refused, naming them, when several have it). layout: a package of it from one of its kind's layouts (e.g. "proposal-contract"), as Download PDF's menu offers them.`,
+      title: 'Download a document or package as a PDF',
+      description: `A PDF of one document, a document wrapped in a layout (e.g. "proposal-contract"), or a draft package (by packageId), the same file a person downloads from its page: a link signed for 10 minutes (give it to the person rather than keeping it), its file name, page count, size and sha256. Kinds: ${kinds.map((k) => k.id).join(', ')}. Give document (its number "12-1" or id, with kind when several kinds share the number, plus optional layout), or packageId (from compose or list_packages).`,
       input: z.object({
-        kind: z.enum(kinds.map((k) => k.id) as [string, ...string[]]).optional(),
-        document: z.string().describe('Its number ("12-1") or id'),
-        layout: z.string().optional().describe('A layout of its kind, e.g. "proposal-contract"'),
+        kind: z.enum(kinds.map((k) => k.id) as [string, ...string[]]).optional().describe('Document kind, when downloading one document or a layout (optional when the number is unique)'),
+        document: z.string().optional().describe('Document number ("12-1") or id, when downloading one document or a layout'),
+        layout: z.string().optional().describe('Package layout name (e.g. "proposal-contract"); list_layouts lists them'),
+        packageId: z.string().optional().describe('Draft package id (from compose or list_packages) to download as one PDF'),
+        to: z.string().optional().describe('Recipient party id whose copy to draw (for a layout or package)'),
       }),
-      run: (ctx, { kind, document, layout }) => {
+      run: (ctx, { kind, document, layout, packageId, to }) => {
+        if (packageId) {
+          if (kind || document || layout) throw new Error('Give either packageId, or kind and document (with an optional layout), not both.');
+          type PkgRow = { id: string; jobId: string; name: string; about?: { kind: string; id: string }; to?: string[]; layout?: string; status?: string };
+          type PartRow = { id: string; packageId: string; part: PartSpec };
+          const pkg = (listOf(ctx.db, 'packages') as unknown as PkgRow[]).find((p) => p.id === packageId);
+          if (!pkg) throw new Error(`No package with id "${packageId}". Use list_packages to find it.`);
+          if (pkg.status === 'Sent') throw new Error(`${pkg.name} was already sent; open /packages/${pkg.id} to download its frozen copy.`);
+          const aboutFound = pkg.about ? findDocument(ctx.db, kinds, pkg.about.kind, pkg.about.id) : undefined;
+          const ref = aboutFound && aboutFound.record.jobId === pkg.jobId ? { kind: aboutFound.kind.id, id: aboutFound.record.id } : undefined;
+          const rawParts = (listOf(ctx.db, 'packageParts') as unknown as PartRow[]).filter((p) => p.packageId === pkg.id);
+          const parts = rawParts.flatMap(({ part }): PartSpec[] =>
+            'document' in part && part.document === 'this' ? (ref ? [{ document: ref }] : []) : [part]);
+          if (!parts.length) throw new Error('Add a part to download the package.');
+          const first = parts.find((p): p is { document: { kind: string; id: string } } => 'document' in p && p.document !== 'this');
+          const doc = ref ?? first?.document;
+          if (!doc) throw new Error("Add one of the job's documents to download the package: the PDF is made around one.");
+          const numbering = (pkg.layout ? activeLayouts(ctx.db)[pkg.layout]?.numbering : undefined) ?? true;
+          const recipient = to ?? pkg.to?.[0];
+          return ctx.pdf({ document: doc, parts, numbering, ...(recipient ? { to: recipient } : {}), name: pkg.name });
+        }
+        if (!document) throw new Error('Give document (its number "12-1" or id, with optional kind and layout), or packageId for a draft package.');
         const found = pickDocument(ctx.db, kinds, kind, document);
         if ('why' in found) throw new Error(found.why);
-        return ctx.pdf({ kind: found.kind.id, id: found.record.id }, layout ? { layout } : undefined);
+        if (layout) return ctx.pdf({ document: { kind: found.kind.id, id: found.record.id }, layout, ...(to ? { to } : {}) });
+        if (to) throw new Error('"to" goes with a layout or packageId, not a single document.');
+        return ctx.pdf({ kind: found.kind.id, id: found.record.id });
       },
     })] : []),
 

@@ -40,8 +40,9 @@
 // included, it's refused.
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isLinked } from '../../data';
-import { documentRefs, findDocument, type DocumentKind } from '../../core/documents/kinds';
+import { isLinked, type Db } from '../../data';
+import type { PluginBase } from '../../plugins/sdk';
+import { documentRefs, findDocument, type DocumentKind, type DocumentRef } from '../../core/documents/kinds';
 import { dataAt, dataSources } from '../../core/documents/data';
 import { mergeFields } from '../../core/documents/merge';
 import { layoutsFor, MAX_PARTS, resolveParts, LAYOUT_NAME, type PartSpec } from '../../core/documents/package';
@@ -64,6 +65,7 @@ import { pdfPages, renderPdf, stampDate } from './guard';
 import { drawParts } from '../assemble';
 import { isSupportedFileBytes, mergeParts, type PdfPart } from './assemble';
 import { bundleWork } from './bundle';
+import { freezeWork } from './freeze';
 
 export interface PdfEnv extends FilesEnv {
   vercelEnv?: string; // VERCEL_ENV: 'production', 'preview' or 'development'
@@ -123,11 +125,12 @@ interface Asked {
   parts?: PartSpec[];
   numbering?: boolean;
   to?: string;
+  name?: string;
 }
 
-/** Reads `{ document: { kind, id }, layout? | parts?, to? }`, or says what's wrong with it. */
+/** Reads `{ document: { kind, id }, layout? | parts?, to?, name? }`, or says what's wrong with it. */
 function asked(body: unknown): Asked | string {
-  const b = (body ?? {}) as { document?: { kind?: unknown; id?: unknown }; layout?: unknown; parts?: unknown; numbering?: unknown; to?: unknown };
+  const b = (body ?? {}) as { document?: { kind?: unknown; id?: unknown }; layout?: unknown; parts?: unknown; numbering?: unknown; to?: unknown; name?: unknown };
   const d = b.document;
   if (!d || typeof d.kind !== 'string' || !d.kind || typeof d.id !== 'string' || !d.id) return 'Send {"document": {"kind": "invoice", "id": "<its id or number>"}}.';
   const out: Asked = { document: { kind: d.kind, id: d.id } };
@@ -150,6 +153,10 @@ function asked(body: unknown): Asked | string {
     if (typeof b.to !== 'string' || !b.to || (!out.parts && !out.layout)) return '"to" (a person\'s or company\'s id) goes with "parts" or a layout.';
     out.to = b.to;
   }
+  if (b.name !== undefined) {
+    if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 200 || /[\\/\0]/.test(b.name) || !out.parts) return '"name" goes with "parts" and must be 1 to 200 characters without slashes.';
+    out.name = b.name.trim();
+  }
   return out;
 }
 
@@ -166,6 +173,9 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
   // the document templates' own work for agents (./bundle.ts): { templates } and { preview }
   const work = await bundleWork(signedIn, body);
   if (work) return work;
+  // freezing a sent package for agents (./freeze.ts): { freeze }
+  const frozen = await freezeWork(signedIn, body, { companyBundle, renderPartsPdf: (s, l, b, o) => renderPartsPdf(s, l, b, o, env, filesDeps) });
+  if (frozen) return frozen;
   const ask = asked(body);
   if (typeof ask === 'string') return json(400, { error: 'invalid_request', error_description: ask });
   try {
@@ -263,33 +273,20 @@ async function dropboxFile(
   return bytes;
 }
 
-/**
- * A package of the document: from one of its kind's layouts (the company's active document
- * templates', else Standard's) or from the parts asked for. Each document and page is drawn on its
- * own, files are read from the company's folder or confined Dropbox folders, and everything is
- * merged in order.
- */
-async function makePackage({ sb, company, user }: SignedIn, ask: Asked, env: PdfEnv, filesDeps: PdfFilesDeps): Promise<Response> {
+/** Renders `parts` for one job (and optional document and recipient), merges with job and Dropbox files, and stores the PDF. */
+async function renderPartsPdf(
+  { sb, company, user }: SignedIn,
+  { db, plugins }: { db: Db; plugins: PluginBase[] },
+  { bundle, bytes: fontBytes, look }: { bundle: Bundle; bytes: number; look: string },
+  opts: { jobId: string; ref?: DocumentRef; parts: PartSpec[]; numbering: boolean; to?: string; date: string; name: string },
+  env: PdfEnv,
+  filesDeps: PdfFilesDeps,
+): Promise<PdfReply | Response> {
   const t0 = performance.now();
-  const { db, plugins } = await loadCompany(sb, company.id);
   const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
-  const found = findDocument(db, kinds, ask.document.kind, ask.document.id);
-  if (!found) return notFound(kinds, ask.document, company);
-  const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === found.record.id)!;
-  const { bundle, bytes: fontBytes, look } = await companyBundle(sb, company.id, db);
-  let parts = ask.parts ?? [];
-  let numbering = ask.numbering ?? true;
-  let label = 'Package';
-  if (ask.layout) {
-    const layouts = layoutsFor(bundle, found.kind.id);
-    const layout = layouts.find((l) => l.name === ask.layout);
-    if (!layout) return json(404, { error: 'not_found', error_description: `No layout "${ask.layout}" for ${found.kind.plural.toLowerCase()}. ${layouts.length ? `Layouts: ${layouts.map((l) => l.name).join(', ')}.` : 'There are none.'}` });
-    ({ parts, numbering, label } = layout);
-  }
-  if (ask.to && !db.people.some((p) => p.id === ask.to) && !db.accounts.some((a) => a.id === ask.to)) return json(404, { error: 'not_found', error_description: `No person or company "${ask.to}" in ${company.name}.` });
-  const at = dataAt(db, kinds, ref.jobId, ref, ask.to);
+  const at = dataAt(db, kinds, opts.jobId, opts.ref, opts.to);
   const sources = dataSources(plugins);
-  const resolved = resolveParts(db, kinds, sources, at, parts);
+  const resolved = resolveParts(db, kinds, sources, at, opts.parts);
   // who sends it: the person asking, as the team knows them (the server has no signed-in session of its own)
   const me = db.team.find((t) => t.email?.toLowerCase() === user.email);
   const fields = { ...mergeFields(db, at), sender: { name: me?.name ?? user.name, email: me?.email ?? user.email } };
@@ -331,18 +328,46 @@ async function makePackage({ sb, company, user }: SignedIn, ask: Asked, env: Pdf
     }
   }
   const t2 = performance.now();
-  const merged = await mergeParts(pdfs, { numbering, date: ref.date });
+  const merged = await mergeParts(pdfs, { numbering: opts.numbering, date: opts.date });
   warnings.push(...merged.warnings);
   if (!merged.pages) return json(422, { error: 'empty_package', error_description: `Nothing could go in the package: ${warnings.join(' ')}` });
   const t3 = performance.now();
 
-  const name = `${ref.name} - ${label}.pdf`;
-  const kept = await store(sb, company.id, merged.bytes, name);
+  const kept = await store(sb, company.id, merged.bytes, opts.name);
   if (kept instanceof Response) return kept;
   const t4 = performance.now();
 
-  const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name, fileId: kept.fileId, warnings };
+  const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name: opts.name, fileId: kept.fileId, warnings };
   const ms = (a: number, b: number) => Math.round(b - a);
-  console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
-  return json(200, reply);
+  console.log(JSON.stringify({ pdf: opts.name, pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
+  return reply;
+}
+
+/**
+ * A package of the document: from one of its kind's layouts (the company's active document
+ * templates', else Standard's) or from the parts asked for. Each document and page is drawn on its
+ * own, files are read from the company's folder, and everything is merged in order.
+ */
+async function makePackage(signedIn: SignedIn, ask: Asked, env: PdfEnv, filesDeps: PdfFilesDeps): Promise<Response> {
+  const { sb, company } = signedIn;
+  const loaded = await loadCompany(sb, company.id);
+  const { db, plugins } = loaded;
+  const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
+  const found = findDocument(db, kinds, ask.document.kind, ask.document.id);
+  if (!found) return notFound(kinds, ask.document, company);
+  const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === found.record.id)!;
+  const loadedBundle = await companyBundle(sb, company.id, db);
+  let parts = ask.parts ?? [];
+  let numbering = ask.numbering ?? true;
+  let label = 'Package';
+  if (ask.layout) {
+    const layouts = layoutsFor(loadedBundle.bundle, found.kind.id);
+    const layout = layouts.find((l) => l.name === ask.layout);
+    if (!layout) return json(404, { error: 'not_found', error_description: `No layout "${ask.layout}" for ${found.kind.plural.toLowerCase()}. ${layouts.length ? `Layouts: ${layouts.map((l) => l.name).join(', ')}.` : 'There are none.'}` });
+    ({ parts, numbering, label } = layout);
+  }
+  if (ask.to && !db.people.some((p) => p.id === ask.to) && !db.accounts.some((a) => a.id === ask.to)) return json(404, { error: 'not_found', error_description: `No person or company "${ask.to}" in ${company.name}.` });
+  const name = ask.name ? `${ask.name}.pdf` : `${ref.name} - ${label}.pdf`;
+  const reply = await renderPartsPdf(signedIn, loaded, loadedBundle, { jobId: ref.jobId, ref, parts, numbering, to: ask.to, date: ref.date, name }, env, filesDeps);
+  return reply instanceof Response ? reply : json(200, reply);
 }
