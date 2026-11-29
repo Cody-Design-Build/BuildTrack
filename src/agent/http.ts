@@ -12,7 +12,7 @@ import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
 import { buildServer, toolCall, type ClientSays } from './server';
 import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from './signin';
-import type { AgentContext } from './sdk';
+import type { AgentContext, PdfReply } from './sdk';
 
 export type { AgentEnv, SignIn } from './signin';
 
@@ -43,7 +43,7 @@ const unauthorized = (request: Request, error: string, description: string) =>
  * as the signed-in person. Saving uses the same record sync as the app (src/records.ts), so lists,
  * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
  */
-export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user']): Promise<AgentContext> {
+export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], pdf: AgentContext['pdf'] = noPdf): Promise<AgentContext> {
   const loaded = await loadCompany(sb, company.id);
   const { db, plugins, sorts } = loaded;
   let stored = loaded.stored; // what the database holds
@@ -65,8 +65,28 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       return data as T;
     },
     history: (filter) => readHistory(sb, company.id, db.team, filter),
+    pdf,
   };
 }
+
+const noPdf: AgentContext['pdf'] = async () => {
+  throw new Error('PDFs are made by the BuildTrack server, which this connection has no address for.');
+};
+
+/**
+ * PDFs from this BuildTrack's own PDF function (/api/pdf), asked for with the person's token, so it
+ * signs in as them and makes the same file a person or the CLI gets.
+ */
+export const pdfFrom = (origin: string, token: string, companyId: string): AgentContext['pdf'] => async (document) => {
+  const res = await fetch(`${origin}/api/pdf`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'x-buildtrack-company': companyId, 'content-type': 'application/json' },
+    body: JSON.stringify({ document }),
+  });
+  const body = (await res.json().catch(() => ({}))) as Partial<PdfReply> & { error_description?: string };
+  if (!res.ok) throw new Error(body.error_description || `The PDF function answered ${res.status}.`);
+  return body as PdfReply;
+};
 
 /** The MCP side of one request for a signed-in person's company. `bus` carries change notifications to agents listening for them. */
 export const mcpHandlerFor = (ctx: AgentContext, bus?: ServerEventBus, says?: ClientSays) =>
@@ -161,7 +181,7 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
 
   let ctx: AgentContext;
   try {
-    ctx = await agentContext(sb, company, user);
+    ctx = await agentContext(sb, company, user, pdfFrom(url.origin, token, company.id));
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }

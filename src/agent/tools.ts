@@ -1,10 +1,10 @@
 // BuildTrack's own agent tools, on whatever plugins are on: an overview, reading any record the
-// company's plugins own, search, and the company's skills (which agents can also change).
+// company's plugins own, search, document data and PDFs, and the company's skills (which agents can also change).
 import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
-import { documentRefs } from '../core/documents/kinds';
+import { documentRefs, findDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
 import { mergeFields } from '../core/documents/merge';
 import { defineTool, findJob, type AgentContext, type AgentTool } from './sdk';
@@ -129,6 +129,21 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         };
       },
     }),
+
+    ...(kinds.length ? [defineTool({
+      name: 'download_pdf',
+      title: 'Download a document as a PDF',
+      description: `A PDF of one document, the same file a person downloads from its page: a link to it (signed for 10 minutes, so give it to the person rather than keeping it), its file name, page count, size and sha256. Kinds: ${kinds.map((k) => k.id).join(', ')}. Give the document's number ("12-1") or id; list_records or search_records find them.`,
+      input: z.object({
+        kind: z.enum(kinds.map((k) => k.id) as [string, ...string[]]),
+        document: z.string().describe('Its number ("12-1") or id'),
+      }),
+      run: (ctx, { kind, document }) => {
+        const found = findDocument(ctx.db, kinds, kind, document);
+        if (!found) throw new Error(`No ${kinds.find((k) => k.id === kind)!.label.toLowerCase()} numbered or with id "${document}". list_records or search_records find them.`);
+        return ctx.pdf({ kind, id: found.record.id });
+      },
+    })] : []),
 
     defineTool({
       name: 'list_skills',
