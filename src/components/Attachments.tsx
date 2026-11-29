@@ -14,7 +14,7 @@ import { fmtDate, localIso, uid } from '../model';
 import { useStore } from '../store';
 import { activePlugins, uploadTarget, useSlot } from '../plugins/registry';
 import type { UploadPlace } from '../plugins/sdk';
-import { attachFile, type Attached } from './attach';
+import { attachFile, withAdded, withoutOne, type Attached } from './attach';
 
 const tooBig = (file: File) => `${file.name} is ${fileSize(file.size)}. The limit is ${fileSize(MAX_FILE_BYTES)}.`;
 
@@ -94,12 +94,19 @@ export function useLinkedSource(fileId = ''): string {
   return isLinked(fileId) ? (source?.label ?? 'another place') : '';
 }
 
+/** A change to a record's attachments, applied to them as they are when it is saved (inside `update()`). */
+export type AttachmentsChange = (current: StoredFile[]) => StoredFile[];
+
 /**
- * `place`: the record these files are on and its job, so a plugin can send new ones elsewhere
+ * `onChange` gets a change to apply to the record's attachments as they are then, not a new list:
+ * an upload can take a while, and a removal, a link or another person's save made meanwhile must
+ * stay. `place`: the record these files are on and its job, so a plugin can send new ones elsewhere
  * (Files: the job's Dropbox folder). Without it, files are stored in BuildTrack.
  */
-export function Attachments({ files, onChange, place, hint = 'PDFs, photos or any other file, up to 25 MB each.' }: { files: StoredFile[]; onChange: (next: StoredFile[]) => void; place?: UploadPlace; hint?: string }) {
+export function Attachments({ files, onChange, place, hint = 'PDFs, photos or any other file, up to 25 MB each.' }: { files: StoredFile[]; onChange: (change: AttachmentsChange) => void; place?: UploadPlace; hint?: string }) {
   const { db } = useStore();
+  const latest = useRef(files);
+  latest.current = files;
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -118,34 +125,36 @@ export function Attachments({ files, onChange, place, hint = 'PDFs, photos or an
     const target = place ? await uploadTarget(db, place).catch(() => undefined) : undefined;
     const added: StoredFile[] = [];
     const said: NonNullable<Attached['note']>[] = [];
+    const has = (id: string) => latest.current.some((f) => f.fileId === id) || added.some((f) => f.fileId === id);
     for (const file of chosen) {
       try {
         if (file.size > MAX_FILE_BYTES) throw new Error(tooBig(file));
-        const got = await attachFile(file, target, storeUpload, setStatus);
-        added.push(got.file);
+        const got = await attachFile(file, target, storeUpload, setStatus, has);
+        if (!got.duplicate) added.push(got.file);
         if (got.note) said.push(got.note);
       } catch (e) {
         said.push({ text: e instanceof Error ? e.message : `Couldn't save ${file.name}.`, problem: true });
       }
     }
-    if (added.length) onChange([...files, ...added]);
+    if (added.length) onChange((current) => withAdded(current, added));
     setNotes(said);
     setStatus('');
     setBusy(false);
   };
   const link = (picked: StoredFile[]) => {
-    const fresh = picked.filter((p) => !files.some((f) => f.fileId === p.fileId));
-    if (fresh.length) onChange([...files, ...fresh]);
+    const already = picked.filter((p) => files.some((f) => f.fileId === p.fileId));
+    setNotes(already.map((f) => ({ text: `${f.name} is already attached.` })));
+    if (already.length < picked.length) onChange((current) => withAdded(current, picked));
   };
-  const remove = (f: StoredFile) => {
+  const remove = (f: StoredFile, at: number) => {
     if (!window.confirm(`Remove ${f.name}?`)) return;
-    onChange(files.filter((x) => x.fileId !== f.fileId));
+    onChange((current) => withoutOne(current, at, f.fileId));
   };
   return (
     <div>
       {files.length === 0 && <p className="text-sm text-muted-foreground">No files attached.</p>}
       <ul className="flex flex-col gap-1">
-        {files.map((f) => <AttachedFile key={f.fileId} file={f} onRemove={() => remove(f)} />)}
+        {files.map((f, i) => <AttachedFile key={`${i}:${f.fileId}`} file={f} onRemove={() => remove(f, i)} />)}
       </ul>
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <input ref={input} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) add(e.target.files); e.target.value = ''; }} />
@@ -153,8 +162,8 @@ export function Attachments({ files, onChange, place, hint = 'PDFs, photos or an
         <AttachFrom onPick={link} />
         <span className="text-xs text-muted-foreground">{hint}</span>
       </div>
-      {busy && status && <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p>}
-      {notes.map((n, i) => <p key={i} role={n.problem ? 'alert' : 'status'} className={`mt-2 text-sm ${n.problem ? 'text-destructive' : 'text-muted-foreground'}`}>{n.text}</p>)}
+      {busy && status && <p role="status" className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{status}</p>}
+      {notes.map((n, i) => <p key={i} role={n.problem ? 'alert' : 'status'} className={`mt-2 text-sm [overflow-wrap:anywhere] ${n.problem ? 'text-destructive' : 'text-muted-foreground'}`}>{n.text}</p>)}
     </div>
   );
 }

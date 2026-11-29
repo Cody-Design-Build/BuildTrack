@@ -270,14 +270,17 @@ export function savedWords(name: string, saved: Pick<UploadedReply, 'entry' | 'r
  */
 export function whyNotUploaded(e: { code?: string; message: string; damaged?: string }, where: string): string {
   switch (e.code) {
-    case 'outside': return `${where} isn't in the chosen Dropbox folders any more.`;
+    case 'outside': return `${where} can no longer be found in the chosen Dropbox folders.`;
     case 'hash_mismatch': return e.damaged
       ? `What reached Dropbox isn't what was sent, and it saved a damaged copy named “${e.damaged}” in ${where}: remove it in Dropbox.`
       : `What reached Dropbox isn't what was sent, and it may have saved a damaged copy in ${where}: check there and remove it.`;
     case 'no_longer_chosen':
     case 'not_found_after_upload': return `BuildTrack couldn't confirm it reached ${where}. If it did, it is in Dropbox as well.`;
     // the file is kept in BuildTrack, so "try again" would only make a second copy
-    default: return e.message.replace(/\s*Try again[^.]*\.$/, '');
+    default: {
+      const said = e.message.trim().replace(/\s*Try again[^.]*\.$/, '').replace(/ and try again\.$/, '.');
+      return /[.!?]$/.test(said) ? said : `${said}.`;
+    }
   }
 }
 

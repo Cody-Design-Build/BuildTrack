@@ -194,7 +194,7 @@ export default function BillDetail() {
             <section className="card">
               <div className="card-head"><h2>Attachments</h2></div>
               <div className="card-body">
-                <Attachments files={bill.attachments} place={{ record: { collection: 'bills', id: bill.id }, job: bill.jobId }} onChange={(next) => edit(() => ({ attachments: next }))} hint="The vendor's invoice, lien release or receipts." />
+                <Attachments files={bill.attachments} place={{ record: { collection: 'bills', id: bill.id }, job: bill.jobId }} onChange={(change) => edit((b) => ({ attachments: change(b.attachments) }))} hint="The vendor's invoice, lien release or receipts." />
               </div>
             </section>
           </div>

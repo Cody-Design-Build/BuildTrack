@@ -16,8 +16,10 @@ import { readyDb, seed } from '../src/seed';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import billsBase from '../src/plugins/bills/base';
 import { jobTemplate, linkJobFolders, putTemplate, saveJobFolder, savedWords, uploadFolder, uploadPlan, uploadsTo, uploadSubfolder, whyNotUploaded } from '../src/plugins/files/folders';
-import { linkedFile } from '../src/plugins/files/files';
-import { attachFile } from '../src/components/attach';
+import { fileEntries, linkedFile } from '../src/plugins/files/files';
+import { attachFile, withAdded, withoutOne } from '../src/components/attach';
+import { nameProblem } from '../src/files-server/names';
+import { NEW } from '../src/plugins/files/folders';
 import type { FilesDb, FolderTemplate } from '../src/plugins/files/types';
 import type { StoredFile } from '../src/data';
 import type { UploadTarget } from '../src/plugins/sdk';
@@ -187,7 +189,7 @@ let lincoln: JobFolderReply;
   const plan = uploadPlan(db, 'bills', 'j12')!;
   const r = await upload('member', plan.folder!, 'Invoice 1043.pdf', new TextEncoder().encode('%PDF-1.7 1043'));
   check(r.status === 404 && r.body.error === 'outside' && !office.items.some((i) => i.path.endsWith('Invoice 1043.pdf')), 'an upload into a job folder moved out of the chosen folders is refused, and nothing is written');
-  check(whyNotUploaded({ code: 'outside', message: r.body.error_description }, plan.where) === '/Jobs/2243 Lincoln Way/Invoices isn\'t in the chosen Dropbox folders any more.', 'the note says the folder is no longer in the chosen folders');
+  check(whyNotUploaded({ code: 'outside', message: r.body.error_description }, plan.where) === '/Jobs/2243 Lincoln Way/Invoices can no longer be found in the chosen Dropbox folders.', 'the note says the folder can no longer be found in the chosen folders: true whether it was moved out, deleted, or its stored id is stale');
   const linked = { ...plan, folder: undefined };
   let threw = '';
   await uploadFolder(linked, list).catch((e) => (threw = e.code));
@@ -223,6 +225,55 @@ let lincoln: JobFolderReply;
   let both = '';
   await attachFile(file, failing('Dropbox can\'t be reached right now.'), async () => { throw new Error('The browser\'s storage is full.'); }).catch((e) => (both = e.message));
   check(both === 'Invoice 7.pdf couldn\'t go to Dropbox (Dropbox can\'t be reached right now.) or be saved in BuildTrack (The browser\'s storage is full.). It isn\'t attached: add it again.', 'when neither takes it, the person is told it isn\'t attached, so they still hold the only copy and know it');
+}
+
+// ---------- The same file twice: Dropbox gives back the file already there ----------
+{
+  const plan = uploadPlan(db, 'bills', 'j12')!;
+  const bytes = new TextEncoder().encode('%PDF-1.7 the same lien release');
+  const one = await upload('member', plan.folder!, 'Lien release.pdf', bytes);
+  const two = await upload('member', plan.folder!, 'Lien release.pdf', bytes);
+  check(one.status === 200 && two.status === 200 && one.body.entry.id === two.body.entry.id && !two.body.renamed, 'the same file uploaded twice into one folder comes back as the one file Dropbox already has (mode add)');
+  const first = linkedFile(one.body.entry);
+  const target: UploadTarget = { label: 'Dropbox', send: async () => ({ file: linkedFile(two.body.entry), saved: 'x' }) };
+  const file = new File([bytes], 'Lien release.pdf', { type: 'application/pdf' });
+  const store = async (): Promise<StoredFile> => { throw new Error('not stored'); };
+  const again = await attachFile(file, target, store, () => {}, (id) => id === first.fileId);
+  check(again.duplicate === true && again.note?.text === 'Lien release.pdf is already attached.' && !again.note.problem, 'attaching it again says it is already attached, and marks it so it isn\'t added a second time');
+  const linkedBefore = await attachFile(file, target, store, () => {}, (id) => [first.fileId].includes(id));
+  check(linkedBefore.duplicate === true, 'the same goes for a file already linked with Link from Files: one Dropbox id, one row');
+  check(withAdded([first], [linkedFile(two.body.entry)]).length === 1 && withAdded([], [first, first]).length === 1, 'saving never adds a file the record already holds, nor the same file twice from one batch');
+}
+
+// ---------- Saving against the record as it is when the upload ends ----------
+{
+  const f = (id: string): StoredFile => ({ fileId: id, name: `${id}.pdf`, type: 'application/pdf', size: 1, uploaded: '2026-11-29T12:00' });
+  const started = [f('a'), f('b')];
+  // while c was on its way: a was removed here, d linked, e added in another tab
+  const now = [f('b'), f('d'), f('e')];
+  check(withAdded(now, [f('c')]).map((x) => x.fileId).join() === 'b,d,e,c', 'an upload that ends adds to the record as it is then: a removal, a link and another tab\'s file made meanwhile all stay');
+  check(withAdded(started, []) === started, 'nothing added writes nothing');
+  const twice = [f('x'), f('y'), f('x')];
+  check(withoutOne(twice, 2, 'x').map((x) => x.fileId).join() === 'x,y' && withoutOne(twice, 0, 'x').map((x) => x.fileId).join() === 'y,x', 'Remove takes exactly one row, even when old data holds the same file twice');
+  check(withoutOne([f('y'), f('x')], 2, 'x').map((x) => x.fileId).join() === 'y', 'a row that moved since it was drawn is still the one removed');
+  check(withoutOne([f('y')], 0, 'x').map((x) => x.fileId).join() === 'y', 'a file already gone removes nothing else');
+  const bill = db0.bills[0];
+  const dup = { ...db0, bills: db0.bills.map((b) => (b.id === bill.id ? { ...b, attachments: [f('dropbox:id:dup'), f('dropbox:id:dup')] } : b)) } as FilesDb;
+  const entry = fileEntries(dup, [], billsBase.fileUses!(dup)).find((e) => e.ref === 'dropbox:id:dup');
+  check(entry?.places.length === 1, 'old data holding one file twice on a bill lists it on the bill once (no two rows with one key on the Files page or the bill\'s Files section)');
+}
+
+// ---------- Words ----------
+{
+  check(whyNotUploaded({ code: 'unavailable', message: 'The upload was cut off. Check the connection and try again.' }, 'x') === 'The upload was cut off. Check the connection.', 'a cut-off upload reads as the service says it, without asking to try again');
+  check(whyNotUploaded({ message: 'Failed to fetch' }, 'x') === 'Failed to fetch.', 'every reason ends with a full stop');
+  const zw = nameProblem('Invoice\u200B.pdf');
+  check(!!zw && whyNotUploaded({ code: 'unwritable', message: zw }, 'x') === zw, `a name with a zero-width character is refused with its reason, which the note gives before saving it in BuildTrack (${zw})`);
+  const t2 = jobTemplate(db0)!;
+  const added = putTemplate(db0, { ...t2, subfolders: [...t2.subfolders, { id: `${NEW}x1`, name: 'Lien releases', holds: '' }], uploads: { ...uploadsTo(t2), bills: `${NEW}x1` } });
+  const saved2 = jobTemplate(added)!;
+  const newSub = saved2.subfolders.find((s2) => s2.name === 'Lien releases')!;
+  check(!newSub.id.startsWith(NEW) && saved2.uploads?.bills === newSub.id, 'bills sent to a subfolder added in the same edit follow it to the id it is saved with');
 }
 
 check(!dbx.deleteCalls.length && !dbx.calls.some((c) => /move|delete|copy/.test(c.route)), 'nothing asked Dropbox to move, copy or delete');

@@ -130,12 +130,17 @@ A file attached with **Attach files** to a bill, a bid package or a bid goes to 
 
 | What happened | Where the file is | The reason the person reads |
 |---|---|---|
-| The job's folder, or the subfolder, was moved out of the chosen folders or deleted (`outside`) | BuildTrack | *path* isn't in the chosen Dropbox folders any more. |
-| Dropbox or the service is down, a rate limit lasted past the waits, or the browser is offline | BuildTrack | The service's sentence, without "Try again" |
+| The job's folder, or the subfolder, was moved out of the chosen folders, deleted, or its stored id is stale (`outside`) | BuildTrack | *path* can no longer be found in the chosen Dropbox folders. |
+| Dropbox or the service is down, or a rate limit lasted past the waits | BuildTrack | The service's sentence, without "try again" |
+| The connection dropped, or the browser went offline, mid-upload | BuildTrack | The upload was cut off. Check the connection. |
 | A name Dropbox can't take (`names.ts`) | BuildTrack | Why Dropbox can't take it |
 | Dropbox saved other bytes than were sent (`hash_mismatch`) | BuildTrack; a damaged copy in Dropbox | It saved a damaged copy named … in *path*: remove it in Dropbox. |
 | The upload can't be confirmed (`no_longer_chosen`, `not_found_after_upload`) | BuildTrack, and maybe Dropbox too | BuildTrack couldn't confirm it reached *path*. If it did, it is in Dropbox as well. |
 | BuildTrack's own store fails too | Nowhere: the person still has their file | It isn't attached: add it again. |
+
+**The same file again.** Dropbox's `add` mode gives back the identical file already in the folder, so attaching the same file twice (or a file already linked with Link from Files) comes back with an id the record already holds. It isn't added a second time, and the note says "<file> is already attached." Link from Files says the same for a file already on the record. Each row has its own key, and Remove takes exactly one row, even when old data holds the same file twice.
+
+**Saved against the record as it is then.** `Attachments` hands its caller a change (`AttachmentsChange`) that the caller applies inside `update()` to the record's attachments as they are at that moment (`withAdded`, `withoutOne` in `src/components/attach.ts`). So a removal or a link made while a file is on its way, here or from another tab or person, stays when the upload ends. The stored path saves the same way.
 
 The last but one can leave the file in both places. That is the one case where a copy may be duplicated, chosen over the alternative of not storing a file BuildTrack can't confirm arrived.
 

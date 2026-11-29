@@ -12,7 +12,6 @@ import { folderName, HOLDS_MAX, jobTemplate, NEW, PLACEHOLDERS, putTemplate, upl
 import { uid } from '../../model';
 import type { FilesDb, FolderTemplate as Template } from './types';
 import type { AttachmentKind } from '../sdk';
-
 import { hasFilesService, useFilesAdmin } from './client';
 import { MatchFolders } from './MatchFolders';
 

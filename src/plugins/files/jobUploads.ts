@@ -23,6 +23,9 @@ function progressWords(file: File, p: Progress): string {
   }
 }
 
+/** What the upload's own steps say when the connection drops (./transfer.ts), for a request that got no answer at all. */
+const CUT_OFF = new FilesFailure('unavailable', 'The upload was cut off. Check the connection and try again.');
+
 export async function jobUploads(db: FilesDb, place: UploadPlace): Promise<UploadTarget | undefined> {
   const plan = place.job ? uploadPlan(db, place.record.collection, place.job) : undefined;
   if (!plan || !hasFilesService || !(await dropboxUsable())) return undefined;
@@ -38,7 +41,8 @@ export async function jobUploads(db: FilesDb, place: UploadPlace): Promise<Uploa
         const saved = await sendFile(file, folder, file.name, new AbortController().signal, (p) => onStatus(progressWords(file, p)));
         return { file: linkedFile(saved.entry), saved: savedWords(file.name, saved, plan.sub && folder === plan.top.folderId ? plan.sub : undefined) };
       } catch (e) {
-        throw new Error(whyNotUploaded(e instanceof FilesFailure ? e : { message: e instanceof Error ? e.message : String(e) }, plan.where));
+        // no answer at all (offline, the connection dropped): the browser's own words ("Failed to fetch") mean nothing to people
+        throw new Error(whyNotUploaded(e instanceof FilesFailure ? e : CUT_OFF, plan.where));
       }
     },
   };
