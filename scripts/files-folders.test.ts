@@ -10,11 +10,9 @@ import { LOOKUP_BURST, LOOKUPS_PER_SECOND, Throttle } from '../src/files-server/
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox } from './fake-dropbox';
 import { onward } from '../api/dropbox/callback.js';
-import { seed } from '../src/seed';
-import { readyDb } from '../src/seed';
+import { readyDb, seed } from '../src/seed';
 import { folderName, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, putTemplate, saveJobFolder, seenJobFolder, subfolderStates, suggestFolders, whyNotLinkJobFolders, whyNotTemplate } from '../src/plugins/files/folders';
 import type { FilesDb, FolderTemplate } from '../src/plugins/files/types';
-import type { Job } from '../src/data';
 
 let passed = 0, failed = 0;
 const check = (ok: boolean, what: string) => {
@@ -310,5 +308,3 @@ const job = (id: string) => db.jobs.find((j) => j.id === id)!;
 
 console.log(`\n${passed} ✓, ${failed} ✗`);
 if (failed) process.exit(1);
-
-export type { Job };
