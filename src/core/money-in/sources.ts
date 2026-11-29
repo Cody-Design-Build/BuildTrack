@@ -1,5 +1,5 @@
 // Money in as data sources (sources/v1, src/core/documents/data.ts), each from core's own rules:
-// Budgets offers a document's scope by area and allowances and the job's contract, Invoices the job's billing.
+// Budgets offers a document's scope by area, allowances and payment schedule and the job's contract, Invoices the job's billing.
 import type { Db } from '../../data';
 import { amount, defineSource, list, text, type DataAt } from '../documents/data';
 import { budgetDocument, showsQuantities } from '../documents/budget';
@@ -7,6 +7,7 @@ import { longDate } from '../documents/model';
 import { budgetLabel, budgetTotals, linesByBudget } from './budgets';
 import { billableBudgets, jobBilling } from './invoices';
 import { moneyRule } from './rules';
+import { scheduleOf } from './schedule';
 import { DEFAULT_DISPLAY, type Budget } from './types';
 
 /** The proposal or change order a page is drawn with, when it's drawn with one. */
@@ -65,6 +66,33 @@ export const allowances = defineSource({
       document: budgetLabel(budget),
       items: lines.map((l) => ({ area: l.group, name: l.name, description: l.description, amount: amount(rule.linePrice(l)) })),
       total: amount(rule.totals(lines).price),
+    };
+  },
+});
+
+export const paymentSchedule = defineSource({
+  id: 'payment_schedule',
+  label: 'Payment schedule',
+  about: "A proposal's payment schedule: each payment, when it is due and its amount, which add up to exactly the proposal's total. Nothing when the proposal has no schedule or its payments don't add up yet, and nothing for a change order (due as it is billed). Needs a proposal.",
+  fields: {
+    document: text('e.g. Proposal 12-1'),
+    payments: list('Each payment, in order', {
+      label: text('e.g. Deposit'),
+      when: text('When it is due, e.g. At signing; empty when not given'),
+      percent: text('Its share of the total as set, e.g. 40%; empty for a fixed amount or the balance'),
+      amount: text('e.g. $25,885.20'),
+    }),
+    total: text("The payments together: always the proposal's total, e.g. $64,713.00"),
+  },
+  build(db, at) {
+    const budget = budgetAt(db, at);
+    const steps = budget?.kind === 'Proposal' ? budget.paymentSchedule ?? [] : [];
+    const split = budget && steps.length ? scheduleOf(db, budget) : undefined;
+    if (!budget || !split || split.why) return undefined;
+    return {
+      document: budgetLabel(budget),
+      payments: steps.map((s, i) => ({ label: s.label, when: s.when, percent: 'percent' in s ? `${s.percent}%` : '', amount: amount(split.amounts[i] / 100) })),
+      total: amount(split.total / 100),
     };
   },
 });

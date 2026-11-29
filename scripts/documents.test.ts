@@ -20,7 +20,7 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { dataAt, dataSources, type DataAt, type FieldSchema } from '../src/core/documents/data';
 import { MERGE_FIELDS, mergeFields } from '../src/core/documents/merge';
 import { jobBilling } from '../src/core/money-in/invoices';
-import { approveBudget, createBudget, editBudget, jobRollup, setBudgetStatus } from '../src/core/money-in/budgets';
+import { approveBudget, createBudget, editBudget, jobRollup, setBudgetStatus, setPaymentSchedule } from '../src/core/money-in/budgets';
 import type { BudgetDisplay, BudgetLine } from '../src/core/money-in/types';
 import { buildJob, putJob, putJobLink } from '../src/jobs';
 import { money } from '../src/model';
@@ -177,7 +177,7 @@ function unlike(schema: FieldSchema, value: unknown, at = ''): string[] {
 
 const sources = dataSources(PLUGIN_BASES);
 const source = (id: string) => sources.find((s) => s.id === id)!;
-check('the sources are signatures, scope by area, allowances, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['allowances', 'billing_summary', 'contract_summary', 'job_summary', 'schedule_milestones', 'scope_by_area', 'signatures']));
+check('the sources are signatures, scope by area, allowances, payment schedule, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['allowances', 'billing_summary', 'contract_summary', 'job_summary', 'payment_schedule', 'schedule_milestones', 'scope_by_area', 'signatures']));
 check('source ids are unique, lowercase words joined by underscores', new Set(sources.map((s) => s.id)).size === sources.length && sources.every((s) => /^[a-z]+(_[a-z]+)*$/.test(s.id)));
 
 /** Every place a page can be drawn on the sample data: each job alone, and with each of its documents. */
@@ -269,6 +269,52 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
   const old = readyDb(JSON.parse(readFileSync(`scripts/fixtures/${file}`, 'utf8'))) as unknown as Db;
   const listed = old.budgets.reduce((n, b) => n + (source('allowances').build(old, dataAt(old, kinds, b.jobId, documentRefs(old, kinds, { jobId: b.jobId }).find((r) => r.id === b.id)))?.items.length ?? 0), 0);
   check(`lines saved before allowances (${file}, ${old.budgetLines.length} lines) are not allowances: ${listed} listed, total $0.00 on every budget`, listed === 0 && !allowanceProblems(old).length);
+}
+
+// Payment schedule: each payment with the amount the schedule rule gives it, adding up to exactly
+// the total the proposal prints, never a line's cost, markup, vendor or cost code; nothing otherwise.
+/** What the payment_schedule source says on `d` that it shouldn't, and how many schedules it listed. */
+function scheduleProblems(d: Db) {
+  let listed = 0;
+  const problems = d.budgets.flatMap((b) => {
+    const ref = documentRefs(d, kinds, { jobId: b.jobId }).find((r) => r.id === b.id)!;
+    const out = source('payment_schedule').build(d, dataAt(d, kinds, b.jobId, ref));
+    const steps = b.paymentSchedule ?? [];
+    if (b.kind !== 'Proposal' || !steps.length) return out ? [`${b.number}: lists a schedule it doesn't have`] : [];
+    if (!out) return [`${b.number}: nothing for its ${steps.length} payments`];
+    listed++;
+    const printedTotal = money(grand(budgetDocument(d, b))!.amount, true);
+    const text = JSON.stringify(out);
+    const hidden = d.budgetLines.filter((l) => l.budgetId === b.id).flatMap((l) => {
+      const code = d.costCodes.find((c) => c.id === l.costCodeId);
+      return [money(moneyRule(b).lineCost(l), true), money(l.unitCost, true), d.accounts.find((a) => a.id === l.vendorId)?.name, l.costCodeId, code && `${code.number} ${code.name}`].filter((v): v is string => !!v && text.includes(v));
+    });
+    return [
+      out.total !== printedTotal && `${b.number}: total ${out.total}, but the proposal prints ${printedTotal}`,
+      cents(out.total) !== out.payments.reduce((n, p) => n + cents(p.amount), 0) && `${b.number}: payments ${out.payments.map((p) => p.amount).join(' + ')} are not ${out.total}`,
+      out.payments.length !== steps.length && `${b.number}: ${out.payments.length} payments for ${steps.length} steps`,
+      out.payments.some((p, i) => p.label !== steps[i].label || p.when !== steps[i].when) && `${b.number}: payments out of order`,
+      hidden.length > 0 && `${b.number}: shows ${hidden.join(', ')}`,
+    ].filter(Boolean);
+  });
+  return { problems, listed };
+}
+{
+  const { problems, listed } = scheduleProblems(db);
+  check(`payment_schedule's payments add up to exactly the total each sample proposal prints, in order, with no cost, vendor or cost code (${listed} schedules)`, !problems.length && listed === 3, problems.join('; '));
+  const lincoln = source('payment_schedule').build(db, dataAt(db, kinds, 'j12', documentRefs(db, kinds, { jobId: 'j12', kind: 'proposal' })[0]))!;
+  check(`Proposal 12-1's schedule is 10%, 40%, 40% and 10% of its total (${lincoln.payments.map((p) => `${p.percent} ${p.amount}`).join(', ')}; ${lincoln.total})`, lincoln.payments.map((p) => p.percent).join() === '10%,40%,40%,10%' && lincoln.payments[0].when === 'At signing');
+  const oak = source('payment_schedule').build(db, dataAt(db, kinds, 'j6', documentRefs(db, kinds, { jobId: 'j6', kind: 'proposal' })[0]))!;
+  check(`Proposal 6-1's fixed deposit has no percent and the balance takes the rest (${oak.payments.map((p) => `${p.label} ${p.percent || '-'} ${p.amount}`).join(', ')})`, oak.payments[0].amount === '$5,000.00' && oak.payments[0].percent === '' && oak.payments[2].percent === '');
+  const co = documentRefs(db, kinds, { kind: 'change-order' })[0];
+  check('payment_schedule has nothing for a change order, an invoice, or without a document', !source('payment_schedule').build(db, dataAt(db, kinds, co.jobId, co)) && !source('payment_schedule').build(db, dataAt(db, kinds, anInvoice.jobId, anInvoice)) && !source('payment_schedule').build(db, dataAt(db, kinds, 'j12')));
+  const short = setPaymentSchedule(db, 'bud-j2', [{ id: 'x', label: 'Deposit', when: 'At signing', percent: 10 }]);
+  check("payment_schedule has nothing while a draft's payments don't add up yet", !source('payment_schedule').build(short, dataAt(short, kinds, 'j2', documentRefs(short, kinds, { jobId: 'j2' }).find((r) => r.id === 'bud-j2'))));
+}
+for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/.test(f) && !JSON.parse(readFileSync(`scripts/fixtures/${f}`, 'utf8')).budgets.some((b: object) => 'paymentSchedule' in b))) {
+  const old = readyDb(JSON.parse(readFileSync(`scripts/fixtures/${file}`, 'utf8')));
+  const { problems, listed } = scheduleProblems(old);
+  check(`budgets saved before payment schedules (${file}, ${old.budgets.length} budgets) have none: ${listed} listed`, listed === 0 && !problems.length, problems.join('; '));
 }
 
 const signatureProblems = places.filter((at) => at.document).filter((at) => {

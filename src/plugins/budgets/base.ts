@@ -4,7 +4,7 @@ import { jobRef, partyRef } from '../../core/notes/notes';
 import { budgetDocument } from '../../core/documents/budget';
 import { localYmd } from '../../core/documents/model';
 import type { DocumentKind } from '../../core/documents/kinds';
-import { allowances, contractSummary, scopeByArea } from '../../core/money-in/sources';
+import { allowances, contractSummary, paymentSchedule, scopeByArea } from '../../core/money-in/sources';
 import type { Db } from '../../data';
 import type { Budget, BudgetKind } from '../../core/money-in/types';
 
@@ -42,7 +42,7 @@ export default definePluginBase({
   waiting: { unsignedOrders: unsignedBudgets },
   fileUses: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [{ file: b.signedCopy, record: { collection: 'budgets', id: b.id }, kind: 'Signed proposals and change orders', jobId: b.jobId, partyId: b.partyId, label: budgetLabel(b), href: `/budgets/${b.id}` }] : [])),
   documentKinds: [budgetKind('Proposal', 'proposal', 'Proposal', 'Proposals'), budgetKind('Change Order', 'change-order', 'Change order', 'Change orders')],
-  dataSources: [scopeByArea, allowances, contractSummary],
+  dataSources: [scopeByArea, allowances, paymentSchedule, contractSummary],
   skills: [
     {
       name: 'proposals-and-change-orders',
@@ -63,6 +63,7 @@ In BuildTrack each proposal or change order is a **budget**: its own record (\`b
 - The customer only ever sees **price**, never cost or markup. Never put cost or markup in anything meant for a customer.
 - Lines can be negative (credits).
 - A line marked \`allowance\` is a budget the customer may spend (tile or fixtures still to choose), not a fixed price. It counts in the total like any other line. The \`allowances\` data source lists a proposal's allowances with their prices.
+- A proposal can have a **payment schedule** (\`paymentSchedule\`): each payment a percent of the proposal's whole total, a fixed amount, or the balance (what the others leave). The payments must add up to exactly the total, or the proposal can't be sent; percents are of the whole total, not of what's left after fixed amounts, so with a fixed deposit end on a balance. Set it with \`set_payment_schedule\` while the proposal is a draft. The \`payment_schedule\` data source lists the payments with their amounts. A change order has no schedule: it is due as it is billed.
 - A job's **contract** is the total price of all its **Approved** budgets (proposals and change orders together). Sent ones are "awaiting approval".
 - Every line has a cost code (\`costCodeId\`, see \`costCodes\`); that is what job costing totals by.
 
