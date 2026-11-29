@@ -14,7 +14,7 @@ import { fmtDate } from '../../model';
 import { partyRef, sameRef } from '../../core/notes/notes';
 import type { RecordRef } from '../../core/notes/types';
 import type { Job, StoredFile } from '../../data';
-import { filesOn, linkFiles, storedSubject, targetOf, unlinkFiles, whyNotLinkFiles, type FileEntry, type RecordFile } from './files';
+import { filesOn, linkFiles, subjectOf, targetOf, unlinkFiles, whyNotLinkFiles, type FileEntry, type RecordFile } from './files';
 import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
@@ -33,12 +33,12 @@ function useRecordFiles(on: RecordRef) {
   const files = filesOn(entries, on);
   const [shown, setShown] = useState('');
   const [open, setOpen] = useState(false);
-  const entry = entries.find((e) => e.file.fileId === shown);
+  const entry = entries.find((e) => e.ref === shown);
   return {
     entries,
     files,
-    show: (fileId: string) => (setShown(fileId), setOpen(true)),
-    unlink: (file: StoredFile) => update((d) => unlinkFiles(d, notable, [storedSubject(file)], on)),
+    show: (ref: string) => (setShown(ref), setOpen(true)),
+    unlink: (entry: FileEntry) => update((d) => unlinkFiles(d, notable, [subjectOf(entry)], on)),
     panel: <FilePanel entry={entry} open={open && !!entry} onOpenChange={setOpen} />,
   };
 }
@@ -51,18 +51,19 @@ function From({ file, on }: { file: RecordFile; on: RecordRef }) {
   return <>{parts.flatMap((part, i) => (i ? [', ', part] : [part]))}</>;
 }
 
-function FileName({ file, onOpen }: { file: StoredFile; onOpen: (fileId: string) => void }) {
+function FileName({ entry, onOpen }: { entry: FileEntry; onOpen: (ref: string) => void }) {
+  const { file } = entry;
   const Icon = iconOf(file);
   return (
-    <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(file.fileId)}>
+    <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(entry.ref)}>
       <Icon size={14} className="shrink-0 text-muted-foreground" />
       <span className="min-w-0 break-all">{file.name}</span>
     </button>
   );
 }
 
-function UnlinkButton({ file, onUnlink }: { file: StoredFile; onUnlink: (file: StoredFile) => void }) {
-  return <button type="button" className="btn btn-sm shrink-0" aria-label={`Unlink ${file.name}`} onClick={() => onUnlink(file)}><Unlink size={14} /> Unlink</button>;
+function UnlinkButton({ entry, onUnlink }: { entry: FileEntry; onUnlink: (entry: FileEntry) => void }) {
+  return <button type="button" className="btn btn-sm shrink-0" aria-label={`Unlink ${entry.file.name}`} onClick={() => onUnlink(entry)}><Unlink size={14} /> Unlink</button>;
 }
 
 /** The Files tab on a job: every file on its documents and linked to it, in a table. */
@@ -96,13 +97,13 @@ export function JobFiles({ job }: { job: Job }) {
           </thead>
           <tbody>
             {files.map((f) => (
-              <tr key={f.entry.file.fileId}>
-                <td className="bt-wrap"><FileName file={f.entry.file} onOpen={show} /></td>
+              <tr key={f.entry.ref}>
+                <td className="bt-wrap"><FileName entry={f.entry} onOpen={show} /></td>
                 <td className="bt-wrap"><From file={f} on={on} /></td>
                 <td><span className="flex max-w-[8rem] flex-wrap gap-1">{f.entry.tags.map((t) => <TagPill key={t.id} tag={t} />)}</span></td>
                 <td className="num whitespace-nowrap">{fileSize(f.entry.file.size)}</td>
                 <td className="whitespace-nowrap">{fmtDate(f.entry.file.uploaded)}</td>
-                <td>{f.link && <UnlinkButton file={f.entry.file} onUnlink={unlink} />}</td>
+                <td>{f.link && <UnlinkButton entry={f.entry} onUnlink={unlink} />}</td>
               </tr>
             ))}
           </tbody>
@@ -115,18 +116,18 @@ export function JobFiles({ job }: { job: Job }) {
 }
 
 /** A record's files as a short list: name, where each is from, its tags, and Unlink for a file linked here. */
-function FileList({ files, on, onOpen, onUnlink }: { files: RecordFile[]; on: RecordRef; onOpen: (fileId: string) => void; onUnlink: (file: StoredFile) => void }) {
+function FileList({ files, on, onOpen, onUnlink }: { files: RecordFile[]; on: RecordRef; onOpen: (ref: string) => void; onUnlink: (entry: FileEntry) => void }) {
   return (
     <ul aria-label="Files" className="flex flex-col">
       {files.map((f) => (
-        <li key={f.entry.file.fileId}>
+        <li key={f.entry.ref}>
           <Row className="items-start">
             <div className="min-w-0 grow text-sm">
-              <FileName file={f.entry.file} onOpen={onOpen} />
+              <FileName entry={f.entry} onOpen={onOpen} />
               <div className="text-xs text-muted-foreground"><From file={f} on={on} /></div>
               {f.entry.tags.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{f.entry.tags.map((t) => <TagPill key={t.id} tag={t} />)}</div>}
             </div>
-            {f.link && <UnlinkButton file={f.entry.file} onUnlink={onUnlink} />}
+            {f.link && <UnlinkButton entry={f.entry} onUnlink={onUnlink} />}
           </Row>
         </li>
       ))}
@@ -182,12 +183,12 @@ function LinkFileButton({ on, entries, here }: { on: RecordRef; entries: FileEnt
   const [query, setQuery] = useState('');
   const [why, setWhy] = useState('');
   const label = targetOf(db, notable, on)?.label ?? 'this record';
-  const onPage = new Set(here.map((f) => f.entry.file.fileId));
-  const linkable = entries.filter((e) => !onPage.has(e.file.fileId)).sort((a, b) => b.file.uploaded.localeCompare(a.file.uploaded));
+  const onPage = new Set(here.map((f) => f.entry.ref));
+  const linkable = entries.filter((e) => !onPage.has(e.ref)).sort((a, b) => b.file.uploaded.localeCompare(a.file.uploaded));
   const q = query.trim().toLowerCase();
   const found = linkable.filter((e) => e.file.name.toLowerCase().includes(q)).slice(0, FOUND);
   const link = (e: FileEntry) => {
-    const subject = storedSubject(e.file);
+    const subject = subjectOf(e);
     const reason = whyNotLinkFiles(db, notable, [subject], on);
     if (reason) return setWhy(reason);
     update((d) => linkFiles(d, notable, [subject], on));
@@ -212,7 +213,7 @@ function LinkFileButton({ on, entries, here }: { on: RecordRef; entries: FileEnt
                 {found.map((e) => {
                   const Icon = iconOf(e.file);
                   return (
-                    <li key={e.file.fileId}>
+                    <li key={e.ref}>
                       <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:bg-muted" aria-label={`Link ${e.file.name}`} onClick={() => link(e)}>
                         <Icon size={14} className="shrink-0 text-muted-foreground" />
                         <span className="min-w-0 grow truncate">{e.file.name}</span>

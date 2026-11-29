@@ -56,7 +56,9 @@ function defaultThemeCss(): Plugin {
  * /api/dropbox/callback goes on to /files/connected (api/dropbox/callback.js), and /api/files runs
  * the real Files service with this mode's settings (`npm run dev:live`: .env.live.local, which
  * needs the Dropbox app's settings for connecting to work; plain `npm run dev` has no Supabase, so
- * it answers that nothing is set up).
+ * it answers that nothing is set up). `npm run dev:dropbox` (`--mode dropbox`) serves /api/files and
+ * /__dev/dropbox from scripts/dev-dropbox.ts instead: the real service on a fake Dropbox and a fake
+ * database, for looking at the connected screens. This plugin only runs in the dev server.
  */
 function filesInDevelopment(): Plugin {
   return {
@@ -69,7 +71,8 @@ function filesInDevelopment(): Plugin {
           res.writeHead(302, { location: onward(url), 'cache-control': 'no-store' }).end();
           return;
         }
-        if (path !== '/api/files') return next();
+        const fake = server.config.mode === 'dropbox';
+        if (path !== '/api/files' && !(fake && path.startsWith('/__dev/dropbox'))) return next();
         try {
           const e = loadEnv(server.config.mode, server.config.root, '');
           const env = {
@@ -80,9 +83,11 @@ function filesInDevelopment(): Plugin {
           for await (const chunk of req) chunks.push(chunk as Buffer);
           const headers = new Headers();
           for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
-          const { handleFilesRequest } = await server.ssrLoadModule('/src/files-server/http.ts');
-          const reply: Response = await handleFilesRequest(new Request(url, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }), env);
-          res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(await reply.text());
+          const request = new Request(url, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+          const reply: Response = fake
+            ? await (await server.ssrLoadModule('/scripts/dev-dropbox.ts')).devFiles(request)
+            : await (await server.ssrLoadModule('/src/files-server/http.ts')).handleFilesRequest(request, env);
+          res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));
         } catch (err) {
           next(err);
         }

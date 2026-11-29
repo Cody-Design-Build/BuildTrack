@@ -10,12 +10,16 @@ import { recordOf, sameRef } from '../../core/notes/notes';
 import { describedAs } from '../../core/history/described';
 import { SLOTS } from '../../colors';
 import { partyName, plural, uid } from '../../model';
-import type { FileLink, FileTag, FileTagging, FilesDb } from './types';
+import type { DropboxFile } from '../../files-server/api';
+import type { FileLink, FileRef, FileTag, FileTagging, FilesDb } from './types';
 
 // ── Ids ────────────────────────────────────────────────────────────────────────────────────
 
 /** A stored file's id in this plugin's records. */
 export const storedRefId = (fileId: string) => `stored:${fileId}`;
+/** A Dropbox file's id in this plugin's records: 'dropbox:' and Dropbox's own id ('id:…'). */
+export const dropboxRefId = (dropboxId: string) => `dropbox:${dropboxId}`;
+export const isDropbox = (ref: string) => ref.startsWith('dropbox:');
 /** A tag's id on a file: the same file and tag always make the same record. */
 export const taggingId = (file: string, tagId: string) => `${file}|tag:${tagId}`;
 /** A link's id: the same file and record always make the same link. */
@@ -24,12 +28,29 @@ export const linkId = (file: string, to: RecordRef) => `${file}|${to.collection}
 export const annotationPrefix = (file: string) => `${file}|`;
 export const ANNOTATIONS = ['fileTaggings', 'fileLinks'] as const;
 
-/** A file as the rules need it: its id in this plugin's records, and its name to describe the change. */
+/**
+ * A file as the rules need it: its id in this plugin's records, and its name to describe the
+ * change. A Dropbox file also brings its facts (`ref`), kept as its FileRef when it is first
+ * tagged or linked.
+ */
 export interface FileSubject {
   id: string;
   name: string;
+  ref?: FileRef;
 }
 export const storedSubject = (f: StoredFile): FileSubject => ({ id: storedRefId(f.fileId), name: f.name });
+/** Any listed file as a subject: its id in this plugin's records, and a Dropbox file's facts. */
+export const subjectOf = (e: FileEntry): FileSubject => ({ id: e.ref, name: e.file.name, ...(e.dropbox ? { ref: e.dropbox } : {}) });
+
+/** The FileRef of a Dropbox file the Files service listed: its last-known facts. */
+export const refOf = (f: DropboxFile): FileRef => ({ id: dropboxRefId(f.id), name: f.name, path: f.path, size: f.size, modified: f.modified });
+
+/** The data with a FileRef for each annotated subject that brings facts and has none yet. An existing one is left as it is. */
+function withRefs(db: FilesDb, files: FileSubject[]): FilesDb {
+  const have = new Set(db.fileRefs.map((r) => r.id));
+  const fresh = once(files).flatMap((f) => (f.ref && f.ref.id === f.id && !have.has(f.id) ? [f.ref] : []));
+  return fresh.length ? { ...db, fileRefs: [...db.fileRefs, ...fresh] } : db;
+}
 
 // ── Words ──────────────────────────────────────────────────────────────────────────────────
 
@@ -76,7 +97,8 @@ export function tagFiles(db: FilesDb, files: FileSubject[], tagIds: string[]): F
   const have = new Set(db.fileTaggings.map((t) => t.id));
   const fresh = once(files).flatMap((f) => tagIds.filter((t) => !have.has(taggingId(f.id, t))).map((tag): FileTagging => ({ id: taggingId(f.id, tag), file: f.id, tag })));
   if (!fresh.length) return db;
-  return describedAs({ ...db, fileTaggings: [...db.fileTaggings, ...fresh] }, `Tagged ${filesWords(filesOf(files, fresh))} ${quoted(tagNames(db, tagIds))}`);
+  const tagged = filesOf(files, fresh);
+  return describedAs(withRefs({ ...db, fileTaggings: [...db.fileTaggings, ...fresh] }, tagged), `Tagged ${filesWords(tagged)} ${quoted(tagNames(db, tagIds))}`);
 }
 
 /** Takes the tags off each file. */
@@ -106,7 +128,7 @@ export function linkFiles(db: FilesDb, notable: Notable[], files: FileSubject[],
   const fresh = once(files).filter((f) => !have.has(linkId(f.id, to)));
   if (!fresh.length) return db;
   const links = fresh.map((f): FileLink => ({ id: linkId(f.id, to), file: f.id, to: { collection: to.collection, id: to.id } }));
-  return describedAs({ ...db, fileLinks: [...db.fileLinks, ...links] }, `Linked ${filesWords(fresh)} to ${targetOf(db, notable, to)?.label ?? to.id}`);
+  return describedAs(withRefs({ ...db, fileLinks: [...db.fileLinks, ...links] }, fresh), `Linked ${filesWords(fresh)} to ${targetOf(db, notable, to)?.label ?? to.id}`);
 }
 
 /** Unlinks each file from the record. */
@@ -177,12 +199,46 @@ export function tagCounts(entries: FileEntry[]): Map<string, number> {
 /** Where a file is: a record that holds it (fileUses/v1), or one it's linked to (`link` is the FileLink's id). */
 export type Place = FileUse & { link?: string };
 
-/** A file the page lists: the file, its tags, and every record it's on or linked to. */
+/**
+ * A file the page lists: the file, its tags, and every record it's on or linked to. A Dropbox file
+ * has `dropbox`, its facts as last seen, and `file` is drawn from them (its fileId is `ref`).
+ */
 export interface FileEntry {
   file: StoredFile;
-  ref: string; // its id in this plugin's records (storedRefId)
+  ref: string; // its id in this plugin's records (storedRefId or dropboxRefId)
   tags: FileTag[]; // in the company's order of tags
   places: Place[];
+  dropbox?: FileRef;
+}
+
+const IMAGE_TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', heic: 'image/heic' };
+/** A file's type from its name, for a Dropbox file (Dropbox's metadata has none): an image type, PDF, or '' for anything else. */
+export function typeOf(name: string): string {
+  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
+  return IMAGE_TYPES[ext] ?? (ext === 'pdf' ? 'application/pdf' : '');
+}
+const asStored = (r: FileRef): StoredFile => ({ fileId: r.id, name: r.name, type: typeOf(r.name), size: r.size, uploaded: r.modified });
+
+/** A Dropbox file the Files service listed, with its tags and links when it has any (from `entries`), drawn from what Dropbox says now. */
+export function dropboxEntry(annotated: Map<string, FileEntry>, f: DropboxFile): FileEntry {
+  const facts = refOf(f);
+  const known = annotated.get(facts.id);
+  return { ...(known ?? { ref: facts.id, tags: [], places: [] }), file: asStored(facts), dropbox: facts };
+}
+
+const sameFacts = (a: FileRef | undefined, b: FileRef) => !!a && a.name === b.name && a.path === b.path && a.size === b.size && a.modified === b.modified;
+
+/**
+ * Keeps the FileRefs of tagged or linked Dropbox files up to date with what Dropbox just showed
+ * (refreshed when shown). Only files with a tag or link get one, and only a change is written.
+ */
+export function refreshRefs(db: FilesDb, seen: FileRef[]): FilesDb {
+  const annotated = new Set([...db.fileTaggings, ...db.fileLinks].map((a) => a.file));
+  const held = new Map(db.fileRefs.map((r) => [r.id, r]));
+  const changed = new Map(seen.filter((f) => annotated.has(f.id) && !sameFacts(held.get(f.id), f)).map((f) => [f.id, f]));
+  if (!changed.size) return db;
+  const fileRefs = [...db.fileRefs.map((r) => changed.get(r.id) ?? r), ...[...changed.values()].filter((f) => !held.has(f.id))];
+  return describedAs({ ...db, fileRefs }, `Updated the Dropbox details of ${filesWords([...changed.values()])}`);
 }
 
 /**
@@ -190,7 +246,9 @@ export interface FileEntry {
  * exist and whose kind takes links while its plugin is on (`notable`). The one place the page and
  * Settings read files from, so their counts agree. Taggings and links of a file no record holds now
  * (its attachment removed, or its plugin off), and taggings of a deleted tag, are kept in the data,
- * so undoing the removal brings them back, and ignored here.
+ * so undoing the removal brings them back, and ignored here. A Dropbox file is listed while it has
+ * a tag or a link to a record that exists, by its last-known facts (fileRefs; by its id when it
+ * has none).
  */
 export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): FileEntry[] {
   const order = new Map(db.fileTags.map((t, i) => [t.id, i]));
@@ -216,6 +274,13 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
       entries.set(u.file.fileId, { file: u.file, ref, tags, places: [u] });
     }
   }
+  const refs = new Map(db.fileRefs.map((r) => [r.id, r]));
+  for (const id of new Set([...tagsOf.keys(), ...links.keys()])) {
+    if (!isDropbox(id)) continue;
+    const facts = refs.get(id) ?? { id, name: id.slice('dropbox:'.length), path: '', size: 0, modified: '' };
+    const tags = (tagsOf.get(id) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    entries.set(id, { file: asStored(facts), ref: id, tags, places: [], dropbox: facts });
+  }
   for (const e of entries.values()) {
     for (const l of links.get(e.ref) ?? []) {
       if (e.places.some((p) => sameRef(p.record, l.to))) continue;
@@ -234,7 +299,8 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
       });
     }
   }
-  return [...entries.values()];
+  // a Dropbox file whose only links point at records that are gone has nothing left to list it by
+  return [...entries.values()].filter((e) => !e.dropbox || e.tags.length || e.places.length);
 }
 
 // ── What a record's page lists ─────────────────────────────────────────────────────────────
@@ -287,7 +353,7 @@ function search(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entries: FileEntry
   if (!s) return entries;
   const jobName = new Map(db.jobs.map((j) => [j.id, j.name]));
   const text = (e: FileEntry) =>
-    [e.file.name, ...e.tags.map((t) => t.name), ...e.places.flatMap((p) => [p.label, p.kind, p.jobId && jobName.get(p.jobId), p.partyId && partyName(db, p.partyId)])].join(' ').toLowerCase();
+    [e.file.name, e.dropbox?.path, ...e.tags.map((t) => t.name), ...e.places.flatMap((p) => [p.label, p.kind, p.jobId && jobName.get(p.jobId), p.partyId && partyName(db, p.partyId)])].join(' ').toLowerCase();
   return entries.filter((e) => text(e).includes(s));
 }
 const newestFirst = (a: FileRow, b: FileRow) => b.entry.file.uploaded.localeCompare(a.entry.file.uploaded);
@@ -298,7 +364,7 @@ export function linkedGroups(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entri
   for (const e of search(db, entries, q)) {
     for (const p of e.places) {
       if (!groups.has(p.kind)) groups.set(p.kind, []);
-      groups.get(p.kind)!.push({ key: `${p.record.collection}:${p.record.id}:${e.file.fileId}`, entry: e, places: [p] });
+      groups.get(p.kind)!.push({ key: `${p.record.collection}:${p.record.id}:${e.ref}`, entry: e, places: [p] });
     }
   }
   return [...groups].map(([kind, rows]) => ({ id: kind, label: kind, rows: rows.sort(newestFirst) })).sort((a, b) => a.label.localeCompare(b.label));
@@ -307,7 +373,7 @@ export function linkedGroups(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entri
 /** Tags: each file under each of its tags, in the company's order of tags, then the files with none. */
 export function tagGroups(db: Pick<FilesDb, 'jobs' | 'people' | 'accounts' | 'fileTags'>, entries: FileEntry[], q = ''): FileGroup[] {
   const found = search(db, entries, q);
-  const row = (e: FileEntry): FileRow => ({ key: e.file.fileId, entry: e, places: e.places });
+  const row = (e: FileEntry): FileRow => ({ key: e.ref, entry: e, places: e.places });
   const groups: FileGroup[] = db.fileTags.map((t) => ({ id: t.id, label: t.name, tag: t, rows: found.filter((e) => e.tags.some((x) => x.id === t.id)).map(row).sort(newestFirst) }));
   groups.push({ id: '', label: 'No tags', rows: found.filter((e) => !e.tags.length).map(row).sort(newestFirst) });
   return groups.filter((g) => g.rows.length);
