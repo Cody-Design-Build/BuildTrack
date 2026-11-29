@@ -17,23 +17,24 @@ import { sameRef } from '../../core/notes/notes';
 import type { StoredFile } from '../../data';
 import { HistoryOf } from '../../components/HistoryPanel';
 import type { DropboxEntry } from '../../files-server/api';
-import { ANNOTATIONS, annotationPrefix, linkFiles, refOf, refreshRefs, subjectOf, unlinkFiles, untagFiles, type FileEntry, type Place } from './files';
+import { ANNOTATIONS, annotationPrefix, applyChanges, linkFiles, refOf, relinkFile, seenChanges, subjectOf, unlinkFiles, untagFiles, whyNotRelink, type FileEntry, type Place } from './files';
 import type { FilesDb } from './types';
 import { RecordFinder, TagMenu, TagPill } from './Tagging';
 import { askFiles, FilesFailure, hasFilesService } from './client';
-import { dropboxWebUrl, kindWords, openFile, useThumbnails } from './dropbox';
+import { dropboxWebUrl, folderOfPath, kindWords, openFile, useThumbnails } from './dropbox';
 
-export function FilePanel({ entry, open, onOpenChange }: { entry?: FileEntry; open: boolean; onOpenChange: (open: boolean) => void }) {
+/** `onShow`: the panel now shows another file (a missing Dropbox file's tags and links moved to the file in its place). */
+export function FilePanel({ entry, open, onOpenChange, onShow }: { entry?: FileEntry; open: boolean; onOpenChange: (open: boolean) => void; onShow?: (ref: string) => void }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full gap-0 pb-[var(--tabs-h)] sm:max-w-lg sm:pb-0">
-        {entry && <FileDetails key={entry.ref} entry={entry} />}
+        {entry && <FileDetails key={entry.ref} entry={entry} onShow={onShow} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-function FileDetails({ entry }: { entry: FileEntry }) {
+function FileDetails({ entry, onShow }: { entry: FileEntry; onShow?: (ref: string) => void }) {
   const { file, places, tags } = entry;
   const { update } = useStoreOf<FilesDb>();
   const notable = useNotable();
@@ -44,15 +45,16 @@ function FileDetails({ entry }: { entry: FileEntry }) {
   const held = places.filter((p) => !p.link);
   const linked = places.filter((p) => p.link);
   const path = dropbox?.entry?.path || entry.dropbox?.path; // a linked attachment's path is known once Dropbox answers
-  const folder = path && (path.slice(0, path.lastIndexOf('/')) || '/');
+  const folder = path && folderOfPath(path);
+  const missing = !!entry.dropbox?.missing;
   return (
     <>
       <div className="space-y-1 border-b p-5 pr-12">
         <SheetTitle className="text-base break-all">{file.name}</SheetTitle>
-        <SheetDescription>{entry.dropbox ? `In Dropbox${places.length ? `, on ${plural(places.length, 'record')}` : ''}.` : `On ${plural(places.length, 'record')}.`}</SheetDescription>
+        <SheetDescription>{entry.dropbox ? `${missing ? 'Missing in Dropbox' : 'In Dropbox'}${places.length ? `, on ${plural(places.length, 'record')}` : ''}.` : `On ${plural(places.length, 'record')}.`}</SheetDescription>
       </div>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-        {dropbox ? <DropboxPreview entry={entry} found={dropbox} /> : <Preview file={file} url={url} />}
+        {dropbox ? <DropboxPreview entry={entry} found={dropbox} onShow={onShow} /> : <Preview file={file} url={url} />}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Size</dt>
           <dd>{fileSize(file.size)}</dd>
@@ -62,7 +64,7 @@ function FileDetails({ entry }: { entry: FileEntry }) {
           <dd>{file.uploaded ? fmtDate(file.uploaded) : 'Unknown'}</dd>
           {folder && (
             <>
-              <dt className="text-muted-foreground">Folder</dt>
+              <dt className="text-muted-foreground">{missing ? 'Last seen in' : 'Folder'}</dt>
               <dd className="break-all">{folder}</dd>
             </>
           )}
@@ -159,19 +161,19 @@ function useDropboxFile(entry: FileEntry): Found | undefined {
   }, [id]);
   useEffect(() => {
     if (found.entry?.kind !== 'file') return;
-    const seen = [refOf(found.entry)];
-    if (refreshRefs(db, seen) !== db) update((d) => refreshRefs(d, seen));
+    const seen = seenChanges([found.entry]);
+    if (applyChanges(db, seen) !== db) update((d) => applyChanges(d, seen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found.entry]);
   return id ? found : undefined;
 }
 
-function DropboxPreview({ entry, found }: { entry: FileEntry; found: Found }) {
+function DropboxPreview({ entry, found, onShow }: { entry: FileEntry; found: Found; onShow?: (ref: string) => void }) {
   const id = entry.ref.slice('dropbox:'.length);
   const wants = found.entry?.kind === 'file' && found.entry.thumbnail;
   const thumb = useThumbnails(wants ? [id] : [], 'large')(id);
   if (!hasFilesService) return <div className="card b-empty"><p>Dropbox files open on the live app.</p></div>;
-  if (found.failure?.code === 'outside') return <div className="card b-empty"><p>This file isn't in the chosen Dropbox folders any more. It was last seen at {entry.dropbox?.path || 'an unknown place'}.</p></div>;
+  if (found.failure?.code === 'outside') return <Gone entry={entry} onShow={onShow} />;
   if (found.failure) return <div role="alert" className="card b-empty"><p>{found.failure.message}</p></div>;
   if (!found.entry || (wants && thumb === undefined)) return <div className="card b-empty"><p>Loading…</p></div>;
   if (thumb) return <img src={thumb} alt={entry.file.name} className="mx-auto max-h-[60vh] w-full rounded-md border bg-muted object-contain" />;
@@ -183,12 +185,57 @@ function DropboxPreview({ entry, found }: { entry: FileEntry; found: Found }) {
   );
 }
 
+/** A Dropbox file in none of the chosen folders: where it was last seen, and the file now in its place when there is one. */
+function Gone({ entry, onShow }: { entry: FileEntry; onShow?: (ref: string) => void }) {
+  const facts = entry.dropbox;
+  const where = facts?.path ? `It was last seen in ${folderOfPath(facts.path)}.` : '';
+  return (
+    <div className="space-y-3">
+      <div className="card b-empty">
+        <p>{facts?.missing ? '' : 'This file isn\'t in the chosen Dropbox folders any more. '}{where} It was deleted there, or moved out of the folders BuildTrack shows. Its tags and links are kept.</p>
+      </div>
+      {facts?.missing?.candidate && <SameFile entry={entry} candidate={facts.missing.candidate} onShow={onShow} />}
+    </div>
+  );
+}
+
+/**
+ * "Is this the same file?": the file Dropbox now has where a missing one was last seen, with its
+ * name in its folder, looked up afresh (only when it is still inside the chosen folders and still
+ * fits). Yes moves every tag and link to it in one change; nothing happens without the click.
+ */
+function SameFile({ entry, candidate, onShow }: { entry: FileEntry; candidate: string; onShow?: (ref: string) => void }) {
+  const { db, update } = useStoreOf<FilesDb>();
+  const [found, setFound] = useState<DropboxEntry | null>();
+  useEffect(() => {
+    let live = true;
+    askFiles({ op: 'file', id: candidate }).then((r) => live && setFound(r.entry), () => live && setFound(null));
+    return () => {
+      live = false;
+    };
+  }, [candidate]);
+  if (found?.kind !== 'file') return null;
+  const to = refOf(found);
+  if (whyNotRelink(db, entry.ref, to)) return null;
+  const relink = () => {
+    update((d) => relinkFile(d, entry.ref, to));
+    onShow?.(to.id);
+  };
+  return (
+    <section aria-label="Is this the same file?" className="space-y-2 rounded-md border p-3 text-sm">
+      <h3 className="font-semibold">Is this the same file?</h3>
+      <p>Dropbox has a file called {found.name} in {folderOfPath(found.path)}, modified {fmtDate(found.modified)}, {fileSize(found.size)}. Some apps save a file as a new one, which Dropbox treats as a different file.</p>
+      <button type="button" className="btn btn-sm" onClick={relink}>Yes, move its tags and links to it</button>
+    </section>
+  );
+}
+
 function DropboxButtons({ entry, found }: { entry: FileEntry; found: Found }) {
   const [problem, setProblem] = useState('');
   const [blocked, setBlocked] = useState('');
   const [busy, setBusy] = useState(false);
   const id = entry.ref.slice('dropbox:'.length);
-  const path = found.entry?.path ?? entry.dropbox?.path ?? '';
+  const path = found.entry?.path ?? (found.failure?.code === 'outside' ? '' : entry.dropbox?.path ?? '');
   const open = async () => {
     setBusy(true);
     setProblem('');

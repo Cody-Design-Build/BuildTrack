@@ -16,6 +16,8 @@ import { FilePanel } from './FilePanel';
 import { ChosenFiles, TagPill } from './Tagging';
 import { FoldersView } from './FoldersView';
 import { askFiles, FilesFailure, hasFilesService, useFilesAdmin } from './client';
+import { DropboxPlace } from './dropbox';
+import { useFreshNames } from './useFreshNames';
 
 /** Rows drawn per group until Show all: about 200 rows (four groups) draw in 80 ms, 2,000 would take several times that. */
 const GROUP_ROWS = 50;
@@ -46,6 +48,7 @@ export function FilesPage() {
   const { entries } = useFileEntries();
   const stored = useMemo(() => entries.filter((e) => !e.dropbox), [entries]);
   const dropbox = useMemo(() => entries.filter((e) => e.dropbox), [entries]);
+  useFreshNames(dropbox.map((e) => e.ref));
   const list = view === 'folders' ? 'linked' : view; // the storage side has no Folders
   return (
     <div className="page scroll">
@@ -188,7 +191,7 @@ function GroupedFiles({ entries, view, q, dateLabel }: { entries: FileEntry[]; v
           </section>
         );
       })}
-      <FilePanel entry={panel} open={open && !!panel} onOpenChange={setOpen} />
+      <FilePanel entry={panel} open={open && !!panel} onOpenChange={setOpen} onShow={setShown} />
     </>
   );
 }
@@ -239,7 +242,7 @@ function Row({ row: { entry, places }, chosen, onChoose, onOpen }: { row: FileRo
           <Icon size={14} className="shrink-0 text-muted-foreground" />
           <span className="min-w-0 break-all">{file.name}</span>
         </button>
-        {entry.dropbox?.path && <div className="text-xs text-muted-foreground break-all">{entry.dropbox.path.slice(0, entry.dropbox.path.lastIndexOf('/')) || '/'}</div>}
+        {entry.dropbox && <DropboxPlace facts={entry.dropbox} />}
       </td>
       <td className="bt-wrap">
         {first ? (

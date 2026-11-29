@@ -9,8 +9,14 @@
 //   {"as": "owner" | "admin" | "member"}   who requests are signed in as (GET /__dev/dropbox reads it)
 //   {"unlink": true}                         the account removes BuildTrack in Dropbox (a revoked connection)
 //   {"lose": "customers"}                    a chosen folder is deleted in Dropbox (one unreachable folder)
-//   {"rename": ["/Jobs/…/old.pdf", "new.pdf"]}   a file is renamed in Dropbox
+//   {"rename": ["/Jobs/…/old.pdf", "new.pdf"]}   a file or folder is renamed in Dropbox
+//   {"move": ["/Jobs/…/a.pdf", "/Private/a.pdf"]}  moved to a full path (outside the chosen folders, here)
+//   {"remove": "/Jobs/…/a.pdf"}              deleted in Dropbox (with what's in it)
+//   {"restore": "id:…"}                      a deleted file restored, with its id
+//   {"replace": "/Jobs/…/a.pdf"}             saved anew: same name and folder, a new id
+//   {"expire": true}                         every change-feed cursor expires (409 reset)
 //   {"reset": true}                          back to the start
+// GET /__dev/dropbox reads who requests are signed in as, and how many times each operation was asked for.
 // Connecting goes the whole way round: Connect sends the browser to /__dev/dropbox/authorize (the
 // fake's stand-in for Dropbox's page), which allows the app and returns through the callback.
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
@@ -51,7 +57,7 @@ function account(): FakeAccount {
   return { account_id: 'dbid:AADevOffice', name: 'Acme Office', email: 'office@example.com', rootNs: '9001', homeNs: '9001', homePath: '', items };
 }
 
-interface World { dbx: FakeDropbox; sb: FakeSupabase; as: Role; ready: Promise<void> }
+interface World { dbx: FakeDropbox; sb: FakeSupabase; as: Role; ready: Promise<void>; asked: Record<string, number> }
 let world: World | undefined;
 
 const env = (dbx: FakeDropbox): FilesEnv => ({
@@ -84,7 +90,7 @@ function start(origin: string): World {
   const acct = dbx.add(account());
   const sb: FakeSupabase = new FakeSupabase((fn) => (fn === 'company_team' ? ROLES.map((r) => ({ user_id: `u-${r}`, email: `${r}@example.com`, role: r, since: '2026-01-01', pending: false, expires_at: null })) : null));
   for (const r of ROLES) sb.roles.set(`${COMPANY}:u-${r}`, r);
-  const w: World = { dbx, sb, as: 'owner', ready: Promise.resolve() };
+  const w: World = { dbx, sb, as: 'owner', ready: Promise.resolve(), asked: {} };
   w.ready = (async () => {
     const begun = (await (await ask(w, origin, { op: 'start' })).json()) as { url: string };
     const back = dbx.authorize(begun.url, acct.account_id);
@@ -105,6 +111,8 @@ export async function devFiles(request: Request): Promise<Response> {
   const w = world;
   await w.ready;
   if (url.pathname === '/api/files') {
+    const op = String(((await request.clone().json().catch(() => ({}))) as { op?: unknown }).op ?? '');
+    w.asked[op] = (w.asked[op] ?? 0) + 1;
     const res = await handleFilesRequest(request, env(w.dbx), deps(w));
     if (res.ok && res.headers.get('content-type')?.includes('json')) {
       // Connect points at Dropbox's own page: here, at the fake's stand-in for it
@@ -122,22 +130,28 @@ export async function devFiles(request: Request): Promise<Response> {
   if (url.pathname.startsWith('/__dev/dropbox/link/')) return w.dbx.content(`${w.dbx.linkBase}${url.pathname.slice('/__dev/dropbox/link/'.length)}`);
   if (url.pathname === '/__dev/dropbox') {
     if (request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; reset?: boolean };
+      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean };
       const acct = w.dbx.accounts.get('dbid:AADevOffice')!;
       if (body.reset) {
         world = start(url.origin);
         await world.ready;
-        return reply(200, { as: world.as });
+        return reply(200, { as: world.as, asked: world.asked });
       }
       if (body.as && ROLES.includes(body.as)) w.as = body.as;
       if (body.unlink) w.dbx.unlink(acct.account_id);
       if (body.lose) acct.items = acct.items.filter((i) => i.id !== `id:dev-${body.lose}`);
-      if (body.rename) {
-        const item = acct.items.find((i) => i.path === body.rename![0]);
-        if (item) item.path = `${item.path.slice(0, item.path.lastIndexOf('/'))}/${body.rename[1]}`;
+      try {
+        if (body.rename) w.dbx.rename(acct, ...body.rename);
+        if (body.move) w.dbx.move(acct, ...body.move);
+        if (body.remove) w.dbx.remove(acct, body.remove);
+        if (body.restore) w.dbx.restore(acct, body.restore);
+        if (body.replace) w.dbx.replace(acct, body.replace, `id:dev-new-${Date.now()}`, { modified: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
+        if (body.expire) w.dbx.expireCursors();
+      } catch (e) {
+        return reply(400, { error: e instanceof Error ? e.message : String(e) });
       }
     }
-    return reply(200, { as: w.as });
+    return reply(200, { as: w.as, asked: w.asked });
   }
   return reply(404, { error: 'not_found' });
 }

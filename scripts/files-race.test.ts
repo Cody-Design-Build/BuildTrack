@@ -13,7 +13,8 @@ import { changeToUndo, planUndo } from '../src/core/history/undo';
 import type { ResolvedEntry } from '../src/core/history/source';
 import type { Db } from '../src/data';
 import * as F from '../src/plugins/files/files';
-import type { FilesDb } from '../src/plugins/files/types';
+import type { FileRef, FilesDb } from '../src/plugins/files/types';
+import type { FileChange } from '../src/files-server/api';
 import type { RecordRef } from '../src/core/notes/types';
 
 let passed = 0, failed = 0;
@@ -160,7 +161,42 @@ for (const ben of [false, true]) {
     `tag two files, then link the same two to a job: undoing the tagging has ${plan.conflicts.length} conflicts and leaves both files linked to job A and untagged`);
 }
 
-check(fileRecords === 0, `no tag or link change wrote a file record (${fileRecords} after all the races)`);
+const tagLinkRecords = fileRecords;
+
+// Fresh names: two people open Files at the same moment and both apply what Dropbox says (the
+// Files service's `changes`), each without seeing the other's save. Both write the same facts, so
+// either way round the data ends the same; whoever loads afterwards and applies them again writes
+// nothing. Then a missing file is relinked to the one in its place, and that change undoes as one.
+{
+  const dbx = (id: string, name: string, path: string): F.FileSubject => ({ id: F.dropboxRefId(id), name, ref: { id: F.dropboxRefId(id), name, path, size: 1000, modified: '2026-11-12T09:30:00Z' } });
+  const a101 = dbx('id:a101', 'A101.pdf', '/Jobs/2243 Lincoln/Plans/A101.pdf');
+  const annotated = link(tag(start, 'tag-plans', [a101]), A, [a101]);
+  const renamed: FileChange[] = [{ kind: 'seen', file: { kind: 'file', id: 'id:a101', name: 'A101 rev B.pdf', path: '/Jobs/2243 Lincoln/Plans/A101 rev B.pdf', root: 'jobs', size: 1100, modified: '2026-11-29T09:00:00Z', thumbnail: false } }];
+  const apply = (d: FilesDb) => F.applyChanges(d, renamed);
+  for (const order of [['ana', 'ben'], ['ben', 'ana']] as const) {
+    const { end } = await race(annotated, [order[0], apply], [order[1], apply]);
+    const ref = end.fileRefs.find((r) => r.id === 'dropbox:id:a101');
+    const again = diffRecords(end as unknown as AnyDb, F.applyChanges(end, renamed) as unknown as AnyDb, new Map(), 'ana');
+    check(ref?.name === 'A101 rev B.pdf' && ref.size === 1100 && shown(end, 'dropbox:id:a101').tags.join() === 'tag-plans' && again.upserts.length === 0 && again.deletes.length === 0,
+      `both apply the same rename, ${order[1] === 'ana' ? 'Ana' : 'Ben'} saves last: the fileRef reads ${ref?.name}, the tag stays, and applying it again writes ${again.upserts.length + again.deletes.length} records`);
+  }
+  // relink: the file went missing and a new one with its name is in its folder
+  const gone = F.applyChanges(annotated, [{ kind: 'gone', id: 'id:a101', since: '2026-11-29T10:00:00.000Z', candidate: renamed[0].kind === 'seen' ? { ...renamed[0].file, id: 'id:a101-new', name: 'A101.pdf', path: '/Jobs/2243 Lincoln/Plans/A101.pdf' } : undefined }]);
+  const to: FileRef = { id: F.dropboxRefId('id:a101-new'), name: 'A101.pdf', path: '/Jobs/2243 Lincoln/Plans/A101.pdf', size: 1200, modified: '2026-11-29T11:00:00Z' };
+  const { end, changeIds } = await race(gone, ['ana', (d) => F.relinkFile(d, 'dropbox:id:a101', to)], ['ben', (d) => d]);
+  const moved = shown(end, 'dropbox:id:a101-new');
+  const left = [...end.fileTaggings, ...end.fileLinks, ...end.fileRefs].filter((r) => r.id.startsWith('dropbox:id:a101|') || r.id === 'dropbox:id:a101');
+  const rows = (await pg.query<any>(`select * from public.record_history where change_id = $1`, [changeIds[0]])).rows;
+  const entries = rows.map((r): ResolvedEntry => ({ seq: Number(r.seq), collection: r.collection, recordId: r.record_id, op: r.op, before: r.before, after: r.after, at: r.at, by: r.by, clientId: null, changeId: r.change_id, description: r.description, context: null, who: { name: 'Ana' }, via: { kind: 'person' } }));
+  check(moved.tags.join() === 'tag-plans' && same(moved.links, ids([A])) && !left.length && rows.length === 6,
+    `relinking saves as one change (${rows.length} records: a tagging, a link and a fileRef out, three in): the new file has the tag and the link, and nothing is left under the old id`);
+  const plan = planUndo(end as unknown as Db, changeToUndo(entries, end as unknown as Db)!, { accountId: ANA, admin: true }, { skipConflicts: false });
+  const back = plan.next as unknown as FilesDb;
+  check(!plan.conflicts.length && shown(back, 'dropbox:id:a101').tags.join() === 'tag-plans' && same(shown(back, 'dropbox:id:a101').links, ids([A])) && !!back.fileRefs.find((r) => r.id === 'dropbox:id:a101')?.missing && !shown(back, 'dropbox:id:a101-new').tags.length,
+    `undoing the relink (${plan.conflicts.length} conflicts) puts the tag, the link and the missing fileRef back on the old id`);
+}
+
+check(tagLinkRecords === 0, `no tag or link change wrote a file record (${tagLinkRecords} after all the races)`);
 
 console.log(`\n${passed} ✓, ${failed} ✗`);
 if (failed) process.exit(1);

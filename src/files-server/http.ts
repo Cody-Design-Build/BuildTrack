@@ -16,12 +16,13 @@
 // Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, THUMBNAILS_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
+import { ROOT_KINDS, THUMBNAILS_MAX, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
 import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
 import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
+import { changes } from './feed';
 import { slowDown, Throttle } from './throttle';
 
 export interface FilesEnv extends AgentEnv {
@@ -35,7 +36,7 @@ export interface FilesEnv extends AgentEnv {
 export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'> }
 
 /** Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and admins' own operations never are, so Disconnect always works. */
-const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link']);
+const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes']);
 const throttle = new Throttle();
 
 const PROVIDER = 'dropbox';
@@ -212,6 +213,15 @@ function parseRequest(raw: unknown): FilesRequest {
       if (raw.size !== 'small' && raw.size !== 'large') throw invalid('A thumbnail is small or large.');
       return { op: 'thumbnails', ids: raw.ids.map(itemId), size: raw.size };
     }
+    case 'changes': {
+      if (!Array.isArray(raw.refs) || raw.refs.length > WATCHED_MAX) throw invalid(`Ask about at most ${WATCHED_MAX} files at once.`);
+      return { op: 'changes', refs: raw.refs.map((r: unknown) => {
+        if (!isRecord(r)) throw invalid('Each file is {"id": "id:…", "path": "/…"}.');
+        const path = r.path ?? '';
+        if (typeof path !== 'string' || path.length > 2000 || (path !== '' && !path.startsWith('/'))) throw invalid('A file\'s last path is empty or starts with "/".');
+        return { id: itemId(r.id), path };
+      }) };
+    }
     default:
       throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
   }
@@ -335,6 +345,11 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
   link: async (c, req) => {
     const { row, s } = await connected(c);
     return link(s, row.roots ?? {}, req.id);
+  },
+  // fresh names: any member, facts only about files inside the chosen folders (./feed.ts)
+  changes: async (c, req) => {
+    const { row, s } = await connected(c);
+    return changes(s, row.roots ?? {}, req.refs, c.now());
   },
 };
 

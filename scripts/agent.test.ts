@@ -1397,10 +1397,10 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(!!listed && listed.dropbox?.path === a101.path && listed.tags.map((t) => t.id).join() === permit && listed.places.length === 1 && listed.places[0].record.id === job2.id && listed.file.type === 'application/pdf',
     'fileEntries lists a tagged and linked Dropbox file by its fileRef, with its tag and its link');
   check(F.filesOn(entriesOf(dLinked), toJob).some((f) => f.entry.ref === 'dropbox:id:a101') && (F.tagCounts(entriesOf(dLinked)).get(permit) ?? 0) === 1, 'so the job\'s Files tab lists it and Settings counts it under its tag');
-  const refreshed = F.refreshRefs(dLinked, [F.refOf(renamedA101), F.refOf(dbxFile('id:other', 'Other.pdf', '/Jobs/Other.pdf'))]);
+  const refreshed = F.applyChanges(dLinked, F.seenChanges([renamedA101, dbxFile('id:other', 'Other.pdf', '/Jobs/Other.pdf')]));
   check(refreshed.fileRefs.length === 1 && refreshed.fileRefs[0].name === 'A101 rev B.pdf' && givenDescription(refreshed) === 'Updated the Dropbox details of A101 rev B.pdf',
     `showing it with new facts refreshes its fileRef, and a file without tags or links gets none ("${givenDescription(refreshed)}")`);
-  check(F.refreshRefs(refreshed, [F.refOf(renamedA101)]) === refreshed, 'showing it again unchanged writes nothing');
+  check(F.applyChanges(refreshed, F.seenChanges([renamedA101])) === refreshed, 'showing it again unchanged writes nothing');
   const noRef = { ...dLinked, fileRefs: [] };
   check(entriesOf(noRef).find((e) => e.ref === 'dropbox:id:a101')?.file.name === 'id:a101', 'a Dropbox file whose fileRef is missing still lists, by its Dropbox id');
   const dGone = F.unlinkFiles(F.untagFiles(dLinked, [F.subjectOf(asEntry(dLinked, a101))], [permit]), NOTABLE, [F.subjectOf(asEntry(dLinked, a101))], toJob);

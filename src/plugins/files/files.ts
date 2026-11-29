@@ -10,7 +10,7 @@ import { recordOf, sameRef } from '../../core/notes/notes';
 import { describedAs } from '../../core/history/described';
 import { SLOTS } from '../../colors';
 import { partyName, plural, uid } from '../../model';
-import type { DropboxFile } from '../../files-server/api';
+import { WATCHED_MAX, type DropboxFile, type FileChange, type WatchedFile } from '../../files-server/api';
 import type { FileLink, FileRef, FileTag, FileTagging, FilesDb } from './types';
 
 // ── Ids ────────────────────────────────────────────────────────────────────────────────────
@@ -48,7 +48,7 @@ export const refOf = (f: DropboxFile): FileRef => ({ id: dropboxRefId(f.id), nam
 /**
  * The data with a FileRef for each annotated subject that brings Dropbox's facts and has none yet.
  * An existing one is left as it is. A file known only from an attachment brings no path, so it gets
- * none until Dropbox shows it (refreshRefs).
+ * none until Dropbox shows it (applyChanges).
  */
 function withRefs(db: FilesDb, files: FileSubject[]): FilesDb {
   const have = new Set(db.fileRefs.map((r) => r.id));
@@ -237,19 +237,86 @@ export function dropboxEntry(annotated: Map<string, FileEntry>, f: DropboxFile):
   return { ...(known ?? { ref: facts.id, tags: [], places: [] }), file: asStored(facts), dropbox: facts };
 }
 
-const sameFacts = (a: FileRef | undefined, b: FileRef) => !!a && a.name === b.name && a.path === b.path && a.size === b.size && a.modified === b.modified;
+// ── Fresh names: Dropbox's facts, kept up to date ──────────────────────────────────────────
+
+const sameMissing = (a: FileRef['missing'], b: FileRef['missing']) => a?.since === b?.since && a?.candidate === b?.candidate;
+const sameFacts = (a: FileRef, b: FileRef) => a.name === b.name && a.path === b.path && a.size === b.size && a.modified === b.modified && sameMissing(a.missing, b.missing);
 
 /**
- * Keeps the FileRefs of tagged or linked Dropbox files up to date with what Dropbox just showed
- * (refreshed when shown). Only files with a tag or link get one, and only a change is written.
+ * Keeps the FileRefs of tagged or linked Dropbox files in step with what Dropbox says (the Files
+ * service's `changes`, a folder listed, a panel opened). A file seen inside the chosen folders gets
+ * its current facts and loses any missing mark; one gone gets marked missing, keeping when it was
+ * first found and where it was last seen. Only files with a tag or link get a FileRef, a file seen
+ * for the first time since it was annotated gets one, and only a fact that changed is written, so
+ * the same changes applied twice, or by two people at once, write nothing the second time. Tags
+ * and links are never touched.
  */
-export function refreshRefs(db: FilesDb, seen: FileRef[]): FilesDb {
+export function applyChanges(db: FilesDb, changes: FileChange[]): FilesDb {
   const annotated = new Set([...db.fileTaggings, ...db.fileLinks].map((a) => a.file));
   const held = new Map(db.fileRefs.map((r) => [r.id, r]));
-  const changed = new Map(seen.filter((f) => annotated.has(f.id) && !sameFacts(held.get(f.id), f)).map((f) => [f.id, f]));
-  if (!changed.size) return db;
-  const fileRefs = [...db.fileRefs.map((r) => changed.get(r.id) ?? r), ...[...changed.values()].filter((f) => !held.has(f.id))];
-  return describedAs({ ...db, fileRefs }, `Updated the Dropbox details of ${filesWords([...changed.values()])}`);
+  const next = new Map<string, FileRef>();
+  for (const c of changes) {
+    const id = dropboxRefId(c.kind === 'seen' ? c.file.id : c.id);
+    const now = next.get(id) ?? held.get(id);
+    let fresh: FileRef | undefined;
+    if (c.kind === 'seen') fresh = annotated.has(id) ? refOf(c.file) : undefined;
+    else if (now) fresh = { ...now, missing: { since: now.missing?.since ?? c.since, ...(c.candidate ? { candidate: c.candidate.id } : {}) } };
+    if (fresh && (!now || !sameFacts(now, fresh))) next.set(id, fresh);
+  }
+  if (!next.size) return db;
+  const fileRefs = [...db.fileRefs.map((r) => next.get(r.id) ?? r), ...[...next.values()].filter((r) => !held.has(r.id))];
+  return describedAs({ ...db, fileRefs }, `Updated the Dropbox details of ${filesWords([...next.values()])}`);
+}
+
+/**
+ * Every tagged or linked Dropbox file, as the Files service's `changes` asks about it: its Dropbox
+ * id and the path it was last seen at. Those in `first` (ids in this plugin's records: the ones on
+ * screen) come first, since a request looks up only so many by id; at most WATCHED_MAX.
+ */
+export function watchedFiles(db: FilesDb, first: string[] = []): WatchedFile[] {
+  const annotated = new Set([...db.fileTaggings, ...db.fileLinks].map((a) => a.file).filter(isDropbox));
+  const paths = new Map(db.fileRefs.map((r) => [r.id, r.path]));
+  const ids = new Set([...first.filter((id) => annotated.has(id)), ...annotated]);
+  return [...ids].slice(0, WATCHED_MAX).map((id) => ({ id: id.slice('dropbox:'.length), path: paths.get(id) ?? '' }));
+}
+
+/** Facts Dropbox just showed for these files, as changes: what a folder listing or a panel brings. */
+export const seenChanges = (files: DropboxFile[]): FileChange[] => files.map((file) => ({ kind: 'seen', file }));
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
+
+/**
+ * Why the tags and links of the missing file `from` (its id in this plugin's records) can't move
+ * to `to`, the file Dropbox now has where it was last seen: '' when they can. `to` must be another
+ * file with the same name in the same folder (as Dropbox compares them, ignoring case).
+ */
+export function whyNotRelink(db: FilesDb, from: string, to: FileRef): string {
+  const old = db.fileRefs.find((r) => r.id === from);
+  if (!old) return 'BuildTrack knows nothing about that Dropbox file.';
+  if (!old.missing) return `${old.name} is still in Dropbox.`;
+  if (to.id === from) return 'That is the same file already.';
+  if (to.name.toLowerCase() !== old.name.toLowerCase() || folderOf(to.path).toLowerCase() !== folderOf(old.path).toLowerCase()) return `${to.name} isn't in ${folderOf(old.path) || '/'} with the same name.`;
+  return '';
+}
+
+/**
+ * "Is this the same file?" answered yes: every tag and link of the missing file `from` moves to
+ * `to`, its FileRef gives way to `to`'s facts, and nothing is left under the old id, in one change
+ * that undoes as one. A tag or link `to` already has is kept once.
+ */
+export function relinkFile(db: FilesDb, from: string, to: FileRef): FilesDb {
+  if (whyNotRelink(db, from, to)) return db;
+  const old = db.fileRefs.find((r) => r.id === from)!;
+  const taggings = new Map(db.fileTaggings.filter((t) => t.file !== from).map((t) => [t.id, t]));
+  for (const t of db.fileTaggings) if (t.file === from && !taggings.has(taggingId(to.id, t.tag))) taggings.set(taggingId(to.id, t.tag), { id: taggingId(to.id, t.tag), file: to.id, tag: t.tag });
+  const links = new Map(db.fileLinks.filter((l) => l.file !== from).map((l) => [l.id, l]));
+  for (const l of db.fileLinks) if (l.file === from && !links.has(linkId(to.id, l.to))) links.set(linkId(to.id, l.to), { id: linkId(to.id, l.to), file: to.id, to: l.to });
+  const fresh: FileRef = { id: to.id, name: to.name, path: to.path, size: to.size, modified: to.modified };
+  const fileRefs = [...db.fileRefs.filter((r) => r.id !== from && r.id !== to.id), fresh];
+  return describedAs(
+    { ...db, fileTaggings: [...taggings.values()], fileLinks: [...links.values()], fileRefs },
+    `Moved the tags and links of “${old.name}” to the file now in its place in ${folderOf(to.path) || '/'}`,
+  );
 }
 
 /**

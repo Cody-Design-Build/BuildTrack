@@ -5,6 +5,7 @@ import { useEffect, useReducer } from 'react';
 import { FileText, Folder as FolderIcon, Image as ImageIcon } from 'lucide-react';
 import { THUMBNAILS_MAX, type ThumbnailSize } from '../../files-server/api';
 import { askFiles } from './client';
+import type { FileRef } from './types';
 
 // by `${size}:${id}`: a data URL, or null when Dropbox made none (not an image it converts, too big, or outside)
 const thumbs = new Map<string, string | null>();
@@ -77,4 +78,13 @@ export function kindWords(name: string, type: string): string {
   if (type.startsWith('image/')) return `${type.slice(6).toUpperCase()} image`;
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
   return ext ? `${ext.toUpperCase()} file` : 'File';
+}
+
+/** The folder a Dropbox path is in: '/Jobs/2243 Lincoln/A101.pdf' → '/Jobs/2243 Lincoln'. */
+export const folderOfPath = (path: string) => path.slice(0, path.lastIndexOf('/')) || '/';
+
+/** Under a Dropbox file's name in a list: its folder, or that it is missing and where it was last seen. */
+export function DropboxPlace({ facts }: { facts: FileRef }) {
+  if (facts.missing) return <div className="text-xs text-destructive break-all">Missing in Dropbox, last seen in {folderOfPath(facts.path)}</div>;
+  return facts.path ? <div className="text-xs text-muted-foreground break-all">{folderOfPath(facts.path)}</div> : null;
 }

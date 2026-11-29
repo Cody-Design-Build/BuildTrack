@@ -19,6 +19,8 @@ import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
 import { TagPill } from './Tagging';
+import { DropboxPlace } from './dropbox';
+import { useFreshNames } from './useFreshNames';
 
 /** The files shown in the Link a file dialog at once. */
 const FOUND = 8;
@@ -39,7 +41,7 @@ function useRecordFiles(on: RecordRef) {
     files,
     show: (ref: string) => (setShown(ref), setOpen(true)),
     unlink: (entry: FileEntry) => update((d) => unlinkFiles(d, notable, [subjectOf(entry)], on)),
-    panel: <FilePanel entry={entry} open={open && !!entry} onOpenChange={setOpen} />,
+    panel: <FilePanel entry={entry} open={open && !!entry} onOpenChange={setOpen} onShow={setShown} />,
   };
 }
 
@@ -55,10 +57,13 @@ function FileName({ entry, onOpen }: { entry: FileEntry; onOpen: (ref: string) =
   const { file } = entry;
   const Icon = iconOf(file);
   return (
-    <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(entry.ref)}>
-      <Icon size={14} className="shrink-0 text-muted-foreground" />
-      <span className="min-w-0 break-all">{file.name}</span>
-    </button>
+    <>
+      <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(entry.ref)}>
+        <Icon size={14} className="shrink-0 text-muted-foreground" />
+        <span className="min-w-0 break-all">{file.name}</span>
+      </button>
+      {entry.dropbox?.missing && <DropboxPlace facts={entry.dropbox} />}
+    </>
   );
 }
 
@@ -70,6 +75,7 @@ function UnlinkButton({ entry, onUnlink }: { entry: FileEntry; onUnlink: (entry:
 export function JobFiles({ job }: { job: Job }) {
   const on = { collection: 'jobs', id: job.id };
   const { entries, files, show, unlink, panel } = useRecordFiles(on);
+  useFreshNames(files.flatMap((f) => (f.entry.dropbox ? [f.entry.ref] : [])));
   return (
     <div>
       <div className="toolbar j-tab-bar">
