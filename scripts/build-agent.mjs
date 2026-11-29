@@ -35,9 +35,12 @@ if (/puppeteer|sparticuz|chromium|pdfium/i.test(readFileSync('api/_agent.mjs', '
   console.error('\napi/_agent.mjs uses the PDF renderer. Agent tools call the PDF function (ctx.pdf) instead of importing it.');
   process.exit(1);
 }
-// BuildTrack never deletes in Dropbox (docs/files.md): the Files service names no delete route
-const deletes = readFileSync('api/_files.mjs', 'utf8').match(DROPBOX_DELETE);
-if (deletes) {
-  console.error(`\napi/_files.mjs names a Dropbox delete route (${deletes[0]}). BuildTrack never deletes in Dropbox; see docs/files.md.`);
-  process.exit(1);
+// BuildTrack never deletes in Dropbox (docs/files.md): the Files service names no delete route,
+// in its own function or in /mcp, whose files tools run it in process
+for (const bundle of ['api/_files.mjs', 'api/_agent.mjs']) {
+  const deletes = readFileSync(bundle, 'utf8').match(DROPBOX_DELETE);
+  if (deletes) {
+    console.error(`\n${bundle} names a Dropbox delete route (${deletes[0]}). BuildTrack never deletes in Dropbox; see docs/files.md.`);
+    process.exit(1);
+  }
 }

@@ -55,6 +55,7 @@ What BuildTrack does in Dropbox:
 - It asks Dropbox for a short-lived link when someone opens a file, and for small preview images (thumbnails).
 - When someone uploads a file or makes a folder from BuildTrack, or attaches a file to a bill, bid package or bid on a job that has its own Dropbox folder, it puts it in a folder that is inside the chosen folders when the upload starts. It never overwrites a file already there: a file with the same name is saved under Dropbox's numbered name.
 - When browsing, searching, previewing or opening, it shows members only what is inside the chosen folders.
+- An AI agent or command-line login you connect works with Dropbox as you, through the same server: it lists, searches and reads the details of files inside the chosen folders, tags and links them, runs the folder check, and makes a job's folders after you say yes. It gets no file contents and no links to them, and it cannot connect, disconnect or choose folders. What it reads (file and folder names, paths, sizes and dates) goes to that agent's provider, as anything else it reads does.
 - It does not delete anything in your Dropbox. Its server has no call that could, and a check stops any version that adds one from being built.
 
 What we store about it:
