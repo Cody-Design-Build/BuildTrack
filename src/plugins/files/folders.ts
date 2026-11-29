@@ -27,6 +27,8 @@ const PLACES: Record<string, (job: Job) => string> = {
   year: (job) => job.start.slice(0, 4),
 };
 export const PLACEHOLDERS = Object.keys(PLACES).map((k) => `{${k}}`);
+/** Each placeholder's field, as Edit Job names it. */
+const FIELDS: Record<string, string> = { name: 'name', address: 'site address', year: 'start date' };
 const PLACE = /\{([^{}]*)\}/g;
 export const HOLDS_MAX = 300;
 
@@ -96,8 +98,11 @@ const taken = (db: FilesDb, job: Pick<Job, 'id'>, folderId: string, name: string
 export function whyNotFolderName(t: FolderTemplate, job: Job): string {
   const name = folderName(t, job);
   if (!name) {
-    const blank = [...t.name.matchAll(PLACE)].map((m) => m[0]).filter((p) => PLACES[p.slice(1, -1)]);
-    return `The template names this job's folder from ${blank.join(' and ') || 'nothing'}, which ${blank.length > 1 ? 'are' : 'is'} empty for this job. Fill in the job's details, or change the template in Settings → Files.`;
+    const blank = [...new Set([...t.name.matchAll(PLACE)].map((m) => m[1]).filter((k) => PLACES[k]))];
+    const fields = blank.map((k) => FIELDS[k]).join(' and ');
+    return blank.length
+      ? `The template names this job's folder from ${blank.map((k) => `{${k}}`).join(' and ')}, which ${blank.length > 1 ? 'are' : 'is'} empty for this job. Fill in the job's ${fields} with Edit Job, or change the template in Settings → Files.`
+      : 'The template gives this job\'s folder no name. An owner or admin can change it in Settings → Files.';
   }
   const problem = nameProblem(name);
   return problem ? `This job's folder would be “${name}”. ${problem} Change the job's details or the template in Settings → Files.` : '';

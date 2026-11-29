@@ -132,7 +132,7 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
           {distinct && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 grow basis-56 text-muted-foreground">Named with this job's own name, so the two folders can be told apart.</span>
-              <button type="button" className="btn btn-sm primary" disabled={busy} onClick={() => void make(false, distinct)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinct}”`}</button>
+              <button type="button" className="btn btn-sm primary h-auto max-w-full whitespace-normal break-words text-left" disabled={busy} onClick={() => void make(false, distinct)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinct}”`}</button>
             </div>
           )}
         </div>
@@ -213,8 +213,8 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
             <p>This job's folder isn't in the chosen Dropbox folders any more: it was moved out of them or deleted in Dropbox. Move it back into the Jobs folder in Dropbox and try again, or make a new folder for the job.</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn btn-sm" onClick={() => (setHome(undefined), setTries((n) => n + 1))}><RefreshCw size={14} /> Try again</button>
-              {template && !whyNotFolderName(template, job) && !clash && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${folderName(template, job)}”`}</button>}
-              {template && clash && distinctFolderName(db, template, job, []) && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true, distinctFolderName(db, template, job, []))}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinctFolderName(db, template, job, [])}”`}</button>}
+              {template && !whyNotFolderName(template, job) && !clash && <button type="button" className="btn btn-sm h-auto max-w-full whitespace-normal break-words text-left" disabled={busy} onClick={() => void again(true)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${folderName(template, job)}”`}</button>}
+              {template && clash && distinctFolderName(db, template, job, []) && <button type="button" className="btn btn-sm h-auto max-w-full whitespace-normal break-words text-left" disabled={busy} onClick={() => void again(true, distinctFolderName(db, template, job, []))}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinctFolderName(db, template, job, [])}”`}</button>}
             </div>
             {template && whyNotFolderName(template, job) && <p className="text-muted-foreground">{whyNotFolderName(template, job)}</p>}
           </div>
