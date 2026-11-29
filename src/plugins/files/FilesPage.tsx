@@ -57,8 +57,8 @@ export function FilesPage() {
               {count > 0 && <span className="muted small-text">{plural(count, 'file')}</span>}
             </div>
             {selected.length > 0 && (
-              // stays in reach while the list scrolls under it
-              <div className="toolbar sticky top-0 z-10 flex-wrap rounded-md border bg-card px-3 py-2 shadow-sm" role="group" aria-label="Chosen files">
+              // stays in reach, just under the app's top bar, while the list scrolls under it
+              <div className="toolbar sticky top-[var(--top-h)] z-10 flex-wrap rounded-md border bg-card px-3 py-2 shadow-sm" role="group" aria-label="Chosen files">
                 <span className="text-sm font-medium">{plural(selected.length, 'file')} chosen</span>
                 <TagMenu files={selected} />
                 <LinkButton files={selected} onLinked={() => setChosen([])} />
@@ -146,7 +146,7 @@ function Row({ row: { entry, places }, chosen, onChoose, onOpen }: { row: FileRo
         )}
       </td>
       <td className="bt-wrap">{jobs.map((j) => L.job.get(j)?.name).join(', ')}</td>
-      <td><span className="flex flex-wrap gap-1">{entry.tags.map((t) => <TagPill key={t.id} tag={t} />)}</span></td>
+      <td><span className="flex max-w-[8rem] flex-wrap gap-1">{/* a definite width, so a long tag truncates instead of widening the table */}{entry.tags.map((t) => <TagPill key={t.id} tag={t} />)}</span></td>
       <td className="num whitespace-nowrap">{fileSize(file.size)}</td>
       <td className="whitespace-nowrap">{fmtDate(file.uploaded)}</td>
     </tr>
