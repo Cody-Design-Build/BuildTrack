@@ -19,7 +19,9 @@ import { STANDARD_PAGES } from '../src/documents/standard/pages';
 import { dataSources } from '../src/core/documents/data';
 import { documentView, VIEW_SCHEMA } from '../src/documents/view';
 import { kitName, kitZip } from '../src/documents/kit';
-import { fieldRows, LATER } from '../src/documents/kit/guide';
+import { fieldRows } from '../src/documents/kit/guide';
+import { STANDARD_LAYOUT_FILES } from '../src/documents/standard/layouts';
+import { layoutJson, standardLayouts } from '../src/core/documents/package';
 import { MERGE_FIELDS } from '../src/core/documents/merge';
 import { checkBundle } from '../src/core/documents/check';
 import { leftOut, partOf } from '../src/core/documents/bundle-check';
@@ -43,7 +45,7 @@ const samples = allSamples(db, kinds);
 const FONTS = path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files');
 const fonts = Object.fromEntries(fontFiles(STANDARD).map((f) => [f, new Uint8Array(fs.readFileSync(path.join(FONTS, f)))]));
 const sources = dataSources(PLUGIN_BASES);
-const input = { company: db.companyName, kinds, sources, samples, bundle: { ...STANDARD, pages: STANDARD_PAGES }, fonts };
+const input = { company: db.companyName, kinds, sources, samples, bundle: { ...STANDARD, pages: STANDARD_PAGES, layouts: standardLayouts() }, fonts };
 for (let i = 0; i < 2; i++) kitZip(input); // warm
 const times: number[] = [];
 let zip!: ReturnType<typeof kitZip>;
@@ -66,7 +68,7 @@ check(`everything is inside one folder, ${folder}/`, !outside.length, outside.jo
 const files = Object.fromEntries(Object.entries(zipped).map(([p, b]) => [p.slice(folder.length + 1), b]));
 const text = (p: string) => new TextDecoder().decode(files[p]);
 const top = [...new Set(Object.keys(files).map((p) => p.split('/')[0] + (p.includes('/') ? '/' : '')))].sort();
-check(`it unpacks to the layout in the brief, and pages: ${top.join(', ')}`, JSON.stringify(top) === JSON.stringify(['GUIDE.md', 'blocks/', 'data-pages/', 'documents/', 'pages/', 'preview.html', 'samples/', 'theme/']));
+check(`it unpacks to the layout in the brief, with pages and package layouts: ${top.join(', ')}`, JSON.stringify(top) === JSON.stringify(['GUIDE.md', 'blocks/', 'data-pages/', 'documents/', 'layouts/', 'pages/', 'preview.html', 'samples/', 'theme/']));
 console.log('  files:');
 for (const [p, b] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) if (!p.startsWith(KIT.samples)) console.log(`    ${p.padEnd(52)} ${kb(b.length)}`);
 const sampleBytes = Object.entries(files).filter(([p]) => p.startsWith(KIT.samples));
@@ -135,7 +137,12 @@ const notOne = samples.flatMap((s) => choices.flatMap((c) => at(documentView(s.m
 check(`its ${choices.length} choices (${choices.join(', ')}) have exactly one key set in every sample`, choices.length === 6 && !notOne.length, notOne.slice(0, 3).join(', '));
 check('GUIDE.md has a worked example for every kind', kinds.every((k) => guide.includes(`### ${k.label}: \`${k.id}\``) && guide.includes(`\`samples/${k.id}/`)));
 check('GUIDE.md says what a kind with no layout of its own draws with', guide.includes('when the folder has one, and with `documents/document.mustache` when it doesn\'t'));
-check('GUIDE.md has the section later versions fill', guide.includes('## Layouts') && guide.includes(LATER));
+{
+  const layoutFiles = Object.keys(files).filter((p) => p.startsWith('layouts/'));
+  check(`layouts/ holds Standard's ${Object.keys(STANDARD_LAYOUT_FILES).length} package layouts, each file as Standard keeps it`, layoutFiles.length === Object.keys(STANDARD_LAYOUT_FILES).length && Object.entries(STANDARD_LAYOUT_FILES).every(([n, t]) => text(`layouts/${n}.json`) === t && layoutJson(standardLayouts()[n]) === t), layoutFiles.join(', '));
+  const part = guide.slice(guide.indexOf('\n## Package layouts\n'), guide.indexOf('\n## Every key\n'));
+  check('GUIDE.md describes package layouts and names each layout file in the kit', part.length > 500 && layoutFiles.every((p) => part.includes(`\`${p}\``)) && part.includes('"numbering"'));
+}
 
 // ---- Pages in the kit, and in its guide ----
 {
@@ -146,7 +153,7 @@ check('GUIDE.md has the section later versions fill', guide.includes('## Layouts
   check(`pages/, data-pages/ and blocks/ hold Standard's ${Object.keys(STANDARD_PAGES.written).length} pages, its frame and a data page and block for each of the ${sources.length} sources, and theme/pages.css its page stylesheet`, !off.length && !extra.length, [...off, ...extra].join(', '));
   // the guide's fields come from the schemas: every merge field and every field of every source, by path
   const rows = (fields: Parameters<typeof fieldRows>[0]) => fieldRows(fields).map((r) => r.path);
-  const pagesPart = guide.slice(guide.indexOf('\n## Pages and data pages\n'), guide.indexOf('\n## Layouts\n'));
+  const pagesPart = guide.slice(guide.indexOf('\n## Pages and data pages\n'), guide.indexOf('\n## Package layouts\n'));
   const missing = [
     ...rows(MERGE_FIELDS).filter((p) => !pagesPart.slice(pagesPart.indexOf('### Merge fields'), pagesPart.indexOf('### Data sources')).includes(`| \`${p}\` |`)).map((p) => `merge field ${p}`),
     ...sources.flatMap((src) => {

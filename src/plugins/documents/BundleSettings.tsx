@@ -23,6 +23,7 @@ const KIT_PARTS: [string, string][] = [
   ['documents/', 'the templates'],
   ['pages/', 'written pages in Markdown (a cover letter, terms, a construction agreement) and the frame every page is drawn in'],
   ['data-pages/ and blocks/', "how each kind of data (a contract summary, a payment schedule…) is laid out on a page of its own and inside a written page"],
+  ['layouts/', 'packages Download PDF offers, a document with pages around it as one PDF (Proposal + contract)'],
   ['samples/', 'sample documents of every kind, awkward ones included'],
   ['preview.html', 'open it from disk to see every sample drawn with your changes'],
 ];

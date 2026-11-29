@@ -18,6 +18,8 @@
 import Mustache from 'mustache';
 import { KIT } from '../../documents/kit/layout';
 import { VIEW_SCHEMA } from '../../documents/view';
+import { LAYOUT_NAME } from './package';
+import { parseLayout } from './layout-check';
 
 import type { BundleProblem } from './problem';
 
@@ -78,9 +80,13 @@ export function pageFileOf(path: string): { kind: 'frame' | 'written' | 'data' |
   return undefined;
 }
 
-/** What a path in a kit is to BuildTrack: a document template, a stylesheet, an image or font, a written page, a page's template (the frame, a data page or a block), or nothing. */
-export function partOf(path: string): 'template' | 'css' | 'asset' | 'page' | 'page-template' | 'unused' {
+/** A package layout's name, layouts/<name>.json → <name>, else undefined. */
+export const layoutNameOf = (path: string) => nameIn(path, KIT.packageLayouts, '.json', LAYOUT_NAME);
+
+/** What a path in a kit is to BuildTrack: a document template, a stylesheet, an image or font, a written page, a page's template (the frame, a data page or a block), a package layout, or nothing. */
+export function partOf(path: string): 'template' | 'css' | 'asset' | 'page' | 'page-template' | 'layout' | 'unused' {
   if (path === KIT.css || path === KIT.pageCss) return 'css';
+  if (layoutNameOf(path)) return 'layout';
   if (path.startsWith(KIT.templates) && path.endsWith('.mustache') && !path.slice(KIT.templates.length).includes('/')) return 'template';
   const page = pageFileOf(path);
   if (page) return page.kind === 'written' ? 'page' : 'page-template';
@@ -365,7 +371,7 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
   for (const [path, content] of Object.entries(files)) {
     const part = partOf(path);
     if (part === 'unused') {
-      problems.push({ path, what: `BuildTrack doesn't use this file, so it isn't kept. Templates go in ${KIT.templates} as .mustache files, the stylesheets are ${KIT.css} and ${KIT.pageCss}, images and fonts go in ${KIT.assets}, pages in ${KIT.pages} as .md files (their frame is ${KIT.frame}), and each data source's page and block in ${KIT.dataPages} and ${KIT.blocks} as <source>.mustache. File names are lowercase words.`, stops: false });
+      problems.push({ path, what: `BuildTrack doesn't use this file, so it isn't kept. Templates go in ${KIT.templates} as .mustache files, the stylesheets are ${KIT.css} and ${KIT.pageCss}, images and fonts go in ${KIT.assets}, pages in ${KIT.pages} as .md files (their frame is ${KIT.frame}), each data source's page and block in ${KIT.dataPages} and ${KIT.blocks} as <source>.mustache, and package layouts in ${KIT.packageLayouts} as <name>.json. File names are lowercase words.`, stops: false });
       continue;
     }
     const bytes = size(content);
@@ -420,6 +426,14 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
     else pageTemplates[path] = { path, text, tokens };
   }
   if (typeof files[KIT.frame] === 'string' && !/\{\{>\s*content\s*\}\}/.test(files[KIT.frame] as string)) stop(KIT.frame, 'never places the page with {{> content}}, so no page would show its words.');
+  // Package layouts' shape and kinds; the pages and data pages they name are checked in ./check.ts, where Standard's are known.
+  for (const [path, text] of Object.entries(files)) {
+    const name = layoutNameOf(path);
+    if (!name || typeof text !== 'string') continue;
+    const { layout, problems: wrong } = parseLayout(name, text);
+    for (const what of wrong) stop(path, what);
+    for (const kind of layout?.for ?? []) if (!kinds.includes(kind)) stop(path, `is for "${kind}", which isn't a kind of document BuildTrack has. The kinds are ${kinds.join(', ')}.`);
+  }
 
   // Names: from each layout, following its blocks. A template no layout uses isn't drawn, so its names aren't checked.
   const layouts = Object.keys(templates).filter((name) => name === KIT.layout || kinds.includes(name));

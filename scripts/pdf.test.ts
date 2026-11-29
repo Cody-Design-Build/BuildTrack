@@ -37,6 +37,14 @@ import { bundleFiles as kitText, fontFiles, KIT } from '../src/documents/kit/lay
 import { bundleFilesOf } from '../src/documents/kit/upload';
 import { dataUrl } from '../src/documents/inline';
 import type { SignIn } from '../src/agent/signin';
+import { PDFDocument, StandardFonts, degrees } from '@cantoo/pdf-lib';
+import { PNG } from 'pngjs';
+import { checkBundle } from '../src/core/documents/check';
+import { bundleOf } from '../src/core/documents/bundle';
+import { layoutsFor, standardLayouts } from '../src/core/documents/package';
+import { STANDARD_PAGES } from '../src/documents/standard/pages';
+import { amount, dataSources } from '../src/core/documents/data';
+import { budgetTotals, linesByBudget } from '../src/core/money-in/budgets';
 import { FakeSupabase } from './fake-supabase';
 
 const started = performance.now();
@@ -429,27 +437,210 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const invoice = { kind: 'invoice', id: db.invoices[0].id };
   const direct = await (await ask({ document: invoice })).json();
   const files = fake.objects.size;
-  const got = await askPdf(invoice, signedIn, viaFunction);
+  const got = await askPdf({ document: invoice }, signedIn, viaFunction);
   check(got.sha256 === direct.sha256 && got.name === direct.name && /^Invoice .+\.pdf$/.test(got.name) && new URL(got.url).searchParams.get('download') === got.name,
     `the app's request gets the file an agent gets, named after the document (${got.name}), by a link that says to save it under that name`, `${got.sha256} against ${direct.sha256}, ${got.url}`);
   check(fake.objects.size === files && !!stored(got.sha256), 'and it is the one stored file: asking again stores nothing new');
   const why = (asked: Promise<unknown>) => asked.then(() => 'it answered', (e: unknown) => (e instanceof PdfFailure ? e.message : `threw ${String(e)}`));
-  const expired = await why(askPdf(invoice, { authorization: 'Bearer expired' }, viaFunction));
+  const expired = await why(askPdf({ document: invoice }, { authorization: 'Bearer expired' }, viaFunction));
   check(/sign-in has expired/i.test(expired), `a failed request gives its reason: an expired sign-in says "${expired}"`);
-  const missing = await why(askPdf({ kind: 'invoice', id: 'no-such' }, signedIn, viaFunction));
+  const missing = await why(askPdf({ document: { kind: 'invoice', id: 'no-such' } }, signedIn, viaFunction));
   check(/No invoice "no-such"/.test(missing), `a document that is gone says "${missing}"`);
-  const page = await why(askPdf(invoice, signedIn, async () => new Response('<html>Gateway Timeout</html>', { status: 504 })));
+  const page = await why(askPdf({ document: invoice }, signedIn, async () => new Response('<html>Gateway Timeout</html>', { status: 504 })));
   check(page === 'The PDF service answered 504.', `a platform's error page says "${page}"`);
-  const empty = await why(askPdf(invoice, signedIn, async () => new Response('{}', { status: 200 })));
+  const empty = await why(askPdf({ document: invoice }, signedIn, async () => new Response('{}', { status: 200 })));
   check(empty === 'The PDF service answered 200.', 'a reply without a link is a failure, not a download of nothing');
-  const offline = await why(askPdf(invoice, signedIn, async () => { throw new TypeError('Failed to fetch'); }));
+  const offline = await why(askPdf({ document: invoice }, signedIn, async () => { throw new TypeError('Failed to fetch'); }));
   check(/couldn't be reached/.test(offline), `no connection says "${offline}"`);
+}
+
+// ---- Packages: a document with pages and the job's files, one PDF numbered through ----
+{
+  /** One page's text, or '' without pdftotext. */
+  const pageText = (pdf: Uint8Array, n: number) => {
+    const f = path.join(os.tmpdir(), `pdf-test-${process.pid}-page.pdf`);
+    try {
+      fs.writeFileSync(f, pdf);
+      return execFileSync('pdftotext', ['-f', String(n), '-l', String(n), '-layout', f, '-'], { encoding: 'utf8' });
+    } finally {
+      fs.rmSync(f, { force: true });
+    }
+  };
+  /** Pages first..last of a PDF rasterized at 96 dpi in grey, as [width, rows of bytes]. */
+  const raster = (pdf: Uint8Array, first: number, last: number) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pdf-test-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'a.pdf'), pdf);
+      execFileSync('pdftoppm', ['-r', '96', '-gray', '-f', String(first), '-l', String(last), path.join(tmp, 'a.pdf'), path.join(tmp, 'p')], { stdio: 'ignore' });
+      return fs.readdirSync(tmp).filter((f) => f.startsWith('p-')).sort().map((f) => {
+        const b = fs.readFileSync(path.join(tmp, f));
+        const [, w, h] = /^P5\s+(\d+)\s+(\d+)\s+255\s/.exec(b.toString('latin1', 0, 30))!.map(Number);
+        return { w, h, px: b.subarray(b.length - w * h) };
+      });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+  /** Differing pixels between two sets of pages, leaving out the bottom `skip` rows of each (where the stamp goes). */
+  const differ = (a: ReturnType<typeof raster>, b: ReturnType<typeof raster>, skip: number) => {
+    if (a.length !== b.length) return Infinity;
+    let n = 0;
+    a.forEach((p, i) => { const q = b[i]; if (p.w !== q.w || p.h !== q.h) { n = Infinity; return; } for (let j = 0; j < p.w * (p.h - skip); j++) if (p.px[j] !== q.px[j]) n++; });
+    return n;
+  };
+  const file = async (fileId: string, name: string, type: string, bytes: Uint8Array) => {
+    fake.objects.set(`files/${A.id}/${fileId}`, { bytes, contentType: type });
+    return { fileId, name, type, size: bytes.length, uploaded: '2026-11-29T10:00:00Z' };
+  };
+  // a 10-page plan set (11x17, one sheet turned), two photos, an owner-password certificate
+  const plans = await PDFDocument.create({ updateMetadata: false });
+  const helvetica = await plans.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= 10; i++) {
+    const sheet = plans.addPage([1224, 792]);
+    sheet.drawRectangle({ x: 20, y: 20, width: 1184, height: 752, borderWidth: 3 });
+    sheet.drawText(`PLAN SHEET A-${100 + i}`, { x: 900, y: 60, size: 20, font: helvetica });
+    if (i === 7) sheet.setRotation(degrees(90));
+  }
+  const plansFile = await file('plans-a100', 'Plans A-100.pdf', 'application/pdf', await plans.save());
+  const png = new PNG({ width: 300, height: 400 });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([40 + (i % 200), 90, 160, 255], i);
+  const photo = await file('photo-site', 'Site photo.jpg', 'image/jpeg', new Uint8Array(fs.readFileSync('scripts/fixtures/photo.jpg')));
+  const portrait = await file('photo-tile', 'Tile sample.png', 'image/png', new Uint8Array(PNG.sync.write(png)));
+  const cert = await file('cert-owner', 'Insurance certificate.pdf', 'application/pdf', new Uint8Array(fs.readFileSync('scripts/fixtures/owner-password.pdf')));
+  const locked = await file('cert-locked', 'Locked certificate.pdf', 'application/pdf', new Uint8Array(fs.readFileSync('scripts/fixtures/user-password.pdf')));
+  const broken = await file('broken', 'Broken.pdf', 'application/pdf', new TextEncoder().encode('%PDF-1.7 this is not really a PDF'));
+  const notes = await file('notes', 'Notes.txt', 'text/plain', new TextEncoder().encode('just words'));
+  fake.objects.set(`files/${B.id}/secret-b`, { bytes: await plans.save(), contentType: 'application/pdf' });
+
+  const proposal = db.budgets.find((b) => b.id === 'bud-j6')!; // approved, the job's whole contract
+  const doc = { kind: 'proposal', id: proposal.id };
+  const single = await (await ask({ document: doc })).json();
+  const singleFile = stored(single.sha256)!.bytes;
+  const coverAlone = await (await ask({ document: doc, parts: [{ page: 'cover-letter' }], numbering: false })).json();
+  check(single.warnings === undefined && coverAlone.pages >= 1, `the single document's reply is as before (no warnings), and the cover letter alone is ${coverAlone.pages} page`);
+
+  // 21 pages: cover, the plans, the proposal, two photos, then pages to make it up
+  const htmlPages = 21 - 10 - 2;
+  const fill = htmlPages - coverAlone.pages - single.pages;
+  const extra = [{ page: 'construction-agreement' }, { page: 'terms' }, { page: 'about' }, { data: 'scope_by_area' }, { data: 'contract_summary' }, { data: 'job_summary' }];
+  let tail: object[] = [];
+  for (let k = 1; k <= extra.length && fill > 0; k++) {
+    const pick = extra.slice(0, k);
+    const got = await (await ask({ document: doc, parts: pick, numbering: false })).json();
+    if (got.pages === fill) { tail = pick; break; }
+  }
+  logged.length = 0;
+  const t21 = performance.now();
+  const res21 = await ask({ document: doc, parts: [{ page: 'cover-letter' }, { file: plansFile }, { document: 'this' }, { file: photo }, { file: portrait }, ...tail] });
+  const ms21 = performance.now() - t21;
+  const r21 = await res21.json();
+  const f21 = r21.sha256 ? stored(r21.sha256)?.bytes : undefined;
+  const log21 = JSON.parse(logged.at(-1) ?? '{}');
+  const p3 = f21 ? pageText(f21, 3) : '';
+  const p8 = f21 ? pageText(f21, 8) : '';
+  check(res21.status === 200 && f21 && r21.pages === 21 && pdfPages(f21) === 21 && /Page 3 of 21/.test(p3) && /PLAN SHEET A-102/.test(p3) && /Page 8 of 21/.test(p8) && /A-107/.test(p8),
+    `a package with a 10-page PDF and two images gives 21 pages, and pdftotext reads "Page 3 of 21" on a page from the PDF (and "Page 8 of 21" on its turned sheet)`, `${res21.status} ${JSON.stringify(r21).slice(0, 300)} | ${p3.trim().slice(0, 120)}`);
+  const stamps = f21 ? Array.from({ length: 21 }, (_, i) => new RegExp(`Page ${i + 1} of 21`).test(pageText(f21, i + 1))) : [];
+  check(stamps.length === 21 && stamps.every(Boolean) && r21.name === `${proposal.number ? `Proposal ${proposal.number}` : ''} - Package.pdf` && Array.isArray(r21.warnings),
+    `every page of it is stamped, the photos' pages too; it's named "${r21.name}"`, stamps.map((x, i) => (x ? '' : i + 1)).filter(Boolean).join(','));
+  console.log(`  the 21-page package: ${r21.bytes?.toLocaleString()} bytes, ${Math.round(ms21)} ms request to reply; the function's log: ${JSON.stringify(log21.ms)}`);
+
+  // an owner-password PDF (opens without a password, may not be edited) comes in whole
+  const resCert = await ask({ document: doc, parts: [{ document: 'this' }, { file: cert }] });
+  const rCert = await resCert.json();
+  const fCert = rCert.sha256 ? stored(rCert.sha256)!.bytes : undefined;
+  const certText = fCert ? [pageText(fCert, single.pages + 1), pageText(fCert, single.pages + 2)] : [];
+  const ink = fCert ? raster(fCert, single.pages + 1, single.pages + 2).map((p) => p.px.filter((v) => v < 128).length) : [];
+  check(rCert.pages === single.pages + 2 && /INSURANCE CERTIFICATE PAGE 1 OF 2/.test(certText[0]) && /INSURANCE CERTIFICATE PAGE 2 OF 2/.test(certText[1]) && ink.every((n) => n > 2000) && !rCert.warnings.length,
+    `an owner-password PDF is merged with its pages intact: its 2 pages' words are read back and drawn (${ink.join(', ')} dark pixels)`, JSON.stringify(rCert).slice(0, 300));
+
+  // what can't go in is left out, named, and the package still made
+  const resBad = await ask({ document: doc, parts: [{ document: 'this' }, { file: locked }, { file: broken }, { file: notes }, { file: { ...plansFile, fileId: 'gone', name: 'Gone.pdf' } }, { file: { ...plansFile, fileId: 'secret-b', name: 'Other company.pdf' } }, { file: { ...plansFile, fileId: 'dropbox:id:abc', name: 'In Dropbox.pdf' } }, { data: 'no_such_source' }, { page: 'no-such-page' }] });
+  const rBad = await resBad.json();
+  const said = (rBad.warnings ?? []).join(' | ');
+  check(resBad.status === 200 && rBad.pages === single.pages && ['Locked certificate.pdf needs a password', 'Broken.pdf couldn\'t be read as a PDF', 'Notes.txt isn\'t a PDF, JPEG or PNG', "Gone.pdf isn't in the company's files", "Other company.pdf isn't in the company's files", 'In Dropbox.pdf is kept in Dropbox', 'no_such_source', 'no-such-page'].every((w) => said.includes(w)),
+    `a file that's locked, broken, not a PDF or image, missing, another company's or in Dropbox, and a missing page or source, are each left out with a warning naming it, and the package is still made (${rBad.warnings?.length} warnings)`, said);
+  const refused = await Promise.all([
+    ask({ document: doc, layout: 'proposal-contract', parts: [{ document: 'this' }] }),
+    ask({ document: doc, parts: [{ file: { ...plansFile, fileId: '../22222222-2222-4222-8222-222222222222/secret-b' } }] }),
+    ask({ document: doc, parts: [{ page: 'x', data: 'y' }] }),
+    ask({ document: doc, parts: [] }),
+    ask({ document: doc, layout: 'proposal-contract', numbering: false }),
+  ]);
+  check(refused.every((r) => r.status === 400), `a request with a layout and parts, a file named by a path, a part naming two things, no parts, or numbering with a layout is refused (${refused.map((r) => r.status).join(', ')})`);
+  check((await ask({ document: doc, layout: 'no-such-layout' })).status === 404 && (await ask({ document: { kind: 'invoice', id: db.invoices[0].id }, layout: 'proposal-contract' })).status === 404, "a layout that isn't there, or isn't for the document's kind, gives not found");
+  const unnumbered = await (await ask({ document: doc, parts: [{ page: 'cover-letter' }, { document: 'this' }], numbering: false })).json();
+  check(!/Page \d+ of/.test(pdfText(stored(unnumbered.sha256)!.bytes) ?? 'Page 1 of'), 'with numbering off, no page is stamped');
+
+  // Standard's "Proposal + contract": the proposal's pages are "Proposal only", apart from the stamp
+  logged.length = 0;
+  const resPc = await ask({ document: doc, layout: 'proposal-contract' });
+  const pc = await resPc.json();
+  const fPc = stored(pc.sha256)!.bytes;
+  const inside = raster(fPc, coverAlone.pages + 1, coverAlone.pages + single.pages);
+  const alone = raster(singleFile, 1, single.pages);
+  const skip = 48; // the bottom half inch, the page's margin, where the stamp is
+  const px = differ(inside, alone, skip);
+  const withStamp = differ(inside, alone, 0);
+  check(resPc.status === 200 && px === 0 && withStamp > 0 && withStamp !== Infinity, `the proposal's ${single.pages} page(s) inside "Proposal + contract" equal "Proposal only" at ${px} pixels apart from the stamp (control: ${withStamp} pixels differ with the stamp's half inch counted)`);
+  const all = pdfText(fPc) ?? '';
+  const total = amount(budgetTotals(linesByBudget(db), proposal).price);
+  const lastPage = pageText(fPc, pc.pages);
+  check(pc.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Construction agreement') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,
+    `"${pc.name}": the cover letter, the proposal and the agreement in order (${pc.pages} pages), the contract price ${total} equal to the proposal's total, the last page "Page ${pc.pages} of ${pc.pages}", no warnings`, JSON.stringify(pc.warnings));
+  const pcAgain = await (await ask({ document: doc, layout: 'proposal-contract' })).json();
+  check(pcAgain.sha256 === pc.sha256, 'the same package asked twice is the same file');
+  const co = db.budgets.find((b) => b.kind === 'Change Order')!;
+  const coPkg = await (await ask({ document: { kind: 'change-order', id: co.id }, layout: 'change-order-agreement' })).json();
+  check(coPkg.pages > 2 && /Change Order/.test(pdfText(stored(coPkg.sha256)!.bytes) ?? ''), `a change order downloads "${coPkg.name}" (${coPkg.pages} pages)`);
+}
+
+// ---- Layouts in a company's templates ----
+{
+  const menu = (b: Parameters<typeof layoutsFor>[0], kind: string) => layoutsFor(b, kind).map((l) => l.label).join(', ');
+  check(menu(undefined, 'proposal') === 'Proposal + contract' && menu(undefined, 'change-order') === 'Change order + agreement' && !menu(undefined, 'invoice'), `Standard offers "${menu(undefined, 'proposal')}" for proposals and "${menu(undefined, 'change-order')}" for change orders, and nothing for invoices`);
+  const kit = kitText({ ...STANDARD, pages: STANDARD_PAGES, layouts: standardLayouts() });
+  const fontSizes = Object.fromEntries(fontFiles(STANDARD).map((f) => [`${KIT.assets}${f}`, { size: 1000 }]));
+  const input = (extra: Record<string, string>) => ({ ...kit, ...fontSizes, ...extra });
+  const stops = (files: Record<string, string | { size: number }>) => checkBundle({ ...fontSizes, ...files }).filter((p) => p.stops);
+  check(!stops(kit).length, "Standard's kit with its layouts passes the check", JSON.stringify(stops(kit)));
+  const layout = (parts: object[], more: object = {}) => JSON.stringify({ label: 'Test', for: ['proposal'], numbering: true, parts, ...more });
+  const missingPage = stops(input({ 'layouts/test.json': layout([{ document: 'this' }, { page: 'warranty' }]) }));
+  check(missingPage.length === 1 && missingPage[0].path === 'layouts/test.json' && /pages\/warranty\.md/.test(missingPage[0].what), `a layout that names a missing page is refused by checkBundle, naming the file and the page ("${missingPage[0]?.what}")`, JSON.stringify(missingPage));
+  const ownPage = stops(input({ 'layouts/test.json': layout([{ page: 'warranty' }]), 'pages/warranty.md': '# Warranty\n' }));
+  check(!ownPage.length, 'the same layout passes once the kit has that page', JSON.stringify(ownPage));
+  const bad = {
+    'a missing data page or source': layout([{ data: 'weather' }]),
+    'an unknown kind': layout([{ document: 'this' }], { for: ['letter'] }),
+    'a file part': layout([{ file: { fileId: 'x', name: 'x', type: 'x', size: 1, uploaded: 'x' } }]),
+    'another document': layout([{ document: { kind: 'invoice', id: 'x' } }]),
+    'a key it does not have': layout([{ document: 'this' }], { numbring: false }),
+    'no parts': layout([]),
+    'text that is not JSON': '{ "for": ["proposal"], ',
+  };
+  const refusedAll = Object.entries(bad).filter(([, text]) => !stops(input({ 'layouts/test.json': text })).some((p) => p.path === 'layouts/test.json'));
+  check(!refusedAll.length, `a layout with ${Object.keys(bad).join(', ')} is refused`, refusedAll.map(([w]) => w).join(', '));
+  const off = checkBundle(input({ 'layouts/test.json': layout([{ data: 'schedule_milestones' }]) }), { offered: dataSources(PLUGIN_BASES).filter((s) => s.id !== 'schedule_milestones'), known: dataSources(PLUGIN_BASES) }).filter((p) => p.path === 'layouts/test.json' || p.stops);
+  check(off.length === 1 && !off[0].stops, 'a layout using a source whose feature is off is only noted', JSON.stringify(off));
+  // a version with a layout of its own offers only its own; one with none offers Standard's
+  const withOwn = Object.fromEntries(Object.entries({ ...kit, 'layouts/cover-and-proposal.json': layout([{ page: 'cover-letter' }, { document: 'this' }], { label: 'Cover + proposal' }) }).filter(([p]) => !p.startsWith('layouts/proposal') && !p.startsWith('layouts/change')));
+  const fonts = Object.fromEntries(fontFiles(STANDARD).map((f) => [`${KIT.assets}${f}`, new Uint8Array(fs.readFileSync(path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files', f)))]));
+  const version = (files: Record<string, string>) => {
+    const { files: kept } = bundleFilesOf({ ...files, ...fonts }, new Set(), '2026-11-29T12:00:00Z');
+    const made = addBundleVersion(db, kept, { note: 'x', createdBy: 'u1', created: '2026-11-29T12:00:00Z', problems: [] });
+    return bundleOf(made.db, made.version);
+  };
+  const own = version(withOwn);
+  const none = version(Object.fromEntries(Object.entries(kit).filter(([p]) => !p.startsWith('layouts/'))));
+  check(!own.problems.length && menu(own.bundle, 'proposal') === 'Cover + proposal' && !menu(own.bundle, 'change-order') && menu(none.bundle, 'proposal') === 'Proposal + contract',
+    `a version with a layout of its own offers only it ("${menu(own.bundle, 'proposal')}", none for change orders); one without layouts offers Standard's ("${menu(none.bundle, 'proposal')}")`, JSON.stringify(own.problems));
 }
 
 // ---- /mcp's bundle holds no browser ----
 execFileSync(process.execPath, ['scripts/build-agent.mjs'], { stdio: 'ignore' });
 const agentBundle = fs.readFileSync('api/_agent.mjs', 'utf8');
-check(!/puppeteer|chromium/i.test(agentBundle) && /puppeteer-core/.test(fs.readFileSync('api/_pdf.mjs', 'utf8')), `api/_agent.mjs (${agentBundle.length.toLocaleString()} bytes) contains neither puppeteer nor chromium; api/_pdf.mjs does`);
+const pdfBundle = fs.readFileSync('api/_pdf.mjs', 'utf8');
+check(!/puppeteer|chromium|pdf-lib/i.test(agentBundle) && /puppeteer-core/.test(pdfBundle) && /@cantoo\/pdf-lib/.test(pdfBundle), `api/_agent.mjs (${agentBundle.length.toLocaleString()} bytes) contains neither puppeteer, chromium nor pdf-lib; api/_pdf.mjs does`);
 
 const timing = logged.map((l) => JSON.parse(l)).at(-1);
 log(`  the function's log line: ${JSON.stringify(timing)}`);
