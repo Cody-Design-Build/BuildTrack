@@ -37,6 +37,7 @@ const STATUS_HINT: Record<BudgetStatus, string> = {
   Declined: 'Declined is final. Clone it to reuse the lines.',
   Void: 'Void is final. Clone it to reuse the lines.',
 };
+const ALLOWANCE_HINT = 'An allowance: its price is a budget the customer may spend (e.g. tile or fixtures still to choose), not a fixed price';
 const DETAIL_LABEL: Record<BudgetDetailLevel, string> = { lines: 'Every line priced', groups: 'Group totals only', total: 'One total for the whole scope' };
 
 export default function BudgetDetail() {
@@ -208,6 +209,7 @@ export default function BudgetDetail() {
                   <th className="num">Markup %</th>
                   <th className="num">Cost</th>
                   <th className="num">Price</th>
+                  <th className="center" title={ALLOWANCE_HINT}>Allowance</th>
                   {editable && <th aria-label="Remove" />}
                 </tr>
               </thead>
@@ -222,6 +224,7 @@ export default function BudgetDetail() {
                       </td>
                       <td className="num">{money(gt.cost)}</td>
                       <td className="num">{money(gt.price)}</td>
+                      <td />
                       {editable && (
                         <td className="center">
                           <button type="button" className="icon-btn" title={`Add item to ${g}`} aria-label={`Add item to ${g}`} onClick={() => add(g)}><Plus size={14} /></button>
@@ -258,6 +261,7 @@ export default function BudgetDetail() {
                           <td className="num"><NumCell value={l.markup} label="Markup percent" width={56} onSave={(n) => patch(l.id, { markup: n })} /></td>
                           <td className="num">{money(lineCost(l))}</td>
                           <td className="num bold">{money(linePrice(l))}</td>
+                          <td className="center"><input type="checkbox" aria-label="Allowance" title={ALLOWANCE_HINT} checked={l.allowance ?? false} onChange={(e) => patch(l.id, { allowance: e.target.checked })} /></td>
                           <td className="center">
                             <button type="button" className="icon-btn" title="Remove item" aria-label="Remove item" onClick={() => remove(l.id)}><Trash2 size={14} /></button>
                           </td>
@@ -274,6 +278,7 @@ export default function BudgetDetail() {
                           <td className="num">{l.markup}%</td>
                           <td className="num">{money(lineCost(l))}</td>
                           <td className="num bold">{money(linePrice(l))}</td>
+                          <td className="center"><input type="checkbox" aria-label="Allowance" title={ALLOWANCE_HINT} checked={l.allowance ?? false} disabled /></td>
                         </tr>
                       ),
                     )}
@@ -285,6 +290,7 @@ export default function BudgetDetail() {
                   <td colSpan={8}>{budget.kind} total</td>
                   <td className="num">{money(t.cost)}</td>
                   <td className="num">{money(t.price)}</td>
+                  <td />
                   {editable && <td />}
                 </tr>
               </tfoot>
