@@ -1,17 +1,25 @@
-// Two people tag and link the same file at the same moment, through the real sync (diffRecords,
-// writeChanges and save_records on PGlite, every migration applied) and the Files plugin's own
-// rules. Both load the same data, change it, and save before seeing each other's change.
+// Two people tag, untag, link and unlink the same file at the same moment, through the real sync
+// (diffRecords, writeChanges and save_records on PGlite, every migration applied) and the Files
+// plugin's own rules. Both load the same data and change it, then each saves without seeing the
+// other's change. Every pair runs twice, once with each person's save landing last, and every
+// annotation either person made must be there afterwards: in the data, and on the Files page.
 // Run with `node scripts/agent-test.mjs scripts/files-race.test.ts` (part of `npm run test:agent`).
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { diffRecords, loadRecords, writeChanges, type AnyDb, type Sorts } from '../src/records';
 import { NOTABLE, seed } from '../src/seed';
-import { linkFiles, storedSubject, tagFiles, unlinkFiles } from '../src/plugins/files/files';
+import { PLUGIN_BASES } from '../src/plugins/bases';
+import { changeToUndo, planUndo } from '../src/core/history/undo';
+import type { ResolvedEntry } from '../src/core/history/source';
+import type { Db } from '../src/data';
+import * as F from '../src/plugins/files/files';
 import type { FilesDb } from '../src/plugins/files/types';
+import type { RecordRef } from '../src/core/notes/types';
 
-let failed = 0;
+let passed = 0, failed = 0;
 const check = (ok: boolean, what: string) => {
-  if (!ok) failed++;
+  if (ok) passed++;
+  else failed++;
   console.log(`${ok ? '✓' : '✗'} ${what}`);
 };
 
@@ -41,49 +49,115 @@ const clientFor = (uid: string): any => {
     },
   };
 };
-const ana = clientFor(ANA), ben = clientFor(BEN);
+const people = { ana: clientFor(ANA), ben: clientFor(BEN) };
 
-// the sample data with one bill holding a file
+// the sample data with one bill holding two files
 const base = seed() as FilesDb;
 const bill = base.bills[0];
 const plans = { fileId: 'f-plans', name: 'A-201 Floor Plan.pdf', type: 'application/pdf', size: 8_400_000, uploaded: '2026-11-28T10:00:00' };
-const start: FilesDb = { ...base, bills: base.bills.map((b) => (b.id === bill.id ? { ...b, attachments: [plans] } : b)) };
-const file = storedSubject(plans);
+const coi = { fileId: 'f-coi', name: 'COI.pdf', type: 'application/pdf', size: 90_000, uploaded: '2026-11-28T10:00:00' };
+const start: FilesDb = { ...base, bills: base.bills.map((b) => (b.id === bill.id ? { ...b, attachments: [plans, coi] } : b)) };
+const file = F.storedSubject(plans), other = F.storedSubject(coi);
 const [jobA, jobB] = start.jobs.filter((j) => j.id !== bill.jobId);
+const A: RecordRef = { collection: 'jobs', id: jobA.id }, B: RecordRef = { collection: 'jobs', id: jobB.id }, P: RecordRef = { collection: 'people', id: start.people[0].id };
 
-async function race(from: FilesDb, edits: [(d: FilesDb) => FilesDb, (d: FilesDb) => FilesDb]): Promise<FilesDb> {
+// The rules as the page calls them.
+// (this head's rules stamp each change; every call gets its own second, so no change can match the one before by luck)
+let tick = 0;
+const at = () => new Date(Date.UTC(2026, 10, 28, 10, 0, tick++)).toISOString().slice(0, 19);
+const tag = (d: FilesDb, tagId: string, files = [file]) => F.tagFiles(d, files, [tagId], at());
+const untag = (d: FilesDb, tagId: string, files = [file]) => F.untagFiles(d, files.map((f) => f.id), [tagId], at());
+const link = (d: FilesDb, to: RecordRef, files = [file]) => F.linkFiles(d, NOTABLE, files, to, at());
+const unlink = (d: FilesDb, to: RecordRef, files = [file]) => F.unlinkFiles(d, NOTABLE, files.map((f) => f.id), to, at());
+
+/** What the Files page shows for a file: its tags' ids and the records it's linked to, each sorted. */
+function shown(d: FilesDb, fileId = plans.fileId) {
+  const uses = PLUGIN_BASES.flatMap((p) => p.fileUses?.(d as unknown as Db) ?? []);
+  const e = F.fileEntries(d, NOTABLE, uses).find((x) => x.file.fileId === fileId);
+  return { tags: (e?.tags.map((t) => t.id) ?? []).sort(), links: (e?.places.filter((p) => p.link).map((p) => `${p.record.collection}:${p.record.id}`) ?? []).sort() };
+}
+const same = (a: string[], b: string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+const ids = (refs: RecordRef[]) => refs.map((r) => `${r.collection}:${r.id}`);
+
+/** Saves `from` as the only data, then both people load it; `first` saves, then `second`, neither having seen the other's. */
+async function race(from: FilesDb, first: ['ana' | 'ben', (d: FilesDb) => FilesDb], second: ['ana' | 'ben', (d: FilesDb) => FilesDb]) {
   await pg.exec(`delete from public.records`);
-  await writeChanges(ana, company, diffRecords({}, from as unknown as AnyDb, new Map(), 'setup'), { id: crypto.randomUUID(), description: 'setup' } as any);
-  const [sa, sb]: Sorts[] = [new Map(), new Map()];
-  const [da, db] = [await loadRecords(ana, company, sa), await loadRecords(ben, company, sb)];
-  const [na, nb] = [edits[0](da as unknown as FilesDb), edits[1](db as unknown as FilesDb)];
-  await Promise.all([
-    writeChanges(ana, company, diffRecords(da, na as unknown as AnyDb, sa, 'ana'), { id: crypto.randomUUID(), description: 'ana' } as any),
-    writeChanges(ben, company, diffRecords(db, nb as unknown as AnyDb, sb, 'ben'), { id: crypto.randomUUID(), description: 'ben' } as any),
-  ]);
-  return (await loadRecords(ana, company, new Map())) as unknown as FilesDb;
+  await writeChanges(people.ana, company, diffRecords({}, from as unknown as AnyDb, new Map(), 'setup'), { id: crypto.randomUUID(), description: 'setup' });
+  const sorts: Sorts[] = [new Map(), new Map()];
+  const loaded = [await loadRecords(people[first[0]], company, sorts[0]), await loadRecords(people[second[0]], company, sorts[1])];
+  const changeIds: string[] = [];
+  for (const [i, [who, edit]] of [first, second].entries()) {
+    const id = crypto.randomUUID();
+    changeIds.push(id);
+    const next = edit(loaded[i] as unknown as FilesDb) as unknown as AnyDb;
+    await writeChanges(people[who], company, diffRecords(loaded[i], next, sorts[i], who), { id, description: who });
+  }
+  return { end: (await loadRecords(people.ana, company, new Map())) as unknown as FilesDb, changeIds };
 }
-const toA = { collection: 'jobs', id: jobA.id }, toB = { collection: 'jobs', id: jobB.id };
 
-let end = await race(start, [(d) => linkFiles(d, NOTABLE, [file], toA), (d) => linkFiles(d, NOTABLE, [file], toB)]);
-check(end.fileLinks.length === 2 && end.fileRefs.length === 1, `two people link one untagged file to two jobs at once: both links kept (${end.fileLinks.length} of 2), one FileRef`);
-
-const linked = linkFiles(start, NOTABLE, [file], toA);
-end = await race(linked, [(d) => linkFiles(d, NOTABLE, [file], toB), (d) => linkFiles(d, NOTABLE, [file], { collection: 'people', id: d.people[0].id })]);
-check(end.fileLinks.length === 3, `two people add a link each to a file that has one: all three kept (${end.fileLinks.length} of 3)`);
-
-end = await race(start, [(d) => linkFiles(d, NOTABLE, [file], toA), (d) => linkFiles(d, NOTABLE, [file], toA)]);
-check(end.fileLinks.length === 1, 'two people make the same link at once: one record');
-
-end = await race(start, [(d) => tagFiles(d, [file], ['tag-plans']), (d) => tagFiles(d, [file], ['tag-permit'])]);
-const kept = end.fileRefs[0]?.tags.length ?? 0;
-check(kept === 1, `two people tag one file at once: ${kept} of 2 tags kept, the accepted clash (rare, shows, one click to redo)`);
-
-end = await race(linked, [(d) => unlinkFiles(d, NOTABLE, [file.id], toA), (d) => linkFiles(d, NOTABLE, [file], toB)]);
-check(end.fileLinks.length === 1 && end.fileLinks[0].to.id === jobB.id, `one person unlinks the last link while another links the file elsewhere: the new link is kept (FileRef ${end.fileRefs.length ? 'kept' : 'gone, and the page still lists the link'})`);
-
-if (failed) {
-  console.log(`\n${failed} failed`);
-  process.exit(1);
+/** Runs the pair both ways round; `expect` checks the data afterwards, either way. */
+async function pair(what: string, from: FilesDb, ana: (d: FilesDb) => FilesDb, ben: (d: FilesDb) => FilesDb, expect: (end: FilesDb) => [boolean, string]) {
+  for (const [label, order] of [['Ben saves last', [['ana', ana], ['ben', ben]]], ['Ana saves last', [['ben', ben], ['ana', ana]]]] as const) {
+    const { end } = await race(from, order[0] as ['ana', typeof ana], order[1] as ['ben', typeof ben]);
+    const [ok, detail] = expect(end);
+    check(ok, `${what}, ${label}: ${detail}`);
+  }
 }
-console.log('\nAll passed');
+
+const expectShown = (tags: string[], links: RecordRef[]) => (end: FilesDb): [boolean, string] => {
+  const s = shown(end);
+  return [same(s.tags, tags) && same(s.links, ids(links)), `tags [${s.tags.join(', ')}], links [${s.links.join(', ')}]`];
+};
+
+// starting points
+const tagged = tag(start, 'tag-plans');
+const linkedA = link(start, A);
+const taggedLinkedAB = link(link(tagged, A), B);
+
+await pair('Ana tags Plans, Ben tags Permit', start, (d) => tag(d, 'tag-plans'), (d) => tag(d, 'tag-permit'), expectShown(['tag-plans', 'tag-permit'], []));
+await pair('both tag Plans', start, (d) => tag(d, 'tag-plans'), (d) => tag(d, 'tag-plans'), expectShown(['tag-plans'], []));
+await pair('Ana tags Permit, Ben links to job A (file tagged Plans)', tagged, (d) => tag(d, 'tag-permit'), (d) => link(d, A), expectShown(['tag-plans', 'tag-permit'], [A]));
+await pair('Ana tags Plans, Ben links to job A (file with nothing yet)', start, (d) => tag(d, 'tag-plans'), (d) => link(d, A), expectShown(['tag-plans'], [A]));
+await pair('Ana tags Permit, Ben unlinks job A (file tagged Plans, linked to A and B)', taggedLinkedAB, (d) => tag(d, 'tag-permit'), (d) => unlink(d, A), expectShown(['tag-plans', 'tag-permit'], [B]));
+await pair('Ana links to job A, Ben to job B', start, (d) => link(d, A), (d) => link(d, B), expectShown([], [A, B]));
+await pair('Ana links to job B, Ben to a person (file linked to A)', linkedA, (d) => link(d, B), (d) => link(d, P), expectShown([], [A, B, P]));
+await pair('both link to job A', start, (d) => link(d, A), (d) => link(d, A), expectShown([], [A]));
+await pair("Ana untags the file's only tag, Ben links it to job A", tagged, (d) => untag(d, 'tag-plans'), (d) => link(d, A), expectShown([], [A]));
+await pair("Ana unlinks the file's only link, Ben tags it Plans", linkedA, (d) => unlink(d, A), (d) => tag(d, 'tag-plans'), expectShown(['tag-plans'], []));
+await pair('Ana tags COI, Ben tags A-201 (two files)', start, (d) => tag(d, 'tag-insurance', [other]), (d) => tag(d, 'tag-plans'), (end) => {
+  const [a, b] = [shown(end, coi.fileId), shown(end)];
+  return [same(a.tags, ['tag-insurance']) && same(b.tags, ['tag-plans']), `COI [${a.tags}], A-201 [${b.tags}]`];
+});
+
+// Deleting a tag while someone tags a file with it: the tag is gone (the deletion holds), the other
+// person's tagging is kept in the data and listed nowhere, and undoing the deletion brings it back.
+for (const ben of [false, true]) {
+  const del = (d: FilesDb) => F.removeTag(d, 'tag-permit', at());
+  const add = (d: FilesDb) => tag(d, 'tag-permit');
+  const { end, changeIds } = await race(tagged, ben ? ['ben', add] : ['ana', del], ben ? ['ana', del] : ['ben', add]);
+  const s = shown(end);
+  const gone = !end.fileTags.some((t) => t.id === 'tag-permit');
+  const rows = (await pg.query<any>(`select * from public.record_history where change_id = $1`, [changeIds[ben ? 1 : 0]])).rows;
+  const entries = rows.map((r): ResolvedEntry => ({ seq: Number(r.seq), collection: r.collection, recordId: r.record_id, op: r.op, before: r.before, after: r.after, at: r.at, by: r.by, clientId: null, changeId: r.change_id, description: r.description, context: null, who: { name: 'Ana' }, via: { kind: 'person' } }));
+  const plan = planUndo(end as unknown as Db, changeToUndo(entries, end as unknown as Db)!, { accountId: ANA, admin: true }, { skipConflicts: false });
+  const back = shown(plan.next as unknown as FilesDb);
+  check(gone && same(s.tags, ['tag-plans']) && !plan.conflicts.length && same(back.tags, ['tag-plans', 'tag-permit']),
+    `Ana deletes the tag Permit while Ben tags the file Permit, ${ben ? 'Ana' : 'Ben'} saves last: Permit is gone and the file shows [${s.tags}]; undoing the deletion (${plan.conflicts.length} conflicts) shows [${back.tags}]`);
+}
+
+// A file's tagging undoes on its own after the same files were linked: issue 1 of the review.
+{
+  const three = [file, other];
+  const { end, changeIds } = await race(start, ['ana', (d) => tag(d, 'tag-permit', three)], ['ben', (d) => d]);
+  await writeChanges(people.ben, company, diffRecords(end as unknown as AnyDb, link(end, A, three) as unknown as AnyDb, new Map(), 'ben'), { id: crypto.randomUUID(), description: 'link' });
+  const now = (await loadRecords(people.ana, company, new Map())) as unknown as FilesDb;
+  const rows = (await pg.query<any>(`select * from public.record_history where change_id = $1`, [changeIds[0]])).rows;
+  const entries = rows.map((r): ResolvedEntry => ({ seq: Number(r.seq), collection: r.collection, recordId: r.record_id, op: r.op, before: r.before, after: r.after, at: r.at, by: r.by, clientId: null, changeId: r.change_id, description: r.description, context: null, who: { name: 'Ana' }, via: { kind: 'person' } }));
+  const plan = planUndo(now as unknown as Db, changeToUndo(entries, now as unknown as Db)!, { accountId: ANA, admin: true }, { skipConflicts: false });
+  const after = [shown(plan.next as unknown as FilesDb), shown(plan.next as unknown as FilesDb, coi.fileId)];
+  check(!plan.conflicts.length && after.every((s) => !s.tags.length && same(s.links, ids([A]))),
+    `tag two files, then link the same two to a job: undoing the tagging has ${plan.conflicts.length} conflicts and leaves both files linked to job A and untagged`);
+}
+
+console.log(`\n${passed} ✓, ${failed} ✗`);
+if (failed) process.exit(1);
