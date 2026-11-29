@@ -12,6 +12,7 @@ import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { keyring, open, seal } from '../src/files-server/crypto';
 import { inside, type Resolved } from '../src/files-server/confine';
+import { Remembered } from '../src/files-server/remembered';
 import type { FilesRequest } from '../src/files-server/api';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox, type FakeCall } from './fake-dropbox';
@@ -803,9 +804,57 @@ const passThrough = (c: FakeCall) => {
   const twentyFive = await ask('member', { op: 'thumbnails', ids: Array.from({ length: 25 }, (_, i) => `id:r-img-${i}`), size: 'small' });
   const routes = callsSince(n).map((c) => c.route);
   const count = (r: string) => routes.filter((x) => x === r).length;
-  console.log(`  thumbnails of 25 ids, one chosen folder: ${routes.length} Dropbox calls (${count('files/get_metadata')} get_metadata, ${count('files/get_thumbnail_batch')} get_thumbnail_batch)`);
+  console.log(`  thumbnails of 25 ids never listed (cold), one chosen folder: ${routes.length} Dropbox calls (${count('files/get_metadata')} get_metadata, ${count('files/get_thumbnail_batch')} get_thumbnail_batch)`);
   check(twentyFive.body.thumbnails?.length === 25 && count('files/get_thumbnail_batch') === 1 && count('files/get_metadata') === 26,
-    'thumbnails of 25 ids: each id and the chosen folder looked up once, then one batch');
+    'thumbnails of 25 ids never listed: each id and the chosen folder looked up once, then one batch');
+
+  // the normal case: ids the member was just shown go straight to the batch
+  await ask('member', { op: 'list', folder: 'id:r-jobs' });
+  n = dbx.calls.length;
+  const listed = await ask('member', { op: 'thumbnails', ids: Array.from({ length: 25 }, (_, i) => `id:r-img-${i}`), size: 'small' });
+  const warm = callsSince(n).map((c) => c.route);
+  console.log(`  thumbnails of 25 ids just listed, one chosen folder: ${warm.length} Dropbox calls (${warm.join(', ')})`);
+  check(listed.body.thumbnails?.length === 25 && warm.join() === 'files/get_metadata,files/get_thumbnail_batch' && JSON.parse(callsSince(n)[0].body).path === 'id:r-jobs',
+    'thumbnails of 25 ids just listed cost 2 Dropbox calls: the chosen folder once, the batch once');
+  stage('files/search_v2', (c) => passThrough(c).then(async (r) => {
+    const body = await r.json() as any;
+    body.matches.push({ metadata: { '.tag': 'metadata', metadata: { '.tag': 'file', id: 'id:r-pay', name: 'payroll.jpg', path_lower: '/private/payroll.jpg', path_display: '/Private/payroll.jpg', size: 1, server_modified: '2026-11-01T00:00:00Z' } } });
+    return jsonReply(200, body);
+  }) as unknown as Response);
+  const leaky = await ask('member', { op: 'search', query: 'img' });
+  unstage();
+  n = dbx.calls.length;
+  await ask('member', { op: 'thumbnails', ids: ['id:r-pay'], size: 'small' });
+  const afterLeak = callsSince(n);
+  check(leaky.body.entries.length > 0 && !leaky.body.entries.some((e: any) => e.id === 'id:r-pay') && !afterLeak.some((c) => c.route === 'files/get_thumbnail_batch')
+    && afterLeak.some((c) => c.route === 'files/get_metadata' && JSON.parse(c.body).path === 'id:r-pay'),
+    'an outside id Dropbox returned in search is not remembered: thumbnails looks it up, and never sends it to the batch');
+  race.items.find((i) => i.id === 'id:r-plan')!.path = '/Private/plan.jpg';
+  n = dbx.calls.length;
+  const movedOut = await ask('member', { op: 'thumbnails', ids: ['id:r-plan'], size: 'small' });
+  const movedSent = callsSince(n).filter((c) => c.route === 'files/get_thumbnail_batch').flatMap((c) => JSON.parse(c.body).entries.map((e: any) => e.path));
+  check(movedSent.join() === 'id:r-plan' && movedOut.status === 200 && movedOut.body.thumbnails.length === 0,
+    'a file listed, then moved out, then asked for: sent as remembered, but its thumbnail is dropped by the check against the chosen folders');
+  race.items = raceWorld();
+  await connectAs('other', race.account_id);
+  keep();
+  await ask('other', { op: 'roots', roots: { jobs: 'id:r-jobs' } });
+  n = dbx.calls.length;
+  const otherThumb = await ask('other', { op: 'thumbnails', ids: ['id:r-img-0'], size: 'small' });
+  check(otherThumb.body.thumbnails?.length === 1 && callsSince(n).some((c) => c.route === 'files/get_metadata' && JSON.parse(c.body).path === 'id:r-img-0'),
+    'what one company was shown vouches for nothing in another: its first thumbnails look each id up');
+  await ask('other', { op: 'disconnect' });
+  {
+    let t = 0;
+    const mem = new Remembered(3, 1000, () => t);
+    mem.add('c1', ['a', 'b', 'c', 'd', 'e']);
+    const kept = ['a', 'b', 'c', 'd', 'e'].filter((id) => mem.has('c1', id)).join();
+    mem.add('c1', ['c', 'f']);
+    const after = ['c', 'd', 'e', 'f'].filter((id) => mem.has('c1', id)).join();
+    t = 1000;
+    check(kept === 'c,d,e' && after === 'c,e,f' && mem.size === 3 && !mem.has('c2', 'c') && !mem.has('c1', 'f'),
+      `remembered ids stay bounded (oldest dropped, ${kept} then ${after}), are per connection, and expire`);
+  }
 
   // 2. a chosen folder swapped for a look-alike between the lookups of one request
   const stageSwap = (id: string) => {

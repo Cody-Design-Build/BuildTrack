@@ -4,8 +4,9 @@
 //
 // 60 at once covers opening a folder of 1,400 images (its listing, then every thumbnail batch of 25
 // at the same moment). One more every 2 seconds (30 a minute) is more than a person clicking
-// through folders asks for, and holds a loop of thumbnails (27 Dropbox calls each with one chosen
-// folder) to about 800 Dropbox calls a minute. Dropbox doesn't publish its own limit.
+// through folders asks for, and holds a loop of thumbnails of ids never listed (27 Dropbox calls
+// each with one chosen folder) to about 800 Dropbox calls a minute. Dropbox doesn't publish its
+// own limit.
 export const BURST = 60;
 export const PER_SECOND = 0.5;
 /** Past this many people, those whose buckets are full again are forgotten. */

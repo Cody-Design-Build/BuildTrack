@@ -9,6 +9,7 @@
 import { SEARCH_MAX, type DropboxEntry, type DropboxFile, type ListReply, type Roots, type RootKind, type SearchReply, type ThumbnailSize, type ThumbnailsReply, type LinkReply } from './api';
 import { confined, inside, lookup, Outside, resolveRoots, type Meta, type Resolved } from './confine';
 import { call, CONTENT, type Session } from './dropbox';
+import { Remembered } from './remembered';
 
 /** Dropbox converts these to thumbnails, up to 20 MB (files/get_thumbnail_batch). */
 const THUMBNAIL_TYPES = new Set(['jpg', 'jpeg', 'png', 'tiff', 'tif', 'gif', 'webp', 'ppm', 'bmp']);
@@ -16,6 +17,10 @@ const THUMBNAIL_BYTES = 20_000_000; // Dropbox says 20MB; the smaller reading, s
 const SIZES: Record<ThumbnailSize, string> = { small: 'w128h128', large: 'w960h640' };
 /** Entries a folder lists at most: a folder of 5,000 is three pages; past this the list stops. */
 export const LIST_MAX = 10_000;
+
+/** Files shown to members as inside, by connection: thumbnails needn't look them up again. */
+export const shownFiles = new Remembered();
+const remember = (s: Session, entries: DropboxEntry[]) => shownFiles.add(s.cacheKey, entries.filter((e) => e.kind === 'file').map((e) => e.id));
 
 const extension = (name: string) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
 
@@ -57,6 +62,7 @@ export async function list(s: Session, roots: Roots, folder: string): Promise<Li
     if (!page.has_more || entries.length >= LIST_MAX) break;
     page = await call<ListPage>(s, 'files/list_folder/continue', { cursor: page.cursor });
   }
+  remember(s, entries);
   return {
     folder: { id: folder, name: meta.name, path: meta.path_display ?? '' },
     root,
@@ -96,6 +102,7 @@ export async function search(s: Session, roots: Roots, query: string): Promise<S
     }
   }
   if (entries.length > SEARCH_MAX) more = true;
+  remember(s, entries.slice(0, SEARCH_MAX));
   return { entries: entries.slice(0, SEARCH_MAX), more };
 }
 
@@ -104,22 +111,27 @@ export async function file(s: Session, roots: Roots, id: string): Promise<{ entr
   const { meta, resolved } = await confined(s, roots, id);
   const entry = shown(resolved, meta);
   if (!entry) throw new Outside();
+  remember(s, [entry]);
   return { entry };
 }
 
 type ThumbnailEntry = { '.tag': 'success'; metadata: Meta; thumbnail: string } | { '.tag': string };
 
 /**
- * Thumbnails of up to 25 images by id. Each id is looked up, then the chosen folders (as in
- * confined), and only files inside are sent to Dropbox to be made: Dropbox takes longer to make a
- * thumbnail than to refuse a missing id, so sending an outside id would show that it exists. Each
- * answer's metadata is checked again, and one naming a file that wasn't sent is dropped.
+ * Thumbnails of up to 25 images by id. Only files inside the chosen folders are sent to Dropbox to
+ * be made: Dropbox takes longer to make a thumbnail than to refuse a missing id, so sending an
+ * outside id would show that it exists. An id this instance recently showed as inside (shownFiles)
+ * is sent as it is; any other is looked up first, then the chosen folders (as in confined). Each
+ * answer's metadata is checked against the chosen folders read in this request, and one naming a
+ * file that wasn't sent is dropped, so a file that has moved out since it was shown gets nothing.
  */
 export async function thumbnails(s: Session, roots: Roots, ids: string[], size: ThumbnailSize): Promise<ThumbnailsReply> {
   const unique = [...new Set(ids)];
-  const metas = await Promise.all(unique.map((id) => lookup(s, id)));
+  const known = unique.filter((id) => shownFiles.has(s.cacheKey, id));
+  const cold = unique.filter((id) => !known.includes(id));
+  const metas = await Promise.all(cold.map((id) => lookup(s, id)));
   const resolved = await resolveRoots(s, roots);
-  const sent = new Set(unique.filter((id, n) => metas[n]?.['.tag'] === 'file' && metas[n]?.id === id && inside(resolved, metas[n]?.path_lower)));
+  const sent = new Set([...known, ...cold.filter((id, n) => metas[n]?.['.tag'] === 'file' && metas[n]?.id === id && inside(resolved, metas[n]?.path_lower))]);
   if (!sent.size) return { thumbnails: [] };
   const batch = await call<{ entries: ThumbnailEntry[] }>(s, 'files/get_thumbnail_batch', { entries: [...sent].map((path) => ({ path, format: 'jpeg', size: SIZES[size], mode: 'bestfit' })) }, CONTENT);
   // paired by the metadata's id, not by position: Dropbox doesn't promise the order
