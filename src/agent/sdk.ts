@@ -28,8 +28,8 @@ export interface AgentContext<D extends Db = Db> {
   rpc<T = unknown>(fn: string, args?: Record<string, unknown>): Promise<T>;
   /** The company's history as the signed-in person, under the same access rules: entries matching the filter, newest first. */
   history(filter: HistoryFilter): Promise<ResolvedEntry[]>;
-  /** A PDF of one document, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
-  pdf(document: { kind: string; id: string }): Promise<PdfReply>;
+  /** A PDF of one document, or a package of it from a layout, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
+  pdf(document: { kind: string; id: string }, opts?: { layout?: string }): Promise<PdfReply>;
   /** Work on the document templates, done by the PDF function as the signed-in person ({ templates } or { preview }, src/documents/server/bundle.ts). */
   templates(request: Record<string, unknown>): Promise<Record<string, unknown>>;
 }

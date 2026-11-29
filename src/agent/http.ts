@@ -65,7 +65,7 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       return data as T;
     },
     history: (filter) => readHistory(sb, company.id, db.team, filter),
-    pdf: async (document) => (await ask({ document })) as unknown as PdfReply,
+    pdf: async (document, opts) => (await ask({ document, ...(opts?.layout ? { layout: opts.layout } : {}) })) as unknown as PdfReply,
     templates: ask,
   };
 }

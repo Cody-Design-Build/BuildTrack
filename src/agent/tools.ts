@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
-import { documentRefs, findDocument } from '../core/documents/kinds';
+import { documentRefs, pickDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
 import { mergeFields } from '../core/documents/merge';
 import { defineTool, findJob, type AgentContext, type AgentTool } from './sdk';
@@ -133,15 +133,16 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
     ...(kinds.length ? [defineTool({
       name: 'download_pdf',
       title: 'Download a document as a PDF',
-      description: `A PDF of one document, the same file a person downloads from its page: a link to it (signed for 10 minutes, so give it to the person rather than keeping it), its file name, page count, size and sha256. Kinds: ${kinds.map((k) => k.id).join(', ')}. Give the document's number ("12-1") or id; list_records or search_records find them.`,
+      description: `A PDF of one document, the same file a person downloads from its page: a link to it (signed for 10 minutes, so give it to the person rather than keeping it), its file name, page count, size and sha256. Kinds: ${kinds.map((k) => k.id).join(', ')}. Give the document's number ("12-1") or id; list_records or search_records find them. Without kind, the document with that number or id of any kind (refused, naming them, when several have it). layout: a package of it from one of its kind's layouts (e.g. "proposal-contract"), as Download PDF's menu offers them.`,
       input: z.object({
-        kind: z.enum(kinds.map((k) => k.id) as [string, ...string[]]),
+        kind: z.enum(kinds.map((k) => k.id) as [string, ...string[]]).optional(),
         document: z.string().describe('Its number ("12-1") or id'),
+        layout: z.string().optional().describe('A layout of its kind, e.g. "proposal-contract"'),
       }),
-      run: (ctx, { kind, document }) => {
-        const found = findDocument(ctx.db, kinds, kind, document);
-        if (!found) throw new Error(`No ${kinds.find((k) => k.id === kind)!.label.toLowerCase()} numbered or with id "${document}". list_records or search_records find them.`);
-        return ctx.pdf({ kind, id: found.record.id });
+      run: (ctx, { kind, document, layout }) => {
+        const found = pickDocument(ctx.db, kinds, kind, document);
+        if ('why' in found) throw new Error(found.why);
+        return ctx.pdf({ kind: found.kind.id, id: found.record.id }, layout ? { layout } : undefined);
       },
     })] : []),
 

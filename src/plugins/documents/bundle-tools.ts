@@ -53,7 +53,7 @@ const tools = [
   defineTool({
     name: 'preview_bundle',
     title: 'Preview document templates',
-    description: 'Draws a version, active or not, as its PDF would be: links to PNG page images (10 minutes, at most 10 pages). part: "document", "page:<name>" or "data:<source>" (layouts can\'t be previewed yet). on: {kind, id} (a document, id or number) or {job}.',
+    description: 'Draws a version, active or not, as its PDF would be: links to PNG page images (10 minutes, at most 10 pages). part: "document", "page:<name>" or "data:<source>" (layouts can\'t be previewed yet). on: {id, kind} (a document\'s number or id; kind may be left out unless several kinds share the number) or {job}.',
     input: z.object({ version: VERSION, part: z.string().default('document'), on: z.object({ kind: z.string().optional(), id: z.string().optional(), job: z.string().optional() }) }),
     run: (ctx, a) => ctx.templates({ preview: { bundle: a.version, part: a.part, on: a.on }, as: 'png' }),
   }),
