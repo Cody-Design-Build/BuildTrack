@@ -112,8 +112,12 @@ export interface LinkReply { url: string; entry: DropboxFile }
 
 // ---------- Fresh names: what changed in Dropbox, for the files BuildTrack keeps facts about ----------
 
-/** A tagged or linked Dropbox file, as the app asks about it: its Dropbox id and the path it was last seen at ('' when unknown). */
-export interface WatchedFile { id: string; path: string }
+/**
+ * A tagged or linked Dropbox file, as the app asks about it: its Dropbox id, the path it was last
+ * seen at ('' when unknown), and `missing` when the app has it marked missing. The server compares
+ * these with what it last answered, and answers again when they differ (a reply never saved).
+ */
+export interface WatchedFile { id: string; path: string; missing?: boolean }
 /** The most files one `changes` request asks about. */
 export const WATCHED_MAX = 5000;
 

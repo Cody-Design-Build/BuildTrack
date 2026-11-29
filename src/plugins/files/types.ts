@@ -15,6 +15,11 @@ import type { Slot } from '../../colors';
  * out of them), `since` when that was first found; name and path are where it was last seen.
  * `candidate` is the Dropbox id of a different file now at that path (same name, same folder),
  * which the panel offers as "Is this the same file?". Records saved before this field have none.
+ *
+ * `replaced`: the missing files whose tags and links were moved to this one (relinkFile), as they
+ * were last known. A tag or link someone added to one of them during the relink lands on an id
+ * with no facts; applyChanges brings those facts back, marked missing, so the row offers the same
+ * relink. Records saved before this field have none.
  */
 export interface FileRef {
   id: string;
@@ -23,6 +28,7 @@ export interface FileRef {
   size: number;
   modified: string; // ISO
   missing?: { since: string; candidate?: string };
+  replaced?: Omit<FileRef, 'replaced'>[];
 }
 
 /**

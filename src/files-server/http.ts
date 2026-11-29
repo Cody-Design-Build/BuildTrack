@@ -23,7 +23,7 @@ import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
 import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
 import { changes } from './feed';
-import { slowDown, Throttle } from './throttle';
+import { LOOKUP_BURST, LOOKUPS_PER_SECOND, slowDown, Throttle } from './throttle';
 import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
 export interface FilesEnv extends AgentEnv {
@@ -33,8 +33,8 @@ export interface FilesEnv extends AgentEnv {
   tokenKeyPrevious?: string;
 }
 
-/** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting and the throttle. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'> }
+/** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting, the throttles and the allowance for lookups. */
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'> }
 
 /**
  * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
@@ -44,6 +44,8 @@ export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => 
 const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir']);
 const throttle = new Throttle();
 const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
+/** Files one person's `changes` may look up by id (./throttle.ts); nothing else draws on it. */
+const lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
 
 const PROVIDER = 'dropbox';
 
@@ -69,6 +71,8 @@ interface Ctx {
   /** Set when FILES_TOKEN_KEY or FILES_TOKEN_KEY_PREVIOUS isn't a valid key: then there is no app. */
   keyProblem?: KeyProblem;
   now: () => number;
+  /** How many of `wanted` lookups by id this person may make now. */
+  lookups: (wanted: number) => number;
 }
 
 const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
@@ -244,7 +248,7 @@ function parseRequest(raw: unknown, bytes?: Uint8Array): FilesRequest {
         if (!isRecord(r)) throw invalid('Each file is {"id": "id:…", "path": "/…"}.');
         const path = r.path ?? '';
         if (typeof path !== 'string' || path.length > 2000 || (path !== '' && !path.startsWith('/'))) throw invalid('A file\'s last path is empty or starts with "/".');
-        return { id: itemId(r.id), path };
+        return { id: itemId(r.id), path, ...(r.missing === true ? { missing: true } : {}) };
       }) };
     }
     case 'upload':
@@ -389,7 +393,7 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
   // fresh names: any member, facts only about files inside the chosen folders (./feed.ts)
   changes: async (c, req) => {
     const { row, s } = await connected(c);
-    return changes(s, row.roots ?? {}, req.refs, c.now());
+    return changes(s, row.roots ?? {}, req.refs, c.now(), c.lookups);
   },
 
   // uploading and new folders: any member, only into the chosen folders (./upload.ts)
@@ -441,8 +445,9 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
 
   try {
     const req = parseRequest(raw, bytes);
-    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
     const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
+    const now = deps.now ?? Date.now;
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted) };
     const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {

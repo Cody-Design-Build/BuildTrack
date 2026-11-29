@@ -170,11 +170,12 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
       }
       throw busy(seconds);
     }
-    logDropbox(route, res.status, text);
+    // nothing at that id or path is an answer about it, not a fault, so it isn't logged
     const summary = body.error_summary ?? '';
     if (res.status === 409 && /^(path|path_lookup)\/not_found/.test(summary)) {
       throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.', summary);
     }
+    logDropbox(route, res.status, text);
     if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
     throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, summary, body.error);
   }

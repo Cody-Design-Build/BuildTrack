@@ -25,8 +25,22 @@
 // screen first, at most LOOKUPS_MAX per request (Dropbox has no batch lookup by id). A file counts
 // as covered by the feed only once it has been looked up (or seen in the feed) after its cursor
 // started, so the feed never has to have said anything about a file it may have missed.
+//
+// An answer is lost when its browser closes, or goes offline, before saving it, and by then the
+// feed has moved on. So the instance remembers what it answered about each file whose browser knew
+// otherwise (its path, or its missing mark, as the app sends them), and answers the same again
+// while a browser still sends what it knew before. A file found inside is told again only while
+// its path is inside a folder chosen and reachable now; otherwise it is looked up afresh. A file
+// the browser knows nothing about (no path, no mark: its facts were removed, as a relink racing
+// another person's new tag leaves it) is looked up even when it was checked, so its row can be
+// marked missing like any other.
+//
+// Lookups by id come out of the asking person's allowance (./throttle.ts), so a member looping
+// with made-up ids is held to the Dropbox calls the throttle allows; a request with too few left
+// looks up what it may and says `more`. What an instance remembers per connection is bounded:
+// the oldest checked ids and answers are forgotten first, and looked up again when asked about.
 import type { ChangesReply, DropboxFile, FileChange, Roots, WatchedFile } from './api';
-import { ROOT_KINDS } from './api';
+import { ROOT_KINDS, WATCHED_MAX } from './api';
 import { inside, lookup, resolveRoots, type Meta, type Resolved } from './confine';
 import { call, DropboxError, type Session } from './dropbox';
 import { shown } from './browse';
@@ -41,27 +55,45 @@ export const LOOKUPS_MAX = 100;
 const AT_ONCE = 8;
 /** Connections whose cursors this instance keeps; past this the longest unused is forgotten. */
 const KEPT = 1000;
+/** Checked files one connection keeps; past this the longest unchecked are forgotten. */
+const CHECKED_MAX = 2 * WATCHED_MAX;
+/** Answers one connection remembers; past this the oldest are forgotten. */
+const TOLD_MAX = WATCHED_MAX;
+
+/** A file inside a chosen folder, with the lower-case path that put it there. */
+interface Placed { file: DropboxFile; pathLower: string }
+/** What was answered about a file: found inside, or in no chosen folder (with the file now at its path, when there is one). */
+type Told = ({ kind: 'seen' } & Placed) | { kind: 'gone'; candidate?: Placed };
 
 /**
  * One connection's place in the feed on this instance: a cursor per chosen folder (by its id),
- * which files have been checked since those cursors started, and when the feed was last read.
- * `gen` changes whenever the cursors start again, so a request that began before can't count its
- * lookups as checked against the new ones.
+ * which files have been checked since those cursors started, what was answered about files whose
+ * browser knew otherwise (`told`), and when the feed was last read. `gen` changes whenever the
+ * cursors start again, so a request that began before can't count its lookups as checked against
+ * the new ones. `checked` and `told` keep their oldest first.
  */
-interface Watch { roots: string; cursors: Map<string, string>; checked: Set<string>; readAt: number; gen: number }
+interface Watch { roots: string; cursors: Map<string, string>; checked: Set<string>; told: Map<string, Told>; readAt: number; gen: number }
 const watches = new Map<string, Watch>();
 
 /** Forgets every cursor this instance holds, as a cold start does (tests). */
 export const forgetCursors = () => watches.clear();
 
+/** Forgets the oldest of `m` past `max`. */
+function trim(m: Map<string, unknown> | Set<string>, max: number) {
+  for (const k of m.keys()) {
+    if (m.size <= max) break;
+    m.delete(k);
+  }
+}
+
 function keep(key: string, w: Watch) {
   watches.delete(key);
   watches.set(key, w);
-  for (const k of watches.keys()) {
-    if (watches.size <= KEPT) break;
-    watches.delete(k);
-  }
+  trim(watches, KEPT);
 }
+
+/** Whether a browser's facts differ from what was answered: another path (so name), or the missing mark. */
+const differs = (f: WatchedFile, t: Told) => (t.kind === 'seen' ? !!f.missing || f.path !== t.file.path : !f.missing);
 
 interface ListPage { entries: Meta[]; cursor: string; has_more: boolean }
 interface Read { cursor: string; entries: Meta[]; fresh: boolean; more: boolean }
@@ -111,12 +143,16 @@ function selfAndAbove(path: string): string[] {
   return out;
 }
 
-/** What changed for the watched files: from the feed when it is due, and lookups by id for the files the feed may not cover. */
-export async function changes(s: Session, roots: Roots, watched: WatchedFile[], now: number): Promise<ChangesReply> {
+/**
+ * What changed for the watched files: from the feed when it is due, what was answered before and
+ * not saved, and lookups by id for the files the feed may not cover. `allow` says how many of the
+ * lookups wanted the asking person may make now.
+ */
+export async function changes(s: Session, roots: Roots, watched: WatchedFile[], now: number, allow: (wanted: number) => number): Promise<ChangesReply> {
   const resolved: Resolved[] = await resolveRoots(s, roots);
   const signature = ROOT_KINDS.map((k) => roots[k]?.id ?? '').join('|');
   const held = watches.get(s.cacheKey);
-  const w: Watch = held?.roots === signature ? held : { roots: signature, cursors: new Map(), checked: new Set(), readAt: 0, gen: 0 };
+  const w: Watch = held?.roots === signature ? held : { roots: signature, cursors: new Map(), checked: new Set(), told: new Map(), readAt: 0, gen: 0 };
   const gen = w.gen;
   // a chosen folder the account can't reach: a file in it would look gone, so nothing is reported gone
   let unsure = resolved.some((r) => r.pathLower === null);
@@ -179,50 +215,64 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   }
 
   // Files the feed may have moved, removed or replaced: a deletion at or above where each was last
-  // seen, or another file there now. Each is looked up by id, as is every file not yet checked.
+  // seen, or another file there now. Each is looked up by id, as is every file not yet checked, and
+  // every file its browser knows nothing about. A checked file whose browser's facts differ from
+  // what was answered gets the same answer again.
   const checked = restarted ? new Set<string>() : w.checked;
+  const answered = new Map<string, Told>([...seen].map(([id, got]) => [id, { kind: 'seen', ...got }]));
   const suspects: string[] = [];
   const unchecked: string[] = [];
   for (const f of byId.values()) {
     if (seen.has(f.id)) continue;
     const p = f.path ? lower(f.path) : '';
     const there = p ? atPath.get(p) : undefined;
+    const t = w.told.get(f.id);
     if (p && (selfAndAbove(p).some((a) => deleted.has(a)) || (there && there.id !== f.id))) suspects.push(f.id);
     else if (!checked.has(f.id)) unchecked.push(f.id);
+    else if (t && differs(f, t)) {
+      if (t.kind === 'seen' && !inside(resolved, t.pathLower)) suspects.push(f.id); // its folder isn't chosen, or can't be reached, now
+      else if (t.kind === 'seen') answered.set(f.id, t);
+      else if (!unsure) answered.set(f.id, { kind: 'gone', ...(t.candidate && inside(resolved, t.candidate.pathLower) ? { candidate: t.candidate } : {}) });
+    } else if (!f.path && !f.missing) suspects.push(f.id);
   }
   const queue = [...suspects, ...unchecked];
-  const lookNow = queue.slice(0, LOOKUPS_MAX);
-  const later = queue.slice(LOOKUPS_MAX);
+  const room = queue.length ? allow(Math.min(queue.length, LOOKUPS_MAX)) : 0;
+  const lookNow = queue.slice(0, room);
+  const later = queue.slice(room);
   if (later.length) more = true;
 
+  let asked = lookNow.length;
+  let nothing = 0;
   const found = await each(lookNow, AT_ONCE, (id) => lookup(s, id));
-  const reply: FileChange[] = [...seen.values()].map(({ file }) => ({ kind: 'seen', file }));
   const done = new Set(seen.keys());
-  const since = new Date(now).toISOString();
   const gone: WatchedFile[] = [];
   for (const [n, id] of lookNow.entries()) {
     const m = found[n];
+    if (!m) nothing++;
     const e = m && m.id === id ? shown(resolved, m) : undefined;
     if (e?.kind === 'file') {
-      reply.push({ kind: 'seen', file: e });
+      answered.set(id, { kind: 'seen', file: e, pathLower: m!.path_lower! });
       done.add(id);
     } else if (!unsure) gone.push(byId.get(id)!);
   }
   // a different file where a gone one was last seen: from the feed, or looked up by that path,
   // and only when that path is inside a chosen folder, so nothing outside is ever asked about
-  const candidates = await each(gone, AT_ONCE, async (f): Promise<DropboxFile | undefined> => {
+  const candidates = await each(gone, AT_ONCE, async (f): Promise<Placed | undefined> => {
     const p = lower(f.path);
     const there = atPath.get(p);
-    if (there) return there.id !== f.id ? there : undefined;
+    if (there) return there.id !== f.id ? { file: there, pathLower: p } : undefined;
     if (!inside(resolved, p)) return undefined;
+    asked++;
     const m = await lookup(s, f.path);
+    if (!m) nothing++;
     const e = m ? shown(resolved, m) : undefined;
-    return e?.kind === 'file' && e.id !== f.id ? e : undefined;
+    return e?.kind === 'file' && e.id !== f.id ? { file: e, pathLower: m!.path_lower! } : undefined;
   });
   for (const [n, f] of gone.entries()) {
-    reply.push({ kind: 'gone', id: f.id, since, ...(candidates[n] ? { candidate: candidates[n] } : {}) });
+    answered.set(f.id, { kind: 'gone', ...(candidates[n] ? { candidate: candidates[n] } : {}) });
     done.add(f.id);
   }
+  if (nothing) console.error(`[files] changes: Dropbox had nothing for ${nothing} of the ${asked} ids and paths looked up`);
 
   // Everything worked: the cursors move on, and what was checked counts as checked
   if (cursors) {
@@ -232,8 +282,24 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
       w.gen++;
     }
   }
-  if (w.gen === gen || restarted) for (const id of done) w.checked.add(id);
+  if (w.gen === gen || restarted) {
+    for (const id of done) {
+      w.checked.delete(id); // to the newest end, so the longest unchecked go first
+      w.checked.add(id);
+    }
+  }
   for (const id of later) w.checked.delete(id); // files the feed pointed at but this request had no room to look up
+  trim(w.checked, CHECKED_MAX);
+  // an answer is remembered while the browser's facts differ from it, and forgotten once they agree
+  for (const f of byId.values()) {
+    const t = answered.get(f.id) ?? w.told.get(f.id);
+    if (!t) continue;
+    w.told.delete(f.id);
+    if (differs(f, t)) w.told.set(f.id, t);
+  }
+  trim(w.told, TOLD_MAX);
   keep(s.cacheKey, w);
+  const since = new Date(now).toISOString();
+  const reply = [...answered].map(([id, t]): FileChange => (t.kind === 'seen' ? { kind: 'seen', file: t.file } : { kind: 'gone', id, since, ...(t.candidate ? { candidate: t.candidate.file } : {}) }));
   return { changes: reply, more };
 }
