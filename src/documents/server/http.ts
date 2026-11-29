@@ -15,6 +15,8 @@
 // in (a page the templates don't have, a file that's missing or can't be read, one kept in Dropbox)
 // is left out, and `warnings` say so. The single-document request is unchanged: same file, no stamp.
 //
+// It also does agents' work on the document templates, { templates } and { preview } (./bundle.ts).
+//
 // It signs in as the person (their bearer token, src/agent/signin.ts), loads the company's data,
 // builds the document with its kind's own builder, draws it with the company's active document
 // templates (activeBundle: Standard when none is active or the active one can't be drawn) in a locked
@@ -46,6 +48,7 @@ import { browser } from './chromium';
 import { pdfPages, renderPdf, stampDate } from './guard';
 import { drawParts } from '../assemble';
 import { mergeParts, type PdfPart } from './assemble';
+import { bundleWork } from './bundle';
 
 export interface PdfEnv extends AgentEnv {
   vercelEnv?: string; // VERCEL_ENV: 'production', 'preview' or 'development'
@@ -137,7 +140,11 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
   const signedIn = await signInRequest(request, env, signIn, unauthorized);
   if (signedIn instanceof Response) return signedIn;
   const { sb, company } = signedIn;
-  const ask = asked(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  // the document templates' own work for agents (./bundle.ts): { templates } and { preview }
+  const work = await bundleWork(signedIn, body);
+  if (work) return work;
+  const ask = asked(body);
   if (typeof ask === 'string') return json(400, { error: 'invalid_request', error_description: ask });
   try {
     return ask.layout || ask.parts ? await makePackage(signedIn, ask) : await makePdf(sb, company, ask.document);

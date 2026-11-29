@@ -31,7 +31,7 @@ for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
   console.log(`Built ${outfile}`);
 }
 // /mcp asks the PDF function over HTTP; the browser would add 75 MB to every agent request
-if (/puppeteer|sparticuz|chromium/i.test(readFileSync('api/_agent.mjs', 'utf8'))) {
+if (/puppeteer|sparticuz|chromium|pdfium/i.test(readFileSync('api/_agent.mjs', 'utf8'))) {
   console.error('\napi/_agent.mjs uses the PDF renderer. Agent tools call the PDF function (ctx.pdf) instead of importing it.');
   process.exit(1);
 }

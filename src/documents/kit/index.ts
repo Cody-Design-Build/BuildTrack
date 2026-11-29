@@ -32,17 +32,21 @@ export const kitName = (company: string) => `${company.toLowerCase().normalize('
 
 
 /** Every file of the kit, by its path inside the kit's folder. */
-export function kitFiles({ company, kinds, sources, samples: all, bundle, fonts }: KitInput): KitFiles {
-  const on = new Set(kinds.map((k) => k.id));
-  const samples = all.filter((s) => on.has(s.kind));
+export function kitFiles({ company, kinds, sources, samples, bundle, fonts }: KitInput): KitFiles {
   const offered = new Set(sources.map((s) => s.id));
   const pages = bundle.pages && { ...bundle.pages, data: only(bundle.pages.data, offered), blocks: only(bundle.pages.blocks, offered) };
-  const text = bundleFiles({ ...bundle, pages });
   const assets: Record<string, Uint8Array> = {};
   for (const name of fontFiles(bundle)) {
     if (!fonts[name]) throw new Error(`The kit needs the font ${name}, which the stylesheet names`);
     assets[`${KIT.assets}${name}`] = fonts[name];
   }
+  return kitOf({ company, kinds, sources, samples, text: bundleFiles({ ...bundle, pages }), assets });
+}
+
+/** A kit of files as they are (a version's own, src/documents/server/bundle.ts): its text files and its images and fonts by path, with the guide, samples and preview written for them. */
+export function kitOf({ company, kinds, sources, samples: all, text, assets }: Omit<KitInput, 'bundle' | 'fonts'> & { text: Record<string, string>; assets: Record<string, Uint8Array> }): KitFiles {
+  const on = new Set(kinds.map((k) => k.id));
+  const samples = all.filter((s) => on.has(s.kind));
   const sampleFiles = Object.fromEntries(samples.map((s) => [samplePath(s), `${JSON.stringify(documentView(s.model), null, 2)}\n`]));
   const preview = previewHtml({ company, kinds, samples, text, assets: Object.fromEntries(Object.entries(assets).map(([path, bytes]) => [path, dataUrl(assetType(path), bytes)])) });
   const files: KitFiles = { ...text, ...assets, ...sampleFiles, [KIT.preview]: preview };
@@ -53,8 +57,10 @@ export function kitFiles({ company, kinds, sources, samples: all, bundle, fonts 
 const only = (list: Record<string, string> | undefined, keep: Set<string>) => list && Object.fromEntries(Object.entries(list).filter(([k]) => keep.has(k)));
 
 /** The kit as a zip whose one folder is named after the company, and the zip's file name. */
-export function kitZip(input: KitInput): { name: string; bytes: Uint8Array } {
-  const folder = kitName(input.company);
-  const files = kitFiles(input);
+export const kitZip = (input: KitInput) => zipKit(input.company, kitFiles(input));
+
+/** A kit's files as a zip whose one folder is named after the company, and the zip's file name. */
+export function zipKit(company: string, files: KitFiles): { name: string; bytes: Uint8Array } {
+  const folder = kitName(company);
   return { name: `${folder}.zip`, bytes: packZip(Object.fromEntries(Object.entries(files).map(([path, content]) => [`${folder}/${path}`, content]))) };
 }

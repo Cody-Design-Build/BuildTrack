@@ -5,7 +5,8 @@
   "outputDirectory": "dist",
   "functions": {
     "api/pdf.js": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "node_modules/@hyzyla/pdfium/dist/pdfium.wasm"
     }
   },
   "rewrites": [
