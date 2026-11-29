@@ -50,6 +50,8 @@ const office = dbx.add({
     { tag: 'file', id: 'id:a101', path: '/Jobs/2243 Lincoln/Plans/A101.pdf', size: 10, hash: 'f'.repeat(64) },
     { tag: 'folder', id: 'id:archive', path: '/Jobs Archive' },
     { tag: 'folder', id: 'id:private', path: '/Private' },
+    { tag: 'folder', id: 'id:vendors', path: '/Vendors' },
+    { tag: 'folder', id: 'id:acme', path: '/Vendors/Acme' },
     { tag: 'file', id: 'id:payroll', path: '/Private/payroll.pdf' },
   ],
 });
@@ -135,10 +137,10 @@ async function upload(who: string, folder: string, name: string, bytes: Uint8Arr
 
 // ---------- Names ----------
 {
-  const refused = ['', '   ', 'a/b', 'a\\b', '..', '.', 'tab\there', 'line\nbreak', 'nul\u0000', 'del\u007f', ' leading', 'trailing ', 'trailing.', 'desktop.ini', 'Thumbs.db', '.DS_Store', '.dropbox', '~$plan.docx', '.~lock.xlsx', 'x'.repeat(PATH_MAX + 1)];
+  const refused = ['bidi \u202Efdp.exe', 'iso\u2066late', 'iso\u2069end', 'lre\u202A', 'c1\u0085x', 'c1\u009Fx', 'ls\u2028x', 'ps\u2029x', 'lone \uD800 high', 'lone \uDC00 low', '', '   ', 'a/b', 'a\\b', '..', '.', 'tab\there', 'line\nbreak', 'nul\u0000', 'del\u007f', ' leading', 'trailing ', 'trailing.', 'desktop.ini', 'Thumbs.db', '.DS_Store', '.dropbox', '~$plan.docx', '.~lock.xlsx', 'x'.repeat(PATH_MAX + 1)];
   const bad = refused.filter((n) => !nameProblem(n));
   check(!bad.length, `names Dropbox can't take are refused, each with a reason (${bad.map((n) => JSON.stringify(n)).join(', ') || 'all refused'})`);
-  const fine = ['A101 Floor plan.pdf', 'Planos – ñ.pdf', '2243 Lincoln: rev 2.pdf', '.gitignore', 'photo (1).jpg', '图纸.pdf', '🏗️ site.jpg'];
+  const fine = ['look\u2215alike slash.pdf', 'one\u2024dot.pdf', 'full\uFF0Fwidth.pdf', 'A101 Floor plan.pdf', 'Planos – ñ.pdf', '2243 Lincoln: rev 2.pdf', '.gitignore', 'photo (1).jpg', '图纸.pdf', '🏗️ site.jpg'];
   check(fine.every((n) => !nameProblem(n)), 'ordinary names, accents, other scripts and emoji are taken as typed');
   const long = childPath(`/${'f'.repeat(250)}`, 'plan.pdf');
   check('problem' in long && /259/.test(long.problem), 'a folder path plus a name over 259 characters is refused');
@@ -301,7 +303,7 @@ const big = bytesOf(200_000_000, 3);
   check(writes() === before + 1, 'only that last request reached a Dropbox route that writes');
   const commitOutside = await ask('member', { op: 'commit', folder: 'id:private', name: 'x.pdf', size: 10, session: 'pid_upload_session:abc', hash: 'a'.repeat(64) });
   const foundOutside = await ask('member', { op: 'uploaded', folder: 'id:private', name: 'payroll.pdf', hash: '0'.repeat(64) });
-  check(commitOutside.status === 404 && foundOutside.status === 404 && !JSON.stringify(foundOutside.body).includes('payroll'), 'a commit into, or a look-up in, a folder outside is refused and names nothing there');
+  check(commitOutside.status === 404 && foundOutside.status === 409 && foundOutside.body.error === 'no_longer_chosen' && !foundOutside.body.entry && !JSON.stringify(foundOutside.body).includes('payroll'), 'a commit into, or a look-up in, a folder outside is refused, returns no file and names nothing there');
 
   // the session starts inside, then the folder is moved out of Jobs before the commit
   const file = bytesOf(UPLOAD_DIRECT_MAX + 11, 9);
@@ -386,6 +388,122 @@ const big = bytesOf(200_000_000, 3);
   const other = await ask('admin', { op: 'list', folder: 'id:plans' });
   check(other.status === 200, 'another person keeps their own allowance');
   tick = 2000;
+}
+
+// ---------- Lost answers, a changed folder, damaged bytes, unbounded chunks ----------
+/** Starts a session for `name` in `folder` and sends every chunk of `file`: the session id. */
+async function sent(folder: string, name: string, file: Uint8Array) {
+  const s = await ask('member', { op: 'upload', folder, name, size: file.length });
+  for (let offset = 0; offset < file.length;) {
+    const part = file.subarray(offset, offset + UPLOAD_CHUNK);
+    offset = (await chunk('member', { session: s.body.session, offset, hash: fakeContentHash(part), close: offset + part.length >= file.length }, part)).body.offset;
+  }
+  return s.body.session as string;
+}
+/** Dropbox does the call, then its answer is lost on the way back (a 504 instead). */
+function lose(route: string) {
+  dbx.intercept = (c, bytes) => {
+    if (c.route !== route) return undefined;
+    dbx.intercept = undefined;
+    return dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: bytes as Uint8Array<ArrayBuffer> }).then(() => new Response('', { status: 504 })) as unknown as Response;
+  };
+}
+/** Dropbox answers `route` as usual, then `edit` changes its JSON answer. */
+function edit(route: string, change: (body: any) => void) {
+  dbx.intercept = (c, bytes) => {
+    if (c.route !== route) return undefined;
+    dbx.intercept = undefined;
+    return dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: bytes as Uint8Array<ArrayBuffer> }).then(async (r) => {
+      const body = await r.json();
+      change(body);
+      return new Response(JSON.stringify(body), { status: r.status, headers: { 'content-type': 'application/json' } });
+    }) as unknown as Response;
+  };
+}
+{
+  // 1. the commit reaches Dropbox but its answer is lost: committing again finds the saved file
+  const file = bytesOf(UPLOAD_DIRECT_MAX + UPLOAD_CHUNK + 3, 13);
+  const session = await sent('id:photos', 'commit lost.bin', file);
+  lose('files/upload_session/finish');
+  const first = await ask('member', { op: 'commit', folder: 'id:photos', name: 'commit lost.bin', size: file.length, session, hash: hashOf(file) });
+  const again = await ask('member', { op: 'commit', folder: 'id:photos', name: 'commit lost.bin', size: file.length, session, hash: hashOf(file) });
+  check(first.status === 502 && again.status === 200 && again.body.entry.name === 'commit lost.bin' && again.body.hash === hashOf(file) && itemsAt('/Jobs/2243 Lincoln/Photos/commit lost').length === 1,
+    `a commit whose answer was lost, sent again, answers with the saved file instead of a failure (${first.status}, then ${again.status} ${again.body.error ?? again.body.entry?.name})`);
+  const looked = await ask('member', { op: 'uploaded', folder: 'id:photos', name: 'commit lost.bin', hash: hashOf(file) });
+  check(looked.status === 200 && !!again.body.entry && looked.body.entry?.id === again.body.entry?.id, 'and looking it up by folder, name and hash finds the same file');
+
+  // 2. the closing chunk reaches Dropbox but its answer is lost: sent again, Dropbox says the session is closed
+  const last = bytesOf(UPLOAD_DIRECT_MAX + 5, 14);
+  const s = await ask('member', { op: 'upload', folder: 'id:photos', name: 'last lost.bin', size: last.length });
+  let offset = 0;
+  for (; offset + UPLOAD_CHUNK < last.length; offset += UPLOAD_CHUNK) await chunk('member', { session: s.body.session, offset, hash: fakeContentHash(last.subarray(offset, offset + UPLOAD_CHUNK)), close: false }, last.subarray(offset, offset + UPLOAD_CHUNK));
+  const tail = last.subarray(offset);
+  lose('files/upload_session/append_v2');
+  const lostTail = await chunk('member', { session: s.body.session, offset, hash: fakeContentHash(tail), close: true }, tail);
+  const resent = await chunk('member', { session: s.body.session, offset, hash: fakeContentHash(tail), close: true }, tail);
+  const committed = await ask('member', { op: 'commit', folder: 'id:photos', name: 'last lost.bin', size: last.length, session: s.body.session, hash: hashOf(last) });
+  check(lostTail.status === 502 && resent.status === 200 && resent.body.offset === last.length && committed.status === 200 && committed.body.hash === hashOf(last),
+    `the closing chunk resent after a lost answer counts as arrived (Dropbox: closed), and the commit's whole-file hash checks it (${resent.status}, commit ${committed.status})`);
+
+  // 3. a link lasts LINK_SECONDS; a folder no longer chosen when the upload is looked up isn't reported as saved
+  check(LINK_SECONDS === 60, `a temporary upload link lasts ${LINK_SECONDS} seconds, Dropbox's shortest`);
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:jobs', vendors: 'id:vendors' } });
+  const data = bytesOf(4000, 15);
+  const l = await ask('member', { op: 'upload', folder: 'id:acme', name: 'quote.pdf', size: data.length });
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:jobs' } });
+  await (await dbx.fetch(l.body.url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: data as Uint8Array<ArrayBuffer> })).text();
+  const deselected = await ask('member', { op: 'uploaded', folder: 'id:acme', name: 'quote.pdf', hash: hashOf(data) });
+  check(deselected.status === 409 && deselected.body.error === 'no_longer_chosen' && /no longer one of the/.test(deselected.body.error_description) && !/\/Vendors|Acme/.test(JSON.stringify(deselected.body)),
+    `a folder deselected after its link was made: the look-up says it is no longer one of the chosen folders, names no path, and returns no file (${deselected.status} ${deselected.body.error}: ${deselected.body.error_description})`);
+  const moved = bytesOf(4000, 16);
+  const m = await ask('member', { op: 'upload', folder: 'id:photos', name: 'moved out.jpg', size: moved.length });
+  for (const i of office.items) if (i.path.startsWith('/Jobs/2243 Lincoln/Photos')) i.path = i.path.replace('/Jobs/2243 Lincoln/Photos', '/Private/Photos');
+  await (await dbx.fetch(m.body.url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: moved as Uint8Array<ArrayBuffer> })).text();
+  const movedOut = await ask('member', { op: 'uploaded', folder: 'id:photos', name: 'moved out.jpg', hash: hashOf(moved) });
+  check(movedOut.status === 409 && movedOut.body.error === 'no_longer_chosen' && !/Private/.test(JSON.stringify(movedOut.body)), `a folder moved out of the chosen ones after its link was made: the same answer, naming nothing outside (${movedOut.body.error})`);
+  for (const i of office.items) if (i.path.startsWith('/Private/Photos')) i.path = i.path.replace('/Private/Photos', '/Jobs/2243 Lincoln/Photos');
+  for (const i of office.items) if (i.path.endsWith('/moved out.jpg')) i.path = '/Private/stray.jpg';
+  const renamedRoot = bytesOf(4000, 17);
+  const r = await ask('member', { op: 'upload', folder: 'id:plans', name: 'old place.pdf', size: renamedRoot.length });
+  for (const i of office.items) if (i.path === '/Jobs' || i.path.startsWith('/Jobs/')) i.path = i.path.replace(/^\/Jobs/, '/Projects');
+  await (await dbx.fetch(r.body.url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: renamedRoot as Uint8Array<ArrayBuffer> })).text();
+  const notThere = await ask('member', { op: 'uploaded', folder: 'id:plans', name: 'old place.pdf', hash: hashOf(renamedRoot) });
+  check(notThere.status === 404 && /renamed or moved/.test(notThere.body.error_description) && !/\/Jobs\//.test(JSON.stringify(notThere.body)),
+    `a chosen folder renamed after the link was made: Dropbox wrote at the old place, and the look-up says where to look without naming it (${notThere.body.error_description})`);
+  office.items = office.items.filter((i) => !(i.path === '/Jobs' || i.path.startsWith('/Jobs/')));
+  for (const i of office.items) if (i.path === '/Projects' || i.path.startsWith('/Projects/')) i.path = i.path.replace(/^\/Projects/, '/Jobs');
+
+  // 4. damaged bytes: say a damaged copy was saved and must be removed in Dropbox; finish without content_hash
+  const good = bytesOf(UPLOAD_DIRECT_MAX + 9, 18);
+  const ds = await sent('id:photos', 'damaged.bin', good);
+  edit('files/upload_session/finish', (b) => {
+    b.content_hash = 'b'.repeat(64);
+    office.items.find((i) => i.id === b.id)!.hash = 'b'.repeat(64);
+  });
+  const bad = await ask('member', { op: 'commit', folder: 'id:photos', name: 'damaged.bin', size: good.length, session: ds, hash: hashOf(good) });
+  check(bad.status === 502 && bad.body.error === 'hash_mismatch' && bad.body.damaged === 'damaged.bin' && /damaged copy/.test(bad.body.error_description) && /remove it in Dropbox/.test(bad.body.error_description),
+    `bytes Dropbox saved wrong: the answer names the damaged copy and says to remove it in Dropbox (${bad.body.error_description})`);
+  const retry = await upload('member', 'id:photos', 'damaged.bin', good);
+  check(retry.done?.status === 200 && retry.done.body.renamed && retry.done.body.entry.name === 'damaged (1).bin', `sent again, the good copy is saved beside it (${retry.done?.body.entry?.name})`);
+  const noHash = bytesOf(UPLOAD_DIRECT_MAX + 21, 19);
+  const ns = await sent('id:photos', 'no hash.bin', noHash);
+  edit('files/upload_session/finish', (b) => delete b.content_hash);
+  const fromMeta = await ask('member', { op: 'commit', folder: 'id:photos', name: 'no hash.bin', size: noHash.length, session: ns, hash: hashOf(noHash) });
+  check(fromMeta.status === 200 && fromMeta.body.hash === hashOf(noHash), `finish without content_hash (it is optional): checked against the file's metadata instead (${fromMeta.status} ${fromMeta.body.error ?? ''})`);
+  const none = bytesOf(UPLOAD_DIRECT_MAX + 33, 20);
+  const nn = await sent('id:photos', 'no hash anywhere.bin', none);
+  dbx.omitContentHash = true;
+  const unchecked = await ask('member', { op: 'commit', folder: 'id:photos', name: 'no hash anywhere.bin', size: none.length, session: nn, hash: hashOf(none) });
+  dbx.omitContentHash = false;
+  check(unchecked.status === 200 && unchecked.body.hash === null, `no content_hash anywhere: the file is reported saved, with no hash to show (${unchecked.status} ${JSON.stringify(unchecked.body.hash)})`);
+
+  // 6. a chunk without Content-Length is read only up to the limit
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>({ pull(c) { pulled += 1 << 20; c.enqueue(new Uint8Array(1 << 20)); if (pulled > 64 << 20) c.close(); } });
+  const unbounded = await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', {
+    method: 'POST', headers: { authorization: 'Bearer tok-member', 'content-type': 'application/octet-stream', [CHUNK_HEADER]: JSON.stringify({ session: 'pid_upload_session:x', offset: 0, hash: 'a'.repeat(64), close: true }) }, body: stream, duplex: 'half',
+  } as RequestInit), env, deps);
+  check(unbounded.status === 413 && pulled <= UPLOAD_CHUNK + (3 << 20), `a chunk with no Content-Length is refused once it passes 4 MiB, having read ${pulled} bytes, not all 64 MiB (${unbounded.status})`);
 }
 
 // ---------- Another company, and nothing secret leaves ----------

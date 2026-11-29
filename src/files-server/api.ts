@@ -161,9 +161,10 @@ export type UploadStart = { via: 'link'; url: string; path: string } | { via: 's
 /**
  * The file Dropbox saved, inside a chosen folder. `renamed` when a file of that name was already
  * there and Dropbox saved this one under its own numbered name (`entry.name`); `hash` is Dropbox's
- * content hash of what it holds, which equals the browser's own hash of what it sent.
+ * content hash of what it holds, which equals the browser's own hash of what it sent, or null when
+ * Dropbox gave none (the field is optional in its answers).
  */
-export interface UploadedReply { entry: DropboxFile; renamed: boolean; hash: string }
+export interface UploadedReply { entry: DropboxFile; renamed: boolean; hash: string | null }
 
 /** A new folder, or the one of that name already there (`existed`): never a second one. */
 export interface FolderMade { entry: Extract<DropboxEntry, { kind: 'folder' }>; existed: boolean }
@@ -191,4 +192,5 @@ export interface FilesReplies {
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];
 
-export interface FilesError { error: string; error_description: string }
+/** `damaged`: with `hash_mismatch`, the name of the copy Dropbox saved with the wrong bytes. */
+export interface FilesError { error: string; error_description: string; damaged?: string }

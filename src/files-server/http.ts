@@ -459,7 +459,7 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   } catch (e) {
     if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
     if (e instanceof Outside) return json(404, { error: 'outside', error_description: e.message });
-    if (e instanceof UploadProblem) return json(e.status, { error: e.code, error_description: e.message });
+    if (e instanceof UploadProblem) return json(e.status, { error: e.code, error_description: e.message, ...(e.damaged ? { damaged: e.damaged } : {}) });
     if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });
     if (e instanceof DropboxError) return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: e.message }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
     console.error('[files]', e);

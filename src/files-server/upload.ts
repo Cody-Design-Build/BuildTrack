@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import { CHUNK_HEADER, UPLOAD_CHUNK, UPLOAD_DIRECT_MAX, type ChunkArg, type FolderMade, type RootKind, type Roots, type UploadedReply, type UploadStart } from './api';
 import { entryOf } from './browse';
-import { confined, inside, lookup, Outside, resolveRoots, type Meta, type Resolved } from './confine';
+import { confined, inside, lookup, Outside, resolveRoots, type Meta } from './confine';
 import { call, CONTENT, DropboxError, UNREADABLE, type Session } from './dropbox';
 import { childPath } from './names';
 
@@ -31,12 +31,21 @@ import { childPath } from './names';
 export const CHUNK_BURST = 60;
 export const CHUNK_PER_SECOND = 4;
 
-/** Seconds a temporary upload link lasts: it must be used to start the upload within this time (Dropbox allows 60 to 14,400). */
-export const LINK_SECONDS = 900;
+/**
+ * Seconds a temporary upload link lasts: Dropbox's shortest. The upload must start within it
+ * ("attempting to start an upload with this link longer than this period … after link creation
+ * will result in an error"); one that started in time runs to the end however long it takes. The
+ * browser has hashed the file before it asks, and POSTs at once, so a minute is plenty; a link
+ * that runs out first answers 410 and the browser asks for a fresh one. The link's path is fixed
+ * when it is made, so this is also the longest a chosen folder renamed, moved or deselected in
+ * the meantime can still be written to.
+ */
+export const LINK_SECONDS = 60;
 
 /** Why an upload or a new folder was refused, as /api/files answers it: `status`, `code` and a sentence for people. */
 export class UploadProblem extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  /** `damaged`: the name of a copy Dropbox saved with the wrong bytes, which BuildTrack leaves for the person to remove. */
+  constructor(public status: number, public code: string, message: string, public damaged?: string) {
     super(message);
   }
 }
@@ -86,15 +95,17 @@ const now = (s: Session, roots: Roots) => resolveRoots(s, roots);
 const commitInfo = (path: string) => ({ path, mode: 'add', autorename: true });
 
 /** A file Dropbox saved, checked: inside a chosen folder, and holding exactly the bytes the browser hashed. */
-function saved(resolved: Resolved[], m: FileMeta, asked: string, hash: string): UploadedReply {
-  const root: RootKind | undefined = inside(resolved, m.path_lower);
+async function saved(s: Session, roots: Roots, m: FileMeta, asked: string, hash: string): Promise<UploadedReply> {
+  const root: RootKind | undefined = inside(await now(s, roots), m.path_lower);
   if (!root || !m.id) throw new Outside();
-  if (m.content_hash !== hash) {
-    throw new UploadProblem(502, 'hash_mismatch', `Dropbox saved ${m.name}, but what it holds isn't what was sent. Check the file in Dropbox and upload it again.`);
+  // content_hash is optional in Dropbox's answers: when the write's answer has none, the file's metadata may
+  const held = m.content_hash ?? ((await lookup(s, m.id)) as FileMeta | null)?.content_hash ?? null;
+  if (held !== null && held !== hash) {
+    throw new UploadProblem(502, 'hash_mismatch', `A damaged copy named “${m.name}” was saved in Dropbox: what it holds isn't what was sent. BuildTrack never deletes in Dropbox, so remove it in Dropbox, then upload the file again.`, m.name);
   }
   const entry = entryOf(m, root, 'file');
   if (entry.kind !== 'file') throw new Outside();
-  return { entry, renamed: m.name !== asked, hash: m.content_hash };
+  return { entry, renamed: m.name !== asked, hash: held };
 }
 
 /** Begins an upload of `size` bytes as `name` into `folder`: a one-use link for the browser, or an upload session for chunks. */
@@ -128,6 +139,8 @@ export async function appendChunk(s: Session, arg: ChunkArg, bytes: Uint8Array):
   } catch (e) {
     const detail = e instanceof DropboxError ? (e.detail as { '.tag'?: string; correct_offset?: unknown } | undefined) : undefined;
     if (detail?.['.tag'] === 'incorrect_offset' && detail.correct_offset === end) return { offset: end };
+    // the closing chunk sent again: the first one arrived and closed the session (commit's whole-file hash checks it)
+    if (detail?.['.tag'] === 'closed' && arg.close) return { offset: end };
     throw explained(e);
   }
   return { offset: end };
@@ -140,9 +153,14 @@ export async function commitUpload(s: Session, roots: Roots, req: { folder: stri
   try {
     m = await call<FileMeta>(s, 'files/upload_session/finish', { cursor: { session_id: req.session, offset: req.size }, commit: commitInfo(path) }, CONTENT, new Uint8Array(0));
   } catch (e) {
-    throw explained(e);
+    // a session already finished (an earlier commit whose answer was lost) is refused; Dropbox doesn't
+    // document how, so any refusal first looks for the file this commit would have saved
+    if (!(e instanceof DropboxError && (e.kind === 'refused' || e.kind === 'not_found'))) throw e;
+    const found = await locate(s, req.folder, path, req.name, req.hash);
+    if (!found) throw explained(e);
+    m = found;
   }
-  return saved(await now(s, roots), m, req.name, req.hash);
+  return saved(s, roots, m, req.name, req.hash);
 }
 
 /** Autorenamed copies of `name`, as Dropbox makes them for mode `add`: "plan.pdf" becomes "plan (2).pdf". */
@@ -157,30 +175,47 @@ function renamedFrom(name: string) {
 const FIND_MAX = 10_000;
 
 /**
- * The file a temporary upload link saved as `name` in `folder`. The link's answer holds only a
- * content hash, so the file is looked up at the path the server fixed; when Dropbox renamed it
- * (a file of that name was there), the folder is read for its numbered copy with the same hash,
- * the newest when there are several.
+ * The file saved as `name` at `path` in `folder` with Dropbox content hash `hash`: at the path, or,
+ * when Dropbox renamed it (a file of that name was there), the newest numbered copy in the folder
+ * with that hash.
  */
-export async function findUploaded(s: Session, roots: Roots, req: { folder: string; name: string; hash: string }): Promise<UploadedReply> {
-  const { path } = await destination(s, roots, req.folder, req.name);
+async function locate(s: Session, folder: string, path: string, name: string, hash: string): Promise<FileMeta | undefined> {
   const at = (await lookup(s, path)) as FileMeta | null;
-  if (at?.['.tag'] === 'file' && at.content_hash === req.hash) return saved(await now(s, roots), at, req.name, req.hash);
-  const copy = renamedFrom(req.name);
+  if (at?.['.tag'] === 'file' && at.content_hash === hash) return at;
+  const copy = renamedFrom(name);
   let best: FileMeta | undefined;
   let read = 0;
   type Page = { entries: FileMeta[]; cursor: string; has_more: boolean };
-  let page = await call<Page>(s, 'files/list_folder', { path: req.folder, limit: 2000 });
+  let page = await call<Page>(s, 'files/list_folder', { path: folder, limit: 2000 });
   for (;;) {
     for (const m of page.entries) {
-      if (m['.tag'] === 'file' && m.content_hash === req.hash && copy.test(m.name) && (!best || (m.server_modified ?? '') > (best.server_modified ?? ''))) best = m;
+      if (m['.tag'] === 'file' && m.content_hash === hash && copy.test(m.name) && (!best || (m.server_modified ?? '') > (best.server_modified ?? ''))) best = m;
     }
     read += page.entries.length;
     if (!page.has_more || read >= FIND_MAX) break;
     page = await call<Page>(s, 'files/list_folder/continue', { cursor: page.cursor });
   }
-  if (!best) throw new UploadProblem(404, 'not_found_after_upload', `Dropbox took the file, but BuildTrack can't find ${req.name} in the folder. Refresh the folder to look for it.`);
-  return saved(await now(s, roots), best, req.name, req.hash);
+  return best;
+}
+
+/**
+ * The file a temporary upload link saved as `name` in `folder`. The link's answer holds only a
+ * content hash, so the file is looked for by the path the server builds now. Its folder must still
+ * be inside the folders chosen now: a link's path was fixed when it was made, so one renamed, moved
+ * or deselected since may have been written to anyway, and that is said, without naming where.
+ */
+export async function findUploaded(s: Session, roots: Roots, req: { folder: string; name: string; hash: string }): Promise<UploadedReply> {
+  try {
+    const { path } = await destination(s, roots, req.folder, req.name);
+    const found = await locate(s, req.folder, path, req.name, req.hash);
+    if (!found) {
+      throw new UploadProblem(404, 'not_found_after_upload', `Dropbox took the file, but BuildTrack can't find it in this folder. If a chosen folder was renamed or moved while it uploaded, Dropbox may have saved it where that folder used to be: look for it in Dropbox. Otherwise refresh the folder.`);
+    }
+    return await saved(s, roots, found, req.name, req.hash);
+  } catch (e) {
+    if (!(e instanceof Outside)) throw e;
+    throw new UploadProblem(409, 'no_longer_chosen', `BuildTrack can't confirm this upload: its folder is no longer one of the Dropbox folders BuildTrack shows (it was moved or renamed, or an owner or admin chose others). If it reached Dropbox, it is in that folder in Dropbox itself.`);
+  }
 }
 
 /** Makes the folder `name` in `folder`, never a renamed copy: when one of that name is there, that one is the answer. */
@@ -209,10 +244,24 @@ export async function makeFolder(s: Session, roots: Roots, req: { folder: string
 
 /** A chunk request (/api/files with an octet-stream body): its arguments from CHUNK_HEADER and its bytes, or why it can't be read. */
 export async function readChunk(request: Request): Promise<{ raw: unknown; bytes: Uint8Array } | UploadProblem> {
-  const declared = Number(request.headers.get('content-length') ?? '0');
-  if (declared > UPLOAD_CHUNK) return new UploadProblem(413, 'too_large', `A chunk is at most ${UPLOAD_CHUNK} bytes.`);
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.length > UPLOAD_CHUNK) return new UploadProblem(413, 'too_large', `A chunk is at most ${UPLOAD_CHUNK} bytes.`);
+  const tooLarge = new UploadProblem(413, 'too_large', `A chunk is at most ${UPLOAD_CHUNK} bytes.`);
+  if (Number(request.headers.get('content-length') ?? '0') > UPLOAD_CHUNK) return tooLarge;
+  // read no further than the limit, whatever Content-Length said (or when there is none)
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader();
+  for (;;) {
+    const got = reader ? await reader.read() : { done: true as const, value: undefined };
+    if (got.done) break;
+    size += got.value.length;
+    if (size > UPLOAD_CHUNK) {
+      await reader!.cancel().catch(() => {});
+      return tooLarge;
+    }
+    parts.push(got.value);
+  }
+  const bytes = new Uint8Array(size);
+  parts.reduce((at, p) => (bytes.set(p, at), at + p.length), 0);
   try {
     const arg = JSON.parse(request.headers.get(CHUNK_HEADER) ?? '') as unknown;
     return { raw: typeof arg === 'object' && arg !== null && !Array.isArray(arg) ? { ...arg, op: 'chunk' } : null, bytes };

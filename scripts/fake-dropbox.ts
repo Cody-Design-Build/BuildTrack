@@ -195,6 +195,10 @@ export class FakeDropbox {
   linkBase = 'https://ucfake.dl.dropboxusercontent.com/cd/0/get/';
   /** Where temporary upload links point (Dropbox's own host); the development harness serves them on another port, so the browser's upload is cross-origin as with Dropbox. */
   uploadBase = 'https://content.dropboxapi.com/apitul/1/';
+  /** The next file written keeps (and answers with) a content hash that isn't its bytes': damaged in transit. */
+  damageNext = false;
+  /** Answers leave out content_hash, which Dropbox's reference marks optional. */
+  omitContentHash = false;
   /** Seconds the next calls are told to wait (429 with Retry-After), one call each. */
   rateLimits: number[] = [];
   now = () => Date.now();
@@ -211,6 +215,8 @@ export class FakeDropbox {
   /** Items removed in Dropbox, which restore() brings back with their ids. */
   private trash = new Map<string, FakeItem[]>();
   private uploadLinks = new Map<string, { account: string; root: string | null; commit: Commit; expiresAt: number; used: boolean }>();
+  /** Sessions committed: a later append or finish names them as closed. */
+  private finished = new Set<string>();
   private sessions = new Map<string, { account: string; offset: number; closed: boolean; concurrent: boolean; hasher: BlockHasher; expiresAt: number }>();
 
   add(account: FakeAccount) {
@@ -561,7 +567,9 @@ export class FakeDropbox {
         session.hasher.add(bytes);
         const written = this.write(account, root, commit, session.hasher.size, session.hasher.hex());
         if (written instanceof Response) return written;
-        this.sessions.delete(String((args!.cursor as Record<string, unknown>).session_id));
+        const id = String((args!.cursor as Record<string, unknown>).session_id);
+        this.sessions.delete(id);
+        this.finished.add(id);
         return json(200, this.fileMetadata(account, root, written));
       }
       case 'files/create_folder_v2': {
@@ -603,7 +611,7 @@ export class FakeDropbox {
     const hash = fakeContentHash(bytes);
     const written = this.write(account, held.root, held.commit, bytes.length, hash);
     if (written instanceof Response) return answer(409, 'Temporary upload link failed.');
-    return answer(200, JSON.stringify({ 'content-hash': hash }), 'application/json');
+    return answer(200, JSON.stringify({ 'content-hash': written.hash ?? hash }), 'application/json');
   }
 
   /** A files.CommitInfo argument, checked: path (required), mode `add` (others valid at Dropbox, not here), autorename and the rest. */
@@ -622,6 +630,10 @@ export class FakeDropbox {
     const cursor = (raw ?? {}) as Record<string, unknown>;
     const bad = this.badArgs(`${route} cursor`, cursor, { session_id: 'string', offset: 'number' }, ['session_id', 'offset']);
     if (bad) return bad;
+    if (this.finished.has(String(cursor.session_id))) {
+      // Dropbox doesn't document the answer for a session already committed; UploadSessionLookupError.closed is its nearest ("already been closed (i.e. committed)")
+      return wrap ? routeError('lookup_failed/closed', { '.tag': 'lookup_failed', lookup_failed: { '.tag': 'closed' } }) : routeError('closed', { '.tag': 'closed' });
+    }
     const session = this.sessions.get(String(cursor.session_id));
     if (!session || session.account !== a.account_id || session.expiresAt <= this.now()) {
       return wrap ? routeError('lookup_failed/not_found', { '.tag': 'lookup_failed', lookup_failed: { '.tag': 'not_found' } }) : routeError('not_found', { '.tag': 'not_found' });
@@ -665,7 +677,9 @@ export class FakeDropbox {
   }
 
   /** Writes a file of `size` bytes with content hash `hash` by mode `add`: the item now at the path (an identical file already there is left as it is). */
-  private write(a: FakeAccount, root: string | null, commit: Commit, size: number, hash: string): FakeItem | Response {
+  private write(a: FakeAccount, root: string | null, commit: Commit, size: number, sent: string): FakeItem | Response {
+    const hash = this.damageNext ? `dead${sent.slice(4)}` : sent;
+    this.damageNext = false;
     const placed = this.place(a, root, commit.path, commit.autorename, (e) => (!e ? 'free' : e.tag === 'file' && e.hash === hash ? 'same' : 'conflict'));
     if (placed instanceof Response) return placed;
     const same = a.items.find((i) => i.path.toLowerCase() === placed.toLowerCase());
@@ -790,7 +804,7 @@ export class FakeDropbox {
     const modified = i.modified ?? '2026-11-01T00:00:00Z';
     return {
       name: path.split('/').pop()!, id: i.id, client_modified: modified, server_modified: modified, rev: '0123456789abcdef', size: i.size ?? 1024,
-      path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, content_hash: i.hash ?? '0'.repeat(64),
+      path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, ...(this.omitContentHash ? {} : { content_hash: i.hash ?? '0'.repeat(64) }),
     };
   }
 
