@@ -407,10 +407,11 @@ function draft(lines: Partial<BudgetLine>[], legacy = false) {
 const budgetOf = (d: Db, id: string) => d.budgets.find((b) => b.id === id)!;
 const pctSteps = (...ps: number[]): PaymentStep[] => ps.map((percent, i) => ({ id: `s${i}`, label: `Step ${i + 1}`, when: '', percent }));
 const sumOf = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+const usd = (c: number) => money(c / 100, true);
 {
   const problems: string[] = [];
   const CASES = Number(process.env.MONEY_CASES ?? 400);
-  let fixed = 0, balances = 0, negative = 0;
+  let fixed = 0, balances = 0, negative = 0, zero = 0;
   for (let c = 0; c < CASES; c++) {
     const legacy = c % 2 === 1;
     const { d, id } = draft(Array.from({ length: 1 + Math.floor(rand() * 10) }, randomLine), legacy);
@@ -436,37 +437,84 @@ const sumOf = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
       negative++;
       continue;
     }
-    if (split.why) problems.push(`${where}: refused: ${split.why}`);
-    if (!split.why && sumOf(split.amounts) !== printedTotal) problems.push(`${where}: payments add to ${sumOf(split.amounts)}¢`);
     if (split.total !== printedTotal) problems.push(`${where}: total ${split.total}¢ is not the printed ${printedTotal}¢`);
-    // every percent step but the one taking the rounding is its own share, rounded to the cent
-    const taker = steps.some((st) => 'balance' in st) ? -1 : steps.map((st) => 'percent' in st).lastIndexOf(true);
-    const off = steps.flatMap((st, i) => ('percent' in st && i !== taker && split.amounts[i] !== Math.round((printedTotal * st.percent) / 100 + (printedTotal < 0 ? -1e-9 : 1e-9)) ? [`${st.percent}% → ${split.amounts[i]}`] : []));
+    if (sumOf(split.amounts) + split.left !== printedTotal) problems.push(`${where}: the payments (${sumOf(split.amounts)}¢) and what's left (${split.left}¢) don't make the total`);
+    // the one refusal these schedules can earn: a payment that comes to $0.00 on a small total
+    if (split.why) {
+      if (!/comes to \$0\.00/.test(split.why) || split.amounts.every((a) => a > 0)) problems.push(`${where}: refused: ${split.why}`);
+      zero++;
+      continue;
+    }
+    if (sumOf(split.amounts) !== printedTotal) problems.push(`${where}: payments add to ${sumOf(split.amounts)}¢`);
+    if (split.amounts.some((a) => a <= 0)) problems.push(`${where}: a payment of $0.00 or less is accepted (${split.amounts})`);
+    // with a balance each percent is its own share rounded to the cent; without, within a cent of it, equal percents a cent apart at most
+    const balance = steps.some((st) => 'balance' in st);
+    const share = (p: number) => (printedTotal * p) / 100;
+    const off = steps.flatMap((st, i) => ('percent' in st && (balance ? split.amounts[i] !== Math.round(share(st.percent) + 1e-9) : Math.abs(split.amounts[i] - share(st.percent)) >= 1) ? [`${st.percent}% → ${split.amounts[i]}`] : []));
     if (off.length) problems.push(`${where}: ${off.join(', ')}`);
-    if (taker >= 0 && Math.abs(split.amounts[taker] - (printedTotal * (steps[taker] as { percent: number }).percent) / 100) > steps.length) problems.push(`${where}: the last percent step took ${split.amounts[taker]}¢`);
+    const apart = steps.some((a, i) => steps.some((b, j) => 'percent' in a && 'percent' in b && a.percent === b.percent && Math.abs(split.amounts[i] - split.amounts[j]) > 1));
+    if (apart) problems.push(`${where}: equal percents more than a cent apart (${split.amounts})`);
   }
-  check(`${CASES} random proposals, half made before exact money (${fixed} with a fixed deposit, ${balances} ending on the balance, ${negative} with nothing to pay refused): the payments add up to exactly the total the document prints`, !problems.length, `${problems.length} wrong, e.g. ${problems.slice(0, 3).join('; ')}`);
+  check(`${CASES} random proposals, half made before exact money (${fixed} with a fixed deposit, ${balances} ending on the balance, ${negative} with nothing to pay and ${zero} with a $0.00 payment refused): the payments add up to exactly the total the document prints, each percent within a cent of its share`, !problems.length, `${problems.length} wrong, e.g. ${problems.slice(0, 3).join('; ')}`);
 }
 {
-  // A total that doesn't split evenly: the last percent step takes the cent.
+  // A total that doesn't split evenly: the cent goes to the share it is the biggest part of.
   const split = splitTotal(1000001, pctSteps(33.33, 33.33, 33.34));
   check(`$10,000.01 as 33.33%, 33.33%, 33.34% is ${split.amounts.map((a) => a / 100).join(', ')}, exactly the total`, !split.why && JSON.stringify(split.amounts) === JSON.stringify([333300, 333300, 333401]));
   const thirds = splitTotal(10000, [...pctSteps(33.33, 33.33), { id: 'b', label: 'Rest', when: '', balance: true }]);
   check(`$100.00 as 33.33%, 33.33% and the balance is ${thirds.amounts.map((a) => a / 100).join(', ')}`, !thirds.why && JSON.stringify(thirds.amounts) === JSON.stringify([3333, 3333, 3334]));
   const short = splitTotal(6471300, pctSteps(10, 40, 40));
-  check(`steps that don't add up are refused with the difference ("${short.why}")`, short.why === 'The payments come to $58,241.70, $6,471.30 short of the total $64,713.00.' && short.left === 647130);
+  check(`percents that don't add up to 100% are refused, saying what they add up to and how to fix it ("${short.why}")`, short.why === 'The percents add up to 90%, not 100%. Make them add up to exactly 100%, or make the last payment The balance.' && short.left === 647130);
   const over = splitTotal(6471300, pctSteps(10, 40, 40, 20));
-  check(`steps that come to more are refused with the difference ("${over.why}")`, over.why === 'The payments come to $71,184.30, $6,471.30 more than the total $64,713.00.' && over.left === -647130);
+  check(`and when they come to more ("${over.why}")`, over.why.startsWith('The percents add up to 110%, not 100%.') && over.left === -647130);
   const fixedOnly = (a: number, b: number) => splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: a }, { id: 'b', label: 'Final', when: '', amount: b }]);
-  check('fixed amounts alone must add up to the total to the cent', !fixedOnly(2500, 7500).why && fixedOnly(2500, 7499.99).why === 'The payments come to $9,999.99, $0.01 short of the total $10,000.00.');
+  check(`fixed amounts alone must add up to the total to the cent ("${fixedOnly(2500, 7499.99).why}")`, !fixedOnly(2500, 7500).why && fixedOnly(2500, 7499.99).why.startsWith('The payments come to $9,999.99, $0.01 short of the total $10,000.00. '));
   const mixed = splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: 1000 }, ...pctSteps(45, 45)]);
-  check(`a fixed deposit and percents of the whole total add up when they do ($1,000 + 45% + 45% of $10,000: ${mixed.amounts.map((a) => a / 100).join(', ')})`, !mixed.why && JSON.stringify(mixed.amounts) === JSON.stringify([100000, 450000, 450000]));
+  check(`a fixed deposit and percents need a balance, even when they happen to add up ("${mixed.why}")`, mixed.why.includes('The balance') && mixed.why.includes('Deposit'));
   const overBalance = splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: 12000 }, { id: 'b', label: 'Rest', when: '', balance: true }]);
   check(`a balance can't be negative ("${overBalance.why}")`, overBalance.why.includes('$2,000.00 more than the total'));
   const twoBalances = splitTotal(1000000, [{ id: 'a', label: 'A', when: '', balance: true }, { id: 'b', label: 'B', when: '', balance: true }]);
   check('only one payment can be the balance', twoBalances.why === 'Only one payment can be the balance.');
   check('a payment needs a name, and a percent above 0 and at most 100 or an amount above 0', splitTotal(100, [{ id: 'a', label: ' ', when: '', percent: 100 }]).why === 'Payment 1 needs a name.' && splitTotal(100, pctSteps(0, 100)).why.includes('more than 0%') && splitTotal(100, pctSteps(150)).why.includes('at most 100%') && splitTotal(100, [{ id: 'a', label: 'A', when: '', amount: -5 }]).why.includes('more than $0.00'));
   check('no steps is no schedule, and fine', splitTotal(100, []).why === '' && splitTotal(100, []).amounts.length === 0);
+}
+{
+  // Without a balance, percents share the total by largest remainder: each within a cent of its exact
+  // share, equal percents a cent apart at most, the extra cents to the earliest of equal shares.
+  const tenths = splitTotal(6471305, pctSteps(...Array(10).fill(10)));
+  check(`ten 10% payments of $64,713.05 are ${[...new Set(tenths.amounts)].map((a) => usd(a)).join(' and ')}, a cent apart at most, not nine at $6,471.31 and a tenth at $6,471.26`, !tenths.why && sumOf(tenths.amounts) === 6471305 && JSON.stringify(tenths.amounts) === JSON.stringify([...Array(5).fill(647131), ...Array(5).fill(647130)]));
+  const quarters = splitTotal(10002, pctSteps(25, 25, 25, 25));
+  check(`four 25% payments of $100.02 are ${quarters.amounts.map((a) => usd(a)).join(', ')}`, !quarters.why && JSON.stringify(quarters.amounts) === JSON.stringify([2501, 2501, 2500, 2500]));
+  const withBalance = splitTotal(6471305, [...pctSteps(...Array(9).fill(10)), { id: 'b', label: 'Balance', when: '', balance: true }]);
+  check(`with a balance, each percent is its own share rounded and the balance takes the rest (${usd(withBalance.amounts[0])} ×9, ${usd(withBalance.amounts[9])})`, !withBalance.why && withBalance.amounts.slice(0, 9).every((a) => a === 647131) && withBalance.amounts[9] === 647126);
+
+  // No payment of $0.00 or less, whether a balance nothing is left for, a small share, or a rounding.
+  const nothingLeft = splitTotal(1000000, [...pctSteps(50, 50), { id: 'b', label: 'Completion', when: '', balance: true }]);
+  check(`a balance that comes to $0.00 is refused, naming it and saying what to do ("${nothingLeft.why}")`, nothingLeft.why.startsWith('Completion, the balance, comes to $0.00') && nothingLeft.why.includes('Remove Completion'));
+  const tiny = splitTotal(40, pctSteps(1, 99));
+  check(`a percent that comes to $0.00 on a small total is refused ("${tiny.why}")`, tiny.why.startsWith('Step 1 (1%) comes to $0.00'));
+  const twoCents = splitTotal(2, pctSteps(25, 25, 25, 25));
+  check(`four 25% payments of $0.02 are refused, and none is negative (${twoCents.amounts})`, /comes to \$0\.00/.test(twoCents.why) && twoCents.amounts.every((a) => a >= 0));
+  check('a fixed amount under half a cent is refused', /comes to \$0\.00/.test(splitTotal(10000, [{ id: 'a', label: 'Tip', when: '', amount: 0.004 }, { id: 'b', label: 'Rest', when: '', balance: true }]).why));
+
+  // Without a balance or fixed amounts, the percents as typed must add up to exactly 100, at any total.
+  const under50 = splitTotal(4000, pctSteps(50, 49.99));
+  check(`50% and 49.99% of $40.00 are refused though they round to the total ("${under50.why}")`, under50.why.startsWith('The percents add up to 99.99%, not 100%.'));
+  const twelve = splitTotal(125000, pctSteps(...Array(12).fill(8.3333)));
+  check(`twelve 8.3333% payments of $1,250.00 are refused, saying how to make 12 equal payments ("${twelve.why}")`, twelve.why.startsWith('The percents add up to 99.9996%, not 100%.') && twelve.why.includes('For 12 equal payments, make 11 of them 8.33% and the last The balance.'));
+  const evenTwelve = splitTotal(125000, [...pctSteps(...Array(11).fill(8.33)), { id: 'b', label: 'Last', when: '', balance: true }]);
+  check(`eleven 8.33% payments and the balance on $1,250.00 are ${usd(evenTwelve.amounts[0])} and ${usd(evenTwelve.amounts[11])}`, !evenTwelve.why && evenTwelve.amounts[11] === 125000 - 11 * evenTwelve.amounts[0]);
+  check('percents that add up to 100 as typed are accepted though their floats do not (39.03 + 39.27 + 21.7)', 39.03 + 39.27 + 21.7 !== 100 && !splitTotal(123456, pctSteps(39.03, 39.27, 21.7)).why);
+
+  // What the card shows comes from one split: the payments it lists and what's left make the total.
+  for (const [what, steps] of [
+    ['three 15% payments of $1,000.10', pctSteps(15, 15, 15)],
+    ['a fixed $100.00 and 33.33%', [{ id: 'a', label: 'A', when: '', amount: 100 }, ...pctSteps(33.33)]],
+    ['$1,200.00 fixed against a balance', [{ id: 'a', label: 'A', when: '', amount: 1200 }, { id: 'b', label: 'B', when: '', balance: true }]],
+  ] as [string, PaymentStep[]][]) {
+    const s = splitTotal(100010, steps);
+    check(`${what}: the listed payments (${s.amounts.map((a) => usd(a)).join(' + ')}) and ${usd(s.left)} left make the total`, sumOf(s.amounts) + s.left === 100010 && (!s.why.includes('come to') || s.why.includes(`come to ${usd(sumOf(s.amounts))}`)));
+  }
 }
 {
   // Percent steps follow the total when a line changes; fixed ones don't, and then it can't be sent.
