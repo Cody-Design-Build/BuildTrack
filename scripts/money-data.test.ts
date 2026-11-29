@@ -1,0 +1,56 @@
+// Nothing that exists prints differently. Every budget made before exact money keeps the legacy
+// rule (src/core/money-in/rules.ts), so data main saved loads without a single write and shows every
+// figure main showed: each document (drafts too), invoice standing, job billing, money picture and
+// costing, Home's lists, the Documents list, the data sources and the read-only agent tools. And
+// more work on those jobs (a void, an invoice to 100%, a payment) gives what main gives.
+//
+// scripts/fixtures/money-main.json holds main's fingerprints of all of it, for main's saved sample
+// data (db-5d0192d.json) and for the jobs in scripts/money-cases.ts saved through main's own rules
+// (captured by scripts/money-pin.mjs). Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
+import { readFileSync } from 'node:fs';
+import type { Db } from '../src/data';
+import { readyDb, seed } from '../src/seed';
+import { diffRecords, type AnyDb } from '../src/records';
+import { continueJobs, fingerprints } from './money-cases';
+
+let failed = 0;
+function check(what: string, ok: boolean, detail = '') {
+  if (!ok) failed++;
+  console.log(`${ok ? '✓' : '✗'} ${what}${ok || !detail ? '' : `: ${detail}`}`);
+}
+
+type Pinned = { figures: Record<string, string>; continued: Record<string, string> };
+const main = JSON.parse(readFileSync('scripts/fixtures/money-main.json', 'utf8')) as {
+  base: { commit: string; subject: string };
+  sample: Pinned;
+  cases: (Pinned & { name: string; records: Partial<Db> })[];
+};
+console.log(`Pinned to ${main.base.subject}`);
+
+/** Where this checkout's fingerprints differ from main's. */
+const differences = (got: Record<string, string>, want: Record<string, string>) =>
+  [...new Set([...Object.keys(want), ...Object.keys(got)])].filter((k) => got[k] !== want[k]);
+const exactRecords = (db: Db) => db.budgets.filter((b) => b.moneyRule !== undefined).length + db.invoices.filter((i) => i.billedCents !== undefined).length;
+
+async function samePrinted(name: string, saved: AnyDb, pinned: Pinned, emptied: string[] = []) {
+  const db = readyDb(structuredClone(saved));
+  const writes = diffRecords(saved, db as unknown as AnyDb, new Map(), 'test');
+  // what any version's loading writes: lists added since it was saved, with their samples
+  const rewritten = [...writes.upserts, ...writes.deletes].filter((r) => Array.isArray(saved[r.collection]) && !emptied.includes(r.collection));
+  check(`${name}: loads without writing any of its records`, !rewritten.length, rewritten.slice(0, 5).map((r) => `${r.collection}/${r.id}`).join(', '));
+  const moved = differences(await fingerprints(db), pinned.figures);
+  check(`${name}: every figure prints as main printed it (${Object.keys(pinned.figures).length} documents, screens and tool results)`, !moved.length, moved.slice(0, 6).join(', '));
+  const next = continueJobs(db);
+  const after = differences(await fingerprints(next), pinned.continued);
+  check(`${name}: voiding, billing to 100% and paying afterwards gives what main gives`, !after.length, after.slice(0, 6).join(', '));
+  check(`${name}: no budget or invoice in it moves to the exact rule, then or afterwards`, !exactRecords(db) && !exactRecords(next));
+}
+
+// main's sample data, as main saved it; main's own loading empties the placeholder `docs` list
+await samePrinted("main's saved sample data", JSON.parse(readFileSync('scripts/fixtures/db-5d0192d.json', 'utf8')), main.sample, ['docs']);
+
+const empty = { ...seed(), jobs: [], budgets: [], budgetLines: [], invoices: [], payments: [], activity: [] } as unknown as AnyDb;
+for (const c of main.cases) await samePrinted(c.name, { ...structuredClone(empty), ...structuredClone(c.records) }, c);
+
+console.log(failed ? `\n${failed} money data check(s) failed` : '\nAll money data checks passed');
+if (failed) process.exit(1);

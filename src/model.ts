@@ -19,6 +19,65 @@ export function addDays(ymd: string, n: number) {
 /** Rounded to the cent. */
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Money, exactly: the product of `numbers` and of each of `percents` / 100, in whole cents, half a
+ * cent rounded away from zero. The exact money rule (src/core/money-in/rules.ts) rounds here.
+ *
+ * Each number is read as the decimal it stands for: rounded to 15 significant digits, which is
+ * exactly what was typed whenever that had 15 digits or fewer (every such decimal comes back
+ * unchanged from a double), and drops the binary noise arithmetic leaves, so 0.1 + 0.2, stored as
+ * 0.30000000000000004, reads as 0.3. The product of those decimals is then worked out in whole
+ * numbers, so $0.10 at 15% is exactly $0.115 and always $0.12. Infinity and NaN stay as they are.
+ */
+export function cents(numbers: number[], percents: number[] = []): number {
+  const all = [...numbers, ...percents];
+  if (!all.every(Number.isFinite)) return all.reduce((p, n) => p * n, 100) / 100 ** percents.length;
+  // Most inputs have few decimals, and their product fits in a double's 53 bits: work in plain numbers.
+  let product = 1, scale = 2 * percents.length - 2; // the result in cents is product / 10^scale
+  for (const n of all) {
+    const d = smallDecimal(n);
+    if (!d || Math.abs(product * d[0]) > Number.MAX_SAFE_INTEGER) return bigCents(numbers, percents);
+    product *= d[0];
+    scale += d[1];
+  }
+  if (scale < 0) return Math.abs(product * 10 ** -scale) > Number.MAX_SAFE_INTEGER ? bigCents(numbers, percents) : product * 10 ** -scale + 0;
+  if (scale > 15) return bigCents(numbers, percents);
+  const den = 10 ** scale, a = Math.abs(product), rest = a % den; // % is exact on whole numbers
+  const c = (a - rest) / den + (2 * rest >= den ? 1 : 0);
+  return product < 0 && c ? -c : c;
+}
+
+/** `n` as [digits, decimals] in plain numbers when it has at most 6 decimals and 15 digits (most money inputs). */
+function smallDecimal(n: number): [number, number] | undefined {
+  for (let k = 0; k <= 6; k++) {
+    const digits = Math.round(n * 10 ** k);
+    if (digits / 10 ** k === n) return Math.abs(digits) < 1e15 ? [digits, k] : undefined;
+  }
+}
+
+/** `n` as [digits, decimals]: rounded to 15 significant digits (see cents). */
+function decimal(n: number): [bigint, number] {
+  const [mantissa, exp = '0'] = Math.abs(n).toPrecision(15).split('e');
+  const [whole, frac = ''] = mantissa.split('.');
+  const digits = BigInt(whole + frac), decimals = frac.length - Number(exp);
+  const d = decimals < 0 ? digits * 10n ** BigInt(-decimals) : digits;
+  return [n < 0 ? -d : d, Math.max(decimals, 0)];
+}
+
+/** cents() for inputs too big or too fine for plain numbers. */
+function bigCents(numbers: number[], percents: number[]): number {
+  let product = 1n, scale = 2 * percents.length - 2;
+  for (const n of [...numbers, ...percents]) {
+    const [d, k] = decimal(n);
+    product *= d;
+    scale += k;
+  }
+  if (scale <= 0) return Number(product * 10n ** BigInt(-scale)) + 0;
+  const den = 10n ** BigInt(scale), a = product < 0n ? -product : product, rest = a % den;
+  const c = Number(a / den + (2n * rest >= den ? 1n : 0n));
+  return product < 0n && c ? -c : c;
+}
+
 export const uid = (p: string) => p + Math.random().toString(36).slice(2, 9);
 
 export const money = (n: number, cents = false) =>
@@ -37,10 +96,6 @@ export function meOf(db: Db): TeamMember | undefined {
   if (!account) return db.team[0];
   return db.team.find((t) => t.email?.toLowerCase() === account.email);
 }
-
-/** Cost and price of one budget line. */
-export const lineCost = (i: { quantity: number; unitCost: number }) => i.quantity * i.unitCost;
-export const linePrice = (i: { quantity: number; unitCost: number; markup: number }) => lineCost(i) * (1 + i.markup / 100);
 
 export function sameDayLabel(iso: string, now = new Date()) {
   const d = new Date(iso);

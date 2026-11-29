@@ -4,6 +4,7 @@ import { Hammer } from 'lucide-react';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money } from '../../model';
+import { moneyRule } from '../../core/money-in/rules';
 import type { Account } from '../../data';
 import { Row, Section } from '../../components/Detail';
 
@@ -24,7 +25,7 @@ export function VendorBudgetLines({ account }: { account: Account }) {
             <Link to={`/budgets/${i.budgetId}`} className="truncate text-xs text-muted-foreground hover:text-primary">
               {L.job.get(b?.jobId ?? '')?.name} · {b?.kind} {b?.number}
             </Link>
-            <span className="ml-auto text-sm tabular-nums">{money(i.quantity * i.unitCost)}</span>
+            <span className="ml-auto text-sm tabular-nums">{money(moneyRule(b ?? {}).lineCost(i))}</span>
           </Row>
         );
       })}

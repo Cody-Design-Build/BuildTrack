@@ -5,7 +5,7 @@ import { round2, uid } from '../../model';
 import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from '../../core/money-in/types';
 import base from './base';
 import {
-  approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus, totals,
+  approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
   whyNotBudgetStatus, whyNotEditBudget,
 } from '../../core/money-in/budgets';
 
@@ -33,7 +33,7 @@ function toLines(db: Parameters<typeof checkCostCode>[0], budgetId: string, line
 
 const summary = (db: Parameters<typeof linesByBudget>[0], id: string) => {
   const b = db.budgets.find((x) => x.id === id)!;
-  const t = totals(linesByBudget(db).get(id) ?? []);
+  const t = budgetTotals(linesByBudget(db), b);
   return { id, label: budgetLabel(b), status: b.status, cost: round2(t.cost), price: round2(t.price) };
 };
 
@@ -55,7 +55,7 @@ export default {
           contract: { cost: round2(r.contract.cost), price: round2(r.contract.price), marginPct: r.contract.price ? round2(((r.contract.price - r.contract.cost) / r.contract.price) * 100) : null, approvedBudgets: r.approvedCount },
           awaitingApproval: { cost: round2(r.pending.cost), price: round2(r.pending.price), budgets: r.pendingCount },
           budgets: db.budgets.filter((b) => b.jobId === jobId).map((b) => {
-            const t = totals(byBudget.get(b.id) ?? []);
+            const t = budgetTotals(byBudget, b);
             return { id: b.id, label: budgetLabel(b), title: b.title, status: b.status, customer: n.party(b.partyId), cost: round2(t.cost), price: round2(t.price), lines: (byBudget.get(b.id) ?? []).length };
           }),
         };

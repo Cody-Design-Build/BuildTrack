@@ -3,9 +3,10 @@
 // Proposals and change orders. Each job's original proposal, then on 2243 Lincoln three
 // change orders and a credit line, and on 697 Ridge two alternate proposals. Budgets for jobs
 // that aren't there are skipped.
-import { addDays, linePrice, round2 } from '../../model';
+import { addDays, round2 } from '../../model';
 import type { Db } from '../../data';
 import { samplePayments, type SamplePay } from '../samples';
+import { LEGACY } from './rules';
 import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type CostType, type Invoice } from './types';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -176,7 +177,7 @@ export function sampleInvoices(db: Pick<Db, 'budgets' | 'budgetLines'>): Pick<Db
     for (const st of steps) {
       const lines = db.budgetLines.filter((l) => st.budgets.includes(l.budgetId));
       const progress = Object.fromEntries(lines.map((l) => [l.id, st.pct(l)]));
-      const amount = round2(lines.reduce((s, l) => s + (linePrice(l) * ((progress[l.id] ?? 0) - (billed[l.id] ?? 0))) / 100, 0));
+      const amount = round2(lines.reduce((s, l) => s + (LEGACY.linePrice(l) * ((progress[l.id] ?? 0) - (billed[l.id] ?? 0))) / 100, 0));
       const id = `inv-${jobId}-${st.n}`;
       const paid = samplePayments(`pay-${jobId}-${st.n}`, jobId, { invoiceId: id }, amount, st.pays);
       payments.push(...paid.payments);

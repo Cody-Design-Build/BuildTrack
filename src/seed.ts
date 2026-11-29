@@ -72,5 +72,17 @@ export function readyDb(saved: unknown): Db {
   return db.docs.length ? { ...db, docs: [] } : db;
 }
 
+/**
+ * A Settings → Data backup file's data, ready for the app. Throws when the text isn't a backup: not
+ * JSON, without the people, accounts and jobs lists every backup has, or saved before go-live
+ * (that data can't be converted any more). Restoring one and scripts/money-check.mjs both use it.
+ */
+export function readBackup(text: string): Db {
+  const saved = JSON.parse(text) as Record<string, unknown> | null;
+  if (!saved || typeof saved !== 'object' || !['people', 'accounts', 'jobs'].every((k) => Array.isArray(saved[k]))) throw new Error('not a BuildTrack backup');
+  if (isPreLaunch(saved)) throw new Error('saved before BuildTrack went live');
+  return readyDb(saved);
+}
+
 /** The sample data: the core records plus every core area's and plugin's samples. */
 export const seed = (): Db => readyDb(coreSample());
