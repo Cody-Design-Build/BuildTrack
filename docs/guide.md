@@ -72,6 +72,18 @@ Every document (proposals, change orders, invoices, bills, bid packages) on scre
 - **Activate** makes a version the one every document and PDF uses (agents' PDFs included); **Roll back** goes to the version before, and **Reset to Standard** goes back to BuildTrack's design. Only owners and admins can do these. History lists each upload, activation and reset.
 - If the active version can't be drawn (a file it needs is missing), documents use Standard and their pages say why.
 
+## Packages
+
+A **package** is one PDF put together from parts of one job: its documents, written pages, data pages and files. Download PDF's layouts (Proposal + contract) make one in a click; a **draft package** is one you put together yourself (`src/plugins/documents/packages.ts`).
+
+- **Customize…** in Download PDF's menu on any document makes a draft from its kind's first layout (or of the document alone when the kind has none) and opens its page. **New package** on the Packages list asks for the job first, then the document it goes with, if any.
+- The **package page** lists the parts on the left and draws each one on the right as you change them. **Add a part** offers the job's documents, the data pages and written pages of the company's templates, and the files the job's records hold (bills' attachments, bid package files, signed copies). Drag a part, or use its arrows, to reorder; **Start from a layout** replaces the parts with a layout's. There's no text editing: a one-off page an agent wrote is shown and can be removed. A file shows as a card and goes in when the PDF is made.
+- **For** chooses who it goes to, the document's customer by default.
+- **Warnings** say what won't go in or prints empty: a data page whose feature is off, a document or job that was deleted, an empty merge field. A part that can't be drawn can still be removed.
+- **Download PDF** makes the PDF from the draft's parts, numbered through; without a server (the demo, a preview) **Print / PDF** prints its documents and pages without job files. **Delete package** deletes it with its parts.
+- Two people can add parts to the same draft at once and both are kept: each part is its own record. Moving a part isn't listed in History; adding and removing are.
+- The **Documents** page and each job's **Documents** tab switch between **Documents** and **Packages** (drafts first, then sent), filtered by status, job and words.
+
 ## Plugins
 
 Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages, job tabs, company-page sections and Overview rows. **Settings → Plugins** turns them on and off for the whole company (their data is kept) and, where several plugins do the same job, chooses between them. Plugins share data through small contracts instead of reading each other's records; job costing, for example, adds up cost entries that Budgets, Bids, Bills and Expenses provide. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
