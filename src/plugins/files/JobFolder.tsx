@@ -1,7 +1,7 @@
 // A job's Dropbox folder, on its Files tab: the folder from the company's template, browsable, with
 // upload and New folder in any folder inside it (./FoldersView.tsx). A job without one offers the
 // folder in Jobs that looks like its own, any folder there, or Make folder; nothing is made or
-// linked until someone presses one. Any member can. The rules are in ./folders.ts and the Files
+// linked until someone presses one, and never another job's folder. Any member can. The rules are in ./folders.ts and the Files
 // service does the Dropbox side (src/files-server/folders.ts).
 import { useState } from 'react';
 import { ExternalLink, FolderPlus, Link2, RefreshCw } from 'lucide-react';
@@ -9,7 +9,8 @@ import { useStoreOf } from '../../store';
 import type { Job } from '../../data';
 import type { Folder, ListReply } from '../../files-server/api';
 import { askFiles, FilesFailure, hasFilesService, useListing } from './client';
-import { jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, saveJobFolder, seenJobFolder, subfolderStates, suggestFolders, folderName } from './folders';
+import { distinctFolderName, folderName, folderOwner, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, otherJobsFolders, saveJobFolder, seenJobFolder, subfoldersFound, subfolderStates, suggestFolders, whyNotFolderName, whyNotLinkJobFolders, whyNotSaveJobFolder } from './folders';
+import { sameName } from '../../files-server/names';
 import type { FilesDb, FolderTemplate, RecordFolder } from './types';
 import { FoldersView } from './FoldersView';
 import { dropboxWebUrl } from './dropbox';
@@ -31,36 +32,70 @@ export function JobFolder({ job }: { job: Job }) {
   );
 }
 
-/** Asks the Files service to make or find the job's folder, and saves what it found. */
-function useMakeFolder(job: Job, template: FolderTemplate | undefined, folder?: RecordFolder) {
-  const { update } = useStoreOf<FilesDb>();
+/**
+ * The template subfolders found in a folder, by the template's ids, read when a job is linked to
+ * it so a subfolder renamed in the template later still finds its folder. A rate limit is waited
+ * out once.
+ */
+export async function subfoldersOf(template: FolderTemplate | undefined, folder: string): Promise<Record<string, string>> {
+  const list = () => askFiles({ op: 'list', folder });
+  const reply = await list().catch(async (e: unknown) => {
+    if (!(e instanceof FilesFailure && e.retryAfter)) throw e;
+    await new Promise((r) => setTimeout(r, e.retryAfter! * 1000));
+    return list();
+  });
+  return subfoldersFound(template, reply.entries);
+}
+
+/**
+ * Makes or finds the job's folder, naming the folders other jobs have so the Files service never
+ * hands back one of those, and links a folder already in Dropbox with the subfolders found in it.
+ * `clash`: the folder the template names is another job's (said by the service, or found here).
+ */
+function useJobFolder(job: Job, template: FolderTemplate | undefined, folder?: RecordFolder) {
+  const { db, update } = useStoreOf<FilesDb>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const make = async (fresh = false) => {
-    if (!template || busy) return;
+  const [clash, setClash] = useState(false);
+  const run = async (work: () => Promise<string | void>) => {
+    if (busy) return;
     setBusy(true);
     setFailure('');
     try {
-      const reply = await askFiles(jobFolderRequest(template, job, folder, fresh));
-      update((d) => saveJobFolder(d, job, reply));
+      const why = await work();
+      if (why) setFailure(why);
     } catch (e) {
+      if (e instanceof FilesFailure && e.code === 'other_jobs_folder') setClash(true);
       setFailure(reason(e));
     } finally {
       setBusy(false);
     }
   };
-  return { make, busy, failure };
+  const make = (fresh = false, name?: string) => run(async () => {
+    if (!template) return;
+    const reply = await askFiles(jobFolderRequest(template, job, folder, fresh, { others: otherJobsFolders(db, job), ...(name ? { name } : {}) }));
+    const why = whyNotSaveJobFolder(db, job, reply);
+    if (why) return why;
+    update((d) => saveJobFolder(d, job, reply));
+  });
+  const link = (f: Folder) => run(async () => {
+    const pair = [{ job, folder: f }];
+    const why = whyNotLinkJobFolders(db, pair);
+    if (why) return why;
+    const subfolders = await subfoldersOf(template, f.id);
+    update((d) => linkJobFolders(d, [{ job, folder: f, subfolders }]));
+  });
+  return { make, link, busy, failure, clash };
 }
 
-/** A job with no folder yet: the one in Jobs that looks like its own, any other there, or a new one from the template. */
+/** A job with no folder yet: the one in Jobs that is or looks like its own, any other there, or a new one from the template. */
 function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
-  const { db, update } = useStoreOf<FilesDb>();
+  const { db } = useStoreOf<FilesDb>();
   const top = useListing('');
   const jobs = top?.reply?.roots.find((r) => r.kind === 'jobs');
   const inJobs = useListing(jobs?.reachable ? jobs.folder.id : null);
-  const { make, busy, failure } = useMakeFolder(job, template);
+  const { make, link, busy, failure, clash } = useJobFolder(job, template);
   const [picked, setPicked] = useState('');
-  const name = template ? folderName(template, job) : '';
 
   if (!top?.reply && !top?.failure) return <p role="status" className="mt-2 text-sm text-muted-foreground">Checking Dropbox…</p>;
   if (top.failure) return <p className="mt-2 text-sm text-muted-foreground">{top.failure.message}</p>;
@@ -69,11 +104,16 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
 
   const listed = inJobs?.folder === jobs.folder.id ? inJobs : undefined;
   const folders: Folder[] = (listed?.reply?.entries ?? []).filter((e) => e.kind === 'folder').map((e) => ({ id: e.id, name: e.name, path: e.path }));
-  const suggestions = template ? suggestFolders(db, template, folders) : [];
+  const name = template ? folderName(template, job) : '';
+  const badName = template ? whyNotFolderName(template, job) : '';
+  // the folder the template names, already in Jobs (Dropbox ignores case; spaces at its ends don't count)
+  const named = name ? folders.find((f) => sameName(f.name, name)) : undefined;
+  const owner = named && folderOwner(db, named.id);
+  const theirs = owner && owner.id !== job.id ? owner : undefined;
+  const distinct = template && (theirs || clash) ? distinctFolderName(db, template, job, folders.map((f) => f.name)) : '';
+  const suggested = (named && !theirs ? named : undefined) ?? (template ? suggestFolders(db, template, folders).find((s) => s.job.id === job.id)?.folder : undefined);
   const linked = new Set(db.recordFolders.map((f) => f.folderId));
-  const others = folders.filter((f) => !linked.has(f.id));
-  const suggested = suggestions.find((s) => s.job.id === job.id)?.folder;
-  const link = (f: Folder) => update((d) => linkJobFolders(d, [{ job, folder: f }]));
+  const free = folders.filter((f) => !linked.has(f.id));
 
   return (
     <div className="card mt-2 space-y-3 p-4 text-sm">
@@ -81,31 +121,43 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
       {!template && <p className="text-muted-foreground">There's no job folder template. An owner or admin sets one in Settings → Files.</p>}
       {suggested && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 grow basis-56">“{suggested.name}” in {jobs.folder.name} looks like this job's folder.</span>
-          <button type="button" className="btn btn-sm primary" onClick={() => link(suggested)}><Link2 size={14} /> Use this folder</button>
+          <span className="min-w-0 grow basis-56">“{suggested.name}” in {jobs.folder.name} {suggested === named ? 'has the name the template gives this job.' : 'looks like this job\'s folder.'}</span>
+          <button type="button" className="btn btn-sm primary" disabled={busy} onClick={() => void link(suggested)}><Link2 size={14} /> Use this folder</button>
         </div>
       )}
-      {template && (
+      {template && badName && <p role="status" className="text-muted-foreground">{badName}</p>}
+      {template && !badName && (theirs || clash) && (
+        <div role="alert" className="space-y-2 rounded-md border border-[var(--warning)] p-3">
+          <p>“{named?.name ?? name}” in {jobs.folder.name} is already the folder of {theirs?.name ?? 'another job'}. Two jobs never share a folder, so this job needs its own.</p>
+          {distinct && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 grow basis-56 text-muted-foreground">Named with this job's own name, so the two folders can be told apart.</span>
+              <button type="button" className="btn btn-sm primary" disabled={busy} onClick={() => void make(false, distinct)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinct}”`}</button>
+            </div>
+          )}
+        </div>
+      )}
+      {template && !badName && !named && !clash && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 grow basis-56">Make “{name}” in {jobs.folder.name}, with {template.subfolders.map((f) => f.name).join(', ') || 'no subfolders'}.</span>
           <button type="button" className={`btn btn-sm${suggested ? '' : ' primary'}`} disabled={busy} onClick={() => void make()}><FolderPlus size={14} /> {busy ? 'Making…' : 'Make folder'}</button>
         </div>
       )}
       {listed?.failure && <p className="text-muted-foreground">{listed.failure.message}</p>}
-      {others.length > 0 && (
+      {free.length > 0 && (
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => {
           e.preventDefault();
-          const f = others.find((o) => o.id === picked);
-          if (f) link(f);
+          const f = free.find((o) => o.id === picked);
+          if (f) void link(f);
         }}>
           <label className="field min-w-0 grow basis-56">
             <span className="field-label">Or link a folder already in {jobs.folder.name}</span>
             <select value={picked} onChange={(e) => setPicked(e.target.value)}>
               <option value="">Choose a folder…</option>
-              {others.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              {free.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
             </select>
           </label>
-          <button type="submit" className="btn btn-sm" disabled={!picked}>Link</button>
+          <button type="submit" className="btn btn-sm" disabled={!picked || busy}>Link</button>
         </form>
       )}
       {failure && <p role="alert" className="text-destructive">{failure}</p>}
@@ -118,7 +170,7 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
   const { db, update } = useStoreOf<FilesDb>();
   const [home, setHome] = useState<{ reply?: ListReply; failure?: FilesFailure }>();
   const [tries, setTries] = useState(0);
-  const { make, busy, failure } = useMakeFolder(job, template, folder);
+  const { make, busy, failure, clash } = useJobFolder(job, template, folder);
   const now = home?.reply?.folder ?? { id: folder.folderId, name: baseName(folder.lastPath), path: folder.lastPath };
   const states = template && home?.reply ? subfolderStates(template, folder, home.reply.entries) : [];
   const missing = states.filter((s) => s.state === 'missing');
@@ -127,8 +179,8 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
     const r = l.reply;
     if (r?.folder && seenJobFolder(db, job, template, r.folder, r.entries) !== db) update((d) => seenJobFolder(d, job, template, r.folder!, r.entries));
   };
-  const again = async (fresh = false) => {
-    await make(fresh);
+  const again = async (fresh = false, name?: string) => {
+    await make(fresh, name);
     setHome(undefined);
     setTries((n) => n + 1);
   };
@@ -161,8 +213,10 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
             <p>This job's folder isn't in the chosen Dropbox folders any more: it was moved out of them or deleted in Dropbox. Move it back into the Jobs folder in Dropbox and try again, or make a new folder for the job.</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn btn-sm" onClick={() => (setHome(undefined), setTries((n) => n + 1))}><RefreshCw size={14} /> Try again</button>
-              {template && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${folderName(template, job)}”`}</button>}
+              {template && !whyNotFolderName(template, job) && !clash && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${folderName(template, job)}”`}</button>}
+              {template && clash && distinctFolderName(db, template, job, []) && <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again(true, distinctFolderName(db, template, job, []))}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${distinctFolderName(db, template, job, [])}”`}</button>}
             </div>
+            {template && whyNotFolderName(template, job) && <p className="text-muted-foreground">{whyNotFolderName(template, job)}</p>}
           </div>
         )}
         {home?.failure && !gone && (

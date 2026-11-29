@@ -7,7 +7,8 @@ import { SettingsCard } from '../../pages/SettingsCard';
 import { Field } from '../../components/Page';
 import { useStoreOf } from '../../store';
 import { TEMPLATE_FOLDERS_MAX } from '../../files-server/api';
-import { folderName, HOLDS_MAX, jobTemplate, PLACEHOLDERS, putTemplate, subfolderId, whyNotTemplate } from './folders';
+import { folderName, HOLDS_MAX, jobTemplate, NEW, PLACEHOLDERS, putTemplate, whyNotTemplate } from './folders';
+import { uid } from '../../model';
 import type { FilesDb, FolderTemplate as Template } from './types';
 import { hasFilesService, useFilesAdmin } from './client';
 import { MatchFolders } from './MatchFolders';
@@ -95,7 +96,7 @@ function TemplateForm({ draft, onChange, onDone, example }: { draft: Template; o
           </div>
         ))}
         {draft.subfolders.length < TEMPLATE_FOLDERS_MAX && (
-          <button type="button" className="btn btn-sm" onClick={() => set({ subfolders: [...draft.subfolders, { id: subfolderId(draft, `folder ${draft.subfolders.length + 1}`), name: '', holds: '' }] })}><Plus size={14} /> Add subfolder</button>
+          <button type="button" className="btn btn-sm" onClick={() => set({ subfolders: [...draft.subfolders, { id: uid(NEW), name: '', holds: '' }] })}><Plus size={14} /> Add subfolder</button>
         )}
       </fieldset>
       <p className="form-note text-muted-foreground">Folders already made keep their names: a subfolder renamed here is matched to the one made before, which shows as named differently.</p>

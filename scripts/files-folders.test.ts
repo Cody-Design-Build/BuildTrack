@@ -7,11 +7,13 @@ import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import type { JobFolderReply } from '../src/files-server/api';
 import { LOOKUP_BURST, LOOKUPS_PER_SECOND, Throttle } from '../src/files-server/throttle';
+import { FOLDER_BURST, FOLDERS_PER_SECOND } from '../src/files-server/folders';
+import { nameProblem } from '../src/files-server/names';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox } from './fake-dropbox';
 import { onward } from '../api/dropbox/callback.js';
 import { readyDb, seed } from '../src/seed';
-import { folderName, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, putTemplate, saveJobFolder, seenJobFolder, subfolderStates, suggestFolders, whyNotLinkJobFolders, whyNotTemplate } from '../src/plugins/files/folders';
+import { distinctFolderName, folderName, folderOwner, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, putTemplate, saveJobFolder, seenJobFolder, subfolderStates, subfoldersFound, suggestFolders, whyNotFolderName, whyNotLinkJobFolders, whyNotSaveJobFolder, whyNotTemplate } from '../src/plugins/files/folders';
 import type { FilesDb, FolderTemplate } from '../src/plugins/files/types';
 
 let passed = 0, failed = 0;
@@ -22,6 +24,7 @@ const check = (ok: boolean, what: string) => {
 };
 const logs: string[] = [];
 console.error = (...a: unknown[]) => void logs.push(format(...a));
+console.info = (...a: unknown[]) => void logs.push(format(...a));
 
 // ---------- One company, one connected Dropbox with Jobs and Customers chosen ----------
 const A = 'company-a';
@@ -61,7 +64,8 @@ let clock = Date.parse('2026-11-29T12:00:00Z');
 dbx.now = () => clock;
 let throttle = new Throttle();
 let lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
-const deps = () => ({ signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle, lookups });
+let folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
+const deps = () => ({ signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle, lookups, folders });
 const replies: string[] = [];
 
 async function ask(who: string, body: Record<string, unknown>) {
@@ -99,7 +103,7 @@ let lincoln: JobFolderReply;
   check(r.body.subfolders.map((s: any) => s.key).join() === 'plans,photos,contracts,invoices,bids' && r.body.subfolders.every((s: any) => s.made && s.folder.id.startsWith('id:')), 'the reply gives each subfolder\'s Dropbox id by its template key');
   const creates = dbx.calls.slice(before).filter((c) => c.route === 'files/create_folder_v2');
   check(creates.length === 6 && creates.every((c) => JSON.parse(c.body).autorename === false), `six folders made, each without autorename (${creates.length})`);
-  check(routes.length === 11, `11 Dropbox calls with two chosen folders and five subfolders: 2 + 1 + 1 + 5 + 2, no listing of a folder just made (${routes.join(', ')})`);
+  check(routes.length === 13, `13 Dropbox calls with two chosen folders and five subfolders: Jobs, the name, the folder made, the folder and both chosen folders again, 5, both chosen folders; no listing of a folder just made (${routes.join(', ')})`);
   check(routes.every((x) => ['files/get_metadata', 'files/create_folder_v2'].includes(x)), 'only lookups and create_folder_v2: nothing moved, renamed or deleted');
 }
 
@@ -142,6 +146,49 @@ let lincoln: JobFolderReply;
   dbx.intercept = undefined;
   check(raced && r.status === 200 && r.body.folder.id === 'id:market-theirs' && r.body.made === false, `a conflict on create adopts the folder the other person made (${JSON.stringify(r.body.folder ?? r.body)})`);
   check(r.body.subfolders.find((s: any) => s.key === 'plans').folder.id === 'id:market-plans' && at('/Jobs/538 Market Street').length === 1 && under('/Jobs/538 Market Street').length === 5, 'and its Plans, with the other four made beside it: one folder, five subfolders');
+  check(!logs.some((l) => /create_folder_v2 answered 409/.test(l)) && logs.filter((l) => /someone else made a moment ago/.test(l)).length === 1, `a folder adopted after a conflict is one count line for the request, not an error line per folder (${logs.filter((l) => /create_folder|moment ago/.test(l)).join(' | ')})`);
+}
+
+// ---------- Another job's folder is never adopted ----------
+{
+  const before = dbx.calls.length;
+  const r = await ask('member', { op: 'jobFolder', name: '538 Market Street', others: ['id:market-theirs'], subfolders: wanted() });
+  check(r.status === 409 && r.body.error === 'other_jobs_folder' && /538 Market Street/.test(r.body.error_description), `a folder found by name that is already another job's is refused (${r.status} ${r.body.error_description})`);
+  check(!routesSince(before).includes('files/create_folder_v2') && !routesSince(before).includes('files/list_folder'), 'before anything is listed or made in it');
+  const stored = await ask('member', { op: 'jobFolder', name: 'x', folder: 'id:market-theirs', others: ['id:market-theirs'], subfolders: wanted() });
+  check(stored.status === 409 && stored.body.error === 'other_jobs_folder', 'and so is one chosen by id');
+}
+
+// ---------- A folder whose name differs only by spaces at its ends is the same folder ----------
+{
+  office.items.push({ tag: 'folder', id: 'id:mesa', path: '/Jobs/2200 Mesa Street' }, { tag: 'folder', id: 'id:mesa-photos', path: '/Jobs/2200 Mesa Street/Photos ' }, { tag: 'folder', id: 'id:mesa-plans', path: '/Jobs/2200 Mesa Street/ Plans' });
+  const r = await ask('member', { op: 'jobFolder', name: '2200 Mesa Street', subfolders: wanted() });
+  const subs = Object.fromEntries(r.body.subfolders.map((x: any) => [x.key, x.folder.id]));
+  check(r.status === 200 && subs.photos === 'id:mesa-photos' && subs.plans === 'id:mesa-plans' && !at('/Jobs/2200 Mesa Street/Photos').length && !at('/Jobs/2200 Mesa Street/Plans').length, 'hand-made “Photos ” and “ Plans” are adopted, not made again beside them');
+}
+
+// ---------- Jobs renamed between the lookup and the write ----------
+{
+  const before = new Set(office.items.map((i) => i.id));
+  let done = false;
+  dbx.intercept = (c) => {
+    if (!done && c.route === 'files/create_folder_v2' && JSON.parse(c.body).path === '/Jobs/Window') {
+      done = true;
+      for (const i of office.items) if (i.path === '/Jobs' || i.path.startsWith('/Jobs/')) i.path = i.path.replace(/^\/Jobs/, '/Jobs Moved');
+    }
+    return undefined;
+  };
+  const r = await ask('member', { op: 'jobFolder', name: 'Window', subfolders: wanted() });
+  dbx.intercept = undefined;
+  const outside = office.items.filter((i) => !before.has(i.id) && !i.path.startsWith('/Jobs Moved'));
+  check(r.status === 404 && r.body.error === 'outside', `refused as outside (${r.status})`);
+  check(outside.filter((i) => i.path !== '/Jobs').length === 1 && !outside.some((i) => i.path.startsWith('/Jobs/Window/')), `the job's folder is checked by id before any subfolder: one folder made outside, as with New folder (${outside.map((i) => i.path).join(', ')})`);
+  for (const i of office.items) if (i.path === '/Jobs' || i.path.startsWith('/Jobs/')) i.path = i.path.replace(/^\/Jobs/, '/Stray Jobs');
+  for (const i of office.items) if (i.path.startsWith('/Jobs Moved')) i.path = i.path.replace(/^\/Jobs Moved/, '/Jobs');
+  const n = dbx.calls.length;
+  await ask('member', { op: 'jobFolder', name: 'x', folder: 'id:elm', subfolders: wanted() });
+  const first = dbx.calls.slice(n).filter((c) => c.route === 'files/get_metadata').map((c) => JSON.parse(c.body).path);
+  check(first[0] === 'id:elm' && first.slice(1, 3).sort().join() === 'id:customers,id:jobs', `a stored id is read before the chosen folders (${first.slice(0, 3).join(', ')})`);
 }
 
 // ---------- Two people at once ----------
@@ -210,16 +257,16 @@ let lincoln: JobFolderReply;
   throttle = new Throttle();
 }
 
-// ---------- The folders it makes come out of the person's allowance for extra Dropbox calls ----------
+// ---------- The folders it makes come out of the person's allowance for folders ----------
 {
-  lookups = new Throttle(3, 0.0001);
+  folders = new Throttle(3, 0.0001);
   const before = dbx.calls.length;
   const short = await ask('member', { op: 'jobFolder', name: '739 Bay Road', subfolders: wanted() });
   check(short.status === 429 && short.body.error === 'too_many_requests' && /Try again in/.test(short.body.error_description), `six folders to make with three left in the allowance: refused, saying when to try again (${short.status})`);
   check(!routesSince(before).includes('files/create_folder_v2') && !at('/Jobs/739 Bay Road').length, 'and nothing is made');
   const done = await ask('member', { op: 'jobFolder', name: '40 Oak Avenue', subfolders: wanted() });
   check(done.status === 200, 'a folder with nothing left to make costs none of it');
-  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+  folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
 
   // a member looping new job names with twenty subfolders each, a request every two seconds for three minutes
   const subs = Array.from({ length: 20 }, (_, i) => ({ key: `s${i}`, name: `Sub ${i}` }));
@@ -235,6 +282,35 @@ let lincoln: JobFolderReply;
   const calls = minute.reduce((a, b) => a + b, 0);
   check(made > 0 && refused > 0 && calls <= 800, `a loop making folders stays within about 800 Dropbox calls a minute: ${calls} in its third minute (${made} made, ${refused} refused)`);
   check(office.items.filter((i) => /^\/Jobs\/Loop \d+$/.test(i.path)).length === made && office.items.filter((i) => /^\/Jobs\/Loop \d+\/Sub \d+$/.test(i.path)).length === made * 20, 'a refused request made nothing: every folder made has all twenty subfolders');
+}
+
+// ---------- How many folders a looping member can make, and a normal burst ----------
+{
+  const subs = Array.from({ length: 20 }, (_, i) => ({ key: `s${i}`, name: `Sub ${i}` }));
+  clock += 3600_000;
+  throttle = new Throttle(); lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND); folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
+  // an owner makes folders for six new jobs in a minute, twenty subfolders each
+  const burst: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    clock += 8000;
+    burst.push((await ask('admin', { op: 'jobFolder', name: `New job ${i}`, subfolders: subs })).status);
+  }
+  check(burst.every((x) => x === 200), `an owner making six new jobs' folders with twenty subfolders each in a minute is never refused (${burst.join(', ')})`);
+  // a member looping new names, one request every 2 seconds, for five minutes
+  const perMinute: number[] = [], callsPerMinute: number[] = [];
+  for (let m = 0; m < 5; m++) {
+    const items = office.items.length, calls = dbx.calls.length;
+    for (let i = 0; i < 30; i++) await ask('member', { op: 'jobFolder', name: `Loop2 ${m}-${i}`, subfolders: subs });
+    perMinute.push(office.items.length - items);
+    callsPerMinute.push(dbx.calls.length - calls);
+  }
+  // New folder, looped the same way
+  const mk: number[] = [];
+  const mkItems = office.items.length;
+  for (let i = 0; i < 150; i++) mk.push((await ask('other', { op: 'mkdir', folder: 'id:jobs', name: `Mk ${i}` })).status);
+  const mkPerMinute = (office.items.length - mkItems) / 5;
+  check(perMinute.slice(1).every((x) => x <= 42), `a looping member makes about what New folder allows: folders a minute ${perMinute.join(', ')} (New folder looped: ${mkPerMinute} a minute); Dropbox calls a minute ${callsPerMinute.join(', ')}`);
+  check(callsPerMinute.every((x) => x <= 800), 'and stays within about 800 Dropbox calls a minute');
 }
 
 check(!dbx.deleteCalls.length && !dbx.calls.some((c) => /move|delete|copy/.test(c.route)), 'nothing asked Dropbox to move, copy or delete');
@@ -304,6 +380,53 @@ const job = (id: string) => db.jobs.find((j) => j.id === id)!;
   check(!suggestFolders(linked, t, folders).some((x) => x.job.id === 'j12' || x.folder?.id === 'id:m1'), 'a linked job and its folder are not offered again');
   check(/has a folder already/.test(whyNotLinkJobFolders(linked, [{ job: job('j12'), folder: folders[5] }])) && /chosen for two jobs/.test(whyNotLinkJobFolders(db, [{ job: job('j1'), folder: folders[5] }, { job: job('j2'), folder: folders[5] }])), 'a job with a folder, or one folder for two jobs, is refused');
   check(linkJobFolders(linked, [{ job: job('j12'), folder: folders[5] }]) === linked, 'and nothing is written');
+}
+
+// ---------- Two jobs never share a folder ----------
+{
+  const lincoln = job('j12');
+  const twin = { ...lincoln, id: 'j12b', name: '2243 Lincoln - Kitchen', address: '2243 Lincoln Way' };
+  const both = { ...db, jobs: [...db.jobs, twin] } as FilesDb;
+  const reply = (id: string): JobFolderReply => ({ folder: { id, name: '2243 Lincoln Way', path: '/Jobs/2243 Lincoln Way' }, made: false, subfolders: [] });
+  const first = saveJobFolder(both, lincoln, reply('id:lw'));
+  check(folderOwner(first, 'id:lw')?.id === 'j12', 'a folder\'s job is found by its id');
+  check(/2243 Lincoln - Remodel/.test(whyNotSaveJobFolder(first, twin, reply('id:lw'))) && saveJobFolder(first, twin, reply('id:lw')) === first, 'Make folder for a second job that the template names the same never links the first job\'s folder: it says which job has it, and writes nothing');
+  const pick = { id: 'id:lw', name: '2243 Lincoln Way', path: '/Jobs/2243 Lincoln Way' };
+  check(/already the folder of 2243 Lincoln - Remodel/.test(whyNotLinkJobFolders(first, [{ job: twin, folder: pick }])) && linkJobFolders(first, [{ job: twin, folder: pick }]) === first, 'Use this folder, picking a folder and the bulk list refuse it the same way, naming the job');
+  check(jobFolderRequest(t, twin, undefined, false, { others: ['id:lw'] }).others?.join() === 'id:lw', 'a request names the folders other jobs have, so the server refuses one before writing');
+  const distinct = distinctFolderName(first, t, twin, ['2243 Lincoln Way']);
+  check(distinct === '2243 Lincoln Way - 2243 Lincoln - Kitchen', `the folder offered instead adds the job's own name (${distinct})`);
+  const sameName = { ...twin, name: '2243 Lincoln Way' };
+  check(distinctFolderName(first, t, sameName, ['2243 Lincoln Way']) === `2243 Lincoln Way - ${sameName.start}`, 'and its start date when its name adds nothing');
+  check(jobFolderRequest(t, twin, undefined, false, { name: distinct }).name === distinct, 'and is asked for by that name');
+}
+
+// ---------- Subfolders found when a job is linked, so a template rename follows them ----------
+{
+  const entries = [
+    { kind: 'folder' as const, id: 'id:x-plans', name: 'plans ', path: '/Jobs/X/plans ', root: 'jobs' as const },
+    { kind: 'folder' as const, id: 'id:x-photos', name: 'Photos', path: '/Jobs/X/Photos', root: 'jobs' as const },
+    { kind: 'file' as const, id: 'id:x-bids', name: 'Bids', path: '/Jobs/X/Bids', root: 'jobs' as const, size: 1, modified: '', thumbnail: false },
+  ];
+  const found = subfoldersFound(t, entries);
+  check(JSON.stringify(found) === JSON.stringify({ plans: 'id:x-plans', photos: 'id:x-photos' }), `the template's subfolders found by name in a folder's listing (${JSON.stringify(found)})`);
+  const x = { id: 'id:x', name: 'X', path: '/Jobs/X' };
+  const linked = linkJobFolders(db, [{ job: job('j1'), folder: x, subfolders: found }]);
+  check(jobFolderOf(linked, job('j1'))?.subfolders.plans === 'id:x-plans', 'linking stores them');
+  const renamed = putTemplate(linked, { ...t, subfolders: t.subfolders.map((f) => (f.id === 'plans' ? { ...f, name: 'Drawings' } : f)) });
+  const req = jobFolderRequest(jobTemplate(renamed)!, job('j1'), jobFolderOf(renamed, job('j1')));
+  check(req.subfolders.find((w) => w.key === 'plans')?.id === 'id:x-plans', 'so Plans renamed Drawings in the template asks for the folder by its id, not for a new Drawings');
+}
+
+// ---------- Names ----------
+{
+  const hidden = ['a\u200Bb', 'a\u200Cb', 'a\u200Db', 'a\u2060b', '\uFEFFplan.pdf', 'soft\u00ADhyphen.pdf', '\u200B', 'x\u200D'];
+  check(hidden.every((n) => /invisible/.test(nameProblem(n) ?? '')), `zero-width and invisible characters are refused with a reason (${hidden.filter((n) => !/invisible/.test(nameProblem(n) ?? '')).map((n) => JSON.stringify(n)).join(', ') || 'all'})`);
+  const fine = ['👨‍👩‍👧 family.jpg', '🏳️‍🌈 flag.png', '👩🏽‍💻 desk.jpg', '2243 Lincoln Way', 'Planos – ñ.pdf', '图纸.pdf'];
+  check(fine.every((n) => !nameProblem(n)), `ordinary names and emoji joined with a zero-width joiner are taken (${fine.filter((n) => nameProblem(n)).join(', ') || 'all'})`);
+  check(/\{address\}/.test(whyNotFolderName(t, { ...job('j12'), address: '' })) && whyNotFolderName(t, job('j12')) === '', 'a job whose template name comes out empty says what to fill in');
+  const sub = putTemplate(db, { ...t, subfolders: [...t.subfolders, { id: 'new-1', name: 'Permits', holds: '' }, { id: 'new-2', name: 'Plans 2', holds: '' }] });
+  check(jobTemplate(sub)!.subfolders.slice(-2).map((f) => f.id).join() === 'permits,plans-2', 'a new template subfolder gets its id from its name when it is saved');
 }
 
 console.log(`\n${passed} ✓, ${failed} ✗`);

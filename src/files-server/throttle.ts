@@ -15,8 +15,8 @@
 // looks up what it may and leaves the rest for a later one (`more`), so it is never refused. 300
 // at once is three cold requests' worth, and 300 a minute three times what one open browser asks
 // for (one request a minute). It holds a loop of made-up ids to about 600 lookup calls a minute,
-// plus each request's few for the chosen folders: under the 800 above. Each folder `jobFolder`
-// makes comes out of the same second allowance, all of a request's or none (./folders.ts).
+// plus each request's few for the chosen folders: under the 800 above. The folders `jobFolder`
+// makes have an allowance of their own (./folders.ts).
 export const BURST = 60;
 export const PER_SECOND = 0.5;
 export const LOOKUP_BURST = 300;

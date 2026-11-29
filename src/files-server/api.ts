@@ -50,7 +50,7 @@ export type FilesRequest =
   | { op: 'commit'; folder: string; name: string; size: number; session: string; hash: string }
   | { op: 'uploaded'; folder: string; name: string; hash: string }
   | { op: 'mkdir'; folder: string; name: string }
-  | { op: 'jobFolder'; name: string; folder?: string; subfolders: WantedFolder[] };
+  | { op: 'jobFolder'; name: string; folder?: string; others?: string[]; subfolders: WantedFolder[] };
 
 export type FilesOp = FilesRequest['op'];
 
