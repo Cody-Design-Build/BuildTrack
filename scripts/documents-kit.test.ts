@@ -189,7 +189,7 @@ check(`its list shows every sample, by kind (${listed})`, listed === samples.len
 const invoice = samples.find((s) => s.kind === 'invoice' && !s.about)!;
 await show(page, invoice.id);
 await page.waitForFunction(() => (document.getElementById('frame') as HTMLElement).style.height !== '');
-const drawnInvoice = await page.frameLocator('#doc').locator('.bt-doc-col .bd-kind').innerText();
+const drawnInvoice = await page.frameLocator('#doc').locator('.bd-page .bd-kind').innerText();
 const inter = await page.frameLocator('#doc').locator('body').evaluate(async () => { await document.fonts.ready; return [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded'); });
 check(`it shows "${drawnInvoice}" in Inter, from the fonts inside it`, drawnInvoice === 'Invoice' && inter);
 await page.screenshot({ path: path.join(process.cwd(), 'node_modules/.cache/documents-kit-preview.png') });
@@ -199,14 +199,13 @@ const long = samples.find((s) => s.id === 'made-up-long')!;
 await show(page, long.id);
 await page.getByRole('button', { name: 'Print size' }).click();
 await page.waitForFunction(() => document.getElementById('doc')?.dataset.view === 'print' && (document.getElementById('breaks')?.children.length ?? 0) > 0);
-const print = await page.frameLocator('#doc').locator('body').evaluate(() => ({
-  screen: getComputedStyle(document.querySelector('.bt-doc-col')!).display,
-  print: getComputedStyle(document.querySelector('.print-only')!).display,
-  size: getComputedStyle(document.querySelector('.print-only .budget-doc')!).fontSize,
-}));
+const print = await page.frameLocator('#doc').locator('body').evaluate(() => {
+  const paper = getComputedStyle(document.querySelector('.bd-page .budget-doc')!);
+  return { size: paper.fontSize, padding: paper.padding, shadow: paper.boxShadow };
+});
 const marks = await page.locator('#breaks div').count();
 const width = await page.evaluate(() => document.getElementById('frame')!.style.width);
-check(`Print size shows the print copy at 11pt on an 8.5in page, with ${marks} page marks on a long bill`, print.screen === 'none' && print.print === 'block' && Math.abs(parseFloat(print.size) - (11 * 96) / 72) < 0.01 && width === '816px' && marks >= 1, JSON.stringify({ ...print, width, marks }));
+check(`Print size shows the paper as the page (11pt, no padding or edge) on an 8.5in page, with ${marks} page marks on a long bill`, Math.abs(parseFloat(print.size) - (11 * 96) / 72) < 0.01 && print.padding === '0px' && print.shadow === 'none' && width === '816px' && marks >= 1, JSON.stringify({ ...print, width, marks }));
 await page.screenshot({ path: path.join(process.cwd(), 'node_modules/.cache/documents-kit-print.png') });
 await page.getByRole('button', { name: 'Screen' }).click();
 

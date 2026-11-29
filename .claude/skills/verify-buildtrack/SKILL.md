@@ -69,8 +69,12 @@ Elements are found by role and accessible name or by label, never by position. G
 | `bt errors` | Console errors, uncaught exceptions and failed requests since the last `bt errors` |
 | `bt db [list] [--where field=value] [--fields a,b]` | Reads what the app **saved** in the browser's storage, as JSON. Read-only. |
 | `bt snapshot --path x.aria.txt`, `bt screenshot --path x.png [--full]` | Saves evidence |
+| `bt screenshot --frame "<title>" --path x.png` | Saves one frame's whole document (a document's paper, by the frame's title) |
+| `bt viewport --width 800 [--height 900]` | Resizes the window (it starts at 1440×900) |
 
 Picking the element: `--role R [--name N] [--exact]`, `--label L`, `--placeholder P`, `--text T` or `--css S`; narrow with `--in "<role>:<name>"` (a dialog, a table row) and `--nth N`. Names match by substring unless `--exact`. Example: `bt click --in "dialog:New Task" --role button --name Save`.
+
+Frames: documents are drawn in a sandboxed frame of the app's own origin. Every command looks in the page first, then inside such frames: `snapshot` shows a frame's tree under its `iframe "<title>"` line, `text` with no element adds each frame's text after the page's, `count` adds up both, and `click`, `fill`, `wait` and the rest find the element wherever it is. Frames on another origin (a sandboxed plugin's screens) stay closed.
 
 Where things are: the sidebar is `navigation "Main"` (Home, Jobs, Tasks, Schedule, Budgets, Bids, Invoices, Bills, Documents, People, Accounts, Reports, Settings); pages are at `/jobs`, `/tasks`, `/schedule`, `/budgets`, `/budgets/:id`, `/bids`, `/invoices`, `/invoices/:id`, `/bills`, `/people`, `/accounts`, `/documents`, `/reports`, `/settings?section=general|appearance|document-templates|plugins|agents|data`. Forms open as a `dialog` named after their heading ("New Job", "New Task", "Record payment · Invoice 8-2"); status changes are a `menu` opened by the button named `Status: <current>. Change status`.
 

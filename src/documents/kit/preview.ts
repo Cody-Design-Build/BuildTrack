@@ -7,6 +7,7 @@ import page from './preview-page.js?raw';
 import style from './preview.css?raw';
 import type { DocumentKind } from '../../core/documents/kinds';
 import { documentView } from '../view';
+import { DOCUMENT_POLICY } from '../render';
 import { KIT, samplePath } from './layout';
 import type { SampleDocument } from './samples';
 
@@ -36,6 +37,7 @@ export function previewHtml({ company, kinds, samples, text, assets }: PreviewIn
   const data = {
     company,
     paths: KIT,
+    policy: DOCUMENT_POLICY,
     kinds,
     text,
     assets,

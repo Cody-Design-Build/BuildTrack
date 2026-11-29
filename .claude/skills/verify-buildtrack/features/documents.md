@@ -1,0 +1,37 @@
+# Customer documents
+
+A document's page (a proposal, change order, invoice, bill or bid package) shows the customer document in its Document view, as the customer gets it: on white paper whatever the app's theme, following edits as they are made, and printed or saved as a PDF with Print / PDF.
+
+## Sub-features
+
+- `document-view` shows the document, sealed in a frame titled after the document (`Invoice 12-1 - Deposit`), black on white in light and dark themes.
+- `document-live` shows an edit (a line's quantity, `Show quantities`, `Customer sees`) without a reload.
+- `document-print` prints the document alone, from any view, with `Print / PDF` or Ctrl+P, and with the browser's own Print (its menu, the share sheet), which prints a copy kept on the page.
+
+## How to get to it (user POV)
+
+- Open a proposal or change order (`Budgets`), an invoice (`Invoices`), a bill (`Bills`) or a bid package (`Bids`), then `Document` in the `View` switcher.
+- `Print / PDF` at the top of any document's page, in any view.
+
+## Driving it with bt
+
+Preconditions:
+
+- Baseline run. `Invoice 12-1` (2243 Lincoln - Remodel) is `Paid`; `Proposal 2-1` (697 Ridge - Remodel) is a `Draft` whose `Selective demolition` line is 40 hr at $85 with 25% markup, so its `Demolition subtotal` is `$4,250.00`.
+
+- **Open a document.** Run `bt goto /invoices/inv-j12-1` and `bt click --in "group:View" --role button --name Document --exact`. `bt snapshot --in main` shows `iframe "Invoice 12-1 - Deposit":` with the document's tree under it, and `bt text --role row --name Demolition` prints `Demolition	$8,015.25	$0.00	10%	$801.52`.
+- **The paper alone.** Run `bt screenshot --frame "Invoice 12-1 - Deposit" --path documents/invoice-12-1-frame.png`. The image is the paper and its shadow, nothing of the app.
+- **Dark theme.** Run `bt goto "/settings?section=appearance"`, `bt click --role button --name Dark --exact`, then open the invoice's Document view again. The paper is still white with black text and the page around it dark, with no white box around the paper.
+- **Edit a line.** Run `bt goto /budgets/bud-j2`, `bt click --in "group:View" --role button --name Lines --exact`, `bt fill --in "row:Selective demolition" --label Quantity --value 50` and `bt press --key Tab`.
+- **See it on the document.** Run `bt click --in "group:View" --role button --name Document --exact` and `bt text --role row --name "Demolition subtotal"`. It prints `Demolition subtotal	$5,312.50`.
+- **Follow an option live.** Run `bt click --label "Show quantities"` and `bt text --role row --name "Selective demolition"`. The quantity `50 hr` is gone from the row, without a reload (`bt url` is unchanged).
+- **Saved.** Run `bt db budgetLines --where "name=Selective demolition" --fields budgetId,quantity`: the `bud-j2` line has `quantity` 50.
+- **Narrow window.** Run `bt viewport --width 800`, open the Document view again and `bt screenshot --full --path documents/proposal-800.png`; `bt viewport --width 1440` to go back.
+- **Proof.** Run `bt snapshot --in main --path documents/live.aria.txt`, `bt screenshot --path documents/live.png` and `bt errors`.
+
+## Gotchas
+
+- The document's rows and cells are inside the frame: `bt text`, `count`, `click` and `snapshot` find them there, but `--in "<role>:<name>"` only narrows within one frame or the page, not across them.
+- Print / PDF opens the browser's print dialog on a frame of its own, off screen; headless runs show no dialog. Prove printing by comparing PDFs, not with bt. The browser's own Print prints the app's page, where a copy of the document (`body > .doc-print`, in a shadow root, hidden on screen) is all that shows in print: `page.pdf()` of the page itself is that print.
+- The frame is drawn the moment the Document view opens: its fonts are the app's own files, already loaded, so `bt snapshot` straight after the click shows the document's tree. A print that can't load the font doesn't print; the page says why in an `alert` above the view (`bt text --role alert`).
+- `Customer sees` and `Show quantities` are disabled on sent, approved and paid documents; use a draft (`Proposal 2-1`).

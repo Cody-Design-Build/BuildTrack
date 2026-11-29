@@ -1,8 +1,8 @@
 // What is on a customer or vendor document (a bill, an invoice…), in one shape for every kind.
 // Builders (billDocument, invoiceDocument, budgetDocument here; bidPackageDocument in the Bids
-// plugin) fill it from the data and its rules; one renderer (src/components/DocumentView.tsx)
-// draws any of them. Amounts are numbers and dates are yyyy-mm-dd, so a renderer formats them
-// its own way; sentences are already written.
+// plugin) fill it from the data and its rules; the template bundle (src/documents/, the built-in
+// Standard) draws any of them. Amounts are numbers and dates are yyyy-mm-dd, so a renderer formats
+// them its own way; sentences are already written.
 import type { Db, Payment } from '../../data';
 import { localIso } from '../../model';
 

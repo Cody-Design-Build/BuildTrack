@@ -14,7 +14,7 @@ await build({
   packages: 'external', resolveExtensions: ['.ts', '.tsx', '.mjs', '.js', '.json'], logLevel: 'warning', plugins: loaders,
 });
 try {
-  execFileSync(process.execPath, [out], { stdio: 'inherit' });
+  execFileSync(process.execPath, [out, ...process.argv.slice(3)], { stdio: 'inherit' });
 } catch {
   process.exit(1);
 }

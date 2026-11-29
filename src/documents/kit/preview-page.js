@@ -64,7 +64,7 @@
   function page(view, tpl, css) {
     const layout = tpl[view.kind] != null ? tpl[view.kind] : tpl[P.layout];
     const doc = Mustache.render(layout, view, tpl);
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${Mustache.escape(view.name)}</title><style>${css}</style></head><body><div class="bt-doc-col">${doc}</div><div class="print-only">${doc}</div></body></html>`;
+    return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${KIT.policy}"><meta charset="utf-8"><title>${Mustache.escape(view.name)}</title><style>${css}</style></head><body><div class="bd-page">${doc}</div></body></html>`;
   }
 
   /** What is wrong with the kit, file by file, before anything is drawn. */

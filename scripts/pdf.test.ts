@@ -118,16 +118,14 @@ check(!/url\((?!data:)/.test(inlined.bundle.css), `every font is written into th
 check(await inlineBundle(STANDARD, () => undefined).then(() => false, (e: Error) => /fonts\/inter-.*isn't available/.test(e.message)), 'a font that cannot be found is an error, not a fallback');
 
 // ---- Every sample document equals the parity guard's PDF ----
-// The guard's PDF path: the page renderDocument() makes, served over HTTP with Inter from
-// node_modules, in Playwright, print media, page.pdf() with the same options.
+// The guard's PDF path: the page renderDocument() makes with Inter written in, served over HTTP,
+// in Playwright, print media, page.pdf() with the same options.
 const kinds = activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)).flatMap((p) => p.documentKinds ?? []);
 const refs = documentRefs(db, kinds);
 const pages = new Map<string, string>();
-const FONTS = path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files');
 const refServer = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url ?? '').split('?')[0]);
   if (pages.has(url)) return res.writeHead(200, { 'content-type': 'text/html' }).end(pages.get(url));
-  if (url.startsWith('/standard/fonts/')) return res.writeHead(200, { 'content-type': 'font/woff2' }).end(fs.readFileSync(path.join(FONTS, path.basename(url))));
   res.writeHead(404).end();
 });
 await new Promise<void>((r) => refServer.listen(0, '127.0.0.1', r));
@@ -136,7 +134,7 @@ const refBrowser = await chromium.launch({ executablePath: CHROME });
 const refPage = await (await refBrowser.newContext()).newPage();
 async function referencePdf(i: number, model: Parameters<typeof renderDocument>[0]) {
   const url = `/standard/${i}.html`;
-  pages.set(url, renderDocument(model, STANDARD));
+  pages.set(url, renderDocument(model, inlined.bundle));
   await refPage.goto(REF + url, { waitUntil: 'load' });
   await refPage.emulateMedia({ media: 'print' });
   const inter = await refPage.evaluate(async () => (await document.fonts.ready, [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded')));
