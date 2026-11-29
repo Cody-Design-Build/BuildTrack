@@ -7,6 +7,7 @@ import type { Activity, Db } from '../../data';
 import { META, SCHEMA, type AnyDb, type Changes } from '../../records';
 import { DESCRIBERS } from '../../seed';
 import type { RecordChange } from './types';
+import { givenDescription } from './described';
 
 type Rec = Record<string, unknown>;
 
@@ -75,18 +76,9 @@ export function describeEntry(e: RecordChange, db: Db): string {
   return generic(e);
 }
 
-/** Descriptions given to a version of the data by whoever made it (an undo in the app), which win over working one out. */
-const given = new WeakMap<object, string>();
-
-/** Gives the change that makes `db` its own words: the save that sends `db` uses them. Returns `db`. */
-export function describedAs<T extends object>(db: T, description: string): T {
-  given.set(db, description);
-  return db;
-}
-
 /** What turning `prev` into `next` with `changes` did, in a sentence: the words given to `next` (describedAs), else worked out. */
 export function describeChange(prev: AnyDb, next: AnyDb, changes: Changes): string {
-  const own = given.get(next);
+  const own = givenDescription(next);
   if (own) return own;
   const all = recordChanges(prev, changes);
   const logged = all.filter((e) => e.collection === 'activity' && e.op === 'insert').map((e) => e.after as Activity);

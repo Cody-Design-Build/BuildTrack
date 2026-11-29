@@ -12,7 +12,7 @@ import { cloud } from '../cloud';
 import { meOf } from '../model';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import type { Db } from '../data';
-import { describedAs } from '../core/history/describe';
+import { describedAs } from '../core/history/described';
 import { groupChanges, groupRuns, type Run } from '../core/history/changes';
 import type { ResolvedEntry } from '../core/history/source';
 import { changesToUndo, changeToUndo, notUndone, planUndo, planUndoRun, readChange, readRun, runLine, runSummary, runUndoDescription, undoDescription, undoSummary, whyNotUndoBy, type ChangeToUndo, type UndoActor, type UndoPlan } from '../core/history/undo';

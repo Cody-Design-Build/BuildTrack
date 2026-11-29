@@ -67,6 +67,15 @@ export interface QuickAddItem {
   component: ComponentType<{ onClose: () => void }>;
 }
 
+/** A page in Settings, beside General, Plugins and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
+export interface SettingsPage {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  order: number; // General is 10, Members 20, Appearance 30, Plugins 40, Agents 50, Data 60
+  component: ComponentType;
+}
+
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -210,6 +219,8 @@ export interface Plugin<D extends Db = Db> {
   homeLists?: PageSlot<object>[];
   /** Entries in Home's New menu. */
   quickAdd?: QuickAddItem[];
+  /** Pages in Settings. */
+  settingsPages?: SettingsPage[];
 
   /**
    * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
@@ -267,7 +278,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

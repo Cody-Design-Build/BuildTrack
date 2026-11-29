@@ -18,7 +18,8 @@ import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/s
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
-import { describeChange, describedAs, recordChanges } from '../src/core/history/describe';
+import { describeChange, recordChanges } from '../src/core/history/describe';
+import { describedAs } from '../src/core/history/described';
 import { changeToUndo, notUndone, planUndo, readChange, undoDescription, whyNotUndoBy, type ChangeToUndo, type UndoActor } from '../src/core/history/undo';
 import { CORE_AREAS } from '../src/core/areas';
 import { fieldChanges, groupChanges, madeBy } from '../src/core/history/changes';

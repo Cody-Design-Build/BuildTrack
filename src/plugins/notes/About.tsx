@@ -12,7 +12,7 @@ import { Section } from '../../components/Detail';
 import { ABOUT_MAX, aboutId, aboutWriter, partyRef, putAbout, whyNotAbout } from '../../core/notes/notes';
 import type { About, RecordRef } from '../../core/notes/types';
 import type { Job } from '../../data';
-import { useNotable } from './notable';
+import { useNotable } from '../../notable';
 
 /** A soft guide within ABOUT_MAX: an About longer than this stops being a glance. */
 const GUIDE_LINES = 8;

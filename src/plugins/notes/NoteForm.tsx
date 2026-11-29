@@ -11,7 +11,7 @@ import { editNote, partyRef, putNote, sameRef, whyNotDecide, whyNotNote, type No
 import { NOTE_KINDS, type Notable, type Note, type NoteKind, type RecordRef } from '../../core/notes/types';
 import { words } from '../../core/history/describe';
 import type { Db } from '../../data';
-import { linkOf, useNotable } from './notable';
+import { findRecords, linkOf, useNotable } from '../../notable';
 import { partsOf } from './timeline';
 
 type Decision = NonNullable<Note['decision']>['status'];
@@ -55,13 +55,8 @@ export function NoteForm({ about, note, onDone, compact }: { about: RecordRef; n
   const linked = (r: RecordRef) => sameRef(r, about) || links.some((l) => sameRef(l, r));
   const suggestions = useMemo(() => suggested(db, notable, about), [db, notable, about.collection, about.id]);
   const offers = suggestions.filter((r, i, all) => !linked(r) && all.findIndex((x) => sameRef(x, r)) === i).flatMap((r) => linkOf(db, notable, r) ?? []);
-  const q = compact ? '' : query.trim().toLowerCase();
-  const found = !q
-    ? []
-    : notable
-        .flatMap((n) => ((db as unknown as Record<string, { id: string }[]>)[n.collection] ?? []).flatMap((r) => linkOf(db, notable, { collection: n.collection, id: r.id }) ?? []))
-        .filter((l) => !linked(l.ref) && l.label.toLowerCase().includes(q))
-        .slice(0, 8);
+  const q = compact ? '' : query.trim();
+  const found = findRecords(db, notable, q, linked);
 
   const changes = {
     kind,

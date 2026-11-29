@@ -19,7 +19,7 @@ import { NOTE_KINDS, type Note, type NoteKind, type RecordRef } from '../../core
 import type { Activity, Job } from '../../data';
 import { docLogOf, isDecision, logOf, type LogShow } from './timeline';
 import { kindLabel, NoteForm } from './NoteForm';
-import { linkOf, useNotable } from './notable';
+import { linkOf, useNotable } from '../../notable';
 import { AboutCard } from './About';
 
 const KIND_ICON: Record<NoteKind, LucideIcon> = { note: StickyNote, call: Phone, email: Mail, meeting: Users, 'site visit': HardHat, decision: Gavel };
