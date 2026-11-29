@@ -1,19 +1,23 @@
 // Proves the Standard bundle (src/documents/standard/) draws every document exactly as the React
-// renderer did, frozen in scripts/reference/DocumentView.tsx. Each sample document, and six made
-// up to reach the parts no sample does, is drawn both ways in Chromium and compared pixel by pixel
-// in four captures: the screen at 1280 px and at 390 px (both at 2x), print media, and page.pdf()
-// rasterized at 150 dpi. Two controls prove the comparison can fail, and two checks keep the
-// generated stylesheet and the view complete.
+// renderer did. The renderer is frozen in scripts/reference/: DocumentView.tsx as it was, the
+// two formatting helpers it calls (format.ts), and the app's CSS and Inter fonts as `vite build`
+// made them at 5d0192d (assets/). The reference bundles nothing else from src/, so no change to
+// the app can move it. Each sample document, and the made-up ones that reach what no sample does,
+// is drawn both ways in Chromium and compared in four captures: the screen at 1280 px and at
+// 390 px (both at 2x) and print media, pixel by pixel, and page.pdf(), byte by byte. Controls
+// prove the comparison can fail, and checks keep the generated stylesheet, the view and the
+// captures honest.
 //
 // Run with `npm run test:documents` (bundled by scripts/agent-test.mjs). It needs a Chrome or
-// Chromium (CHROME_PATH, else the usual places) and, when PDFs differ, pdftoppm (poppler).
+// Chromium (CHROME_PATH, else the usual places). When PDFs differ it saves them and, if pdftoppm
+// (poppler-utils) is installed, counts their differing pixels at 150 dpi.
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { build as esbuild } from 'esbuild';
-import { build as viteBuild } from 'vite';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
 import { seed } from '../src/seed';
@@ -27,10 +31,17 @@ import { documentView, VIEW_SCHEMA } from '../src/documents/view';
 import { STANDARD_CSS, standardCss } from './make-standard-css.mjs';
 
 const ROOT = process.cwd();
+const REFERENCE = path.join(ROOT, 'scripts/reference');
+/** The app's stylesheets as built, in the order its index.html linked them. */
+const REFERENCE_CSS = ['index-Bij7tYVi.css', 'main-TaRo05JQ.css'];
 const CACHE = path.join(ROOT, 'node_modules/.cache/documents-parity');
 const DIFFS = path.join(CACHE, 'diffs');
 const started = performance.now();
 let failed = 0;
+function check(what, ok, detail = '') {
+  if (!ok) failed++;
+  console.log(`${ok ? '✓' : '✗'} ${what}${!ok && detail ? `: ${detail}` : ''}`);
+}
 // Where the time goes: wall time per phase, and the time workers spent in each kind of step
 // (summed over the parallel workers, so it can exceed the wall time).
 const phases = [];
@@ -38,10 +49,6 @@ let phaseStart = started;
 function phase(name) { const now = performance.now(); phases.push(`${name} ${((now - phaseStart) / 1000).toFixed(1)} s`); phaseStart = now; }
 const steps = {};
 async function step(name, fn) { const t0 = performance.now(); try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + performance.now() - t0; } }
-function check(what, ok, detail = '') {
-  if (!ok) failed++;
-  console.log(`${ok ? '✓' : '✗'} ${what}${!ok && detail ? `: ${detail}` : ''}`);
-}
 
 // ---- The documents: every sample one, and the made-up ones ----
 
@@ -58,7 +65,10 @@ function sampleDocuments() {
   return docs;
 }
 
-/** Documents that reach what no sample does: an approval, files, an empty body, missing notes, awkward text. */
+/**
+ * Documents that reach what no sample does: an approval, files, an empty body or none, missing
+ * notes, a closing with no words, awkward text, totals spanning one column or none, a blank quantity.
+ */
 function madeUpDocuments(docs) {
   const pick = (kind, pred = () => true) => structuredClone(docs.find((d) => d.model.kind === kind && pred(d.model)).model);
   const approved = pick('budget', (m) => m.signatures);
@@ -86,6 +96,24 @@ function madeUpDocuments(docs) {
   scope.body.groups[0].items.push({ name: 'Blank quantity', quantity: '' }, { name: 'With description', description: 'Two\nlines' });
   const percent = pick('invoice', (m) => m.body?.kind === 'table');
   for (const r of percent.body.sections.flat()) if (r.kind === 'line') r.cells = r.cells.map((v, i) => (percent.body.columns[i].type === 'percent' ? 33.333 + i : v));
+  const noBody = pick('bill');
+  delete noBody.body;
+  noBody.closing = [];
+  // A table with a quantity column: a line whose quantity is null, then a subtotal and a total
+  // whose figures fill every column but the first (a span of 1), and every column (no span).
+  const spans = pick('budget', (m) => m.body?.kind === 'table' && m.body.columns.some((c) => c.type === 'quantity'));
+  const columns = spans.body.columns;
+  const q = columns.findIndex((c) => c.type === 'quantity');
+  const line = spans.body.sections.flat().find((r) => r.kind === 'line');
+  spans.body.sections[0].push({ ...line, cells: line.cells.map((v, i) => (i === q ? null : v)) });
+  const figure = (c) => ({ money: 1250.5, percent: 12.5, quantity: '4 ea', blank: null }[c.type] ?? 'Text');
+  spans.body.sections.push([
+    { kind: 'subtotal', of: 'One column short', cells: columns.slice(1).map(figure) },
+    { kind: 'subtotal', of: 'Every column', cells: columns.map(figure) },
+    { kind: 'total', label: 'One column short', cells: columns.slice(1).map(figure) },
+    { kind: 'total', label: 'Every column', cells: columns.map(figure) },
+  ]);
+  spans.closing = '';
   return [
     { id: 'made-up-approved', model: approved },
     { id: 'made-up-files', model: files },
@@ -93,6 +121,8 @@ function madeUpDocuments(docs) {
     { id: 'made-up-awkward', model: awkward },
     { id: 'made-up-scope', model: scope },
     { id: 'made-up-percent', model: percent },
+    { id: 'made-up-no-body', model: noBody },
+    { id: 'made-up-spans', model: spans },
   ];
 }
 
@@ -124,10 +154,9 @@ const perDoc = docs.map((d) => {
   return ((performance.now() - t0) / 20) * 1000;
 }).sort((a, b) => a - b);
 console.log(`  renderDocument, warm: median ${perDoc[perDoc.length >> 1].toFixed(0)} µs per document (range ${perDoc[0].toFixed(0)}–${perDoc[perDoc.length - 1].toFixed(0)} µs over ${docs.length})`);
-
 phase('documents and checks');
 
-// ---- The two controls: the same bundle with one glyph, or one colour, changed ----
+// ---- The controls: the same bundle with one glyph, one colour, or keep, changed ----
 
 function changed(text, from, to) {
   if (text.split(from).length !== 2) throw new Error(`control: expected "${from}" exactly once`);
@@ -140,52 +169,62 @@ if (STANDARD.document.split('{{#keep}}').length !== 3) throw new Error('control:
 const keepControl = { ...STANDARD, document: STANDARD.document.replaceAll('{{#keep}}', '{{^keep}}') };
 const hasSubtotal = (m) => m.body?.kind === 'table' && m.body.sections.flat().some((r) => r.kind === 'subtotal');
 
-// ---- The reference: the frozen React renderer with the app's own CSS ----
+// ---- The reference: the frozen React renderer, its frozen helpers and the app's frozen CSS ----
 
-// The frozen copy imports from src/components/'s point of view, so resolve its imports from there.
-const fromComponents = {
-  name: 'reference-imports',
+// DocumentView.tsx is byte for byte the app's, so its two imports name the app's modules. They
+// resolve to the frozen helpers instead; anything else it imported from src/ would show in the
+// bundle's inputs, which are checked below.
+const FROZEN_IMPORTS = { '../model': 'format.ts', '../core/documents/model': 'format.ts' };
+const frozenImports = {
+  name: 'frozen-imports',
   setup(b) {
-    b.onResolve({ filter: /^\.\.?\// }, (a) =>
-      a.importer.endsWith(path.join('scripts', 'reference', 'DocumentView.tsx')) ? b.resolve(a.path, { kind: a.kind, resolveDir: path.join(ROOT, 'src/components') }) : undefined,
+    b.onResolve({ filter: /^\.\.\// }, (a) =>
+      a.importer === path.join(REFERENCE, 'DocumentView.tsx') && FROZEN_IMPORTS[a.path] ? { path: path.join(REFERENCE, FROZEN_IMPORTS[a.path]) } : undefined,
     );
   },
 };
 fs.rmSync(CACHE, { recursive: true, force: true });
 fs.mkdirSync(DIFFS, { recursive: true });
-await esbuild({
+const { metafile } = await esbuild({
   stdin: {
     contents: `import { createElement } from 'react'; import { flushSync } from 'react-dom'; import { createRoot } from 'react-dom/client';
       import { DocumentView } from './scripts/reference/DocumentView';
-      window.renderReact = (doc, el) => flushSync(() => createRoot(el).render(createElement(DocumentView, { doc })));`,
+      let roots = [];
+      window.renderReact = (doc) => {
+        for (const root of roots) root.unmount();
+        roots = ['screen', 'print'].map((id) => createRoot(document.getElementById(id)));
+        for (const root of roots) flushSync(() => root.render(createElement(DocumentView, { doc })));
+        document.title = doc.name; // as renderDocument's page has, since a PDF carries it
+      };`,
     resolveDir: ROOT,
     loader: 'tsx',
   },
   outfile: path.join(CACHE, 'reference.js'),
-  bundle: true, format: 'iife', minify: true, jsx: 'automatic', logLevel: 'warning', plugins: [fromComponents],
+  bundle: true, format: 'iife', minify: true, jsx: 'automatic', logLevel: 'warning', plugins: [frozenImports], metafile: true,
   define: { 'process.env.NODE_ENV': '"production"' },
 });
+const fromApp = Object.keys(metafile.inputs).filter((f) => !f.startsWith('node_modules/') && !f.startsWith('scripts/reference/') && f !== '<stdin>');
+check('the reference bundles nothing from the app: only React and scripts/reference/', !fromApp.length, fromApp.join(', '));
 phase('reference bundle');
-// The app's CSS exactly as it ships: a fresh build of the app, so it can't be stale.
-const APP = path.join(CACHE, 'app');
-await viteBuild({ root: ROOT, logLevel: 'error', build: { outDir: APP, emptyOutDir: true } });
-const appCss = [...fs.readFileSync(path.join(APP, 'index.html'), 'utf8').matchAll(/<link rel="stylesheet"[^>]*href="(\/assets\/[^"]+\.css)"/g)].map((m) => m[1]);
-if (!appCss.length) throw new Error('no stylesheet in the app build');
-phase('app build');
-const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8">${appCss.map((h) => `<link rel="stylesheet" href="${h}">`).join('')}</head><body><div class="bt-doc-col" id="screen"></div><div class="print-only" id="print"></div><script src="/reference.js"></script></body></html>`;
+const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8">${REFERENCE_CSS.map((f) => `<link rel="stylesheet" href="/assets/${f}">`).join('')}</head><body><div class="bt-doc-col" id="screen"></div><div class="print-only" id="print"></div><script src="/reference.js"></script></body></html>`;
 
-// ---- One server for both: the reference page, the app's assets, and the bundle's pages and fonts ----
+// ---- One server for both: the reference page and its frozen assets, the bundle's pages and fonts ----
 
 const pages = new Map(); // "/standard/<name>.html" -> HTML
+const notFound = new Set();
 const FONTS = path.join(ROOT, 'node_modules/@fontsource-variable/inter/files');
-const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.woff': 'font/woff', '.html': 'text/html' };
+const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.html': 'text/html' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const send = (body, file) => res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(body);
   if (url === '/reference.html') return send(referencePage, url);
   if (pages.has(url)) return send(pages.get(url), url);
-  const file = url === '/reference.js' ? path.join(CACHE, 'reference.js') : url.startsWith('/assets/') ? path.join(APP, url) : url.startsWith('/standard/fonts/') ? path.join(FONTS, path.basename(url)) : null;
-  if (!file || !fs.existsSync(file)) return res.writeHead(404).end();
+  const file = url === '/reference.js' ? path.join(CACHE, 'reference.js') : url.startsWith('/assets/') ? path.join(REFERENCE, 'assets', path.basename(url)) : url.startsWith('/standard/fonts/') ? path.join(FONTS, path.basename(url)) : null;
+  if (!file || !fs.existsSync(file)) {
+    if (url !== '/favicon.ico') notFound.add(url);
+    return res.writeHead(404).end();
+  }
+  res.setHeader('cache-control', 'max-age=3600'); // fonts and scripts: fetched once per tab, not per page
   send(fs.readFileSync(file), file);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -196,14 +235,77 @@ function serve(name, bundle, model) {
   return url;
 }
 
-// ---- Captures and comparing them ----
+// ---- Captures ----
 
 const MODES = [
-  { id: 'screen 1280', viewport: { width: 1280, height: 900 }, scale: 2 },
-  { id: 'phone 390', viewport: { width: 390, height: 800 }, scale: 2 },
+  { id: 'screen 1280', viewport: { width: 1280, height: 900 }, scale: 2, media: 'screen' },
+  { id: 'phone 390', viewport: { width: 390, height: 800 }, scale: 2, media: 'screen' },
   { id: 'print media', viewport: { width: 816, height: 1056 }, scale: 2, media: 'print' },
-  { id: 'pdf 150 dpi', pdf: true },
+  { id: 'pdf', pdf: true, media: 'print' },
 ];
+
+/**
+ * A tab: a page in one mode's context, and its CDP session. The reference page loads once per tab
+ * and draws each document in place; each of Standard's pages loads anew, and gets the mode's media
+ * after it loads.
+ */
+async function openTab(context, mode, url) {
+  const page = await context.newPage();
+  if (url) await page.goto(ORIGIN + url, { waitUntil: 'load' });
+  await page.emulateMedia({ media: mode.media });
+  return { page, cdp: await context.newCDPSession(page), mode };
+}
+
+/**
+ * Waits for the drawn page's fonts. Returns its full size, as Playwright measures it for a
+ * full-page screenshot, and where the company name is drawn.
+ */
+async function measure(tab) {
+  const state = await tab.page.evaluate(async () => {
+    await document.fonts.ready;
+    const { body: b, documentElement: d } = document;
+    const name = [...document.querySelectorAll('.bd-company')].map((e) => e.getBoundingClientRect()).find((r) => r.width && r.height);
+    return {
+      inter: document.fonts.check('13px "Inter Variable"') && [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded'),
+      width: Math.max(b.scrollWidth, d.scrollWidth, b.offsetWidth, d.offsetWidth, b.clientWidth, d.clientWidth),
+      height: Math.max(b.scrollHeight, d.scrollHeight, b.offsetHeight, d.offsetHeight, b.clientHeight, d.clientHeight),
+      name: name && { x: name.left + scrollX, y: name.top + scrollY, width: name.width, height: name.height },
+    };
+  });
+  if (!state.inter) throw new Error(`Inter Variable did not load on ${tab.page.url()}`);
+  return state;
+}
+
+/**
+ * A full-page screenshot, as Playwright's page.screenshot({ fullPage: true }) takes it but with
+ * Chrome's faster PNG encoding, which is lossless: the same pixels in a bigger file, in half the
+ * time. A check below proves the pixels equal Playwright's.
+ */
+async function screenshot(tab, { width, height }) {
+  const { viewport, scale } = tab.mode;
+  const { data } = await tab.cdp.send('Page.captureScreenshot', {
+    format: 'png', optimizeForSpeed: true, captureBeyondViewport: width > viewport.width || height > viewport.height, clip: { x: 0, y: 0, width, height, scale },
+  });
+  return Buffer.from(data, 'base64');
+}
+
+/** The drawn page, as the tab's mode captures it. */
+async function capture(tab) {
+  const state = await measure(tab);
+  if (tab.mode.pdf) return { bytes: await tab.page.pdf({ preferCSSPageSize: true, printBackground: true }), state };
+  return { bytes: await screenshot(tab, state), state };
+}
+async function captureReference(tab, model) {
+  await tab.page.evaluate((m) => window.renderReact(m), model);
+  return capture(tab);
+}
+async function captureStandard(tab, url) {
+  await tab.page.goto(ORIGIN + url, { waitUntil: 'load' });
+  await tab.page.emulateMedia({ media: tab.mode.media });
+  return capture(tab);
+}
+
+// ---- Comparing captures ----
 
 function differingPixels(a, b) {
   if (a.equals(b)) return 0;
@@ -213,32 +315,83 @@ function differingPixels(a, b) {
   for (let i = 0; i < A.data.length; i += 4) if (A.data.readUInt32LE(i) !== B.data.readUInt32LE(i)) n++;
   return n;
 }
-/** The same PDF bytes, dates aside, rasterize to the same pixels; otherwise rasterize both. */
+
+/** The same PDF bytes, the dates Chrome stamps aside. Byte-identical PDFs draw identically at any dpi. */
 const withoutDates = (b) => b.toString('latin1').replace(/\/(CreationDate|ModDate) \([^)]*\)/g, '');
-function differingPdfPixels(a, b, tmp) {
-  if (withoutDates(a) === withoutDates(b)) return 0;
+const samePdf = (a, b) => withoutDates(a) === withoutDates(b);
+
+let pdftoppm = true;
+/** For a failure message: differing pixels between two PDFs rasterized at 150 dpi, if pdftoppm is installed. */
+function pdfPixels(a, b, tmp) {
   const raster = (pdf, tag) => {
     for (const f of fs.readdirSync(tmp)) fs.rmSync(path.join(tmp, f));
     fs.writeFileSync(path.join(tmp, `${tag}.pdf`), pdf);
     execFileSync('pdftoppm', ['-r', '150', '-png', path.join(tmp, `${tag}.pdf`), path.join(tmp, tag)], { stdio: 'ignore' });
     return fs.readdirSync(tmp).filter((f) => f.endsWith('.png')).sort().map((f) => fs.readFileSync(path.join(tmp, f)));
   };
-  const t0 = performance.now();
-  const pa = raster(a, 'a'), pb = raster(b, 'b');
-  steps.pdftoppm = (steps.pdftoppm ?? 0) + performance.now() - t0;
-  return pa.length !== pb.length ? Infinity : pa.reduce((s, p, i) => s + differingPixels(p, pb[i]), 0);
+  try {
+    const pa = raster(a, 'a'), pb = raster(b, 'b');
+    return `${pa.length !== pb.length ? `${pa.length} pages against ${pb.length}` : `${pa.reduce((s, p, i) => s + differingPixels(p, pb[i]), 0)} px at 150 dpi`}`;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    pdftoppm = false;
+    return 'bytes differ';
+  }
 }
 
-async function capture(page, mode, url, model) {
-  await page.goto(ORIGIN + url, { waitUntil: 'load' });
-  // The same <title> as renderDocument's page, since a PDF carries it.
-  if (model) await page.evaluate((m) => { document.title = m.name; window.renderReact(m, document.getElementById('screen')); window.renderReact(m, document.getElementById('print')); }, model);
-  const inter = await page.evaluate(async () => { await document.fonts.ready; return document.fonts.check('13px "Inter Variable"') && [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded'); });
-  if (!inter) throw new Error(`Inter Variable did not load on ${url}`);
-  if (mode.pdf) { await page.emulateMedia({ media: 'print' }); return page.pdf({ preferCSSPageSize: true, printBackground: true }); }
-  await page.emulateMedia({ media: mode.media ?? 'screen' });
-  return page.screenshot({ fullPage: true });
+// ---- Is there a document in a capture at all? ----
+
+/** The top `rows` rows of an 8-bit RGB(A) PNG, decoded without inflating the rest of a long page. */
+function pngTop(png, rows) {
+  const width = png.readUInt32BE(16), bpp = { 2: 3, 6: 4 }[png[25]];
+  if (png[24] !== 8 || !bpp || png[28] !== 0) throw new Error('pngTop: expected an 8-bit RGB or RGBA PNG, not interlaced');
+  const idat = [];
+  for (let i = 8; i < png.length; i += 12 + png.readUInt32BE(i)) if (png.toString('latin1', i + 4, i + 8) === 'IDAT') idat.push(png.subarray(i + 8, i + 8 + png.readUInt32BE(i)));
+  const compressed = Buffer.concat(idat), stride = width * bpp;
+  let raw;
+  for (let n = 1 << 16; ; n *= 2) {
+    raw = zlib.inflateSync(compressed.subarray(0, n), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    if (raw.length >= rows * (stride + 1) || n >= compressed.length) break;
+  }
+  const out = Buffer.alloc(rows * stride);
+  for (let y = 0; y < rows; y++) {
+    const filter = raw[y * (stride + 1)], line = y * (stride + 1) + 1, at = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? out[at + x - bpp] : 0, b = y ? out[at - stride + x] : 0, c = x >= bpp && y ? out[at - stride + x - bpp] : 0;
+      let p = 0;
+      if (filter === 1) p = a;
+      else if (filter === 2) p = b;
+      else if (filter === 3) p = (a + b) >> 1;
+      else if (filter === 4) { const e = a + b - c, ea = Math.abs(e - a), eb = Math.abs(e - b), ec = Math.abs(e - c); p = ea <= eb && ea <= ec ? a : eb <= ec ? b : c; }
+      out[at + x] = (raw[line + x] + p) & 255;
+    }
+  }
+  return { width, bpp, data: out };
 }
+
+/** Whether a screenshot draws something in the company name's place: its pixels are not all one colour. */
+function inked(png, name, scale) {
+  if (!name) return false;
+  const x0 = Math.floor(name.x * scale), x1 = Math.ceil((name.x + name.width) * scale), y0 = Math.floor(name.y * scale), y1 = Math.ceil((name.y + name.height) * scale);
+  const { width, bpp, data } = pngTop(png, y1);
+  const first = data.readUIntBE((y0 * width + x0) * bpp, bpp);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (data.readUIntBE((y * width + x) * bpp, bpp) !== first) return true;
+  return false;
+}
+
+/** Whether a PDF draws text: one of its streams, inflated, shows glyphs between BT and ET. */
+function pdfDrawsText(pdf) {
+  const s = pdf.toString('latin1');
+  for (const m of s.matchAll(/stream\r?\n/g)) {
+    const start = m.index + m[0].length;
+    try {
+      if (/\bBT\b[^]*?\bT[jJ]\b[^]*?\bET\b/.test(zlib.inflateSync(pdf.subarray(start, s.indexOf('endstream', start))).toString('latin1'))) return true;
+    } catch {}
+  }
+  return false;
+}
+
+// ---- The run ----
 
 function chrome() {
   const candidates = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', chromium.executablePath()];
@@ -247,62 +400,98 @@ function chrome() {
   return found;
 }
 
-phase('server');
-const browser = await chromium.launch({ executablePath: chrome() });
-console.log(`  ${browser.version()}`);
-const contexts = await Promise.all(MODES.map((m) => browser.newContext({ deviceScaleFactor: m.scale ?? 1, viewport: m.viewport })));
+// A browser takes one screenshot at a time, so captures run in up to 4 browsers at once, each
+// with a context per mode, and two workers per browser keep each one busy.
+const BROWSERS = Math.max(1, Math.min(4, os.availableParallelism()));
+const WORKERS = BROWSERS * 2;
+const browsers = await Promise.all(Array.from({ length: BROWSERS }, () => chromium.launch({ executablePath: chrome() })));
+console.log(`  ${browsers[0].version()}, ${BROWSERS} browsers`);
+const contexts = await Promise.all(browsers.map((b) => Promise.all(MODES.map((m) => b.newContext({ deviceScaleFactor: m.scale ?? 1, viewport: m.viewport })))));
+/** A worker's tabs: for each mode, the reference page and a page for Standard's. */
+async function openTabs(w) {
+  return Promise.all(contexts[w % BROWSERS].map(async (context, m) => ({
+    reference: await openTab(context, MODES[m], '/reference.html'),
+    standard: await openTab(context, MODES[m]),
+  })));
+}
 phase('browser launch');
+
+// The faster screenshot draws exactly what Playwright's does, and pngTop decodes it exactly.
+{
+  const tabs = await openTabs(0);
+  const off = [];
+  for (const { reference: tab } of tabs.filter((t) => !t.reference.mode.pdf)) {
+    const { bytes, state } = await captureReference(tab, docs[0].model);
+    const theirs = await tab.page.screenshot({ fullPage: true });
+    const top = pngTop(bytes, 200), full = PNG.sync.read(bytes);
+    const fullTop = Buffer.alloc(top.data.length);
+    for (let i = 0, j = 0; i < fullTop.length; i += top.bpp, j += 4) full.data.copy(fullTop, i, j, j + top.bpp);
+    if (differingPixels(bytes, theirs) || !fullTop.equals(top.data) || !state.name) off.push(tab.mode.id);
+  }
+  await Promise.all(tabs.flatMap((t) => [t.reference.page.close(), t.standard.page.close()]));
+  check('the captures are full-page screenshots pixel for pixel as Playwright takes them, and decode exactly', !off.length, off.join(', '));
+}
+phase('capture check');
+
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-parity-'));
-const results = Object.fromEntries(MODES.map((m) => [m.id, { differing: [], identicalPdfs: 0 }]));
+const results = Object.fromEntries(MODES.map((m) => [m.id, []]));
+const blank = [];
 const glyphFailed = new Set();
 const keepFailed = [];
 const colourFailed = [];
 
-/** Differing pixels between the reference capture and the page's. Screenshots that differ are saved. */
-async function compare(page, mode, ref, name, url, tmp) {
-  const got = await capture(page, mode, url);
-  if (mode.pdf) return { px: differingPdfPixels(ref, got, tmp), sameBytes: withoutDates(ref) === withoutDates(got) };
-  const px = differingPixels(ref, got);
-  if (px) {
-    const file = `${name}.${mode.id.replace(/\W+/g, '-')}`;
-    fs.writeFileSync(path.join(DIFFS, `${file}.reference.png`), ref);
-    fs.writeFileSync(path.join(DIFFS, `${file}.standard.png`), got);
-  }
-  return { px };
+/** How the page draws differently from the reference capture, or null. */
+async function differs(tab, ref, url) {
+  const { bytes } = await captureStandard(tab, url);
+  if (tab.mode.pdf) return samePdf(ref, bytes) ? null : { bytes };
+  const px = differingPixels(ref, bytes);
+  return px ? { bytes, px } : null;
+}
+/** Saves a capture that differs, to look at, and says how much it differs. */
+function saved(diff, tab, ref, name, tmp) {
+  const file = path.join(DIFFS, `${name}.${tab.mode.id.replace(/\W+/g, '-')}`);
+  const ext = tab.mode.pdf ? 'pdf' : 'png';
+  fs.writeFileSync(`${file}.reference.${ext}`, ref);
+  fs.writeFileSync(`${file}.standard.${ext}`, diff.bytes);
+  return tab.mode.pdf ? pdfPixels(ref, diff.bytes, tmp) : `${diff.px} px`;
 }
 
-// Captures wait on Chrome more than they use a core, so even a 4-core runner keeps 8 busy.
 let next = 0;
-await Promise.all(Array.from({ length: 8 }, async (_, w) => {
+await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
   const tmp = fs.mkdtempSync(path.join(tmpRoot, `w${w}-`));
-  const tabs = await Promise.all(contexts.map((c) => c.newPage()));
+  const tabs = await openTabs(w);
   while (next < docs.length) {
     const doc = docs[next++];
     const main = serve(doc.id, STANDARD, doc.model);
     const glyph = pages.get(main) === renderDocument(doc.model, glyphControl) ? null : serve(`${doc.id}.glyph`, glyphControl, doc.model);
-    for (const [m, mode] of MODES.entries()) {
-      const page = tabs[m];
-      const ref = await step(`reference ${mode.id}`, () => capture(page, mode, '/reference.html', doc.model));
-      const { px, sameBytes } = await step(`standard ${mode.id}`, () => compare(page, mode, ref, doc.id, main, tmp));
-      if (px) results[mode.id].differing.push(`${doc.id} (${px} px)`);
-      if (sameBytes) results[mode.id].identicalPdfs++;
+    for (const { reference, standard: tab } of tabs) {
+      const { id, pdf, scale } = tab.mode;
+      const { bytes: ref, state } = await step(`reference ${id}`, () => captureReference(reference, doc.model));
+      if (!(pdf ? pdfDrawsText(ref) : inked(ref, state.name, scale))) blank.push(`${doc.id} ${id}`);
+      const diff = await step(`standard ${id}`, () => differs(tab, ref, main));
+      if (diff) results[id].push(`${doc.id} (${saved(diff, tab, ref, doc.id, tmp)})`);
       // keep only matters where a page breaks, so its control is the PDF.
-      if (mode.pdf && (await step('control keep', () => compare(page, mode, ref, `${doc.id}.keep`, serve(`${doc.id}.keep`, keepControl, doc.model), tmp))).px) keepFailed.push(doc.id);
+      if (pdf && (await step('control keep', () => differs(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
       // The controls need one capture to fail, so they use the phone's, the smallest image. A
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
-      if (mode.id !== 'phone 390') continue;
-      if (glyph && (await step('control glyph', () => compare(page, mode, ref, `${doc.id}.glyph`, glyph, tmp))).px) glyphFailed.add(doc.id);
-      if ((await step('control colour', () => compare(page, mode, ref, `${doc.id}.colour`, serve(`${doc.id}.colour`, colourControl, doc.model), tmp))).px) colourFailed.push(doc.id);
+      if (id !== 'phone 390') continue;
+      if (glyph && (await step('control glyph', () => differs(tab, ref, glyph)))) glyphFailed.add(doc.id);
+      if (await step('control colour', () => differs(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
     }
   }
 }));
 phase('captures');
-await browser.close();
+await Promise.all(browsers.map((b) => b.close()));
 server.close();
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 
-for (const [id, r] of Object.entries(results)) {
-  check(`${id}: ${docs.length - r.differing.length} of ${docs.length} documents at 0 differing pixels${id.startsWith('pdf') ? `, ${r.identicalPdfs} PDFs byte-identical apart from dates` : ''}`, !r.differing.length, r.differing.slice(0, 8).join(', '));
+// ---- Results ----
+
+const screenshots = MODES.filter((m) => !m.pdf).length * docs.length;
+check(`every reference capture has a document in it: the company name's place in ${screenshots} screenshots is not one colour, and ${docs.length} PDFs draw text`, !blank.length, blank.slice(0, 8).join(', '));
+check('every file the pages asked for was served, the reference\'s from scripts/reference/', !notFound.size, [...notFound].join(', '));
+for (const [id, differing] of Object.entries(results)) {
+  check(id === 'pdf' ? `pdf: ${docs.length - differing.length} of ${docs.length} documents byte-identical, the dates Chrome stamps aside` : `${id}: ${docs.length - differing.length} of ${docs.length} documents at 0 differing pixels`, !differing.length, differing.slice(0, 8).join(', '));
 }
 const expected = docs.filter((d) => hasSubtotal(d.model)).map((d) => d.id);
 const unexpected = [...glyphFailed].filter((id) => !expected.includes(id));
@@ -315,8 +504,10 @@ check(`control, --bd-muted one unit off in style.css: the run fails (${colourFai
 phase('results');
 console.log(`  phases: ${phases.join(', ')}`);
 console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
-console.log(`  ${((performance.now() - started) / 1000).toFixed(1)} s${failed ? `; differing captures saved in ${path.relative(ROOT, DIFFS)}` : ''}`);
+console.log(`  ${((performance.now() - started) / 1000).toFixed(1)} s`);
 if (failed) {
+  console.log(`\nDiffering captures are saved in ${path.relative(ROOT, DIFFS)} (on GitHub, the run's document-diffs artifact).`);
+  if (results.pdf.length) console.log(pdftoppm ? 'Each differing PDF\'s pixels at 150 dpi are counted above.' : 'pdftoppm is not installed, so differing PDFs\' pixels were not counted: install poppler-utils (e.g. sudo apt-get install poppler-utils) and rerun, or run pdftoppm -r 150 -png on the saved PDFs to see them.');
   console.log(`\n${failed} document parity check(s) failed`);
   process.exit(1);
 }

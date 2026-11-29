@@ -1,7 +1,12 @@
 // Writes src/documents/standard/style.css: everything the app's CSS gives a document today, on
-// its own, so the Standard bundle draws the same without the app. It is cut from the sources so it
-// follows them: Tailwind's reset (preflight), the body rules documents inherit, the document block
-// of src/styles.css and Inter's @font-face rules, whose files the bundle serves from fonts/.
+// its own, so the Standard bundle draws the same without the app. It is cut from the app's
+// sources so the two stay one: Tailwind's reset (preflight), the body rules documents inherit, the
+// document block of src/styles.css and Inter's @font-face rules, whose files the bundle serves
+// from fonts/. The reference that npm run test:documents compares against reads none of these: it
+// draws with its own frozen copy of the app's CSS (scripts/reference/assets/). So a change to the
+// app's document look fails that test twice over, as a stale style.css and, once regenerated, as
+// Standard no longer drawing what the reference draws. When the app draws its documents from
+// Standard and these rules leave src/styles.css, style.css becomes the source and this script goes.
 // Usage: node scripts/make-standard-css.mjs   (npm run test:documents fails while it is stale)
 import fs from 'node:fs';
 import path from 'node:path';
