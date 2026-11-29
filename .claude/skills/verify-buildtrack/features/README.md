@@ -48,5 +48,6 @@ Keep implementation details out: only user paths, stable names, required state, 
 - [Notes: the Log](./notes-log.md): log a call on a job, see it on the customer's page, edit it, filter to decisions, delete it.
 - [Notes: the About](./notes-about.md): read a job's About, edit it, see both versions in History, write a first one on a person.
 - [Files](./files.md): attach a file to a bill, find it on the Files page under that bill, search, preview and download it, link it from a job's Files tab or a person's, company's or document's Files section, turn the plugin off.
+- [Customer documents](./documents.md): a proposal or invoice in its Document view, sealed in a frame, in light and dark; an edit reaching the document without a reload; Print / PDF.
 
-Not mapped yet (drive them from a snapshot, then add a file): Schedule, Bids, Bills, Job costs, People and Accounts, Documents, Reports, Settings → General, Appearance, Plugins, Agents, the search box (⌘K), printing a customer document.
+Not mapped yet (drive them from a snapshot, then add a file): Schedule, Bids, Bills, Job costs, People and Accounts, Documents, Reports, Settings → General, Appearance, Plugins, Agents, the search box (⌘K).
