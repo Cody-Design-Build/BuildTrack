@@ -12,7 +12,12 @@ export interface Key { id: string; bytes: Buffer }
 /** `current` seals and signs; every key in `all` opens and verifies. */
 export interface Keyring { current: Key; all: Key[] }
 
-export class KeyProblem extends Error {}
+/** `fix`: `server` when whoever runs BuildTrack must set the right key; `reconnect` when no key will open the row. */
+export class KeyProblem extends Error {
+  constructor(message: string, readonly fix: 'server' | 'reconnect' = 'server') {
+    super(message);
+  }
+}
 
 /** 32 random bytes, written as base64 (`openssl rand -base64 32`) or hex (`openssl rand -hex 32`). */
 function parseKey(name: string, raw: string): Key {
@@ -44,7 +49,7 @@ export function seal(ring: Keyring, company: string, provider: string, plain: st
 /** Opens a stored token. Throws when no key has that id, or when the value was changed or belongs to another company. */
 export function open(ring: Keyring, company: string, provider: string, sealed: string, keyId: string): string {
   const key = ring.all.find((k) => k.id === keyId);
-  if (!key) throw new KeyProblem('The Dropbox connection was saved with an encryption key this server no longer has. Disconnect and connect again.');
+  if (!key) throw new KeyProblem('The Dropbox connection was saved with an encryption key this server no longer has. Whoever runs BuildTrack sets that key again as FILES_TOKEN_KEY, or as FILES_TOKEN_KEY_PREVIOUS (docs/files.md). If the key is lost, disconnect and connect again.');
   const [iv, ct, tag] = sealed.split('.').map((s) => Buffer.from(s, 'base64url'));
   try {
     const d = createDecipheriv('aes-256-gcm', key.bytes, iv);
@@ -52,7 +57,7 @@ export function open(ring: Keyring, company: string, provider: string, sealed: s
     d.setAuthTag(tag);
     return Buffer.concat([d.update(ct), d.final()]).toString('utf8');
   } catch {
-    throw new KeyProblem('The stored Dropbox connection does not open with this server\'s key. Disconnect and connect again.');
+    throw new KeyProblem('The stored Dropbox connection does not open with this server\'s key. Disconnect and connect again.', 'reconnect');
   }
 }
 

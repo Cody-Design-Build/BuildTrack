@@ -1,6 +1,7 @@
 // /files/connected: where Dropbox sends an owner or admin back after they allow BuildTrack (by way
 // of api/dropbox/callback.js, which has no sign-in). This page has it: it posts Dropbox's code and
-// state to /api/files with the person's token, then goes back to Settings → Files.
+// state to /api/files with the person's token, then goes back to Settings → Files, or stays to show
+// the reply's warning when the connection it replaced couldn't be removed at Dropbox.
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/Layout';
@@ -22,7 +23,7 @@ export function Connected() {
     if (!hasFilesService || refused || !code || !state || sent.has(state)) return;
     sent.add(state);
     askFiles({ op: 'finish', code, state })
-      .then(() => navigate(SETTINGS, { replace: true }))
+      .then((r) => (r.warning ? setProblem(r.warning) : navigate(SETTINGS, { replace: true })))
       .catch((e: Error) => setProblem(e.message));
   }, [code, state, refused, navigate]);
 

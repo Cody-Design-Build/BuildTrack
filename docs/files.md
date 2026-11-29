@@ -35,15 +35,17 @@ The root namespace is stored in `file_connections.root_namespace`. If Dropbox an
 - The refresh token is sealed with AES-256-GCM under `FILES_TOKEN_KEY`, with the company and provider bound in as associated data. A value copied into another company's row does not open. `key_id` is a short hash of the key that sealed the row.
 - Members can read the row, because the server reads it with the person's own token and holds no Supabase secret key. Without `FILES_TOKEN_KEY`, the row is useless.
 - Each function instance keeps the access tokens it got in memory. It refreshes with 5 minutes left, and once more when Dropbox answers `expired_access_token`.
-- No reply from `/api/files` contains a Dropbox token, the app secret or the sealed value. No log line does either: the server removes anything that looks like a token from what Dropbox says before it logs it.
-- Every grant Dropbox gives is either stored or revoked. Connecting again revokes the grant it replaces. If anything fails after the code exchange (Dropbox, the state check or the database), the new grant is revoked.
+- No reply from `/api/files` contains a Dropbox token, the app secret or the sealed value. No log line does either: the server removes anything that looks like a token from what Dropbox says before it logs it or shows it.
+- If anything fails after the code exchange and before `connect_files` stores the row (Dropbox, the state check or the database), the new grant is revoked.
+- Connecting again revokes the grant it replaces. If that revoke fails (Dropbox is down, it refuses the app's secret, or the server lacks the key that sealed the old row), the old grant stays live at Dropbox, the server logs why, and `finish` replies with a `warning`. `/files/connected` shows it instead of going back to Settings: remove BuildTrack under Dropbox's connected apps, then connect again.
+- If reading the row back after `connect_files` fails, the server can't tell which grant is stored. It revokes neither and answers 503 `unconfirmed`, and Settings shows what is connected. The grant that isn't stored stays live at Dropbox until BuildTrack is removed under connected apps.
 - **Disconnect** revokes the current grant at Dropbox (`auth/token/revoke`), then deletes the row through `disconnect_files`. Tags and links stay. If the held access token has expired, the server refreshes it and revokes again. A grant Dropbox already refuses counts as revoked.
-- Disconnect deletes the row even when Dropbox can't be told. In that case (it is down, it refuses the app's secret, or the server can't open the row), the server logs why and Settings tells the admin to remove BuildTrack from Dropbox's connected apps.
+- Disconnect deletes the row even when Dropbox can't be told: it is down, it refuses the app's secret, the server can't open the row, or the server has no Dropbox app or a `FILES_TOKEN_KEY` that isn't valid. The server logs why, and Settings tells the admin to remove BuildTrack from Dropbox's connected apps. Only the database refusing `disconnect_files` keeps the row.
 - A revoke that fails is logged, without the token.
 
 The surest reset is to remove BuildTrack under connected apps in the Dropbox account's settings (dropbox.com/account/connected_apps). That ends every grant the app holds for the account, including any that BuildTrack failed to revoke.
 
-To rotate the key, move the old value to `FILES_TOKEN_KEY_PREVIOUS` and put a new one in `FILES_TOKEN_KEY`. Rows sealed with the old key still open, and new connections use the new one. Rotating does not answer a leak: an old copy of the row and the old key give a working token until that grant is revoked. After a leak, disconnect, then remove BuildTrack from Dropbox's connected apps.
+To rotate the key, move the old value to `FILES_TOKEN_KEY_PREVIOUS` and put a new one in `FILES_TOKEN_KEY`. Rows sealed with the old key still open, and new connections use the new one. If the key that sealed the row is missing, `status` returns `problem.fix: "server"`: whoever runs BuildTrack sets that key again, as either setting. Connecting again would leave the old grant live, because only that key opens it. Rotating does not answer a leak: an old copy of the row and the old key give a working token until that grant is revoked. After a leak, disconnect, then remove BuildTrack from Dropbox's connected apps.
 
 ## The OAuth state
 
@@ -64,19 +66,20 @@ BuildTrack does not use PKCE. Dropbox's OAuth guide offers the `code_verifier` t
 
 | `op` | Who | Does |
 |---|---|---|
-| `status` | any member | The connection, from the row and a live `users/get_current_account`. `problem` says when Dropbox no longer accepts it |
+| `status` | any member | The connection, from the row and a live `users/get_current_account`. `problem` says when Dropbox no longer accepts it, or when the server's Dropbox settings are missing or not valid |
 | `start` | owners and admins | The Dropbox authorize address, with a signed state |
-| `finish` | the person who started | Checks the state, exchanges the code, reads the account, seals the token, calls `connect_files`. Revokes the grant it replaced. If any step after the exchange fails, revokes the new grant |
+| `finish` | the person who started | Checks the state, exchanges the code, reads the account, seals the token, calls `connect_files`. Revokes the grant it replaced, or says in `warning` that it couldn't. If a step after the exchange fails before the row is stored, revokes the new grant |
 | `test` | any member | Reaches each chosen folder by id. Says which ones the account can no longer reach |
 | `folders` | owners and admins | A folder's subfolders by id (`''` is the top), every page |
 | `roots` | owners and admins | Looks up each chosen id, then calls `set_file_roots` |
-| `disconnect` | owners and admins | Revokes at Dropbox, then calls `disconnect_files`. `warning` says when Dropbox couldn't be told |
+| `disconnect` | owners and admins | Revokes at Dropbox, then calls `disconnect_files`, even without the server's Dropbox settings. `warning` says when Dropbox couldn't be told |
 
 The server parses each request into one of the operations in `src/files-server/api.ts`, with its fields checked, before anything runs. Any other `op`, including names every JavaScript object has such as `constructor`, gets a 400.
 
-Dropbox errors become BuildTrack's own sentences. Dropbox's text reaches people only as the `user_message` of a JSON error. The server logs everything else Dropbox says, with tokens removed.
+Dropbox errors become BuildTrack's own sentences. Dropbox's text reaches people only as the `user_message` of a JSON error, with tokens removed and cut to 300 characters. The server logs everything else Dropbox says, with tokens removed. A 200 answer that isn't JSON is logged the same way and reported as an answer BuildTrack couldn't read.
 
 - A 401 `expired_access_token` or `invalid_access_token` makes the server refresh once. If the refresh gets `invalid_grant`, or the fresh token is refused too, Dropbox no longer accepts the connection. `status` returns `problem.fix: "reconnect"`, and Settings offers owners and admins **Connect again**.
+- A row sealed with a key the server doesn't have, or Dropbox settings that are missing or not valid, return `problem.fix: "server"`. Settings shows the sentence, which names the setting, with **Try again** and no **Connect again**. The connection still shows, and owners and admins can still disconnect.
 - Anything that passes (Dropbox down, a rate limit, another refusal) returns `problem.fix: "retry"`. Settings shows the sentence, such as "Dropbox can't be reached right now", with **Try again**.
 - A 429 from the API or the token endpoint, with `Retry-After` up to 10 seconds, is waited out once. `Retry-After` can be seconds or an HTTP date.
 

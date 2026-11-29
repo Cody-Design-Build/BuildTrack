@@ -6,7 +6,7 @@
 // No PKCE: Dropbox's guide offers the code_verifier as the public client's stand-in for the app
 // secret, enabled by the "Allow public clients" switch, and never says a confidential client may
 // send both. The signed state (./crypto.ts) is what ties Dropbox's redirect to the person.
-import { busy, DropboxError, logDropbox, NOT_CONNECTED, retryAfter, UNREACHABLE, type DropboxApp } from './dropbox';
+import { busy, DropboxError, logDropbox, NOT_CONNECTED, readJson, retryAfter, UNREACHABLE, type DropboxApp } from './dropbox';
 import { readState, signState, type Keyring, type StatePayload } from './crypto';
 
 const AUTHORIZE = 'https://www.dropbox.com/oauth2/authorize';
@@ -59,7 +59,7 @@ async function token(app: DropboxApp, form: Record<string, string>, failed: (err
     } catch {
       throw new DropboxError('unavailable', UNREACHABLE);
     }
-    if (res.ok) return (await res.json()) as TokenReply;
+    if (res.ok) return readJson<TokenReply>(`oauth2/token (${form.grant_type})`, await res.text());
     if (res.status === 429) {
       const seconds = retryAfter(res);
       if (waited || seconds > 10) throw busy(seconds);

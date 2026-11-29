@@ -35,8 +35,9 @@ export class DropboxError extends Error {
 
 export const NOT_CONNECTED = 'Dropbox no longer accepts BuildTrack\'s connection (it was revoked, or the account lost access). An owner or admin can connect again in Settings → Files.';
 export const UNREACHABLE = 'Dropbox can\'t be reached right now. Try again in a minute.';
+export const UNREADABLE = 'Dropbox sent an answer BuildTrack couldn\'t read. Try again in a minute.';
 
-/** Removes anything that looks like a token from text Dropbox sent, before it is logged. */
+/** Removes anything that looks like a token from text Dropbox sent, before it is logged or shown. */
 const redact = (text: string) => text.replace(/\b(bearer|basic)\s+[^\s"',]+/gi, '$1 [removed]').replace(/[\w.~+=-]{24,}/g, '[removed]');
 /** Logs what Dropbox said that people won't see. */
 export const logDropbox = (where: string, status: number, text: string) => console.error(`[files] Dropbox ${where} answered ${status}: ${redact(text.slice(0, 500))}`);
@@ -94,8 +95,18 @@ const readError = async (res: Response): Promise<{ body: DropboxErrorBody; text:
   }
 };
 
-/** Dropbox's words for people: a JSON error's user_message, and nothing else it says. */
-const userMessage = (b: DropboxErrorBody) => (typeof b.user_message?.text === 'string' ? b.user_message.text : '');
+/** Dropbox's words for people: a JSON error's user_message, with tokens removed and at most 300 characters, and nothing else it says. */
+const userMessage = (b: DropboxErrorBody) => (typeof b.user_message?.text === 'string' ? redact(b.user_message.text).slice(0, 300) : '');
+
+/** A 200 answer's JSON. One that isn't JSON is logged, with tokens removed, and people get BuildTrack's own sentence. */
+export function readJson<T>(where: string, text: string): T {
+  try {
+    return (text ? JSON.parse(text) : null) as T;
+  } catch {
+    logDropbox(where, 200, text);
+    throw new DropboxError('unavailable', UNREADABLE);
+  }
+}
 
 /**
  * Calls an RPC route (`files/list_folder`) with JSON arguments and returns its JSON result.
@@ -116,10 +127,7 @@ export async function call<T>(s: Session, route: string, args?: unknown): Promis
     } catch {
       throw new DropboxError('unavailable', UNREACHABLE);
     }
-    if (res.ok) {
-      const text = await res.text();
-      return (text ? JSON.parse(text) : null) as T;
-    }
+    if (res.ok) return readJson<T>(route, await res.text());
     const { body, text } = await readError(res);
     const tag = body.error?.['.tag'] ?? '';
     if (res.status === 401 && (tag === 'expired_access_token' || tag === 'invalid_access_token')) {
