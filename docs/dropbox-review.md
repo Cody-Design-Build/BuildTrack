@@ -21,7 +21,7 @@ Paste as the app's description:
 
 ## Scopes
 
-Dropbox grants every scope the app has registered: BuildTrack's authorize link names none (`authorizeUrl` in `src/files-server/oauth.ts`). Each Dropbox route's scope is from Dropbox's API spec ([dropbox-api-spec](https://github.com/dropbox/dropbox-api-spec), `files.stone`, `users.stone`, `sharing.stone`). `scripts/dropbox-scopes.test.ts` checks this table against the server (see below).
+BuildTrack's authorize link names the registered scopes (`SCOPES` in `src/files-server/oauth.ts`), so Dropbox grants exactly those. Naming none would grant every scope the app has: if a team scope were ever ticked, a team admin connecting would get a token for the whole team, which BuildTrack can't use. Each Dropbox route's scope is from Dropbox's API spec ([dropbox-api-spec](https://github.com/dropbox/dropbox-api-spec), `files.stone`, `users.stone`, `sharing.stone`). `scripts/dropbox-scopes.test.ts` checks this table against the server (see below).
 
 | Scope | Ask for it? | What to tell Dropbox | Where in BuildTrack | Routes |
 |---|---|---|---|---|
@@ -62,7 +62,7 @@ Dropbox's developer guide says "Saved permission changes do not affect existing 
 `npm run test:agent` runs `scripts/dropbox-scopes.test.ts`. It reads every file under `src/files-server/`, every source file bundled into the three server functions (`scripts/server-functions.mjs`), and any other file in `src/` or `api/` that imports from `src/files-server/` beyond its types or names a Dropbox API host. In those files it finds each Dropbox route written as a string: a route such as `files/list_folder`, or a full or partial address with `/2/` in it. It fails when:
 
 - a route string can't be read whole, such as `` `files/${op}` `` or `'files/' + op`, or a `call()` whose route isn't written as a string;
-- the authorize link starts naming scopes, so Dropbox would no longer grant the registered set;
+- the authorize link names anything but the registered scopes, or a team scope;
 - the scopes in the table above differ from the list in `docs/self-hosting.md`;
 - the server names a route this table doesn't list under its scope, or a route whose scope the test doesn't know;
 - a row lists a route under the wrong scope;
