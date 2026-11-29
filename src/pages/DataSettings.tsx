@@ -1,6 +1,7 @@
 // Settings → Data: what the data holds, backups, and starting over with the sample data.
 import { useRef, useState } from 'react';
-import { useStore, parseDb, KEY } from '../store';
+import { useStore, KEY } from '../store';
+import { readBackup } from '../seed';
 import type { Db } from '../data';
 import { installedPlugins } from '../plugins/registry';
 import { cloud } from '../cloud';
@@ -76,8 +77,7 @@ function DataCard() {
   };
   const restore = async (f: File) => {
     try {
-      const next = parseDb(await f.text());
-      if (!Array.isArray(next.people) || !Array.isArray(next.accounts) || !Array.isArray(next.jobs)) throw new Error('not a backup');
+      const next = readBackup(await f.text());
       if (!confirm(cloud ? 'Replace all of your company’s data, for everyone on the team, with this backup?' : 'Replace all current data with this backup?')) return;
       update(() => next);
       setNote('Backup restored.');

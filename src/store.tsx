@@ -11,8 +11,8 @@ import { uid, initials, colorFor } from './model';
 
 export const KEY = 'buildtrack-db-v6';
 
-/** Reads saved data or a backup file (see readyDb in seed.ts). */
-export function parseDb(raw: string): Db {
+/** Reads this browser's saved data (see readyDb in seed.ts; a backup file goes through readBackup). */
+function parseDb(raw: string): Db {
   const saved = JSON.parse(raw);
   // Data from the days before go-live can't be converted any more: this browser starts over
   // with the sample data (loadLocal), and such a backup isn't restored.
