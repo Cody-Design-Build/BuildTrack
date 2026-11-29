@@ -7,8 +7,9 @@
 // and the template; this service reads no records), or by the Dropbox id BuildTrack stored for it.
 // A stored id wins whatever the folder is called now and wherever it is inside the chosen folders,
 // so a job renamed in BuildTrack, or its folder renamed or moved in Dropbox, keeps its folder. A
-// stored id outside the chosen folders (moved out, or deleted: the two look the same) is refused
-// as Outside, and nothing is made in its place: making a new one is the person's choice.
+// stored id outside the chosen folders (moved out, or deleted: the two look the same), or one that
+// is a chosen folder itself, is refused as Outside, and nothing is made in its place: making a new
+// one is the person's choice.
 //
 // Every name goes through ./names.ts before anything is written. A folder found or chosen that
 // the browser names as another job's (`others`) is refused before anything is listed or made in
@@ -35,7 +36,7 @@
 // the person's allowance (./throttle.ts), and the folders it would make come out of FOLDER_BURST
 // below, all or none, before anything is written.
 import type { Folder, JobFolderReply, Roots, WantedFolder } from './api';
-import { confined, inside, lookup, Outside, resolveRoots, type Meta } from './confine';
+import { confined, inside, isChosen, lookup, Outside, resolveRoots, type Meta } from './confine';
 import { call, DropboxError, type Session } from './dropbox';
 import { childPath, findSubfolder, nameProblem } from './names';
 import { slowDown } from './throttle';
@@ -78,19 +79,24 @@ async function foldersIn(s: Session, folder: string): Promise<Found[]> {
 
 /**
  * Folders one person's `jobFolder` may make: FOLDER_BURST at once, then FOLDERS_PER_SECOND, all of
- * a request's or none. 120 at once is an owner making folders for six new jobs with twenty
- * subfolders each within a minute; then one every 2 seconds, 30 a minute, as many as New folder
- * (`mkdir`, one folder a request at 30 requests a minute) lets a looping member make.
+ * a request's or none. 126 at once is an owner making folders for six new jobs, each the job's own
+ * folder and twenty subfolders, one straight after another; then one every 2 seconds, 30 a minute,
+ * as many as New folder (`mkdir`, one folder a request at 30 requests a minute) lets a looping
+ * member make.
  */
-export const FOLDER_BURST = 120;
+export const FOLDER_BURST = 6 * (1 + 20);
 export const FOLDERS_PER_SECOND = 0.5;
 
 const otherJobs = (name: string) => new UploadProblem(409, 'other_jobs_folder', `“${name}” is already another job's folder in BuildTrack. Two jobs never share a folder.`);
 
-/** The folder with this id, read now and then checked against the folders chosen now (./confine.ts), or Outside. */
+/**
+ * The folder with this id, read now and then checked against the folders chosen now (./confine.ts),
+ * or Outside. A job's folder is inside a chosen folder, never one of them: a chosen folder gets the
+ * same refusal after the same calls, so it reveals nothing new.
+ */
 async function confirmed(s: Session, roots: Roots, id: string): Promise<Meta & { id: string }> {
-  const { meta } = await confined(s, roots, id);
-  if (meta['.tag'] !== 'folder' || !meta.id || !meta.path_display) throw new Outside();
+  const { meta, resolved } = await confined(s, roots, id);
+  if (meta['.tag'] !== 'folder' || !meta.id || !meta.path_display || isChosen(resolved, meta.path_lower)) throw new Outside();
   return meta as Meta & { id: string };
 }
 

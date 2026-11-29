@@ -76,6 +76,8 @@ export interface RecordFolder {
   folderId: string;
   lastPath: string;
   subfolders: Record<string, string>;
+  /** When the job was linked to this folder (ISO), to tell which of two jobs keeps a folder both were linked to (folderShare). Missing on links saved before it was kept: those count as earliest. */
+  linked?: string;
 }
 
 /** One subfolder of a template: `id` stays when its name changes, so record folders keep pointing at the right Dropbox folder. */

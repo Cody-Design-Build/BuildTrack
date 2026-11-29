@@ -181,6 +181,11 @@ let run = await companyCheck(db);
   check(moved.r.status === 200 && moved.text === deleted.text && moved.text === aFile.text && moved.calls === deleted.calls && moved.calls === aFile.calls,
     `a folder moved out, an id Dropbox doesn't have and a private file get the same answer after the same calls (${moved.text})`);
   check(!replies.some((x) => /Private|payroll\.pdf|697 Ridge/.test(x)), 'no reply names anything outside the chosen folders');
+  // a job's folder is inside a chosen folder, never one: a stored id that is Jobs itself is refused the same way
+  const routes = (calls: string) => calls.split('\n').map((c) => c.split(' ')[0]).join();
+  const chosen = await out('id:jobs');
+  check(chosen.r.status === 200 && chosen.text === moved.text && routes(chosen.calls) === routes(moved.calls),
+    `a chosen folder asked about as a job's folder gets the same answer as one outside, after the same calls (${chosen.text}; ${routes(chosen.calls)})`);
   const inside = await out('id:market');
   check(inside.calls.split('\n').length === 4, `one folder inside costs its lookup, the two chosen folders and one page: 4 calls (${inside.calls.split('\n').map((c) => c.split(' ')[0]).join(', ')})`);
   const bad = [{ op: 'check' }, { op: 'check', folders: [] }, { op: 'check', folders: ['/Jobs/1448 Elm'] }, { op: 'check', folders: ['id:elm/../x'] }, { op: 'check', folders: Array.from({ length: CHECK_MAX + 1 }, (_, n) => `id:f${n}`) }];

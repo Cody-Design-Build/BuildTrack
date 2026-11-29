@@ -9,7 +9,7 @@ import { useStoreOf } from '../../store';
 import type { Job } from '../../data';
 import type { Folder, ListReply } from '../../files-server/api';
 import { askFiles, FilesFailure, hasFilesService, useListing } from './client';
-import { distinctFolderName, folderName, folderOwner, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, otherJobsFolders, saveJobFolder, seenJobFolder, subfoldersFound, subfolderStates, suggestFolders, whyNotFolderName, whyNotLinkJobFolders, whyNotSaveJobFolder } from './folders';
+import { distinctFolderName, folderName, folderOwner, folderShare, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, otherJobsFolders, saveJobFolder, seenJobFolder, subfoldersFound, subfolderStates, suggestFolders, whyNoDistinctName, whyNotFolderName, whyNotLinkJobFolders, whyNotSaveJobFolder } from './folders';
 import { sameName } from '../../files-server/names';
 import type { FilesDb, FolderTemplate, RecordFolder } from './types';
 import { FoldersView } from './FoldersView';
@@ -170,9 +170,20 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
   );
 }
 
-/** The job's folder: where it is, its template subfolders (there, renamed or missing), and the folder to browse. */
+/**
+ * The job's folder: where it is, its template subfolders (there, renamed or missing), and the folder
+ * to browse. When the folder is also another job's and that job keeps it (folderShare), the folder
+ * check offers this job a folder of its own, named for it, with the Jobs folder's path read to keep
+ * the whole path within Dropbox's limit.
+ */
 function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolder; template?: FolderTemplate }) {
   const { db, update } = useStoreOf<FilesDb>();
+  const away = folderShare(db, job)?.keeps === false;
+  const top = useListing(away ? '' : null);
+  const parent = top?.reply?.roots.find((r) => r.kind === 'jobs')?.folder.path ?? '';
+  const own = !away || (!top?.reply && !top?.failure) ? undefined
+    : !template ? { name: '', why: 'There\'s no job folder template. An owner or admin sets one in Settings → Files.' }
+    : { name: distinctFolderName(db, template, job, [], parent), why: whyNoDistinctName(db, template, job, [], parent) };
   const [home, setHome] = useState<{ reply?: ListReply; failure?: FilesFailure }>();
   const [tries, setTries] = useState(0);
   const { make, busy, failure, clash } = useJobFolder(job, template, folder);
@@ -207,7 +218,7 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
             ))}
           </ul>
         )}
-        <FolderCheck job={job} folder={folder} template={template} listing={listing} busy={busy} onMake={(skip) => void again(false, undefined, skip)} />
+        <FolderCheck job={job} folder={folder} template={template} listing={listing} busy={busy} onMake={(skip) => void again(false, undefined, skip)} own={own} onMakeOwn={(name) => void again(true, name)} />
         {gone && (
           <div role="alert" className="space-y-2 rounded-md border border-[var(--warning)] p-3">
             <p>This job's folder isn't in the chosen Dropbox folders any more: it was moved out of them or deleted in Dropbox. Move it back into the Jobs folder in Dropbox and try again, or make a new folder for the job.</p>

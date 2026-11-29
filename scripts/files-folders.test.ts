@@ -8,7 +8,8 @@ import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import type { JobFolderReply } from '../src/files-server/api';
 import { LOOKUP_BURST, LOOKUPS_PER_SECOND, Throttle } from '../src/files-server/throttle';
 import { FOLDER_BURST, FOLDERS_PER_SECOND } from '../src/files-server/folders';
-import { nameProblem } from '../src/files-server/names';
+import { nameProblem, PATH_MAX } from '../src/files-server/names';
+import * as Rules from '../src/plugins/files/folders';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox } from './fake-dropbox';
 import { onward } from '../api/dropbox/callback.js';
@@ -229,6 +230,10 @@ let lincoln: JobFolderReply;
   check(fresh.status === 200 && fresh.body.made === true && fresh.body.folder.id !== lincoln.folder.id, 'asked without the stored id (the person chose to make a new one), a new folder is made in Jobs');
   const elsewhere = await ask('member', { op: 'jobFolder', name: 'x', folder: 'id:private', subfolders: wanted() });
   check(elsewhere.status === 404 && elsewhere.body.error === 'outside', 'a stored id that was never inside the chosen folders is refused the same way');
+  const items = office.items.length, n = dbx.calls.length;
+  const chosen = await ask('member', { op: 'jobFolder', name: 'x', folder: 'id:jobs', subfolders: wanted() });
+  check(chosen.status === 404 && chosen.body.error === 'outside' && chosen.body.error_description === elsewhere.body.error_description && office.items.length === items && !routesSince(n).includes('files/create_folder_v2') && !routesSince(n).includes('files/list_folder'),
+    `a stored id that is a chosen folder itself (Jobs) is refused the same way, and nothing is listed or made in it (${chosen.status}, ${routesSince(n).join(', ')})`);
 }
 
 // ---------- What can't be made ----------
@@ -291,11 +296,9 @@ let lincoln: JobFolderReply;
   throttle = new Throttle(); lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND); folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
   // an owner makes folders for six new jobs in a minute, twenty subfolders each
   const burst: number[] = [];
-  for (let i = 0; i < 6; i++) {
-    clock += 8000;
-    burst.push((await ask('admin', { op: 'jobFolder', name: `New job ${i}`, subfolders: subs })).status);
-  }
-  check(burst.every((x) => x === 200), `an owner making six new jobs' folders with twenty subfolders each in a minute is never refused (${burst.join(', ')})`);
+  // one after another as fast as they click (each request here is 2 seconds after the last): 6 × (the job's folder + 20)
+  for (let i = 0; i < 6; i++) burst.push((await ask('admin', { op: 'jobFolder', name: `New job ${i}`, subfolders: subs })).status);
+  check(burst.every((x) => x === 200) && FOLDER_BURST === 6 * 21, `an owner making six new jobs' folders with twenty subfolders each, one straight after another, is never refused (${burst.join(', ')}; FOLDER_BURST ${FOLDER_BURST})`);
   // a member looping new names, one request every 2 seconds, for five minutes
   const perMinute: number[] = [], callsPerMinute: number[] = [];
   for (let m = 0; m < 5; m++) {
@@ -399,6 +402,40 @@ const job = (id: string) => db.jobs.find((j) => j.id === id)!;
   const sameName = { ...twin, name: '2243 Lincoln Way' };
   check(distinctFolderName(first, t, sameName, ['2243 Lincoln Way']) === `2243 Lincoln Way - ${sameName.start}`, 'and its start date when its name adds nothing');
   check(jobFolderRequest(t, twin, undefined, false, { name: distinct }).name === distinct, 'and is asked for by that name');
+
+  // a name that would take the folder's path past Dropbox's limit: the job's own name is shortened, and kept distinct
+  const ok = (f: () => boolean) => { try { return f(); } catch (e) { console.log(`  · ${e}`); return false; } };
+  const long = { ...twin, name: 'Kitchen, two baths and the back porch for the Hendersons, phase two of three, with the new garage and the studio over it, as agreed at the site in the spring with everyone there and signed' };
+  const deep = '/Jobs/Active clients/Residential/2026/North of the river';
+  const own = Rules.distinctFolderName(first, t, long, ['2243 Lincoln Way'], deep);
+  check(ok(() => !!own && `${deep}/${own}`.length <= PATH_MAX && own.startsWith('2243 Lincoln Way - Kitchen, two baths') && own.endsWith('…') && !nameProblem(own)),
+    `a suffix that would pass Dropbox's ${PATH_MAX} characters is shortened to fit (${`${deep}/${own}`.length}: “${own}”)`);
+  const longer = { ...long, id: 'j12c', name: `${long.name} B` };
+  const second = Rules.distinctFolderName(first, t, longer, ['2243 Lincoln Way', own], deep);
+  check(ok(() => !!second && second !== own && `${deep}/${second}`.length <= PATH_MAX), `two long names that shorten alike still get different folders (“${second}”)`);
+  const deeper = `/${'Clients '.repeat(30).trim()}`;
+  check(ok(() => Rules.distinctFolderName(first, t, long, [], deeper) === '' && /shorter/.test(Rules.whyNoDistinctName(first, t, long, [], deeper))),
+    `a Jobs folder so deep that no suffix fits: no Make button, and what to shorten (${ok(() => !!Rules.whyNoDistinctName) ? Rules.whyNoDistinctName(first, t, long, [], deeper) : 'none'})`);
+}
+
+// ---------- Link existing jobs: what was saved, when the data changed while the folders were read ----------
+{
+  const ok = (f: () => boolean) => { try { return f(); } catch (e) { console.log(`  · ${e}`); return false; } };
+  const f = (id: string, name: string) => ({ id, name, path: `/Jobs/${name}` });
+  const pairs = [{ job: job('j12'), folder: f('id:k1', '2243 Lincoln Way') }, { job: job('j11'), folder: f('id:k2', '1448 Elm Street') }, { job: job('j8'), folder: f('id:k3', '538 Market') }];
+  // while the dialog read the chosen folders, someone else linked 2243 Lincoln to another folder, and 538 Market's folder to another job
+  const meanwhile = linkJobFolders(linkJobFolders(db, [{ job: job('j12'), folder: f('id:k9', 'Lincoln') }]), [{ job: job('j1'), folder: pairs[2].folder }]);
+  check(linkJobFolders(meanwhile, pairs) === meanwhile, 'the batch as the dialog chose it is refused whole by the data as it is now');
+  const done = ok(() => !!Rules.linkExistingJobs) ? Rules.linkExistingJobs(meanwhile, pairs) : undefined;
+  check(ok(() => done!.linked.map((p) => p.job.id).join() === 'j11' && jobFolderOf(done!.db, job('j11'))?.folderId === 'id:k2' && jobFolderOf(done!.db, job('j12'))?.folderId === 'id:k9' && done!.refused.length === 2),
+    `Link saves the jobs it still can and none it can't (${done?.linked.map((p) => p.job.name).join(', ')} linked; ${done?.refused.map((r) => r.why).join(' ')})`);
+  const said = done && Rules.linkReport(done, ['Old Barn: Dropbox can\'t be reached right now.']);
+  check(ok(() => /^Linked 1 job\./.test(said!.problem) && /2243 Lincoln - Remodel has a folder already/.test(said!.problem) && /538 Market.*already the folder of/.test(said!.problem) && /Old Barn/.test(said!.problem)),
+    `it says what was linked and why each other one wasn't (“${said?.problem}”)`);
+  const none = ok(() => !!Rules.linkExistingJobs) ? Rules.linkExistingJobs(meanwhile, [pairs[0]]) : undefined;
+  check(ok(() => none!.db === meanwhile && /^Nothing was linked/.test(Rules.linkReport(none!, []).problem)), `when nothing could be saved it says so, not “Linked” (“${none && Rules.linkReport(none, []).problem}”)`);
+  const all = ok(() => !!Rules.linkExistingJobs) ? Rules.linkExistingJobs(db, pairs) : undefined;
+  check(ok(() => all!.linked.length === 3 && Rules.linkReport(all!, []).problem === '' && /^Linked 3 jobs\./.test(Rules.linkReport(all!, []).note)), 'and when everything was saved it says how many');
 }
 
 // ---------- Subfolders found when a job is linked, so a template rename follows them ----------
@@ -427,6 +464,39 @@ const job = (id: string) => db.jobs.find((j) => j.id === id)!;
   check(/\{address\}/.test(whyNotFolderName(t, { ...job('j12'), address: '' })) && whyNotFolderName(t, job('j12')) === '', 'a job whose template name comes out empty says what to fill in');
   const sub = putTemplate(db, { ...t, subfolders: [...t.subfolders, { id: 'new-1', name: 'Permits', holds: '' }, { id: 'new-2', name: 'Plans 2', holds: '' }] });
   check(jobTemplate(sub)!.subfolders.slice(-2).map((f) => f.id).join() === 'permits,plans-2', 'a new template subfolder gets its id from its name when it is saved');
+}
+
+// ---------- Joiners where a script spells with them, and the other invisible characters ----------
+{
+  const ZWNJ = '\u200C', ZWJ = '\u200D', VS16 = '\uFE0F';
+  const spelled: [string, string][] = [
+    ['Persian خانه‌ها (houses)', `خانه${ZWNJ}ها`],
+    ['Persian می‌خواهم (I want)', `می${ZWNJ}خواهم`],
+    ['Sinhala ශ්‍රී (Sri)', `ශ්${ZWJ}රී`],
+    ['Hindi half form क्‍ष', `क्${ZWJ}ष`],
+    ['Hindi visible virama क्‌ष', `क्${ZWNJ}ष`],
+    ['Malayalam കാര്‍ത്തിക (chillu inside a word)', `കാര്${ZWJ}ത്തിക`],
+    ['Malayalam ക്‌ക (no conjunct)', `ക്${ZWNJ}ക`],
+    ['Persian in a file name', `2243 Lincoln - خانه${ZWNJ}ها.pdf`],
+  ];
+  const takenBad = spelled.filter(([, n]) => nameProblem(n));
+  check(!takenBad.length, `joiners between two letters of a script that spells with them are taken (${takenBad.map(([w]) => w).join(', ') || spelled.map(([w]) => w).join(', ')})`);
+  const stray: [string, string][] = [
+    ['at the start', `${ZWNJ}خانه`], ['at the end', `خانه${ZWNJ}`], ['at the end of a Malayalam word (old chillu)', `ന്${ZWJ}`], ['doubled', `خانه${ZWNJ}${ZWNJ}ها`],
+    ['between Latin letters (German Auf‌lage)', `Auf${ZWNJ}lage`], ['Persian letter then Latin', `خانه${ZWNJ}a`], ['Latin then Devanagari', `a${ZWJ}क`], ['before a space', `خانه${ZWNJ} ها`], ['after a space', `خانه ${ZWNJ}ها`],
+    ['before a dot', `خانه${ZWNJ}.pdf`], ['between two scripts that use them', `क्${ZWJ}ര`], ['between digits', `1${ZWNJ}2`], ['© ZWJ ™', `Smith ©${ZWJ}™`], ['emoji ZWJ ©', `👩${ZWJ}©`], ['© ZWJ emoji', `©${ZWJ}👩`],
+  ];
+  const strayTaken = stray.filter(([, n]) => !/invisible/.test(nameProblem(n) ?? ''));
+  check(!strayTaken.length, `joiners anywhere else are refused (${strayTaken.map(([w]) => w).join(', ') || stray.map(([w]) => w).join(', ')})`);
+  const hidden: [string, string][] = [['U+200E', '\u200E'], ['U+200F', '\u200F'], ['U+061C', '\u061C'], ['U+2061', '\u2061'], ['U+2062', '\u2062'], ['U+2063', '\u2063'], ['U+2064', '\u2064'], ['U+034F', '\u034F'], ['U+180E', '\u180E'], ['U+3164', '\u3164'], ['U+E0000', '\u{E0000}'], ['U+E0041', '\u{E0041}'], ['U+E007F', '\u{E007F}'], ['U+FE0F', VS16]];
+  const passing = hidden.filter(([, c]) => [`Pl${c}ans`, `${c}Plans`, `plan${c}.pdf`].some((n) => !nameProblem(n)));
+  check(!passing.length, `the other invisible characters are refused, at the start, inside and before an extension (${passing.map(([w]) => w).join(', ') || 'all'})`);
+  const emoji: [string, string][] = [['❤️ with its selector', `Job ❤${VS16}`], ['🏳️‍🌈', `🏳${VS16}${ZWJ}🌈`], ['👩‍⚕️', `👩${ZWJ}⚕${VS16} nurse.jpg`], ['👁️‍🗨️', `👁${VS16}${ZWJ}🗨${VS16}`], ['🧑‍🦰', `🧑${ZWJ}🦰`], ['keycap #️⃣', `#${VS16}\u20E3 Lot`], ['©️ as an emoji', `©${VS16} 2026`]];
+  const emojiBad = emoji.filter(([, n]) => nameProblem(n));
+  check(!emojiBad.length, `emoji with their selector and joiners are still taken (${emojiBad.map(([w]) => w).join(', ') || 'all'})`);
+  const lone: [string, string][] = [['after a letter', `Plans${VS16}`], ['after a digit', `Lot 1${VS16}`], ['doubled after an emoji', `❤${VS16}${VS16}`]];
+  const loneTaken = lone.filter(([, n]) => !nameProblem(n));
+  check(!loneTaken.length, `a variation selector that doesn't follow an emoji is refused (${loneTaken.map(([w]) => w).join(', ') || 'all'})`);
 }
 
 console.log(`\n${passed} ✓, ${failed} ✗`);

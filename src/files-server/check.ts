@@ -6,7 +6,8 @@
 // Only inside the chosen folders, as ./confine.ts does it: every folder is looked up by id first,
 // then the chosen folders (after the items, never alongside them), and a folder is listed only when
 // its path is inside one; every entry listed is checked against them too. A folder outside, one
-// Dropbox doesn't have and an id that isn't a folder all get `outside` after the same one call.
+// Dropbox doesn't have, an id that isn't a folder and a chosen folder itself (a job's folder is
+// inside one, never one) all get `outside` after the same one call.
 //
 // Dropbox calls, with R chosen folders and k folders asked about (at most CHECK_MAX): k lookups,
 // R for the chosen folders, and one page of list_folder for each folder inside: at most 2k + R.
@@ -14,7 +15,7 @@
 // one from an allowance of its own (CHECK_BURST below), which nothing else draws on. Folders it has
 // no room for come back `later`, with how many seconds until there is.
 import { CHECK_MAX, type CheckReply, type DropboxEntry, type FolderLook, type Roots } from './api';
-import { inside, lookup, resolveRoots, type Meta } from './confine';
+import { inside, isChosen, lookup, resolveRoots, type Meta } from './confine';
 import { call, type Session } from './dropbox';
 import { shown } from './browse';
 
@@ -45,7 +46,8 @@ export async function checkFolders(s: Session, roots: Roots, ids: string[], allo
   const resolved = await resolveRoots(s, roots);
   const looks = await Promise.all(now.map(async (id, n): Promise<FolderLook> => {
     const m = metas[n];
-    const root = m && m.id === id && m['.tag'] === 'folder' ? inside(resolved, m.path_lower) : undefined;
+    // a job's folder is inside a chosen folder, never one: a chosen folder is refused like one outside
+    const root = m && m.id === id && m['.tag'] === 'folder' && !isChosen(resolved, m.path_lower) ? inside(resolved, m.path_lower) : undefined;
     if (!m || !root) return { id, state: 'outside' };
     const page = await call<ListPage>(s, 'files/list_folder', { path: id, limit: CHECK_ENTRIES });
     // listed after the chosen folders were read: an entry moved out meanwhile is left out
