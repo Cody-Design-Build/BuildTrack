@@ -318,14 +318,15 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   check(!dbx.linked(personal.account_id), 'connecting another account revokes the grant it replaces');
   check(JSON.stringify(c.roots) === '{}', 'connecting another account starts the folders over');
   check(rowOf(A)!.root_namespace === '2000' && rowOf(A)!.team_id === 'dbtid:T1', 'the team space\'s root namespace is stored with the connection');
-  const connectCalls = callsSince(before).length; // the new token's own get_current_account, before the root is known
+  const connectRoutes = callsSince(before).map((x) => x.route).join(); // the new token's own get_current_account, before the root is known, and revoking the grant it replaced
+  const connectCalls = callsSince(before).length;
   const top = await ask('admin', { op: 'folders' });
   check(top.body.folders.map((f: any) => f.name).join() === 'Office Admin,Team Jobs', 'the picker lists the team space: team folders beside the member\'s own folder');
   check((await ask('admin', { op: 'roots', roots: { jobs: 'id:teamjobs' } })).body.connection.roots.jobs.path === '/Team Jobs', 'a team folder can be the Jobs root');
   await ask('member', { op: 'test' });
   const sinceConnect = callsSince(before).slice(connectCalls);
   const routes = new Set(sinceConnect.map((x) => x.route));
-  check(connectCalls === 1 && routes.size >= 3 && sinceConnect.every((x) => x.headers['dropbox-api-path-root'] === JSON.stringify({ '.tag': 'root', root: '2000' })),
+  check(connectRoutes === 'users/get_current_account,auth/token/revoke' && routes.size >= 3 && sinceConnect.every((x) => x.headers['dropbox-api-path-root'] === JSON.stringify({ '.tag': 'root', root: '2000' })),
     `a team space sends the path-root header on every call after connecting (${sinceConnect.length} calls: ${[...routes].join(', ')})`);
   teamSpace.rootNs = '2500'; // the team was moved to a new team space: Dropbox answers 422 with the new root
   const moved = await ask('admin', { op: 'folders', folder: 'id:teamjobs' });

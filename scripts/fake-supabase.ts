@@ -47,7 +47,7 @@ export class FakeSupabase {
 
   rpc(fn: string, args?: Record<string, unknown>): Promise<Result> {
     if (fn === 'save_records') return Promise.resolve(this.saveRecords(args as never));
-    if (fn in FILE_FUNCTIONS) return Promise.resolve(FILE_FUNCTIONS[fn](this, (args ?? {}) as Record<string, unknown>));
+    if (Object.hasOwn(FILE_FUNCTIONS, fn)) return Promise.resolve(FILE_FUNCTIONS[fn](this, (args ?? {}) as Record<string, unknown>));
     return Promise.resolve({ data: this.rpcs(fn, args), error: null });
   }
 

@@ -6,12 +6,19 @@
 // and admins connect, choose folders and disconnect (supabase/migrations/…_file_connections.sql).
 // The server holds no Supabase secret key. It opens the stored refresh token with FILES_TOKEN_KEY
 // (./crypto.ts), and no reply ever holds a Dropbox token, the app secret or the stored value.
+//
+// The request body is parsed into one FilesRequest before anything runs (parseRequest), and only
+// an operation's own reply is ever serialised.
+//
+// Every grant Dropbox gives is either stored or revoked: finish revokes the new one if it isn't
+// stored and the one it replaced if it is, and Disconnect revokes the current one. A revoke that
+// fails is logged; Disconnect then removes the row anyway and tells the admin.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type RootKind, type Roots, type Space, type StatusReply } from './api';
+import { ROOT_KINDS, type Connection, type DisconnectReply, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
-import { accessToken, currentAccount, DropboxError, folderById, forget, remember, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
-import { authorizeUrl, exchange, redirectFor, revoke, whyNotState } from './oauth';
+import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
+import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
 
 export interface FilesEnv extends AgentEnv {
   dropboxAppKey?: string;
@@ -70,12 +77,23 @@ async function readRow(c: Ctx): Promise<Row | undefined> {
   return (data as Row[] | null)?.[0];
 }
 
-const sessionOf = (c: Ctx & { app: DropboxApp; ring: Keyring }, row: Row): Session => ({
-  app: c.app,
-  cacheKey: sessionKey(c.me.company.id, PROVIDER, row.refresh_token),
-  refreshToken: open(c.ring, c.me.company.id, PROVIDER, row.refresh_token, row.key_id),
-  root: row.root_namespace,
-});
+function sessionOf(c: Ctx & { app: DropboxApp; ring: Keyring }, row: Row): Session {
+  const cacheKey = sessionKey(c.me.company.id, PROVIDER, row.refresh_token);
+  return { app: c.app, cacheKey, refreshToken: open(c.ring, c.me.company.id, PROVIDER, row.refresh_token, row.key_id), root: rootFor(cacheKey, row.root_namespace) };
+}
+
+/** Revokes a grant, or logs why it couldn't (never the token). True when Dropbox no longer honours it. */
+async function revokeQuietly(what: string, session: () => Session): Promise<boolean> {
+  try {
+    await revoke(session());
+    return true;
+  } catch (e) {
+    console.error(`[files] Couldn't revoke ${what} at Dropbox: ${e instanceof Error ? e.message : String(e)}`);
+    return false;
+  }
+}
+
+const NOT_TOLD = 'BuildTrack is disconnected, but Dropbox couldn\'t be told to end the connection. To be sure it stops working, remove BuildTrack from the connected apps in your Dropbox settings (dropbox.com/account/connected_apps).';
 
 async function connected(c: Ctx): Promise<{ row: Row; s: Session }> {
   needApp(c);
@@ -114,17 +132,59 @@ async function status(c: Ctx, known?: Account): Promise<StatusReply> {
     const a = known ?? (await currentAccount(sessionOf(c, row)));
     return { configured: true, connection: { ...stored, account: { id: a.account_id, name: a.name.display_name, email: a.email }, space: spaceOf(a) } };
   } catch (e) {
-    if (e instanceof DropboxError || e instanceof KeyProblem) return { configured: true, connection: stored, problem: e.message };
+    if (e instanceof DropboxError || e instanceof KeyProblem) return { configured: true, connection: stored, problem: problemOf(e) };
     throw e;
   }
 }
 
+const problemOf = (e: DropboxError | KeyProblem): Problem =>
+  ({ message: e.message, fix: e instanceof KeyProblem || e.kind === 'auth' ? 'reconnect' : 'retry' });
+
 const bound = (c: Ctx, row: Row | undefined) => ({ c: c.me.company.id, u: String(c.me.claims.sub), r: redirectFor(c.origin), v: row?.updated_at ?? '' });
 
-const str = (v: unknown, name: string) => {
-  if (typeof v !== 'string' || !v || v.length > 2000) throw new Refused(400, 'invalid_request', `${name} is missing or not valid.`);
+// ---------- The request ----------
+
+const invalid = (message: string) => new Refused(400, 'invalid_request', message);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const FOLDER_ID = /^id:[\w-]+$/;
+const text = (v: unknown, name: string) => {
+  if (typeof v !== 'string' || !v || v.length > 2000) throw invalid(`${name} is missing or not valid.`);
   return v;
 };
+const folderId = (v: unknown) => {
+  if (typeof v !== 'string' || !FOLDER_ID.test(v)) throw invalid('A folder is chosen by its Dropbox id.');
+  return v;
+};
+
+/** The body as one FilesRequest, holding only its own fields, or a 400. Nothing else reaches an operation. */
+function parseRequest(raw: unknown): FilesRequest {
+  if (!isRecord(raw) || typeof raw.op !== 'string') throw invalid('Send one Files operation, as {"op": "status"}.');
+  switch (raw.op) {
+    case 'status':
+    case 'start':
+    case 'test':
+    case 'disconnect':
+      return { op: raw.op };
+    case 'finish':
+      return { op: 'finish', code: text(raw.code, 'The code from Dropbox'), state: text(raw.state, 'The state from Dropbox') };
+    case 'folders':
+      return { op: 'folders', folder: raw.folder === undefined || raw.folder === '' ? '' : folderId(raw.folder) };
+    case 'roots': {
+      if (!isRecord(raw.roots)) throw invalid('Choose the Jobs folder.');
+      const roots: Partial<Record<RootKind, string>> = {};
+      for (const [kind, id] of Object.entries(raw.roots)) {
+        if (!(ROOT_KINDS as readonly string[]).includes(kind)) throw invalid(`There's no ${kind} folder to choose.`);
+        if (id !== undefined && id !== null && id !== '') roots[kind as RootKind] = folderId(id);
+      }
+      if (!roots.jobs) throw invalid('Choose the Jobs folder.');
+      return { op: 'roots', roots };
+    }
+    default:
+      throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
+  }
+}
+
+// ---------- The operations ----------
 
 /** Each operation. Those for owners and admins check the role before they touch Dropbox. */
 const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => Promise<FilesReplies[O]> } = {
@@ -138,25 +198,30 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
 
   finish: async (c, req) => {
     needApp(c);
-    const code = str(req.code, 'The code from Dropbox');
-    const why = whyNotState(c.ring, str(req.state, 'The state from Dropbox'), bound(c, await readRow(c)), c.now());
+    const replaced = await readRow(c);
+    const why = whyNotState(c.ring, req.state, bound(c, replaced), c.now());
     if (why) throw new Refused(400, 'invalid_state', why);
-    const got = await exchange(c.app, code, redirectFor(c.origin));
-    if (!got.refresh_token) throw new Refused(502, 'no_refresh_token', 'Dropbox didn\'t give BuildTrack a lasting connection. Start again from Settings → Files.');
-    const { sealed, keyId } = seal(c.ring, c.me.company.id, PROVIDER, got.refresh_token);
-    const fresh: Session = { app: c.app, cacheKey: sessionKey(c.me.company.id, PROVIDER, sealed), refreshToken: got.refresh_token, root: null };
+    const got = await exchange(c.app, req.code, redirectFor(c.origin));
+    // Dropbox now holds a new grant: from here it is stored, or revoked
+    const { sealed, keyId } = seal(c.ring, c.me.company.id, PROVIDER, got.refresh_token ?? '');
+    const fresh: Session = { app: c.app, cacheKey: sessionKey(c.me.company.id, PROVIDER, sealed), refreshToken: got.refresh_token ?? '', root: null };
     remember(fresh.cacheKey, got.access_token, got.expires_in);
-    const account = await currentAccount(fresh);
-    const team = account.team?.id ?? null;
+    let stored = false;
     try {
-      await rpc(c, 'connect_files', { kind: PROVIDER, sealed_token: sealed, sealed_key: keyId, account: account.account_id, account_label: account.name.display_name, team, team_root: rootOf(account) });
-    } catch (e) {
-      // the database refused (the person is no longer an owner or admin): leave no live token behind
-      forget(fresh.cacheKey);
-      await revoke(c.app, got.access_token).catch(() => undefined);
-      throw e;
+      if (!got.refresh_token) throw new Refused(502, 'no_refresh_token', 'Dropbox didn\'t give BuildTrack a lasting connection. Start again from Settings → Files.');
+      const account = await currentAccount(fresh);
+      // another finish with this state may have connected while this one was at Dropbox
+      const late = whyNotState(c.ring, req.state, bound(c, await readRow(c)), c.now());
+      if (late) throw new Refused(400, 'invalid_state', late);
+      await rpc(c, 'connect_files', { kind: PROVIDER, sealed_token: sealed, sealed_key: keyId, account: account.account_id, account_label: account.name.display_name, team: account.team?.id ?? null, team_root: rootOf(account) });
+      // the row this finish wrote may already be overwritten by one that raced it: then that one's grant is the stored one
+      stored = (await readRow(c))?.refresh_token === sealed;
+      if (!stored) return status(c);
+      if (replaced) await revokeQuietly('the connection it replaced', () => sessionOf(c, replaced));
+      return status(c, account);
+    } finally {
+      if (!stored) await revokeQuietly('a new connection that wasn\'t stored', () => fresh);
     }
-    return status(c, account);
   },
 
   test: async (c) => {
@@ -181,8 +246,7 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
   folders: async (c, req) => {
     await needAdmin(c);
     const { s } = await connected(c);
-    const id = typeof req.folder === 'string' ? req.folder : '';
-    if (id && !/^id:[\w-]+$/.test(id)) throw new Refused(400, 'invalid_request', 'A folder is chosen by its Dropbox id.');
+    const id = req.folder ?? '';
     const folder: Folder = id ? await folderById(s, id) : { id: '', name: 'Dropbox', path: '' };
     return { folder, folders: await subfolders(s, id) };
   },
@@ -190,40 +254,31 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
   roots: async (c, req) => {
     await needAdmin(c);
     const { s } = await connected(c);
-    const asked = (req.roots ?? {}) as Record<string, unknown>;
-    const unknown = Object.keys(asked).filter((k) => !(ROOT_KINDS as readonly string[]).includes(k));
-    if (unknown.length) throw new Refused(400, 'invalid_request', `There's no ${unknown[0]} folder to choose.`);
-    if (typeof asked.jobs !== 'string' || !asked.jobs) throw new Refused(400, 'invalid_request', 'Choose the Jobs folder.');
     const roots: Roots = {};
     for (const kind of ROOT_KINDS) {
-      const id = asked[kind];
-      if (id === undefined || id === null || id === '') continue;
-      if (typeof id !== 'string' || !/^id:[\w-]+$/.test(id)) throw new Refused(400, 'invalid_request', 'A folder is chosen by its Dropbox id.');
-      roots[kind as RootKind] = await folderById(s, id);
+      const id = req.roots[kind];
+      if (id) roots[kind] = await folderById(s, id);
     }
     await rpc(c, 'set_file_roots', { kind: PROVIDER, new_roots: roots });
     return status(c);
   },
 
-  disconnect: async (c) => {
+  disconnect: async (c): Promise<DisconnectReply> => {
     await needAdmin(c);
     needApp(c);
     const row = await readRow(c);
-    if (row) {
-      let s: Session | undefined;
-      try {
-        s = sessionOf(c, row);
-        await revoke(c.app, await accessToken(s));
-      } catch (e) {
-        // a token Dropbox already refuses, or one this server can't open, can't be revoked: remove the row anyway
-        if (!(e instanceof KeyProblem) && !(e instanceof DropboxError && e.kind === 'auth')) throw e;
-      }
-      if (s) forget(s.cacheKey);
-      await rpc(c, 'disconnect_files', { kind: PROVIDER });
-    }
-    return { configured: true, connection: null };
+    if (!row) return { configured: true, connection: null };
+    // the row goes whatever Dropbox says: a grant it already refuses counts as revoked, and one it
+    // couldn't be told about (down, the app's secret changed, a key this server lacks) is the admin's to remove there
+    const revoked = await revokeQuietly('the connection being disconnected', () => sessionOf(c, row));
+    await rpc(c, 'disconnect_files', { kind: PROVIDER });
+    return { configured: true, connection: null, ...(revoked ? {} : { warning: NOT_TOLD }) };
   },
 };
+
+/** Runs one parsed request. Its reply is the only thing the handler serialises. */
+const run = <O extends FilesOp>(c: Ctx, req: Extract<FilesRequest, { op: O }>): Promise<FilesReplies[O]> =>
+  (OPS[req.op as O] as (c: Ctx, req: Extract<FilesRequest, { op: O }>) => Promise<FilesReplies[O]>)(c, req);
 
 /** Serves /api/files. `deps` are replaced only by tests and the development server. */
 export async function handleFilesRequest(request: Request, env: FilesEnv, deps: FilesDeps = {}): Promise<Response> {
@@ -231,22 +286,22 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   const signedIn = await signInRequest(request, env, deps.signIn ?? supabaseSignIn, (error, description) => json(401, { error, error_description: description }));
   if (signedIn instanceof Response) return signedIn;
 
-  let req: FilesRequest;
+  let raw: unknown;
   try {
-    req = (await request.json()) as FilesRequest;
+    raw = await request.json();
   } catch {
     return json(400, { error: 'invalid_request', error_description: 'The request must be JSON.' });
   }
-  const op = OPS[req?.op as FilesOp] as ((c: Ctx, r: FilesRequest) => Promise<unknown>) | undefined;
-  if (!op) return json(400, { error: 'invalid_request', error_description: `There's no Files operation ${JSON.stringify(req?.op)}.` });
 
-  const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
   try {
+    const req = parseRequest(raw);
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
       c.ring = keyring(env.tokenKey, env.tokenKeyPrevious);
       c.app = { key: env.dropboxAppKey, secret: env.dropboxAppSecret, fetch: deps.fetch ?? fetch, sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) };
     }
-    return json(200, await op(c, req));
+    const reply: FilesReplies[FilesOp] = await run(c, req);
+    return json(200, reply);
   } catch (e) {
     if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
     if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });

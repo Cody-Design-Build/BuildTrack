@@ -43,10 +43,17 @@ export type FilesRequest =
 export type FilesOp = FilesRequest['op'];
 
 /**
- * `configured`: this BuildTrack has a Dropbox app and an encryption key. `problem`: the stored
- * connection no longer works (a revoked token, an account Dropbox refuses), in words for people.
+ * Why the stored connection isn't working right now, in words for people, and what helps:
+ * `reconnect` when Dropbox refused the connection itself (revoked, unlinked) or this server can't
+ * open it; `retry` for anything that passes (Dropbox down, a rate limit, a refused request).
  */
-export interface StatusReply { configured: boolean; connection: Connection | null; problem?: string }
+export interface Problem { message: string; fix: 'reconnect' | 'retry' }
+
+/** `configured`: this BuildTrack has a Dropbox app and an encryption key. */
+export interface StatusReply { configured: boolean; connection: Connection | null; problem?: Problem }
+
+/** `warning`: the row is gone, but Dropbox couldn't be told to revoke the grant. */
+export interface DisconnectReply extends StatusReply { warning?: string }
 
 export interface TestReply {
   account: string;
@@ -64,7 +71,7 @@ export interface FilesReplies {
   test: TestReply;
   folders: FoldersReply;
   roots: StatusReply;
-  disconnect: StatusReply;
+  disconnect: DisconnectReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

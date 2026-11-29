@@ -63,7 +63,7 @@ function Connection() {
   const disconnect = () => {
     if (!confirm('Disconnect Dropbox? BuildTrack stops showing its folders until someone connects again. Tags and links on files stay.')) return;
     setTest(undefined);
-    void run('disconnect', () => askFiles({ op: 'disconnect' }));
+    void run('disconnect', () => askFiles({ op: 'disconnect' }), (r) => r.warning && setProblem(r.warning));
   };
   const choose = (kind: RootKind, folder: Folder | null) => {
     if (!c) return;
@@ -103,8 +103,10 @@ function Connection() {
           </dl>
           {status?.problem && (
             <div role="alert" className="space-y-2 rounded-md border border-[var(--warning)] p-3 text-sm">
-              <p>{status.problem}</p>
-              {admin && <button type="button" className="btn btn-sm" disabled={!!busy} onClick={connect}><RefreshCw size={14} /> Connect again</button>}
+              <p>{status.problem.message}</p>
+              {status.problem.fix === 'reconnect'
+                ? admin && <button type="button" className="btn btn-sm" disabled={!!busy} onClick={connect}><Plug size={14} /> Connect again</button>
+                : <button type="button" className="btn btn-sm" disabled={!!busy} onClick={() => run('load', () => askFiles({ op: 'status' }))}><RefreshCw size={14} /> {busy === 'load' ? 'Trying…' : 'Try again'}</button>}
             </div>
           )}
 

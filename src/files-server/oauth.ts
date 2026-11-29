@@ -1,13 +1,16 @@
 // Dropbox's OAuth code flow, as a server that keeps the app secret
 // (https://docs.dropboxapi.com/dropbox-api/docs/oauth, .../get-started/authorization):
 // send the person to Dropbox with a signed `state`, exchange the code Dropbox sends back for a
-// refresh token, refresh short-lived access tokens with it, and revoke it on disconnect.
-import { DropboxError, NOT_CONNECTED, type DropboxApp } from './dropbox';
+// refresh token, and refresh short-lived access tokens with it (revoking is ./dropbox.ts's revoke).
+//
+// No PKCE: Dropbox's guide offers the code_verifier as the public client's stand-in for the app
+// secret, enabled by the "Allow public clients" switch, and never says a confidential client may
+// send both. The signed state (./crypto.ts) is what ties Dropbox's redirect to the person.
+import { busy, DropboxError, logDropbox, NOT_CONNECTED, retryAfter, UNREACHABLE, type DropboxApp } from './dropbox';
 import { readState, signState, type Keyring, type StatePayload } from './crypto';
 
 const AUTHORIZE = 'https://www.dropbox.com/oauth2/authorize';
 const TOKEN = 'https://api.dropboxapi.com/oauth2/token';
-const REVOKE = 'https://api.dropboxapi.com/2/auth/token/revoke';
 
 /** A state works for 10 minutes: long enough to sign in to Dropbox, short enough that a leaked one soon stops. */
 export const STATE_LIFETIME = 10 * 60_000;
@@ -43,21 +46,37 @@ export function whyNotState(ring: Keyring, state: string, want: Omit<StatePayloa
 
 interface TokenReply { access_token: string; expires_in: number; refresh_token?: string; account_id?: string }
 
+/** Asks the token endpoint, waiting out one short 429. `failed` turns Dropbox's OAuth error code into BuildTrack's own words. */
 async function token(app: DropboxApp, form: Record<string, string>, failed: (error: string) => DropboxError): Promise<TokenReply> {
-  let res: Response;
-  try {
-    res = await app.fetch(TOKEN, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ ...form, client_id: app.key, client_secret: app.secret }).toString(),
-    });
-  } catch {
-    throw new DropboxError('unavailable', 'Dropbox can\'t be reached from BuildTrack right now. Try again in a minute.');
+  for (let waited = false; ; waited = true) {
+    let res: Response;
+    try {
+      res = await app.fetch(TOKEN, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ ...form, client_id: app.key, client_secret: app.secret }).toString(),
+      });
+    } catch {
+      throw new DropboxError('unavailable', UNREACHABLE);
+    }
+    if (res.ok) return (await res.json()) as TokenReply;
+    if (res.status === 429) {
+      const seconds = retryAfter(res);
+      if (waited || seconds > 10) throw busy(seconds);
+      await app.sleep(seconds * 1000);
+      continue;
+    }
+    const text = await res.text();
+    logDropbox(`oauth2/token (${form.grant_type})`, res.status, text);
+    if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
+    let error = '';
+    try {
+      error = String((JSON.parse(text) as { error?: unknown }).error ?? '');
+    } catch {
+      // not JSON: no OAuth error code
+    }
+    throw failed(error);
   }
-  if (res.ok) return (await res.json()) as TokenReply;
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (res.status >= 500) throw new DropboxError('unavailable', `Dropbox isn't answering right now (${res.status}). Try again in a minute.`);
-  throw failed(body.error ?? String(res.status));
 }
 
 /** The code Dropbox sent back, exchanged for tokens. Each code works once. */
@@ -65,23 +84,13 @@ export function exchange(app: DropboxApp, code: string, redirectUri: string) {
   return token(app, { grant_type: 'authorization_code', code, redirect_uri: redirectUri }, (error) =>
     new DropboxError('refused', error === 'invalid_grant'
       ? 'Dropbox didn\'t accept the sign-in (it may have been used already, or taken too long). Start again from Settings → Files.'
-      : `Dropbox didn't accept the sign-in (${error}). Check the Dropbox app's key, secret and redirect addresses.`));
+      : 'Dropbox didn\'t accept the sign-in. Check the Dropbox app\'s key, secret and redirect addresses.'));
 }
 
 /** A fresh access token. Dropbox keeps the same refresh token (it does not rotate). */
 export function refresh(app: DropboxApp, refreshToken: string) {
   return token(app, { grant_type: 'refresh_token', refresh_token: refreshToken }, (error) =>
-    error === 'invalid_grant' ? new DropboxError('auth', NOT_CONNECTED) : new DropboxError('refused', `Dropbox refused to renew the connection (${error}).`));
-}
-
-/** Revokes the access token and, with it, the refresh token and every other access token from it. */
-export async function revoke(app: DropboxApp, accessToken: string) {
-  let res: Response;
-  try {
-    res = await app.fetch(REVOKE, { method: 'POST', headers: { authorization: `Bearer ${accessToken}` } });
-  } catch {
-    throw new DropboxError('unavailable', 'Dropbox can\'t be reached from BuildTrack right now, so the connection wasn\'t removed. Try again in a minute.');
-  }
-  if (res.ok || res.status === 401) return; // 401: already revoked
-  throw new DropboxError('unavailable', `Dropbox didn't revoke the connection (${res.status}), so it wasn't removed. Try again in a minute.`);
+    error === 'invalid_grant' ? new DropboxError('auth', NOT_CONNECTED)
+      : error === 'invalid_client' ? new DropboxError('refused', 'Dropbox doesn\'t accept this BuildTrack\'s Dropbox app any more (its key or secret changed). Whoever runs BuildTrack checks DROPBOX_APP_KEY and DROPBOX_APP_SECRET.')
+        : new DropboxError('refused', 'Dropbox refused to renew the connection. The details are in the server\'s log.'));
 }
