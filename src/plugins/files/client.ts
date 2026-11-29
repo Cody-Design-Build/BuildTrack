@@ -22,9 +22,6 @@ export class FilesFailure extends Error {
   }
 }
 
-/** The connection itself is refused (revoked, or this server can't open it): only connecting again helps. */
-export const needsReconnect = (e: unknown) => e instanceof FilesFailure && (e.code === 'dropbox_auth' || e.code === 'key_problem');
-
 async function token(): Promise<string> {
   if (!cloud) return 'dev'; // DEV_DROPBOX: the harness signs the request in as the person it's set to
   const { data } = await cloud.auth.getSession();

@@ -116,6 +116,7 @@ function DropboxSide({ view, setView, q, setQ, entries }: { view: View; setView:
   }
   const problem = status.problem;
   const refused = problem?.fix === 'reconnect';
+  const blocked = !!problem && problem.fix !== 'retry'; // refused, or the server can't open the connection: nothing to list
   return (
     <>
       {problem && (
@@ -133,7 +134,7 @@ function DropboxSide({ view, setView, q, setQ, entries }: { view: View; setView:
         <SearchInput compact value={q} onChange={setQ} placeholder={view === 'folders' ? 'Search Dropbox' : 'Search files'} />
       </div>
       {view === 'folders' ? (
-        refused ? null : <FoldersView key={tries} q={q} account={c.account.name} clearSearch={() => setQ('')} />
+        blocked ? null : <FoldersView key={tries} q={q} account={c.account.name} clearSearch={() => setQ('')} />
       ) : entries.length === 0 ? (
         <div className="card b-empty mt-4"><p>Dropbox files you tag or link to a job, person, company or document show here. Find them under Folders.</p></div>
       ) : (
