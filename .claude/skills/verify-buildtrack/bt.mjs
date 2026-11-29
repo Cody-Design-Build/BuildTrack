@@ -320,6 +320,11 @@ const outPath = (run, p) => {
 
 const actions = {
   async goto(page, { pos }, run) {
+    // A file the app saved (a downloaded kit's preview.html, say) opens as it is, without the app's shell.
+    if (pos[0]?.startsWith('file://')) {
+      await page.goto(pos[0]);
+      return page.url();
+    }
     await page.goto(new URL(pos[0] ?? '/', run.url).href);
     await page.getByRole('navigation', { name: 'Main', exact: true }).waitFor();
     return page.url().replace(run.url, '');
@@ -352,6 +357,13 @@ const actions = {
     if (!opt.key) bad('press needs --key');
     if (opt.role || opt.label || opt.placeholder || opt.text || opt.css) await locate(page, opt).press(opt.key);
     else await page.keyboard.press(opt.key);
+  },
+  /** Clicks what starts a download and saves the file (--path, relative to the evidence folder). */
+  async download(page, { opt }, run) {
+    const file = outPath(run, opt.path ?? bad('download needs --path'));
+    const [download] = await Promise.all([page.waitForEvent('download'), locate(page, opt).click()]);
+    await download.saveAs(file);
+    return `saved ${download.suggestedFilename()} as ${file} (${fs.statSync(file).size} bytes)`;
   },
   async upload(page, { opt }) {
     await locate(page, opt).setInputFiles(opt.file ?? bad('upload needs --file'));
@@ -456,8 +468,8 @@ else if (actions[cmd] && !cmd.startsWith('_')) await drive(cmd, argv);
 else {
   console.log(`bt: drive BuildTrack for proof (see SKILL.md next to this file)
   start | doctor | stop | status
-  goto <path> | reload | url | errors
-  click | fill --value V | type --value V | select --value V | press --key K | upload --file F
+  goto <path or file:// URL> | reload | url | errors
+  click | fill --value V | type --value V | select --value V | press --key K | upload --file F | download --path F
   wait [--state hidden] | count | text | value | dialog accept
   snapshot [--path F] | screenshot --path F [--full]
   db [list] [--where field=value] [--fields a,b]
