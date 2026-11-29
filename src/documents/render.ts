@@ -14,17 +14,24 @@ export interface Bundle {
 }
 
 /**
- * What a document's page may load: its own inline styles, and fonts written into it as `data:`
- * URLs (inlineBundle in ./inline). Nothing from any address, no scripts, no forms. First in `<head>`, so it covers the rest.
+ * What a document's page may load: its own inline styles, and fonts from `fonts` alone: `data:`
+ * where they are written into the page (inlineBundle in ./inline: the server's PDF render, which
+ * blocks every request), or one directory of the app's own origin that holds the font files (the
+ * app's frames). Nothing else from any address, no scripts, no forms. First in `<head>`, so it
+ * covers the rest.
  */
-export const DOCUMENT_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+export const documentPolicy = (fonts: string) => `default-src 'none'; style-src 'unsafe-inline'; font-src ${fonts}; base-uri 'none'; form-action 'none'`;
+export const DOCUMENT_POLICY = documentPolicy('data:');
 
 /** The document itself: what goes in the page's `<body>`, and what a live update replaces. */
 export function documentBody(model: DocumentModel, bundle: Bundle = STANDARD): string {
   return `<div class="bd-page">${Mustache.render(bundle.document, documentView(model), bundle.partials)}</div>`;
 }
 
-/** A whole HTML page holding the document once: the same page shows on screen, prints and makes a PDF. */
-export function renderDocument(model: DocumentModel, bundle: Bundle = STANDARD): string {
-  return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${DOCUMENT_POLICY}"><meta charset="utf-8"><title>${Mustache.escape(model.name)}</title><style>${bundle.css}</style></head><body>${documentBody(model, bundle)}</body></html>`;
+/**
+ * A whole HTML page holding the document once: the same page shows on screen, prints and makes a
+ * PDF. `fonts` is where its policy lets fonts load from (see documentPolicy).
+ */
+export function renderDocument(model: DocumentModel, bundle: Bundle = STANDARD, fonts = 'data:'): string {
+  return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${documentPolicy(fonts)}"><meta charset="utf-8"><title>${Mustache.escape(model.name)}</title><style>${bundle.css}</style></head><body>${documentBody(model, bundle)}</body></html>`;
 }
