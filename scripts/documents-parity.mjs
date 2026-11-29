@@ -3,8 +3,9 @@
 // two formatting helpers it calls (format.ts), and the app's CSS and Inter fonts as `vite build`
 // made them at 5d0192d (assets/). The reference bundles nothing else from src/, so no change to
 // the app can move it. Each sample document, and the made-up ones that reach what no sample does,
-// is drawn both ways in Chromium and compared in four captures: the screen at 1280 px and at
-// 390 px (both at 2x) and print media, pixel by pixel, and page.pdf(), byte by byte. Controls
+// is drawn both ways in Chromium and compared in five captures: the screen at 1280 px and at
+// 390 px (both at 2x) and 768 px (at 1x) and print media, pixel by pixel, and page.pdf(), byte by
+// byte. The reference's files are pinned by their sha256 in scripts/reference.sha256. Controls
 // prove the comparison can fail, and checks keep the generated stylesheet, the view and the
 // captures honest.
 //
@@ -17,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { build as esbuild } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
@@ -32,6 +34,8 @@ import { STANDARD_CSS, standardCss } from './make-standard-css.mjs';
 
 const ROOT = process.cwd();
 const REFERENCE = path.join(ROOT, 'scripts/reference');
+/** The sha256 of every file in the reference, as `sha256sum` writes them (so `sha256sum -c` checks it too). */
+const PINS = path.join(ROOT, 'scripts/reference.sha256');
 /** The app's stylesheets as built, in the order its index.html linked them. */
 const REFERENCE_CSS = ['index-Bij7tYVi.css', 'main-TaRo05JQ.css'];
 const CACHE = path.join(ROOT, 'node_modules/.cache/documents-parity');
@@ -67,7 +71,10 @@ function sampleDocuments() {
 
 /**
  * Documents that reach what no sample does: an approval, files, an empty body or none, missing
- * notes, a closing with no words, awkward text, totals spanning one column or none, a blank quantity.
+ * notes, a closing with no words, awkward text, totals spanning one column or none, a blank quantity,
+ * rows that cross printed pages, negative totals, and a bill with nothing filled in. Not made up:
+ * states no builder makes (no meta rows or parties, an empty scope group or group row, an empty
+ * stamp, no signatures, a subtotal with a blank figure, a payment with no method).
  */
 function madeUpDocuments(docs) {
   const pick = (kind, pred = () => true) => structuredClone(docs.find((d) => d.model.kind === kind && pred(d.model)).model);
@@ -114,6 +121,31 @@ function madeUpDocuments(docs) {
     { kind: 'total', label: 'Every column', cells: columns.map(figure) },
   ]);
   spans.closing = '';
+  // A bill long enough to print on several pages, whose descriptions wrap to between one and five
+  // lines, so its page breaks fall inside rows of the table: how a row is kept whole shows here.
+  const long = pick('bill', (m) => m.body?.kind === 'table');
+  const words = 'Remove and dispose of existing finishes, frame and sheathe the new openings, set and shim windows, flash the sills and heads, insulate, hang and finish drywall to level four'.split(' ');
+  long.body.sections = [Array.from({ length: 48 }, (_, i) => ({
+    kind: 'line',
+    cells: [`${i + 1}. ${Array.from({ length: 4 + ((i * 11) % 29) }, (_, w) => words[(i + w) % words.length]).join(' ')}`, `0${(i % 9) + 1}-100 Rough carpentry`, 250 + ((i * 137) % 4000)],
+  }))];
+  // A change order that takes work out: its lines, subtotals and total are negative.
+  const deduct = pick('budget', (m) => m.type === 'Change Order' && m.body?.kind === 'table');
+  const negate = (cells) => cells.map((v) => (typeof v === 'number' ? -Math.abs(v) - 0.25 : v));
+  for (const r of deduct.body.sections.flat()) if (r.cells) r.cells = negate(r.cells);
+  const before = deduct.totals[0].amount;
+  deduct.totals = [{ label: 'Previously approved', amount: before }, { label: 'This change order', amount: -1840.5 }, { label: 'New approved total', amount: before - 1840.5, grand: true }];
+  // A bill saved by an older version or left half filled in: no lines, no title or notes, no
+  // licence, no due date, a vendor with no trade written.
+  const sparse = pick('bill', (m) => m.body?.kind === 'table');
+  sparse.body.sections = [[]];
+  delete sparse.title;
+  delete sparse.notes;
+  delete sparse.company.license;
+  sparse.meta = sparse.meta.map((r) => (r.label === 'Due' ? { label: 'Due', date: '' } : r));
+  sparse.parties[0].note = '';
+  sparse.totals = [{ label: 'Bill total', amount: 0 }, { label: 'Balance owed', amount: 0, grand: true }];
+  sparse.closing = '$0.00 due .';
   return [
     { id: 'made-up-approved', model: approved },
     { id: 'made-up-files', model: files },
@@ -123,6 +155,9 @@ function madeUpDocuments(docs) {
     { id: 'made-up-percent', model: percent },
     { id: 'made-up-no-body', model: noBody },
     { id: 'made-up-spans', model: spans },
+    { id: 'made-up-long', model: long },
+    { id: 'made-up-deduct', model: deduct },
+    { id: 'made-up-sparse', model: sparse },
   ];
 }
 
@@ -131,6 +166,21 @@ const docs = [...samples, ...madeUpDocuments(samples)];
 console.log(`${docs.length} documents: ${samples.length} samples and ${docs.length - samples.length} made up`);
 
 // ---- Checks that need no browser ----
+
+// The reference is how documents look today, so its files are pinned: an edit to one (to the
+// reference and Standard alike, say) fails here by name, where a reviewer sees it.
+{
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.relative(ROOT, path.join(dir, e.name))]));
+  const pinned = new Map(fs.readFileSync(PINS, 'utf8').trim().split('\n').map((l) => l.split(/\s+/).reverse()));
+  const actual = files(REFERENCE);
+  const off = [
+    ...actual.filter((f) => !pinned.has(f)).map((f) => `${f} is not pinned`),
+    ...[...pinned.keys()].filter((f) => !actual.includes(f)).map((f) => `${f} is missing`),
+    ...actual.filter((f) => pinned.has(f) && createHash('sha256').update(fs.readFileSync(f)).digest('hex') !== pinned.get(f)).map((f) => `${f} differs from its pinned sha256`),
+  ];
+  check(`scripts/reference/ is unchanged: all ${actual.length} files match scripts/reference.sha256`, !off.length,
+    `${off.join('; ')}. The reference is how documents look today and must not be edited to make a difference pass: change the Standard bundle to match it instead`);
+}
 
 check('style.css equals a fresh run of scripts/make-standard-css.mjs', standardCss(ROOT) === fs.readFileSync(STANDARD_CSS, 'utf8') && STANDARD.css === standardCss(ROOT), 'run node scripts/make-standard-css.mjs');
 
@@ -240,6 +290,9 @@ function serve(name, bundle, model) {
 const MODES = [
   { id: 'screen 1280', viewport: { width: 1280, height: 900 }, scale: 2, media: 'screen' },
   { id: 'phone 390', viewport: { width: 390, height: 800 }, scale: 2, media: 'screen' },
+  // Between the two: rules that scale with the width (clamp, vw) or apply to a range of widths.
+  // At 1x, since the two above already compare at 2x.
+  { id: 'tablet 768', viewport: { width: 768, height: 1024 }, scale: 1, media: 'screen' },
   { id: 'print media', viewport: { width: 816, height: 1056 }, scale: 2, media: 'print' },
   { id: 'pdf', pdf: true, media: 'print' },
 ];
