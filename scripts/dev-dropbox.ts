@@ -9,7 +9,12 @@
 //   {"as": "owner" | "admin" | "member"}   who requests are signed in as (GET /__dev/dropbox reads it)
 //   {"unlink": true}                         the account removes BuildTrack in Dropbox (a revoked connection)
 //   {"lose": "customers"}                    a chosen folder is deleted in Dropbox (one unreachable folder)
-//   {"rename": ["/Jobs/…/old.pdf", "new.pdf"]}   a file is renamed in Dropbox
+//   {"rename": ["/Jobs/…/old.pdf", "new.pdf"]}   a file or folder is renamed in Dropbox
+//   {"move": ["/Jobs/…/a.pdf", "/Private/a.pdf"]}  moved to a full path (outside the chosen folders, here)
+//   {"remove": "/Jobs/…/a.pdf"}              deleted in Dropbox (with what's in it)
+//   {"restore": "id:…"}                      a deleted file restored, with its id
+//   {"replace": "/Jobs/…/a.pdf"}             saved anew: same name and folder, a new id
+//   {"expire": true}                         every change-feed cursor expires (409 reset)
 //   {"reset": true}                          back to the start
 // Connecting goes the whole way round: Connect sends the browser to /__dev/dropbox/authorize (the
 // fake's stand-in for Dropbox's page), which allows the app and returns through the callback.
@@ -122,7 +127,7 @@ export async function devFiles(request: Request): Promise<Response> {
   if (url.pathname.startsWith('/__dev/dropbox/link/')) return w.dbx.content(`${w.dbx.linkBase}${url.pathname.slice('/__dev/dropbox/link/'.length)}`);
   if (url.pathname === '/__dev/dropbox') {
     if (request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; reset?: boolean };
+      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean };
       const acct = w.dbx.accounts.get('dbid:AADevOffice')!;
       if (body.reset) {
         world = start(url.origin);
@@ -132,9 +137,15 @@ export async function devFiles(request: Request): Promise<Response> {
       if (body.as && ROLES.includes(body.as)) w.as = body.as;
       if (body.unlink) w.dbx.unlink(acct.account_id);
       if (body.lose) acct.items = acct.items.filter((i) => i.id !== `id:dev-${body.lose}`);
-      if (body.rename) {
-        const item = acct.items.find((i) => i.path === body.rename![0]);
-        if (item) item.path = `${item.path.slice(0, item.path.lastIndexOf('/'))}/${body.rename[1]}`;
+      try {
+        if (body.rename) w.dbx.rename(acct, ...body.rename);
+        if (body.move) w.dbx.move(acct, ...body.move);
+        if (body.remove) w.dbx.remove(acct, body.remove);
+        if (body.restore) w.dbx.restore(acct, body.restore);
+        if (body.replace) w.dbx.replace(acct, body.replace, `id:dev-new-${Date.now()}`, { modified: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
+        if (body.expire) w.dbx.expireCursors();
+      } catch (e) {
+        return reply(400, { error: e instanceof Error ? e.message : String(e) });
       }
     }
     return reply(200, { as: w.as });

@@ -11,6 +11,14 @@
 //   /2/users/get_current_account                  the account, its root_info and team
 //   /2/files/get_metadata, list_folder, list_folder/continue
 //                                                 by path or `id:`; paths are relative to the root the request uses
+//   /2/files/list_folder (recursive), list_folder/get_latest_cursor, list_folder/continue
+//                                                 the change feed: a recursive cursor remembers the folder as it was,
+//                                                 and continue returns what changed since, applied as Dropbox says to
+//                                                 apply them (a file entry for each new or changed file or folder, a
+//                                                 deleted entry, with no id, for each path gone, its children folded
+//                                                 into it), paged by pageSize with has_more; a change of case only is
+//                                                 not returned; an expired cursor (expireCursors) is 409 `reset`, and
+//                                                 a cursor whose folder is gone is 409 `path/not_found`
 //   /2/files/search_v2, search/continue_v2         names containing the query, under options.path, paged by max_results
 //   content.dropboxapi.com/2/files/get_thumbnail_batch
 //                                                 up to 25 entries, each a success (untagged FileMetadata and a base64
@@ -21,7 +29,8 @@
 // on api.dropboxapi.com), and its arguments are checked against the route's documented argument
 // struct: an unknown field, a missing required one, a wrong type or a value out of range is
 // Dropbox's 400. A few documented arguments are accepted and then refused as not part of this fake
-// (recursive listing, shared links, png and webp thumbnails), saying so.
+// (shared links, png and webp thumbnails), saying so. Whether a recursive listing includes the
+// folder itself isn't in Dropbox's reference; this fake includes it, and BuildTrack ignores folders.
 // Every image gets one of three small stand-in pictures, whatever size is asked for.
 //
 // Errors are Dropbox's: 400 for a malformed call (as text), 401 `invalid_access_token` and
@@ -53,6 +62,11 @@ export interface FakeAccount {
 }
 
 export interface FakeCall { url: string; route: string; headers: Record<string, string>; body: string }
+
+/** What a recursive cursor remembers of one item under its folder, by path_lower. */
+interface Snap { id: string; tag: 'file' | 'folder'; display: string; version: string }
+/** A recursive cursor: its folder (an item id, or '' for the root), the folder as it was, and the entries still to page out before that. */
+interface Feed { account: string; root: string | null; folder: string; snapshot: Map<string, Snap>; pending: unknown[]; expired: boolean }
 
 const API = 'https://api.dropboxapi.com';
 const CONTENT = 'https://content.dropboxapi.com';
@@ -137,10 +151,52 @@ export class FakeDropbox {
   private cursors = new Map<string, { account: string; root: string | null; parent: string; offset: number; limit: number }>();
   private searches = new Map<string, { account: string; root: string | null; matches: FakeItem[]; offset: number; size: number }>();
   private links = new Map<string, { account: string; id: string; expiresAt: number }>();
+  private feeds = new Map<string, Feed>();
+  /** Items removed in Dropbox, which restore() brings back with their ids. */
+  private trash = new Map<string, FakeItem[]>();
 
   add(account: FakeAccount) {
     this.accounts.set(account.account_id, account);
     return account;
+  }
+
+  // ---------- What people do in Dropbox, for tests and the development harness ----------
+
+  private at(a: FakeAccount, path: string) {
+    const item = a.items.find((i) => i.path.toLowerCase() === path.toLowerCase());
+    if (!item) throw new Error(`fake Dropbox: nothing at ${path}`);
+    return item;
+  }
+  /** Moves (or renames) the item at `from`, and everything in it, to `to` (a full path). Its id stays. */
+  move(a: FakeAccount, from: string, to: string) {
+    const top = this.at(a, from).path;
+    for (const i of a.items) if (i.path === top || i.path.toLowerCase().startsWith(`${top.toLowerCase()}/`)) i.path = `${to}${i.path.slice(top.length)}`;
+  }
+  /** Renames the item at `path` in its folder. */
+  rename(a: FakeAccount, path: string, name: string) {
+    this.move(a, path, `${path.slice(0, path.lastIndexOf('/'))}/${name}`);
+  }
+  /** Removes the item at `path` and everything in it, as deleting in Dropbox does; restore() brings it back. */
+  remove(a: FakeAccount, path: string) {
+    const top = this.at(a, path);
+    const gone = a.items.filter((i) => i === top || i.path.toLowerCase().startsWith(`${top.path.toLowerCase()}/`));
+    a.items = a.items.filter((i) => !gone.includes(i));
+    this.trash.set(top.id, gone);
+  }
+  /** Restores a removed item (by id) and what was in it, where it was, with the same ids. */
+  restore(a: FakeAccount, id: string) {
+    a.items.push(...(this.trash.get(id) ?? []));
+    this.trash.delete(id);
+  }
+  /** Saves a new file over the one at `path`, as an app that writes a new file and swaps it in does: same name and folder, a new id. */
+  replace(a: FakeAccount, path: string, id: string, changes: Partial<FakeItem> = {}) {
+    const old = this.at(a, path);
+    this.remove(a, path);
+    a.items.push({ ...old, ...changes, id });
+  }
+  /** Every change-feed cursor expires: continuing one is 409 `reset`. */
+  expireCursors() {
+    for (const f of this.feeds.values()) f.expired = true;
   }
 
   /** The person signs in to Dropbox and allows the app: the address Dropbox sends them back to, or Dropbox's own error page. */
@@ -256,7 +312,13 @@ export class FakeDropbox {
         const limit = args?.limit === undefined ? 2000 : Number(args.limit);
         if (!Number.isInteger(limit) || limit < 1 || limit > 2000) return text(400, `Error in call to API function "${route}": request body: limit: ${args?.limit} is not within range [1, 2000]`);
         const path = String(args?.path ?? '');
-        if (args?.recursive || args?.shared_link) return text(400, 'recursive listing and shared links are valid at Dropbox, and not part of this fake');
+        if (args?.shared_link) return text(400, 'shared links are valid at Dropbox, and not part of this fake');
+        if (args?.recursive) {
+          const feed = this.startFeed(account, root, path);
+          if (feed instanceof Response) return feed;
+          feed.pending = this.listing(account, root, feed);
+          return json(200, this.feedPage(feed, limit));
+        }
         let parent = '';
         if (path !== '') {
           const item = this.find(account, root, path);
@@ -266,9 +328,29 @@ export class FakeDropbox {
         } else parent = root ? '' : account.homePath;
         return json(200, this.page(account, root, parent, 0, limit));
       }
+      case 'files/list_folder/get_latest_cursor': {
+        const bad = this.badArgs(route, args, { path: 'string', recursive: 'boolean', include_media_info: 'boolean', include_deleted: 'boolean', include_has_explicit_shared_members: 'boolean', include_mounted_folders: 'boolean', include_non_downloadable_files: 'boolean', include_restorable_info: 'boolean', include_property_groups: 'object', shared_link: 'object', limit: 'number' }, ['path']);
+        if (bad) return bad;
+        if (!args?.recursive || args?.shared_link) return text(400, 'BuildTrack asks for recursive cursors only; other cursors are valid at Dropbox, and not part of this fake');
+        const feed = this.startFeed(account, root, String(args.path));
+        if (feed instanceof Response) return feed;
+        return json(200, { cursor: this.keepFeed(feed) });
+      }
       case 'files/list_folder/continue': {
         const bad = this.badArgs(route, args, { cursor: 'string' }, ['cursor']);
         if (bad) return bad;
+        const held = this.feeds.get(String(args?.cursor ?? ''));
+        if (held) {
+          if (held.account !== account.account_id || held.expired) return routeError('reset', { '.tag': 'reset' });
+          const feed = { ...held, pending: [...held.pending] }; // a cursor answers the same each time it is used
+          if (!feed.pending.length) {
+            const now = this.state(account, feed.root, feed.folder);
+            if (!now) return notFound();
+            feed.pending = this.changes(feed.snapshot, now, account, feed.root);
+            feed.snapshot = now;
+          }
+          return json(200, this.feedPage(feed, 2000));
+        }
         const c = this.cursors.get(String(args?.cursor ?? ''));
         if (!c || c.account !== account.account_id) return routeError('reset', { '.tag': 'reset' });
         return json(200, this.page(account, c.root, c.parent, c.offset, c.limit));
@@ -498,6 +580,86 @@ export class FakeDropbox {
       this.searches.set(cursor, { account: a.account_id, root, matches, offset: offset + size, size });
     }
     return { matches: page.map((i) => ({ metadata: { '.tag': 'metadata', metadata: this.metadata(a, root, i) }, match_type: { '.tag': 'filename' } })), has_more, cursor };
+  }
+
+  // ---------- The change feed ----------
+
+  /** A recursive cursor on the folder at `path` (by path or id; '' is the root), remembering it as it is now. */
+  private startFeed(a: FakeAccount, root: string | null, path: string): Feed | Response {
+    let folder = '';
+    if (path !== '') {
+      const item = this.find(a, root, path);
+      if (!item) return notFound();
+      if (item.tag !== 'folder') return routeError('path/not_folder', { '.tag': 'path', path: { '.tag': 'not_folder' } });
+      folder = item.id;
+    }
+    return { account: a.account_id, root, folder, snapshot: this.state(a, root, folder)!, pending: [], expired: false };
+  }
+
+  private keepFeed(feed: Feed): string {
+    const cursor = token('cursor');
+    this.feeds.set(cursor, { ...feed, pending: [...feed.pending] });
+    return cursor;
+  }
+
+  /** The folder (by id, '' for the root) and everything under it as this root sees it, by path_lower; undefined when the folder is gone. */
+  private state(a: FakeAccount, root: string | null, folder: string): Map<string, Snap> | undefined {
+    let top = root ? '' : a.homePath;
+    if (folder) {
+      const item = a.items.find((i) => i.id === folder && this.seen(a, root, i) !== undefined);
+      if (!item) return undefined;
+      top = item.path;
+    }
+    const out = new Map<string, Snap>();
+    for (const i of a.items) {
+      const p = i.path.toLowerCase();
+      if (i.unmounted || !(p === top.toLowerCase() || p.startsWith(`${top.toLowerCase()}/`))) continue;
+      const seenPath = this.seen(a, root, i);
+      if (seenPath === undefined || seenPath === '') continue;
+      out.set(seenPath.toLowerCase(), { id: i.id, tag: i.tag, display: seenPath, version: `${i.size ?? 1024}|${i.modified ?? ''}` });
+    }
+    return out;
+  }
+
+  private itemBy(a: FakeAccount, id: string) {
+    return a.items.find((i) => i.id === id)!;
+  }
+
+  /** Every entry of a recursive listing: the folder and everything under it, parents before children. */
+  private listing(a: FakeAccount, root: string | null, feed: Feed): unknown[] {
+    return [...feed.snapshot.keys()].sort().map((p) => this.metadata(a, root, this.itemBy(a, feed.snapshot.get(p)!.id)));
+  }
+
+  /**
+   * What changed from `was` to `now`, as list_folder/continue returns it: a deleted entry for each
+   * path gone (not for paths under one that is also gone), then a file or folder entry for each
+   * path that is new, holds a different item, or holds a changed file, parents before children.
+   */
+  private changes(was: Map<string, Snap>, now: Map<string, Snap>, a: FakeAccount, root: string | null): unknown[] {
+    const gone = [...was.keys()].filter((p) => !now.has(p)).sort();
+    const goneSet = new Set(gone);
+    const parentGone = (p: string) => {
+      for (let q = p.slice(0, p.lastIndexOf('/')); q; q = q.slice(0, q.lastIndexOf('/'))) if (goneSet.has(q)) return true;
+      return false;
+    };
+    const deleted = gone.filter((p) => !parentGone(p)).map((p) => {
+      const display = was.get(p)!.display;
+      return { '.tag': 'deleted', name: display.split('/').pop()!, path_lower: p, path_display: display };
+    });
+    const changed = [...now.keys()].filter((p) => {
+      const old = was.get(p);
+      const cur = now.get(p)!;
+      return !old || old.id !== cur.id || (cur.tag === 'file' && old.version !== cur.version);
+    }).sort().map((p) => this.metadata(a, root, this.itemBy(a, now.get(p)!.id)));
+    return [...deleted, ...changed];
+  }
+
+  /** The next page of a feed's pending entries, with a new cursor that remembers the rest. */
+  private feedPage(feed: Feed, limit: number) {
+    const size = Math.min(this.pageSize, limit);
+    const entries = feed.pending.slice(0, size);
+    feed.pending = feed.pending.slice(size);
+    return { entries, cursor: this.keepFeed(feed), has_more: feed.pending.length > 0 };
   }
 
   /** One page of a folder's children (by their path from the root namespace). */
