@@ -10,7 +10,7 @@ import { fmtDate, plural } from '../../model';
 import type { DropboxEntry, DropboxFile, Folder, ListReply } from '../../files-server/api';
 import { Link } from 'react-router-dom';
 import { useFilesAdmin, useListing, useSearch } from './client';
-import { dropboxEntry, refOf, refreshRefs, type FileEntry } from './files';
+import { applyChanges, dropboxEntry, seenChanges, type FileEntry } from './files';
 import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
@@ -53,8 +53,8 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
 
   // the facts of tagged and linked files, refreshed when they are shown
   useEffect(() => {
-    const seen = items.filter(isFile).map(refOf);
-    if (seen.length && refreshRefs(db, seen) !== db) update((d) => refreshRefs(d, seen));
+    const seen = seenChanges(items.filter(isFile));
+    if (seen.length && applyChanges(db, seen) !== db) update((d) => applyChanges(d, seen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now?.reply]);
 
@@ -149,7 +149,7 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
           )}
         </>
       )}
-      <FilePanel entry={panel} open={open && !!panel} onOpenChange={setOpen} />
+      <FilePanel entry={panel} open={open && !!panel} onOpenChange={setOpen} onShow={setShown} />
     </>
   );
 }

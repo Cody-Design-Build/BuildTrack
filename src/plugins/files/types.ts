@@ -6,10 +6,15 @@ import type { RecordRef } from '../../core/notes/types';
 import type { Slot } from '../../colors';
 
 /**
- * Last-known facts about a file kept outside BuildTrack (Dropbox, from a later change), for showing
- * and searching: never its tags or links. Its id says where the file lives and is its id there,
- * 'dropbox:id:…'. A file BuildTrack stores has none: its facts are in the record that holds it.
- * Nothing writes these yet.
+ * Last-known facts about a file kept outside BuildTrack (Dropbox), for showing and searching: never
+ * its tags or links. Its id says where the file lives and is its id there, 'dropbox:id:…'. A file
+ * BuildTrack stores has none: its facts are in the record that holds it. Written when a Dropbox
+ * file is first tagged or linked, and kept fresh from what Dropbox says (applyChanges).
+ *
+ * `missing`: a lookup by its id found it in none of the chosen folders (deleted in Dropbox, or moved
+ * out of them), `since` when that was first found; name and path are where it was last seen.
+ * `candidate` is the Dropbox id of a different file now at that path (same name, same folder),
+ * which the panel offers as "Is this the same file?". Records saved before this field have none.
  */
 export interface FileRef {
   id: string;
@@ -17,6 +22,7 @@ export interface FileRef {
   path: string;
   size: number;
   modified: string; // ISO
+  missing?: { since: string; candidate?: string };
 }
 
 /**
