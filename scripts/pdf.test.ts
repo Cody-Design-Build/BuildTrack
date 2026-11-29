@@ -32,6 +32,10 @@ import { browser } from '../src/documents/server/chromium';
 import { pdfPages, renderPdf } from '../src/documents/server/guard';
 import { STANDARD_FONTS } from '../src/documents/server/fonts';
 import { handleAgentRequest, ownOrigin } from '../src/agent/http';
+import { activateBundle, activeBundleState, addBundleVersion, resetBundle } from '../src/core/documents/bundle';
+import { bundleFiles as kitText, fontFiles, KIT } from '../src/documents/kit/layout';
+import { bundleFilesOf } from '../src/documents/kit/upload';
+import { dataUrl } from '../src/documents/inline';
 import type { SignIn } from '../src/agent/signin';
 import { FakeSupabase } from './fake-supabase';
 
@@ -211,6 +215,54 @@ check(control && firstReply && withoutDates(control) !== withoutDates(firstReply
 check(refs.length > 30 && !differing.length, `every sample document (${refs.length}, ${pageCount} pages) equals the parity guard's PDF: ${byteIdentical} byte for byte apart from dates, ${refs.length - byteIdentical - differing.length} at 0 pixels`, differing.slice(0, 6).join('; '));
 const median = (xs: number[]) => xs.toSorted((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
 console.log(`  sizes ${Math.min(...sizes).toLocaleString()} to ${Math.max(...sizes).toLocaleString()} bytes (median ${median(sizes).toLocaleString()}); request to reply ${Math.round(median(times))} ms median, ${Math.round(Math.max(...times))} ms slowest${pdftoppm ? '' : '; pdftoppm missing, so only bytes could be compared'}`);
+
+// ---- The company's active document templates: the PDF draws with them ----
+{
+  const invoice = db.invoices[0];
+  const found = kinds.find((k) => k.id === 'invoice')!;
+  const model = found.build(db, invoice as never);
+  const standardReply = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  // a version with a logo (a stored file, in the company's folder of the bucket) and the company's name in a colour
+  const LOGO = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+  const inter = path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files');
+  const files: Record<string, string | Uint8Array> = { ...kitText(STANDARD), ...Object.fromEntries(fontFiles(STANDARD).map((f) => [`${KIT.assets}${f}`, new Uint8Array(fs.readFileSync(path.join(inter, f)))])), 'theme/assets/logo.png': LOGO };
+  files[KIT.css] += '\n.bd-company { color: rgb(200, 30, 120); }\n.logo { width: 120px; height: 40px; }\n';
+  files['documents/document.mustache'] = (files['documents/document.mustache'] as string).replace('<div class="bd-company">', '<img class="logo" alt="" src="../theme/assets/logo.png"><div class="bd-company">');
+  const { files: kept, uploads } = bundleFilesOf(files, new Set(), '2026-11-29T12:00:00Z');
+  for (const u of uploads) fake.objects.set(`files/${A.id}/${u.fileId}`, { bytes: u.bytes, contentType: u.type });
+  const made = addBundleVersion(db, kept, { note: 'Logo and colour', createdBy: 'u1', created: '2026-11-29T12:00:00Z', problems: [] });
+  const active = activateBundle(made.db, made.version.id);
+  await writeChanges(fake.client, A.id, diffRecords(db as unknown as AnyDb, active as unknown as AnyDb, new Map(), 'test'), { id: 'bundle', description: 'Activated document templates version 2' });
+  logged.length = 0;
+  const res = await ask({ document: { kind: 'invoice', id: invoice.id } });
+  const reply = await res.json();
+  const file = stored(reply.sha256);
+  const line = JSON.parse(logged.at(-1) ?? '{}');
+  // the reference: the same page drawn here from the same version, its files written in, printed as the guard prints
+  const state = activeBundleState(active);
+  const ours = await inlineBundle(state.bundle, (p) => STANDARD_FONTS[p] ?? (state.bundle.stored?.[p] ? dataUrl('image/png', LOGO) : undefined));
+  pages.set('/bundle/invoice.html', renderDocument(model, ours.bundle));
+  await refPage.goto(`${REF}/bundle/invoice.html`, { waitUntil: 'load' });
+  await refPage.emulateMedia({ media: 'print' });
+  await refPage.evaluate(async () => { await document.fonts.ready; });
+  const expected = await refPage.pdf({ preferCSSPageSize: true, printBackground: true });
+  const px = file ? (withoutDates(expected) === withoutDates(file.bytes) ? 0 : differingPixels(expected, file.bytes)) : 'no file';
+  check(res.status === 200 && line.look === `version ${made.version.number}` && reply.sha256 !== standardReply.sha256 && px === 0,
+    `with version ${made.version.number} active (a logo from the bucket, the name in a colour), the PDF draws with it: the function says "${line.look}", the file differs from Standard's and equals the same page printed here at ${px} px`, `${res.status} ${JSON.stringify(reply).slice(0, 200)} ${line.look}`);
+  const html = renderDocument(model, ours.bundle);
+  check(html.includes("img-src data:") && (html.match(/data:image\/png;base64,/g) ?? []).length === 1 && !/stored\/[0-9a-f]{64}/.test(html), "its page holds the logo as data:, and its policy allows data: images and nothing else new");
+  // the logo gone from the bucket: Standard, and the log says why
+  fake.objects.delete(`files/${A.id}/${uploads[0].fileId}`);
+  logged.length = 0;
+  const missing = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  const said = JSON.parse(logged.at(-1) ?? '{}').look ?? '';
+  check(missing.sha256 === standardReply.sha256 && /^Standard: version 2 can't be drawn: theme\/assets\/logo\.png isn't in the company's files/.test(said), `with a file of the active version missing, the PDF is Standard's and the log says why ("${said}")`);
+  const reset = resetBundle(active);
+  await writeChanges(fake.client, A.id, diffRecords(active as unknown as AnyDb, reset as unknown as AnyDb, new Map(), 'test'), { id: 'reset', description: 'Went back to the Standard document templates' });
+  const back = await (await ask({ document: { kind: 'invoice', id: invoice.id } })).json();
+  check(back.sha256 === standardReply.sha256, 'after Reset to Standard the PDF is the same file as before any version was active');
+}
+
 await refBrowser.close();
 refServer.close();
 

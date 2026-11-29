@@ -8,7 +8,9 @@
 // of its own (printDocument), so Print / PDF gives the same pages from any view. Allowing scripts
 // here would hand a company's template the app's origin and session. The browser's own Print (its
 // menu, the share sheet) prints the app's page instead, which holds a copy of the document only when
-// its bundle may be drawn in the app (PrintCopy, drawableInApp).
+// its bundle may be drawn in the app (PrintCopy, drawableInApp). A company's own bundle
+// (useDocumentBundle) has its images and fonts written in as data:, which its page's policy allows
+// and nothing else.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DocumentModel } from '../core/documents/model';
@@ -24,7 +26,7 @@ export const DOCUMENT_SANDBOX = 'allow-same-origin allow-modals';
  * Inter's files, the very ones the app's own stylesheet loads (so the browser has the ones the app
  * uses already), by the path Standard's stylesheet names (fonts/<file>), as full URLs.
  */
-const INTER = Object.fromEntries(
+export const INTER: Record<string, string> = Object.fromEntries(
   Object.entries(import.meta.glob('/node_modules/@fontsource-variable/inter/files/inter-*-wght-normal.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
     .map(([path, url]) => [`fonts/${path.split('/').pop()}`, new URL(url, location.href).href]),
 );
@@ -37,7 +39,7 @@ export const FONTS = (() => {
 })();
 
 /** Standard, its fonts the app's own: each subset loads only when a document uses it (its unicode-range). */
-const SCREEN = withFiles(STANDARD, INTER).bundle;
+export const SCREEN = withFiles(STANDARD, INTER).bundle;
 
 /**
  * Puts `to`'s children into `from`, changing only what differs, so an edit restyles and repaints
@@ -241,7 +243,7 @@ let printing: HTMLIFrameElement | undefined;
  * have loaded. `title` becomes the PDF's suggested file name. If a font it needs doesn't load, it
  * doesn't print and says so: in another font its lines and pages would break differently.
  */
-export async function printDocument(model: DocumentModel, title: string) {
+export async function printDocument(model: DocumentModel, title: string, bundle: Bundle = SCREEN) {
   printing?.remove();
   const frame = (printing = document.createElement('iframe'));
   frame.setAttribute('sandbox', DOCUMENT_SANDBOX);
@@ -249,7 +251,7 @@ export async function printDocument(model: DocumentModel, title: string) {
   frame.tabIndex = -1;
   Object.assign(frame.style, { position: 'fixed', left: '-10000px', top: '0', width: '816px', height: '1056px', border: '0' });
   const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
-  frame.srcdoc = renderDocument(model, SCREEN, FONTS);
+  frame.srcdoc = renderDocument(model, bundle, FONTS);
   document.body.append(frame);
   await loaded;
   const doc = frame.contentDocument!;

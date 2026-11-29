@@ -31,14 +31,27 @@
 
   const templateName = (path) => (path.startsWith(P.templates) && path.endsWith('.mustache') ? path.slice(P.templates.length, -'.mustache'.length) : null);
 
-  /** Every template by name. A file's last newline would print between table cells, so it is dropped. */
+  /**
+   * Every template by name, each image it names (relative to it, e.g. ../theme/assets/logo.png) put
+   * in as a data: address, as BuildTrack does. A file's last newline would print between table
+   * cells, so it is dropped.
+   */
   function templates(k) {
     const out = {};
     for (const [path, text] of Object.entries(k.text)) {
       const name = templateName(path);
-      if (name && !name.includes('/')) out[name] = text.replace(/\n$/, '');
+      if (name && !name.includes('/')) out[name] = withAssets(k, text, P.templates).replace(/\n$/, '');
     }
     return out;
+  }
+
+  const ADDRESS = /(\b(?:src|href|xlink:href|poster)\s*=\s*)(["'])([^"'{}]+)\2/g;
+  /** A template's text with each file it names from the kit put in as a data: address. */
+  function withAssets(k, text, base) {
+    const file = (ref) => (/^(data:|#)/.test(ref) ? null : k.assets[resolve(base, ref.trim())]);
+    return text
+      .replace(ADDRESS, (whole, attr, q, ref) => (file(ref) ? `${attr}${q}${file(ref)}${q}` : whole))
+      .replace(URL_IN_CSS, (whole, _q, ref) => (file(ref) ? `url(${file(ref)})` : whole));
   }
 
   function resolve(base, ref) {

@@ -24,6 +24,7 @@
 // checkout (the base version's src from `git archive`, both versions bundled with esbuild).
 // Exit status: 0 when it compared, 2 when it refused.
 import { build } from 'esbuild';
+import { loaders } from './loaders.mjs';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -104,7 +105,7 @@ async function printer(tree, name) {
   writeFileSync(entryFile, entry(tree));
   await build({
     entryPoints: [entryFile], outfile: out, bundle: true, platform: 'node', format: 'esm', target: 'node22',
-    nodePaths: [path.join(root, 'node_modules')], resolveExtensions: ['.ts', '.tsx', '.mjs', '.js', '.json'], logLevel: 'error',
+    nodePaths: [path.join(root, 'node_modules')], resolveExtensions: ['.ts', '.tsx', '.mjs', '.js', '.json'], logLevel: 'error', plugins: loaders, // ?raw: the document templates the sample data uses
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   });
   return (mode, data = '', today = '') => JSON.parse(execFileSync(process.execPath, [out, mode, data, today], { maxBuffer: 1 << 30, encoding: 'utf8', cwd: work }));

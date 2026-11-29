@@ -5,7 +5,8 @@
 //   → { url, pages, bytes, sha256, name }
 //
 // It signs in as the person (their bearer token, src/agent/signin.ts), loads the company's data,
-// builds the document with its kind's own builder, draws it from the Standard bundle in a locked
+// builds the document with its kind's own builder, draws it with the company's active document
+// templates (activeBundle: Standard when none is active or the active one can't be drawn) in a locked
 // down browser (./guard.ts), stores the file in the company's folder of the `files` bucket as
 // `pdf-<sha256>` (so the same content is stored once) and answers with a link signed for 10
 // minutes. A link rather than the file: a package with photos passes Vercel's 4.5 MB response limit.
@@ -23,7 +24,8 @@ import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type S
 import type { PdfReply } from '../../agent/sdk';
 import { renderDocument, type Bundle } from '../render';
 import { STANDARD } from '../standard';
-import { inlineBundle } from '../inline';
+import { dataUrl, inlineBundle } from '../inline';
+import { activeBundleState, problemText } from '../../core/documents/bundle';
 import { STANDARD_FONTS } from './fonts';
 import { browser } from './chromium';
 import { pdfPages, renderPdf, stampDate } from './guard';
@@ -38,6 +40,31 @@ const LINK_SECONDS = 10 * 60;
 let standard: Promise<{ bundle: Bundle; bytes: number }> | undefined;
 /** Standard with its fonts written in, once per instance. */
 const inlinedStandard = () => (standard ??= inlineBundle(STANDARD, (path) => STANDARD_FONTS[path]));
+
+/**
+ * The company's active document templates with every file they name written in as data:: Standard's
+ * Inter from the function's own copies, the company's images and fonts from its folder of the
+ * `files` bucket. Standard (and why, for the log) when none is active or the active one can't be
+ * drawn, as the app's document pages do.
+ */
+async function companyBundle(sb: SupabaseClient, companyId: string, db: Parameters<typeof activeBundleState>[0]): Promise<{ bundle: Bundle; bytes: number; look: string }> {
+  const state = activeBundleState(db);
+  if (!state.bundle.version) return { ...(await inlinedStandard()), look: state.problems.length ? `Standard: ${problemText(state.problems[0])}` : 'Standard' };
+  const stored = state.bundle.stored ?? {};
+  try {
+    const inlined = await inlineBundle(state.bundle, async (path) => {
+      if (STANDARD_FONTS[path]) return STANDARD_FONTS[path];
+      const file = stored[path];
+      if (!file) return undefined;
+      const { data, error } = await sb.storage.from(BUCKET).download(`${companyId}/${file.fileId}`);
+      if (error || !data) throw new Error(`${file.name} isn't in the company's files${error ? ` (${error.message})` : ''}.`);
+      return dataUrl(file.type, new Uint8Array(await data.arrayBuffer()));
+    });
+    return { ...inlined, look: `version ${state.bundle.version.number}` };
+  } catch (e) {
+    return { ...(await inlinedStandard()), look: `Standard: version ${state.bundle.version.number} can't be drawn: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
 
 const unauthorized = (error: string, description: string) =>
   json(401, { error, error_description: description }, { 'www-authenticate': `Bearer error="${error}", error_description="${description}"` });
@@ -90,7 +117,7 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
   const date = found.kind.refs(db, [found.record])[0]?.date ?? '';
   const t1 = performance.now();
 
-  const { bundle, bytes: fontBytes } = await inlinedStandard();
+  const { bundle, bytes: fontBytes, look } = await companyBundle(sb, company.id, db);
   const html = renderDocument(model, bundle);
   const { browser: b } = await browser();
   const pdf = stampDate(await renderPdf(b, html), date);
@@ -108,6 +135,6 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
 
   const reply: PdfReply = { url: signed.data.signedUrl, pages: pdfPages(pdf), bytes: pdf.length, sha256, name };
   const ms = (a: number, b: number) => Math.round(b - a);
-  console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
+  console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
   return json(200, reply);
 }

@@ -1,7 +1,7 @@
 // A small in-memory stand-in for the Supabase client, enough for the record sync (src/records.ts)
 // and the agent server's database functions: reading the `records` and `record_history` tables
 // (select with eq, in, is null, not null, not in, gte, lt and gt filters, order, range and limit), and rpc().
-// Also the signed-in person's `companies`, and storage: upload to and signed links from a bucket,
+// Also the signed-in person's `companies`, and storage: upload to, download from and signed links from a bucket,
 // only inside a folder named after one of their companies, as the storage rules allow
 // (supabase/migrations/20261127200000_companies.sql). And `file_connections` with its three
 // functions (supabase/migrations/20261129004528_file_connections.sql): members read their
@@ -121,6 +121,10 @@ class Bucket {
     if (this.db.objects.has(k) && !opts.upsert) return { data: null, error: { message: 'The resource already exists' } };
     this.db.objects.set(k, { bytes: new Uint8Array(body), contentType: opts.contentType ?? 'application/octet-stream' });
     return { data: { path }, error: null };
+  }
+  async download(path: string): Promise<{ data: Blob | null; error: { message: string } | null }> {
+    const file = this.allowed(path) ? this.db.objects.get(`${this.bucket}/${path}`) : undefined;
+    return file ? { data: new Blob([file.bytes as BlobPart], { type: file.contentType }), error: null } : { data: null, error: { message: 'Object not found' } };
   }
   async createSignedUrl(path: string, expiresIn: number, opts: { download?: string } = {}): Promise<{ data: { signedUrl: string } | null; error: { message: string } | null }> {
     if (!this.allowed(path) || !this.db.objects.has(`${this.bucket}/${path}`)) return { data: null, error: { message: 'Object not found' } };

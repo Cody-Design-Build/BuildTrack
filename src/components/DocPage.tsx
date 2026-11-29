@@ -10,7 +10,9 @@ import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
 // Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
-import { DocumentFrame, PrintCopy, printDocument } from './DocumentFrame';
+import { DocumentFrame, PrintCopy, printDocument, SCREEN } from './DocumentFrame';
+import { useDocumentBundle } from './useDocumentBundle';
+import { problemText } from '../core/documents/problem';
 
 const PrintContext = createContext<(() => void) | undefined>(undefined);
 /**
@@ -54,10 +56,13 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     return () => { document.title = prev; };
   }, [tabTitle]);
   const [printProblem, setPrintProblem] = useState('');
+  // The company's document templates, or Standard (with the reason, when its own can't be drawn).
+  const look = useDocumentBundle();
   const print = useRef(() => {});
   print.current = () => {
     setPrintProblem('');
-    printDocument(doc, tabTitle).catch((e: Error) => setPrintProblem(e.message));
+    if (!look.bundle) return setPrintProblem("The document templates are still loading. Try again in a moment.");
+    printDocument(doc, tabTitle, look.bundle).catch((e: Error) => setPrintProblem(e.message));
   };
   // Ctrl+P (⌘P) prints the document, not the app around it.
   const printKey = (e: KeyboardEvent) => {
@@ -91,16 +96,23 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       after={
         <>
           {dialogs}
-          <PrintCopy model={doc} />
+          <PrintCopy model={doc} bundle={look.bundle ?? SCREEN} />
         </>
       }
     >
       {printProblem && <p role="alert" className="mb-3 text-sm text-destructive">{printProblem}</p>}
+      {look.problems.length > 0 && (
+        <div role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">
+          {`Your document templates${look.version ? ` (version ${look.version.number})` : ''} can't be used, so documents use Standard until they're fixed: ${problemText(look.problems[0])}`}
+          {look.problems.length > 1 && ` And ${look.problems.length - 1} more.`}{' '}
+          <Link to="/settings?section=document-templates" className="text-primary hover:underline">Document templates</Link>
+        </div>
+      )}
       {children}
       {view === 'document' && (
         <div className="isolate">
           {documentOptions}
-          <DocumentFrame model={doc} title={docTitle} onKeyDown={printKey} />
+          {look.bundle && <DocumentFrame model={doc} title={docTitle} bundle={look.bundle} onKeyDown={printKey} />}
         </div>
       )}
     </Page>

@@ -338,5 +338,22 @@ for (const fn of ['connect_files(uuid, text, text, text, text, text, text, text)
     `${fn.split('(')[0]}: signed-in people can run it, anon and public cannot`);
 }
 ok(!await priv(`has_table_privilege('anon', 'public.file_connections', 'select, insert, update, delete, truncate')`), 'anon has no privilege on file_connections');
+// ---- document templates: members draft versions, only owners and admins choose the active one ----
+const ACTIVE = (v) => `insert into public.records (company_id, collection, id, data) values ('${cdb.id}','$meta','documentBundle','"${v}"') on conflict (company_id, collection, id) do update set data = excluded.data returning id`;
+const activeBundle = async () => (await db.query(`select data from public.records where company_id = $1 and collection = '$meta' and id = 'documentBundle'`, [cdb.id])).rows[0]?.data;
+ok(!(await as(...MEM, `insert into public.records (company_id, collection, id, data) values ('${cdb.id}','documentBundles','bv-1','{"id":"bv-1","number":1}'), ('${cdb.id}','bundleFiles','abc','{"id":"abc","text":"x"}') returning id`)).error,
+  'a member can upload a version of the document templates (documentBundles and bundleFiles)');
+ok(!(await as(...MEM, `update public.records set data = '{"id":"bv-1","number":1,"note":"edited"}' where company_id = '${cdb.id}' and collection = 'documentBundles' returning id`)).error, 'and change it');
+ok((await as(...MEM, ACTIVE('bv-1'))).error && (await activeBundle()) === undefined, 'a member cannot make a version active');
+ok(!(await as(...ADMIN, ACTIVE('bv-1'))).error && (await activeBundle()) === 'bv-1', 'an admin can');
+ok((await as(...MEM, `update public.records set data = '"bv-2"' where collection = '$meta' and id = 'documentBundle' returning id`)).length === 0 && (await activeBundle()) === 'bv-1', 'a member cannot change the active version');
+ok((await as(...MEM, `delete from public.records where collection = '$meta' and id = 'documentBundle' returning id`)).length === 0 && (await activeBundle()) === 'bv-1', 'nor go back to Standard (delete it)');
+hr = await save(MEM, { id: 'chg-bundle' }, [{ collection: 'documentBundles', id: 'bv-2', data: { id: 'bv-2', number: 2 }, sort: 1 }, { collection: '$meta', id: 'documentBundle', data: 'bv-2', sort: 0 }]);
+ok(hr.error && (await activeBundle()) === 'bv-1' && !(await db.query(`select 1 from public.records where company_id = $1 and id = 'bv-2'`, [cdb.id])).rows.length, 'a member cannot activate through save_records, and nothing else in that change is written');
+ok(!(await save(DAVID, { id: 'chg-bundle-2', description: 'Activated document templates version 2' }, [{ collection: 'documentBundles', id: 'bv-2', data: { id: 'bv-2', number: 2 }, sort: 1 }, { collection: '$meta', id: 'documentBundle', data: 'bv-2', sort: 0 }])).error && (await activeBundle()) === 'bv-2', 'the owner can, in one change with a new version');
+ok(!(await save(ADMIN, { id: 'chg-bundle-3' }, [], [{ collection: '$meta', id: 'documentBundle' }])).error && (await activeBundle()) === undefined, 'an admin goes back to Standard');
+ok((await as(...RIVAL, ACTIVE('bv-1'))).error, "another company's owner cannot choose this company's templates");
+ok(!await priv(`has_function_privilege('anon', 'public.is_admin_record(text, text)', 'execute')`) && await priv(`has_function_privilege('authenticated', 'public.is_admin_record(text, text)', 'execute')`), 'is_admin_record: signed-in people can run it, anon cannot');
+
 ok(await priv(`has_table_privilege('authenticated', 'public.file_connections', 'select')`)
   && !await priv(`has_table_privilege('authenticated', 'public.file_connections', 'insert, update, delete, truncate')`), 'signed-in people may only select file_connections, narrowed to their company');

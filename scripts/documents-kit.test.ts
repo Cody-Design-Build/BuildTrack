@@ -181,7 +181,9 @@ async function show(page: Page, id: string) {
 const page = await open(previewFile);
 const inlined = text(KIT.css).replace(/url\(assets\/([^)]+)\)/g, (_, f) => `url(data:font/woff2;base64,${Buffer.from(files[`${KIT.assets}${f}`]).toString('base64')})`);
 const differ: string[] = [];
-for (const s of samples) if ((await show(page, s.id)) !== renderDocument(s.model, { ...STANDARD, css: inlined })) differ.push(s.id);
+// drawn as BuildTrack draws a company's own bundle once it's uploaded: its files written in, its page's policy allowing data: images and fonts
+const asUploaded = { ...STANDARD, css: inlined, version: { id: 'kit', number: 0 } };
+for (const s of samples) if ((await show(page, s.id)) !== renderDocument(s.model, asUploaded)) differ.push(s.id);
 check(`preview.html from file://, under its no-eval policy, draws all ${samples.length} samples exactly as renderDocument does in Node`, !differ.length, differ.slice(0, 5).join(', '));
 const listed = await page.locator('#list a').count();
 check(`its list shows every sample, by kind (${listed})`, listed === samples.length && (await page.locator('#list h2').count()) === kinds.length);
@@ -212,14 +214,16 @@ await page.getByRole('button', { name: 'Screen' }).click();
 // A folder of edits: a layout of the invoice's own, and a broken bill layout.
 const edits = path.join(dir, 'edits', folder);
 fs.cpSync(root, edits, { recursive: true });
-fs.writeFileSync(path.join(edits, 'documents/invoice.mustache'), text('documents/document.mustache').replace('<div class="bd-kind">{{type}}</div>', '<div class="bd-kind">{{type}} (own layout)</div>'));
+fs.writeFileSync(path.join(edits, 'documents/invoice.mustache'), text('documents/document.mustache').replace('<div class="bd-kind">{{type}}</div>', '<div class="bd-kind">{{type}} (own layout)</div><img class="own-logo" alt="" src="../theme/assets/logo.png">'));
+fs.writeFileSync(path.join(edits, 'theme/assets/logo.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
 await page.setInputFiles('#pick', path.join(dir, 'edits'));
 await page.waitForFunction(() => document.getElementById('source')!.textContent!.startsWith('Your folder'));
 const ownInvoice = await show(page, invoice.id);
 const bill = samples.find((s) => s.kind === 'bill' && !s.about)!;
 const plainBill = await show(page, bill.id);
 check('a folder chosen in preview.html is drawn: documents/invoice.mustache draws invoices, and other kinds keep document.mustache',
-  ownInvoice.includes('Invoice (own layout)') && plainBill === renderDocument(bill.model, { ...STANDARD, css: inlined }));
+  ownInvoice.includes('Invoice (own layout)') && plainBill === renderDocument(bill.model, asUploaded));
+check('a logo a template names (../theme/assets/logo.png) is drawn from the folder, written in as data:, as BuildTrack draws it', /<img class="own-logo" alt="" src="data:image\/png;base64,/.test(ownInvoice));
 fs.writeFileSync(path.join(edits, 'documents/bill.mustache'), '{{#body}}unclosed');
 await page.setInputFiles('#pick', path.join(dir, 'edits'));
 await page.waitForFunction(() => !document.getElementById('problems')!.hidden);
@@ -263,7 +267,7 @@ await page.evaluate((t) => (window as unknown as { saveKitFile: (p: string, t: s
 const t0 = Date.now();
 await page.waitForFunction(() => (document.getElementById('doc') as HTMLIFrameElement).srcdoc.includes('Invoice, saved again'), undefined, { timeout: 5000 }).catch(() => {});
 const redrawn = (await page.evaluate(() => (document.getElementById('doc') as HTMLIFrameElement).srcdoc)).includes('Invoice, saved again');
-check(`a watched folder is redrawn when a file in it is saved (${((Date.now() - t0) / 1000).toFixed(1)} s)`, before === renderDocument(invoice.model, { ...STANDARD, css: inlined }) && redrawn);
+check(`a watched folder is redrawn when a file in it is saved (${((Date.now() - t0) / 1000).toFixed(1)} s)`, before === renderDocument(invoice.model, asUploaded) && redrawn);
 
 check('preview.html made no request outside its file and no errors', !trouble.length, trouble.slice(0, 5).join(' | '));
 await browser.close();

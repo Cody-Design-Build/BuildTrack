@@ -6,6 +6,7 @@
 // /files/connected, and that page posts the code and state back.
 // Run with `node scripts/agent-test.mjs scripts/files.test.ts` (part of `npm run test:agent`).
 import { build } from 'esbuild';
+import { loaders } from './loaders.mjs';
 import { build as viteBuild, type Rollup } from 'vite';
 import { randomBytes } from 'node:crypto';
 import { format } from 'node:util';
@@ -926,7 +927,7 @@ const passThrough = (c: FakeCall) => {
 
 // ---------- The bundle names no delete route ----------
 {
-  const out = await build({ entryPoints: ['src/files-server/http.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external', write: false, logLevel: 'silent', resolveExtensions: ['.ts', '.mjs', '.js', '.json'] });
+  const out = await build({ entryPoints: ['src/files-server/http.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external', write: false, logLevel: 'silent', resolveExtensions: ['.ts', '.mjs', '.js', '.json'], plugins: loaders });
   const text = out.outputFiles[0].text;
   check(['files/delete_v2', 'files/delete_batch', 'files/permanently_delete', 'file_requests/delete', '"files/" + "delete_v2"'].every((r) => DROPBOX_DELETE.test(r)), 'the delete check recognises Dropbox\'s delete routes');
   check(text.includes('files/list_folder') && !DROPBOX_DELETE.test(text), 'api/_files.mjs names no Dropbox delete endpoint');

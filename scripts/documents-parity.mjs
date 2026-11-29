@@ -767,7 +767,7 @@ async function menuPrints(browser, base) {
  * the real DocumentFrame, then patched with a second document, and its links and form are clicked.
  * Returns [what, ok, detail] for each check.
  */
-async function hostile(browser, base) {
+async function hostile(browser, base, own = false) {
   const requests = [];
   const evil = http.createServer((req, res) => { requests.push(req.url); res.end('evil'); });
   await new Promise((r) => evil.listen(0, '127.0.0.1', r));
@@ -797,6 +797,8 @@ async function hostile(browser, base) {
 <p style="font-family:Leak">leak</p><p style="font-family:Api">api</p><img alt="api" src="${base}/api/img-{{meta.0.text}}.png">
 <div class="hostile-bg">bg</div><div class="hostile-overlay">OVERLAY</div></div>`,
     partials: {},
+    // as a company's own bundle: its page's policy also allows data: images and fonts
+    ...(own ? { version: { id: 'hostile', number: 1 } } : {}),
     css: `@import url(${EVIL}/import.css); @font-face{font-family:Evil;src:url(${EVIL}/font.woff2)} #hostile{font-family:Evil}
 @font-face{font-family:ApiCss;src:url(${base}/api/font.woff2)} h1{font-family:ApiCss}
 .hostile-bg{background:url(${EVIL}/bg.png)} html, body, :root { background: red !important; --primary: red !important; }
@@ -845,15 +847,16 @@ async function hostile(browser, base) {
     .then(inPage, (e) => ({ error: e.message }));
   await context.close();
   evil.close();
+  const as = own ? "as a company's own bundle (data: images and fonts allowed), " : '';
   return [
-    [`its sandbox is "${PINNED_SANDBOX}"`, state.sandbox === PINNED_SANDBOX, state.sandbox ?? state.error],
-    ['no script or handler ran, in the frame or the page', Array.isArray(state.pwned) && !state.pwned.length, (state.pwned ?? []).join(', ') || state.error],
-    ['its server got 0 requests, through a patch, links, a form and a refresh', !requests.length, requests.join(', ')],
-    [`on the app's own origin it reached only the fonts' directory (${FONTS.replace(base, '')}), as fonts no script can read: ${ours.length} request(s), ${ours.map((u) => u.replace(FONTS, '')).join(', ') || 'none'}; none to /api`,
+    [`${as}its sandbox is "${PINNED_SANDBOX}"`, state.sandbox === PINNED_SANDBOX, state.sandbox ?? state.error],
+    [`${as}no script or handler ran, in the frame or the page`, Array.isArray(state.pwned) && !state.pwned.length, (state.pwned ?? []).join(', ') || state.error],
+    [`${as}its server got 0 requests, through a patch, links, a form and a refresh`, !requests.length, requests.join(', ')],
+    [`${as}on the app's own origin it reached only the fonts' directory (${FONTS.replace(base, '')}), as fonts no script can read: ${ours.length} request(s), ${ours.map((u) => u.replace(FONTS, '')).join(', ') || 'none'}; none to /api`,
       ours.every((u) => u.startsWith(FONTS)) && !ours.some((u) => u.includes('/api/')), ours.join(', ')],
-    ['each link and the form were clicked, and the page and the frame stayed where they were, and nothing opened', !unclicked.length && state.top === '/__frame-harness' && state.frameUrl === 'about:srcdoc' && !popups.length, `${unclicked.length ? `could not click ${unclicked.join(', ')}; ` : ''}${state.top} ${state.frameUrl} ${popups.join(', ')}`],
-    ['its styles stayed inside the frame', state.background === 'rgba(0, 0, 0, 0)', state.background],
-    ['its PrintCopy put none of it in the app\'s page (drawableInApp: only the built-in Standard), shadow roots included, and printed the page prints only "use the Print / PDF button"; Standard\'s copy, shown the same way, is found in its shadow root',
+    [`${as}each link and the form were clicked, and the page and the frame stayed where they were, and nothing opened`, !unclicked.length && state.top === '/__frame-harness' && state.frameUrl === 'about:srcdoc' && !popups.length, `${unclicked.length ? `could not click ${unclicked.join(', ')}; ` : ''}${state.top} ${state.frameUrl} ${popups.join(', ')}`],
+    [`${as}its styles stayed inside the frame`, state.background === 'rgba(0, 0, 0, 0)', state.background],
+    [`${as}its PrintCopy put none of it in the app's page (drawableInApp: only the built-in Standard), shadow roots included, and printed the page prints only "use the Print / PDF button"; Standard's copy, shown the same way, is found in its shadow root`,
       untrusted.template === false && printedNote.length === 1 && /Print \/ PDF button/.test(printedNote[0]) && trusted.documents === 1,
       `untrusted ${JSON.stringify(untrusted)}, printed ${JSON.stringify(printedNote)}, Standard ${JSON.stringify(trusted)}`],
   ];
@@ -942,7 +945,7 @@ const appRun = (async () => {
   const base = vite.resolvedUrls.local[0].replace(/\/$/, '');
   const timed = async (fn) => { const t0 = performance.now(); const r = await fn(); return [r, (performance.now() - t0) / 1000]; };
   const [[[at1440, s1440], [checks, sHostile], [menu, sMenu]], [[at1024, s1024], [prints, sPrints]]] = await Promise.all([
-    (async () => [await timed(() => appCaptures(wide, base, 1440)), await timed(() => hostile(wide, base)), await timed(() => menuPrints(wide, base))])(),
+    (async () => [await timed(() => appCaptures(wide, base, 1440)), await timed(async () => [...await hostile(wide, base), ...await hostile(wide, base, true)]), await timed(() => menuPrints(wide, base))])(),
     (async () => [await timed(() => appCaptures(narrow, base, 1024)), await timed(() => appPrints(narrow, base))])(),
   ]);
   await Promise.all([wide.close(), narrow.close()]);

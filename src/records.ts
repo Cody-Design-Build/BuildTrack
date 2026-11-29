@@ -119,15 +119,17 @@ export function diffRecords(prev: AnyDb, next: AnyDb, sorts: Sorts, origin: stri
 
 // ---------- Writing ----------
 /**
- * Records only owners and admins may change. Keep in step with is_admin_record() in
- * supabase/migrations/20261128090000_plugin_admins.sql, which enforces it.
+ * Records only owners and admins may change: installed plugins, which plugins are on, and which
+ * version of the document templates documents draw with. Keep in step with is_admin_record() in
+ * supabase/migrations/ (20261128090000_plugin_admins.sql, then 20261129170000_document_bundle_admins.sql),
+ * which enforces it.
  */
-export const adminOnly = (k: Key) => k.collection === 'installedPlugins' || (k.collection === META && k.id === 'plugins');
+export const adminOnly = (k: Key) => k.collection === 'installedPlugins' || (k.collection === META && (k.id === 'plugins' || k.id === 'documentBundle'));
 
 /** The database refused a change only owners and admins may make (everything else was saved). */
 export class AdminOnlyRefused extends Error {
   constructor(cause: unknown) {
-    super(`Only owners and admins can change plugins; that change was not saved. (${cause instanceof Error ? cause.message : String(cause)})`);
+    super(`Only owners and admins can change plugins or which document templates are used; that change was not saved. (${cause instanceof Error ? cause.message : String(cause)})`);
     this.name = 'AdminOnlyRefused';
   }
 }
