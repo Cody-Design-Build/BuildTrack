@@ -57,6 +57,22 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
   check('data with no lists at all gets every list', !absent.length, `missing: ${absent.join(', ')}`);
 }
 
+// Files linked from Dropbox (Link from Files) are StoredFiles whose id is 'dropbox:id:…': a record
+// holding one loads as saved, and loading writes nothing back.
+{
+  const linked = { fileId: 'dropbox:id:plans-b', name: 'A101 Plans rev B.pdf', type: 'application/pdf', size: 9_000_000, uploaded: '2026-11-18T15:00:00Z' };
+  const upload = { fileId: 'f1a2b3c4', name: 'Lien release.pdf', type: 'application/pdf', size: 2048, uploaded: '2026-11-20T09:00:00' };
+  const saved = readyDb(seed()) as unknown as AnyDb;
+  const bills = saved.bills as { attachments: unknown[] }[];
+  const budgets = saved.budgets as { signedCopy?: unknown }[];
+  bills[0].attachments = [upload, linked];
+  budgets[0].signedCopy = linked;
+  const loaded = readyDb(structuredClone(saved)) as unknown as AnyDb;
+  check('a bill and a signed copy holding a file linked from Dropbox load as they were saved', same(saved.bills, loaded.bills) && same(saved.budgets, loaded.budgets));
+  const { upserts, deletes } = diffRecords(saved, loaded, new Map(), 'test');
+  check('and loading them writes nothing back', !upserts.filter((r) => r.collection !== SCHEMA).length && !deletes.length, `${upserts.length} writes, ${deletes.length} deletes`);
+}
+
 /** Lists more than one plugin's samples add to, so a neighbour's missing list tops them up. */
 function sharedSample(list: string) {
   return list === 'payments' || list === 'costCodes' || list === 'activity';

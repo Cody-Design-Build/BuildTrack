@@ -116,7 +116,11 @@ export interface TeamMember {
 }
 
 
-/** A file the user uploaded. The bytes live in the browser's file store (src/files.ts). */
+/**
+ * A file on a record. Uploaded, its bytes live in the file store (src/files.ts) under `fileId`.
+ * Linked (isLinked), it lives elsewhere and `fileId` says where: 'dropbox:id:…' is a Dropbox file,
+ * and the name, type, size and date are as they were when it was picked.
+ */
 export interface StoredFile {
   fileId: string;
   name: string;
@@ -124,6 +128,9 @@ export interface StoredFile {
   size: number;
   uploaded: string; // ISO datetime
 }
+
+/** Whether a file on a record is kept outside BuildTrack (in Dropbox) rather than uploaded. An uploaded file's id never has a colon (uid). */
+export const isLinked = (fileId: string) => fileId.startsWith('dropbox:');
 
 
 export const PAYMENT_METHODS = ['Check', 'ACH', 'Credit card', 'Cash', 'Wire', 'Other'] as const;

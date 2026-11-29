@@ -1,19 +1,19 @@
 // Recording a customer's signature on a budget: the approve dialog, the signed copy, and the
 // budget's history.
 import { useRef, useState } from 'react';
-import { Download, Eye, FileCheck2, Paperclip, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, ExternalLink, Eye, FileCheck2, Paperclip, RefreshCw, Trash2 } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { todayYmd } from '../../model';
-import type { StoredFile } from '../../data';
+import { isLinked, type StoredFile } from '../../data';
 import type { Budget } from '../../core/money-in/types';
 import { approveBudget, budgetLabel, openAlternates, setSignedCopy } from '../../core/money-in/budgets';
 import { scheduleProblem } from '../../core/money-in/schedule';
 import { MISSING_FILE, fileSize, filesShared } from '../../files';
 import { History } from '../../components/History';
-import { storeUpload, useFileUrl } from '../../components/Attachments';
+import { AttachFrom, openFile, storeUpload, useFileUrl, useLinkedSource } from '../../components/Attachments';
 
 const ACCEPT = 'application/pdf,image/*';
 
@@ -24,6 +24,9 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
   const [signedBy, setSignedBy] = useState(L.party.get(budget.partyId)?.name ?? '');
   const [date, setDate] = useState(todayYmd());
   const [file, setFile] = useState<File | null>(null);
+  const [linked, setLinked] = useState<StoredFile>();
+  const linkedFrom = useLinkedSource(linked?.fileId);
+  const chosen = file ?? linked;
   const [decline, setDecline] = useState<Set<string>>(() => new Set(alternates.map((a) => a.id)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,7 +35,7 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
     setBusy(true);
     setError('');
     try {
-      const signedCopy = file ? await storeUpload(file) : undefined;
+      const signedCopy = file ? await storeUpload(file) : linked;
       update((d) => approveBudget(d, budget.id, { signedBy, date, signedCopy, declineIds: [...decline] }));
       onClose();
     } catch (e) {
@@ -53,9 +56,12 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
         </Field>
       </div>
       <Field label="Signed copy (optional)">
-        <input type="file" accept={ACCEPT} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <input type="file" accept={ACCEPT} onChange={(e) => (setFile(e.target.files?.[0] ?? null), setLinked(undefined))} />
       </Field>
-      {file && <p className="-mt-2 text-xs text-muted-foreground">{file.name} · {fileSize(file.size)}</p>}
+      <div className="-mt-2 flex flex-wrap items-center gap-2">
+        <AttachFrom multiple={false} onPick={([f]) => (setLinked(f), setFile(null))} />
+        {chosen && <span className="text-xs text-muted-foreground">{chosen.name} · {fileSize(chosen.size)}{linked ? ` · In ${linkedFrom}` : ''}</span>}
+      </div>
       {alternates.length > 0 && (
         <fieldset className="rounded-lg border p-3">
           <legend className="px-1 text-sm font-medium">Other proposals still out on this job</legend>
@@ -92,6 +98,7 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
   const [busy, setBusy] = useState(false);
   const f = budget.signedCopy;
   const url = useFileUrl(f?.fileId);
+  const from = useLinkedSource(f?.fileId);
   const canChange = budget.status === 'Sent' || budget.status === 'Approved';
   if (!f && !canChange) return null;
 
@@ -113,9 +120,12 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
       <div className="card-head">
         <h2>Signed copy</h2>
         {canChange && (
-          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}>
-            {f ? <RefreshCw size={14} /> : <Paperclip size={14} />} {busy ? 'Saving…' : f ? 'Replace' : 'Attach'}
-          </button>
+          <span className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}>
+              {f ? <RefreshCw size={14} /> : <Paperclip size={14} />} {busy ? 'Saving…' : f ? 'Replace' : 'Attach'}
+            </button>
+            <AttachFrom multiple={false} onPick={([picked]) => update((d) => setSignedCopy(d, budget.id, picked))} />
+          </span>
         )}
         <input
           ref={input}
@@ -139,9 +149,11 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
           <div className="flex flex-wrap items-center gap-2">
             <FileCheck2 size={16} className="text-muted-foreground" />
             <span className="min-w-0 truncate text-sm font-medium">{f.name}</span>
-            <span className="text-xs text-muted-foreground">{fileSize(f.size)}</span>
+            <span className="text-xs text-muted-foreground">{[from && `In ${from}`, fileSize(f.size)].filter(Boolean).join(' · ')}</span>
             <span className="grow" />
-            {url === 'missing' ? (
+            {isLinked(f.fileId) ? (
+              <button type="button" className="btn btn-sm" onClick={() => void openFile(f)}><ExternalLink size={14} /> Open</button>
+            ) : url === 'missing' ? (
               <span className="text-xs text-muted-foreground">{filesShared ? "Not uploaded yet" : "Not stored in this browser"}</span>
             ) : (
               <>
@@ -176,6 +188,15 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
 
 export function SignedCopyViewer({ file }: { file: StoredFile }) {
   const url = useFileUrl(file.fileId);
+  const from = useLinkedSource(file.fileId);
+  if (from) {
+    return (
+      <div className="card b-empty flex flex-col items-center gap-2">
+        <p>{file.name} is kept in {from}, not in BuildTrack.</p>
+        <button type="button" className="btn" onClick={() => void openFile(file)}><ExternalLink size={14} /> Open</button>
+      </div>
+    );
+  }
   if (url === 'missing') return <div className="card b-empty"><p>This signed copy {MISSING_FILE}</p></div>;
   if (!url) return <div className="card b-empty"><p>Loading…</p></div>;
   return file.type.startsWith('image/') ? (

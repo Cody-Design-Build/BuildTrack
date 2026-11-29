@@ -49,6 +49,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
 | `settingsPages`   | Pages in Settings (`label`, `icon`, `order` among General 10 … Data 60, and the page) |
+| `attachmentSources` | Somewhere else files on a record can come from, beside Attach files: its button, its id `prefix`, and how to open one (Files: Link from Dropbox) |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
@@ -105,7 +106,9 @@ the kind of record (which the Files page groups by), its name, job, party and pa
 bills' attachments, Bids its packages' attachments and bids' quotes, and Budgets signed copies; the
 Files plugin reads them with `fileUses(db)` and never reads their lists. A plugin whose records
 hold files provides both this and `filesInUse`: this lists them while it's on, `filesInUse` keeps
-them whether it's on or off.
+them whether it's on or off. A file linked from Dropbox instead of uploaded is listed the same
+way: its `fileId` starts with `dropbox:` (`isLinked` in `src/data.ts`), and the Files page lists
+it as that Dropbox file.
 
 **documents/v1** (`DocumentKind`, `src/core/documents/kinds.ts`): a kind of document its records
 make. Budgets registers `proposal` and `change-order`, Invoices `invoice`, Bills `bill` and Bids
