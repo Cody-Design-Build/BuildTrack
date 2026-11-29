@@ -5,7 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Credentials } from '../cli/src/credentials';
 
 let failures = 0;
@@ -15,13 +15,20 @@ const check = (ok: unknown, what: string) => {
 };
 
 execFileSync(process.execPath, ['cli/build.mjs'], { stdio: 'inherit' });
+const BIN = resolve('cli/dist/buildtrack.js');
+// a Chrome for the PDF function behind pdf and bundle preview, found as scripts/pdf.test.ts finds one
+const CHROME = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => p && existsSync(p));
+if (!CHROME) {
+  console.log('✗ No Chrome or Chromium found for the pdf and bundle preview tests. Set CHROME_PATH.');
+  process.exit(1);
+}
 const home = mkdtempSync(join(tmpdir(), 'buildtrack-cli-'));
 const credsFile = join(home, 'buildtrack/credentials.json');
 // the "browser": follows the sign-in server's redirect back to the CLI, as approving would
 const browser = join(home, 'browser.mjs');
 writeFileSync(browser, "const r = await fetch(process.argv[2], { redirect: 'manual' }); await fetch(r.headers.get('location'));\n");
 
-const server = spawn(process.execPath, ['scripts/agent-dev.mjs', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const server = spawn(process.execPath, ['scripts/agent-dev.mjs', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CHROME_PATH: CHROME } });
 const app = await new Promise<string>((ok, fail) => {
   server.stdout.on('data', (d: Buffer) => {
     const m = String(d).match(/ready (http:\/\/127\.0\.0\.1:\d+)/);
@@ -43,8 +50,8 @@ const noteTokens = () => {
 };
 
 /** Runs buildtrack; `talk` sees its stderr as it comes and may write to its stdin (or stop it). */
-function cli(args: string[], o: { env?: Record<string, string>; talk?: (stderr: string, stdin: NodeJS.WritableStream, child: ChildProcess) => void } = {}): Promise<Run> {
-  const child = spawn(process.execPath, ['cli/dist/buildtrack.js', ...args], { env: { ...process.env, XDG_CONFIG_HOME: home, BROWSER: `${process.execPath} ${browser}`, BUILDTRACK_LABEL: '', ...o.env } });
+function cli(args: string[], o: { env?: Record<string, string>; cwd?: string; talk?: (stderr: string, stdin: NodeJS.WritableStream, child: ChildProcess) => void } = {}): Promise<Run> {
+  const child = spawn(process.execPath, [BIN, ...args], { cwd: o.cwd, env: { ...process.env, XDG_CONFIG_HOME: home, BROWSER: `${process.execPath} ${browser}`, BUILDTRACK_LABEL: '', ...o.env } });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => (stdout += d));
@@ -75,7 +82,7 @@ const docs = readFileSync('docs/agents.md', 'utf8');
 const section = docs.slice(docs.indexOf('\n## Command line'), docs.indexOf('\n## ', docs.indexOf('\n## Command line') + 1));
 const documented = [...new Set([...section.matchAll(/`buildtrack ([a-z]+)/g)].map((m) => m[1]))];
 const offered = [...new Set([...(await cli(['help'])).stdout.matchAll(/^ {2}buildtrack ([a-z]+)/gm)].map((m) => m[1]))];
-check(documented.length >= 9 && offered.every((c) => documented.includes(c)), `docs/agents.md's Command line section names every command (${documented.join(', ')})`);
+check(documented.length >= 11 && offered.every((c) => documented.includes(c)), `docs/agents.md's Command line section names every command (${documented.join(', ')})`);
 for (const c of documented) {
   const [flag, word] = [await cli([c, '--help']), await cli(['help', c])];
   check(flag.code === 0 && word.code === 0 && flag.stdout.includes(`buildtrack ${c}`) && word.stdout === flag.stdout, `${c} --help and help ${c} explain it (exit 0)`);
@@ -275,6 +282,63 @@ check(runChanges.length === 3 && runChanges.every((c) => c.run === runId), 'the 
 const undoRun = await cli(['undo', '--run', runId, '--yes']);
 const left = (JSON.parse((await cli(['get', 'tasks', '--json'])).stdout) as { id: string }[]).filter((t) => runTasks.includes(t.id));
 check(undoRun.code === 0 && left.length === 0 && (await cli(['get', 'tasks', '--where', `id=${taskId}`, '--json'])).stdout.includes(taskId), 'undo --run undoes the three-change run, and nothing else');
+
+// ---------- pdf ----------
+type Doc = { number?: string; kind?: string };
+const numbered = async (c: string) => (JSON.parse((await cli(['get', c, '--json'])).stdout) as Doc[]).filter((d) => d.number);
+const [invoices, budgets, bills, bidPackages] = [await numbered('invoices'), await numbered('budgets'), await numbered('bills'), await numbered('bidPackages')];
+const elsewhere = new Set([...budgets, ...bills, ...bidPackages].map((d) => d.number));
+const unique = invoices.find((i) => !elsewhere.has(i.number))!.number!;
+const shared = invoices.find((i) => budgets.some((b) => b.number === i.number))!.number!;
+const pdfDir = join(home, 'pdfs');
+mkdirSync(pdfDir);
+const isPdf = (f: string) => existsSync(f) && readFileSync(f).subarray(0, 5).toString() === '%PDF-';
+const named = await cli(['pdf', unique], { cwd: pdfDir });
+check(named.code === 0 && isPdf(join(pdfDir, `Invoice ${unique}.pdf`)) && named.stdout.includes(`Saved Invoice ${unique}.pdf`), `pdf ${unique} finds the invoice by its number and writes "Invoice ${unique}.pdf", a file that starts with %PDF`);
+const pdfAgain = await cli(['pdf', unique], { cwd: pdfDir });
+check(pdfAgain.code === 2 && pdfAgain.stderr.includes('--force'), 'pdf refuses to replace an existing file without --force (exit 2)');
+check((await cli(['pdf', unique, '--force'], { cwd: pdfDir })).code === 0, '…and replaces it with --force');
+const ambiguous = await cli(['pdf', shared], { cwd: pdfDir });
+check(ambiguous.code === 2 && ambiguous.stderr.includes('kind invoice') && ambiguous.stderr.includes('--kind'), `pdf ${shared}, a number documents of several kinds share, lists them and asks for --kind (exit 2)`);
+const proposal = budgets.find((b) => b.kind === 'Proposal')!.number!;
+const alone = await cli(['pdf', proposal, '--kind', 'proposal', '-o', join(pdfDir, 'proposal.pdf'), '--json']);
+const contract = await cli(['pdf', proposal, '--kind', 'proposal', '--layout', 'proposal-contract', '-o', join(pdfDir, 'contract.pdf'), '--json']);
+const [p1, p2] = [alone, contract].map((r) => (r.code === 0 ? JSON.parse(r.stdout) : {}) as { pages?: number; file?: string });
+check(isPdf(join(pdfDir, 'contract.pdf')) && p2.pages! > p1.pages! && statSync(join(pdfDir, 'contract.pdf')).size > statSync(join(pdfDir, 'proposal.pdf')).size, `pdf --layout proposal-contract writes the package, longer than the proposal alone (${p2.pages} pages against ${p1.pages})`);
+check((await cli(['pdf', unique, '--kind', 'invoice', '--layout', 'proposal-contract', '-o', join(pdfDir, 'x.pdf')])).code === 1 && !existsSync(join(pdfDir, 'x.pdf')), 'a layout not for its kind exits 1 and writes nothing');
+
+// ---------- bundle ----------
+const rowsOf = async (collection: string) => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === collection).length;
+const kitA = join(home, 'kit-standard');
+const downloaded = await cli(['bundle', 'download', '-o', kitA]);
+check(downloaded.code === 0 && existsSync(join(kitA, 'theme/style.css')) && existsSync(join(kitA, 'GUIDE.md')) && existsSync(join(kitA, 'documents/document.mustache')), 'bundle download unpacks the active templates (Standard) into the folder, GUIDE.md and all');
+check((await cli(['bundle', 'download', '-o', kitA])).code === 2, 'bundle download refuses a folder that holds files without --force (exit 2)');
+const upload1 = await cli(['bundle', 'upload', kitA, '--note', 'From the CLI', '--json']);
+const v1 = upload1.code === 0 ? (JSON.parse(upload1.stdout) as { version: number; existing: boolean; canBeUsed: boolean }) : null;
+check(v1 && !v1.existing && v1.canBeUsed, `bundle upload of Standard's folder keeps it as a new version (${v1?.version}) that can be used`);
+const kitB = join(home, 'kit-v1');
+check((await cli(['bundle', 'download', String(v1?.version), '-o', kitB])).code === 0, `bundle download ${v1?.version} saves that version`);
+const [files0, versions0] = [await rowsOf('bundleFiles'), await rowsOf('documentBundles')];
+const same = await cli(['bundle', 'upload', kitB]);
+check(same.code === 0 && same.stdout.includes(`exactly version ${v1?.version}`) && (await rowsOf('bundleFiles')) === files0 && (await rowsOf('documentBundles')) === versions0, 'bundle download then bundle upload of the same folder is exactly that version: no new version and no new file records');
+writeFileSync(join(kitB, 'theme/style.css'), `${readFileSync(join(kitB, 'theme/style.css'), 'utf8')}\n/* darker headings */\n`);
+const changed = await cli(['bundle', 'upload', kitB, '--json']);
+const v2 = changed.code === 0 ? (JSON.parse(changed.stdout) as { version: number; existing: boolean }) : null;
+check(v2 && !v2.existing && v2.version === v1!.version + 1 && (await rowsOf('bundleFiles')) === files0 + 1, `with one file changed, upload makes version ${v2?.version} with exactly one new file record`);
+writeFileSync(join(kitB, 'documents/document.mustache'), '{{#meta}}\n<p>{{label}}</p>\n');
+const broken = await cli(['bundle', 'upload', kitB]);
+check(broken.code === 1 && broken.stderr.includes('documents/document.mustache') && (await rowsOf('documentBundles')) === versions0 + 1, `a folder with a problem that stops it is refused (exit 1), naming the file ("${broken.stderr.trim().split('\n').slice(0, 2).join(' / ')}")`);
+const previewDir = join(home, 'preview');
+const preview = await cli(['bundle', 'preview', String(v1?.version), 'document', '--on', unique, '-o', previewDir, '--json']);
+const shots = preview.code === 0 ? (JSON.parse(preview.stdout) as { files: string[] }).files : [];
+check(shots.length >= 1 && shots.every((f) => readFileSync(f).subarray(1, 4).toString() === 'PNG'), `bundle preview saves the page images (${shots.length} PNG)`);
+check((await cli(['bundle', 'activate', String(v1?.version), '--note', 'x'])).code === 2 && (await cli(['bundle', 'fly'])).code === 2, 'bundle with an option its subcommand doesn\'t take, or an unknown subcommand, exits 2');
+const activeRows = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'documentBundle').length;
+const activateUnasked = await cli(['bundle', 'activate', String(v1?.version)]);
+check(activateUnasked.code === 1 && activateUnasked.stderr.includes('--yes') && (await activeRows()) === 0, 'bundle activate without --yes and without a terminal changes nothing and exits 1');
+const activated = await cli(['bundle', 'activate', String(v1?.version), '--yes']);
+check(activated.code === 0 && activated.stdout.includes(`Version ${v1?.version} is active`) && (await activeRows()) === 1, 'bundle activate --yes activates it');
+check(!runs.some((r) => /\/object\/sign\/|token=/.test(r.stdout + r.stderr)), 'no command prints a signed link');
 
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');

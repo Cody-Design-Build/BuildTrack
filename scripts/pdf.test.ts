@@ -407,6 +407,24 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   check(!r.isError && new URL(reply.url).searchParams.get('token') === 'expires-in-600' && new URL(reply.url).pathname === `/object/sign/files/${A.id}/pdf-${reply.sha256}`, "the link is signed for 10 minutes, to the file in the company's folder");
   const missing = await client.callTool({ name: 'download_pdf', arguments: { kind: 'invoice', document: onlyB.number } });
   check(missing.isError, "download_pdf can't reach another company's invoice");
+  const proposal = db.budgets.find((b) => b.kind === 'Proposal' && b.number)!;
+  const asked = async (args: object) => {
+    const res = await client.callTool({ name: 'download_pdf', arguments: args });
+    const text = (res.content as { text: string }[])[0]?.text ?? '';
+    return { error: !!res.isError, reply: (res.isError ? {} : JSON.parse(text)) as { name?: string; pages?: number }, text };
+  };
+  const [alone, pkg] = [await asked({ kind: 'proposal', document: proposal.number }), await asked({ kind: 'proposal', document: proposal.number, layout: 'proposal-contract' })];
+  check(!alone.error && !pkg.error && pkg.reply.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && pkg.reply.pages! > alone.reply.pages!, `download_pdf with layout "proposal-contract" gives the package (${pkg.reply.pages} pages against ${alone.reply.pages})`, pkg.text);
+  const unknownLayout = await asked({ kind: 'invoice', document: invoice.number, layout: 'proposal-contract' });
+  check(unknownLayout.error && /No layout "proposal-contract"/.test(unknownLayout.text), 'a layout not for its kind is refused, saying so', unknownLayout.text);
+  const shared = db.invoices.find((i) => i.number && db.budgets.some((b) => b.number === i.number))!;
+  const both = await asked({ document: shared.number });
+  check(both.error && /More than one document is numbered/.test(both.text) && /kind invoice/.test(both.text) && /kind (proposal|change-order)/.test(both.text), `without kind, a number several documents have is refused, naming each with its kind ("${both.text.slice(0, 120)}…")`, both.text);
+  const onlyOne = db.invoices.find((i) => i.number && ![...db.budgets, ...db.bills, ...db.bidPackages].some((b) => b.number === i.number));
+  if (onlyOne) {
+    const found = await asked({ document: onlyOne.number });
+    check(!found.error && found.reply.name === `Invoice ${onlyOne.number}.pdf`, `without kind, a number only one document has finds it (${found.reply.name})`, found.text);
+  }
   await client.close();
 
   // The person's token goes only to this deployment, whatever the request's headers say

@@ -21,7 +21,7 @@ import { STANDARD } from '../standard';
 import { pageFiles, pageHtml, pageTitle, renderDataPage, renderPage } from '../pages';
 import { inlineBundle, storedDataUrl } from '../inline';
 import { bundleOf, problemText } from '../../core/documents/bundle';
-import { documentRefs, findDocument, type DocumentRef } from '../../core/documents/kinds';
+import { documentRefs, pickDocument, type DocumentRef } from '../../core/documents/kinds';
 import { dataAt, dataSources } from '../../core/documents/data';
 import { mergeFields } from '../../core/documents/merge';
 import { findVersion } from '../../core/documents/versions';
@@ -76,10 +76,13 @@ async function drawable(s: Signed, db: Db, name: unknown): Promise<{ bundle: Bun
 /** The page to draw: a document, a written page or a data page, as a whole HTML page, with what the drawing warns about. */
 function drawing(l: Loaded, bundle: Bundle, part: string, on: { kind?: unknown; id?: unknown; job?: unknown }): { html: string; shown: string; warnings: string[] } {
   const kinds = l.plugins.flatMap((p) => p.documentKinds ?? []);
-  const doc = typeof on.kind === 'string' && typeof on.id === 'string' ? findDocument(l.db, kinds, on.kind, on.id) : undefined;
-  if (on.kind !== undefined && !doc) throw new Refused(`No ${String(on.kind)} "${String(on.id ?? '')}". Kinds: ${kinds.map((k) => k.id).join(', ')}; give the document's number or id.`, 404);
+  // a document by its number or id, of on.kind or of any kind
+  const picked = typeof on.id === 'string' ? pickDocument(l.db, kinds, typeof on.kind === 'string' ? on.kind : undefined, on.id) : undefined;
+  if (picked && 'why' in picked) throw new Refused(picked.why, picked.missing ? 404 : 400);
+  if (on.kind !== undefined && !picked) throw new Refused(`on: { kind, id } names a document by its kind and its number or id (e.g. { "kind": "invoice", "id": "12-1" }).`);
+  const doc = picked;
   if (part === 'document') {
-    if (!doc) throw new Refused('A document preview needs on: { kind, id } (e.g. { "kind": "invoice", "id": "12-1" }).');
+    if (!doc) throw new Refused('A document preview needs on: { id } (its number or id), with kind when several kinds share the number (e.g. { "kind": "invoice", "id": "12-1" }).');
     const model = doc.kind.build(l.db, doc.record);
     return { html: renderDocument(model, bundle), shown: model.name, warnings: [] };
   }

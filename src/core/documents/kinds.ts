@@ -73,6 +73,18 @@ export function findDocument(db: Db, kinds: DocumentKind[], kind: string, idOrNu
   return record && { kind: k, record };
 }
 
+/**
+ * One document by its id or number, of `kind` when given, else of any kind: what it is, or why
+ * not (`missing` when there's none), naming each when several kinds share the number.
+ */
+export function pickDocument(db: Db, kinds: DocumentKind[], kind: string | undefined, idOrNumber: string): { kind: DocumentKind; record: DocumentRecord } | { why: string; missing: boolean } {
+  const found = (kind ? [kind] : kinds.map((k) => k.id)).flatMap((k) => findDocument(db, kinds, k, idOrNumber) ?? []);
+  if (found.length === 1) return found[0];
+  if (found.length) return { why: `More than one document is numbered ${idOrNumber}: ${found.map((f) => `${f.kind.label} ${f.record.number} (kind ${f.kind.id})`).join(', ')}. Say which kind.`, missing: false };
+  const label = kind ? kinds.find((k) => k.id === kind)?.label.toLowerCase() ?? kind : 'document';
+  return { why: `No ${label} numbered or with id "${idOrNumber}". Kinds: ${kinds.map((k) => k.id).join(', ')}; list_records or search_records find them.`, missing: true };
+}
+
 /** The document a record is, if it is one: the kind of the plugins that are on whose list holds it. */
 export function documentOf(db: Db, kinds: DocumentKind[], collection: string, id: string): { kind: DocumentKind; record: DocumentRecord } | undefined {
   for (const kind of kinds) {
