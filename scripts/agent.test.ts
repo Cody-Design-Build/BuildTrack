@@ -174,6 +174,7 @@ const listing = await skills.list();
 const skillNames = listing.skills.map((s) => s.frontmatter?.name);
 console.log(`  skills: ${skillNames.join(', ')}`);
 check(skillNames.includes('buildtrack-basics') && skillNames.includes('job-costing'), 'serves BuildTrack and plugin skills');
+check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (the history plugin is always on)');
 const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
 check(file.body?.includes('Variance'), 'a skill reads back verified');
 

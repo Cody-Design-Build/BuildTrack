@@ -425,7 +425,7 @@ const commandHelp = (c: Command) => `buildtrack ${c.usage}\n\n${c.about}\n\nExam
 async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;
   if (!name || name === 'help' || name === '--help' || name === '-h') {
-    if (name === 'help' && rest[0]) {
+    if (name === 'help' && rest[0] && !['help', '--help', '-h'].includes(rest[0])) {
       if (!COMMANDS[rest[0]]) throw new UsageError(`Unknown command "${rest[0]}".`);
       return out(commandHelp(COMMANDS[rest[0]])), 0;
     }

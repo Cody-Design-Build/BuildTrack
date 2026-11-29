@@ -4,7 +4,7 @@ BuildTrack has an [MCP](https://modelcontextprotocol.io) server, so AI agents su
 
 Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts can change, sent documents are locked, and statuses move only the way the app allows. Agents also read the company's **skills**: its know-how, written down. People can read and change skills in the app, or ask an agent to change them.
 
-Anything that matters asks the person first (see [Confirmations](#confirmations)).
+Anything that matters asks the person first (see [Confirmations](#confirmations)). Scripts, scheduled jobs and agents without an MCP connection use the same tools through the [command line](#command-line).
 
 ## Connecting an agent
 
@@ -15,6 +15,47 @@ The address is your app's address plus `/mcp`, e.g. `https://app.buildtrack.run/
 - **Any other MCP client** that supports remote servers with OAuth sign-in.
 
 The first time, the agent opens BuildTrack in your browser. You sign in as usual (emailed code or Google) and approve the agent on the **Connect an agent** page (`/oauth/consent`). Each person connects their own agent, and it acts as them. **Settings → Agents → Your connected agents** lists the agents and command-line logins you've approved, each with its kind, the day you approved it and its last change, and **Disconnect** removes one. A disconnected connection can keep working for up to an hour, until its current sign-in expires.
+
+## Command line
+
+`buildtrack` runs the same tools from a terminal, as the person who signed it in. It's for agents without an MCP connection, scripts, scheduled jobs (a nightly cost report, a weekly export) and machines with no browser. It needs only the app's address, so it works with any BuildTrack, self-hosted ones included.
+
+**Running it today:** from a checkout of this repository (Node 22 or later):
+
+```
+npm ci && node cli/build.mjs
+node cli/dist/buildtrack.js help
+```
+
+The command is `node cli/dist/buildtrack.js`, written `buildtrack` below. The npm package `buildtrack-cli` isn't published yet.
+
+**Signing in.** `buildtrack login --url https://app.buildtrack.run --name "build server"` opens BuildTrack in your browser. You sign in as usual and approve the connection on the **Connect an agent** page. `--url` is your BuildTrack's address (a self-hosted install's own), and later logins remember it. `--name` names the connection (the computer's name if you leave it out). On a machine with no browser, such as a server over SSH, add `--no-browser`: the CLI prints the address to open on any device, and after you approve, the page shows a code to paste into the terminal.
+
+Each login is its own connection, listed in **Settings → Agents → Your connected agents** as a command-line login with its name and last change. **Disconnect** there removes it. A disconnected connection can keep working for up to an hour, until its current sign-in expires. `buildtrack logout` only deletes the sign-in from this machine; disconnect the connection in Settings too if nobody uses it elsewhere.
+
+The sign-in is kept in `~/.config/buildtrack/credentials.json` (under `$XDG_CONFIG_HOME` when that is set), readable by your user only (mode 600). It renews itself, so a scheduled job keeps working without signing in again. The CLI never prints a token.
+
+**Commands.** Every command takes `--json` for output a script can read, and `buildtrack help <command>` (or `<command> --help`) explains one.
+
+| Command | What it does | Example |
+|---|---|---|
+| `buildtrack login` | Signs in and keeps the sign-in on this machine | `buildtrack login --url https://app.buildtrack.run --no-browser` |
+| `buildtrack whoami` | The person, company, role and connection | `buildtrack whoami --json` |
+| `buildtrack tools` | Every tool the server offers you now, and which ones ask first | `buildtrack tools --json` |
+| `buildtrack call` | Runs one tool, with its arguments as JSON; prints its result as JSON | `buildtrack call job_costs --json '{"jobId": "j1"}'` |
+| `buildtrack get` | Every record of one kind, optionally only those with exact field values (`--where`, repeatable; numbers and true/false are read as such, `"quoted"` stays text), up to `--limit` | `buildtrack get invoices --where status=Sent` |
+| `buildtrack export` | The company's data into a folder: `<kind>/<id>.json` for every record, `facts/<job id>.json` with each job's costs, billing and budgets as the tools work them out, and `manifest.json`. The folder appears only once the export is complete, and an existing folder is replaced only if it's empty or an earlier export | `buildtrack export ~/buildtrack-backup` |
+| `buildtrack history` | Changes, newest first: one record's (`--record jobs/j1`) or the company's, optionally only by agents, the command line or people in the app (`--agent`, `--cli`, `--person`), by one team member (`--by`), since a time (`--since 7d`, `24h` or a date). Each shows its change id, and its run id for agent and command-line changes | `buildtrack history --cli --since 24h` |
+| `buildtrack undo` | Undoes one change, or everything one agent or command-line run did (`--run`), as a new change that can itself be undone. It never overwrites a record changed since: it lists those, and `--skip-conflicts` undoes the rest | `buildtrack undo --run <run id> --label "undo nightly report"` |
+| `buildtrack logout` | Deletes the sign-in from this machine | `buildtrack logout` |
+
+Exit codes: `0` done, `1` the tool or server refused or failed (the message says why), `2` the command was mistyped, `3` not signed in (or the sign-in was disconnected or has ended: run `buildtrack login` again).
+
+**Labels.** `--label "nightly cost report"`, or the `BUILDTRACK_LABEL` environment variable, names a run. History shows it after the connection, e.g. "CLI · build server for Dana Cole · nightly cost report", so people can tell what a change was for. Give every unattended run a label.
+
+**Confirmations.** A change that asks first in an agent asks in the terminal too: `y` goes ahead, anything else changes nothing. Without a terminal (a script or scheduled job) nothing that asks is changed, and the command exits 1 with the sentence that needed a yes. `--yes` answers yes in advance, and the change's history says "confirmed with --yes". Use it only for changes you mean to happen unattended.
+
+**Trying it on sample data.** `node scripts/agent-dev.mjs` runs a local agent server on the sample data, signed in as the sample owner, and prints its address. `buildtrack login --url <that address>` then approves at once. It never touches a real database.
 
 ## What agents see
 
@@ -99,7 +140,9 @@ src/agent/sdk.ts      AgentTool, defineTool, helpers
 src/plugins/*/tools.ts each plugin's tools (src/agent/plugins.ts lists them)
 src/plugins/*/base.ts  each plugin without its screens: id, requires, records, contracts, skills
 src/skills.ts          skills: defaults, the company's changes, saving, SKILL.md
-src/pages/AgentSettings.tsx, AgentConsent.tsx   Settings → Agents and the approval page
+src/pages/AgentSettings.tsx, AgentConsent.tsx, AgentCode.tsx   Settings → Agents, the approval page, and the code to paste for login --no-browser
+cli/src/              the buildtrack command line (built by cli/build.mjs into cli/dist/buildtrack.js)
+scripts/agent-dev.mjs  a local agent server on the sample data, with a stand-in sign-in server, for trying the CLI and its tests (scripts/cli.test.ts)
 ```
 
 It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP version 2026-07-28, with a fallback for older clients). It's stateless: each request gets a fresh server built from the company's data, which suits Vercel functions.
