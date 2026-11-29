@@ -1,5 +1,5 @@
-// Sign-in and the company's data, shared by the server's functions: /mcp (./http.ts) and
-// /api/pdf (src/documents/server/http.ts).
+// Sign-in and the company's data, shared by the server's functions: /mcp (./http.ts),
+// /api/pdf (src/documents/server/http.ts) and /api/files (src/files-server/http.ts).
 //
 // Every request carries the person's own Supabase access token, and every read and write uses
 // that token, so the database's access rules apply exactly as in the app: one company's data

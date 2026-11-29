@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { themeCss } from './src/theming/engine';
 import { BUILTIN_THEMES } from './src/theming/packs/builtin';
+import { onward } from './api/dropbox/callback.js';
 
 // Which build this is, shown in the status corner. On Vercel the commit and
 // environment come from Vercel; locally from git.
@@ -50,8 +51,48 @@ function defaultThemeCss(): Plugin {
   };
 }
 
+/**
+ * The Files functions in development, where Vercel's functions don't run: Dropbox's redirect to
+ * /api/dropbox/callback goes on to /files/connected (api/dropbox/callback.js), and /api/files runs
+ * the real Files service with this mode's settings (`npm run dev:live`: .env.live.local, which
+ * needs the Dropbox app's settings for connecting to work; plain `npm run dev` has no Supabase, so
+ * it answers that nothing is set up).
+ */
+function filesInDevelopment(): Plugin {
+  return {
+    name: 'buildtrack-files',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const path = (req.url ?? '').split('?')[0];
+        const url = `http://${req.headers.host}${req.url}`;
+        if (path === '/api/dropbox/callback') {
+          res.writeHead(302, { location: onward(url), 'cache-control': 'no-store' }).end();
+          return;
+        }
+        if (path !== '/api/files') return next();
+        try {
+          const e = loadEnv(server.config.mode, server.config.root, '');
+          const env = {
+            supabaseUrl: e.VITE_SUPABASE_URL, supabaseKey: e.VITE_SUPABASE_PUBLISHABLE_KEY, dropboxAppKey: e.DROPBOX_APP_KEY,
+            dropboxAppSecret: e.DROPBOX_APP_SECRET, tokenKey: e.FILES_TOKEN_KEY, tokenKeyPrevious: e.FILES_TOKEN_KEY_PREVIOUS,
+          };
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(chunk as Buffer);
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+          const { handleFilesRequest } = await server.ssrLoadModule('/src/files-server/http.ts');
+          const reply: Response = await handleFilesRequest(new Request(url, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) }), env);
+          res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(await reply.text());
+        } catch (err) {
+          next(err);
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), versionFile(), defaultThemeCss()],
+  plugins: [react(), tailwindcss(), versionFile(), defaultThemeCss(), filesInDevelopment()],
   base: '/',
   define: { __BUILD__: JSON.stringify(build) },
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },

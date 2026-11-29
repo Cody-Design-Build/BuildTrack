@@ -148,9 +148,11 @@ The render is locked down: a fresh browser context per PDF, JavaScript off, the 
 ```
 api/mcp.js            Vercel function at /mcp; runs api/_agent.mjs (built by scripts/build-agent.mjs)
 api/pdf.js            Vercel function at /api/pdf; runs api/_pdf.mjs (built by scripts/build-agent.mjs too)
-src/agent/signin.ts   sign-in (bearer token) and company choice, loading the company's data: shared by both functions
+src/agent/signin.ts   sign-in (bearer token) and company choice, loading the company's data: shared by the three functions
 src/agent/http.ts     the tools' context: saving, history, PDFs (ctx.pdf), sign-in metadata
 src/documents/server/ the PDF function: http.ts (handlePdfRequest), chromium.ts (one browser per instance), guard.ts (the locked-down render)
+api/files.js          Vercel function at /api/files; runs api/_files.mjs: the company's Dropbox connection (docs/files.md)
+src/files-server/     the Files service: http.ts (handleFilesRequest), dropbox.ts (call), oauth.ts, crypto.ts (sealing, the state)
 src/agent/server.ts   the MCP server for one request: tools and skills from the plugins that are on
 src/agent/tools.ts    BuildTrack's own tools
 src/agent/settings.ts settings and team tools

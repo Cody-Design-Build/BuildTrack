@@ -93,6 +93,23 @@ After deploying, `curl https://<a preview deployment>/api/pdf?probe=1` should an
 
 How sign-in, invites and email fit together, and what to check when a code doesn't arrive, is in [Accounts, sign-in and email](accounts-and-email.md).
 
+### Dropbox (optional)
+
+To let owners and admins connect your company's Dropbox in **Settings → Files**, register your own Dropbox app: your install is its own app, with its own key, and BuildTrack's never sees your files.
+
+1. At [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps), **Create app**: *Scoped access*, *Full Dropbox*.
+2. **Permissions**: `account_info.read`, `files.metadata.read`, `files.metadata.write`, `files.content.read`, `files.content.write` and `sharing.read`. Choose them all before anyone connects: Dropbox makes everyone connect again after a change.
+3. **Settings → OAuth 2**: add the redirect URI `https://app.yourcompany.com/api/dropbox/callback` (your app's address), and `http://localhost:5173/api/dropbox/callback` to connect from `npm run dev:live`. Leave *Allow public clients* off.
+4. In Vercel, add for **Production** only:
+
+   | Name | Value |
+   |---|---|
+   | `DROPBOX_APP_KEY` | the app's key |
+   | `DROPBOX_APP_SECRET` | the app's secret |
+   | `FILES_TOKEN_KEY` | 32 random bytes: `openssl rand -base64 32`. It seals your Dropbox connection in the database. Keep it only in Vercel |
+
+A new Dropbox app connects only its owner's account until you click *Enable additional users*, and links at most 50 accounts until Dropbox approves it for production. One company is one account, so a self-hosted install never gets near that. How the connection works: [Files and Dropbox](files.md).
+
 ## Keeping it up to date
 
 Pull changes from the main BuildTrack repo into your fork when you want them. If a change adds a file under `supabase/migrations/`, run `supabase db push` **before** you deploy the newer BuildTrack. Migrations are written so the version you're running keeps working on the updated database, but a newer version can rely on what a migration adds (the change history's `save_records`, for example) and fails to save on a database without it. New kinds of records need no database change at all.
