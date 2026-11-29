@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Palette, Puzzle, Users, type LucideIcon } from 'lucide-react';
+import { Bot, Building2, Database, Palette, Puzzle, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { PluginSettings } from './PluginSettings';
 import { AgentSettings } from './AgentSettings';
@@ -13,34 +13,40 @@ import { useStore } from '../store';
 import { cn } from '@/lib/utils';
 import { cloud, useCloudStatus } from '../cloud';
 import { signOut } from '../components/CloudGate';
+import { useSlot } from '../plugins/registry';
+import type { SettingsPage } from '../plugins/sdk';
 
-const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: 'general', label: 'General', icon: Building2 },
+/** Settings' own pages; plugins add theirs (`settingsPages`) and the menu lists all of them by `order`. */
+const PAGES: SettingsPage[] = [
+  { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   // who can sign in: only when connected to Supabase (shared data)
-  ...(cloud ? [{ id: 'members', label: 'Members', icon: Users }] : []),
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'plugins', label: 'Plugins', icon: Puzzle },
-  { id: 'agents', label: 'Agents', icon: Bot },
-  { id: 'data', label: 'Data', icon: Database },
+  ...(cloud ? [{ id: 'members', label: 'Members', icon: Users, order: 20, component: TeamSettings }] : []),
+  { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
+  { id: 'plugins', label: 'Plugins', icon: Puzzle, order: 40, component: PluginSettings },
+  { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
+  { id: 'data', label: 'Data', icon: Database, order: 60, component: DataSettings },
 ];
 
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
-  const section = SECTIONS.some((s) => s.id === params.get('section')) ? params.get('section')! : 'general';
+  const extra = useSlot('settingsPages');
+  const pages = useMemo(() => [...PAGES, ...extra].sort((a, b) => a.order - b.order), [extra]);
+  const page = pages.find((s) => s.id === params.get('section')) ?? PAGES[0];
+  const Page = page.component;
   return (
     <div className="page scroll">
       <PageHeader title="Settings" />
       <div className="flex flex-col gap-6 p-4 md:flex-row md:items-start">
         <nav className="flex shrink-0 gap-1 overflow-x-auto md:sticky md:top-4 md:w-48 md:flex-col" aria-label="Settings sections">
-          {SECTIONS.map(({ id, label, icon: Icon }) => (
+          {pages.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setParams(id === 'general' ? {} : { section: id }, { replace: true })}
-              aria-current={section === id ? 'page' : undefined}
+              aria-current={page.id === id ? 'page' : undefined}
               className={cn(
                 'flex items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-                section === id && 'bg-muted text-foreground',
+                page.id === id && 'bg-muted text-foreground',
               )}
             >
               <Icon className="size-4" />
@@ -49,12 +55,7 @@ export default function SettingsPage() {
           ))}
         </nav>
         <div className="min-w-0 max-w-3xl flex-1 space-y-4">
-          {section === 'general' && <General />}
-          {section === 'members' && <TeamSettings />}
-          {section === 'appearance' && <AppearanceSettings />}
-          {section === 'plugins' && <PluginSettings />}
-          {section === 'agents' && <AgentSettings />}
-          {section === 'data' && <DataSettings />}
+          <Page key={page.id} />
         </div>
       </div>
     </div>

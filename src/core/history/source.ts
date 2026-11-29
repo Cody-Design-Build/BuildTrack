@@ -15,6 +15,10 @@ export type Via = { kind: 'person' } | { kind: 'agent'; clientId: string; name: 
 /** An agent or command-line connection: how a change was made when not by a person in the app. */
 export type Connection = Exclude<Via, { kind: 'person' }>;
 
+/** Whether a row is one `idsStarting` asks for. */
+export const startsWithin = (e: { collection: string; recordId: string }, within: NonNullable<HistoryFilter['idsStarting']>) =>
+  within.collections.includes(e.collection) && e.recordId.startsWith(within.prefix);
+
 /** The address every login of the BuildTrack CLI registers as its client_uri (cli/src/login.ts). */
 export const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';
 /** How the CLI names each login's client: "BuildTrack CLI · <connection name>". */
@@ -29,6 +33,8 @@ export interface ResolvedEntry extends HistoryEntry {
 export interface HistoryFilter {
   /** One record's history. */
   record?: { collection: string; id: string };
+  /** The history of the records in these lists whose id starts with `prefix`: a file's tags and links, whose ids start with the file's. */
+  idsStarting?: { collections: string[]; prefix: string };
   /** Every row of one change. */
   changeId?: string;
   /** Changes made by this team member (their id in `db.team`). */

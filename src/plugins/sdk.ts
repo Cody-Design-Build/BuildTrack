@@ -67,6 +67,15 @@ export interface QuickAddItem {
   component: ComponentType<{ onClose: () => void }>;
 }
 
+/** A page in Settings, beside General, Plugins and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
+export interface SettingsPage {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  order: number; // General is 10, Members 20, Appearance 30, Plugins 40, Agents 50, Data 60
+  component: ComponentType;
+}
+
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -174,8 +183,12 @@ export interface Plugin<D extends Db = Db> {
    * installed plugin's own lists are named after it: 'acme.punch-list' keeps 'acme.punch-list.items'.
    */
   collections?: (keyof D | (string & {}))[];
-  /** Its own lists in plain words, for Settings → Data: each row after the one named `after`, else after core's. */
-  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; what: string; after?: keyof D & string }[];
+  /**
+   * Its own lists in plain words, for Settings → Data: each row after the one named `after`, else
+   * after core's. History names their records with `label` (plural) and `one` (a single record),
+   * when `one` isn't just `label` less its last s: "tags on files", "tag on a file".
+   */
+  collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; one?: string; what: string; after?: keyof D & string }[];
   /**
    * Installed plugins only: the company's records it reads, and the ones it may change, besides
    * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
@@ -210,6 +223,8 @@ export interface Plugin<D extends Db = Db> {
   homeLists?: PageSlot<object>[];
   /** Entries in Home's New menu. */
   quickAdd?: QuickAddItem[];
+  /** Pages in Settings. */
+  settingsPages?: SettingsPage[];
 
   /**
    * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
@@ -267,7 +282,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

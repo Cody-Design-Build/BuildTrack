@@ -48,6 +48,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `homeStats`       | Figures at the top of Home (render a `<Stat>`)                          |
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
+| `settingsPages`   | Pages in Settings (`label`, `icon`, `order` among General 10 … Data 60, and the page) |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
@@ -130,8 +131,8 @@ can read it. Data only one plugin needs is that plugin's alone:
   Every list in any plugin's `collections` always exists (`ALL_LISTS` in `src/seed.ts`), and is
   saved and synced like core's.
 
-The Schedule owns `scheduleEntries`, Tasks owns `tasks` and Bids owns `bidPackages` and `bids`
-this way. Job costing
+The Schedule owns `scheduleEntries`, Tasks owns `tasks`, Bids owns `bidPackages` and `bids`, and
+Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs` this way. Job costing
 gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was
 made against: core's bill rules carry that field but never read Bids' lists.
 
