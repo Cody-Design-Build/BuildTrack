@@ -48,3 +48,14 @@ export function childPath(parent: string, name: string): { path: string } | { pr
   if (path.length > PATH_MAX) return { problem: `The folder's path and this name come to ${path.length} characters; Dropbox takes at most ${PATH_MAX}. Use a shorter name.` };
   return { path };
 }
+
+/**
+ * Whether Dropbox would take two names in one folder as the same: it ignores case. Used only to
+ * find a folder that is already there; a miss just means Dropbox reports the conflict and BuildTrack
+ * adopts the folder then, so it never decides what anyone may see.
+ */
+export const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The folder among `folders` that holds a template subfolder: the one BuildTrack stored (`id`), whatever it is called now, else the one with its name. */
+export const findSubfolder = <F extends { id: string; name: string }>(folders: readonly F[], name: string, id?: string): F | undefined =>
+  (id ? folders.find((f) => f.id === id) : undefined) ?? folders.find((f) => sameName(f.name, name));

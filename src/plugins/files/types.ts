@@ -61,5 +61,42 @@ export interface FileTag {
   description: string;
 }
 
+/**
+ * A record's own folder in Dropbox: jobs first. Its id is `dropbox|${collection}:${id}`, so a
+ * record has at most one, and two people making it at once write the same record with the same
+ * contents. Dropbox ids, never paths: `folderId` survives the folder being renamed or moved by hand,
+ * and `lastPath` is only where it was last seen, for showing. `subfolders` maps a template
+ * subfolder's `id` (TemplateFolder) to the Dropbox id of the folder that holds it, so renaming
+ * Plans to Drawings in Dropbox keeps it, shown as differing from the template.
+ */
+export interface RecordFolder {
+  id: string;
+  of: RecordRef;
+  provider: 'dropbox';
+  folderId: string;
+  lastPath: string;
+  subfolders: Record<string, string>;
+}
+
+/** One subfolder of a template: `id` stays when its name changes, so record folders keep pointing at the right Dropbox folder. */
+export interface TemplateFolder {
+  id: string;
+  name: string;
+  /** What goes in it, for people and agents. */
+  holds: string;
+}
+
+/**
+ * The company's template for the folders of one kind of record, its id the collection ('jobs').
+ * `name` is a pattern such as '{address}' (folderName in ./folders.ts), and `subfolders` are made
+ * inside each folder. Company data, edited in Settings → Files; every company starts with the
+ * sample one (./sample.ts).
+ */
+export interface FolderTemplate {
+  id: string;
+  name: string;
+  subfolders: TemplateFolder[];
+}
+
 /** Core's lists plus the Files plugin's own, which only this plugin can name. */
-export type FilesDb = Db & { fileRefs: FileRef[]; fileTaggings: FileTagging[]; fileLinks: FileLink[]; fileTags: FileTag[] };
+export type FilesDb = Db & { fileRefs: FileRef[]; fileTaggings: FileTagging[]; fileLinks: FileLink[]; fileTags: FileTag[]; recordFolders: RecordFolder[]; folderTemplates: FolderTemplate[] };

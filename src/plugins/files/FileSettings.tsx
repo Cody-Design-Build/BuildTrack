@@ -1,5 +1,6 @@
-// Settings → Files: the company's Dropbox connection (./DropboxSettings.tsx), then its tags for
-// files, each with a colour and what it's for (people see it here, agents read it).
+// Settings → Files: the company's Dropbox connection (./DropboxSettings.tsx), its job folder
+// template (./FolderTemplate.tsx), then its tags for files, each with a colour and what it's for
+// (people see it here, agents read it).
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { SettingsCard } from '../../pages/SettingsCard';
@@ -10,6 +11,7 @@ import type { FileTag, FilesDb } from './types';
 import { TagForm, TagPill } from './Tagging';
 import { useFileEntries } from './useFileEntries';
 import { DropboxSettings } from './DropboxSettings';
+import { FolderTemplate } from './FolderTemplate';
 
 export function FileSettings() {
   const { db, update } = useStoreOf<FilesDb>();
@@ -24,6 +26,7 @@ export function FileSettings() {
   return (
     <>
       <DropboxSettings />
+      <FolderTemplate />
       <SettingsCard title="Tags" note="Tags sort files across jobs: Plans, Permit, Insurance… Anyone on the team can tag a file on the Files page. Say what each tag is for: agents read it too.">
         <ul className="flex flex-col divide-y" aria-label="Tags">
           {db.fileTags.map((t) =>
