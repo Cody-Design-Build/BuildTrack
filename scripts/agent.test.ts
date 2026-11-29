@@ -274,11 +274,26 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(added.find((l) => l.name === 'Verify tile allowance')?.allowance === true && !('allowance' in added.find((l) => l.name === 'Verify tile labor')!), 'add_budget_lines marks a line as an allowance, and saves a line without one as before');
   const allowed = await call(c, 'document_data', { jobId: draft.jobId, document: draft.id, source: 'allowances' });
   check(JSON.stringify(allowed.data?.data) === JSON.stringify({ document: `Proposal ${draft.number}`, items: [{ area: 'Finishes', name: 'Verify tile allowance', description: '', amount: '$7,200.00' }], total: '$7,200.00' }), `document_data lists the allowance at its price, not its $6,000.00 cost (${JSON.stringify(allowed.data?.data)})`);
+  // a payment schedule on the new $1,250.00 proposal: refused unless it adds up, asked first, then offered as a source
+  const scheduleOn = () => st.db.budgets.find((b) => b.id === bud.data.id)?.paymentSchedule;
+  const short = await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [{ label: 'Deposit', when: 'At signing', percent: 10 }, { label: 'Framing', percent: 40 }], confirmed: true });
+  check(short.error?.includes('$625.00 short of the total $1,250.00') && !scheduleOn(), `set_payment_schedule refuses payments that don't add up, with the difference, before anyone is asked (${short.error})`);
+  check((await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [{ label: 'Deposit', percent: 10, amount: 100 }] })).error?.includes('exactly one of percent, amount or balance'), 'a payment with both a percent and an amount is refused');
+  const steps = [{ label: 'Deposit', when: 'At signing', amount: 250 }, { label: 'Framing', when: 'When framing passes inspection', percent: 40 }, { label: 'Completion', when: 'At the final walkthrough', balance: true }];
+  const askSchedule = await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps });
+  check(askSchedule.data?.needsConfirmation && askSchedule.data.change.includes('Framing (When framing passes inspection) $500.00') && !scheduleOn(), `set_payment_schedule asks first, listing each payment, and changes nothing (${askSchedule.data?.change})`);
+  const scheduled = await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps, confirmed: true });
+  check(JSON.stringify(scheduled.data?.payments?.map((p: { amount: number }) => p.amount)) === '[250,500,500]' && scheduled.data.total === 1250 && scheduleOn()?.length === 3, `with confirmed: true it sets the schedule: $250.00, 40% and the balance (${JSON.stringify(scheduled.data?.payments)})`);
+  const offered = await call(c, 'document_data', { jobId: newJob.data.id, document: bud.data.id, source: 'payment_schedule' });
+  check(JSON.stringify(offered.data?.data) === JSON.stringify({ document: bud.data.label, payments: [{ label: 'Deposit', when: 'At signing', percent: '', amount: '$250.00' }, { label: 'Framing', when: 'When framing passes inspection', percent: '40%', amount: '$500.00' }, { label: 'Completion', when: 'At the final walkthrough', percent: '', amount: '$500.00' }], total: '$1,250.00' }), `document_data lists the schedule adding up to the total (${JSON.stringify(offered.data?.data)})`);
+  const changeOrder = st.db.budgets.find((b) => b.kind === 'Change Order' && b.status === 'Draft')!;
+  check((await call(c, 'set_payment_schedule', { budgetId: changeOrder.id, steps: [{ label: 'All', balance: true }] })).error?.includes('Only a proposal'), 'a change order gets no payment schedule');
   const ask = await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent' });
   check(ask.data?.needsConfirmation && ask.data.change.includes('$1,250.00') && st.db.budgets.find((b) => b.id === bud.data.id)?.status === 'Draft', 'without a form, a status change asks first and changes nothing');
   check((await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent', confirmed: true })).data?.status === 'Sent', 'with confirmed: true it goes ahead');
   check((await call(c, 'add_budget_lines', { budgetId: bud.data.id, lines: [{ group: 'x', name: 'y', costCodeId: code, quantity: 1, unit: 'ea', unitCost: 1, markup: 0 }] })).error.includes('locked'), 'a sent budget is locked');
   check((await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent', confirmed: true })).error.includes('can move to'), 'an impossible change is refused before anyone is asked');
+  check((await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [], confirmed: true })).error?.includes('locked') && scheduleOn()?.length === 3, "a sent proposal's payment schedule is locked");
   check((await call(c, 'approve_budget', { budgetId: bud.data.id, signedBy: 'Rita Moss', date: '2026-11-27', confirmed: true })).data?.status === 'Approved', 'approve_budget records the signature');
   const log = st.db.activity.filter((a) => a.budgetId === bud.data.id).map((a) => a.text);
   check(log.some((t) => t.includes('by Dana Cole')), 'activity says the change was made by the signed-in person');

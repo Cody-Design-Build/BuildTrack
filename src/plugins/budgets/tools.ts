@@ -2,11 +2,12 @@
 import { z } from 'zod';
 import { checkCostCode, checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid } from '../../model';
-import { BUDGET_KINDS, COST_TYPES, type BudgetLine } from '../../core/money-in/types';
+import { BUDGET_KINDS, COST_TYPES, type BudgetLine, type PaymentStep } from '../../core/money-in/types';
+import { scheduleOf, whyNotSchedule } from '../../core/money-in/schedule';
 import base from './base';
 import {
   approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
-  whyNotBudgetStatus, whyNotEditBudget,
+  setPaymentSchedule, whyNotBudgetStatus, whyNotEditBudget,
 } from '../../core/money-in/budgets';
 
 const LINE = z.object({
@@ -29,6 +30,38 @@ function toLines(db: Parameters<typeof checkCostCode>[0], budgetId: string, line
     if (l.vendorId) checkParty(db, l.vendorId, 'vendor');
     return { id: uid('bl'), budgetId, group: l.group, costCodeId: l.costCodeId, name: l.name, description: l.description ?? '', costType: l.costType ?? 'Other', quantity: l.quantity, unit: l.unit, unitCost: l.unitCost, markup: l.markup, vendorId: l.vendorId ?? '', ...(l.allowance && { allowance: true }) };
   });
+}
+
+const STEP = z.object({
+  label: z.string().describe('e.g. "Deposit", "Rough-in"'),
+  when: z.string().optional().describe('When it is due, e.g. "At signing", "At rough-in inspection"'),
+  percent: z.number().optional().describe("A percent of the proposal's whole total, e.g. 40"),
+  amount: z.number().optional().describe('A fixed amount in dollars, e.g. 5000'),
+  balance: z.boolean().optional().describe('This payment is whatever the others leave; at most one'),
+}).describe('One payment: give exactly one of percent, amount or balance: true');
+
+function toSteps(steps: z.infer<typeof STEP>[]): PaymentStep[] {
+  return steps.map((s, i) => {
+    const base = { id: `ps-${i + 1}`, label: s.label, when: s.when ?? '' };
+    const kinds = [s.percent !== undefined, s.amount !== undefined, s.balance === true].filter(Boolean).length;
+    refuseIf(kinds === 1 ? '' : `Payment ${i + 1} (${s.label || 'unnamed'}) needs exactly one of percent, amount or balance: true.`);
+    return s.percent !== undefined ? { ...base, percent: s.percent } : s.amount !== undefined ? { ...base, amount: s.amount } : { ...base, balance: true as const };
+  });
+}
+
+/** Why `steps` can't be the budget's schedule ('' when they can): a draft proposal's, adding up to its total. */
+function whyNotSteps(db: Parameters<typeof linesByBudget>[0], budgetId: string, steps: PaymentStep[]) {
+  const b = find(db.budgets, budgetId, 'budget');
+  if (b.kind !== 'Proposal') return `Only a proposal has a payment schedule; ${budgetLabel(b)} is due as it is billed.`;
+  return whyNotEditBudget(db, budgetId) || whyNotSchedule(db, b, steps);
+}
+
+/** A budget's payment schedule as its document would list it. */
+function payments(db: Parameters<typeof linesByBudget>[0], budgetId: string) {
+  const b = db.budgets.find((x) => x.id === budgetId)!;
+  const steps = b.paymentSchedule ?? [];
+  const split = scheduleOf(db, b);
+  return { total: split.total / 100, payments: steps.map((s, i) => ({ label: s.label, when: s.when, ...('percent' in s && { percent: s.percent }), ...('balance' in s && { balance: true }), amount: split.amounts[i] / 100 })) };
 }
 
 const summary = (db: Parameters<typeof linesByBudget>[0], id: string) => {
@@ -129,6 +162,31 @@ export default {
         const next = cloneBudget(ctx.db, budgetId, id);
         await ctx.save(next);
         return summary(next, id);
+      },
+    }),
+
+    defineTool({
+      name: 'set_payment_schedule',
+      title: "Set a proposal's payment schedule",
+      description: "Replaces a draft proposal's payment schedule: the payments the customer is asked for, in order, each a percent of the proposal's whole total, a fixed amount, or the balance (what the others leave). They must add up to exactly the total, or it is refused with the difference. An empty list removes the schedule. Change orders have none.",
+      input: z.object({ budgetId: z.string(), steps: z.array(STEP) }),
+      writes: true,
+      confirm: ({ db }, { budgetId, steps }) => {
+        const own = toSteps(steps);
+        refuseIf(whyNotSteps(db, budgetId, own));
+        const b = db.budgets.find((x) => x.id === budgetId)!;
+        const split = scheduleOf(db, b, own);
+        const where = `${budgetLabel(b)} (${usd(split.total / 100)}) on ${names(db).job(b.jobId)}`;
+        if (!own.length) return `Remove the payment schedule from ${where}?`;
+        const list = own.map((s, i) => `${s.label}${s.when ? ` (${s.when})` : ''} ${usd(split.amounts[i] / 100)}`).join('; ');
+        return `Set the payment schedule of ${where} to: ${list}? This is what the customer will be asked to pay.`;
+      },
+      run: async (ctx, { budgetId, steps }) => {
+        const own = toSteps(steps);
+        refuseIf(whyNotSteps(ctx.db, budgetId, own));
+        const next = setPaymentSchedule(ctx.db, budgetId, own.map((s) => ({ ...s, id: uid('ps') })));
+        await ctx.save(next);
+        return { ...summary(next, budgetId), ...payments(next, budgetId) };
       },
     }),
 
