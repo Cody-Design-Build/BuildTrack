@@ -15,9 +15,10 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, pct } from '../../model';
 import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
-import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { moneyRule } from '../../core/money-in/rules';
 import { useCloneBudget } from './Budgets';
+import { PaymentScheduleCard } from './PaymentSchedule';
 
 const CONFIRM: Partial<Record<BudgetStatus, string>> = {
   Sent: 'Sending locks this budget so it matches what the customer sees. To change it later, clone it and send the copy. Mark it as sent?',
@@ -93,6 +94,8 @@ export default function BudgetDetail() {
   };
   const move = (to: BudgetStatus) => {
     if (to === 'Approved') return setApproving(true);
+    const why = whyNotBudgetStatus(db, id, to);
+    if (why) return window.alert(why);
     const q = CONFIRM[to];
     if (q && !window.confirm(q)) return;
     update((d) => setBudgetStatus(d, id, to));
@@ -337,6 +340,7 @@ export default function BudgetDetail() {
             </div>
           </section>
 
+          <PaymentScheduleCard budget={budget} />
           <SignedCopyCard budget={budget} onView={() => setView('signed')} />
 
           <div className="b-summary">
