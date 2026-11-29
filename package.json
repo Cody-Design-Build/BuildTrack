@@ -16,7 +16,11 @@
     "invite:owner": "node scripts/company.mjs invite-owner",
     "test:db": "node supabase/tests/access.test.mjs && node supabase/tests/fresh-install.test.mjs",
     "test:documents": "node scripts/agent-test.mjs scripts/documents-parity.mjs && node scripts/agent-test.mjs scripts/documents-kit.test.ts",
+<<<<<<< HEAD
     "test:agent": "node scripts/boundaries.test.mjs && node scripts/agent-test.mjs scripts/data-compat.test.ts && node scripts/agent-test.mjs scripts/files-race.test.ts && node scripts/agent-test.mjs scripts/files.test.ts && node scripts/agent-test.mjs scripts/documents.test.ts && node scripts/agent-test.mjs && node scripts/agent-test.mjs scripts/cli.test.ts && node scripts/agent-test.mjs scripts/pdf.test.ts",
+=======
+    "test:agent": "node scripts/boundaries.test.mjs && node scripts/agent-test.mjs scripts/data-compat.test.ts && node scripts/agent-test.mjs scripts/files-race.test.ts && node scripts/agent-test.mjs scripts/documents.test.ts && node scripts/agent-test.mjs scripts/money-data.test.ts && node scripts/agent-test.mjs && node scripts/agent-test.mjs scripts/cli.test.ts && node scripts/agent-test.mjs scripts/pdf.test.ts",
+>>>>>>> 5203572 (Checks that money on existing data prints exactly as main prints it, pinned to main's own figures)
     "plugin": "node scripts/plugin.mjs"
   },
   "dependencies": {
