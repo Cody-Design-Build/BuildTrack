@@ -85,7 +85,7 @@ To let your team connect Claude and other AI agents (see [AI agents and skills](
 
 ### PDFs
 
-The function at `/api/pdf` ([PDFs](agents.md#pdfs)) makes a PDF of any document, with headless Chromium (`@sparticuz/chromium`) on Vercel. Today agents fetch them with `download_pdf`; the app has no download button yet. On Vercel it needs no settings beyond the two Supabase ones above: `vercel.json` gives it up to 60 seconds, and Vercel's default memory (2 GB) is far above the 440 MB it was measured to use. It stores each PDF in your `files` bucket under the company's folder, which the migrations already allow. On other hosts, run it on Linux x64 or set `CHROME_PATH` to a Chrome or Chromium on the machine.
+The function at `/api/pdf` ([PDFs](agents.md#pdfs)) makes a PDF of any document, with headless Chromium (`@sparticuz/chromium`) on Vercel. **Download PDF** on a document's page and an agent's `download_pdf` both get their file from it. On Vercel it needs no settings beyond the two Supabase ones above: `vercel.json` gives it up to 60 seconds, and Vercel's default memory (2 GB) is far above the 440 MB it was measured to use. It stores each PDF in your `files` bucket under the company's folder, which the migrations already allow. On other hosts, run it on Linux x64 or set `CHROME_PATH` to a Chrome or Chromium on the machine.
 
 The agent server asks this function for PDFs with the person's sign-in, so it sends it only to its own address, never to one taken from the request. On Vercel's production that's your project's production domain, which Vercel provides. Anywhere else (another host, or behind your own proxy), set `APP_URL` to your app's address, e.g. `https://app.yourcompany.com`; without it, `download_pdf` refuses rather than guess.
 

@@ -137,6 +137,26 @@ svg {
   width: 100%;
 }
 
+/* A button with a menu of its other ways beside it (Download PDF). In the phone's actions menu
+   the other ways are rows (.only-in-menu) and the menu's own button (.not-in-menu) is left out. */
+.btn-split {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.ph-actions-wide .btn-split > .btn.icon-only {
+  width: 28px;
+}
+
+.ph-dropdown .btn-split {
+  display: contents;
+}
+
+.ph-actions-wide .only-in-menu,
+.ph-dropdown .not-in-menu {
+  display: none;
+}
+
 /* ---------- Buttons (the base .btn rules are in "Shared primitives" below) ---------- */
 .btn:disabled {
   opacity: 0.5;

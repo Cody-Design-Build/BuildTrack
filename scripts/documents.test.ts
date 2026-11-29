@@ -13,7 +13,7 @@ import { budgetDocument } from '../src/core/documents/budget';
 import { bidPackageDocument } from '../src/plugins/bids/document';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { DocumentModel } from '../src/core/documents/model';
-import { documentRefs, findDocument } from '../src/core/documents/kinds';
+import { documentOf, documentRefs, findDocument, pdfChoices } from '../src/core/documents/kinds';
 import { documentKinds } from '../src/plugins/registry';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
@@ -158,6 +158,13 @@ check('findDocument finds a proposal by number', findDocument(db, kinds, 'propos
 check('findDocument finds a proposal by id', findDocument(db, kinds, 'proposal', proposal.id)?.record === proposal);
 const co = db.budgets.find((b) => b.kind === 'Change Order')!;
 check('findDocument keeps to its kind: a change order is not a proposal', !findDocument(db, kinds, 'proposal', co.id) && findDocument(db, kinds, 'change-order', co.id)?.record === co);
+
+// Download PDF (src/plugins/documents/DownloadPdf.tsx) finds a page's document by its list and id.
+const unmatched = refs.filter((r) => documentOf(db, kinds, r.collection, r.id)?.kind.id !== r.kind).map((r) => `${r.kind} ${r.id}`);
+check('documentOf finds every document from its list and id, as its own kind', !unmatched.length, unmatched.join(', '));
+check('documentOf finds nothing for a record that is no document, or whose plugin is off', !documentOf(db, kinds, 'jobs', db.jobs[0].id) && !documentOf(db, kinds, 'invoices', 'no-such') && !documentOf(db, bidsOff, 'bidPackages', refs.find((r) => r.kind === 'bid-package')!.id));
+const menus = kinds.map((k) => `${k.id}: ${pdfChoices(k).map((c) => c.label).join(', ')}`);
+check(`Download PDF's menu offers "<Kind> only" for each registered kind (${menus.join('; ')})`, kinds.length === 5 && kinds.every((k) => pdfChoices(k).some((c) => c.label === `${k.label} only`)));
 
 // ── Data sources and merge fields (sources/v1, src/core/documents/data.ts and merge.ts) ─────────
 /** Where `value` doesn't hold exactly the fields `schema` describes, each one a string, list or group. */

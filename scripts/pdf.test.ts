@@ -27,6 +27,7 @@ import { renderDocument } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
 import { inlineBundle } from '../src/documents/inline';
 import { handlePdfRequest, type PdfEnv } from '../src/documents/server/http';
+import { askPdf, PdfFailure } from '../src/documents/pdf-client';
 import { browser } from '../src/documents/server/chromium';
 import { pdfPages, renderPdf } from '../src/documents/server/guard';
 import { STANDARD_FONTS } from '../src/documents/server/fonts';
@@ -347,6 +348,30 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   check(unknown.isError && /APP_URL/.test(said) && evilHits.length === 0, 'with no address of its own, download_pdf refuses and names APP_URL, sending the token nowhere', said);
   evil.close();
   server.close();
+}
+
+// ---- The app's Download PDF asks as an agent does (src/documents/pdf-client.ts) ----
+{
+  const viaFunction: typeof fetch = async (url, init) => handlePdfRequest(new Request(new URL(String(url), 'http://app.test'), init), ENV, signIn);
+  const signedIn = { authorization: `Bearer ${TOKEN}` };
+  const invoice = { kind: 'invoice', id: db.invoices[0].id };
+  const direct = await (await ask({ document: invoice })).json();
+  const files = fake.objects.size;
+  const got = await askPdf(invoice, signedIn, viaFunction);
+  check(got.sha256 === direct.sha256 && got.name === direct.name && /^Invoice .+\.pdf$/.test(got.name) && new URL(got.url).searchParams.get('download') === got.name,
+    `the app's request gets the file an agent gets, named after the document (${got.name}), by a link that says to save it under that name`, `${got.sha256} against ${direct.sha256}, ${got.url}`);
+  check(fake.objects.size === files && !!stored(got.sha256), 'and it is the one stored file: asking again stores nothing new');
+  const why = (asked: Promise<unknown>) => asked.then(() => 'it answered', (e: unknown) => (e instanceof PdfFailure ? e.message : `threw ${String(e)}`));
+  const expired = await why(askPdf(invoice, { authorization: 'Bearer expired' }, viaFunction));
+  check(/sign-in has expired/i.test(expired), `a failed request gives its reason: an expired sign-in says "${expired}"`);
+  const missing = await why(askPdf({ kind: 'invoice', id: 'no-such' }, signedIn, viaFunction));
+  check(/No invoice "no-such"/.test(missing), `a document that is gone says "${missing}"`);
+  const page = await why(askPdf(invoice, signedIn, async () => new Response('<html>Gateway Timeout</html>', { status: 504 })));
+  check(page === 'The PDF service answered 504.', `a platform's error page says "${page}"`);
+  const empty = await why(askPdf(invoice, signedIn, async () => new Response('{}', { status: 200 })));
+  check(empty === 'The PDF service answered 200.', 'a reply without a link is a failure, not a download of nothing');
+  const offline = await why(askPdf(invoice, signedIn, async () => { throw new TypeError('Failed to fetch'); }));
+  check(/couldn't be reached/.test(offline), `no connection says "${offline}"`);
 }
 
 // ---- /mcp's bundle holds no browser ----

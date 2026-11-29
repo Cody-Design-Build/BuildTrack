@@ -208,6 +208,27 @@ let flushPending: () => Promise<void> = async () => {};
 export const savePending = () => flushPending();
 
 /**
+ * Saves what's waiting and resolves once no save is on its way: with '' when the database holds
+ * everything this browser changed, otherwise with why not. For asking the server about the data
+ * (a PDF of a document), which reads the database, not this browser.
+ */
+export async function savedOrWhyNot(): Promise<string> {
+  const settled = (async () => {
+    for (;;) {
+      await flushPending();
+      if (!saving) break; // an earlier save was still on its way: wait for it, then save what came since
+      await saving;
+    }
+    return status === 'error' || status === 'outdated' ? lastError || "The latest changes couldn't be saved." : '';
+  })();
+  const slow = new Promise<string>((say) => setTimeout(() => say('Saving is taking too long. Check your connection and try again.'), 20_000));
+  return Promise.race([settled, slow]);
+}
+
+/** The save on its way to the database, if one is. */
+let saving: Promise<void> | undefined;
+
+/**
  * Keeps the database in step with the app's Db. `apply` merges a change from
  * elsewhere into the app's state (without adding it to undo); `prepare` turns data
  * loaded from the database into the app's (upgrades, missing lists), as on first load.
@@ -229,7 +250,11 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
     synced.current = next;
     setStatus('saving');
     try {
-      await write(before, next, changes);
+      const sent = write(before, next, changes);
+      const mine = (saving = sent.then(() => {}, () => {}).finally(() => {
+        if (saving === mine) saving = undefined;
+      }));
+      await sent;
       setStatus(navigator.onLine ? 'online' : 'offline');
     } catch (e) {
       // try again with the next save: a new change, described from the data as it is then

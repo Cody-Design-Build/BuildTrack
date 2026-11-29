@@ -26,15 +26,12 @@ export function PageHeaderView({ crumb, title, actions, home }: { crumb: string;
       </div>
       {actions && (
         <div className="ph-actions" ref={ref}>
-          <div className="btn-group ph-actions-wide">{actions}</div>
-          <Button variant="outline" size="icon" className="ph-menu sm:hidden" aria-label="Menu" onClick={() => setOpen((o) => !o)}>
+          <Button variant="outline" size="icon" className="ph-menu sm:hidden" aria-label="Menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <Ellipsis />
           </Button>
-          {open && (
-            <div className="ph-dropdown" onClick={() => setOpen(false)}>
-              {actions}
-            </div>
-          )}
+          {/* One copy of the actions: a row on wide windows, the menu's list on phones. Closing the
+              menu only hides them, so a panel or dialog an action opened stays open. */}
+          <div className={open ? 'ph-dropdown' : 'btn-group ph-actions-wide'} onClick={() => setOpen(false)}>{actions}</div>
         </div>
       )}
     </div>

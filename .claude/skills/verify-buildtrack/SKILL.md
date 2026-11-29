@@ -30,6 +30,8 @@ Needs Playwright and a Chromium on the machine (`playwright` on the PATH, e.g. t
 
 `bt start --dropbox` runs the same app with a connected fake Dropbox behind `/api/files` (`npm run dev:dropbox`, `scripts/dev-dropbox.ts`), for the Files → Dropbox and Settings → Files screens; the data is still sample data in the browser. [features/files.md](features/files.md) has the recipes.
 
+`bt start --pdf` runs the same app with a PDF function behind `/api/pdf` (`npm run dev:pdf`, `scripts/dev-pdf.ts`): the real function on a fake database holding fresh sample data, for Download PDF on a document's page. [features/documents.md](features/documents.md) has the recipe.
+
 One run per folder: a second `bt start` refuses and names the run that exists. Use it or `bt stop` first.
 
 ## Doctor
