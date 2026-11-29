@@ -23,7 +23,7 @@ Files lets a person see every file BuildTrack stores (bill attachments, bid pack
 - A file attached on a bill's, bid package's or bid's page, or a signed copy on a proposal, appears there.
 - On a job, the `Files` tab (last, after Documents) in `navigation:Job sections`.
 - On a person's page (`/people?id=…`) or a company's (`/accounts?id=…`), the `Files` section.
-- On a budget's, invoice's, bill's or bid package's page, the `Files` section above the Log.
+- On a bill's or bid package's page, the `Files` section above the Log; on a budget's or invoice's page, the same section in its `Details` view (`group:View`).
 
 ## Driving it with bt
 
@@ -54,10 +54,10 @@ Preconditions:
 - **Panel from a record.** `bt click --role button --name favicon.svg` on the tab opens the dialog `favicon.svg`; its `Linked to` lists `2243 Lincoln - Remodel`. Tag it there (`Add a tag`, `Permit`) and close: the row's Tags column shows `Permit` without a reload.
 - **Unlink.** `bt click --role button --name "Unlink favicon.svg"`. j12's tab is empty again; `bt db fileLinks` is empty; `/files` lists the file only under `Bills`. History in the panel lists `Unlinked favicon.svg from 2243 Lincoln - Remodel`.
 - **Person and company.** `bt goto "/people?id=p1"`: a section `Files` with count `0` and `No files`. `Link a file` → `Link favicon.svg`: `list:Files` has `favicon.svg` reading `Linked` with `Unlink favicon.svg`; the count reads `1`. `bt goto "/accounts?id=v1"` (Stoneworks Tile Co., Bill 8-1's vendor): `list:Files` has `favicon.svg` reading `Bill 8-1`, no Unlink.
-- **Document.** `bt goto /bills/bill-j8-1`: the `Files` section lists `favicon.svg` reading `Attached`, no Unlink. `bt goto /bills/bill-j12-1`, `Link a file` (dialog `Link a file to Bill 12-1`) → `Link favicon.svg`: it reads `Linked` with `Unlink favicon.svg`, and j12's Files tab lists it again, its On column linking `Bill 12-1`. The same section is on `/budgets/<id>`, `/invoices/<id>` and `/bids/<id>`.
+- **Document.** `bt goto /bills/bill-j8-1`: the `Files` section lists `favicon.svg` reading `Attached`, no Unlink. `bt goto /bills/bill-j12-1`, `Link a file` (dialog `Link a file to Bill 12-1`) → `Link favicon.svg`: it reads `Linked` with `Unlink favicon.svg`, and j12's Files tab lists it again, its On column linking `Bill 12-1`. The same section is on `/bids/<id>`, and on `/budgets/<id>` and `/invoices/<id>` after `bt click --in "group:View" --role button --name Details`.
 - **Files off.** Turn `Files on` off in `/settings?section=plugins`. `bt count --in "navigation:Job sections" --role button --name Files --exact` prints `0` on a job; on `/people?id=p1` and `/bills/bill-j8-1`, `bt count --role list --name Files --exact` prints `0`. Turn it back on: both print `1`.
 - **Bills off, after a reload.** With `favicon.svg` on `Bill 8-1`, turn Bills off in `/settings?section=plugins` (Bids goes off with it), then `bt goto "/jobs?job=j8&tab=files"` and `bt reload`: the tab is empty. Turn Bills back on and reload: the row is back.
-- **Phone.** At 400×800 (a Playwright page), a person's and a bill's Files section have no sideways page scroll with a long file name; the job's Files table scrolls inside its own box.
+- **Phone.** At 400×800 (a Playwright page) with a file whose name is longer than the screen: the job's Files tab, a company's and a bill's Files section leave the page 400 px wide (the job's table scrolls inside its own box); in `Link a file` the long name truncates inside the dialog; the side panel's `Download` sits above the bottom tab bar; Escape closes the panel (pause a moment after Escape before checking).
 - **Proof.** Run `bt goto /files`, `bt reload`, then `bt snapshot --in main --path files/files-list.aria.txt`, `bt screenshot --path files/files-list.png` and `bt errors`.
 
 ## Gotchas
@@ -75,5 +75,6 @@ Preconditions:
 - `Unlink` shows only on the record the file is linked to. On the record that holds it the row reads `Attached` (or the holding document's name, on its job, person or company) and has no Unlink: remove it from that document's Attachments instead.
 - A file held by a job's bill and also linked to the job is one row, reading `Bill …, Linked`, with Unlink (which removes only the link).
 - `Link a file` lists only files not already on this page, the newest 8 until you type; a file linked to a job's bill is already on the job, so it is not offered there.
-- On budget, invoice and bill pages the `Files` section is in the page's working view, below History; it is not in the Document view or print.
+- Budget and invoice pages open on `Lines` and draw the `Files` section (like the Log) only in `Details`; the choice is remembered in this browser, so set it back to `Lines` before comparing snapshots. It is never in the Document view or print.
+- Two Escapes in quick succession after closing a menu inside the side panel leave the panel open (the same on `/files`); pause between them.
 - `list:Files` names the list in a person's, company's or document's section; the job tab is a table with no list. With the Link a file dialog open, `--name Files` also matches its `Files to link` list: add `--exact`.
