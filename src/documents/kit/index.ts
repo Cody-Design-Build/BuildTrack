@@ -3,6 +3,7 @@
 // templates see it, and a preview page that draws them from disk. See layout.ts for where each
 // file goes.
 import type { DocumentKind } from '../../core/documents/kinds';
+import type { DataSource } from '../../core/documents/data';
 import type { Bundle } from '../render';
 import { dataUrl } from '../inline';
 import { assetType } from '../../core/documents/bundle-check';
@@ -17,6 +18,8 @@ export interface KitInput {
   company: string;
   /** The kinds of document that are on; samples of other kinds are left out. */
   kinds: Pick<DocumentKind, 'id' | 'label' | 'plural'>[];
+  /** The data sources the features that are on offer; data pages and blocks for others are left out. */
+  sources: Pick<DataSource, 'id' | 'label' | 'about' | 'fields'>[];
   samples: SampleDocument[];
   bundle: Bundle;
   /** The bytes of each font the bundle's stylesheet names, by file name. */
@@ -29,10 +32,12 @@ export const kitName = (company: string) => `${company.toLowerCase().normalize('
 
 
 /** Every file of the kit, by its path inside the kit's folder. */
-export function kitFiles({ company, kinds, samples: all, bundle, fonts }: KitInput): KitFiles {
+export function kitFiles({ company, kinds, sources, samples: all, bundle, fonts }: KitInput): KitFiles {
   const on = new Set(kinds.map((k) => k.id));
   const samples = all.filter((s) => on.has(s.kind));
-  const text = bundleFiles(bundle);
+  const offered = new Set(sources.map((s) => s.id));
+  const pages = bundle.pages && { ...bundle.pages, data: only(bundle.pages.data, offered), blocks: only(bundle.pages.blocks, offered) };
+  const text = bundleFiles({ ...bundle, pages });
   const assets: Record<string, Uint8Array> = {};
   for (const name of fontFiles(bundle)) {
     if (!fonts[name]) throw new Error(`The kit needs the font ${name}, which the stylesheet names`);
@@ -41,8 +46,11 @@ export function kitFiles({ company, kinds, samples: all, bundle, fonts }: KitInp
   const sampleFiles = Object.fromEntries(samples.map((s) => [samplePath(s), `${JSON.stringify(documentView(s.model), null, 2)}\n`]));
   const preview = previewHtml({ company, kinds, samples, text, assets: Object.fromEntries(Object.entries(assets).map(([path, bytes]) => [path, dataUrl(assetType(path), bytes)])) });
   const files: KitFiles = { ...text, ...assets, ...sampleFiles, [KIT.preview]: preview };
-  return { [KIT.guide]: guide({ company, kinds, samples, files: [KIT.guide, ...Object.keys(files)] }), ...files };
+  return { [KIT.guide]: guide({ company, kinds, sources, samples, files: [KIT.guide, ...Object.keys(files)] }), ...files };
 }
+
+/** The entries of `list` whose key is in `keep`. */
+const only = (list: Record<string, string> | undefined, keep: Set<string>) => list && Object.fromEntries(Object.entries(list).filter(([k]) => keep.has(k)));
 
 /** The kit as a zip whose one folder is named after the company, and the zip's file name. */
 export function kitZip(input: KitInput): { name: string; bytes: Uint8Array } {

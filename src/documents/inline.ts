@@ -18,11 +18,13 @@ export type FindFile = (path: string) => string | undefined | Promise<string | u
 const URL_IN_CSS = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
 const FILE_IN_TEMPLATE = /(\b(?:src|href|xlink:href|poster)\s*=\s*)(["'])((?:stored|fonts)\/[^"'\s]+)\2|url\(\s*(['"]?)((?:stored|fonts)\/[^'")\s]+)\4\s*\)/g;
 
-const templates = (bundle: Bundle) => [bundle.document, ...Object.values(bundle.partials)];
+/** A bundle's templates: its documents', then its own pages' frame, data pages and blocks (written pages are Markdown, which names no file). */
+const templates = (bundle: Bundle) => [bundle.document, ...Object.values(bundle.partials), ...(bundle.pages?.frame !== undefined ? [bundle.pages.frame] : []), ...Object.values(bundle.pages?.data ?? {}), ...Object.values(bundle.pages?.blocks ?? {})];
+const stylesheets = (bundle: Bundle) => [bundle.css, ...(bundle.pages?.css !== undefined ? [bundle.pages.css] : [])];
 
 /** The files a bundle names, each once (not those already written in as data:, nor #fragments). */
 const filesIn = (bundle: Bundle) => [...new Set([
-  ...[...bundle.css.matchAll(URL_IN_CSS)].map((m) => m[2]).filter((p) => !p.startsWith('data:') && !p.startsWith('#')),
+  ...stylesheets(bundle).flatMap((css) => [...css.matchAll(URL_IN_CSS)]).map((m) => m[2]).filter((p) => !p.startsWith('data:') && !p.startsWith('#')),
   ...(bundle.version ? templates(bundle).flatMap((t) => [...t.matchAll(FILE_IN_TEMPLATE)].map((m) => m[3] ?? m[5])) : []),
 ])];
 
@@ -35,16 +37,20 @@ export function withFiles(bundle: Bundle, urls: Record<string, string>): { bundl
   const missing = filesIn(bundle).filter((path) => !urls[path]);
   if (missing.length) throw new Error(`The document's ${bundle.version ? 'templates need' : 'stylesheet needs'} ${missing.join(', ')}, which isn't available.`);
   let bytes = 0;
-  const css = bundle.css.replace(URL_IN_CSS, (whole, _quote: string, path: string) => {
+  const inCss = (text: string) => text.replace(URL_IN_CSS, (whole, _quote: string, path: string) => {
     const url = urls[path];
     if (!url) return whole;
     bytes += url.length - path.length;
     return `url(${url})`;
   });
+  const css = inCss(bundle.css);
   if (!bundle.version) return { bundle: { ...bundle, css }, bytes };
   const fill = (t: string) => t.replace(FILE_IN_TEMPLATE, (_whole, attr: string | undefined, q: string, a: string | undefined, _q2: string, b: string | undefined) =>
     (attr ? `${attr}${q}${urls[a!]}${q}` : `url(${urls[b!]})`));
-  return { bundle: { ...bundle, css, document: fill(bundle.document), partials: Object.fromEntries(Object.entries(bundle.partials).map(([k, t]) => [k, fill(t)])) }, bytes };
+  const each = (list: Record<string, string> | undefined) => list && Object.fromEntries(Object.entries(list).map(([k, t]) => [k, fill(t)]));
+  const p = bundle.pages;
+  const pages = p && { ...p, ...(p.css !== undefined ? { css: inCss(p.css) } : {}), ...(p.frame !== undefined ? { frame: fill(p.frame) } : {}), ...(p.data ? { data: each(p.data) } : {}), ...(p.blocks ? { blocks: each(p.blocks) } : {}) };
+  return { bundle: { ...bundle, css, document: fill(bundle.document), partials: each(bundle.partials)!, ...(pages ? { pages } : {}) }, bytes };
 }
 
 /** The bundle with its files written in as data: URLs, for a page drawn where nothing loads. */

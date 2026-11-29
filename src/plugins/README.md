@@ -122,8 +122,8 @@ page, a job's Documents tab and the Documents on a person's or company's page li
 `DocumentModel.kind` is set to it.
 
 **sources/v1** (`DataSource`, `src/core/documents/data.ts`): named data a company's own document
-pages can show, worked out by the rules of whoever knows the facts. Budgets offers `scope_by_area`
-and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
+pages can show, worked out by the rules of whoever knows the facts. Budgets offers `scope_by_area`,
+`allowances`, `payment_schedule` and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
 `schedule_milestones`, and core `signatures`. Each says what it holds in `fields` (text, a list of
 rows or a group) and returns exactly that, every value a string already formatted the way documents
 format it, so a template never formats or computes. `build(db, at)` is given the job and, when
@@ -131,7 +131,11 @@ there is one, the document with its model built once (`dataAt`); it returns unde
 a document it wasn't given. `dataSources(plugins)` lists core's and those of the plugins that are
 on. Merge fields (`mergeFields`, `src/core/documents/merge.ts`) are the facts any page can name
 (`company`, `customer`, `party`, `job` with its About, `document`, `today`, `sender`), described by
-`MERGE_FIELDS` the same way. Agents read both with `document_data`.
+`MERGE_FIELDS` the same way. Agents read both with `document_data`. Pages draw them
+(`src/documents/pages.ts`): a written page names fields and places a source's block, and each
+source has a data page; Standard has a data page and a block for every source here
+(`src/documents/standard/data-pages/`, `blocks/`), so a new source should come with both, or its
+data page and block are just the kit's to write. A source's id is stable: pages name it.
 
 ## Who owns which data
 

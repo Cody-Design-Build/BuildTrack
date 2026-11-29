@@ -98,20 +98,32 @@ function matchWindow(doc: Document) {
   doc.documentElement.style.setProperty('--bd-vw', `${probe.getBoundingClientRect().width / 100}px`);
 }
 
+/** A page drawn already (src/documents/pages.ts): its body, and the whole HTML page for it given where fonts load from. */
+export interface FramedPage {
+  body: string;
+  html(fonts: string): string;
+}
+
 /**
- * A document on a page. `title` names the frame for assistive technology and proofs; `onKeyDown`
- * hears keys pressed inside it (the page's own shortcuts, like Print).
+ * A document on a page, or a page (`page`, drawn with the bundle already). `title` names the frame
+ * for assistive technology and proofs; `onKeyDown` hears keys pressed inside it (the page's own
+ * shortcuts, like Print).
  */
-export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: DocumentModel; title: string; bundle?: Bundle; onKeyDown?: (e: KeyboardEvent) => void }) {
+export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model?: DocumentModel; page?: FramedPage; title: string; bundle?: Bundle; onKeyDown?: (e: KeyboardEvent) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const base = bundle ?? SCREEN;
+  const drawn = useRef('');
+  const latest = useRef({ model, page });
+  latest.current = { model, page };
+  /** The body for what's shown now, and the whole page for it. */
+  const bodyOf = (now: typeof latest.current) => (now.page ? now.page.body : documentBody(now.model!, base));
+  const htmlOf = (now: typeof latest.current) => (now.page ? now.page.html(FONTS) : renderDocument(now.model!, base, FONTS));
   const [doc, setDoc] = useState<Document>();
   const look = useLookState();
   const keys = useRef(onKeyDown);
   keys.current = onKeyDown;
-  const latest = useRef(model);
-  latest.current = model;
-  const drawn = useRef('');
+  // A page brings its own stylesheet, so a page that becomes a document (or the reverse) writes the frame anew.
+  const kind = page ? 'page' : 'document';
 
   // A new bundle writes the frame anew; everything after patches it.
   useEffect(() => {
@@ -136,24 +148,24 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
       setDoc(d);
     };
     frame.addEventListener('load', loaded);
-    frame.srcdoc = renderDocument(latest.current, base, FONTS);
-    drawn.current = documentBody(latest.current, base);
+    frame.srcdoc = htmlOf(latest.current);
+    drawn.current = bodyOf(latest.current);
     return () => {
       frame.removeEventListener('load', loaded);
       fit?.disconnect();
     };
-  }, [base]);
+  }, [base, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Before the browser paints, so an edit shows in the same frame as the rest of the page.
   useLayoutEffect(() => {
     if (!doc) return;
-    const body = documentBody(model, base);
+    const body = bodyOf({ model, page });
     if (body === drawn.current) return;
     drawn.current = body;
     const next = doc.createElement('body');
     next.innerHTML = body;
     patch(doc.body, next);
-  }, [doc, base, model]);
+  }, [doc, base, model, page]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (doc && ref.current) matchApp(ref.current, doc);

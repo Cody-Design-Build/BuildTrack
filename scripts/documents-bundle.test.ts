@@ -13,8 +13,10 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { diffRecords, adminOnly, type AnyDb } from '../src/records';
 import { describeChange } from '../src/core/history/describe';
 import { sha256 } from '../src/core/documents/sha256';
-import { activateBundle, activeBundle, activeBundleState, addBundleVersion, bundleVersionId, storedFileId, checkBundle, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
+import { activateBundle, activeBundle, activeBundleState, addBundleVersion, bundleVersionId, storedFileId, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
 import { MAX_BUNDLE_FILE, type BundleInput } from '../src/core/documents/bundle-check';
+import { checkBundle } from '../src/core/documents/check';
+import { dataSources } from '../src/core/documents/data';
 import { SAMPLE_LOOK } from '../src/core/documents/sample';
 import { documentBundlesArea } from '../src/core/documents/area';
 import { renderDocument, DOCUMENT_POLICY, documentPolicy } from '../src/documents/render';
@@ -223,7 +225,7 @@ const model = invoiceKind.build(db, invoice as never);
 // ---- Download the kit, change it, upload it ----
 const zipOf = (files: Record<string, string | Uint8Array>, folder = 'acme-design-build-co-documents') => packZip(Object.fromEntries(Object.entries(files).map(([p, c]) => [`${folder}/${p}`, c])));
 {
-  const kit = kitZip({ company: db.companyName, kinds, samples: allSamples(db, kinds), bundle: STANDARD, fonts });
+  const kit = kitZip({ company: db.companyName, kinds, sources: dataSources(PLUGIN_BASES), samples: allSamples(db, kinds), bundle: STANDARD, fonts });
   const files = Object.fromEntries(Object.entries(unpackZip(kit.bytes)).map(([p, b]) => [p.split('/').slice(1).join('/'), b]));
   const css = new TextDecoder().decode(files[KIT.css]);
   check('the kit as downloaded names the company in .bd-company', /\.bd-company\s*\{/.test(css));

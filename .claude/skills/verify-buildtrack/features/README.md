@@ -42,7 +42,7 @@ Keep implementation details out: only user paths, stable names, required state, 
 - [Budgets](./budgets.md): start a proposal for a job, add a priced line, check the totals.
 - [Invoices and payments](./invoices.md): open an invoice, record a payment, see the status and balance change.
 - [Settings: data](./settings-data.md): see what is stored and reset to the sample data.
-- [Settings: document templates](./document-templates.md): download the document templates as a kit and open its preview from disk; upload an edited kit as a version, preview it on a real document, activate it, roll back or reset to Standard.
+- [Settings: document templates](./document-templates.md): download the document templates as a kit and open its preview from disk; upload an edited kit as a version, preview it on a real document, preview its written pages and data pages on any job, activate it, roll back or reset to Standard.
 - [History](./history.md): open a record's History panel and see each change, who made it and its fields before and after.
 - [Changes](./changes.md): every change in the company, filtered by person, people or agents, record type and day; a change opens to its records and links to them.
 - [Notes: the Log](./notes-log.md): log a call on a job, see it on the customer's page, edit it, filter to decisions, delete it.
