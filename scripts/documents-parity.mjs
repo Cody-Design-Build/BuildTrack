@@ -654,11 +654,12 @@ async function appPrints(browser, base) {
       if (mode === 'light') {
         // An edit reaches the copy when the browser is idle, and at once when printing starts.
         await openPage(p, '/budgets/bud-j2', 'Document');
+        const drawn = await framedPaper(p, 'Proposal 2-1 document').catch(() => null);
         await p.waitForFunction(() => document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('.budget-doc'), null, { timeout: 5000 }).catch(() => {});
-        const stale = await p.evaluate(async () => {
+        const stale = !drawn ? ['no document in the frame'] : await p.evaluate(async () => {
           if (!document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('body')) return ['no copy of it on the page'];
           const copy = () => document.querySelector('body > .doc-print').shadowRoot.querySelector('body').textContent;
-          const frame = () => document.querySelector('main iframe').contentDocument.body.textContent;
+          const frame = () => document.querySelector('main iframe')?.contentDocument?.body?.textContent;
           const box = [...document.querySelectorAll('main label')].find((l) => l.textContent.trim() === 'Show quantities')?.querySelector('input');
           if (!box || box.disabled) return ['no Show quantities to click'];
           const problems = [];
