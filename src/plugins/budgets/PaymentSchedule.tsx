@@ -23,7 +23,7 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
   // a new payment goes before the balance; the first one is the balance, so the schedule adds up from the start
   const add = () => {
     const at = steps.findIndex((s) => 'balance' in s);
-    const step: PaymentStep = { id: uid('ps'), label: `Payment ${steps.length + 1}`, when: '', ...(at < 0 ? { balance: true as const } : { percent: 10 }) };
+    const step: PaymentStep = at < 0 ? { id: uid('ps'), label: 'Balance', when: '', balance: true } : { id: uid('ps'), label: `Payment ${at + 1}`, when: '', percent: 10 };
     save(at < 0 ? [...steps, step] : [...steps.slice(0, at), step, ...steps.slice(at)]);
   };
   // a fixed amount starts at what the payment comes to now
@@ -36,7 +36,7 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
     <section className="card mb-4" aria-labelledby="payment-schedule-title">
       <div className="card-head">
         <h2 id="payment-schedule-title">Payment schedule</h2>
-        {editable && <button type="button" className="btn btn-sm" onClick={add}><Plus size={14} /> Payment</button>}
+        {editable && <button type="button" className="btn btn-sm" onClick={add}><Plus size={14} /> Add payment</button>}
       </div>
       <div className="card-body">
         {!steps.length ? (
@@ -55,7 +55,7 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
                         <select className="b-input w-auto" aria-label={`${n} is`} value={kindOf(s)} onChange={(e) => setKind(i, e.target.value as Kind)}>
                           {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
                         </select>
-                        {'percent' in s && <NumCell value={s.percent} label={`${n} percent`} width={64} onSave={(v) => put(i, { ...s, percent: v })} />}
+                        {'percent' in s && <span className="inline-flex items-center gap-1"><NumCell value={s.percent} label={`${n} percent`} width={56} onSave={(v) => put(i, { ...s, percent: v })} /><span className="text-muted-foreground">%</span></span>}
                         {'amount' in s && <NumCell value={s.amount} label={`${n} amount`} width={96} onSave={(v) => put(i, { ...s, amount: v })} />}
                         <b className="min-w-[6.5rem] text-right tabular-nums">{usd(split.amounts[i])}</b>
                         <button type="button" className="icon-btn" title={`Remove ${s.label || n}`} aria-label={`Remove ${n}`} onClick={() => save(steps.filter((_, j) => j !== i))}><Trash2 size={14} /></button>
