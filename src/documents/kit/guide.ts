@@ -224,13 +224,13 @@ For example, \`"body": { "table": {…}, "scope": null, "empty": null }\` is a t
 ${kinds.map((k) => (first(k.id) ? example(k, first(k.id)!) : '')).filter(Boolean).join('\n')}
 ## Printing
 
-- BuildTrack puts your layout in a page of its own, twice: once for the screen and once for print. Only the \`.print-only\` copy prints:
+- BuildTrack puts your layout in a page of its own: the same page on screen, in Print / PDF and in the PDFs it makes:
 
 \`\`\`html
 ${wrapper ?? ''}
 \`\`\`
 
-- Standard's stylesheet sets the printed page with \`@page { size: letter; margin: 0.5in; }\`, hides everything but \`.print-only\` when printing, and gives the print copy its own rules under \`@media print\`. **Print size** in the preview applies those rules on screen.
+- Standard's stylesheet sets the printed page with \`@page { size: letter; margin: 0.5in; }\` and, under \`@media print\`, makes the paper the page: no padding, edge or shadow, and 11pt text. **Print size** in the preview applies those rules on screen.
 - \`break-inside: avoid\` keeps a block on one page. \`keep\` is yes for kinds whose totals and closing should stay together; Standard wraps them in \`.bd-keep\` for that.
 - Documents are customer documents: keep them black on white.
 
@@ -238,6 +238,7 @@ ${wrapper ?? ''}
 
 - No scripts: documents are drawn with scripts turned off, so a \`<script>\` never runs.
 - Nothing from outside: fonts, logos and images come from \`${KIT.assets}\`, never from a web address. A document is drawn with outside requests blocked.
+- On screen BuildTrack shows the page in a frame a little narrower than the window. Write a length that grows with the window as \`calc(5 * var(--bd-vw, 1vw))\`, as Standard's padding is, not \`5vw\`: in the frame, \`--bd-vw\` is the window's 1vw.
 - Use only the keys below, where the list says they are.
 
 ## Pages, data pages and layouts
