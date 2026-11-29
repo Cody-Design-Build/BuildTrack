@@ -20,6 +20,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Download, FileText, GripVertical, Printer, Trash2, TriangleAlert, X } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Page';
+import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
+import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
 import { DocumentFrame, FONTS, type FramedPage } from '../../components/DocumentFrame';
 import { useDocumentBundle } from '../../components/useDocumentBundle';
@@ -50,7 +52,7 @@ export default function PackagePage() {
   if (!pkg) {
     return (
       <Page title="Package not found" crumb="Packages">
-        <p className="text-sm text-muted-foreground">There's no such package. It may have been deleted. <Link className="text-primary hover:underline" to="/documents?view=packages">All packages</Link></p>
+        <p className="text-sm text-muted-foreground">There's no such package. It may have been deleted. <Link className="text-primary hover:underline" to="/money?tab=packages">All packages</Link></p>
       </Page>
     );
   }
@@ -108,10 +110,11 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   };
   const toggleRecipient = (partyId: string, on: boolean) =>
     update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
+  const crumbItems = useJobRecordCrumb(pkg.jobId, pkg.name);
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
-    navigate(job ? `/jobs?job=${job.id}&tab=documents&doc-view=packages` : '/documents?view=packages');
+    navigate(job ? jobHref(job.id, 'billing') : '/money?tab=packages', { replace: true });
   };
 
   const downloadPdf = () => {
@@ -156,13 +159,25 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   );
 
   return (
-    <Page title={pkg.name} crumb="Packages" actions={actions} record={{ collection: 'packages', id: pkg.id }}>
+    <Page
+      className="job-page"
+      title={pkg.name}
+      crumb={<Breadcrumb items={crumbItems} />}
+      actions={actions}
+      record={{ collection: 'packages', id: pkg.id }}
+      bar={
+        <div className="j-bar flex-wrap">
+          <SmartBack fallback={{ to: job ? jobHref(job.id, 'billing') : '/money?tab=packages', label: job ? `${job.name} · Billing` : 'Money · Packages' }} />
+          <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
+        </div>
+      }
+    >
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           <section className="card">
             <div className="card-head"><h2>Package</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
             <div className="card-body grid gap-2 text-sm">
-              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={`/jobs?job=${job.id}&tab=documents&doc-view=packages`}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
+              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={jobHref(job.id, 'billing')}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
               <div><span className="text-muted-foreground">Goes with: </span>{about ? <Link className="text-primary hover:underline" to={about.href}>{about.name}</Link> : <span className="muted">{pkg.about ? 'A document that is gone' : 'No document in particular'}</span>}</div>
               <div className="text-muted-foreground">{layout ? `Started from ${layout.label}. ` : ''}Updated {fmtDate(pkg.updated.slice(0, 10))}. {layout?.numbering === false ? 'Pages are not numbered.' : 'The PDF is numbered "Page N of M" throughout.'}</div>
             </div>

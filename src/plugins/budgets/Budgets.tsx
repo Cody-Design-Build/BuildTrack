@@ -1,12 +1,15 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, FileText, Plus } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { PageHeader } from '../../components/Layout';
+import { Modal } from '../../components/Layout';
+import { Field } from '../../components/Forms';
+import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, uid, pct } from '../../model';
+import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from '../../core/money-in/types';
 import { useRememberedChoice } from '../../components/DocLayout';
@@ -41,6 +44,43 @@ const KIND_HINT: Record<BudgetKind, string> = {
   Proposal: 'The main scope of work, or an option to price',
   'Change Order': 'Added or changed work on an agreed job',
 };
+
+/** Modal for starting a new Proposal or Change Order from the company-level Money New ▾ menu. */
+export function NewBudgetDialog({ kind, jobId: presetJob = '', onClose }: { kind: BudgetKind; jobId?: string; onClose: () => void }) {
+  const { db } = useStore();
+  const newBudget = useNewBudget();
+  const [jobId, setJobId] = useState(presetJob);
+  const jobs = [...db.jobs].sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name));
+  const create = () => {
+    if (!jobId) return;
+    onClose();
+    newBudget(jobId, kind);
+  };
+  return (
+    <Modal title={`New ${kind.toLowerCase()}`} onClose={onClose}>
+      <p className="form-note">{KIND_HINT[kind]}.</p>
+      <Field label="Job">
+        <select value={jobId} onChange={(e) => setJobId(e.target.value)} autoFocus>
+          <option value="">Choose a job…</option>
+          {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+      </Field>
+      <div className="row-end">
+        <span style={{ flex: 1 }} />
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+        <Button type="button" onClick={create} disabled={!jobId}><FilePlus2 /> Create {kind.toLowerCase()}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+export function NewProposalDialog({ jobId, onClose }: { jobId?: string; onClose: () => void }) {
+  return <NewBudgetDialog kind="Proposal" jobId={jobId} onClose={onClose} />;
+}
+
+export function NewChangeOrderDialog({ jobId, onClose }: { jobId?: string; onClose: () => void }) {
+  return <NewBudgetDialog kind="Change Order" jobId={jobId} onClose={onClose} />;
+}
 
 /** One "New" button that asks which kind of budget to start. Disabled until there is a job. */
 export function NewBudgetMenu({ jobId, label = 'New', primary = true }: { jobId: string; label?: string; primary?: boolean }) {
@@ -118,7 +158,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                 key: jid,
                 label: (
                   <>
-                    <Link to={`/jobs?job=${jid}&tab=budget`} className="font-semibold hover:underline">{L.job.get(jid)?.name ?? 'No job'}</Link>
+                    <Link to={jobHref(jid, 'billing')} className="font-semibold hover:underline">{L.job.get(jid)?.name ?? 'No job'}</Link>
                     <span className="muted small-text ml-2">{L.customerName(jid)}</span>
                   </>
                 ),
@@ -159,7 +199,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
         <table className="grid-table bt-table">
           <thead>
             <tr>
-              <Th k="number">Budget</Th>
+              <Th k="number">Document</Th>
               <Th k="title">Title</Th>
               {showJob && <Th k="job">Job</Th>}
               <Th k="customer">To</Th>
@@ -204,7 +244,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                     <tr key={b.id} className={b.status === 'Declined' || b.status === 'Void' ? 'text-muted-foreground' : ''}>
                       <td className="whitespace-nowrap"><Link to={`/budgets/${b.id}`} className="font-medium text-primary hover:underline"><FileText size={13} className="mr-1 inline" />{budgetLabel(b)}</Link></td>
                       <td className="bt-wrap">{b.title || <span className="muted">Untitled</span>}</td>
-                      {showJob && <td>{L.job.get(b.jobId)?.name}</td>}
+                      {showJob && <td><Link to={jobHref(b.jobId, 'billing')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></td>}
                       <td>{L.party.get(b.partyId)?.name}</td>
                       <td><StatusPill status={b.status} /></td>
                       <td className="num">{money(bt.cost)}</td>
@@ -221,51 +261,67 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
             );
           })}
         </table>
-        {rows.length === 0 && <div className="wt-empty">No budgets match.</div>}
+        {rows.length === 0 && <div className="wt-empty">No proposals or change orders match.</div>}
       </div>
     </>
   );
 }
 
-/** The Budgets tab on a job: its proposals and change orders, grouped by status. */
+/** Proposals and change orders section inside a job's Billing tab. */
 export function JobBudgets({ job }: { job: Job }) {
   const { db } = useStore();
   const budgets = db.budgets.filter((b) => b.jobId === job.id);
   const byBudget = useMemo(() => linesByBudget(db), [db]);
   if (budgets.length === 0) {
     return (
-      <div className="b-wrap">
-        <div className="card b-empty">
-          <p>No budgets yet. Start with a proposal: it holds its own line items and becomes the document you send the customer. Add change orders, or more proposals for separate work, the same way.</p>
-          <NewBudgetMenu jobId={job.id} label="New budget" />
+      <section>
+        <div className="toolbar b-toolbar">
+          <h2 className="text-base font-semibold">Proposals &amp; change orders</h2>
+          <span className="grow" />
+          <NewBudgetMenu jobId={job.id} label="New proposal / CO" />
         </div>
-      </div>
+        <div className="card b-empty">
+          <p>No proposals or change orders yet. Start with a proposal: it holds its own line items and becomes the contract once approved. Add change orders the same way.</p>
+        </div>
+      </section>
     );
   }
   const approved = addBudgets(byBudget, budgets.filter((b) => b.status === 'Approved'), 'price');
   return (
-    <div className="b-wrap">
+    <section>
       <BudgetList
         budgets={budgets}
         groups={['status', 'kind', 'none']}
         storageKey="buildtrack-job-budgets-group"
         defaultSort={{ key: 'number', dir: 1 }}
-        toolbar={<span className="muted small-text">{budgets.length} {budgets.length === 1 ? 'budget' : 'budgets'} · {money(approved)} approved</span>}
+        toolbar={
+          <>
+            <h2 className="text-base font-semibold">Proposals &amp; change orders</h2>
+            <span className="muted small-text">{budgets.length} · {money(approved)} approved</span>
+          </>
+        }
         actions={<NewBudgetMenu jobId={job.id} />}
       />
-    </div>
+    </section>
   );
 }
 
-/** Every budget across all jobs, filterable, sortable and groupable. */
-export default function Budgets() {
+/** Proposals & change orders tab inside the company-level Money page. Filters stay in the URL. */
+export function MoneyBudgets() {
   const { db } = useStore();
   const L = useLookups();
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<BudgetKind | ''>('');
-  const [status, setStatus] = useState<BudgetStatus | ''>('');
-  const [jobId, setJobId] = useState(() => new URLSearchParams(location.search).get('job') ?? '');
-  const [newFor, setNewFor] = useState('');
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const kind = (BUDGET_KINDS.includes(params.get('kind') as BudgetKind) ? params.get('kind') : '') as BudgetKind | '';
+  const status = (BUDGET_STATUSES.includes(params.get('status') as BudgetStatus) ? params.get('status') : '') as BudgetStatus | '';
+  const jobId = params.get('job') ?? '';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
   const rows = db.budgets.filter((b) => {
@@ -279,44 +335,38 @@ export default function Budgets() {
   const jobsWithBudgets = db.jobs.filter((j) => db.budgets.some((b) => b.jobId === j.id));
 
   return (
-    <div className="page fill">
-      <PageHeader
-        title="Budgets"
-        actions={
-          <>
-            <select className="btn select-btn" value={newFor} aria-label="Job for a new budget" onChange={(e) => setNewFor(e.target.value)}>
-              <option value="">Choose a job…</option>
-              {db.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-            </select>
-            <NewBudgetMenu jobId={newFor} label="New budget" />
-          </>
-        }
-      />
-      <BudgetList
-        budgets={rows}
-        showJob
-        groups={['job', 'status', 'kind', 'none']}
-        storageKey="buildtrack-budgets-group"
-        defaultSort={{ key: 'updated', dir: -1 }}
-        toolbar={
-          <>
-            <SearchInput compact value={q} onChange={setQ} placeholder="Search budgets" />
-            <select className="btn select-btn" value={kind} onChange={(e) => setKind(e.target.value as BudgetKind | '')} aria-label="Type">
-              <option value="">All types</option>
-              {BUDGET_KINDS.map((k) => <option key={k}>{k}</option>)}
-            </select>
-            <select className="btn select-btn" value={status} onChange={(e) => setStatus(e.target.value as BudgetStatus | '')} aria-label="Status">
-              <option value="">All statuses</option>
-              {BUDGET_STATUSES.map((s) => <option key={s}>{s}</option>)}
-            </select>
-            <select className="btn select-btn" value={jobId} onChange={(e) => setJobId(e.target.value)} aria-label="Job">
-              <option value="">All jobs</option>
-              {jobsWithBudgets.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-            </select>
-            <span className="muted small-text">{rows.length} budgets · {money(approvedTotal)} approved</span>
-          </>
-        }
-      />
-    </div>
+    <BudgetList
+      budgets={rows}
+      showJob
+      groups={['job', 'status', 'kind', 'none']}
+      storageKey="buildtrack-budgets-group"
+      defaultSort={{ key: 'updated', dir: -1 }}
+      toolbar={
+        <>
+          <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search proposals & COs" />
+          <select className="btn select-btn" value={kind} onChange={(e) => setParam('kind', e.target.value)} aria-label="Type">
+            <option value="">All types</option>
+            {BUDGET_KINDS.map((k) => <option key={k}>{k}</option>)}
+          </select>
+          <select className="btn select-btn" value={status} onChange={(e) => setParam('status', e.target.value)} aria-label="Status">
+            <option value="">All statuses</option>
+            {BUDGET_STATUSES.map((s) => <option key={s}>{s}</option>)}
+          </select>
+          <select className="btn select-btn" value={jobId} onChange={(e) => setParam('job', e.target.value)} aria-label="Job">
+            <option value="">All jobs</option>
+            {jobsWithBudgets.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+          </select>
+          <span className="muted small-text">{rows.length} · {money(approvedTotal)} approved</span>
+        </>
+      }
+    />
   );
+}
+
+/** Legacy /budgets route redirects to Money → Proposals & COs, preserving filters. */
+export default function Budgets() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set('tab', 'proposals');
+  return <Navigate to={`/money?${next.toString()}`} replace />;
 }

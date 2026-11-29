@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { EyeOff, ListChecks, Pause, Play, RefreshCw, X } from 'lucide-react';
 import { useStoreOf } from '../../store';
 import { plural } from '../../model';
+import { jobHref } from '../../urls';
 import type { Folder, FolderLook, Roots } from '../../files-server/api';
 import { askFiles, FilesFailure } from './client';
 import { folderCheck, ignoredKeys, ignoreFinding, readFolders, summary, UNIGNORABLE, withShare, type AskCheck, type Finding, type Listing } from './check';
@@ -130,7 +131,7 @@ export function FolderReport({ roots, onClose }: { roots: Roots; onClose: () => 
           {off.map(({ job, open, ignored }) => (
             <li key={job.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
               <div className="min-w-0 grow basis-56">
-                <Link to={`/jobs?job=${job.id}&tab=files`} className="font-medium text-primary hover:underline">{job.name}</Link>
+                <Link to={jobHref(job.id, 'files')} className="font-medium text-primary hover:underline">{job.name}</Link>
                 <div className="text-xs text-muted-foreground">{summary(open)}{ignored ? ` · ${ignored} ignored` : ''}</div>
               </div>
               {noFolder(open) && <button type="button" className="btn btn-sm" onClick={() => update((d) => ignoreFinding(d, job, noFolder(open)!))}><EyeOff size={14} /> Needs no folder</button>}

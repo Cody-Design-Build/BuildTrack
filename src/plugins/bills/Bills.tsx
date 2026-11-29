@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { FilePlus2, Plus, Receipt } from 'lucide-react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { FilePlus2, Receipt } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { Modal, PageHeader } from '../../components/Layout';
+import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
+import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import type { Bill } from '../../core/money-out/types';
 import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from '../../core/money-out/bills';
@@ -48,7 +49,7 @@ export function NewBillDialog({ jobId: presetJob = '', vendorId: presetVendor = 
           {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}{v.trade ? ` · ${v.trade}` : ''}{onJob.has(v.id) ? ' (on this job)' : ''}</option>)}
         </select>
       </Field>
-      {vendors.length === 0 && <p className="form-note small">No vendors yet. Add an account with the Vendor or Subcontractor type first.</p>}
+      {vendors.length === 0 && <p className="form-note small">No vendors yet. Add a company with the Vendor or Subcontractor type first.</p>}
       <div className="row-end">
         <span style={{ flex: 1 }} />
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
@@ -90,7 +91,7 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
                 {(showVendor || showJob) && (
                   <td className="bt-wrap">
                     {showVendor && <div>{L.party.get(b.vendorId)?.name ?? '—'}</div>}
-                    {showJob && <div className={showVendor ? 'text-xs text-muted-foreground' : ''}>{L.job.get(b.jobId)?.name}</div>}
+                    {showJob && <div className={showVendor ? 'text-xs text-muted-foreground' : ''}><Link to={jobHref(b.jobId, 'costs')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></div>}
                   </td>
                 )}
                 <td><Pill label={stage} color={BILL_STAGE_COLOR[stage]} /></td>
@@ -110,22 +111,20 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
 
 const byDue = (a: Bill, b: Bill) => (a.due || '9').localeCompare(b.due || '9') || a.created.localeCompare(b.created);
 
-/** The Bills tab on a job: what we owe its vendors, the bills, and the payments made. */
+/** Vendor bills & payments made section inside a job's Costs tab. */
 export function JobBills({ job }: { job: Job }) {
   const { db } = useStore();
   const [adding, setAdding] = useState(false);
   const p = jobPayables(db, job.id);
   const bills = [...p.bills].sort(byDue);
   return (
-    <div className="b-wrap">
-      <div className="b-summary">
-        <Stat label="Approved bills" value={money(p.billed)} sub={p.drafts ? `${money(p.drafts)} in drafts to review` : 'Open and paid bills'} />
-        <Stat label="Paid" value={money(p.paid)} sub={`${p.payments.length} payment${p.payments.length === 1 ? '' : 's'}`} />
-        <Stat label="Owed" value={money(p.owed)} sub={p.dueSoon ? `${money(p.dueSoon)} due this week` : 'Approved, not yet paid'} />
-        <Stat label="Overdue" value={money(p.overdue)} tone={p.overdue > 0 ? 'bad' : undefined} sub={p.overdue > 0 ? 'Past the due date' : 'Nothing overdue'} />
-      </div>
-      <div className="toolbar b-toolbar">
-        <h2 className="text-base font-semibold">Bills</h2>
+    <section>
+      <div className="toolbar b-toolbar flex-wrap">
+        <h2 className="text-base font-semibold">Vendor bills</h2>
+        <span className="muted small-text">
+          {money(p.billed)} approved · {money(p.paid)} paid · {money(p.owed)} owed
+          {p.overdue > 0 && <span className="text-destructive"> ({money(p.overdue)} overdue)</span>}
+        </span>
         <span className="grow" />
         <button type="button" className="btn primary" onClick={() => setAdding(true)}><FilePlus2 size={14} /> New Bill</button>
       </div>
@@ -142,19 +141,27 @@ export function JobBills({ job }: { job: Job }) {
         </>
       )}
       {adding && <NewBillDialog jobId={job.id} onClose={() => setAdding(false)} />}
-    </div>
+    </section>
   );
 }
 
-/** Every bill across all jobs. */
-export default function Bills() {
+/** Vendor bills tab inside the company-level Money page. Filters stay in the URL. */
+export function MoneyBills() {
   const { db } = useStore();
   const L = useLookups();
-  const [q, setQ] = useState('');
-  const [stage, setStage] = useState<BillStage | 'unpaid' | ''>('unpaid');
-  const [jobId, setJobId] = useState(() => new URLSearchParams(location.search).get('job') ?? '');
-  const [vendorId, setVendorId] = useState(() => new URLSearchParams(location.search).get('vendor') ?? '');
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const stageParam = params.get('status');
+  const stage = (stageParam === null ? 'unpaid' : stageParam === 'all' ? '' : stageParam) as BillStage | 'unpaid' | '';
+  const jobId = params.get('job') ?? '';
+  const vendorId = params.get('vendor') ?? '';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
   const today = todayYmd();
   const p = useMemo(() => payables(db, db.bills, today), [db, today]);
   const month = today.slice(0, 7);
@@ -172,37 +179,41 @@ export default function Bills() {
   const jobs = db.jobs.filter((j) => db.bills.some((b) => b.jobId === j.id));
   const vendors = db.accounts.filter((a) => db.bills.some((b) => b.vendorId === a.id));
   return (
-    <div className="page scroll">
-      <PageHeader title="Bills" actions={<button type="button" className="btn primary" onClick={() => setAdding(true)}><Plus size={14} /> New bill</button>} />
-      <div className="detail">
-        <div className="b-summary">
-          <Stat label="Owed" value={money(p.owed)} sub="Approved bills not yet paid" />
-          <Stat label="Overdue" value={money(p.overdue)} tone={p.overdue > 0 ? 'bad' : undefined} sub={p.overdue > 0 ? 'Past the due date' : 'Nothing overdue'} />
-          <Stat label="Due in the next 7 days" value={money(p.dueSoon)} />
-          <Stat label="Paid this month" value={money(paidThisMonth)} />
-          <Stat label="Drafts to review" value={money(p.drafts)} sub={plural(db.bills.filter((b) => b.status === 'Draft').length, 'bill') + ' waiting for approval'} />
-        </div>
-        <div className="toolbar flex-wrap">
-          <SearchInput compact value={q} onChange={setQ} placeholder="Search bills" />
-          <select className="btn select-btn" value={stage} onChange={(e) => setStage(e.target.value as BillStage | 'unpaid' | '')} aria-label="Status">
-            <option value="unpaid">Not yet paid</option>
-            <option value="">All statuses</option>
-            {BILL_STAGES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <select className="btn select-btn" value={jobId} onChange={(e) => setJobId(e.target.value)} aria-label="Job">
-            <option value="">All jobs</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-          </select>
-          <select className="btn select-btn" value={vendorId} onChange={(e) => setVendorId(e.target.value)} aria-label="Vendor">
-            <option value="">All vendors</option>
-            {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>
-          <span className="grow" />
-          <span className="muted small-text">{plural(rows.length, 'bill')} · {money(rows.reduce((s, b) => s + billMoney(db, b).balance, 0))} owed</span>
-        </div>
-        <BillTable bills={rows} empty={stage === 'unpaid' ? 'Nothing waiting to be paid.' : 'No bills match.'} />
+    <div className="b-wrap">
+      <div className="b-summary">
+        <Stat label="Owed" value={money(p.owed)} sub="Approved bills not yet paid" />
+        <Stat label="Overdue" value={money(p.overdue)} tone={p.overdue > 0 ? 'bad' : undefined} sub={p.overdue > 0 ? 'Past the due date' : 'Nothing overdue'} />
+        <Stat label="Due in the next 7 days" value={money(p.dueSoon)} />
+        <Stat label="Paid this month" value={money(paidThisMonth)} />
+        <Stat label="Drafts to review" value={money(p.drafts)} sub={plural(db.bills.filter((b) => b.status === 'Draft').length, 'bill') + ' waiting for approval'} />
       </div>
-      {adding && <NewBillDialog onClose={() => setAdding(false)} />}
+      <div className="toolbar b-toolbar flex-wrap">
+        <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search bills" />
+        <select className="btn select-btn" value={stage} onChange={(e) => setParam('status', e.target.value === '' ? 'all' : e.target.value === 'unpaid' ? '' : e.target.value)} aria-label="Status">
+          <option value="unpaid">Not yet paid</option>
+          <option value="">All statuses</option>
+          {BILL_STAGES.map((s) => <option key={s}>{s}</option>)}
+        </select>
+        <select className="btn select-btn" value={jobId} onChange={(e) => setParam('job', e.target.value)} aria-label="Job">
+          <option value="">All jobs</option>
+          {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+        <select className="btn select-btn" value={vendorId} onChange={(e) => setParam('vendor', e.target.value)} aria-label="Vendor">
+          <option value="">All vendors</option>
+          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>
+        <span className="grow" />
+        <span className="muted small-text">{plural(rows.length, 'bill')} · {money(rows.reduce((s, b) => s + billMoney(db, b).balance, 0))} owed</span>
+      </div>
+      <BillTable bills={rows} empty={stage === 'unpaid' ? 'Nothing waiting to be paid.' : 'No bills match.'} />
     </div>
   );
+}
+
+/** Legacy /bills route redirects to Money → Bills, preserving filters. */
+export default function Bills() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set('tab', 'bills');
+  return <Navigate to={`/money?${next.toString()}`} replace />;
 }

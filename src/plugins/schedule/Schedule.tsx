@@ -8,6 +8,7 @@ import { Field } from '../../components/Forms';
 import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
 import { uid } from '../../model';
+import { jobHref } from '../../urls';
 import type { ScheduleEntry, ScheduleDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 
@@ -40,7 +41,7 @@ export function ScheduleTable({ entries, showJob = false, onEdit }: {
           {entries.map((entry) => (
             <tr key={entry.id}>
               <td><button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button></td>
-              {showJob && <td><Link to={`/jobs?job=${entry.jobId}&tab=schedule`}>{job.get(entry.jobId)?.name}</Link></td>}
+              {showJob && <td><Link to={jobHref(entry.jobId, 'schedule')}>{job.get(entry.jobId)?.name}</Link></td>}
               <td className="whitespace-nowrap">{entry.start || '—'}</td>
               <td className="whitespace-nowrap">{entry.end || '—'}</td>
               <td>{crewNames(entry, team) || 'Unassigned'}</td>
@@ -290,7 +291,7 @@ export default function Schedule() {
                     <span className="g-sub">{[L.customerName(j.id), j.address].filter(Boolean).join(' / ')}</span>
                   </span>
                   <span className="g-tools">
-                    <button type="button" title="Open job" aria-label="Open job" onClick={() => go(`/jobs?job=${j.id}`)}><Link2 size={12} /></button>
+                    <button type="button" title="Open job" aria-label="Open job" onClick={() => go(jobHref(j.id))}><Link2 size={12} /></button>
                     <button type="button" title="Show schedule entries" aria-label="Show schedule entries" onClick={() => setOpen((o) => ({ ...o, [j.id]: true }))}><Maximize2 size={12} /></button>
                     <button type="button" title="Hide schedule entries" aria-label="Hide schedule entries" onClick={() => setOpen((o) => ({ ...o, [j.id]: false }))}><Minimize2 size={12} /></button>
                   </span>

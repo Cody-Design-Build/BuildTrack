@@ -1,33 +1,21 @@
 import { ReceiptText } from 'lucide-react';
-import { useStore } from '../../store';
-import { money, pct } from '../../model';
-import type { Job } from '../../data';
-import { SummaryRow } from '../../components/Detail';
 import { definePlugin } from '../sdk';
 import base from './base';
-import Invoices, { JobInvoices } from './Invoices';
+import Invoices, { JobInvoices, MoneyInvoices, MoneyPayments, NewInvoiceDialog } from './Invoices';
 import InvoiceDetail from './InvoiceDetail';
-import { jobBilling } from '../../core/money-in/invoices';
-
-function Summary({ job }: { job: Job }) {
-  const { db } = useStore();
-  const b = jobBilling(db, job.id);
-  return (
-    <>
-      <SummaryRow label="Billed to date">{money(b.billed)} <span className="muted">({pct(b.contract ? (b.billed / b.contract) * 100 : NaN)} of contract)</span></SummaryRow>
-      <SummaryRow label="Received">{money(b.received)}</SummaryRow>
-      <SummaryRow label="Outstanding" danger={b.overdue > 0}>{money(b.outstanding)}{b.overdue > 0 && <span className="font-normal"> ({money(b.overdue)} overdue)</span>}</SummaryRow>
-    </>
-  );
-}
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/invoices', label: 'Invoices', icon: ReceiptText, group: 'work', order: 60 }],
   routes: [
     { path: '/invoices', component: Invoices },
     { path: '/invoices/:id', component: InvoiceDetail },
   ],
-  jobTabs: [{ id: 'invoices', label: 'Invoices', order: 30, component: JobInvoices }],
-  jobSummary: [{ order: 20, component: Summary }],
+  jobBilling: [{ id: 'invoices', order: 20, component: JobInvoices }],
+  moneyTabs: [
+    { id: 'invoices', label: 'Invoices', flow: 'in', order: 20, component: MoneyInvoices },
+    { id: 'payments', label: 'Payments', flow: 'in', order: 30, component: MoneyPayments },
+  ],
+  moneyActions: [
+    { id: 'invoice', label: 'Invoice', description: 'Progress bill against approved budgets', flow: 'in', icon: ReceiptText, order: 30, component: NewInvoiceDialog },
+  ],
 });

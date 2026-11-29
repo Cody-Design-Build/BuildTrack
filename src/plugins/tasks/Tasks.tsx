@@ -8,6 +8,7 @@ import { TaskForm } from './TaskForm';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
+import { jobHref } from '../../urls';
 import type { Task, TasksDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 import { tint, tone } from '../../colors';
@@ -212,7 +213,7 @@ export default function Tasks() {
                   </td>
                   <td className="ellipsis">{who && <Link className="cyan" to={who.href}>{who.name}</Link>}</td>
                   <td className="ellipsis text-muted-foreground">{job?.address}</td>
-                  <td className="ellipsis">{job && <Link className="cyan" to={`/jobs?job=${job.id}`}>{job.name}</Link>}</td>
+                  <td className="ellipsis">{job && <Link className="cyan" to={jobHref(job.id)}>{job.name}</Link>}</td>
                   <td>
                     <input className="cell-input" type="date" value={t.due} onChange={(e) => setField(t.id, { due: e.target.value })} aria-label="Due date" />
                   </td>

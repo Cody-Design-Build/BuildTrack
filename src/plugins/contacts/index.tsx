@@ -1,21 +1,22 @@
 import { Navigate } from 'react-router-dom';
-import { Building2, Users } from 'lucide-react';
+import { Users } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
-import People from './People';
-import Accounts from './Accounts';
+import Contacts from './Contacts';
+import LegacyPeopleRedirect, { PersonPage } from './People';
+import LegacyAccountsRedirect, { CompanyPage } from './Accounts';
 
 export default definePlugin({
   ...base,
-  nav: [
-    { to: '/people', label: 'People', icon: Users, group: 'records', order: 20 },
-    { to: '/accounts', label: 'Accounts', icon: Building2, group: 'records', order: 30 },
-  ],
+  nav: [{ to: '/contacts', label: 'Contacts', icon: Users, group: 'records', order: 20 }],
   routes: [
-    { path: '/people', component: People },
-    { path: '/accounts', component: Accounts },
-    // old addresses from the customer/vendor pages
-    { path: '/customers', component: () => <Navigate to="/accounts?type=Customer" replace /> },
-    { path: '/vendors', component: () => <Navigate to="/accounts?type=Vendor" replace /> },
+    { path: '/contacts', component: Contacts },
+    { path: '/contacts/people/:id', component: PersonPage },
+    { path: '/contacts/companies/:id', component: CompanyPage },
+    // legacy addresses keep working
+    { path: '/people', component: LegacyPeopleRedirect },
+    { path: '/accounts', component: LegacyAccountsRedirect },
+    { path: '/customers', component: () => <Navigate to="/contacts?tab=companies&type=Customer" replace /> },
+    { path: '/vendors', component: () => <Navigate to="/contacts?tab=companies&type=Vendor" replace /> },
   ],
 });

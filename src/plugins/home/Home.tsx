@@ -5,6 +5,7 @@ import { Stat } from '../../components/Stat';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf, money, sameDayLabel, timeLabel } from '../../model';
+import { jobHref } from '../../urls';
 import { useSlot, waiting } from '../registry';
 import type { WaitingItem } from '../sdk';
 import { QuickAdd } from '../../components/QuickAdd';
@@ -161,7 +162,7 @@ export default function Home() {
       {/* two across on phones, a lone third one full width; three or four across on wide screens */}
       <div className={cn('mb-6 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 sm:gap-4', figures >= 4 ? 'xl:grid-cols-[repeat(4,minmax(0,1fr))]' : figures === 3 && 'xl:grid-cols-[repeat(3,minmax(0,1fr))] [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1')}>
         <Stat label="Active contracts" value={sum(activeCustomerJobs.map((j) => j.total))} sub={`${activeCustomerJobs.length} jobs underway`} icon={Wrench} to="/jobs" />
-        {openInvoices && <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/invoices" />}
+        {openInvoices && <Stat label="Open invoices" value={sum(openInvoices.map((d) => d.amount))} sub={`${openInvoices.length} awaiting payment`} icon={Receipt} to="/money?tab=invoices" />}
         <Stat label="Pipeline" value={sum(leads.map((j) => j.projectedCost))} sub={`${leads.length} leads & estimates`} icon={Target} to="/jobs" />
         {stats.map(({ id, component: C }) => <C key={id} />)}
       </div>
@@ -171,7 +172,7 @@ export default function Home() {
           <TableCard
             title="Active Customer Jobs"
             cols={['Customer', 'Job', 'Total']}
-            rows={activeCustomerJobs.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: money(j.total), to: `/jobs?job=${j.id}` }))}
+            rows={activeCustomerJobs.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: money(j.total), to: jobHref(j.id) }))}
             total={sum(activeCustomerJobs.map((j) => j.total))}
             empty="No active jobs right now"
           />
@@ -187,7 +188,7 @@ export default function Home() {
           <TableCard
             title="Leads & Estimates"
             cols={['Customer', 'Job', 'Projected']}
-            rows={leads.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: j.projectedCost ? money(j.projectedCost) : '', to: `/jobs?job=${j.id}` }))}
+            rows={leads.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: j.projectedCost ? money(j.projectedCost) : '', to: jobHref(j.id) }))}
             empty="No leads yet"
           />
           {custOrders && (
@@ -240,7 +241,7 @@ export default function Home() {
                         <div className={cn('mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground', i > 0 && 'mt-5')}>{day}</div>
                       )}
                       <Link
-                        to={f.jobId ? `/jobs?job=${f.jobId}&tab=documents` : '/documents'}
+                        to={f.jobId ? jobHref(f.jobId, 'billing') : '/money'}
                         className="group relative flex gap-3 rounded-lg pb-4 outline-none"
                       >
                         {!last && <span className="absolute left-[15px] top-8 bottom-0 w-px bg-border" aria-hidden="true" />}

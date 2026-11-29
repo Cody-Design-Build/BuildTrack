@@ -1,4 +1,5 @@
 import { partyName } from '../../model';
+import { contactHref } from '../../urls';
 import { definePluginBase } from '../sdk';
 
 export default definePluginBase({
@@ -8,7 +9,7 @@ export default definePluginBase({
   core: true,
   collections: ['people', 'accounts', 'memberships'],
   notable: [
-    { collection: 'people', about: true, label: (p, db) => partyName(db, p.id), href: (p) => `/people?id=${p.id}` },
-    { collection: 'accounts', about: true, label: (a, db) => partyName(db, a.id), href: (a) => `/accounts?id=${a.id}` },
+    { collection: 'people', about: true, label: (p, db) => partyName(db, p.id), href: (p) => contactHref('person', p.id) },
+    { collection: 'accounts', about: true, label: (a, db) => partyName(db, a.id), href: (a) => contactHref('account', a.id) },
   ],
 });

@@ -4,8 +4,8 @@
 // through usePrintDocument().
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
 import { Page, type PageRecord } from './Layout';
+import { SmartBack } from '../navigation';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
@@ -44,7 +44,7 @@ export interface DocView<V extends string> {
  * file name browsers suggest for the PDF.
  */
 export function DocPage<V extends string>({ crumb, title, docTitle, actions, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
-  crumb: string;
+  crumb: ReactNode;
   title: string;
   docTitle: string;
   actions?: ReactNode;
@@ -100,7 +100,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       actions={actions}
       bar={
         <div className="j-bar flex-wrap">
-          <Link to={back.to} className="back-link"><ArrowLeft size={14} /> {back.label}</Link>
+          <SmartBack fallback={back} />
           {status}
           <span className="grow" />
           <Segmented label="View" options={views} value={view} onChange={onView} />

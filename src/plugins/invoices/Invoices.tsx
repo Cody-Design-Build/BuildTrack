@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { FilePlus2, ReceiptText } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { PageHeader } from '../../components/Layout';
+import { Modal } from '../../components/Layout';
+import { Field } from '../../components/Forms';
+import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid, fmtDate } from '../../model';
+import { money, uid, fmtDate, plural } from '../../model';
+import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import type { Invoice } from '../../core/money-in/types';
 import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
@@ -26,6 +29,38 @@ export function useNewInvoice() {
     update((d) => createInvoice(d, jobId, L.customers(jobId)[0]?.id ?? '', id));
     nav(`/invoices/${id}`);
   };
+}
+
+/** Modal for starting a new draft invoice from the company-level Money New ▾ menu. */
+export function NewInvoiceDialog({ jobId: presetJob = '', onClose }: { jobId?: string; onClose: () => void }) {
+  const { db } = useStore();
+  const newInvoice = useNewInvoice();
+  const billableJobs = db.jobs
+    .filter((j) => billableBudgets(db, j.id).length > 0)
+    .sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name));
+  const [jobId, setJobId] = useState(billableJobs.some((j) => j.id === presetJob) ? presetJob : '');
+  const create = () => {
+    if (!jobId) return;
+    onClose();
+    newInvoice(jobId);
+  };
+  return (
+    <Modal title="New invoice" onClose={onClose}>
+      <p className="form-note">A new invoice includes every approved proposal and change order on the job; you'll set how complete each line is next.</p>
+      <Field label="Job">
+        <select value={jobId} onChange={(e) => setJobId(e.target.value)} autoFocus>
+          <option value="">Choose a job…</option>
+          {billableJobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+      </Field>
+      {billableJobs.length === 0 && <p className="form-note small">No jobs have an approved proposal or change order yet.</p>}
+      <div className="row-end">
+        <span style={{ flex: 1 }} />
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+        <Button type="button" onClick={create} disabled={!jobId}><FilePlus2 /> Create invoice</Button>
+      </div>
+    </Modal>
+  );
 }
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
@@ -77,7 +112,7 @@ function InvoiceTable({ invoices, showJob }: { invoices: Invoice[]; showJob?: bo
                 </td>
                 {showJob && (
                   <td className="bt-wrap">
-                    <div>{L.job.get(i.jobId)?.name}</div>
+                    <div><Link to={jobHref(i.jobId, 'billing')} className="hover:underline">{L.job.get(i.jobId)?.name}</Link></div>
                     <div className="text-xs text-muted-foreground">{L.party.get(i.partyId)?.name}</div>
                   </td>
                 )}
@@ -97,7 +132,7 @@ function InvoiceTable({ invoices, showJob }: { invoices: Invoice[]; showJob?: bo
   );
 }
 
-/** The Invoices tab on a job: billing totals, its invoices, and the payments received. */
+/** Invoices & payments received section inside a job's Billing tab. */
 export function JobInvoices({ job }: { job: Job }) {
   const { db } = useStore();
   const newInvoice = useNewInvoice();
@@ -105,8 +140,7 @@ export function JobInvoices({ job }: { job: Job }) {
   const invoices = db.invoices.filter((i) => i.jobId === job.id).sort((a, b) => a.created.localeCompare(b.created));
   const { payments, received } = jobBilling(db, job.id);
   return (
-    <div className="b-wrap">
-      <BillingCards job={job} />
+    <section>
       <div className="toolbar b-toolbar">
         <h2 className="text-base font-semibold">Invoices</h2>
         {!canBill && <span className="muted small-text">Approve a proposal or change order first. Invoices bill a percentage of approved lines.</span>}
@@ -125,17 +159,25 @@ export function JobInvoices({ job }: { job: Job }) {
           <PaymentsTable kind={invoicePayable} payments={payments} showDoc />
         </>
       )}
-    </div>
+    </section>
   );
 }
 
-/** Every invoice across all jobs. */
-export default function Invoices() {
+/** Invoices tab inside the company-level Money page. Filters stay in the URL. */
+export function MoneyInvoices() {
   const { db } = useStore();
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState<InvoiceStage | ''>('');
-  const [jobId, setJobId] = useState(() => new URLSearchParams(location.search).get('job') ?? '');
   const L = useLookups();
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const status = (STAGES.includes(params.get('status') as InvoiceStage) ? params.get('status') : '') as InvoiceStage | '';
+  const jobId = params.get('job') ?? '';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
   const byBudget = useMemo(() => linesByBudget(db), [db]);
   const rows = db.invoices
     .filter((i) => {
@@ -150,23 +192,79 @@ export default function Invoices() {
   const overdue = owed.filter((x) => invoiceStage(db, x.i, byBudget) === 'Overdue').reduce((s, x) => s + x.balance, 0);
   const jobsWithInvoices = db.jobs.filter((j) => db.invoices.some((i) => i.jobId === j.id));
   return (
-    <div className="page fill">
-      <PageHeader title="Invoices" />
-      <div className="toolbar flex-wrap">
-        <SearchInput compact value={q} onChange={setQ} placeholder="Search invoices" />
-        <select className="btn select-btn" value={status} onChange={(e) => setStatus(e.target.value as InvoiceStage | '')} aria-label="Status">
+    <>
+      <div className="toolbar b-toolbar flex-wrap">
+        <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search invoices" />
+        <select className="btn select-btn" value={status} onChange={(e) => setParam('status', e.target.value)} aria-label="Status">
           <option value="">All statuses</option>
           {STAGES.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <select className="btn select-btn" value={jobId} onChange={(e) => setJobId(e.target.value)} aria-label="Job">
+        <select className="btn select-btn" value={jobId} onChange={(e) => setParam('job', e.target.value)} aria-label="Job">
           <option value="">All jobs</option>
           {jobsWithInvoices.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
         </select>
         <span className="grow" />
-        <span className="muted small-text">{rows.length} invoices · {money(outstanding)} outstanding{overdue > 0 && <span className="text-destructive"> · {money(overdue)} overdue</span>}</span>
+        <span className="muted small-text">{plural(rows.length, 'invoice')} · {money(outstanding)} outstanding{overdue > 0 && <span className="text-destructive"> · {money(overdue)} overdue</span>}</span>
       </div>
       <InvoiceTable invoices={rows} showJob />
-      <p className="muted small-text px-1 py-2">To start an invoice, open a job and go to its Invoices tab.</p>
-    </div>
+    </>
   );
+}
+
+/** Payments received tab inside the company-level Money page. */
+export function MoneyPayments() {
+  const { db } = useStore();
+  const L = useLookups();
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const jobId = params.get('job') ?? '';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
+  const invById = useMemo(() => new Map(db.invoices.map((i) => [i.id, i] as const)), [db.invoices]);
+  const all = db.payments
+    .filter((p) => !!p.invoiceId)
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const rows = all.filter((p) => {
+    const inv = p.invoiceId ? invById.get(p.invoiceId) : undefined;
+    if (jobId && inv?.jobId !== jobId) return false;
+    if (!q) return true;
+    const hay = [
+      inv ? invoiceLabel(inv) : '',
+      inv ? L.job.get(inv.jobId)?.name : '',
+      inv ? L.party.get(inv.partyId)?.name : '',
+      p.method,
+      p.reference,
+      p.notes,
+    ].join(' ').toLowerCase();
+    return hay.includes(q.toLowerCase());
+  });
+  const total = rows.reduce((s, p) => s + p.amount, 0);
+  const jobsWithPayments = db.jobs.filter((j) => all.some((p) => p.invoiceId && invById.get(p.invoiceId)?.jobId === j.id));
+  return (
+    <>
+      <div className="toolbar b-toolbar flex-wrap">
+        <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search payments" />
+        <select className="btn select-btn" value={jobId} onChange={(e) => setParam('job', e.target.value)} aria-label="Job">
+          <option value="">All jobs</option>
+          {jobsWithPayments.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+        <span className="grow" />
+        <span className="muted small-text">{plural(rows.length, 'payment')} · {money(total, true)} received</span>
+      </div>
+      <PaymentsTable kind={invoicePayable} payments={rows} showDoc showJob empty="No payments received yet." />
+    </>
+  );
+}
+
+/** Legacy /invoices route redirects to Money → Invoices, preserving filters. */
+export default function Invoices() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set('tab', 'invoices');
+  return <Navigate to={`/money?${next.toString()}`} replace />;
 }

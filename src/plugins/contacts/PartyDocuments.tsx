@@ -6,13 +6,13 @@ import { money } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { documentKinds, usePlugins } from '../registry';
 
-/** The documents a person or company is on (documents/v1): proposals and invoices to them, bills from them. */
+/** The money records a person or company is on (documents/v1): proposals and invoices to them, bills from them. */
 export function PartyDocuments({ partyId }: { partyId: string }) {
   const { db } = useStore();
   const docs = documentRefs(db, documentKinds(usePlugins()), { partyId });
   return (
-    <Section title="Documents" count={docs.length}>
-      {docs.length === 0 && <Empty>No documents</Empty>}
+    <Section title="Money records" count={docs.length}>
+      {docs.length === 0 && <Empty>No money records</Empty>}
       {docs.map((d) => (
         <Row key={`${d.kind}:${d.id}`}>
           <Link to={d.href} className="truncate text-sm font-medium text-foreground hover:text-primary">{d.name}</Link>

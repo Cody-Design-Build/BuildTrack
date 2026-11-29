@@ -1355,7 +1355,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const linked = F.linkFiles(tagged, NOTABLE, [subject('f-coi')], toJob);
   const entries = entriesOf(linked);
   const coi = entries.find((e) => e.file.fileId === 'f-coi')!;
-  check(coi.places.length === 2 && coi.places[1].link === F.linkId(F.storedRefId('f-coi'), toJob) && coi.places[1].kind === 'Jobs' && coi.places[1].jobId === job2.id && coi.places[1].label === job2.name && coi.places[1].href === `/jobs?job=${job2.id}`, 'a linked file is listed on its bill and under the job it is linked to');
+  check(coi.places.length === 2 && coi.places[1].link === F.linkId(F.storedRefId('f-coi'), toJob) && coi.places[1].kind === 'Jobs' && coi.places[1].jobId === job2.id && coi.places[1].label === job2.name && coi.places[1].href === `/jobs/${job2.id}`, 'a linked file is listed on its bill and under the job it is linked to');
   const jobs = F.linkedGroups(linked, entries).find((g) => g.label === 'Jobs');
   check(jobs?.rows.length === 1 && jobs.rows[0].entry.file.fileId === 'f-coi', 'Linked to lists the file under Jobs');
   check(JSON.stringify(F.linkedGroups(linked, entries, job2.name.toLowerCase()).map((g) => g.label)) === JSON.stringify(['Bills', 'Jobs']), "search finds a file by the job it's linked to");

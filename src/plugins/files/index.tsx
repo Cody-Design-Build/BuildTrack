@@ -10,7 +10,7 @@ import { jobUploads } from './jobUploads';
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/files', label: 'Files', icon: Folder, group: 'records', order: 50 }],
+  nav: [{ to: '/files', label: 'Files', icon: Folder, group: 'records', order: 30 }],
   routes: [{ path: '/files', component: FilesPage }, { path: '/files/connected', component: Connected }],
   jobTabs: [{ id: 'files', label: 'Files', order: 95, component: JobFiles }],
   partySections: [{ id: 'files', order: 5, component: PartyFiles }],

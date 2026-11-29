@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ClipboardList, FilePlus2, Plus } from 'lucide-react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { ClipboardList, FilePlus2 } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { Modal, PageHeader } from '../../components/Layout';
+import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural } from '../../model';
+import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import { BID_PACKAGE_STATUSES, type BidPackage, type BidPackageStatus } from './types';
 import { PACKAGE_STATUS_COLOR, createPackage, packageLabel, packageSummary } from './bids';
@@ -90,7 +91,7 @@ export function PackageTable({ packages, showJob = true, empty = 'No bid package
                   <Link to={`/bids/${p.id}`} className="font-medium text-primary hover:underline"><ClipboardList size={13} className="mr-1 inline" />{p.title || packageLabel(p)}</Link>
                   <div className="text-xs text-muted-foreground">{[packageLabel(p), code && `${code.number} ${code.name}`].filter(Boolean).join(' · ')}</div>
                 </td>
-                {showJob && <td className="bt-wrap">{L.job.get(p.jobId)?.name}</td>}
+                {showJob && <td className="bt-wrap"><Link to={jobHref(p.jobId, 'costs')} className="hover:underline">{L.job.get(p.jobId)?.name}</Link></td>}
                 <td><Pill label={p.status} color={PACKAGE_STATUS_COLOR[p.status]} /></td>
                 <td className={'whitespace-nowrap' + (late ? ' font-medium text-destructive' : '')}>{fmtDate(p.due)}</td>
                 <td className="whitespace-nowrap">
@@ -131,13 +132,13 @@ export function PackageTable({ packages, showJob = true, empty = 'No bid package
 const order: Record<BidPackageStatus, number> = { 'Out for bid': 0, Draft: 1, Awarded: 2, Cancelled: 3 };
 const sortPackages = (a: BidPackage, b: BidPackage) => order[a.status] - order[b.status] || (a.due || '9').localeCompare(b.due || '9');
 
-/** The Bids tab on a job. */
+/** Bid packages section inside a job's Costs tab. */
 export function JobBids({ job }: { job: Job }) {
   const { db } = useStoreOf<BidsDb>();
   const [adding, setAdding] = useState(false);
   const packages = db.bidPackages.filter((p) => p.jobId === job.id).sort(sortPackages);
   return (
-    <div className="b-wrap">
+    <section>
       <div className="toolbar b-toolbar">
         <h2 className="text-base font-semibold">Bid packages</h2>
         <span className="muted small-text">Send a scope to subcontractors, compare their prices, and award one. Awarding creates a draft bill.</span>
@@ -146,18 +147,26 @@ export function JobBids({ job }: { job: Job }) {
       </div>
       {packages.length > 0 ? <PackageTable packages={packages} showJob={false} /> : <div className="card b-empty"><p>No bid packages on this job yet.</p></div>}
       {adding && <NewPackageDialog jobId={job.id} onClose={() => setAdding(false)} />}
-    </div>
+    </section>
   );
 }
 
-/** Every bid package across all jobs. */
-export default function Bids() {
+/** Bid packages tab inside the company-level Money page. Filters stay in the URL. */
+export function MoneyBids() {
   const { db } = useStoreOf<BidsDb>();
   const L = useLookups();
-  const [q, setQ] = useState('');
-  const [status, setStatus] = useState<BidPackageStatus | 'open' | ''>('open');
-  const [jobId, setJobId] = useState(() => new URLSearchParams(location.search).get('job') ?? '');
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const statusParam = params.get('status');
+  const status = (statusParam === null ? 'open' : statusParam === 'all' ? '' : statusParam) as BidPackageStatus | 'open' | '';
+  const jobId = params.get('job') ?? '';
+  const setParam = (key: string, value: string) => {
+    setParams((p) => {
+      if (value) p.set(key, value);
+      else p.delete(key);
+      return p;
+    }, { replace: true });
+  };
   const today = todayYmd();
   const week = new Date(`${today}T12:00:00`);
   week.setDate(week.getDate() + 7);
@@ -180,33 +189,37 @@ export default function Bids() {
     .sort(sortPackages);
   const jobs = db.jobs.filter((j) => db.bidPackages.some((p) => p.jobId === j.id));
   return (
-    <div className="page scroll">
-      <PageHeader title="Bids" actions={<button type="button" className="btn primary" onClick={() => setAdding(true)}><Plus size={14} /> New bid package</button>} />
-      <div className="detail">
-        <div className="b-summary">
-          <Stat label="Out for bid" value={String(open.length)} sub={plural(summaries.reduce((s, x) => s + x.s.waiting, 0), 'sub') + ' still to reply'} />
-          <Stat label="Ready to award" value={String(toDecide.length)} sub="Bids back, nothing awarded yet" />
-          <Stat label="Bids due this week" value={String(dueSoon.length)} />
-          <Stat label="Drafts" value={String(db.bidPackages.filter((p) => p.status === 'Draft').length)} sub="Not sent yet" />
-          <Stat label="Awarded this month" value={money(awardedThisMonth)} />
-        </div>
-        <div className="toolbar flex-wrap">
-          <SearchInput compact value={q} onChange={setQ} placeholder="Search packages or subs" label="Search bid packages" />
-          <select className="btn select-btn" value={status} onChange={(e) => setStatus(e.target.value as BidPackageStatus | 'open' | '')} aria-label="Status">
-            <option value="open">Open (draft or out for bid)</option>
-            <option value="">All statuses</option>
-            {BID_PACKAGE_STATUSES.map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <select className="btn select-btn" value={jobId} onChange={(e) => setJobId(e.target.value)} aria-label="Job">
-            <option value="">All jobs</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-          </select>
-          <span className="grow" />
-          <span className="muted small-text">{plural(rows.length, 'package')}</span>
-        </div>
-        <PackageTable packages={rows} empty={status === 'open' ? 'No open bid packages.' : 'No bid packages match.'} />
+    <div className="b-wrap">
+      <div className="b-summary">
+        <Stat label="Out for bid" value={String(open.length)} sub={plural(summaries.reduce((s, x) => s + x.s.waiting, 0), 'sub') + ' still to reply'} />
+        <Stat label="Ready to award" value={String(toDecide.length)} sub="Bids back, nothing awarded yet" />
+        <Stat label="Bids due this week" value={String(dueSoon.length)} />
+        <Stat label="Drafts" value={String(db.bidPackages.filter((p) => p.status === 'Draft').length)} sub="Not sent yet" />
+        <Stat label="Awarded this month" value={money(awardedThisMonth)} />
       </div>
-      {adding && <NewPackageDialog onClose={() => setAdding(false)} />}
+      <div className="toolbar b-toolbar flex-wrap">
+        <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search packages or subs" label="Search bid packages" />
+        <select className="btn select-btn" value={status} onChange={(e) => setParam('status', e.target.value === '' ? 'all' : e.target.value === 'open' ? '' : e.target.value)} aria-label="Status">
+          <option value="open">Open (draft or out for bid)</option>
+          <option value="">All statuses</option>
+          {BID_PACKAGE_STATUSES.map((s) => <option key={s}>{s}</option>)}
+        </select>
+        <select className="btn select-btn" value={jobId} onChange={(e) => setParam('job', e.target.value)} aria-label="Job">
+          <option value="">All jobs</option>
+          {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+        <span className="grow" />
+        <span className="muted small-text">{plural(rows.length, 'package')}</span>
+      </div>
+      <PackageTable packages={rows} empty={status === 'open' ? 'No open bid packages.' : 'No bid packages match.'} />
     </div>
   );
+}
+
+/** Legacy /bids route redirects to Money → Bid packages, preserving filters. */
+export default function Bids() {
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.set('tab', 'bids');
+  return <Navigate to={`/money?${next.toString()}`} replace />;
 }

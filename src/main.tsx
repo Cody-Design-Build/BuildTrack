@@ -22,6 +22,7 @@ import { CloudGate } from './components/CloudGate';
 import { PLUGINS } from './plugins';
 import { installedPlugins, registerPlugins, setChoices, usePluginStatus, usePlugins } from './plugins/registry';
 import { InstalledPlugins, isSafeMode, leaveSafeMode } from './plugins/loader';
+import { NavigationTracker } from './navigation';
 
 initAppearance();
 registerPlugins(PLUGINS);
@@ -92,6 +93,7 @@ createRoot(document.getElementById('root')!).render(
       <PluginChoicesSync>
       <InstalledPlugins />
       <BrowserRouter>
+        <NavigationTracker />
         <SafeModeBar />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
