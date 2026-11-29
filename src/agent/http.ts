@@ -43,7 +43,7 @@ const unauthorized = (request: Request, error: string, description: string) =>
  * as the signed-in person. Saving uses the same record sync as the app (src/records.ts), so lists,
  * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
  */
-export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], pdf: AgentContext['pdf'] = noPdf): Promise<AgentContext> {
+export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask: AskPdf = noPdf): Promise<AgentContext> {
   const loaded = await loadCompany(sb, company.id);
   const { db, plugins, sorts } = loaded;
   let stored = loaded.stored; // what the database holds
@@ -65,11 +65,15 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       return data as T;
     },
     history: (filter) => readHistory(sb, company.id, db.team, filter),
-    pdf,
+    pdf: async (document) => (await ask({ document })) as unknown as PdfReply,
+    templates: ask,
   };
 }
 
-const noPdf: AgentContext['pdf'] = async () => {
+/** Asks this BuildTrack's PDF function (/api/pdf) as the signed-in person: a document's PDF, or work on the templates. */
+export type AskPdf = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+const noPdf: AskPdf = async () => {
   throw new Error("This BuildTrack doesn't know its own address, so it won't send your sign-in to make a PDF. Its operator sets APP_URL (docs/self-hosting.md).");
 };
 
@@ -91,18 +95,18 @@ export function ownOrigin(env: Record<string, string | undefined>): string | und
 }
 
 /**
- * PDFs from this BuildTrack's own PDF function (/api/pdf), asked for with the person's token, so it
- * signs in as them and makes the same file a person or the CLI gets.
+ * This BuildTrack's own PDF function (/api/pdf), asked with the person's token, so it signs in as
+ * them: the same PDF a person or the CLI gets, and the same checks on the templates as Settings.
  */
-export const pdfFrom = (origin: string, token: string, companyId: string): AgentContext['pdf'] => async (document) => {
+export const pdfFrom = (origin: string, token: string, companyId: string): AskPdf => async (request) => {
   const res = await fetch(`${origin}/api/pdf`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'x-buildtrack-company': companyId, 'content-type': 'application/json' },
-    body: JSON.stringify({ document }),
+    body: JSON.stringify(request),
   });
-  const body = (await res.json().catch(() => ({}))) as Partial<PdfReply> & { error_description?: string };
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error_description?: string };
   if (!res.ok) throw new Error(body.error_description || `The PDF function answered ${res.status}.`);
-  return body as PdfReply;
+  return body;
 };
 
 /** The MCP side of one request for a signed-in person's company. `bus` carries change notifications to agents listening for them. */

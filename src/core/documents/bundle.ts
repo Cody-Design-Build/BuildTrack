@@ -39,7 +39,7 @@ export interface BundleVersion {
   number: number; // 1, 2, 3… in the order they were made
   note: string; // what changed, in the uploader's words
   files: Record<string, string>; // path in the kit → file id
-  problems: BundleProblem[]; // what the check said when it was made (never one that stops: such a bundle isn't kept)
+  problems: BundleProblem[]; // what the check said when it was made; one that stops makes it a draft that can't be used (an agent's, kept so it can be fixed)
   created: string; // ISO datetime
   createdBy: string; // team member id
   from?: string; // the version it was made from, when made by editing one
@@ -76,6 +76,8 @@ export function bundleOf(db: BundleDb, version: BundleVersion): BundleState {
 const CHANGED = 'has changed since this version was made: it isn\'t the file the version names, so it can\'t be drawn. Upload the templates again as a new version.';
 
 function compile(records: BundleFile[], version: BundleVersion): BundleState {
+  const kept = (version.problems ?? []).filter((p) => p.stops);
+  if (kept.length) return { bundle: STANDARD, version, problems: kept };
   if (version.id !== bundleVersionId(version.files)) {
     return { bundle: STANDARD, version, problems: [{ path: '', what: `Version ${version.number}'s list of files has changed since it was made, so it can't be drawn. Upload the templates again as a new version.`, stops: true }] };
   }
@@ -156,13 +158,14 @@ export type NewBundleFiles = Record<string, { id: string; text?: string; file?: 
 
 /**
  * Adds a version made of `files` (path → file, each already named by its hash), keeping only the
- * file records the company doesn't have yet. `problems` are the check's (none may stop it). The
- * change is described for history as "Uploaded document templates version N". The same files
- * uploaded again are the same version (its id is its content): the data is returned as it was,
- * with that version and `existing` set.
+ * file records the company doesn't have yet. `problems` are the check's. One that stops keeps the
+ * version as a draft that can't be activated or drawn (bundleOf reports it), so an agent editing
+ * it (src/plugins/documents/bundle-tools.ts) can fix it; an upload in Settings refuses such a kit
+ * before getting here. The change is described for history as "Uploaded document templates
+ * version N". The same files uploaded again are the same version (its id is its content): the
+ * data is returned as it was, with that version and `existing` set.
  */
 export function addBundleVersion<D extends BundleDb>(db: D, files: NewBundleFiles, meta: { note: string; createdBy: string; created: string; problems: BundleProblem[]; from?: string }): { db: D; version: BundleVersion; existing?: true } {
-  if (meta.problems.some((p) => p.stops)) throw new Error('A bundle with a problem that stops it is not kept.');
   const versions = db.documentBundles ?? [];
   const map = Object.fromEntries(Object.entries(files).map(([path, f]) => [path, f.id]));
   const id = bundleVersionId(map);

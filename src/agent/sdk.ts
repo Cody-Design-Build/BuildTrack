@@ -30,6 +30,8 @@ export interface AgentContext<D extends Db = Db> {
   history(filter: HistoryFilter): Promise<ResolvedEntry[]>;
   /** A PDF of one document, made by the PDF function as the signed-in person: the same file the app and the CLI get. */
   pdf(document: { kind: string; id: string }): Promise<PdfReply>;
+  /** Work on the document templates, done by the PDF function as the signed-in person ({ templates } or { preview }, src/documents/server/bundle.ts). */
+  templates(request: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 /** What the PDF function (/api/pdf) answers: a link to the stored file, signed for 10 minutes, and what it holds. */

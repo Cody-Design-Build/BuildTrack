@@ -46,6 +46,7 @@ import { STANDARD_PAGES } from '../src/documents/standard/pages';
 import { amount, dataSources } from '../src/core/documents/data';
 import { budgetTotals, linesByBudget } from '../src/core/money-in/budgets';
 import { FakeSupabase } from './fake-supabase';
+import { PNG } from 'pngjs';
 
 const started = performance.now();
 // the function logs one line per PDF (for Vercel's logs); keep them out of the test's output
@@ -634,6 +635,93 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const none = version(Object.fromEntries(Object.entries(kit).filter(([p]) => !p.startsWith('layouts/'))));
   check(!own.problems.length && menu(own.bundle, 'proposal') === 'Cover + proposal' && !menu(own.bundle, 'change-order') && menu(none.bundle, 'proposal') === 'Proposal + contract',
     `a version with a layout of its own offers only it ("${menu(own.bundle, 'proposal')}", none for change orders); one without layouts offers Standard's ("${menu(none.bundle, 'proposal')}")`, JSON.stringify(own.problems));
+}
+
+// ---- Agents preview the document templates as page images (preview_bundle, src/documents/server/preview.ts) ----
+{
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+    const url = `http://${req.headers.host}${req.url}`;
+    const request = new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Buffer.concat(chunks) });
+    const p = new URL(url).pathname;
+    let response: Response;
+    if (p === '/mcp') response = await handleAgentRequest(request, { ...ENV, appUrl: origin }, signIn);
+    else if (p === '/api/pdf') response = await handlePdfRequest(request, ENV, signIn);
+    else if (p.startsWith('/object/sign/')) {
+      const file = fake.objects.get(decodeURIComponent(p.slice('/object/sign/'.length)));
+      response = file ? new Response(file.bytes, { headers: { 'content-type': file.contentType } }) : new Response(null, { status: 404 });
+    } else response = new Response(null, { status: 404 });
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    if (response.body) for await (const c of response.body) res.write(c);
+    res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  fake.storageUrl = origin;
+  const client = new Client({ name: 'pdf-test', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ name, arguments: args });
+    const t = (r.content as { text: string }[])[0]?.text ?? '';
+    return r.isError ? { error: t, data: undefined } : { error: '', data: JSON.parse(t) };
+  };
+  const png = async (url: string) => PNG.sync.read(Buffer.from(await (await fetch(url)).arrayBuffer()));
+  /** Pixels within a small distance of rgb(200, 30, 120). */
+  const pink = (img: PNG) => { let n = 0; for (let i = 0; i < img.data.length; i += 4) if (Math.abs(img.data[i] - 200) + Math.abs(img.data[i + 1] - 30) + Math.abs(img.data[i + 2] - 120) < 40) n++; return n; };
+  const invoice = db.invoices[0];
+  const on = { kind: 'invoice', id: invoice.number };
+  const live = await run('download_pdf', { kind: 'invoice', document: invoice.number });
+
+  // Standard on the invoice: one image per page of its PDF
+  const standard = await run('preview_bundle', { version: 'standard', on });
+  const images = standard.data?.images ?? [];
+  const decoded = await Promise.all(images.map((i: { url: string }) => png(i.url)));
+  check(!standard.error && live.data.pages >= 2 && standard.data.pages === live.data.pages && images.length === live.data.pages && decoded.every((d, i) => d.width === images[i].width && d.width === 918 && d.height === 1188),
+    `preview_bundle returns one image per page: ${images.length} PNGs, 918 × 1188, for the invoice's ${live.data?.pages}-page PDF`, standard.error || JSON.stringify(standard.data).slice(0, 200));
+  check(images.every((i: { url: string }) => new URL(i.url).pathname.startsWith(`/object/sign/files/${A.id}/preview-`) && new URL(i.url).searchParams.get('token') === 'expires-in-600'), "each image is stored in the company's folder as preview-<sha256>, its link signed for 10 minutes");
+
+  // a draft from Standard with one colour changed, previewed on the invoice; documents keep their look
+  const css = (await run('read_bundle_file', { version: 'standard', path: 'theme/style.css' })).data.text;
+  const timings: number[] = [];
+  let draft = 0;
+  let after: PNG | undefined;
+  for (let i = 0; i < 6; i++) {
+    const t = performance.now();
+    const made = await run('write_bundle_file', { from: 'standard', path: 'theme/style.css', text: `${css}\n.budget-doc .bd-kind, .budget-doc .bd-company { color: rgb(200, 30, 120); }\n/* round ${i} */\n`, note: 'Pink headings' });
+    const shown = await run('preview_bundle', { version: made.data.version, on });
+    if (i) timings.push(performance.now() - t); // the first is cold
+    if (made.error || shown.error) { check(false, 'write then preview', made.error || shown.error); break; }
+    if (draft) await run('delete_bundle_version', { version: draft, confirmed: true });
+    draft = made.data.version;
+    after = await png(shown.data.images[0].url);
+    if (i === 5 && process.env.PREVIEW_EVIDENCE) fs.writeFileSync(process.env.PREVIEW_EVIDENCE, PNG.sync.write(after));
+  }
+  const before = decoded[0] as PNG;
+  const activeNow = await run('preview_bundle', { version: 'active', on });
+  const liveAgain = await run('download_pdf', { kind: 'invoice', document: invoice.number });
+  check(after && pink(after) > 200 && pink(before) === 0, `the draft's preview shows the colour (${after ? pink(after) : 0} pixels of rgb(200, 30, 120) on page 1; Standard's has ${pink(before)})`);
+  check(pink(await png(activeNow.data.images[0].url)) === 0 && liveAgain.data.sha256 === live.data.sha256, 'and live documents do not: the active templates preview without it, and the invoice\'s PDF is the same file as before');
+  const median = timings.toSorted((a, b) => a - b)[Math.floor(timings.length / 2)];
+  log(`  write_bundle_file then preview_bundle, through /mcp and the PDF function: median of ${timings.length} warm ${Math.round(median)} ms (limit 4 s on the live app)`);
+  check(median < 4000, 'write then preview takes under 4 s here');
+
+  // the cap: a page that runs past 10 pages shows the first 10, and says so
+  const long = await run('write_bundle_file', { from: draft, path: 'pages/terms.md', text: Array.from({ length: 400 }, (_, i) => `${i + 1}. A long term that wraps onto a second line of the page, so the page fills quickly with words.`).join('\n\n') });
+  const capped = await run('preview_bundle', { version: long.data.version, part: 'page:terms', on });
+  check(capped.data?.pages > 10 && capped.data.images.length === 10 && /first 10/.test(capped.data.cut), `a ${capped.data?.pages}-page page previews its first 10 pages and says so ("${capped.data?.cut}")`, capped.error);
+  const pageOnJob = await run('preview_bundle', { version: draft, part: 'data:contract_summary', on: { job: invoice.jobId } });
+  check(!pageOnJob.error && pageOnJob.data.images.length >= 1 && pageOnJob.data.shown === 'Contract summary', `a data page previews on a job: ${pageOnJob.data?.shown}, ${pageOnJob.data?.images?.length} image`, pageOnJob.error);
+
+  // the drafts deleted (confirmed: the signed-in person isn't on this sample team, so they were made by "someone else"): none is left, nothing was ever active
+  await run('delete_bundle_version', { version: long.data.version, confirmed: true });
+  await run('delete_bundle_version', { version: draft, confirmed: true });
+  const left = await run('list_bundle_files', {});
+  check(left.data?.active === 'Standard' && !left.data.versions.some((v: { note: string }) => v.note === 'Pink headings' || v.note === 'Changed pages/terms.md'), 'the drafts are deleted, and documents still use Standard');
+  await client.close();
+  server.close();
 }
 
 // ---- /mcp's bundle holds no browser ----
