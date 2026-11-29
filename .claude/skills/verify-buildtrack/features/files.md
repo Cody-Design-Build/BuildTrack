@@ -30,6 +30,8 @@ Preconditions:
 - **Its link.** Run `bt click --in "dialog:favicon.svg" --role link --name "Bill 12-1"`. `bt url` prints `/bills/bill-j12-1`.
 - **Saved.** Run `bt db bills --where "id=bill-j12-1" --fields attachments`. One attachment named `favicon.svg`.
 - **Off.** Run `bt goto "/settings?section=plugins"`, `bt click --role switch --name "Files on"`. The sidebar has no `Files` entry. Run `bt goto /files`; the page says `The Files plugin is turned off`. Turn it back on with the same click.
+- **Another plugin off, after a reload.** Attach a file on a bid package (`bt goto /bids/bp-j7-1`, `bt click --role button --name Scope`, then the upload above). Turn Bids off in `/settings?section=plugins`, then `bt goto /files` and `bt reload`: the bid package's file is not listed. Turn Bids back on and reload: it is. A direct visit or reload draws the page before the company's plugin choices apply, so checking only from the sidebar misses a stale list.
+- **Phone.** At 400×800 (a Playwright page; `bt` has no window size), open a PDF in the panel and scroll it to the bottom: `Download` sits above the bottom tab bar.
 - **Proof.** Run `bt goto /files`, `bt reload`, then `bt snapshot --in main --path files/files-list.aria.txt`, `bt screenshot --path files/files-list.png` and `bt errors`.
 
 ## Gotchas
