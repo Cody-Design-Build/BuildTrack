@@ -53,7 +53,7 @@ What BuildTrack does in Dropbox:
 - While an owner or admin chooses folders, it lists the folder names in the Dropbox account for them.
 - It lists the chosen folders and reads file names, sizes and dates, so members can browse and search them.
 - It asks Dropbox for a short-lived link when someone opens a file, and for small preview images (thumbnails).
-- When someone uploads a file or makes a folder from BuildTrack, it puts it in a chosen folder. [needs #94]
+- When someone uploads a file or makes a folder from BuildTrack, it puts it in a folder that is inside the chosen folders when the upload starts. It never overwrites a file already there: a file with the same name is saved under Dropbox's numbered name.
 - When browsing, searching, previewing or opening, it shows members only what is inside the chosen folders.
 - It does not delete anything in your Dropbox. Its server has no call that could, and a check stops any version that adds one from being built.
 
@@ -65,7 +65,7 @@ What we store about it:
 
 Every member can see, in Settings → Files: the connected Dropbox account's name and email address, the team's name if it has one, the email address of whoever connected it, and the chosen folders' full paths, which include the names of the folders above them.
 
-We do not keep copies of your Dropbox files. Opening a file goes straight from Dropbox to your browser by a short-lived link. Thumbnails pass through BuildTrack's server on their way to you, and are not saved there. Uploads go from your browser straight to Dropbox, or for large files in pieces through BuildTrack's server, which does not keep them. [needs #94]
+We do not keep copies of your Dropbox files. Opening a file goes straight from Dropbox to your browser by a short-lived link. Thumbnails pass through BuildTrack's server on their way to you, and are not saved there. Uploads go from your browser straight to Dropbox, or, for files over 150 MiB, in 4 MiB pieces through BuildTrack's server, which does not keep them.
 
 **To disconnect,** an owner or admin opens Settings → Files and chooses **Disconnect**. BuildTrack asks Dropbox to cancel its access, then deletes the whole connection: the token, the account's id and name, the team, the chosen folders and who connected it. If Dropbox can't be reached, or refuses, the connection is deleted anyway, and Settings tells the admin to remove BuildTrack under connected apps in the Dropbox account's settings. Your files in Dropbox are not touched. Tags, links and the last-seen file details stay with your company's records until you delete them or ask us to. You can also remove BuildTrack under connected apps in your Dropbox account's settings, which cancels its access from Dropbox's side.
 

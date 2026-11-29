@@ -30,7 +30,7 @@ BuildTrack works out budgets, proposals, invoices, bills and other documents fro
 
 - Connecting Dropbox is your company's choice, made by an owner or admin. Dropbox's own terms apply to your Dropbox account.
 - The connection acts as the Dropbox account that allowed it. Everyone in your company can see the folders an owner or admin chose, through BuildTrack, whether or not they have Dropbox themselves.
-- Members can upload files and make folders inside the chosen folders. BuildTrack does not delete anything in Dropbox. [needs #94]
+- Members can upload files and make folders inside the chosen folders. BuildTrack never overwrites a file that is there: a file with the same name is saved under Dropbox's numbered name. BuildTrack does not delete anything in Dropbox.
 - Disconnecting, in Settings → Files, cancels BuildTrack's access and deletes the stored token. It does not change your files in Dropbox.
 
 ## AI agents

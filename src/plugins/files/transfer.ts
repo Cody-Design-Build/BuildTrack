@@ -168,7 +168,7 @@ const NOT_SAVED = new Set(['hash_mismatch', 'dropbox_auth', 'outside', 'unwritab
 async function damagedCopy(folder: string, name: string, got: string): Promise<FilesFailure> {
   let saved = '';
   if (/^[0-9a-f]{64}$/.test(got)) {
-    // the server refuses to return it (its hash isn't the file's), but its answer names the damaged copy
+    // looked up by the hash Dropbox answered with, the damaged copy is the file that matches it: the server returns it
     saved = await askFiles({ op: 'uploaded', folder, name, hash: got }).then((r) => r.entry.name, (e) => (e instanceof FilesFailure ? e.damaged ?? '' : ''));
   }
   return new FilesFailure('hash_mismatch', saved
