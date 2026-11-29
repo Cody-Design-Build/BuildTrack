@@ -22,10 +22,12 @@ import { uid } from '../../model';
 import { cloud, currentCompany, savedOrWhyNot } from '../../cloud';
 import { documentOf, documentRefs, pdfChoices, type PdfChoice } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
-import { layoutsFor } from '../../core/documents/package';
+import { layoutsFor, type Layout } from '../../core/documents/package';
 import { askPdf, PdfFailure, type PdfAsk } from '../../documents/pdf-client';
 import type { PdfReply } from '../../agent/sdk';
+import { sendable } from '../../core/documents/sent';
 import { documentKinds, fileUses, usePlugins } from '../registry';
+import { SentBar, type Offer } from './SentBar';
 import type { DocumentsDb } from './types';
 
 /** Development against the fake database (`vite --mode pdf`), only in the dev server. */
@@ -42,15 +44,23 @@ async function token(): Promise<string> {
 }
 
 /**
- * Asks for the PDF and hands its link to the browser, which saves it (the link says to, and under
- * which name) without leaving the page. Edits still waiting to be saved go first, and if they
- * can't be saved no PDF is asked for: the server draws what the database holds.
+ * Asks the PDF function for the PDF, which it stores in the company's files, and returns its reply
+ * (a link and the stored file's id). Edits still waiting to be saved go first, and if they can't be
+ * saved no PDF is asked for: the server draws what the database holds.
  */
-export async function download(ask: PdfAsk): Promise<PdfReply> {
+export async function makePdf(ask: PdfAsk): Promise<PdfReply> {
   // (developing against the fake database there's no database to save to: it holds the sample data)
   const unsaved = cloud ? await savedOrWhyNot() : '';
   if (unsaved) throw new PdfFailure(`Your latest changes aren't saved yet, so the PDF would be missing them. ${unsaved}`);
-  const reply = await askPdf(ask, { authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
+  return askPdf(ask, { authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
+}
+
+/**
+ * Asks for the PDF (makePdf) and hands its link to the browser, which saves it (the link says to, and under
+ * which name) without leaving the page.
+ */
+export async function download(ask: PdfAsk): Promise<PdfReply> {
+  const reply = await makePdf(ask);
   const link = window.document.createElement('a');
   link.href = reply.url;
   link.rel = 'noopener';
@@ -74,8 +84,19 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [notes, setNotes] = useState<Notes>();
+  const [offer, setOffer] = useState<Offer>();
   const found = documentOf(db, kinds, collection, id);
   if (!found || !print) return null;
+  /** After a download or print, offer to mark what was sent as sent, for kinds that change when sent (not bills). */
+  const offerSent = (layout?: Layout, reply?: PdfReply) => {
+    if (!sendable(found.kind)) return;
+    const doc = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === id);
+    if (doc) setOffer({ doc, layout, reply });
+  };
+  const printDoc = () => {
+    print();
+    offerSent();
+  };
   const server = hasPdfServer();
   // a company's own layouts once its templates have loaded (Standard's at once when none is active)
   const layouts = onPage?.bundle ? layoutsFor(onPage.bundle, found.kind.id) : [];
@@ -85,16 +106,18 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
   /** Downloads a choice from the server, or with none prints it here. */
   const take = (choice: PdfChoice) => {
     const layout = layouts.find((l) => l.name === choice.layout);
-    if (!server && !layout) return print();
+    if (!server && !layout) return printDoc();
     setBusy(true);
     const done = server
       ? download({ document: { kind: found.kind.id, id }, ...(layout ? { layout: layout.name } : {}) }).then((reply) => {
         if (reply.warnings?.length) setNotes({ title: `${reply.name.replace(/\.pdf$/, '')}: notes`, warnings: reply.warnings });
+        offerSent(layout, reply);
       })
       : import('./printLayout').then(async ({ printLayout }) => {
         const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === id)!;
         const warnings = await printLayout(db, kinds, dataSources(plugins), ref, layout!, onPage!.bundle!);
         if (warnings.length) setNotes({ title: `${ref.name} - ${layout!.label}: notes`, warnings });
+        offerSent(layout);
       });
     done
       .catch((e: unknown) => setProblem({ title: server ? "The PDF couldn't be made" : "It couldn't be printed", text: e instanceof Error ? e.message : String(e) }))
@@ -147,7 +170,7 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
       <span className="btn-split">
         {server
           ? <button type="button" className="btn" disabled={busy} onClick={() => take(choices[0])}><Download size={14} /> {busy ? 'Making PDF…' : 'Download PDF'}</button>
-          : <button type="button" className="btn" onClick={print}><Printer size={14} /> Print / PDF</button>}
+          : <button type="button" className="btn" onClick={printDoc}><Printer size={14} /> Print / PDF</button>}
         {/* In the phone's actions menu, which is a list already, the other ways are rows of it. */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -171,6 +194,7 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
         <button type="button" className="btn only-in-menu" disabled={busy || !onPage?.bundle} onClick={customize}><ListPlus size={14} /> Customize…</button>
       </span>
       {dialogs}
+      {offer && <SentBar key={`${offer.doc.id}:${offer.layout?.name ?? ''}`} offer={offer} bundle={onPage?.bundle} onClose={() => setOffer(undefined)} />}
     </>
   );
 }

@@ -4,6 +4,7 @@ import { definePlugin } from '../sdk';
 import base from './base';
 import { TemplateSettings } from './TemplateSettings';
 import { DownloadPdf } from './DownloadPdf';
+import { SentIn } from './SentIn';
 import type { Job } from '../../data';
 
 // Packages load when someone opens them: the page draws pages (micromark), and the list brings the package rules.
@@ -19,6 +20,9 @@ export default definePlugin({
   jobBilling: [{ id: 'packages', order: 30, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobPackages job={job} /></Suspense> }],
   moneyTabs: [{ id: 'packages', label: 'Packages', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> }],
   recordActions: [{ id: 'download-pdf', order: 10, component: DownloadPdf }],
-  recordSections: [{ id: 'packages', order: 20, component: ({ collection, id }: { collection: string; id: string }) => <Suspense fallback={null}><RecordPackages collection={collection} id={id} /></Suspense> }],
+  recordSections: [
+    { id: 'sent-in', order: 4, component: SentIn },
+    { id: 'packages', order: 20, component: ({ collection, id }: { collection: string; id: string }) => <Suspense fallback={null}><RecordPackages collection={collection} id={id} /></Suspense> },
+  ],
   settingsPages: [{ id: 'document-templates', label: 'Document templates', icon: FileText, order: 35, component: TemplateSettings }],
 });

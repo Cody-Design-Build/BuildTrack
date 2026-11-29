@@ -81,6 +81,7 @@ A **package** is one PDF put together from parts of one job: its documents, writ
 - **For** chooses who it goes to, the document's customer by default.
 - **Warnings** say what won't go in or prints empty: a data page whose feature is off, a document or job that was deleted, an empty merge field. A part that can't be drawn can still be removed.
 - **Download PDF** makes the PDF from the draft's parts, numbered through; without a server (the demo, a preview) **Print / PDF** prints its documents and pages without job files. **Delete package** deletes it with its parts.
+- **Mark as sent** freezes a package in one change: it saves a snapshot of every part as sent (and, with a server, each recipient's PDF, named for that recipient on a bid package), locks the package, moves each document in it by its own rule (a draft proposal or billable invoice to Sent, a bid package to Out for bid with its invited vendors marked sent, bills unchanged), and lists the package under **Sent** on each document's page. Downloading or printing a document also offers a corner **Mark as sent** bar for one-click sends. Undoing the send returns the package and its documents to Draft unless a document has moved on (approved, paid or awarded).
 - Two people can add parts to the same draft at once and both are kept: each part is its own record. Moving a part isn't listed in History; adding and removing are.
 - The **Documents** page and each job's **Documents** tab switch between **Documents** and **Packages** (drafts first, then sent), filtered by status, job and words.
 

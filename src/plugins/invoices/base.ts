@@ -1,7 +1,7 @@
 import { definePluginBase } from '../sdk';
 import { todayYmd } from '../../model';
 import { linesByBudget } from '../../core/money-in/budgets';
-import { invoiceLabel, invoicePayable, invoiceStage, invoiceTotals, STAGE_COLOR, unpaidInvoices } from '../../core/money-in/invoices';
+import { invoiceLabel, invoicePayable, invoiceStage, invoiceTotals, setInvoiceStatus, STAGE_COLOR, unpaidInvoices, whyNotInvoiceStatus } from '../../core/money-in/invoices';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import { invoiceDocument } from '../../core/documents/invoice';
 import { billingSummary } from '../../core/money-in/sources';
@@ -29,6 +29,11 @@ export default definePluginBase({
         const status = invoiceStage(db, i, byBudget, today);
         return { name: invoiceLabel(i), title: i.title, partyId: i.partyId, status, color: STAGE_COLOR[status], date: i.date, amount: invoiceTotals(db, i, byBudget).amount, href: `/invoices/${i.id}` };
       });
+    },
+    // a draft goes Draft → Sent by the invoice's own rule, which freezes what was billed before; one sent already, or further along, stays as it is
+    sent: {
+      whyNot: (db, id) => (db.invoices.find((i) => i.id === id)?.status === 'Draft' ? whyNotInvoiceStatus(db, id, 'Sent') : ''),
+      apply: (db, id) => (db.invoices.find((i) => i.id === id)?.status === 'Draft' ? setInvoiceStatus(db, id, 'Sent') : db),
     },
   }],
   dataSources: [billingSummary],

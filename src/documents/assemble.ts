@@ -5,7 +5,8 @@
 // package are the pages of "Proposal only". Files are passed through: only the server can merge them.
 import type { StoredFile } from '../data';
 import type { ResolvedPart } from '../core/documents/package';
-import { documentBody, documentPolicy, renderDocument, type Bundle } from './render';
+import { documentBody, documentPolicy, renderDocument, renderView, viewBody, type Bundle } from './render';
+import type { DocumentViewData } from './view';
 import { pageFiles, pageHtml, pageTitle, renderDataPage, renderPage, type PageSources } from './pages';
 import Mustache from 'mustache';
 
@@ -14,13 +15,16 @@ export type DrawnPart =
   | { title: string; html: string; body: string; page: boolean }
   | { title: string; file: StoredFile };
 
+/** What can be drawn: a part found now, or one as a sent package's snapshot kept it (a document's view, a data page's source by id and label). */
+export type DrawablePart = ResolvedPart | { view: DocumentViewData } | { data: { id: string; label: string } };
+
 /**
  * Each part drawn with the bundle, the merge fields and the sources' data, in order. A page the
  * bundle doesn't have, a data page with nothing to show here and an empty page are left out;
  * `warnings` say so, and pass on what each page's drawing says (an empty merge field), each named
  * after its part. `fonts` is where the pages' policy lets fonts load from (documentPolicy).
  */
-export function drawParts(parts: ResolvedPart[], fields: object, sources: PageSources, bundle: Bundle, fonts = 'data:'): { parts: DrawnPart[]; warnings: string[] } {
+export function drawParts(parts: DrawablePart[], fields: object, sources: PageSources, bundle: Bundle, fonts = 'data:'): { parts: DrawnPart[]; warnings: string[] } {
   const files = pageFiles(bundle);
   const out: DrawnPart[] = [];
   const warnings: string[] = [];
@@ -32,6 +36,8 @@ export function drawParts(parts: ResolvedPart[], fields: object, sources: PageSo
     if ('document' in part) {
       const { model } = part.document;
       out.push({ title: model.name, body: documentBody(model, bundle), html: renderDocument(model, bundle, fonts), page: false });
+    } else if ('view' in part) {
+      out.push({ title: part.view.name, body: viewBody(part.view, bundle), html: renderView(part.view, bundle, fonts), page: false });
     } else if ('page' in part) {
       const markdown = files.written[part.page];
       if (markdown === undefined) warnings.push(`There's no page "${part.page}" (pages/${part.page}.md), so it's left out.`);
