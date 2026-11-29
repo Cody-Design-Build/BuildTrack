@@ -18,6 +18,8 @@
 //   {"reset": true}                          back to the start
 //   {"limit": 30}                            Dropbox answers the next call 429 with Retry-After: 30 (once per entry: [30, 30])
 //   {"failAppends": 2}                       Dropbox answers the next 2 upload_session/append_v2 calls 503
+//   {"loseAnswer": "finish" | "lastAppend"}  the next commit, or closing chunk, reaches Dropbox but its answer is lost (504)
+//   {"damageNext": true}                     the next file Dropbox writes holds other bytes than were sent
 // GET /__dev/dropbox reads who requests are signed in as, how many times each operation was asked
 // for, how many requests reached /api/files and the largest (its body, and
 // body plus headers), to check no upload sends more than Vercel's 4.5 MB to it, and the size of each
@@ -169,7 +171,7 @@ export async function devFiles(request: Request): Promise<Response> {
   if (url.pathname.startsWith('/__dev/dropbox/link/')) return w.dbx.content(`${w.dbx.linkBase}${url.pathname.slice('/__dev/dropbox/link/'.length)}`);
   if (url.pathname === '/__dev/dropbox') {
     if (request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean; limit?: number | number[]; failAppends?: number };
+      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean; limit?: number | number[]; failAppends?: number; loseAnswer?: 'finish' | 'lastAppend'; damageNext?: boolean };
       const acct = w.dbx.accounts.get('dbid:AADevOffice')!;
       if (body.reset) {
         world = start(url.origin);
@@ -178,6 +180,15 @@ export async function devFiles(request: Request): Promise<Response> {
         return reply(200, { as: world.as, asked: world.asked, apiFiles: sizes });
       }
       if (body.limit !== undefined) w.dbx.rateLimits = [body.limit].flat();
+      if (body.damageNext) w.dbx.damageNext = true;
+      if (body.loseAnswer) {
+        const route = body.loseAnswer === 'finish' ? 'files/upload_session/finish' : 'files/upload_session/append_v2';
+        w.dbx.intercept = (c, bytes) => {
+          if (c.route !== route || (body.loseAnswer === 'lastAppend' && !/"close":true/.test(c.headers['dropbox-api-arg'] ?? ''))) return undefined;
+          w.dbx.intercept = undefined;
+          return w.dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: bytes as Uint8Array<ArrayBuffer> }).then(() => new Response('', { status: 504 })) as unknown as Response;
+        };
+      }
       if (body.failAppends) {
         let left = body.failAppends;
         w.dbx.intercept = (c) => (c.route === 'files/upload_session/append_v2' && left-- > 0 ? new Response('upstream trouble', { status: 503 }) : undefined);
