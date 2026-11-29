@@ -15,10 +15,11 @@
 // to remove BuildTrack in Dropbox. Disconnect removes the row even when this server can't reach
 // Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
+import { json, signInRequest, supabaseSignIn, type SignIn, type SignedIn } from '../agent/signin';
 import { CHECK_MAX, ROOT_KINDS, TEMPLATE_FOLDERS_MAX, THUMBNAILS_MAX, UPLOAD_CHUNK, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
-import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
-import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
+import { ConnectionProblem, NOT_CONNECTED, NOT_SET_UP, PROVIDER, readConnectionRow, sessionFromRow, type ConnectionRow, type FilesEnv } from './connection';
+import { keyring, KeyProblem, seal, type Keyring } from './crypto';
+import { currentAccount, DropboxError, folderById, remember, revoke, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
 import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
@@ -29,12 +30,7 @@ import { CHECK_BURST, CHECK_PER_SECOND, checkFolders } from './check';
 import { sameName } from './names';
 import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
-export interface FilesEnv extends AgentEnv {
-  dropboxAppKey?: string;
-  dropboxAppSecret?: string;
-  tokenKey?: string;
-  tokenKeyPrevious?: string;
-}
+export type { FilesEnv };
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting, the throttles and the allowance for lookups. */
 export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'>; folders?: Pick<Throttle, 'take'>; checks?: Pick<Throttle, 'grant'> }
@@ -54,13 +50,7 @@ const folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
 /** Dropbox calls one person's `check` may make for the job folders it reads (./check.ts). */
 const checks = new Throttle(CHECK_BURST, CHECK_PER_SECOND);
 
-const PROVIDER = 'dropbox';
-
-/** The connection row as members read it. */
-interface Row {
-  refresh_token: string; key_id: string; account_id: string; account_name: string; team_id: string | null;
-  root_namespace: string | null; roots: Roots; connected_by: string | null; connected_at: string; updated_at: string;
-}
+type Row = ConnectionRow;
 
 class Refused extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -87,7 +77,6 @@ interface Ctx {
 }
 
 const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
-const NOT_SET_UP = 'This BuildTrack has no Dropbox app set up. Whoever runs it sets DROPBOX_APP_KEY, DROPBOX_APP_SECRET and FILES_TOKEN_KEY (docs/files.md).';
 function needApp(c: Ctx): asserts c is Ctx & { app: DropboxApp; ring: Keyring } {
   if (c.keyProblem) throw c.keyProblem;
   if (!configured(c)) throw new Refused(503, 'not_configured', NOT_SET_UP);
@@ -103,18 +92,10 @@ async function needAdmin(c: Ctx) {
   if (!(await rpc<boolean>(c, 'is_company_admin', {}))) throw new Refused(403, 'insufficient_scope', 'Only owners and admins can connect Dropbox, choose its folders or disconnect it.');
 }
 
-async function readRow(c: Ctx): Promise<Row | undefined> {
-  const { data, error } = await c.sb.from('file_connections')
-    .select('refresh_token,key_id,account_id,account_name,team_id,root_namespace,roots,connected_by,connected_at,updated_at')
-    .eq('company_id', c.me.company.id).eq('provider', PROVIDER).limit(1);
-  if (error) throw new Refused(500, 'server_error', error.message);
-  return (data as Row[] | null)?.[0];
-}
+const readRow = (c: Ctx) => readConnectionRow(c.sb, c.me.company.id);
 
-function sessionOf(c: Ctx & { app: DropboxApp; ring: Keyring }, row: Row): Session {
-  const cacheKey = sessionKey(c.me.company.id, PROVIDER, row.refresh_token);
-  return { app: c.app, cacheKey, refreshToken: open(c.ring, c.me.company.id, PROVIDER, row.refresh_token, row.key_id), root: rootFor(cacheKey, row.root_namespace) };
-}
+const sessionOf = (c: Ctx & { app: DropboxApp; ring: Keyring }, row: Row): Session =>
+  sessionFromRow(c.me.company.id, c.app, c.ring, row);
 
 /** Revokes a grant, or logs why it couldn't (never the token). True when Dropbox no longer honours it. */
 async function revokeQuietly(what: string, session: () => Session): Promise<boolean> {
@@ -133,7 +114,7 @@ const EARLIER_LIVE = 'Dropbox is connected, but the earlier connection could not
 async function connected(c: Ctx): Promise<{ row: Row; s: Session }> {
   needApp(c);
   const row = await readRow(c);
-  if (!row) throw new Refused(409, 'not_connected', 'Dropbox isn\'t connected. An owner or admin can connect it in Settings → Files.');
+  if (!row) throw new Refused(409, 'not_connected', NOT_CONNECTED);
   return { row, s: sessionOf(c, row) };
 }
 
@@ -146,7 +127,7 @@ const rootOf = (a: Account) => (a.root_info.root_namespace_id !== a.root_info.ho
 
 async function connectedBy(c: Ctx, row: Row): Promise<string> {
   if (!row.connected_by) return '';
-  const team = await rpc<{ user_id: string | null; email: string }[]>(c, 'company_team', {}).catch(() => []);
+  const team = (await rpc<{ user_id: string | null; email: string }[]>(c, 'company_team', {}).catch(() => [])) ?? [];
   return team.find((t) => t.user_id === row.connected_by)?.email ?? '';
 }
 
@@ -510,7 +491,7 @@ export async function filesAs(signedIn: SignedIn, raw: unknown, origin: string, 
     const reply: FilesReplies[FilesOp] = await run(c, req);
     return json(200, reply);
   } catch (e) {
-    if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
+    if (e instanceof Refused || e instanceof ConnectionProblem) return json(e.status, { error: e.code, error_description: e.message });
     if (e instanceof Outside) return json(404, { error: 'outside', error_description: e.message });
     if (e instanceof UploadProblem) return json(e.status, { error: e.code, error_description: e.message, ...(e.damaged ? { damaged: e.damaged } : {}) });
     if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });

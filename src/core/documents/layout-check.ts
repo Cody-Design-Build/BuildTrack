@@ -6,8 +6,8 @@ import type { StoredFile } from '../../data';
 import { LAYOUT_NAME, MAX_PARTS, nameAsWords, type Layout, type PartSpec } from './package';
 
 const SOURCE_ID = /^[a-z0-9][a-z0-9_]*$/;
-/** A file the app stored (src/files.ts names them by uid), or a Dropbox file: never a path. */
-const FILE_ID = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*|dropbox:.+)$/;
+/** A file the app stored (src/files.ts names them by uid), or a Dropbox file by its id ('dropbox:id:…'): never a path. */
+const FILE_ID = /^(?:[A-Za-z0-9][A-Za-z0-9._-]*|dropbox:id:[\w-]+)$/;
 const KEYS = ['label', 'for', 'numbering', 'parts'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

@@ -29,19 +29,22 @@ import { Field } from '../../components/Page';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
+import { useLinkedSource } from '../../components/Attachments';
 import { DocumentFrame, FONTS, SCREEN, type FramedPage } from '../../components/DocumentFrame';
 import { useDocumentBundle, useScreenBundle } from '../../components/useDocumentBundle';
 import { bundleOf, type BundleState } from '../../core/documents/bundle';
 import { localYmd } from '../../core/documents/model';
+import { describedAs } from '../../core/history/described';
+import { isLinked, type StoredFile } from '../../data';
 import { getFile, MISSING_FILE } from '../../files';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { fmtDate, meOf, partyName } from '../../model';
+import { fmtDate, meOf, partyName, plural } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
 import { pageFiles, pageTitle } from '../../documents/pages';
-import { documentKinds, fileUses, usePlugins } from '../registry';
+import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import {
   aboutRef, addPart, deletePackage, fromLayout, movePart, packageAsk, partName, partsOf, partType, recipientWords, removePart, sendPackage, sentDocuments, setRecipients,
   whyNotAddPart, whyNotDeletePackage, whyNotEditPackage, whyNotSend, type PackageContext,
@@ -76,6 +79,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const navigate = useNavigate();
   const L = useLookups();
   const plugins = usePlugins();
+  const attachmentSources = useSlot('attachmentSources');
   const kinds = useMemo(() => documentKinds(plugins), [plugins]);
   const sources = useMemo(() => dataSources(plugins), [plugins]);
   const files = useMemo(() => fileUses(db), [db, plugins]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -102,16 +106,26 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const dataPages = bundle ? sources.filter((s) => pageFiles(bundle).data[s.id] !== undefined) : [];
   const docs = documentRefs(db, kinds, { jobId: pkg.jobId });
   const jobFiles = [...new Map(files.filter((u) => u.jobId === pkg.jobId).map((u) => [u.file.fileId, u] as const)).values()];
+  const sourceLabel = (fileId: string) => attachmentSources.find((s) => fileId.startsWith(s.prefix))?.label;
   const options: { group: string; items: { key: string; label: string; part: PartSpec }[] }[] = [
     { group: 'Documents of this job', items: docs.map((d) => ({ key: `doc:${d.kind}:${d.id}`, label: `${d.name}${d.title ? ` · ${d.title}` : ''}`, part: { document: { kind: d.kind, id: d.id } } })) },
     { group: 'Data pages', items: dataPages.map((s) => ({ key: `data:${s.id}`, label: s.label, part: { data: s.id } })) },
     { group: 'Pages', items: pages.map((name) => ({ key: `page:${name}`, label: pageTitle(name), part: { page: name } })) },
-    { group: 'Files of this job', items: jobFiles.map((u) => ({ key: `file:${u.file.fileId}`, label: `${u.file.name} · ${u.label}`, part: { file: u.file } })) },
+    { group: 'Files of this job', items: jobFiles.map((u) => ({ key: `file:${u.file.fileId}`, label: [u.file.name, u.label, isLinked(u.file.fileId) && (sourceLabel(u.file.fileId) ?? 'Dropbox')].filter(Boolean).join(' · '), part: { file: u.file } })) },
   ].map((g) => ({ ...g, items: g.items.filter((i) => allowed(i.part)) })).filter((g) => g.items.length);
 
   const add = (key: string) => {
     const item = options.flatMap((g) => g.items).find((i) => i.key === key);
     if (item) update((d) => addPart(d, ctx, pkg.id, item.part));
+  };
+  const addPickedFiles = (picked: StoredFile[]) => {
+    if (!picked.length) return;
+    update((d) => {
+      const next = picked.reduce((acc, f) => addPart(acc, ctx, pkg.id, { file: f }), d);
+      if (next === d) return d;
+      const added = next.packageParts.length - d.packageParts.length;
+      return added > 1 ? describedAs(next, `Added ${plural(added, 'file')} to ${pkg.name}`) : next;
+    });
   };
   const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
   const remove = (partId: string) => update((d) => removePart(d, ctx, partId));
@@ -256,6 +270,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                         <span className="block truncate font-medium">{name}</span>
                         <span className="block text-xs text-muted-foreground">
                           {shown?.type ?? partType(p.part)}
+                          {'file' in p.part && isLinked(p.part.file.fileId) && ` · ${sourceLabel(p.part.file.fileId) ?? 'Dropbox'}`}
                           {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
                         </span>
                       </span>
@@ -282,6 +297,13 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                       ))}
                     </select>
                   </Field>
+                  {attachmentSources.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {attachmentSources.map(({ id, label, component: Offer }) => (
+                        <Offer key={id} jobId={pkg.jobId} buttonLabel={`Add from ${label}`} onPick={addPickedFiles} />
+                      ))}
+                    </div>
+                  )}
                   {layouts.length > 0 && (
                     <Field label="Start from a layout">
                       <select value="" onChange={(e) => startFrom(e.target.value)}>
@@ -355,8 +377,9 @@ function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: s
   );
 }
 
-function PartPreview({ part, bundle }: { part: Pick<DrawnPackagePart, 'name' | 'drawn' | 'warnings'>; bundle: Parameters<typeof DocumentFrame>[0]['bundle'] }) {
+function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'name' | 'drawn' | 'warnings'>; bundle: Parameters<typeof DocumentFrame>[0]['bundle']; sent?: boolean }) {
   const d = part.drawn;
+  const from = useLinkedSource(d && 'file' in d ? d.file.fileId : '');
   const framed = useMemo<FramedPage | undefined>(() => (d && 'html' in d ? { body: d.body, html: () => d.html } : undefined), [d]);
   if (d && 'file' in d) {
     return (
@@ -364,8 +387,10 @@ function PartPreview({ part, bundle }: { part: Pick<DrawnPackagePart, 'name' | '
         <FileText size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
         <div>
           <div className="font-medium">{d.file.name}</div>
-          <div className="text-muted-foreground">{d.file.type || 'File'} · {size(d.file.size)}</div>
-          <div className="text-muted-foreground">Added when the PDF is made.</div>
+          <div className="text-muted-foreground">{[from && `From ${from}`, d.file.type || 'File', size(d.file.size)].filter(Boolean).join(' · ')}</div>
+          <div className="text-muted-foreground">
+            {sent ? 'Included in the sent PDF.' : from ? `Fetched from ${from} and included when the PDF is made.` : 'Added when the PDF is made.'}
+          </div>
         </div>
       </div>
     );
@@ -467,7 +492,7 @@ function SentPreview({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
       {parts.map((p, i) => (
         <div key={i} data-part={i}>
           <div className="mb-1 flex items-baseline gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{i + 1}. {p.name}</span> {p.type}</div>
-          <PartPreview part={p} bundle={look.bundle!} />
+          <PartPreview part={p} bundle={look.bundle!} sent />
         </div>
       ))}
     </div>

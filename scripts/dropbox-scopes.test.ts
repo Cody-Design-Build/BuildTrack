@@ -31,6 +31,7 @@ const ROUTE_SCOPE: Record<string, string | null> = {
   'files/list_folder/get_latest_cursor': 'files.metadata.read',
   'files/search_v2': 'files.metadata.read',
   'files/search/continue_v2': 'files.metadata.read',
+  'files/download': 'files.content.read',
   'files/get_temporary_link': 'files.content.read',
   'files/get_thumbnail_batch': 'files.content.read',
   'files/get_temporary_upload_link': 'files.content.write',

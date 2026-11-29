@@ -6,7 +6,7 @@
 // it, and with no server the app prints its pages in one frame (src/documents/assemble.ts draws
 // them). Plain code with no drawing and no checks in it (those are ./layout-check.ts), so the
 // app's first load can list layouts and stay small.
-import { isLinked, type Db, type StoredFile } from '../../data';
+import type { Db, StoredFile } from '../../data';
 import type { Bundle } from '../../documents/render';
 import { STANDARD_LAYOUT_FILES } from '../../documents/standard/layouts';
 import { documentRefs, findDocument, type DocumentKind, type DocumentRef } from './kinds';
@@ -69,8 +69,8 @@ export const layoutsFor = (bundle: Pick<Bundle, 'layouts'> | undefined, kind: st
 /**
  * The parts of a package drawn at `at` (a job, and the document it's sent with), each found: what
  * can't be is left out, and `warnings` say why. Parts come from one job: a document of another job
- * is left out. A data page whose source no feature that's on offers is left out. Files kept in
- * Dropbox can't be merged yet. Pages are only named here; the drawing reads them from the bundle.
+ * is left out. A data page whose source no feature that's on offers is left out. Pages are only
+ * named here; the drawing reads them from the bundle.
  */
 export function resolveParts(db: Db, kinds: DocumentKind[], sources: DataSource[], at: DataAt, parts: PartSpec[]): { pages: ResolvedPart[]; warnings: string[] } {
   const pages: ResolvedPart[] = [];
@@ -94,7 +94,6 @@ export function resolveParts(db: Db, kinds: DocumentKind[], sources: DataSource[
       else warnings.push(`No feature that's on offers the data "${part.data}", so its page is left out.`);
     } else if ('page' in part) pages.push({ page: part.page });
     else if ('text' in part) pages.push({ text: part.text, title: part.title });
-    else if (isLinked(part.file.fileId)) warnings.push(`${part.file.name} is kept in Dropbox, and files from Dropbox can't go in a package yet, so it's left out.`);
     else pages.push({ file: part.file });
   }
   return { pages, warnings };
