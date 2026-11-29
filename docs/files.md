@@ -2,6 +2,8 @@
 
 The Files page lists every file BuildTrack stores, with the company's tags and links. A company can also connect its Dropbox, so that BuildTrack can show the Dropbox folders an owner or admin chooses. This page covers the connection, browsing, uploading, job folders and the folder check.
 
+**Next:** the plan for making the Dropbox integration managed (a top folder, zones, an ingest queue, metadata fields, filename rules, self-repair and a steward) is in [plans/files-managed.md](plans/files-managed.md).
+
 ## Connecting
 
 An owner or admin connects in **Settings → Files**:
