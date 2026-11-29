@@ -111,7 +111,6 @@ export default function Home() {
   const me = meOf(db);
 
   const partyName = (id: string) => L.party.get(id)?.name ?? '';
-  const partyHref = (id: string) => L.party.get(id)?.href ?? '/accounts';
 
   const feed = db.activity
     .filter((a) => {
@@ -127,7 +126,6 @@ export default function Home() {
   const openInvoices = waiting(db, 'unpaidInvoices');
   const leads = db.jobs.filter((j) => ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
   const custOrders = waiting(db, 'unsignedOrders');
-  const vendorOrders = db.docs.filter((d) => (d.kind === 'Subcontractor Agreement' || d.kind === 'Purchase Order') && d.status === 'Pending');
   const draftBills = waiting(db, 'draftBills');
   const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.label, c: money(d.amount), to: d.href }));
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -201,13 +199,6 @@ export default function Home() {
               empty="No pending customer orders"
             />
           )}
-          <TableCard
-            title="Pending Vendor Orders"
-            cols={['Vendor', 'Document', 'Cost']}
-            rows={vendorOrders.map((d) => ({ key: d.id, a: partyName(d.partyId), b: `${d.kind} ${d.number}`, c: money(d.amount), to: partyHref(d.partyId) }))}
-            total={sum(vendorOrders.map((d) => d.amount))}
-            empty="No pending vendor orders"
-          />
           {draftBills && (
             <TableCard
               title="Draft Vendor Bills"

@@ -39,7 +39,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   };
 
   return {
-    kind: 'budget',
+    kind: isCO ? 'change-order' : 'proposal',
     name: budgetLabel(budget),
     type: budget.kind,
     stamp: budget.status === 'Draft' || budget.status === 'Void' || budget.status === 'Declined' ? budget.status : undefined,

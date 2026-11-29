@@ -2,7 +2,7 @@ import { Book, ChartPie, FileText } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
 import { Placeholder } from '../../components/Placeholder';
-import { Documents } from './Documents';
+import { Documents, JobDocuments } from './Documents';
 import { Reports } from './Reports';
 
 export default definePlugin({
@@ -17,4 +17,5 @@ export default definePlugin({
     { path: '/reports', component: Reports },
     { path: '/catalog', component: () => <Placeholder title="Catalog" text="Your saved cost items and assemblies will live here." /> },
   ],
+  jobTabs: [{ id: 'documents', label: 'Documents', order: 90, component: JobDocuments }],
 });

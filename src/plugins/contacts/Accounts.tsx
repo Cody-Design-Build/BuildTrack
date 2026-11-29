@@ -6,9 +6,9 @@ import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../compone
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
 import { BackLink, Empty, InfoLine, Row, SearchInput, Section } from '../../components/Detail';
 import { useSlot } from '../registry';
+import { PartyDocuments } from './PartyDocuments';
 import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
-import { money } from '../../model';
 import type { Account, JobLink, Membership } from '../../data';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -19,7 +19,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { StatusDot } from '../../components/Status';
 
 function AccountDetail({ account }: { account: Account }) {
-  const { db } = useStore();
   const L = useLookups();
   const party = L.party.get(account.id)!;
   const [editing, setEditing] = useState(false);
@@ -31,7 +30,6 @@ function AccountDetail({ account }: { account: Account }) {
   // jobs its people are on without the account itself being linked, e.g. a vendor's estimator
   const linkedJobs = new Set(links.map((l) => l.jobId));
   const viaPeople = members.flatMap((m) => (L.linksByParty.get(m.personId) ?? []).filter((l) => !linkedJobs.has(l.jobId)));
-  const docs = db.docs.filter((d) => d.partyId === account.id);
   const actions = useSlot('partyActions');
   const partySections = useSlot('partySections');
   const sections = useSlot('accountSections');
@@ -131,16 +129,7 @@ function AccountDetail({ account }: { account: Account }) {
 
             {/* Documents takes the whole row unless a plugin adds a section beside it */}
             <div className={cn('grid grid-cols-[minmax(0,1fr)] gap-4', partySections.length > 0 && 'md:grid-cols-[repeat(2,minmax(0,1fr))]')}>
-              <Section title="Documents" count={docs.length}>
-                {docs.length === 0 && <Empty>No documents</Empty>}
-                {docs.map((d) => (
-                  <Row key={d.id}>
-                    <span className="truncate text-sm font-medium text-foreground">{d.kind} {d.number}</span>
-                    <span className="text-xs text-muted-foreground">{d.status}</span>
-                    <span className="ml-auto text-sm tabular-nums">{d.amount ? money(d.amount) : ''}</span>
-                  </Row>
-                ))}
-              </Section>
+              <PartyDocuments partyId={account.id} />
               {partySections.map(({ id, component: C }) => <C key={id} partyId={account.id} />)}
             </div>
 

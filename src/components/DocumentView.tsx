@@ -174,7 +174,7 @@ export function DocumentView({ doc }: { doc: DocumentModel }) {
         </section>
       ) : null}
 
-      {doc.kind === 'budget' ? closing : <div className="bd-keep">{closing}</div>}
+      {doc.kind === 'proposal' || doc.kind === 'change-order' ? closing : <div className="bd-keep">{closing}</div>}
     </article>
   );
 }

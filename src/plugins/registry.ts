@@ -9,6 +9,7 @@ import type { CostEntry, FileUse, Plugin, ScopeGroup, WaitingItem, WaitingList }
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
+import type { DocumentKind } from '../core/documents/kinds';
 
 let builtIn: Plugin[] = [];
 let installed: Plugin[] = [];
@@ -131,6 +132,8 @@ export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
 export function fileUses(db: Db): FileUse[] {
   return on().flatMap((p) => p.fileUses?.(db) ?? []);
 }
+/** Every documents/v1 kind from the plugins that are on (in a component, pass usePlugins() so the list follows them). */
+export const documentKinds = (plugins: Pick<Plugin, 'documentKinds'>[] = on()): DocumentKind[] => plugins.flatMap((p) => p.documentKinds ?? []);
 
 /** How far along a job is: what a plugin that's on says (the schedule), otherwise the job's own figure. */
 export function jobProgress(db: Db, job: { id: string; progress: number }): number {

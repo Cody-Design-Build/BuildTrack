@@ -36,7 +36,6 @@ export function removeParty(d: Db, id: string): Db {
     accounts: d.accounts.filter((a) => a.id !== id),
     memberships: d.memberships.filter((m) => m.personId !== id && m.accountId !== id),
     jobLinks: d.jobLinks.filter((l) => l.partyId !== id),
-    docs: d.docs.map((x) => (x.partyId === id ? { ...x, partyId: '' } : x)),
   };
   // each plugin tidies its own records (tasks, budgets, bills, bids…)
   return partyRemoved(kept, id);

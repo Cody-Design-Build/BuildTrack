@@ -15,6 +15,8 @@ function check(what: string, ok: boolean, detail = '') {
   console.log(`${ok ? '✓' : '✗'} ${what}${ok || !detail ? '' : `: ${detail}`}`);
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** Lists emptied on purpose when data loads: `docs` held only placeholder sample rows (src/seed.ts). */
+const EMPTIED = ['docs'];
 const listsOf = (db: AnyDb) => Object.keys(db).filter((k) => Array.isArray(db[k]));
 
 for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/.test(f)).sort()) {
@@ -23,8 +25,10 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
 
   const unknown = listsOf(saved).filter((k) => !ALL_LISTS.includes(k));
   check(`${file}: every saved list is core's or a plugin's`, !unknown.length, `nothing owns ${unknown.join(', ')}`);
-  const changed = Object.keys(saved).filter((k) => !same(saved[k], loaded[k]));
+  const changed = Object.keys(saved).filter((k) => !EMPTIED.includes(k) && !same(saved[k], loaded[k]));
   check(`${file}: loads with every record as it was saved`, !changed.length, `changed: ${changed.join(', ')}`);
+  const placeholders = EMPTIED.filter((k) => Array.isArray(saved[k]) && (saved[k] as unknown[]).length);
+  check(`${file}: loads with ${EMPTIED.join(', ')} empty${placeholders.length ? ` (it had ${placeholders.map((k) => `${(saved[k] as unknown[]).length} ${k}`).join(', ')})` : ''}`, EMPTIED.every((k) => same(loaded[k], [])));
   // Lists added since it was saved get their samples (for the sample records it has), which are
   // written once; nothing it already had is written back.
   const added = ALL_LISTS.filter((k) => !Array.isArray(saved[k]));
@@ -32,7 +36,10 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
   check(`${file}: gains the lists added since${added.length ? ` (${added.join(', ')})` : ''}, with their sample records`, added.every((k) => same(loaded[k], fresh[k])));
   const { upserts, deletes } = diffRecords(saved, loaded, new Map(), 'test');
   const rewrites = upserts.filter((r) => r.collection !== SCHEMA && !added.includes(r.collection));
-  check(`${file}: loading it writes none of its records back to the database`, !rewrites.length && !deletes.length, `${rewrites.length} writes, ${deletes.length} deletes`);
+  const dropped = deletes.filter((k) => !EMPTIED.includes(k.collection));
+  check(`${file}: loading it writes none of its records back to the database`, !rewrites.length && !dropped.length, `${rewrites.length} writes, ${dropped.length} deletes`);
+  const emptied = placeholders.reduce((n, k) => n + (saved[k] as unknown[]).length, 0);
+  check(`${file}: and deletes only the ${emptied} rows of ${EMPTIED.join(', ')}`, deletes.length === emptied, `${deletes.length} deletes`);
 
   // A company whose data predates a feature has no list for it: it gets the feature's samples
   // (for the sample jobs it still has) and loses nothing else.
@@ -40,7 +47,7 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
     const without = structuredClone(saved);
     delete without[list];
     const back = readyDb(without) as unknown as AnyDb;
-    const others = Object.keys(saved).filter((k) => k !== list && !same(saved[k], back[k]) && !sharedSample(k));
+    const others = Object.keys(saved).filter((k) => k !== list && !EMPTIED.includes(k) && !same(saved[k], back[k]) && !sharedSample(k));
     if (!Array.isArray(back[list]) || others.length) check(`${file}: loads without its ${list}`, false, !Array.isArray(back[list]) ? 'the list is missing' : `also changed: ${others.join(', ')}`);
   }
   check(`${file}: loads with any one list missing`, true);

@@ -10,7 +10,7 @@ export function bidPackageDocument(db: BidsDb, pkg: BidPackage): DocumentModel {
   const me = meOf(db);
   const issued = pkg.statusDates?.['Out for bid'] ?? pkg.updated;
   return {
-    kind: 'bid-request',
+    kind: 'bid-package',
     name: packageLabel(pkg),
     type: 'Bid request',
     stamp: pkg.status === 'Cancelled' ? 'Cancelled' : undefined,

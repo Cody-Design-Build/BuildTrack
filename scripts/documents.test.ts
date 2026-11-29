@@ -2,15 +2,19 @@
 // builder (src/core/documents/) puts on the page equal the rule's own figures.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { seed } from '../src/seed';
-import { billAmount, billMoney, billPayments } from '../src/core/money-out/bills';
-import { invoiceMoney, invoicePayments, invoiceTotals } from '../src/core/money-in/invoices';
-import { approvedBefore, totals } from '../src/core/money-in/budgets';
+import { billAmount, billMoney, billPayments, billStage } from '../src/core/money-out/bills';
+import { invoiceMoney, invoicePayments, invoiceStage, invoiceTotals } from '../src/core/money-in/invoices';
+import { approvedBefore, BUDGET_STATUS_COLOR, totals } from '../src/core/money-in/budgets';
 import { billDocument } from '../src/core/documents/bill';
 import { invoiceDocument } from '../src/core/documents/invoice';
 import { budgetDocument } from '../src/core/documents/budget';
 import { bidPackageDocument } from '../src/plugins/bids/document';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { DocumentModel } from '../src/core/documents/model';
+import { documentRefs, findDocument } from '../src/core/documents/kinds';
+import { documentKinds } from '../src/plugins/registry';
+import { activeOf, normalizeChoices } from '../src/plugins/activation';
+import { PLUGIN_BASES } from '../src/plugins/bases';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -99,6 +103,51 @@ for (const pkg of bidsDb.bidPackages) {
   ].filter(Boolean);
   check(`${doc.name}: document lists every item to price and no amounts`, !problems.length, problems.join('; '));
 }
+
+// Every kind of document is registered (documents/v1), and the lists show each document once,
+// with the status and amount its own rules give.
+const kinds = documentKinds(PLUGIN_BASES);
+check('the kinds are proposal, change order, invoice, bill and bid package', JSON.stringify(kinds.map((k) => k.id).sort()) === JSON.stringify(['bid-package', 'bill', 'change-order', 'invoice', 'proposal']));
+const refs = documentRefs(db, kinds);
+/** Each record of a kind is listed once, with the status and amount its rules give. */
+function listedOnce<R extends { id: string }>(kind: string, records: R[], rules: (r: R) => { status: string; amount?: number }) {
+  const mine = refs.filter((r) => r.kind === kind);
+  const problems = [
+    mine.length !== records.length && `${mine.length} refs for ${records.length} records`,
+    ...records.map((rec) => {
+      const found = mine.filter((r) => r.id === rec.id);
+      if (found.length !== 1) return `${rec.id} listed ${found.length} times`;
+      const [got, want] = [found[0], rules(rec)];
+      if (got.status !== want.status) return `${got.name} status ${got.status} ≠ ${want.status}`;
+      if (want.amount === undefined ? got.amount !== undefined : !near(got.amount ?? NaN, want.amount)) return `${got.name} amount ${got.amount} ≠ ${want.amount}`;
+      return '';
+    }),
+  ].filter(Boolean);
+  check(`every ${kind} appears once in documentRefs, with the status and amount its rules give (${records.length})`, records.length > 0 && !problems.length, problems.join('; '));
+}
+const budgetRules = (b: (typeof db.budgets)[number]) => ({ status: b.status, amount: totals(db.budgetLines.filter((l) => l.budgetId === b.id)).price });
+listedOnce('proposal', db.budgets.filter((b) => b.kind === 'Proposal'), budgetRules);
+listedOnce('change-order', db.budgets.filter((b) => b.kind === 'Change Order'), budgetRules);
+listedOnce('invoice', db.invoices, (i) => ({ status: invoiceStage(db, i), amount: invoiceTotals(db, i).amount }));
+listedOnce('bill', db.bills, (b) => ({ status: billStage(db, b), amount: billAmount(b) }));
+listedOnce('bid-package', bidsDb.bidPackages, (p) => ({ status: p.status }));
+check('a proposal\'s status colour is the one its own screens use', refs.filter((r) => r.kind === 'proposal').every((r) => r.color === BUDGET_STATUS_COLOR[r.status as keyof typeof BUDGET_STATUS_COLOR]));
+check('documentRefs lists newest first', refs.every((r, i) => i === 0 || refs[i - 1].date >= r.date));
+const job = db.invoices[0].jobId;
+check('documentRefs filters by kind and job', documentRefs(db, kinds, { kind: 'invoice', jobId: job }).length === db.invoices.filter((i) => i.jobId === job).length);
+const vendor = db.bills[0].vendorId;
+check('documentRefs filters by party', documentRefs(db, kinds, { partyId: vendor }).every((r) => r.partyId === vendor) && documentRefs(db, kinds, { partyId: vendor }).some((r) => r.kind === 'bill'));
+const misbuilt = kinds.flatMap((k) => refs.filter((r) => r.kind === k.id).map((r) => findDocument(db, kinds, k.id, r.id)!).filter((f) => f.kind.build(db, f.record).kind !== k.id).map((f) => `${f.kind.id} ${f.record.id}`));
+check('each kind\'s builder sets its kind id on the document', !misbuilt.length, misbuilt.join(', '));
+
+const bidsOff = documentKinds(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })));
+check('with Bids off, no ref has kind bid-package', !documentRefs(db, bidsOff).some((r) => r.kind === 'bid-package') && !bidsOff.some((k) => k.id === 'bid-package'));
+
+const proposal = db.budgets.find((b) => b.kind === 'Proposal')!;
+check('findDocument finds a proposal by number', findDocument(db, kinds, 'proposal', proposal.number)?.record === proposal);
+check('findDocument finds a proposal by id', findDocument(db, kinds, 'proposal', proposal.id)?.record === proposal);
+const co = db.budgets.find((b) => b.kind === 'Change Order')!;
+check('findDocument keeps to its kind: a change order is not a proposal', !findDocument(db, kinds, 'proposal', co.id) && findDocument(db, kinds, 'change-order', co.id)?.record === co);
 
 if (failed) {
   console.log(`\n${failed} document check(s) failed`);

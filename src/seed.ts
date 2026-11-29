@@ -65,7 +65,8 @@ export function readyDb(saved: unknown): Db {
     }
     db = next as unknown as Db;
   }
-  return db;
+  // the placeholder `docs` list held only sample rows: emptied, so the next save deletes them
+  return db.docs.length ? { ...db, docs: [] } : db;
 }
 
 /** The sample data: the core records plus every core area's and plugin's samples. */
