@@ -24,7 +24,7 @@ npm install
    supabase link --project-ref <your-project-ref>
    supabase db push
    ```
-   This creates the `records` table and its change history, companies, members and invites, the access rules, live updates and a private file store.
+   This creates the `records` table and its change history, companies, members and invites, the access rules, live updates, a private file store, and `file_connections`, where your company's Dropbox connection will be kept. Its token is stored encrypted with a key only your Vercel deployment holds, so members can read the row but not use it, and only owners and admins can connect or disconnect.
 
 ## 3. Make it invite-only, and invite your first owner
 

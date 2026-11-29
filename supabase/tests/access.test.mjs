@@ -273,3 +273,70 @@ await db.exec(`insert into auth.oauth_clients (id, client_name, client_uri) valu
 await save(MEM, { id: 'chg-cli', description: 'Added a task', label: 'nightly cost report' }, [{ collection: 'tasks', id: 'cli-t1', data: { id: 'cli-t1' }, sort: 0 }], [], CLI);
 const named = await as(...MEM, `select * from public.history_clients($1) order by client_id`, [cdb.id]);
 ok(isDeepStrictEqual(named, [...claude, { client_id: CLI, name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }]), "history_clients reports a CLI login's client with the CLI's address");
+// ---- file connections: owners and admins connect a company's Dropbox, members read the row ----
+const ADMIN = ['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'office@codydesignbuild.com'];
+const RIVAL = ['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'boss@rival.com'];
+const [rival] = (await db.query(`insert into public.companies (name) values ('Rival') returning id`)).rows;
+await db.exec(`insert into auth.users (id, email) values ('${ADMIN[0]}', '${ADMIN[1]}'), ('${RIVAL[0]}', '${RIVAL[1]}');
+  insert into public.company_members (company_id, user_id, role) values ('${cdb.id}', '${ADMIN[0]}', 'admin'), ('${rival.id}', '${RIVAL[0]}', 'owner')`);
+const asAnon = async (sql, params) => {
+  await db.exec(`reset role; select set_config('test.uid', '', false), set_config('test.email', '', false); set role anon;`);
+  try { return (await db.query(sql, params)).rows; } catch (e) { return { error: e.message }; } finally { await db.exec('reset role'); }
+};
+const CONNECT = `select public.connect_files($1, 'dropbox', $2, 'k1', $3, 'David Cody', $4, '12345')`;
+const connect = (who, account = 'dbid:AAA', team = 'dbtid:T1', company = cdb.id) => as(...who, CONNECT, [company, 'iv.sealed.tag', account, team]);
+const ROOTS = { jobs: { id: 'id:jobsFolder', path: '/Jobs' } };
+const setRoots = (who, company = cdb.id, roots = ROOTS) => as(...who, `select public.set_file_roots($1, 'dropbox', $2)`, [company, JSON.stringify(roots)]);
+const fileRows = async () => (await db.query(`select * from public.file_connections where company_id = $1`, [cdb.id])).rows;
+const h0 = await historyCount();
+ok((await connect(MEM)).error && (await connect(RIVAL)).error && (await asAnon(CONNECT, [cdb.id, 'iv.sealed.tag', 'dbid:AAA', null])).error
+  && (await fileRows()).length === 0, "a member, another company's owner and a signed-out request cannot connect");
+ok((await as(...ADMIN, `select public.connect_files($1, 'dropbox', '', 'k1', 'dbid:AAA')`, [cdb.id])).error, 'a connection without a token is refused');
+let fc = await connect(ADMIN);
+ok(!fc.error && (await fileRows())[0]?.connected_by === ADMIN[0], 'an admin can connect ' + (fc.error ?? ''));
+fc = await connect(DAVID);
+const fr = (await fileRows())[0];
+ok(!fc.error && fr.connected_by === DAVID[0] && fr.refresh_token === 'iv.sealed.tag' && fr.root_namespace === '12345', 'an owner can reconnect ' + (fc.error ?? ''));
+const memberRows = await as(...MEM, `select * from public.file_connections`);
+ok(memberRows.length === 1 && memberRows[0].account_id === 'dbid:AAA' && memberRows[0].team_id === 'dbtid:T1', "a member reads their company's connection");
+ok((await as(...RIVAL, `select * from public.file_connections`)).length === 0, 'another company reads no rows');
+ok((await asAnon(`select * from public.file_connections`)).error, 'a signed-out request cannot read the table');
+ok((await setRoots(MEM)).error && (await setRoots(RIVAL)).error && (await asAnon(`select public.set_file_roots($1, 'dropbox', '{}')`, [cdb.id])).error,
+  "a member, another company's owner and a signed-out request cannot choose the folders");
+fc = await setRoots(ADMIN);
+ok(!fc.error && (await fileRows())[0].roots.jobs.id === 'id:jobsFolder', 'an admin chooses the folders ' + (fc.error ?? ''));
+ok((await setRoots(DAVID, cdb.id, ['not', 'an', 'object'])).error, 'folders must be an object');
+ok((await setRoots(RIVAL, rival.id)).error, "folders can't be chosen before connecting");
+await connect(DAVID);
+ok((await fileRows())[0].roots.jobs.id === 'id:jobsFolder', 'reconnecting the same account keeps the folders');
+await connect(DAVID, 'dbid:OTHER', null);
+ok(isDeepStrictEqual((await fileRows())[0].roots, {}), 'connecting a different account starts the folders over (the old folder ids mean nothing in it)');
+await as(...MEM, `update public.file_connections set refresh_token = 'mine'`);
+await as(...DAVID, `update public.file_connections set roots = '{"jobs":{}}'`);
+await as(...MEM, `delete from public.file_connections`);
+await as(...DAVID, `delete from public.file_connections`);
+const direct = await as(...DAVID, `insert into public.file_connections (company_id, provider, refresh_token, key_id, account_id) values ($1, 'dropbox', 'x', 'k', 'a')`, [rival.id]);
+const after = (await fileRows())[0];
+ok(direct.error && after?.refresh_token === 'iv.sealed.tag' && isDeepStrictEqual(after.roots, {})
+  && !(await db.query(`select 1 from public.file_connections where company_id = $1`, [rival.id])).rows.length,
+  'nobody inserts, changes or deletes a connection directly, owners included');
+ok((await as(...MEM, `select public.disconnect_files($1, 'dropbox')`, [cdb.id])).error && (await as(...RIVAL, `select public.disconnect_files($1, 'dropbox')`, [cdb.id])).error
+  && (await asAnon(`select public.disconnect_files($1, 'dropbox')`, [cdb.id])).error && (await fileRows()).length === 1,
+  "a member, another company's owner and a signed-out request cannot disconnect");
+fc = await as(...ADMIN, `select public.disconnect_files($1, 'dropbox')`, [cdb.id]);
+ok(!fc.error && (await fileRows()).length === 0, 'an admin disconnects, and the row is gone ' + (fc.error ?? ''));
+await connect(DAVID);
+fc = await as(...DAVID, `select public.disconnect_files($1, 'dropbox')`, [cdb.id]);
+ok(!fc.error && (await fileRows()).length === 0, 'an owner disconnects ' + (fc.error ?? ''));
+ok(await historyCount() === h0, 'connecting, choosing folders and disconnecting write nothing to record history');
+await connect(RIVAL, 'dbid:R', null, rival.id);
+await db.query(`delete from public.companies where id = $1`, [rival.id]);
+ok(!(await db.query(`select 1 from public.file_connections where company_id = $1`, [rival.id])).rows.length, 'deleting a company deletes its connection');
+for (const fn of ['connect_files(uuid, text, text, text, text, text, text, text)', 'set_file_roots(uuid, text, jsonb)', 'disconnect_files(uuid, text)']) {
+  ok(!await priv(`has_function_privilege('anon', 'public.${fn}', 'execute')`) && await priv(`has_function_privilege('authenticated', 'public.${fn}', 'execute')`)
+    && !await priv(`exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.${fn}'::regprocedure and a.grantee = 0)`),
+    `${fn.split('(')[0]}: signed-in people can run it, anon and public cannot`);
+}
+ok(!await priv(`has_table_privilege('anon', 'public.file_connections', 'select, insert, update, delete, truncate')`), 'anon has no privilege on file_connections');
+ok(await priv(`has_table_privilege('authenticated', 'public.file_connections', 'select')`)
+  && !await priv(`has_table_privilege('authenticated', 'public.file_connections', 'insert, update, delete, truncate')`), 'signed-in people may only select file_connections, narrowed to their company');
