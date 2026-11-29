@@ -121,13 +121,14 @@ function madeUpDocuments(docs) {
     { kind: 'total', label: 'Every column', cells: columns.map(figure) },
   ]);
   spans.closing = '';
-  // A bill long enough to print on several pages, whose descriptions wrap to between one and five
-  // lines, so its page breaks fall inside rows of the table: how a row is kept whole shows here.
+  // A bill long enough to print on several pages, whose descriptions wrap to between two and eight
+  // lines (Chromium splits a row only at four lines or more), so its page breaks fall inside rows
+  // of the table: whether a row is kept whole shows here.
   const long = pick('bill', (m) => m.body?.kind === 'table');
   const words = 'Remove and dispose of existing finishes, frame and sheathe the new openings, set and shim windows, flash the sills and heads, insulate, hang and finish drywall to level four'.split(' ');
-  long.body.sections = [Array.from({ length: 48 }, (_, i) => ({
+  long.body.sections = [Array.from({ length: 24 }, (_, i) => ({
     kind: 'line',
-    cells: [`${i + 1}. ${Array.from({ length: 4 + ((i * 11) % 29) }, (_, w) => words[(i + w) % words.length]).join(' ')}`, `0${(i % 9) + 1}-100 Rough carpentry`, 250 + ((i * 137) % 4000)],
+    cells: [`${i + 1}. ${Array.from({ length: 12 + ((i * 17) % 70) }, (_, w) => words[(i + w) % words.length]).join(' ')}`, `0${(i % 9) + 1}-100 Rough carpentry`, 250 + ((i * 137) % 4000)],
   }))];
   // A change order that takes work out: its lines, subtotals and total are negative.
   const deduct = pick('budget', (m) => m.type === 'Change Order' && m.body?.kind === 'table');
