@@ -83,6 +83,10 @@ Supabase's built-in email only reaches people on your Supabase team, a few email
 
 To let your team connect Claude and other AI agents (see [AI agents and skills](agents.md)), turn on Supabase's OAuth server: **Authentication → OAuth Server**, enable it, allow dynamic client registration, and set the authorization path to `/oauth/consent`. Or, with the Supabase CLI, set `auth.oauth_server` in `supabase/config.jsonc` as ours is and run `supabase config push`. The agent address is your app's address plus `/mcp`.
 
+### PDFs
+
+Documents download as PDFs made by the function at `/api/pdf` ([PDFs](agents.md#pdfs)), which runs headless Chromium (`@sparticuz/chromium`) on Vercel. It needs no settings beyond the two Supabase ones above: `vercel.json` gives it up to 60 seconds, and Vercel's default memory (2 GB) is far above the 440 MB it was measured to use. It stores each PDF in your `files` bucket under the company's folder, which the migrations already allow. On other hosts, run it on Linux x64 or set `CHROME_PATH` to a Chrome or Chromium on the machine. After deploying, `curl https://<a preview deployment>/api/pdf?probe=1` should answer with a Chromium version (production refuses the probe).
+
 How sign-in, invites and email fit together, and what to check when a code doesn't arrive, is in [Accounts, sign-in and email](accounts-and-email.md).
 
 ## Keeping it up to date
