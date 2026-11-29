@@ -1,6 +1,7 @@
 import type { Budget, BudgetLine, CostCode, Invoice } from './core/money-in/types';
 import type { Bill, Expense } from './core/money-out/types';
 import type { About, Note } from './core/notes/types';
+import type { BundleFile, BundleVersion } from './core/documents/bundle';
 import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
@@ -212,6 +213,10 @@ export interface Db {
   notes: Note[];
   /** Summaries of where things stand on jobs, people and companies, one per record. */
   abouts: About[];
+  /** Uploaded versions of the company's document templates (src/core/documents/bundle.ts). */
+  documentBundles: BundleVersion[];
+  /** Their files, one record per distinct file (by its hash), shared between versions. */
+  bundleFiles: BundleFile[];
   companyName: string;
   /** Contractor's licence number, shown on documents when set (Settings → General). */
   companyLicense?: string;
@@ -219,6 +224,8 @@ export interface Db {
   plugins?: PluginChoices;
   /** The company theme: the look people start with until they change their own. Missing means BuildTrack's own. */
   companyLook?: Look;
+  /** The version of the document templates documents draw with (a documentBundles id). Missing means Standard. Only owners and admins can change it. */
+  documentBundle?: string;
 }
 
 type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof Db];
@@ -226,6 +233,7 @@ const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, team: true,
   preferences: true, skills: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
+  documentBundles: true, bundleFiles: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */
 export const LIST_NAMES = Object.keys(LISTS) as ListName[];

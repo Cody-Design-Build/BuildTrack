@@ -27,6 +27,8 @@ const TABLES: (Table & { key: keyof Db })[] = [
 const LAST: (Table & { key: keyof Db })[] = [
   { key: 'notes', label: 'notes', what: 'The log on jobs, people, companies and documents: calls, emails, meetings, site visits, decisions and notes, each linked to the records it is about' },
   { key: 'abouts', label: 'abouts', what: 'A short summary of where things stand on a job, person or company, with the notes it was drawn from and its version' },
+  { key: 'documentBundles', label: 'document template versions', what: 'Each uploaded version of the company\'s document templates: its number, note, who made it and when, and which file each path of the kit is' },
+  { key: 'bundleFiles', label: 'document template files', what: 'The templates, stylesheets, images and fonts of those versions, one record per distinct file (an image or font is a stored file)' },
   { key: 'activity', label: 'activity', what: 'Document events shown in the Home feed' },
   { key: 'team', label: 'team', what: 'Your own team members' },
 ];

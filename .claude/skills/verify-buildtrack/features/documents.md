@@ -1,6 +1,6 @@
 # Customer documents
 
-A document's page (a proposal, change order, invoice, bill or bid package) shows the customer document in its Document view, as the customer gets it: on white paper whatever the app's theme, following edits as they are made, printed with Print / PDF, and on the live app downloaded as a PDF the server makes.
+A document's page (a proposal, change order, invoice, bill or bid package) shows the customer document in its Document view, as the customer gets it: drawn with the company's active document templates (Standard, black on white, unless one is activated in [Settings → Document templates](./document-templates.md); if the active one can't be drawn, a banner above the document says why and it is Standard), on its own paper whatever the app's theme, following edits as they are made, printed with Print / PDF, and on the live app downloaded as a PDF the server makes.
 
 ## Sub-features
 

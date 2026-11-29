@@ -157,7 +157,7 @@ export function guide({ company, kinds, samples, files }: GuideInput): string {
 
 This kit is how ${company}'s documents look: ${kinds.map((k) => k.plural.toLowerCase()).join(', ')}. Change its templates and its stylesheet, by hand or with an AI agent, and check every change in \`${KIT.preview}\`.
 
-BuildTrack can't take a kit back yet: uploading your own design comes in a later version, in Settings → Document templates. Until then the kit is for designing and previewing.
+When it looks right, zip the folder and upload it in Settings → Document templates. BuildTrack checks it (the rules below), keeps it as a new version, and shows it on your real documents before an owner or admin activates it. \`${KIT.guide}\`, \`${KIT.samples}\` and \`${KIT.preview}\` are left out of an upload: BuildTrack writes them fresh for every kit.
 
 ## What's in it
 
@@ -165,7 +165,7 @@ BuildTrack can't take a kit back yet: uploading your own design comes in a later
 |---|---|
 | \`${KIT.guide}\` | This guide. |
 | \`${KIT.css}\` | The stylesheet every document uses. |
-| \`${KIT.assets}\` | Files the stylesheet uses, named relative to it: \`url(assets/<file>)\`. Now ${fonts.length} font files (Inter). Put a logo or other fonts here too. |
+| \`${KIT.assets}\` | Files the stylesheet uses, named relative to it: \`url(assets/<file>)\`. Now ${fonts.length} font files (Inter). Put a logo or other fonts here too (PNG, JPEG, GIF, WebP or SVG images; WOFF2, WOFF, TTF or OTF fonts; at most 2 MB a file and 10 MB in all). |
 | \`${templatePath(KIT.layout)}\` | The layout every kind of document uses, unless it has its own (below). |
 ${partials.map((f) => `| \`${f}\` | A partial, used as \`{{> ${f.slice(KIT.templates.length, -'.mustache'.length)}}}\`. |`).join('\n')}
 | \`${KIT.samples}<kind>/*.json\` | Sample documents for every kind, exactly as a template sees them: ${samples.filter((x) => !x.about).length} from the sample data and ${samples.filter((x) => x.about).length} made up to reach awkward cases. |
@@ -232,14 +232,16 @@ ${wrapper ?? ''}
 
 - Standard's stylesheet sets the printed page with \`@page { size: letter; margin: 0.5in; }\` and, under \`@media print\`, makes the paper the page: no padding, edge or shadow, and 11pt text. **Print size** in the preview applies those rules on screen.
 - \`break-inside: avoid\` keeps a block on one page. \`keep\` is yes for kinds whose totals and closing should stay together; Standard wraps them in \`.bd-keep\` for that.
-- Documents are customer documents: keep them black on white.
+- Documents are customer documents, printed and sent: Standard is black on white. Your own colours are yours to choose; keep text dark on a light page so it prints and reads well.
 
 ## Rules
 
-- No scripts: documents are drawn with scripts turned off, so a \`<script>\` never runs.
-- Nothing from outside: fonts, logos and images come from \`${KIT.assets}\`, never from a web address. A document is drawn with outside requests blocked.
+- No scripts: documents are drawn with scripts turned off. An upload with a \`<script>\`, an \`on…\` attribute (\`onclick\`, \`onerror\`…), an \`<iframe>\`, \`<object>\`, \`<embed>\`, \`<form>\`, \`<meta>\`, \`<base>\` or \`<link>\` is refused, naming the file and line.
+- Nothing from outside: fonts, logos and images come from \`${KIT.assets}\`, never from a web address, and links go nowhere. Name a file relative to the file naming it: \`url(assets/logo.png)\` in the stylesheet, \`<img src="../theme/assets/logo.png" alt="">\` in a template. BuildTrack writes each one into the page, so an address must be written out, never taken from a field. \`@import\` and \`image-set()\` are refused.
+- Styles are written out: a field inside \`<style>\` or a \`style\` attribute is refused. Turn a class on with a section instead: \`<div class="total{{#grand}} big{{/grand}}">\`.
+- Print fields with \`{{name}}\`, never unescaped (\`{{{name}}}\` or \`{{&name}}\`), and keep Mustache's \`{{ }}\` delimiters.
 - On screen BuildTrack shows the page in a frame a little narrower than the window. Write a length that grows with the window as \`calc(5 * var(--bd-vw, 1vw))\`, as Standard's padding is, not \`5vw\`: in the frame, \`--bd-vw\` is the window's 1vw.
-- Use only the keys below, where the list says they are.
+- Use only the keys below, where the list says they are. Inside a list's section only that list's item's keys can be used (and those of groups opened inside it): \`{{#meta}}{{name}}{{/meta}}\` is refused, because Mustache would quietly print the document's name on every row.
 
 ## Pages, data pages and layouts
 
