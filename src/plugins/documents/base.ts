@@ -1,15 +1,27 @@
 import { definePluginBase } from '../sdk';
+import { samplePackages } from './sample';
+import type { DocumentsDb } from './types';
 
-// The screens for documents: Download PDF on a document's page and Settings → Document templates
-// (the kit, uploading a company's own design, previewing and activating it), more later. Drawing
-// documents is the library in src/documents/ and the bundles are core's (src/core/documents/
-// bundle.ts); this plugin is how people reach them, so it's always on. Its agent tools for the
-// templates are in bundle-tools.ts.
-export default definePluginBase({
+// The screens for documents: Download PDF on a document's page, draft packages (the Packages list
+// and the package page) and Settings → Document templates (the kit, uploading a company's own
+// design, previewing and activating it). Drawing documents is the library in src/documents/ and the
+// bundles are core's (src/core/documents/bundle.ts); this plugin is how people reach them, so it's
+// always on. Packages are its own records (./types.ts), changed through the rules in ./packages.ts.
+// Its agent tools for the templates are in bundle-tools.ts.
+export default definePluginBase<DocumentsDb>({
   id: 'buildtrack.documents',
   name: 'Documents',
-  description: "Download any document as a PDF, alone or as a package from a layout (Proposal + contract), and design how documents look: download the templates as a kit, upload your own design, preview it on your documents and activate it.",
+  description: "Download any document as a PDF, alone or as a package from a layout (Proposal + contract), put packages together from a job's documents, pages and files, and design how documents look: download the templates as a kit, upload your own design, preview it on your documents and activate it.",
   core: true,
+  collections: ['packages', 'packageParts'],
+  collectionNotes: [
+    { key: 'packages', label: 'packages', what: 'Packages being put together to send as one PDF: the job, the document it is about, who it goes to, the layout it started from and its status', after: 'bundleFiles' },
+    { key: 'packageParts', label: 'package parts', what: 'The parts of each package, in order: a document of the job, a data page, a written or one-off page, or a file of the job', after: 'packages' },
+  ],
+  sample: samplePackages,
+  // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it
+  filesInUse: (db) => db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
+  removeParty: (db, id) => (db.packages.some((p) => p.to.includes(id)) ? { ...db, packages: db.packages.map((p) => (p.to.includes(id) ? { ...p, to: p.to.filter((x) => x !== id) } : p)) } : db),
   skills: [
     {
       name: 'designing-documents',
