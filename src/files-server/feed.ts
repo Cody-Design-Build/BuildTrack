@@ -67,12 +67,15 @@ type Told = ({ kind: 'seen' } & Placed) | { kind: 'gone'; candidate?: Placed };
 
 /**
  * One connection's place in the feed on this instance: a cursor per chosen folder (by its id),
- * which files have been checked since those cursors started, what was answered about files whose
+ * which files have been checked since those cursors started (with the lower-case path each was
+ * found at, '' for one found in no chosen folder), what was answered about files whose
  * browser knew otherwise (`told`), and when the feed was last read. `gen` changes whenever the
  * cursors start again, so a request that began before can't count its lookups as checked against
- * the new ones. `checked` and `told` keep their oldest first.
+ * the new ones; `moved` changes whenever a feed read shows deletions or files put at paths, so a
+ * lookup made while another request read them isn't counted as checked either. `checked` and
+ * `told` keep their oldest first.
  */
-interface Watch { roots: string; cursors: Map<string, string>; checked: Set<string>; told: Map<string, Told>; readAt: number; gen: number }
+interface Watch { roots: string; cursors: Map<string, string>; checked: Map<string, string>; told: Map<string, Told>; readAt: number; gen: number; moved: number }
 const watches = new Map<string, Watch>();
 
 /** Forgets every cursor this instance holds, as a cold start does (tests). */
@@ -152,7 +155,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   const resolved: Resolved[] = await resolveRoots(s, roots);
   const signature = ROOT_KINDS.map((k) => roots[k]?.id ?? '').join('|');
   const held = watches.get(s.cacheKey);
-  const w: Watch = held?.roots === signature ? held : { roots: signature, cursors: new Map(), checked: new Set(), told: new Map(), readAt: 0, gen: 0 };
+  const w: Watch = held?.roots === signature ? held : { roots: signature, cursors: new Map(), checked: new Map(), told: new Map(), readAt: 0, gen: 0, moved: 0 };
   const gen = w.gen;
   // a chosen folder the account can't reach: a file in it would look gone, so nothing is reported gone
   let unsure = resolved.some((r) => r.pathLower === null);
@@ -198,6 +201,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   const seen = new Map<string, { file: DropboxFile; pathLower: string }>();
   const atPath = new Map<string, DropboxFile>(); // files the feed puts where a watched file was last seen
   const deleted = new Set<string>();
+  const landed = new Map<string, string>(); // every file the feed puts at a path, by that path: its id
   const under = (p: string, top: string) => p === top || p.startsWith(`${top}/`);
   for (const m of entries) {
     if (m['.tag'] === 'deleted') {
@@ -205,20 +209,36 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
       if (!top) continue;
       deleted.add(top);
       for (const p of atPath.keys()) if (under(p, top)) atPath.delete(p);
+      for (const p of landed.keys()) if (under(p, top)) landed.delete(p);
       for (const [id, got] of seen) if (under(got.pathLower, top)) seen.delete(id);
       continue;
     }
+    if (m['.tag'] === 'file' && m.path_lower && m.id) landed.set(m.path_lower, m.id);
     const e = shown(resolved, m);
     if (e?.kind !== 'file' || !m.path_lower) continue;
     if (watchedPaths.has(m.path_lower)) atPath.set(m.path_lower, e);
     if (byId.has(e.id)) seen.set(e.id, { file: e, pathLower: m.path_lower });
   }
+  // A deletion read now concerns every file found at or under it, and a file the feed puts at a
+  // path concerns the file found there before, whether or not this request asks about them: such a
+  // file is no longer checked, and what was answered about it is forgotten, so the next request
+  // that asks looks it up by id. Otherwise a browser still sending a path from before a lost rename
+  // would be told the rename again from memory after the renamed file was deleted or moved out, and
+  // its row would never be marked missing.
+  const hit = (p: string) => !!p && selfAndAbove(p).some((a) => deleted.has(a));
+  const taken = (id: string, p: string) => hit(p) || (!!p && landed.has(p) && landed.get(p) !== id);
+  if (deleted.size || landed.size) {
+    w.moved++;
+    for (const [id, p] of w.checked) if (taken(id, p)) w.checked.delete(id);
+    for (const [id, t] of w.told) if (t.kind === 'seen' && taken(id, t.pathLower)) (w.told.delete(id), w.checked.delete(id));
+  }
+  const moved = w.moved; // a feed read elsewhere from here on keeps this request's lookups from counting as checked
 
   // Files the feed may have moved, removed or replaced: a deletion at or above where each was last
   // seen, or another file there now. Each is looked up by id, as is every file not yet checked, and
   // every file its browser knows nothing about. A checked file whose browser's facts differ from
   // what was answered gets the same answer again.
-  const checked = restarted ? new Set<string>() : w.checked;
+  const checked = restarted ? new Map<string, string>() : w.checked;
   const answered = new Map<string, Told>([...seen].map(([id, got]) => [id, { kind: 'seen', ...got }]));
   const suspects: string[] = [];
   const unchecked: string[] = [];
@@ -227,7 +247,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
     const p = f.path ? lower(f.path) : '';
     const there = p ? atPath.get(p) : undefined;
     const t = w.told.get(f.id);
-    if (p && (selfAndAbove(p).some((a) => deleted.has(a)) || (there && there.id !== f.id))) suspects.push(f.id);
+    if (p && (hit(p) || (there && there.id !== f.id))) suspects.push(f.id);
     else if (!checked.has(f.id)) unchecked.push(f.id);
     else if (t && differs(f, t)) {
       if (t.kind === 'seen' && !inside(resolved, t.pathLower)) suspects.push(f.id); // its folder isn't chosen, or can't be reached, now
@@ -244,7 +264,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   let asked = lookNow.length;
   let nothing = 0;
   const found = await each(lookNow, AT_ONCE, (id) => lookup(s, id));
-  const done = new Set(seen.keys());
+  const done = new Map([...seen].map(([id, got]) => [id, got.pathLower]));
   const gone: WatchedFile[] = [];
   for (const [n, id] of lookNow.entries()) {
     const m = found[n];
@@ -252,7 +272,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
     const e = m && m.id === id ? shown(resolved, m) : undefined;
     if (e?.kind === 'file') {
       answered.set(id, { kind: 'seen', file: e, pathLower: m!.path_lower! });
-      done.add(id);
+      done.set(id, m!.path_lower!);
     } else if (!unsure) gone.push(byId.get(id)!);
   }
   // a different file where a gone one was last seen: from the feed, or looked up by that path,
@@ -270,7 +290,7 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   });
   for (const [n, f] of gone.entries()) {
     answered.set(f.id, { kind: 'gone', ...(candidates[n] ? { candidate: candidates[n] } : {}) });
-    done.add(f.id);
+    done.set(f.id, '');
   }
   if (nothing) console.error(`[files] changes: Dropbox had nothing for ${nothing} of the ${asked} ids and paths looked up`);
 
@@ -278,14 +298,14 @@ export async function changes(s: Session, roots: Roots, watched: WatchedFile[], 
   if (cursors) {
     w.cursors = cursors;
     if (restarted) {
-      w.checked = new Set();
+      w.checked = new Map();
       w.gen++;
     }
   }
-  if (w.gen === gen || restarted) {
-    for (const id of done) {
+  if ((w.gen === gen || restarted) && w.moved === moved) {
+    for (const [id, p] of done) {
       w.checked.delete(id); // to the newest end, so the longest unchecked go first
-      w.checked.add(id);
+      w.checked.set(id, p);
     }
   }
   for (const id of later) w.checked.delete(id); // files the feed pointed at but this request had no room to look up

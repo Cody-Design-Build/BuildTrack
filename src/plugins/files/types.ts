@@ -98,5 +98,18 @@ export interface FolderTemplate {
   subfolders: TemplateFolder[];
 }
 
+/**
+ * One finding of the folder check (./check.ts) that someone chose to leave as it is. Its id is
+ * `${recordFolderId(of)}|${finding}`, `finding` the finding's key (by Dropbox id or template
+ * subfolder id, so a renamed file stays ignored), so ignoring it twice is one record and two people
+ * ignoring two findings at once keep both. Its own record, not a field of RecordFolder: a job with
+ * no folder has no RecordFolder, and every listing of the folder may rewrite that record.
+ */
+export interface FolderIgnore {
+  id: string;
+  of: RecordRef;
+  finding: string;
+}
+
 /** Core's lists plus the Files plugin's own, which only this plugin can name. */
-export type FilesDb = Db & { fileRefs: FileRef[]; fileTaggings: FileTagging[]; fileLinks: FileLink[]; fileTags: FileTag[]; recordFolders: RecordFolder[]; folderTemplates: FolderTemplate[] };
+export type FilesDb = Db & { fileRefs: FileRef[]; fileTaggings: FileTagging[]; fileLinks: FileLink[]; fileTags: FileTag[]; recordFolders: RecordFolder[]; folderTemplates: FolderTemplate[]; folderIgnores: FolderIgnore[] };

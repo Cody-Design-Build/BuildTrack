@@ -16,7 +16,7 @@
 // Dropbox or lacks its settings.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
-import { ROOT_KINDS, TEMPLATE_FOLDERS_MAX, THUMBNAILS_MAX, UPLOAD_CHUNK, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
+import { CHECK_MAX, ROOT_KINDS, TEMPLATE_FOLDERS_MAX, THUMBNAILS_MAX, UPLOAD_CHUNK, WATCHED_MAX, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type Problem, type RootKind, type Roots, type Space, type StatusReply, type WarnedReply } from './api';
 import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
 import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
@@ -25,6 +25,7 @@ import { Outside } from './confine';
 import { changes } from './feed';
 import { LOOKUP_BURST, LOOKUPS_PER_SECOND, slowDown, Throttle } from './throttle';
 import { ensureJobFolder, FOLDER_BURST, FOLDERS_PER_SECOND } from './folders';
+import { CHECK_BURST, CHECK_PER_SECOND, checkFolders } from './check';
 import { sameName } from './names';
 import { appendChunk, CHUNK_BURST, CHUNK_PER_SECOND, commitUpload, findUploaded, makeFolder, readChunk, startUpload, UploadProblem } from './upload';
 
@@ -36,20 +37,22 @@ export interface FilesEnv extends AgentEnv {
 }
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting, the throttles and the allowance for lookups. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'>; folders?: Pick<Throttle, 'take'> }
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'>; folders?: Pick<Throttle, 'take'>; checks?: Pick<Throttle, 'grant'> }
 
 /**
  * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
  * admins' own operations never are, so Disconnect always works. Upload chunks have their own
  * allowance (./upload.ts), so one large file doesn't use up browsing's.
  */
-const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir', 'jobFolder']);
+const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir', 'jobFolder', 'check']);
 const throttle = new Throttle();
 const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
 /** Files one person's `changes` may look up by id (./throttle.ts); nothing else draws on it. */
 const lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
 /** Folders one person's `jobFolder` may make (./folders.ts). */
 const folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
+/** Dropbox calls one person's `check` may make for the job folders it reads (./check.ts). */
+const checks = new Throttle(CHECK_BURST, CHECK_PER_SECOND);
 
 const PROVIDER = 'dropbox';
 
@@ -79,6 +82,8 @@ interface Ctx {
   lookups: (wanted: number) => number;
   /** Takes `n` folders to make from this person's allowance for folders, all or none: 0 when they may be made now, else the seconds until they may. */
   writes: (n: number) => number;
+  /** How many of `wanted` Dropbox calls for job folders this person's `check` may make now. */
+  checks: (wanted: number) => number;
 }
 
 const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
@@ -285,6 +290,10 @@ function parseRequest(raw: unknown, bytes?: Uint8Array): FilesRequest {
       const others = ((raw.others as unknown[] | undefined) ?? []).map(folderId);
       return { op: 'jobFolder', name: name(raw.name), ...(raw.folder === undefined || raw.folder === '' ? {} : { folder: folderId(raw.folder) }), ...(others.length ? { others } : {}), subfolders };
     }
+    case 'check': {
+      if (!Array.isArray(raw.folders) || !raw.folders.length || raw.folders.length > CHECK_MAX) throw invalid(`Check 1 to ${CHECK_MAX} job folders at once.`);
+      return { op: 'check', folders: raw.folders.map(folderId) };
+    }
     default:
       throw invalid(`There's no Files operation ${JSON.stringify(raw.op.slice(0, 40))}.`);
   }
@@ -441,6 +450,11 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
     const { row, s } = await connected(c);
     return ensureJobFolder(s, row.roots ?? {}, req, c.writes);
   },
+  // the company's folder check: any member, only inside the chosen folders (./check.ts)
+  check: async (c, req) => {
+    const { row, s } = await connected(c);
+    return checkFolders(s, row.roots ?? {}, req.folders, c.checks);
+  },
 };
 
 /** Runs one parsed request. Its reply is the only thing the handler serialises. */
@@ -471,7 +485,7 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
     const req = parseRequest(raw, bytes);
     const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
     const now = deps.now ?? Date.now;
-    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.folders ?? folders).take(who, now(), n) };
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.folders ?? folders).take(who, now(), n), checks: (wanted) => (deps.checks ?? checks).grant(who, now(), wanted) };
     const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
