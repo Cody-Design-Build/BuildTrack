@@ -13,6 +13,7 @@ import type { Notable, RecordRef } from '../core/notes/types';
 import type { RecordChange } from '../core/history/types';
 import type { ChangeToUndo } from '../core/history/undo';
 import type { DocumentKind } from '../core/documents/kinds';
+import type { DataSource } from '../core/documents/data';
 
 export interface PluginNavItem {
   to: string;
@@ -239,6 +240,8 @@ export interface Plugin<D extends Db = Db> {
   scopeGroups?(db: D, jobId: string): ScopeGroup[];
   /** documents/v1: the kinds of document its records make (src/core/documents/kinds.ts). */
   documentKinds?: DocumentKind<D, any>[]; // each kind has its own type of record
+  /** sources/v1: named data its rules give, already formatted, for a company's own pages (src/core/documents/data.ts). */
+  dataSources?: DataSource<D>[];
   /** How far along a job is (0 to 100), when this plugin knows better than the job's own figure. */
   jobProgress?(db: D, jobId: string): number | undefined;
   /** Its kinds of record that take notes, and whether each takes an About (src/core/notes/). */

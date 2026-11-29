@@ -54,6 +54,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
 | `fileUses`        | Its share of the **fileUses/v1** contract: the stored files its records hold (below) |
 | `documentKinds`   | Its share of the **documents/v1** contract: kinds of document (below)   |
+| `dataSources`     | Its share of the **sources/v1** contract: named data for documents (below) |
 | `payable`         | Its documents take payments (`src/core/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
@@ -114,6 +115,18 @@ page, a job's Documents tab and the Documents on a person's or company's page li
 `documentRefs(db, documentKinds(plugins))`, so a kind whose plugin is off isn't listed or offered.
 `findDocument` finds one by kind and id or number. A kind's id is stable: filters use it, and
 `DocumentModel.kind` is set to it.
+
+**sources/v1** (`DataSource`, `src/core/documents/data.ts`): named data a company's own document
+pages can show, worked out by the rules of whoever knows the facts. Budgets offers `scope_by_area`
+and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
+`schedule_milestones`, and core `signatures`. Each says what it holds in `fields` (text, a list of
+rows or a group) and returns exactly that, every value a string already formatted the way documents
+format it, so a template never formats or computes. `build(db, at)` is given the job and, when
+there is one, the document with its model built once (`dataAt`); it returns undefined when it needs
+a document it wasn't given. `dataSources(plugins)` lists core's and those of the plugins that are
+on. Merge fields (`mergeFields`, `src/core/documents/merge.ts`) are the facts any page can name
+(`company`, `customer`, `party`, `job` with its About, `document`, `today`, `sender`), described by
+`MERGE_FIELDS` the same way. Agents read both with `document_data`.
 
 ## Who owns which data
 
