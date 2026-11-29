@@ -12,7 +12,7 @@ import type { RecordRef } from '../../core/notes/types';
 import { describedAs } from '../../core/history/described';
 import { plural } from '../../model';
 import { TEMPLATE_FOLDERS_MAX, type DropboxEntry, type Folder, type FilesRequest, type JobFolderReply, type ListReply, type UploadedReply } from '../../files-server/api';
-import { findSubfolder, nameProblem, sameName } from '../../files-server/names';
+import { findSubfolder, nameProblem, PATH_MAX, sameName } from '../../files-server/names';
 import { STARTER_UPLOADS } from './sample';
 import type { FilesDb, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 
@@ -96,15 +96,46 @@ export const uploadSubfolder = (t: FolderTemplate | undefined, collection: strin
 export const recordFolderId = (of: RecordRef) => `dropbox|${of.collection}:${of.id}`;
 const jobRef = (job: Pick<Job, 'id'>): RecordRef => ({ collection: 'jobs', id: job.id });
 export const jobFolderOf = (db: Pick<FilesDb, 'recordFolders'>, job: Pick<Job, 'id'>) => db.recordFolders.find((f) => f.id === recordFolderId(jobRef(job)));
+type JobsDb = Pick<FilesDb, 'recordFolders' | 'jobs'>;
 /** Folders of jobs that exist, by Dropbox id. A job deleted since keeps its record and is ignored. */
-const jobsFolders = (db: FilesDb) => db.recordFolders.filter((f) => f.of.collection === 'jobs' && db.jobs.some((j) => j.id === f.of.id));
-/** The job whose folder this is, if any: two jobs never share one. */
-export const folderOwner = (db: FilesDb, folderId: string): Job | undefined => {
-  const f = jobsFolders(db).find((x) => x.folderId === folderId);
+const jobsFolders = (db: JobsDb) => db.recordFolders.filter((f) => f.of.collection === 'jobs' && db.jobs.some((j) => j.id === f.of.id));
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * Which of two jobs linked to one folder keeps it: the earlier link (one saved before links were
+ * timed counts as earliest), then the lower job id. Both come from the saved records, so every
+ * browser picks the same job.
+ */
+const keeperFirst = (a: RecordFolder, b: RecordFolder) => order(a.linked ?? '', b.linked ?? '') || order(a.of.id, b.of.id);
+/** The jobs' links to this folder, the one that keeps it first. */
+const linksTo = (db: JobsDb, folderId: string) => jobsFolders(db).filter((x) => x.folderId === folderId).sort(keeperFirst);
+/** The job whose folder this is, if any: the one that keeps it when two were linked to it at the same moment (keeperFirst). */
+export const folderOwner = (db: JobsDb, folderId: string): Job | undefined => {
+  const f = linksTo(db, folderId)[0];
   return f && db.jobs.find((j) => j.id === f.of.id);
 };
-/** The Dropbox ids of the folders other jobs have, which a request for this job's folder names so the server refuses them. */
-export const otherJobsFolders = (db: FilesDb, job: Pick<Job, 'id'>) => jobsFolders(db).filter((f) => f.of.id !== job.id).map((f) => f.folderId);
+/**
+ * When this job's folder is also another job's: the other job, and whether this job keeps the
+ * folder (keeperFirst). Two people can make or link two jobs' folders at the same moment, each
+ * browser not yet knowing the other's, and the sync keeps both links (data saved before two jobs
+ * were kept from sharing a folder can hold such a pair too). The job that doesn't keep it is
+ * offered a folder of its own; nothing is changed until someone presses that.
+ */
+export function folderShare(db: JobsDb, job: Pick<Job, 'id'>): { other: Job; keeps: boolean } | undefined {
+  const mine = jobFolderOf(db, job);
+  const links = mine ? linksTo(db, mine.folderId) : [];
+  if (links.length < 2 || !links.some((f) => f.of.id === job.id)) return undefined;
+  const keeps = links[0].of.id === job.id;
+  const other = db.jobs.find((j) => j.id === links[keeps ? 1 : 0].of.id);
+  return other && { other, keeps };
+}
+/**
+ * The Dropbox ids of the folders other jobs have, which a request for this job's folder names so
+ * the server refuses them: all but this job's own folder when this job keeps it (folderShare).
+ */
+export const otherJobsFolders = (db: JobsDb, job: Pick<Job, 'id'>) => {
+  const kept = folderShare(db, job)?.keeps ? jobFolderOf(db, job)?.folderId : undefined;
+  return jobsFolders(db).filter((f) => f.of.id !== job.id && f.folderId !== kept).map((f) => f.folderId);
+};
 const taken = (db: FilesDb, job: Pick<Job, 'id'>, folderId: string, name: string) => {
   const owner = folderOwner(db, folderId);
   return owner && owner.id !== job.id ? `“${name}” is already the folder of ${owner.name}. Two jobs never share a folder.` : '';
@@ -124,16 +155,45 @@ export function whyNotFolderName(t: FolderTemplate, job: Job): string {
   return problem ? `This job's folder would be “${name}”. ${problem} Change the job's details or the template in Settings → Files.` : '';
 }
 
+/** `end` cut to at most `room` UTF-16 units (Dropbox's count), at a whole character, with an ellipsis when cut; '' when nothing of it fits. */
+function shortened(end: string, room: number): string {
+  if (end.length <= room) return end;
+  let kept = '';
+  for (const c of end) {
+    if (kept.length + c.length + 1 > room) break;
+    kept += c;
+  }
+  kept = kept.replace(/[\s.,;:\-\u200c\u200d]+$/u, '');
+  return kept ? `${kept}…` : '';
+}
+
+/** Room for the end of a distinct name: Dropbox's path limit, less the Jobs folder's path (`parent`, when known), the template's name and " - ". */
+const roomAfter = (base: string, parent: string) => PATH_MAX - (parent ? parent.length + 1 : 0) - base.length - 3;
+
 /**
  * A name for this job's folder that tells it apart, when the template's name is taken by another
  * job's folder: the template's name and the job's own name, which is what people see in BuildTrack;
- * else its start date, else its id. One Dropbox can take, and not among `used` or other jobs' folders.
+ * else its start date, else its id. One Dropbox can take, and not among `used` or other jobs'
+ * folders. `parent`, the Jobs folder's path when known: the end is shortened (with an ellipsis) so
+ * the whole path stays within Dropbox's limit, and a shortened name that is taken moves on to the
+ * next end. '' when none fits (whyNoDistinctName says why).
  */
-export function distinctFolderName(db: FilesDb, t: FolderTemplate, job: Job, used: string[]): string {
+export function distinctFolderName(db: FilesDb, t: FolderTemplate, job: Job, used: string[], parent = ''): string {
   const base = folderName(t, job);
   const theirs = jobsFolders(db).filter((f) => f.of.id !== job.id).map((f) => f.lastPath.slice(f.lastPath.lastIndexOf('/') + 1));
-  const ends = [job.name.trim(), job.start, job.id].filter((e) => e && !sameName(e, base));
+  const room = roomAfter(base, parent);
+  const ends = [job.name.trim(), job.start, job.id].filter((e) => e && !sameName(e, base)).map((e) => shortened(e, room)).filter(Boolean);
   return ends.map((e) => `${base} - ${e}`).find((n) => !nameProblem(n) && ![...used, ...theirs].some((u) => sameName(u, n))) ?? '';
+}
+
+/** Why distinctFolderName has no name for this job, in words that say what to change; '' when it has one. */
+export function whyNoDistinctName(db: FilesDb, t: FolderTemplate, job: Job, used: string[], parent = ''): string {
+  if (distinctFolderName(db, t, job, used, parent)) return '';
+  const why = whyNotFolderName(t, job);
+  if (why) return why;
+  const base = folderName(t, job);
+  if (roomAfter(base, parent) < 2) return `“${base}” in ${parent || 'the Jobs folder'} leaves no room for this job's own name within Dropbox's ${PATH_MAX} characters. Use a shorter template name in Settings → Files, or move the Jobs folder somewhere with a shorter path in Dropbox.`;
+  return `Every name BuildTrack would give this job's own folder (“${base} - …”) is already another folder's. Change the job's name with Edit Job.`;
 }
 
 /**
@@ -164,14 +224,16 @@ function putFolder(db: FilesDb, next: RecordFolder, words: string): FilesDb {
  * Saves what the Files service made or found for a job. Subfolders it didn't ask about keep their
  * ids, unless the job's folder itself is another one now.
  */
-export function saveJobFolder(db: FilesDb, job: Job, reply: JobFolderReply): FilesDb {
+export function saveJobFolder(db: FilesDb, job: Job, reply: JobFolderReply, now = new Date().toISOString()): FilesDb {
   if (whyNotSaveJobFolder(db, job, reply)) return db;
   const of = jobRef(job);
   const old = jobFolderOf(db, job);
-  const kept = old && old.folderId === reply.folder.id ? old.subfolders : {};
+  const same = old && old.folderId === reply.folder.id;
+  const linked = same ? old.linked : now;
   const next: RecordFolder = {
     id: recordFolderId(of), of, provider: 'dropbox', folderId: reply.folder.id, lastPath: reply.folder.path,
-    subfolders: { ...kept, ...Object.fromEntries(reply.subfolders.map((s) => [s.key, s.folder.id])) },
+    subfolders: { ...(same ? old.subfolders : {}), ...Object.fromEntries(reply.subfolders.map((s) => [s.key, s.folder.id])) },
+    ...(linked ? { linked } : {}),
   };
   const made = reply.subfolders.filter((s) => s.made).length;
   const words = reply.made ? `Made the Dropbox folder ${reply.folder.path} for ${job.name}`
@@ -180,7 +242,7 @@ export function saveJobFolder(db: FilesDb, job: Job, reply: JobFolderReply): Fil
   return putFolder(db, next, words);
 }
 
-/** Why what the Files service found can't be this job's folder, '' when it can: another job has it (made by two people at once, say). */
+/** Why what the Files service found can't be this job's folder, '' when it can: another job has it (made by someone else a moment ago, say). */
 export const whyNotSaveJobFolder = (db: FilesDb, job: Job, reply: JobFolderReply) => taken(db, job, reply.folder.id, reply.folder.name);
 
 /** The template's subfolders found by name in a listing of a folder, by the template's subfolder ids: stored when a job is linked to it. */
@@ -339,13 +401,44 @@ export function whyNotLinkJobFolders(db: FilesDb, pairs: { job: Job; folder: Fol
   return '';
 }
 
+/** A job and the folder chosen for it, with the template subfolders found in it (subfoldersFound). */
+export interface LinkPair { job: Job; folder: Folder; subfolders?: Record<string, string> }
+
 /**
  * Links each job to the folder chosen for it, as one change, with the template subfolders found in
  * it then (subfoldersFound), so a subfolder renamed in the template later still finds its folder.
- * Nothing is made in Dropbox.
+ * Nothing is made in Dropbox. All or none: see linkExistingJobs for the ones that still can be.
  */
-export function linkJobFolders(db: FilesDb, pairs: { job: Job; folder: Folder; subfolders?: Record<string, string> }[]): FilesDb {
+export function linkJobFolders(db: FilesDb, pairs: LinkPair[], now = new Date().toISOString()): FilesDb {
   if (!pairs.length || whyNotLinkJobFolders(db, pairs)) return db;
-  const made = pairs.map(({ job, folder, subfolders }): RecordFolder => ({ id: recordFolderId(jobRef(job)), of: jobRef(job), provider: 'dropbox', folderId: folder.id, lastPath: folder.path, subfolders: subfolders ?? {} }));
+  const made = pairs.map(({ job, folder, subfolders }): RecordFolder => ({ id: recordFolderId(jobRef(job)), of: jobRef(job), provider: 'dropbox', folderId: folder.id, lastPath: folder.path, subfolders: subfolders ?? {}, linked: now }));
   return describedAs({ ...db, recordFolders: [...db.recordFolders, ...made] }, pairs.length === 1 ? `Linked ${pairs[0].job.name} to the Dropbox folder ${pairs[0].folder.path}` : `Linked ${plural(pairs.length, 'job')} to their Dropbox folders`);
+}
+
+/** What linkExistingJobs did: the data after it, the pairs it linked, and why each other one wasn't. */
+export interface Linked<P extends LinkPair = LinkPair> { db: FilesDb; linked: P[]; refused: { pair: P; why: string }[] }
+
+/**
+ * Links the jobs that can still be linked to the folders chosen for them, as one change, and says
+ * why each other one can't: the data can change while the chosen folders are read (someone links
+ * one of the jobs, or gives one of the folders to another job), and the rest still go in.
+ */
+export function linkExistingJobs<P extends LinkPair>(db: FilesDb, pairs: P[], now?: string): Linked<P> {
+  const linked: P[] = [];
+  const refused: { pair: P; why: string }[] = [];
+  for (const pair of pairs) {
+    const why = whyNotLinkJobFolders(db, [...linked, pair]);
+    if (why) refused.push({ pair, why });
+    else linked.push(pair);
+  }
+  return { db: linked.length ? linkJobFolders(db, linked, now) : db, linked, refused };
+}
+
+/** The words for what Link existing jobs saved: `note` when every job was linked, else `problem`, saying what was linked and why each other one wasn't. `unread`: folders that couldn't be read, each "name: reason". */
+export function linkReport(done: Pick<Linked, 'linked' | 'refused'>, unread: string[]): { note: string; problem: string } {
+  const head = done.linked.length ? `Linked ${plural(done.linked.length, 'job')}.` : 'Nothing was linked.';
+  if (!done.refused.length && !unread.length) return { note: `${head} Missing subfolders can be made from each job's Files tab.`, problem: '' };
+  const refused = done.refused.length ? ` ${done.linked.length ? 'Not linked: ' : ''}${done.refused.map((r) => r.why).join(' ')}` : '';
+  const notRead = unread.length ? ` These folders couldn't be read, so their jobs weren't linked: ${unread.join('; ')}` : '';
+  return { note: '', problem: `${head}${refused}${notRead}` };
 }

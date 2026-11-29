@@ -13,6 +13,8 @@ import { changeToUndo, planUndo } from '../src/core/history/undo';
 import type { ResolvedEntry } from '../src/core/history/source';
 import type { Db } from '../src/data';
 import * as F from '../src/plugins/files/files';
+import * as JF from '../src/plugins/files/folders';
+import { folderCheck, ignoreFinding } from '../src/plugins/files/check';
 import type { FileRef, FilesDb } from '../src/plugins/files/types';
 import type { FileChange } from '../src/files-server/api';
 import type { RecordRef } from '../src/core/notes/types';
@@ -213,6 +215,61 @@ const tagLinkRecords = fileRecords;
       && (what.includes('Permit') ? onNew.tags.includes('tag-permit') : onNew.links.includes(`jobs:${B.id}`)),
       `Ben ${what} while Ana relinks, ${order[1] === 'ana' ? 'Ana' : 'Ben'} saves last: the row reads ${entry?.file.name}, missing since ${ref?.missing?.since} with the new file as the candidate (${offered || 'relink offered'}), and relinking moves Ben's change too (new file: tags [${onNew.tags}], links [${onNew.links}])`);
   }
+}
+
+// Two jobs at one address (the template names their folders the same), and two people press Make
+// folder on them at the same moment. Each browser's list of other jobs' folders is stale, so the
+// Files service makes the folder for one and hands the same folder to the other, and both links are
+// saved: different record ids, so the sync keeps both. That isn't prevented (the sync has no
+// transactions). Both jobs' Files tabs say so, one job keeps the folder by a rule both browsers
+// agree on, and only the other is offered a folder of its own, made when someone presses it. Then
+// no two jobs' records point at one folder.
+{
+  const t = JF.jobTemplate(start)!;
+  const twin = { ...jobB, address: jobA.address };
+  const twins: FilesDb = { ...start, jobs: start.jobs.map((j) => (j.id === twin.id ? twin : j)) };
+  const name = JF.folderName(t, jobA);
+  const reply = (id: string, made: boolean) => ({ folder: { id, name, path: `/Jobs/${name}` }, made, subfolders: t.subfolders.map((s) => ({ key: s.id, folder: { id: `${id}-${s.id}`, name: s.name, path: `/Jobs/${name}/${s.name}` }, made })) });
+  const sharing = (d: FilesDb) => {
+    const linked = d.recordFolders.filter((f) => f.of.collection === 'jobs').map((f) => f.folderId);
+    return linked.length - new Set(linked).size;
+  };
+  const tab = (d: FilesDb, job: typeof jobA) => {
+    const share = JF.folderShare(d, job);
+    return folderCheck(JF.jobFolderOf(d, job), t, { state: 'listed', folder: reply('id:shared', false).folder, root: 'jobs', entries: [], ...(share ? { sharedWith: share.other.name, keepsShared: share.keeps } : {}) }, []).find((f) => f.kind === 'shared');
+  };
+  const lower = jobA.id < twin.id ? jobA : twin;
+  const at = '2026-11-29T10:00:00.000Z', later = '2026-11-29T10:00:00.001Z';
+  const cases: [string, [string, string], typeof jobA][] = [['Ana a moment before Ben', [at, later], jobA], ['Ben a moment before Ana', [later, at], twin], ['at the same millisecond', [at, at], lower]];
+  for (const [when, [anaAt, benAt], keeps] of cases) for (const order of [['ana', 'ben'], ['ben', 'ana']] as const) {
+    const label = `${when}, ${order[1] === 'ana' ? 'Ana' : 'Ben'} saves last`;
+    const save = { ana: (d: FilesDb) => JF.saveJobFolder(d, jobA, reply('id:shared', true), anaAt), ben: (d: FilesDb) => JF.saveJobFolder(d, twin, reply('id:shared', false), benAt) };
+    const { end } = await race(twins, [order[0], save[order[0]]], [order[1], save[order[1]]]);
+    check(sharing(end) === 1, `${label}: both links are saved, one folder for two jobs (the race isn't prevented)`);
+    const other = keeps.id === jobA.id ? twin : jobA;
+    const [mine, theirs] = [tab(end, keeps), tab(end, other)];
+    check(mine?.kind === 'shared' && mine.with === other.name && mine.keeps === true && theirs?.kind === 'shared' && theirs.with === keeps.name && theirs.keeps === false,
+      `${label}: both Files tabs say so and name the other job; ${keeps.name} keeps the folder (${mine && 'keeps' in mine ? mine.keeps : '?'} / ${theirs && 'keeps' in theirs ? theirs.keeps : '?'})`);
+    check(!!theirs && ignoreFinding(end, other, theirs) === end, `${label}: it can't be ignored`);
+    check(!JF.otherJobsFolders(end, keeps).includes('id:shared') && JF.otherJobsFolders(end, other).includes('id:shared') && JF.folderOwner(end, 'id:shared')?.id === keeps.id,
+      `${label}: ${keeps.name} can still make its missing folders in it; ${other.name}'s requests name it as another job's`);
+    // the way out, on the other job's tab: a folder of its own, named with its own name, made only when pressed
+    const own = JF.distinctFolderName(end, t, other, [name], '/Jobs');
+    const req = JF.jobFolderRequest(t, other, JF.jobFolderOf(end, other), true, { others: JF.otherJobsFolders(end, other), name: own });
+    check(own === `${name} - ${other.name}` && req.name === own && !req.folder && !!req.others?.includes('id:shared'), `${label}: the way out asks for “${own}”, never the shared folder`);
+    const made = { folder: { id: 'id:own', name: own, path: `/Jobs/${own}` }, made: true, subfolders: [] };
+    const after = (await race(end, [order[1], (d) => JF.saveJobFolder(d, other, made)], [order[0], (d) => d])).end;
+    check(sharing(after) === 0 && JF.jobFolderOf(after, keeps)?.folderId === 'id:shared' && JF.jobFolderOf(after, other)?.folderId === 'id:own' && !tab(after, keeps) && !tab(after, other),
+      `${label}: after the way out no two records point at one folder (${after.recordFolders.map((f) => `${f.of.id}→${f.folderId}`).join(', ')}), ${keeps.name}'s link is untouched, and neither tab reports it`);
+  }
+  // links saved before they were timed (shared before #99): the lower job id keeps it, in every browser
+  const old = (job: typeof jobA) => ({ id: JF.recordFolderId({ collection: 'jobs', id: job.id }), of: { collection: 'jobs', id: job.id }, provider: 'dropbox' as const, folderId: 'id:shared', lastPath: `/Jobs/${name}`, subfolders: {} });
+  for (const recs of [[old(jobA), old(twin)], [old(twin), old(jobA)]]) {
+    const d: FilesDb = { ...twins, recordFolders: recs };
+    check(JF.folderOwner(d, 'id:shared')?.id === lower.id && JF.folderShare(d, lower)?.keeps === true && JF.folderShare(d, lower.id === jobA.id ? twin : jobA)?.keeps === false, `untimed links, in either order: ${lower.name} (the lower job id) keeps the folder`);
+  }
+  const mixed: FilesDb = { ...twins, recordFolders: [{ ...old(lower), linked: at }, old(lower.id === jobA.id ? twin : jobA)] };
+  check(JF.folderShare(mixed, lower)?.keeps === false, 'a timed link and an untimed one: the untimed one was linked before links were timed, so it keeps the folder');
 }
 
 check(tagLinkRecords === 0, `no tag or link change wrote a file record (${tagLinkRecords} after all the races)`);

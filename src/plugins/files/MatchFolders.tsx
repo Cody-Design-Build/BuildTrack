@@ -4,7 +4,7 @@
 // chosen folder is read for the template subfolders already in it, which are stored with the link,
 // and the missing ones are made from the job's Files tab. A folder another job has is never offered,
 // and refused with that job's name. Owners and admins.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link2 } from 'lucide-react';
 import { Modal } from '../../components/Page';
 import { useStoreOf } from '../../store';
@@ -12,7 +12,7 @@ import { plural } from '../../model';
 import type { Folder } from '../../files-server/api';
 import { askFiles } from './client';
 import { subfoldersOf } from './JobFolder';
-import { linkJobFolders, suggestFolders, whyNotLinkJobFolders, type MatchReason, type Suggestion } from './folders';
+import { linkExistingJobs, linkReport, suggestFolders, whyNotLinkJobFolders, type MatchReason, type Suggestion } from './folders';
 import type { FilesDb, FolderTemplate } from './types';
 
 const WHY: Record<MatchReason, string> = { template: "the template's name for it", name: "the job's name", address: "the job's address" };
@@ -31,6 +31,9 @@ export function MatchFolders({ template }: { template: FolderTemplate }) {
 
 function MatchDialog({ template, onClose }: { template: FolderTemplate; onClose: (note?: string) => void }) {
   const { db, update } = useStoreOf<FilesDb>();
+  // the data as it is now, for after the folders are read: someone may link a job or a folder meanwhile
+  const latest = useRef(db);
+  latest.current = db;
   const [found, setFound] = useState<{ jobs: Folder; folders: Folder[]; suggestions: Suggestion[] }>();
   const [problem, setProblem] = useState('');
   const [chosen, setChosen] = useState<Record<string, string>>({});
@@ -85,9 +88,12 @@ function MatchDialog({ template, onClose }: { template: FolderTemplate; onClose:
       }
     }
     setReading('');
-    if (read.length) update((d) => linkJobFolders(d, read));
-    if (unread.length) return setProblem(`Linked ${plural(read.length, 'job')}. These folders couldn't be read, so their jobs weren't linked: ${unread.join('; ')}`);
-    onClose(`Linked ${plural(read.length, 'job')}. Missing subfolders can be made from each job's Files tab.`);
+    // only what can still be linked, and the words say what was and why the rest wasn't
+    const done = linkExistingJobs(latest.current, read);
+    if (done.linked.length) update((d) => linkExistingJobs(d, done.linked).db);
+    const said = linkReport(done, unread);
+    if (said.problem) return setProblem(said.problem);
+    onClose(said.note);
   };
   const suggested = found?.suggestions.filter((s) => s.folder).length ?? 0;
 

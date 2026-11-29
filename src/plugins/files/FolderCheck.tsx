@@ -12,7 +12,7 @@ import type { Job } from '../../data';
 import { plural } from '../../model';
 import { filesOn, subjectOf, unlinkFiles, type FileEntry } from './files';
 import { useFileEntries } from './useFileEntries';
-import { findingWords, folderCheck, ignoredKeys, ignoreFinding, rootWords, sharedWith, summary, UNIGNORABLE, unignoreFinding, useAsSubfolder, type Finding, type Listing } from './check';
+import { findingWords, folderCheck, ignoredKeys, ignoreFinding, rootWords, summary, UNIGNORABLE, unignoreFinding, useAsSubfolder, withShare, type Finding, type Listing } from './check';
 import type { FileRef, FilesDb, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 import { dropboxWebUrl, folderOfPath } from './dropbox';
 import { FilePanel } from './FilePanel';
@@ -27,17 +27,23 @@ export function useJobDropboxFiles(job: Job): { entries: FileEntry[]; refs: File
 /**
  * The check of a job's folder, under its path on the Files tab. `listing` is what the tab listed
  * (undefined while it lists); a folder no longer in the chosen folders is the tab's own notice.
- * `onMake` makes the template's missing folders, leaving out the ones in `skip` (ignored).
+ * `onMake` makes the template's missing folders, leaving out the ones in `skip` (ignored). When the
+ * folder is also another job's and that job keeps it, `own` is the folder of its own this job is
+ * offered (its name, or why there is none), which `onMakeOwn` makes; the missing folders aren't
+ * offered then, since they would go in the other job's folder.
  */
-export function FolderCheck({ job, folder, template, listing, busy, onMake }: { job: Job; folder: RecordFolder; template?: FolderTemplate; listing?: Listing; busy: boolean; onMake: (skip: string[]) => void }) {
+export function FolderCheck({ job, folder, template, listing, busy, onMake, own, onMakeOwn }: {
+  job: Job; folder: RecordFolder; template?: FolderTemplate; listing?: Listing; busy: boolean; onMake: (skip: string[]) => void;
+  own?: { name: string; why: string }; onMakeOwn: (name: string) => void;
+}) {
   const { db, update } = useStoreOf<FilesDb>();
   const notable = useNotable();
   const { entries, refs, links } = useJobDropboxFiles(job);
   const [shown, setShown] = useState('');
   const [panel, setPanel] = useState(false);
   if (!listing || listing.state === 'gone') return null;
-  const shared = sharedWith(db, job);
-  const findings = folderCheck(folder, template, listing.state === 'listed' && shared ? { ...listing, sharedWith: shared } : listing, refs);
+  const findings = folderCheck(folder, template, withShare(db, job, listing), refs);
+  const away = findings.some((f) => f.kind === 'shared' && !f.keeps);
   const ignoredSet = ignoredKeys(db, job);
   const isIgnored = (f: Finding) => !UNIGNORABLE.has(f.kind) && ignoredSet.has(f.key);
   const open = findings.filter((f) => !isIgnored(f));
@@ -57,14 +63,14 @@ export function FolderCheck({ job, folder, template, listing, busy, onMake }: { 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="text-sm font-semibold">Folder check</h3>
         <span className="min-w-[11rem] grow basis-40 text-xs text-muted-foreground">{open.length ? `${plural(open.length, 'thing')} ${open.length === 1 ? "doesn't" : "don't"} fit the template` : 'Everything fits the template.'}</span>
-        {missingSubs.length > 0 && (
+        {missingSubs.length > 0 && !away && (
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onMake(skip)}><FolderPlus size={14} /> {busy ? 'Making…' : missingSubs.length === 1 ? `Make ${missingSubs[0].name}` : 'Make missing folders'}</button>
         )}
       </div>
       {open.length > 0 && (
         <ul aria-label="What doesn't fit" className="flex flex-col divide-y rounded-md border">
           {open.map((f) => (
-            <FindingRow key={f.key} f={f} missingSubs={missingSubs} onIgnore={() => ignore(f)} onUseAs={useAs} onOpen={(ref) => (setShown(ref), setPanel(true))} canUnlink={(ref) => !!links.get(ref)} onUnlink={unlink} />
+            <FindingRow key={f.key} f={f} missingSubs={missingSubs} onIgnore={() => ignore(f)} onUseAs={useAs} onOpen={(ref) => (setShown(ref), setPanel(true))} canUnlink={(ref) => !!links.get(ref)} onUnlink={unlink} own={own} busy={busy} onMakeOwn={onMakeOwn} />
           ))}
         </ul>
       )}
@@ -105,7 +111,9 @@ function headline(f: Finding): string {
 function advice(f: Finding): string {
   switch (f.kind) {
     case 'outside-jobs': return 'Move it into Jobs in Dropbox. The job keeps its folder wherever it is.';
-    case 'shared': return 'Two jobs never share a folder: link or make another folder for one of them.';
+    case 'shared': return f.keeps
+      ? `Two jobs never share a folder. This job keeps it, and ${f.with}'s Files tab offers that job a folder of its own. Nothing in the folder is moved.`
+      : `Two jobs never share a folder. ${f.with} keeps this one, so this job gets a folder of its own. Nothing is moved: files already in this folder stay there, and can be moved into the new one in Dropbox.`;
     case 'extra-folder': return 'Move what it holds into a template folder in Dropbox, or use it as a missing one.';
     case 'loose-file':
       if (!f.suggest) return 'Move it into the template folder it belongs in, in Dropbox.';
@@ -115,9 +123,10 @@ function advice(f: Finding): string {
   }
 }
 
-function FindingRow({ f, missingSubs, onIgnore, onUseAs, onOpen, canUnlink, onUnlink }: {
+function FindingRow({ f, missingSubs, onIgnore, onUseAs, onOpen, canUnlink, onUnlink, own, busy, onMakeOwn }: {
   f: Finding; missingSubs: TemplateFolder[]; onIgnore: () => void; onUseAs: (sub: TemplateFolder, f: Extract<Finding, { kind: 'extra-folder' }>) => void;
   onOpen: (ref: string) => void; canUnlink: (ref: string) => boolean; onUnlink: (ref: string) => void;
+  own?: { name: string; why: string }; busy: boolean; onMakeOwn: (name: string) => void;
 }) {
   const [as, setAs] = useState('');
   const words = advice(f);
@@ -138,6 +147,7 @@ function FindingRow({ f, missingSubs, onIgnore, onUseAs, onOpen, canUnlink, onUn
         <div className="break-words">{headline(f)}</div>
         {f.kind === 'outside-jobs' && <div className="break-all text-xs text-muted-foreground">{f.folder.path}</div>}
         {words && <div className="text-xs text-muted-foreground">{words}</div>}
+        {f.kind === 'shared' && !f.keeps && own && !own.name && <div className="text-xs text-muted-foreground">{own.why}</div>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {f.kind === 'extra-folder' && missingSubs.length > 0 && (
@@ -152,6 +162,9 @@ function FindingRow({ f, missingSubs, onIgnore, onUseAs, onOpen, canUnlink, onUn
             </select>
             <button type="submit" className="btn btn-sm" disabled={!as}><Link2 size={14} /> Use</button>
           </form>
+        )}
+        {f.kind === 'shared' && !f.keeps && own?.name && (
+          <button type="button" className="btn btn-sm primary h-auto max-w-full whitespace-normal break-words text-left" disabled={busy} onClick={() => onMakeOwn(own.name)}><FolderPlus size={14} /> {busy ? 'Making…' : `Make “${own.name}”`}</button>
         )}
         {f.kind === 'missing-file' && <button type="button" className="btn btn-sm" aria-label={`Open “${f.ref.name}”`} onClick={() => onOpen(f.ref.id)}>Open</button>}
         {f.kind === 'missing-file' && canUnlink(f.ref.id) && <button type="button" className="btn btn-sm" aria-label={`Unlink “${f.ref.name}”`} onClick={() => onUnlink(f.ref.id)}><Unlink size={14} /> Unlink</button>}

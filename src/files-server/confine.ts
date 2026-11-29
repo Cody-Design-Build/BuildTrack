@@ -56,6 +56,9 @@ export function inside(roots: readonly Resolved[], pathLower: string | null | un
   return best?.kind;
 }
 
+/** Whether `pathLower` is a chosen folder itself, not just inside one. */
+export const isChosen = (roots: readonly Resolved[], pathLower: string | null | undefined) => typeof pathLower === 'string' && roots.some((r) => r.pathLower === pathLower);
+
 /** An item by id, or null when Dropbox has nothing there for this account. Anything else Dropbox says is thrown. */
 export async function lookup(s: Session, id: string): Promise<Meta | null> {
   try {

@@ -12,17 +12,19 @@ import type { RecordRef } from '../../core/notes/types';
 import { describedAs } from '../../core/history/described';
 import { plural } from '../../model';
 import { CHECK_MAX, type CheckReply, type DropboxEntry, type DropboxFile, type Folder, type FolderLook, type RootKind } from '../../files-server/api';
-import { folderOwner, jobFolderOf, recordFolderId, subfolderStates } from './folders';
+import { folderOwner, folderShare, jobFolderOf, recordFolderId, subfolderStates } from './folders';
 import type { FileRef, FilesDb, FolderIgnore, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 
 /**
  * What Dropbox showed of a job's folder: `listed`, where it is now, the chosen folder it is in
- * (`root`) and what is directly in it (`more` when that was only the first part); `gone`, refused
- * as outside the chosen folders (moved out, or deleted: the two look the same); or `none`, the job
- * has no folder, with the folder in Jobs that fits it, if one does (suggestFolders).
+ * (`root`) and what is directly in it (`more` when that was only the first part), and the other job
+ * whose folder it also is, if any (`sharedWith`, and `keepsShared` when this job keeps it:
+ * folderShare); `gone`, refused as outside the chosen folders (moved out, or deleted: the two look
+ * the same); or `none`, the job has no folder, with the folder in Jobs that fits it, if one does
+ * (suggestFolders).
  */
 export type Listing =
-  | { state: 'listed'; folder: Folder; root: RootKind; entries: DropboxEntry[]; more?: boolean; sharedWith?: string }
+  | { state: 'listed'; folder: Folder; root: RootKind; entries: DropboxEntry[]; more?: boolean; sharedWith?: string; keepsShared?: boolean }
   | { state: 'gone' }
   | { state: 'none'; suggestion?: Folder; taken?: Taken };
 
@@ -33,7 +35,7 @@ export interface Taken { folder: Folder; job: string }
 export type Finding =
   | { kind: 'no-folder'; key: 'no-folder'; suggestion?: Folder; taken?: Taken }
   | { kind: 'gone'; key: 'gone' }
-  | { kind: 'shared'; key: 'shared'; with: string }
+  | { kind: 'shared'; key: 'shared'; with: string; keeps: boolean }
   | { kind: 'outside-jobs'; key: 'outside-jobs'; folder: Folder; root: RootKind }
   | { kind: 'partial'; key: 'partial' }
   | { kind: 'missing-subfolder'; key: string; sub: TemplateFolder }
@@ -57,7 +59,7 @@ export function folderCheck(folder: RecordFolder | undefined, template: FolderTe
   }
   if (listing.state !== 'listed') return [{ kind: 'gone', key: 'gone' }, ...missing];
   const out: Finding[] = [];
-  if (listing.sharedWith) out.push({ kind: 'shared', key: 'shared', with: listing.sharedWith });
+  if (listing.sharedWith) out.push({ kind: 'shared', key: 'shared', with: listing.sharedWith, keeps: !!listing.keepsShared });
   if (listing.root !== 'jobs') out.push({ kind: 'outside-jobs', key: 'outside-jobs', folder: listing.folder, root: listing.root });
   if (listing.more) out.push({ kind: 'partial', key: 'partial' });
   const states = template ? subfolderStates(template, folder, listing.entries) : [];
@@ -148,11 +150,15 @@ export function summary(findings: Finding[]): string {
   return parts.join(', ');
 }
 
-/** Another job whose folder this job's folder also is (saved before two jobs were kept from sharing one), if any. */
+/** The name of another job whose folder this job's folder also is, if any (folderShare: linked by two people at once, or saved before two jobs were kept from sharing one). */
 export function sharedWith(db: Pick<FilesDb, 'recordFolders' | 'jobs'>, job: Pick<Job, 'id'>): string | undefined {
-  const mine = jobFolderOf(db, job);
-  const other = mine && db.recordFolders.find((f) => f.of.collection === 'jobs' && f.of.id !== job.id && f.folderId === mine.folderId && db.jobs.some((j) => j.id === f.of.id));
-  return other && db.jobs.find((j) => j.id === other.of.id)?.name;
+  return folderShare(db, job)?.other.name;
+}
+
+/** The listing as the check reads it, with the other job whose folder it also is and whether this job keeps it. */
+export function withShare(db: Pick<FilesDb, 'recordFolders' | 'jobs'>, job: Pick<Job, 'id'>, listing: Listing): Listing {
+  const share = listing.state === 'listed' ? folderShare(db, job) : undefined;
+  return listing.state === 'listed' && share ? { ...listing, sharedWith: share.other.name, keepsShared: share.keeps } : listing;
 }
 
 // ── Ignoring a finding ─────────────────────────────────────────────────────────────────────
