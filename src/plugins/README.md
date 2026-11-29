@@ -123,7 +123,7 @@ page, a job's Documents tab and the Documents on a person's or company's page li
 
 **sources/v1** (`DataSource`, `src/core/documents/data.ts`): named data a company's own document
 pages can show, worked out by the rules of whoever knows the facts. Budgets offers `scope_by_area`,
-`allowances`, `payment_schedule` and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
+`allowances`, `payment_schedule`, `agreement_price` and `contract_summary`, Invoices `billing_summary`, Jobs `job_summary`, Schedule
 `schedule_milestones`, and core `signatures`. Each says what it holds in `fields` (text, a list of
 rows or a group) and returns exactly that, every value a string already formatted the way documents
 format it, so a template never formats or computes. `build(db, at)` is given the job and, when

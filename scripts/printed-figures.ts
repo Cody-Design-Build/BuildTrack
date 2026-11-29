@@ -120,7 +120,10 @@ function figuresOf(db: Db, today: string, plugins: Plugin[]): Figures[] {
   const unpaid = new Set(unpaidInvoices(db).map((w) => w.id));
   const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
   const refs = documentRefs(db, kinds);
-  const all = dataSources(plugins);
+  // agreement_price was added after the fixture's base: it repeats figures the proposal's or change
+  // order's own document prints (pinned through that document here; scripts/documents.test.ts checks
+  // they are equal), so it is left out rather than making every budget's fingerprint new.
+  const all = dataSources(plugins).filter((s) => s.id !== 'agreement_price');
   const sources = (at: ReturnType<typeof dataAt>): Figure[] => all.flatMap((src) => {
     const out: Figure[] = [];
     textsIn(src.build(db, at), src.id, out);

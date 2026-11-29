@@ -6,13 +6,29 @@ This agreement is between {{company.name}} ("the Contractor") and {{customer.nam
 
 ## The work
 
-The Contractor will do the work described in the approved proposal and change orders below, at {{job.address}}.
+The Contractor will do the work described in the documents listed below, at {{job.address}}.
 
 ## Price
 
+{{#agreement_price}}
+
+The contract price is {{agreement_price.total}}. It is made up of the following.
+
+{{/agreement_price}}
+
+{{block agreement_price}}
+
+{{^agreement_price}}
+
 The contract price is {{contract_summary.total}}. It is made up of the following.
 
+{{/agreement_price}}
+
+{{^agreement_price}}
+
 {{block contract_summary}}
+
+{{/agreement_price}}
 
 {{#payment_schedule}}
 

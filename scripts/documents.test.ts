@@ -191,7 +191,23 @@ function unlike(schema: FieldSchema, value: unknown, at = ''): string[] {
 
 const sources = dataSources(PLUGIN_BASES);
 const source = (id: string) => sources.find((s) => s.id === id)!;
-check('the sources are signatures, scope by area, allowances, payment schedule, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['allowances', 'billing_summary', 'contract_summary', 'job_summary', 'payment_schedule', 'schedule_milestones', 'scope_by_area', 'signatures']));
+check('the sources are signatures, scope by area, allowances, payment schedule, agreement price, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['agreement_price', 'allowances', 'billing_summary', 'contract_summary', 'job_summary', 'payment_schedule', 'schedule_milestones', 'scope_by_area', 'signatures']));
+{
+  // agreement_price: what signing a proposal or change order agrees to, the figures its own document prints
+  const wrong: string[] = [];
+  let changeOrders = 0;
+  for (const b of db.budgets) {
+    const ref = documentRefs(db, kinds, { jobId: b.jobId }).find((r) => r.collection === 'budgets' && r.id === b.id)!;
+    const out = source('agreement_price').build(db, dataAt(db, kinds, b.jobId, ref)) as { amount: string; previously_approved: string; total: string; earlier: unknown[] } | undefined;
+    const totals = budgetDocument(db, b).totals;
+    const grand = money(totals.find((t) => t.grand)!.amount, true);
+    if (b.kind === 'Change Order') changeOrders++;
+    const before = totals.find((t) => t.label === 'Previously approved');
+    if (!out || out.total !== grand || (before ? out.previously_approved !== money(before.amount, true) : out.previously_approved !== '' || out.earlier.length)) wrong.push(`${b.id}: ${JSON.stringify(out)} against ${grand}`);
+  }
+  check(`agreement_price equals what each proposal and change order prints as its total and previously approved (${db.budgets.length} budgets, ${changeOrders} change orders), approved or not`, changeOrders > 0 && !wrong.length, wrong.slice(0, 3).join(' | '));
+  check('agreement_price needs a proposal or change order', source('agreement_price').build(db, dataAt(db, kinds, db.jobs[0].id)) === undefined);
+}
 check('source ids are unique, lowercase words joined by underscores', new Set(sources.map((s) => s.id)).size === sources.length && sources.every((s) => /^[a-z]+(_[a-z]+)*$/.test(s.id)));
 
 /** Every place a page can be drawn on the sample data: each job alone, and with each of its documents. */
