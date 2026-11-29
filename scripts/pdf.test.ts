@@ -635,6 +635,8 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const none = version(Object.fromEntries(Object.entries(kit).filter(([p]) => !p.startsWith('layouts/'))));
   check(!own.problems.length && menu(own.bundle, 'proposal') === 'Cover + proposal' && !menu(own.bundle, 'change-order') && menu(none.bundle, 'proposal') === 'Proposal + contract',
     `a version with a layout of its own offers only it ("${menu(own.bundle, 'proposal')}", none for change orders); one without layouts offers Standard's ("${menu(none.bundle, 'proposal')}")`, JSON.stringify(own.problems));
+}
+
 // ---- Agents preview the document templates as page images (preview_bundle, src/documents/server/preview.ts) ----
 {
   const server = http.createServer(async (req, res) => {
