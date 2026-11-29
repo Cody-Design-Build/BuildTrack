@@ -192,7 +192,7 @@ function Gone({ entry, onShow }: { entry: FileEntry; onShow?: (ref: string) => v
   return (
     <div className="space-y-3">
       <div className="card b-empty">
-        <p>{facts?.missing ? 'Missing in Dropbox.' : 'This file isn\'t in the chosen Dropbox folders any more.'} {where} It was deleted there, or moved out of the folders BuildTrack shows. Its tags and links are kept.</p>
+        <p>{facts?.missing ? '' : 'This file isn\'t in the chosen Dropbox folders any more. '}{where} It was deleted there, or moved out of the folders BuildTrack shows. Its tags and links are kept.</p>
       </div>
       {facts?.missing?.candidate && <SameFile entry={entry} candidate={facts.missing.candidate} onShow={onShow} />}
     </div>

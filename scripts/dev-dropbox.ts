@@ -16,6 +16,7 @@
 //   {"replace": "/Jobs/…/a.pdf"}             saved anew: same name and folder, a new id
 //   {"expire": true}                         every change-feed cursor expires (409 reset)
 //   {"reset": true}                          back to the start
+// GET /__dev/dropbox reads who requests are signed in as, and how many times each operation was asked for.
 // Connecting goes the whole way round: Connect sends the browser to /__dev/dropbox/authorize (the
 // fake's stand-in for Dropbox's page), which allows the app and returns through the callback.
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
@@ -56,7 +57,7 @@ function account(): FakeAccount {
   return { account_id: 'dbid:AADevOffice', name: 'Acme Office', email: 'office@example.com', rootNs: '9001', homeNs: '9001', homePath: '', items };
 }
 
-interface World { dbx: FakeDropbox; sb: FakeSupabase; as: Role; ready: Promise<void> }
+interface World { dbx: FakeDropbox; sb: FakeSupabase; as: Role; ready: Promise<void>; asked: Record<string, number> }
 let world: World | undefined;
 
 const env = (dbx: FakeDropbox): FilesEnv => ({
@@ -89,7 +90,7 @@ function start(origin: string): World {
   const acct = dbx.add(account());
   const sb: FakeSupabase = new FakeSupabase((fn) => (fn === 'company_team' ? ROLES.map((r) => ({ user_id: `u-${r}`, email: `${r}@example.com`, role: r, since: '2026-01-01', pending: false, expires_at: null })) : null));
   for (const r of ROLES) sb.roles.set(`${COMPANY}:u-${r}`, r);
-  const w: World = { dbx, sb, as: 'owner', ready: Promise.resolve() };
+  const w: World = { dbx, sb, as: 'owner', ready: Promise.resolve(), asked: {} };
   w.ready = (async () => {
     const begun = (await (await ask(w, origin, { op: 'start' })).json()) as { url: string };
     const back = dbx.authorize(begun.url, acct.account_id);
@@ -110,6 +111,8 @@ export async function devFiles(request: Request): Promise<Response> {
   const w = world;
   await w.ready;
   if (url.pathname === '/api/files') {
+    const op = String(((await request.clone().json().catch(() => ({}))) as { op?: unknown }).op ?? '');
+    w.asked[op] = (w.asked[op] ?? 0) + 1;
     const res = await handleFilesRequest(request, env(w.dbx), deps(w));
     if (res.ok && res.headers.get('content-type')?.includes('json')) {
       // Connect points at Dropbox's own page: here, at the fake's stand-in for it
@@ -132,7 +135,7 @@ export async function devFiles(request: Request): Promise<Response> {
       if (body.reset) {
         world = start(url.origin);
         await world.ready;
-        return reply(200, { as: world.as });
+        return reply(200, { as: world.as, asked: world.asked });
       }
       if (body.as && ROLES.includes(body.as)) w.as = body.as;
       if (body.unlink) w.dbx.unlink(acct.account_id);
@@ -148,7 +151,7 @@ export async function devFiles(request: Request): Promise<Response> {
         return reply(400, { error: e instanceof Error ? e.message : String(e) });
       }
     }
-    return reply(200, { as: w.as });
+    return reply(200, { as: w.as, asked: w.asked });
   }
   return reply(404, { error: 'not_found' });
 }

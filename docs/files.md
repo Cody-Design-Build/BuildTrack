@@ -44,6 +44,18 @@ On a bill, a bid package or a bid, **Link from Files** sits beside Attach files 
 
 A proposal's signed copy is always uploaded, never linked. It is the record of what the customer agreed to, and a Dropbox file can be changed, replaced or deleted by anyone with access to it there. A signed copy that holds a linked file anyway (written by hand or by an early build) still shows its name, reads "In Dropbox" and opens from Dropbox.
 
+### Fresh names: renames, moves and deletes
+
+People rename, move and delete files in Dropbox, and save files anew. When someone opens Files or a job's Files tab, the app asks `/api/files` for `changes` with every tagged or linked Dropbox file (its id and the path it was last seen at), the ones on screen first, and writes what came back with `applyChanges` (`src/plugins/files/files.ts`) through the normal store. At most once a minute per company in a browser, and never in a browser-only run. `applyChanges` writes only facts that changed, never tags or links, so the same answer applied twice, or by two people at once, writes nothing the second time.
+
+The server (`src/files-server/feed.ts`) keeps one recursive cursor per chosen folder and reads `list_folder/continue` at most once a minute per connection, at most 5 pages a folder per request; the rest waits for the next request. A file the feed shows by id gets its new name and path. A deletion carries only a path, and a rename looks like a deletion plus a file with the same id at the new path, so a deletion never marks a file missing by itself: every file at or under a deleted path, or with another file now at its path, is looked up by id, and only one found in no chosen folder is reported `gone`. A file moved out of the chosen folders appears in the feed only as a deletion; the lookup finds it outside and it is reported exactly as a deleted one, with nothing about where it went. When a chosen folder can't be reached, nothing is reported gone.
+
+A `gone` file's `fileRef` gets `missing: { since }` and keeps where it was last seen; lists show "Missing in Dropbox, last seen in …", and its tags and links stay. If it comes back (restored, or moved back in), the mark clears. When a different file now sits at its last path (same name, same folder: an app that saves by writing a new file), the reply names it as `candidate` and the panel asks **Is this the same file?**. Yes moves every tag and link to the new id in one change (History: "Moved the tags and links of … to the file now in its place in …", undoable), and leaves nothing under the old id. Never automatic.
+
+The cursors live in the function instance's memory, by connection, never in the database or a reply. Members ask for changes, and only owners and admins can write the connection row, so a cursor could only live in a record members write: a History entry and a sync to every browser behind each read, every old cursor kept in History, and a cursor any member could choose (Dropbox ties a cursor to the app and account, so a forged one could at worst replay changes or read a folder no longer chosen, whose entries the server drops). A cold instance starts fresh cursors with `list_folder/get_latest_cursor` and looks files up by id instead, at most 100 a request, on-screen files first. A file counts as covered by the feed only after it has been looked up, or seen in the feed, since its cursor started. An expired cursor (409 `reset`) starts its folder over the same way.
+
+Facts the app got from a request are lost if the browser closes before saving them; the file's panel still looks it up by id when opened, and the next cold start checks every file again.
+
 ### Connection health
 
 - `status` says when Dropbox refuses the connection (`problem.fix: "reconnect"`), when the server's own settings are at fault (`"server"`), or has passing trouble (`"retry"`). The Files page shows **Dropbox is no longer connected** with Dropbox's sentence to everyone, and no folder list; owners and admins get **Connect again**. The other two show their sentence with **Try again**.
@@ -112,8 +124,9 @@ BuildTrack does not use PKCE. Dropbox's OAuth guide offers the `code_verifier` t
 | `file` | any member | One item's facts by id |
 | `thumbnails` | any member | Up to 25 ids, each checked first (or recently shown as inside), `small` (`w128h128`) or `large` (`w960h640`), from `get_thumbnail_batch` on the content host for those inside. Base64 JPEG |
 | `link` | any member | A temporary link (`get_temporary_link`, about 4 hours) to a file |
+| `changes` | any member | Up to 5,000 `{ id, path }` of tagged or linked files: what changed for them (see Fresh names). `seen` with current facts, or `gone` with `since` and maybe a `candidate`; `more` when Dropbox had more or files were left unchecked |
 
-`list`, `search`, `file`, `thumbnails` and `link` answer only about what is inside the chosen folders, and refuse anything else with 404 `outside`. With `test`, they are limited per person (429 `too_many_requests`, see One person at a time).
+`list`, `search`, `file`, `thumbnails` and `link` answer only about what is inside the chosen folders, and refuse anything else with 404 `outside`. `changes` reports a file outside them as `gone`, the same as a deleted one, and asks Dropbox about a path only when it is inside a chosen folder. With `test`, they (and `changes`, one request each) are limited per person (429 `too_many_requests`, see One person at a time).
 
 The server parses each request into one of the operations in `src/files-server/api.ts`, with its fields checked, before anything runs. Any other `op`, including names every JavaScript object has such as `constructor`, gets a 400.
 
@@ -130,11 +143,13 @@ In development, `vite.config.ts` does the callback's redirect and serves `/api/f
 
 ## Looking at the connected screens without Dropbox
 
-`npm run dev:dropbox` runs the app on its browser sample data, with `/api/files` served by the real Files service on `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts` (`scripts/dev-dropbox.ts`, loaded by `vite.config.ts` only in `--mode dropbox`). It starts connected as the owner with Jobs and Customers chosen. POST JSON to `/__dev/dropbox` to sign in as a member, revoke the connection, lose a chosen folder, rename a file, or start over. Connect goes the whole way round through a stand-in for Dropbox's page. Nothing of it is in a build: `vite.config.ts` loads it only in the dev server, and the app's own switch (`DEV_DROPBOX` in `src/plugins/files/client.ts`) needs both `import.meta.env.DEV` and the `dropbox` mode. Every build sets `DEV` to false, so even `vite build --mode dropbox` leaves the switch out, which `scripts/files.test.ts` checks in that build's output.
+`npm run dev:dropbox` runs the app on its browser sample data, with `/api/files` served by the real Files service on `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts` (`scripts/dev-dropbox.ts`, loaded by `vite.config.ts` only in `--mode dropbox`). It starts connected as the owner with Jobs and Customers chosen. POST JSON to `/__dev/dropbox` to sign in as a member, revoke the connection, lose a chosen folder, rename, move, delete, restore or replace a file, expire the change-feed cursors, or start over. GET it to see how many times each operation was asked for. Connect goes the whole way round through a stand-in for Dropbox's page. Nothing of it is in a build: `vite.config.ts` loads it only in the dev server, and the app's own switch (`DEV_DROPBOX` in `src/plugins/files/client.ts`) needs both `import.meta.env.DEV` and the `dropbox` mode. Every build sets `DEV` to false, so even `vite build --mode dropbox` leaves the switch out, which `scripts/files.test.ts` checks in that build's output.
 
 ## Tests
 
 `scripts/files.test.ts` (in `npm run test:agent`) runs the real `handleFilesRequest` against `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts`. The fake Dropbox follows Dropbox's documented OAuth, the routes above, their arguments and their errors, each on its own host. It refuses any delete route. The confinement checks in it cover a file outside every chosen folder, a `..` path, a renamed chosen folder (a file inside it allowed, one at its old path refused), a deleted one, a sibling whose name starts with the chosen folder's (`/Jobs` against `/Jobs Archive`), a look-alike name with the Kelvin sign, a chosen folder swapped for a look-alike between the lookups of one request, which ids reach `get_thumbnail_batch` and how many calls that takes, the remembered ids, and the throttle.
+
+`scripts/files-feed.test.ts` runs `changes` on the fake's change feed (recursive cursors that remember the folder, deletions folded as Dropbox says to apply them, `has_more`, 409 `reset`) and applies the answers with `applyChanges` and `relinkFile`: rename, move within and between chosen folders, a folder renamed, a move out, delete and restore, a folder deleted, delete then a new file with the same name, a file saved anew and relinked, a forged request for a file and path outside, an expired cursor, a feed longer than one request reads, more files than one request looks up, an unreachable chosen folder, and `applyChanges` twice. `scripts/files-race.test.ts` has two people applying the same changes at once through the real sync, and a relink undone from History.
 
 ## Not yet tried with a real Dropbox
 
@@ -144,7 +159,10 @@ These were read from Dropbox's docs and need a real account. Write the answers h
 - `id:<folder>/name` works as an upload and a move destination.
 - A temporary link sends a file name, and a browser tab opens a PDF from it.
 - A temporary upload link takes a 200 MB file, or refuses it at 150 MiB.
-- How a folder rename looks in the change feed.
+- How a folder rename looks in the change feed (the fake re-sends everything under the new path).
+- A cursor from `list_folder/get_latest_cursor` with `recursive` returns deletions, not only new and changed files, from `list_folder/continue`.
+- A file restored in Dropbox keeps its id; one saved by Word or AutoCAD gets a new one (the relink case).
+- Whether a recursive cursor's paths follow a renamed chosen folder.
 - Refreshing does not return a new refresh token.
 - `sharing/get_file_metadata/batch` answers for files that were never shared.
 - Each kind of account connects and lists its folders: personal, a Business team space, and the older Business model if such an account can be found.
