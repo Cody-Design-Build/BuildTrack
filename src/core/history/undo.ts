@@ -216,9 +216,8 @@ const keyText = (k: Key) => `${k.collection}\u0000${k.id}`;
  * What undoing a run's changes (newest first) would do to `db`: `planUndo` on each, newest first,
  * each on the data the one before left, as one plan. A record in conflict in any of its changes is
  * left alone in all of them, so `restored` and `conflicts` never share a record; `restored` holds
- * only records the plan changes. A change a rule
- * refuses refuses the whole run, with its reason, and nothing changes: half a run undone could
- * leave money documents out of step with each other.
+ * only records the plan changes. A change a rule refuses refuses the whole run, with its reason,
+ * and nothing changes: half a run undone could leave money documents out of step with each other.
  */
 export function planUndoRun(db: Db, changes: ChangeToUndo[], actor: UndoActor, { skipConflicts }: { skipConflicts: boolean }): UndoPlan {
   const leftAlone = new Map<string, UndoPlan['conflicts'][number]>();
@@ -319,16 +318,16 @@ export function runSummary(net: ChangeToUndo, plan: Pick<UndoPlan, 'restored' | 
   const listed = undoSummary(net, plan);
   const op = (k: Key) => net.records.find((x) => x.collection === k.collection && x.recordId === k.id)?.op;
   const kind = (k: Key, n: number) => (k.collection === META ? (n === 1 ? '1 setting' : `${n} settings`) : n === 1 ? `1 ${noun(k.collection)}` : `${n} ${words(k.collection)}`);
-  const count = <T,>(items: T[], keyOf: (x: T) => Key, group: (x: T) => string, line: (x: T, what: string, n: number) => string) => {
+  const count = <T,>(items: T[], keyFor: (x: T) => Key, group: (x: T) => string, line: (x: T, what: string, n: number) => string) => {
     const groups = new Map<string, { first: T; n: number }>();
     for (const x of items) {
-      if (keyOf(x).collection === 'activity') continue;
-      const g = `${group(x)}\u0000${keyOf(x).collection}`;
+      if (keyFor(x).collection === 'activity') continue;
+      const g = `${group(x)}\u0000${keyFor(x).collection}`;
       const seen = groups.get(g);
       if (seen) seen.n++;
       else groups.set(g, { first: x, n: 1 });
     }
-    return [...groups.values()].map(({ first, n }) => line(first, kind(keyOf(first), n), n));
+    return [...groups.values()].map(({ first, n }) => line(first, kind(keyFor(first), n), n));
   };
   const restores = listed.restores.length <= MANY_LINES ? listed.restores : count(plan.restored, (k) => k, (k) => op(k) ?? '', (k, what, n) =>
     op(k) === 'insert' ? `Removes ${what}` : op(k) === 'delete' ? `Brings back ${what}` : `Puts ${what} back as ${n === 1 ? 'it was' : 'they were'}`);
