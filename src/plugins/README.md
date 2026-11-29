@@ -52,6 +52,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
 | `fileUses`        | Its share of the **fileUses/v1** contract: the stored files its records hold (below) |
+| `documentKinds`   | Its share of the **documents/v1** contract: kinds of document (below)   |
 | `payable`         | Its documents take payments (`src/core/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
@@ -103,6 +104,15 @@ bills' attachments, Bids its packages' attachments and bids' quotes, and Budgets
 Files plugin reads them with `fileUses(db)` and never reads their lists. A plugin whose records
 hold files provides both this and `filesInUse`: this lists them while it's on, `filesInUse` keeps
 them whether it's on or off.
+
+**documents/v1** (`DocumentKind`, `src/core/documents/kinds.ts`): a kind of document its records
+make. Budgets registers `proposal` and `change-order`, Invoices `invoice`, Bills `bill` and Bids
+`bid-package`; each says which list its records are in, how to build its `DocumentModel`, and
+how its records appear in a list (`refs`: name, party, status and amount, by its own rules). The Documents
+page, a job's Documents tab and the Documents on a person's or company's page list them all with
+`documentRefs(db, documentKinds(plugins))`, so a kind whose plugin is off isn't listed or offered.
+`findDocument` finds one by kind and id or number. A kind's id is stable: filters use it, and
+`DocumentModel.kind` is set to it.
 
 ## Who owns which data
 
