@@ -294,12 +294,11 @@ function parse(argv) {
 }
 
 /** --in "<role>:<name>" narrows to a region (a dialog, a table row); the rest picks the element. */
-function locate(page, opt) {
-  let root = page;
+function locate(root, opt) {
   if (opt.in) {
     const [role, ...rest] = opt.in.split(':');
     const name = rest.join(':');
-    root = name ? page.getByRole(role, { name }) : page.getByRole(role);
+    root = name ? root.getByRole(role, { name }) : root.getByRole(role);
     if (opt['in-nth']) root = root.nth(Number(opt['in-nth']));
   }
   let l;
@@ -309,16 +308,85 @@ function locate(page, opt) {
   else if (opt.text) l = root.getByText(opt.text, { exact: !!opt.exact });
   else if (opt.css) l = root.locator(opt.css);
   else if (opt.in) l = root;
-  else bad('say which element: --role R [--name N] | --label L | --placeholder P | --text T | --css S, optionally --in "<role>:<name>" and --nth N');
+  else bad('say which element: --role R [--name N] [--exact] | --label L | --placeholder P | --text T | --css S, optionally --in "<role>:<name>" and --nth N');
   if (opt.nth) l = l.nth(Number(opt.nth));
   return l;
 }
+
+/**
+ * The page's frames that share its origin (a document drawn in a sandboxed frame), in page order.
+ * Commands look inside them as well as the page; other frames (sandboxed plugins) stay closed.
+ */
+async function sameOriginFrames(page) {
+  const origin = new URL(page.url()).origin;
+  const frames = [];
+  for (const f of page.frames().slice(1)) {
+    if ((await f.evaluate(() => self.origin).catch(() => null)) === origin) frames.push(f);
+  }
+  return frames;
+}
+
+/**
+ * The element in the page or, when the page has none, in its same-origin frames. Waits as long as
+ * an action would for it to appear anywhere; after that, the page's locator, so a missing element
+ * fails as it always did.
+ */
+async function find(page, opt) {
+  const main = locate(page, opt);
+  const end = Date.now() + (Number(process.env.BT_TIMEOUT) || 8000);
+  for (;;) {
+    if (await main.count()) return main;
+    for (const f of await sameOriginFrames(page)) {
+      const l = locate(f, opt);
+      if (await l.count()) return l;
+    }
+    if (Date.now() > end) return main;
+    await sleep(100);
+  }
+}
+
+const picks = (opt) => opt.role || opt.label || opt.placeholder || opt.text || opt.css || opt.in;
 
 const outPath = (run, p) => {
   const full = path.isAbsolute(p) ? p : path.join(run.evidence, p);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   return full;
 };
+
+/** Waits for the app shell: the sidebar's navigation, which is in the page (hidden) on narrow windows too. */
+const shell = (page) => page.locator('nav[aria-label="Main"]').waitFor({ state: 'attached' });
+
+/** A frame's title attribute, the name bt knows it by. */
+const frameTitle = async (f) => (await (await f.frameElement()).getAttribute('title')) ?? '';
+
+/**
+ * Puts each visible same-origin frame's tree under the matching `- iframe` line of a snapshot
+ * (Playwright stops at frames), with the frame's title.
+ */
+async function withFrames(scope, tree) {
+  const page = scope.page();
+  const origin = new URL(page.url()).origin;
+  const frames = [];
+  for (const el of await scope.locator('iframe').all()) {
+    if (!(await el.isVisible())) continue;
+    const f = await (await el.elementHandle()).contentFrame();
+    frames.push(f && (await f.evaluate(() => self.origin).catch(() => null)) === origin ? f : null);
+  }
+  const lines = tree.split('\n');
+  let i = 0;
+  const out = [];
+  for (const line of lines) {
+    const m = /^(\s*)- iframe$/.exec(line);
+    const f = m ? frames[i++] : null;
+    if (!f) {
+      out.push(line);
+      continue;
+    }
+    out.push(`${m[1]}- iframe "${(await frameTitle(f)).replace(/"/g, '\\"')}":`);
+    for (const inner of (await f.locator('body').ariaSnapshot()).split('\n')) out.push(`${m[1]}  ${inner}`);
+  }
+  return out.join('\n');
+}
 
 const actions = {
   async goto(page, { pos }, run) {
@@ -328,36 +396,36 @@ const actions = {
       return page.url();
     }
     await page.goto(new URL(pos[0] ?? '/', run.url).href);
-    await page.getByRole('navigation', { name: 'Main', exact: true }).waitFor();
+    await shell(page);
     return page.url().replace(run.url, '');
   },
   async reload(page, _a, run) {
     await page.reload();
-    await page.getByRole('navigation', { name: 'Main', exact: true }).waitFor();
+    await shell(page);
     return page.url().replace(run.url, '');
   },
   async url(page, _a, run) {
     return page.url().replace(run.url, '');
   },
   async click(page, { opt }) {
-    await locate(page, opt).click({ force: !!opt.force });
+    await (await find(page, opt)).click({ force: !!opt.force });
   },
   async fill(page, { opt }) {
     if (opt.value === undefined) bad('fill needs --value');
-    await locate(page, opt).fill(opt.value);
+    await (await find(page, opt)).fill(opt.value);
   },
   async type(page, { opt }) {
     if (opt.value === undefined) bad('type needs --value');
     // with no element, types into whatever has focus (a search box a menu just opened)
-    if (opt.role || opt.label || opt.placeholder || opt.text || opt.css) await locate(page, opt).pressSequentially(opt.value);
+    if (opt.role || opt.label || opt.placeholder || opt.text || opt.css) await (await find(page, opt)).pressSequentially(opt.value);
     else await page.keyboard.type(opt.value);
   },
   async select(page, { opt }) {
-    await locate(page, opt).selectOption(opt.value ?? bad('select needs --value'));
+    await (await find(page, opt)).selectOption(opt.value ?? bad('select needs --value'));
   },
   async press(page, { opt }) {
     if (!opt.key) bad('press needs --key');
-    if (opt.role || opt.label || opt.placeholder || opt.text || opt.css) await locate(page, opt).press(opt.key);
+    if (opt.role || opt.label || opt.placeholder || opt.text || opt.css) await (await find(page, opt)).press(opt.key);
     else await page.keyboard.press(opt.key);
   },
   /** Clicks what starts a download and saves the file (--path, relative to the evidence folder). */
@@ -370,32 +438,54 @@ const actions = {
   async upload(page, { opt }) {
     await locate(page, opt).setInputFiles(opt.file ?? bad('upload needs --file'));
   },
-  /** Waits for the element to be visible (or --state hidden|attached|detached). */
+  /** Waits for the element to be visible (or --state hidden|attached|detached), in the page or a same-origin frame. */
   async wait(page, { opt }) {
-    await locate(page, opt).first().waitFor({ state: opt.state ?? 'visible' });
+    const state = opt.state ?? 'visible';
+    if (state === 'visible' || state === 'attached') return void (await (await find(page, opt)).first().waitFor({ state }));
+    await locate(page, opt).first().waitFor({ state });
+    for (const f of await sameOriginFrames(page)) await locate(f, opt).first().waitFor({ state });
   },
+  /** Matches in the page and its same-origin frames together. */
   async count(page, { opt }) {
-    return String(await locate(page, opt).count());
+    let n = await locate(page, opt).count();
+    for (const f of await sameOriginFrames(page)) n += await locate(f, opt).count();
+    return String(n);
   },
-  /** The element's visible text; with no element, the page's main area. */
+  /** The element's visible text; with no element, the page's main area, then each same-origin frame's text. */
   async text(page, { opt }) {
-    const l = opt.role || opt.label || opt.placeholder || opt.text || opt.css || opt.in ? locate(page, opt) : page.locator('main');
-    return (await l.first().innerText()).trim();
+    if (picks(opt)) return (await (await find(page, opt)).first().innerText()).trim();
+    const parts = [(await page.locator('main').first().innerText()).trim()];
+    for (const f of await sameOriginFrames(page)) parts.push(`[frame "${await frameTitle(f)}"]\n${(await f.locator('body').innerText()).trim()}`);
+    return parts.join('\n');
   },
   async value(page, { opt }) {
-    return await locate(page, opt).inputValue();
+    return await (await find(page, opt)).inputValue();
   },
-  /** Accessibility tree: the names and roles to drive by. Printed, and saved with --path. */
+  /**
+   * Accessibility tree: the names and roles to drive by. Printed, and saved with --path. A
+   * same-origin frame's tree is shown under its `iframe` line.
+   */
   async snapshot(page, { opt }, run) {
-    const l = opt.role || opt.label || opt.text || opt.css || opt.in ? locate(page, opt).first() : page.locator('body');
-    const tree = await l.ariaSnapshot();
+    const l = picks(opt) ? (await find(page, opt)).first() : page.locator('body');
+    const tree = await withFrames(l, await l.ariaSnapshot());
     if (opt.path) fs.writeFileSync(outPath(run, opt.path), `# ${page.url().replace(run.url, '')}  run ${run.id}  commit ${run.commit}\n${tree}\n`);
     return opt.path ? `saved ${outPath(run, opt.path)}` : tree;
   },
+  /** The page, or with --frame <title> one frame's whole document. */
   async screenshot(page, { opt }, run) {
     const file = outPath(run, opt.path ?? bad('screenshot needs --path'));
-    await page.screenshot({ path: file, fullPage: !!opt.full });
+    if (opt.frame) {
+      const frame = page.locator(`iframe[title="${opt.frame.replace(/["\\]/g, '\\$&')}"]`);
+      if (!(await frame.count())) bad(`no frame titled "${opt.frame}" (frames: ${(await page.locator('iframe').evaluateAll((fs) => fs.map((f) => `"${f.title}"`))).join(', ') || 'none'})`);
+      await frame.first().screenshot({ path: file });
+    } else await page.screenshot({ path: file, fullPage: !!opt.full });
     return `saved ${file}`;
+  },
+  /** Makes the browser window this size: `bt viewport --width 800 [--height 900]`. */
+  async viewport(page, { opt }) {
+    const width = Number(opt.width ?? bad('viewport needs --width')), height = Number(opt.height ?? page.viewportSize().height);
+    await page.setViewportSize({ width, height });
+    return `${width}×${height}`;
   },
   /**
    * What the app saved, read from the browser's storage (never written): `bt db` lists the
@@ -473,7 +563,7 @@ else {
   goto <path or file:// URL> | reload | url | errors
   click | fill --value V | type --value V | select --value V | press --key K | upload --file F | download --path F
   wait [--state hidden] | count | text | value | dialog accept
-  snapshot [--path F] | screenshot --path F [--full]
+  snapshot [--path F] | screenshot --path F [--full | --frame <title>] | viewport --width W [--height H]
   db [list] [--where field=value] [--fields a,b]
 element: --role R [--name N] [--exact] | --label L | --placeholder P | --text T | --css S
          [--in "<role>:<name>"] [--nth N]`);
