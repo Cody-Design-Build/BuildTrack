@@ -16,6 +16,7 @@ import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
 import { ChosenFiles, TagPill } from './Tagging';
 import { dropboxWebUrl, Thumb, useThumbnails } from './dropbox';
+import { FolderActions } from './Upload';
 
 /** Rows drawn per group until Show all. */
 const GROUP_ROWS = 50;
@@ -88,6 +89,7 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
           {admin ? <Link className="text-primary hover:underline" to="/settings?section=files">Choose another folder in Settings → Files</Link> : <p className="text-muted-foreground">An owner or admin can choose another folder in Settings → Files.</p>}
         </div>
       ))}
+      <FolderActions folder={searching ? undefined : at} onChanged={() => setTries((n) => n + 1)} />
       {selected.length > 0 && <ChosenFiles files={selected} onClear={() => setChosen([])} />}
 
       {!now?.reply && !now?.failure && <p role="status" className="mt-4 text-sm text-muted-foreground">{searching ? `Searching Dropbox for “${query}”…` : 'Loading from Dropbox…'}</p>}
