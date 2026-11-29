@@ -46,5 +46,6 @@ Keep implementation details out: only user paths, stable names, required state, 
 - [Changes](./changes.md): every change in the company, filtered by person, people or agents, record type and day; a change opens to its records and links to them.
 - [Notes: the Log](./notes-log.md): log a call on a job, see it on the customer's page, edit it, filter to decisions, delete it.
 - [Notes: the About](./notes-about.md): read a job's About, edit it, see both versions in History, write a first one on a person.
+- [Files](./files.md): attach a file to a bill, find it on the Files page under that bill, search, preview and download it, turn the plugin off.
 
 Not mapped yet (drive them from a snapshot, then add a file): Schedule, Bids, Bills, Job costs, People and Accounts, Documents, Reports, Settings → General, Appearance, Plugins, Agents, the search box (⌘K), printing a customer document.

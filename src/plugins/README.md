@@ -51,6 +51,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |
+| `fileUses`        | Its share of the **fileUses/v1** contract: the stored files its records hold (below) |
 | `payable`         | Its documents take payments (`src/core/payable.ts`); agents can read `payments` while it's on |
 | `filesInUse`      | Stored files its records still use, so they aren't cleaned up           |
 | `jobProgress`     | How far along a job is, when it knows better than the job's own figure   |
@@ -95,6 +96,13 @@ any of them can be rewritten without touching the others.
 **scope/v1** (`ScopeGroup`): a job's lines that can be copied into another document as items to
 price. Budgets provides each live budget's lines; Bids reads them with `scopeGroups(db, jobId)`
 to import items into a bid package.
+
+**fileUses/v1** (`FileUse`): a stored file one of a plugin's records holds, once per record, with
+the kind of record (which the Files page groups by), its name, job, party and page. Bills provides
+bills' attachments, Bids its packages' attachments and bids' quotes, and Budgets signed copies; the
+Files plugin reads them with `fileUses(db)` and never reads their lists. A plugin whose records
+hold files provides both this and `filesInUse`: this lists them while it's on, `filesInUse` keeps
+them whether it's on or off.
 
 ## Who owns which data
 
