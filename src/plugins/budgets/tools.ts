@@ -20,13 +20,14 @@ const LINE = z.object({
   unitCost: z.number().describe('Our cost per unit (can be negative for a credit)'),
   markup: z.number().describe('Percent added to cost to get the customer price'),
   vendorId: z.string().optional().describe('Account doing or supplying the work'),
+  allowance: z.boolean().optional().describe('An allowance: its price is a budget the customer may spend (e.g. tile or fixtures still to choose), not a fixed price. Default false'),
 });
 
 function toLines(db: Parameters<typeof checkCostCode>[0], budgetId: string, lines: z.infer<typeof LINE>[]): BudgetLine[] {
   return lines.map((l) => {
     checkCostCode(db, l.costCodeId);
     if (l.vendorId) checkParty(db, l.vendorId, 'vendor');
-    return { id: uid('bl'), budgetId, group: l.group, costCodeId: l.costCodeId, name: l.name, description: l.description ?? '', costType: l.costType ?? 'Other', quantity: l.quantity, unit: l.unit, unitCost: l.unitCost, markup: l.markup, vendorId: l.vendorId ?? '' };
+    return { id: uid('bl'), budgetId, group: l.group, costCodeId: l.costCodeId, name: l.name, description: l.description ?? '', costType: l.costType ?? 'Other', quantity: l.quantity, unit: l.unit, unitCost: l.unitCost, markup: l.markup, vendorId: l.vendorId ?? '', ...(l.allowance && { allowance: true }) };
   });
 }
 

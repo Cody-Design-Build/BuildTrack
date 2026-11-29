@@ -4,7 +4,7 @@ import { jobRef, partyRef } from '../../core/notes/notes';
 import { budgetDocument } from '../../core/documents/budget';
 import { localYmd } from '../../core/documents/model';
 import type { DocumentKind } from '../../core/documents/kinds';
-import { contractSummary, scopeByArea } from '../../core/money-in/sources';
+import { allowances, contractSummary, scopeByArea } from '../../core/money-in/sources';
 import type { Db } from '../../data';
 import type { Budget, BudgetKind } from '../../core/money-in/types';
 
@@ -42,7 +42,7 @@ export default definePluginBase({
   waiting: { unsignedOrders: unsignedBudgets },
   fileUses: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [{ file: b.signedCopy, record: { collection: 'budgets', id: b.id }, kind: 'Signed proposals and change orders', jobId: b.jobId, partyId: b.partyId, label: budgetLabel(b), href: `/budgets/${b.id}` }] : [])),
   documentKinds: [budgetKind('Proposal', 'proposal', 'Proposal', 'Proposals'), budgetKind('Change Order', 'change-order', 'Change order', 'Change orders')],
-  dataSources: [scopeByArea, contractSummary],
+  dataSources: [scopeByArea, allowances, contractSummary],
   skills: [
     {
       name: 'proposals-and-change-orders',
@@ -61,6 +61,7 @@ In BuildTrack each proposal or change order is a **budget**: its own record (\`b
 - Each line has a quantity, unit cost and markup (percent). Cost = quantity × unit cost. Price = cost × (1 + markup / 100).
 - The customer only ever sees **price**, never cost or markup. Never put cost or markup in anything meant for a customer.
 - Lines can be negative (credits).
+- A line marked \`allowance\` is a budget the customer may spend (tile or fixtures still to choose), not a fixed price. It counts in the total like any other line. The \`allowances\` data source lists a proposal's allowances with their prices.
 - A job's **contract** is the total price of all its **Approved** budgets (proposals and change orders together). Sent ones are "awaiting approval".
 - Every line has a cost code (\`costCodeId\`, see \`costCodes\`); that is what job costing totals by.
 

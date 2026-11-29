@@ -1,11 +1,19 @@
 // Money in as data sources (sources/v1, src/core/documents/data.ts), each from core's own rules:
-// Budgets offers a document's scope by area and the job's contract, Invoices the job's billing.
-import { amount, defineSource, list, text } from '../documents/data';
+// Budgets offers a document's scope by area and allowances and the job's contract, Invoices the job's billing.
+import type { Db } from '../../data';
+import { linePrice } from '../../model';
+import { amount, defineSource, list, text, type DataAt } from '../documents/data';
 import { budgetDocument, showsQuantities } from '../documents/budget';
 import { longDate } from '../documents/model';
 import { budgetLabel, linesByBudget, totals } from './budgets';
 import { billableBudgets, jobBilling } from './invoices';
 import { DEFAULT_DISPLAY, type Budget } from './types';
+
+/** The proposal or change order a page is drawn with, when it's drawn with one. */
+function budgetAt(db: Db, at: DataAt) {
+  const ref = at.document?.ref;
+  return ref?.collection === 'budgets' ? db.budgets.find((b) => b.id === ref.id) : undefined;
+}
 
 export const scopeByArea = defineSource({
   id: 'scope_by_area',
@@ -19,8 +27,7 @@ export const scopeByArea = defineSource({
     }),
   },
   build(db, at) {
-    const ref = at.document?.ref;
-    const budget = ref?.collection === 'budgets' ? db.budgets.find((b) => b.id === ref.id) : undefined;
+    const budget = budgetAt(db, at);
     if (!budget) return undefined;
     // the document's own scope of work: its body with one price for it all, which shows no prices
     const display = { detail: 'total' as const, quantities: showsQuantities(budget.display ?? DEFAULT_DISPLAY) };
@@ -29,6 +36,34 @@ export const scopeByArea = defineSource({
     return {
       document: budgetLabel(budget),
       areas: groups.map((g) => ({ name: g.name, items: g.items.map((i) => ({ name: i.name, quantity: i.quantity ?? '', description: i.description ?? '' })) })),
+    };
+  },
+});
+
+export const allowances = defineSource({
+  id: 'allowances',
+  label: 'Allowances',
+  about: "A proposal's or change order's allowances: lines whose price is a budget the customer may spend (tile or fixtures still to choose), not a fixed price. Each with its price, never cost or markup, and their total. Needs a proposal or change order.",
+  fields: {
+    document: text('e.g. Proposal 12-1'),
+    items: list('Each allowance, in the order the document lists it; none when it has no allowances', {
+      area: text('The group it is in on the document, e.g. Tile'),
+      name: text('e.g. Tile material allowance'),
+      description: text('More about it, when there is more'),
+      amount: text('Its price: what the customer may spend, e.g. $7,728.00'),
+    }),
+    total: text('The allowances together, e.g. $23,028.00; $0.00 when there are none'),
+  },
+  build(db, at) {
+    const budget = budgetAt(db, at);
+    if (!budget) return undefined;
+    const own = db.budgetLines.filter((l) => l.budgetId === budget.id);
+    // in the document's order: group by group, each group where its first line is
+    const lines = [...new Set(own.map((l) => l.group))].flatMap((g) => own.filter((l) => l.group === g && l.allowance));
+    return {
+      document: budgetLabel(budget),
+      items: lines.map((l) => ({ area: l.group, name: l.name, description: l.description, amount: amount(linePrice(l)) })),
+      total: amount(totals(lines).price),
     };
   },
 });

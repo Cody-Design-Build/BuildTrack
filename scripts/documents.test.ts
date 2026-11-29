@@ -1,7 +1,8 @@
 // Every document says what core's rules say: for each sample record, the totals its document
 // builder (src/core/documents/) puts on the page equal the rule's own figures.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
-import { seed } from '../src/seed';
+import { readdirSync, readFileSync } from 'node:fs';
+import { readyDb, seed } from '../src/seed';
 import { billAmount, billMoney, billPayments, billStage } from '../src/core/money-out/bills';
 import { invoiceMoney, invoicePayments, invoiceStage, invoiceTotals } from '../src/core/money-in/invoices';
 import { approvedBefore, BUDGET_STATUS_COLOR, totals } from '../src/core/money-in/budgets';
@@ -21,7 +22,8 @@ import { jobBilling } from '../src/core/money-in/invoices';
 import { approveBudget, createBudget, editBudget, jobRollup, setBudgetStatus } from '../src/core/money-in/budgets';
 import type { BudgetDisplay, BudgetLine } from '../src/core/money-in/types';
 import { buildJob, putJob, putJobLink } from '../src/jobs';
-import { money } from '../src/model';
+import { lineCost, money } from '../src/model';
+import type { Db } from '../src/data';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -174,7 +176,7 @@ function unlike(schema: FieldSchema, value: unknown, at = ''): string[] {
 
 const sources = dataSources(PLUGIN_BASES);
 const source = (id: string) => sources.find((s) => s.id === id)!;
-check('the sources are signatures, scope by area, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['billing_summary', 'contract_summary', 'job_summary', 'schedule_milestones', 'scope_by_area', 'signatures']));
+check('the sources are signatures, scope by area, allowances, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['allowances', 'billing_summary', 'contract_summary', 'job_summary', 'schedule_milestones', 'scope_by_area', 'signatures']));
 check('source ids are unique, lowercase words joined by underscores', new Set(sources.map((s) => s.id)).size === sources.length && sources.every((s) => /^[a-z]+(_[a-z]+)*$/.test(s.id)));
 
 /** Every place a page can be drawn on the sample data: each job alone, and with each of its documents. */
@@ -219,6 +221,54 @@ const scopeProblems = db.budgets.flatMap((b) => {
 check(`scope_by_area contains no cost, markup or price, and every line (${db.budgets.length} budgets)`, !scopeProblems.length, scopeProblems.join('; '));
 const anInvoice = documentRefs(db, kinds, { kind: 'invoice' })[0];
 check('scope_by_area has nothing for an invoice, or without a document', !source('scope_by_area').build(db, dataAt(db, kinds, anInvoice.jobId, anInvoice)) && !source('scope_by_area').build(db, dataAt(db, kinds, anInvoice.jobId)));
+
+// Allowances: each allowance line with the price its document prints, never our cost, markup,
+// vendor or cost code, and a total that is the sum of the printed prices.
+const cents = (s: string) => Math.round(Number(s.replace(/[$,]/g, '')) * 100);
+/** What the allowances source says about each budget's allowances that it shouldn't, on `d`. */
+function allowanceProblems(d: Db) {
+  return d.budgets.flatMap((b) => {
+    const ref = documentRefs(d, kinds, { jobId: b.jobId }).find((r) => r.id === b.id)!;
+    const out = source('allowances').build(d, dataAt(d, kinds, b.jobId, ref));
+    if (!out) return [`${b.number}: nothing`];
+    const lines = d.budgetLines.filter((l) => l.budgetId === b.id);
+    const marked = lines.filter((l) => l.allowance);
+    // the price each line has on the customer's document, every line priced
+    const doc = budgetDocument(d, { ...b, display: { detail: 'lines', quantities: false } });
+    const printed = new Map(doc.body.kind === 'table' ? doc.body.sections.flat().flatMap((r) => (r.kind === 'line' ? [[r.cells[0], money(Number(r.cells[1]), true)] as const] : [])) : []);
+    const text = JSON.stringify(out);
+    const hidden = marked.flatMap((l) => {
+      const code = d.costCodes.find((c) => c.id === l.costCodeId);
+      return [
+        l.markup !== 0 && money(lineCost(l), true),
+        l.markup !== 0 && money(l.unitCost, true),
+        l.markup !== 0 && `${l.markup}%`,
+        d.accounts.find((a) => a.id === l.vendorId)?.name,
+        l.costCodeId,
+        code && `${code.number} ${code.name}`,
+      ].filter((v): v is string => !!v && text.includes(v));
+    });
+    return [
+      out.items.length !== marked.length && `${b.number}: ${out.items.length} items for ${marked.length} allowance lines`,
+      out.items.some((item) => !marked.some((l) => l.name === item.name && l.group === item.area)) && `${b.number}: lists a line that is not an allowance`,
+      out.items.some((item) => item.amount !== printed.get(item.name)) && `${b.number}: an amount differs from its document (${out.items.map((i) => `${i.amount} vs ${printed.get(i.name)}`).join(', ')})`,
+      cents(out.total) !== out.items.reduce((n, i) => n + cents(i.amount), 0) && `${b.number}: total ${out.total} is not the sum of its items`,
+      hidden.length > 0 && `${b.number}: shows ${hidden.join(', ')}`,
+    ].filter(Boolean);
+  });
+}
+const sampleAllowances = db.budgetLines.filter((l) => l.allowance);
+check(`the sample data has two allowance lines, on proposals with other lines (${sampleAllowances.map((l) => l.name).join(', ')})`, sampleAllowances.length === 2 && sampleAllowances.every((a) => db.budgetLines.some((l) => l.budgetId === a.budgetId && !l.allowance)));
+const sampleProblems = allowanceProblems(db);
+check(`allowances lists exactly each budget's allowance lines with the price its document prints, no cost, markup, vendor or cost code, and their total (${db.budgets.length} budgets)`, !sampleProblems.length, sampleProblems.join('; '));
+const tile = source('allowances').build(db, dataAt(db, kinds, 'j12', documentRefs(db, kinds, { jobId: 'j12', kind: 'proposal' })[0]))!;
+check(`Proposal 12-1's allowances are its tile material at its price (${JSON.stringify(tile)})`, JSON.stringify(tile) === JSON.stringify({ document: 'Proposal 12-1', items: [{ area: 'Tile', name: 'Tile material allowance', description: '', amount: '$7,728.00' }], total: '$7,728.00' }));
+check('allowances has nothing for an invoice, or without a document', !source('allowances').build(db, dataAt(db, kinds, anInvoice.jobId, anInvoice)) && !source('allowances').build(db, dataAt(db, kinds, anInvoice.jobId)));
+for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/.test(f) && !JSON.parse(readFileSync(`scripts/fixtures/${f}`, 'utf8')).budgetLines.some((l: BudgetLine) => 'allowance' in l))) {
+  const old = readyDb(JSON.parse(readFileSync(`scripts/fixtures/${file}`, 'utf8'))) as unknown as Db;
+  const listed = old.budgets.reduce((n, b) => n + (source('allowances').build(old, dataAt(old, kinds, b.jobId, documentRefs(old, kinds, { jobId: b.jobId }).find((r) => r.id === b.id)))?.items.length ?? 0), 0);
+  check(`lines saved before allowances (${file}, ${old.budgetLines.length} lines) are not allowances: ${listed} listed, total $0.00 on every budget`, listed === 0 && !allowanceProblems(old).length);
+}
 
 const signatureProblems = places.filter((at) => at.document).filter((at) => {
   const out = source('signatures').build(db, at)!;
@@ -266,6 +316,12 @@ function jobWith(lines: Partial<BudgetLine>[], opts: { display?: BudgetDisplay; 
   const { d, at } = jobWith([{ unitCost: 0.3 }, { unitCost: -0.1 }, { unitCost: -0.2 }]);
   const printed = JSON.stringify([mergeFields(d, at), ...sources.map((s) => s.build(d, at)), ...sources.map((s) => s.build(d, { jobId: at.jobId }))]);
   check('lines that sum to zero print $0.00, never -$0.00', !printed.includes('-$0.00') && printed.includes('$0.00'));
+}
+{
+  // the document lists Cabinets then Fixtures, though the Fixtures allowance comes first among the lines
+  const { d, at } = jobWith([{ group: 'Cabinets', name: 'Boxes' }, { group: 'Fixtures', name: 'Faucets', allowance: true, unitCost: 900, markup: 10 }, { group: 'Cabinets', name: 'Hardware', allowance: true, unitCost: 450.5, markup: 20 }, { group: 'Fixtures', name: 'Toilet', allowance: false }]);
+  const out = source('allowances').build(d, at)!;
+  check(`allowances follow the document's order and leave out unmarked lines (${out.items.map((i) => `${i.area}: ${i.name} ${i.amount}`).join(', ')}; total ${out.total})`, JSON.stringify(out.items.map((i) => [i.area, i.name, i.amount])) === JSON.stringify([['Cabinets', 'Hardware', '$540.60'], ['Fixtures', 'Faucets', '$990.00']]) && out.total === '$1,530.60' && !allowanceProblems(d).length);
 }
 for (const display of [{ detail: 'lines', quantities: true }, { detail: 'lines', quantities: false }, { detail: 'groups', quantities: true }, { detail: 'groups', quantities: false }, { detail: 'total', quantities: true }, { detail: 'total', quantities: false }] as BudgetDisplay[]) {
   const { d, at } = jobWith([{ name: 'Tile', quantity: 42, unit: 'sqft', unitCost: 12 }], { display, approve: false });
