@@ -33,5 +33,5 @@ Preconditions:
 
 - The document's rows and cells are inside the frame: `bt text`, `count`, `click` and `snapshot` find them there, but `--in "<role>:<name>"` only narrows within one frame or the page, not across them.
 - Print / PDF opens the browser's print dialog on a frame of its own, off screen; headless runs show no dialog. Prove printing by comparing PDFs, not with bt.
-- Below about 1,120 px (with the sidebar open) the paper's padding follows the frame's width, so the document is a few pixels shorter than it was before documents moved into the frame.
+- The frame is drawn the moment the Document view opens: its fonts are the app's own files, already loaded, so `bt snapshot` straight after the click shows the document's tree. A print that can't load the font doesn't print; the page says why in an `alert` above the view (`bt text --role alert`).
 - `Customer sees` and `Show quantities` are disabled on sent, approved and paid documents; use a draft (`Proposal 2-1`).
