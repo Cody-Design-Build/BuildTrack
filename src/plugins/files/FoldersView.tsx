@@ -1,13 +1,15 @@
 // Files → Dropbox → Folders: the chosen Dropbox folders, browsed by id with a breadcrumb; folders,
 // then files with thumbnails, size and date, each with Open in Dropbox; search across the chosen
 // folders; files chosen to tag or link like stored ones; and the side panel. Everything comes from
-// the Files service, which shows only what is inside the chosen folders.
+// the Files service, which shows only what is inside the chosen folders. A job's Files tab shows
+// the same view starting at the job's folder (`home`).
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, ExternalLink } from 'lucide-react';
 import { useStoreOf } from '../../store';
 import { fileSize } from '../../files';
 import { fmtDate, plural } from '../../model';
 import type { DropboxEntry, DropboxFile, Folder, ListReply } from '../../files-server/api';
+import type { FilesFailure } from './client';
 import { Link } from 'react-router-dom';
 import { useFilesAdmin, useListing, useSearch } from './client';
 import { applyChanges, dropboxEntry, seenChanges, type FileEntry } from './files';
@@ -24,16 +26,25 @@ const isFile = (e: DropboxEntry): e is DropboxFile => e.kind === 'file';
 /** Dropbox's own id of a listed file ('id:…'). */
 const dropboxId = (e: FileEntry) => e.ref.slice('dropbox:'.length);
 
-/** `account` names the Dropbox account in the notice for a folder it can't reach; `clearSearch` empties the page's search box. */
-export function FoldersView({ q, account, clearSearch }: { q: string; account: string; clearSearch: () => void }) {
+/**
+ * `account` names the Dropbox account in the notice for a folder it can't reach; `clearSearch`
+ * empties the page's search box. `home`: start at this folder instead of the chosen ones, and go no
+ * higher; its listing, or why it failed, goes to `onHome`, which shows a failure there itself.
+ */
+export function FoldersView({ q, account, clearSearch, home, onHome }: { q: string; account: string; clearSearch: () => void; home?: Folder; onHome?: (l: { reply?: ListReply; failure?: FilesFailure }) => void }) {
   const { db, update } = useStoreOf<FilesDb>();
   const admin = useFilesAdmin();
   const { entries } = useFileEntries();
   const annotated = useMemo(() => new Map(entries.filter((e) => e.dropbox).map((e) => [e.ref, e])), [entries]);
   const [trail, setTrail] = useState<Folder[]>([]);
-  const at = trail[trail.length - 1];
+  const at = trail[trail.length - 1] ?? home;
+  const atHome = !!home && !trail.length;
   const [tries, setTries] = useState(0);
   const listing = useListing(at?.id ?? '', tries);
+  useEffect(() => {
+    if (atHome && listing && (listing.reply || listing.failure)) onHome?.(listing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listing]);
   const query = q.trim();
   const found = useSearch(query);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -74,7 +85,7 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
     <>
       {!searching && (
         <nav aria-label="Folder path" className="mt-4 flex flex-wrap items-center gap-1 text-sm">
-          <button type="button" className="btn btn-sm" aria-current={trail.length === 0 ? 'page' : undefined} onClick={() => go([])}>Dropbox</button>
+          <button type="button" className="btn btn-sm" aria-current={trail.length === 0 ? 'page' : undefined} onClick={() => go([])}>{home ? home.name : 'Dropbox'}</button>
           {trail.map((f, i) => (
             <span key={f.id} className="flex items-center gap-1">
               <ChevronRight size={14} className="text-muted-foreground" />
@@ -83,7 +94,7 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
           ))}
         </nav>
       )}
-      {listing?.reply?.roots.filter((r) => !r.reachable).map((r) => (
+      {!home && listing?.reply?.roots.filter((r) => !r.reachable).map((r) => (
         <div key={r.kind} role="alert" className="mt-4 space-y-1 rounded-md border border-[var(--warning)] p-3 text-sm">
           <p>{r.folder.name} can no longer be reached by {account || 'the connected Dropbox account'}. {listing.reply!.roots.some((x) => x.reachable) ? 'The other folders still show.' : ''}</p>
           {admin ? <Link className="text-primary hover:underline" to="/settings?section=files">Choose another folder in Settings → Files</Link> : <p className="text-muted-foreground">An owner or admin can choose another folder in Settings → Files.</p>}
@@ -93,11 +104,11 @@ export function FoldersView({ q, account, clearSearch }: { q: string; account: s
       {selected.length > 0 && <ChosenFiles files={selected} onClear={() => setChosen([])} />}
 
       {!now?.reply && !now?.failure && <p role="status" className="mt-4 text-sm text-muted-foreground">{searching ? `Searching Dropbox for “${query}”…` : 'Loading from Dropbox…'}</p>}
-      {now?.failure && (
+      {now?.failure && !(atHome && !searching) && (
         <div role="alert" className="card mt-4 space-y-2 p-4 text-sm">
           <p>{now.failure.message}</p>
           {now.failure.code !== 'outside' && !searching && <button type="button" className="btn btn-sm" onClick={() => setTries((n) => n + 1)}>Try again</button>}
-          {now.failure.code === 'outside' && <button type="button" className="btn btn-sm" onClick={() => go([])}>Back to the chosen folders</button>}
+          {now.failure.code === 'outside' && <button type="button" className="btn btn-sm" onClick={() => go([])}>{home ? `Back to ${home.name}` : 'Back to the chosen folders'}</button>}
         </div>
       )}
 

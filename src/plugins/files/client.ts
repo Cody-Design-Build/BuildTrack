@@ -59,10 +59,11 @@ export async function askFiles<O extends FilesOp>(req: Extract<FilesRequest, { o
 
 const asFailure = (e: unknown) => (e instanceof FilesFailure ? e : new FilesFailure('unavailable', e instanceof Error ? e.message : String(e)));
 
-/** A folder's listing (`folder` '': the chosen folders), asked for again when the folder or `tries` changes; no reply yet while it's on its way. */
-export function useListing(folder: string, tries = 0): { folder: string; reply?: ListReply; failure?: FilesFailure } | undefined {
+/** A folder's listing (`folder` '': the chosen folders; null: none), asked for again when the folder or `tries` changes; no reply yet while it's on its way. */
+export function useListing(folder: string | null, tries = 0): { folder: string; reply?: ListReply; failure?: FilesFailure } | undefined {
   const [listing, setListing] = useState<{ folder: string; reply?: ListReply; failure?: FilesFailure }>();
   useEffect(() => {
+    if (folder === null) return setListing(undefined);
     let live = true;
     setListing({ folder });
     askFiles({ op: 'list', folder }).then((reply) => live && setListing({ folder, reply }), (e) => live && setListing({ folder, failure: asFailure(e) }));

@@ -21,6 +21,7 @@ import { FilePanel } from './FilePanel';
 import { TagPill } from './Tagging';
 import { DropboxPlace } from './dropbox';
 import { useFreshNames } from './useFreshNames';
+import { JobFolder } from './JobFolder';
 
 /** The files shown in the Link a file dialog at once. */
 const FOUND = 8;
@@ -71,7 +72,7 @@ function UnlinkButton({ entry, onUnlink }: { entry: FileEntry; onUnlink: (entry:
   return <button type="button" className="btn btn-sm shrink-0" aria-label={`Unlink ${entry.file.name}`} onClick={() => onUnlink(entry)}><Unlink size={14} /> Unlink</button>;
 }
 
-/** The Files tab on a job: every file on its documents and linked to it, in a table. */
+/** The Files tab on a job: every file on its documents and linked to it, in a table, then its Dropbox folder. */
 export function JobFiles({ job }: { job: Job }) {
   const on = { collection: 'jobs', id: job.id };
   const { entries, files, show, unlink, panel } = useRecordFiles(on);
@@ -116,6 +117,7 @@ export function JobFiles({ job }: { job: Job }) {
         </table>
         {files.length === 0 && <div className="wt-empty">Files attached to this job's bills, bid packages, bids and signed proposals show here, and any file can be linked to it.</div>}
       </div>
+      <JobFolder job={job} />
       {panel}
     </div>
   );
