@@ -6,7 +6,7 @@
 // Pure code: the app's Undo buttons and the agent tools `undo_change` and `undo_run` plan with it.
 import type { Db } from '../../data';
 import { adminOnly, META, SCHEMA, type Key } from '../../records';
-import { UNDO_RULES } from '../../seed';
+import { RETIRED_LISTS, UNDO_RULES } from '../../seed';
 import { groupChanges, groupRuns, parseRunId, RUN_GAP_MINUTES, runBy, runSpan, type Run } from './changes';
 import { describeEntry, labelOf, noun, words } from './describe';
 import type { HistorySource, ResolvedEntry, Who } from './source';
@@ -189,7 +189,8 @@ function putBack(db: Db, records: RecordChange[]): Db {
  * What undoing `change` would do to `db`, the data as it is now. A record still as the change left
  * it goes back; one already as it was before is skipped; any other is in conflict and left alone.
  * With conflicts and no `skipConflicts`, nothing is undone. Running it again on its own result
- * restores nothing. `activity` rows go back with the change; `$schema` rows never do.
+ * restores nothing. `activity` rows go back with the change; `$schema` rows and records of a
+ * retired list (RETIRED_LISTS) never do.
  */
 export function planUndo(db: Db, change: ChangeToUndo, actor: UndoActor, { skipConflicts }: { skipConflicts: boolean }): UndoPlan {
   const refused = whyNotUndoBy(change, actor) || UNDO_RULES.whyNot.map((why) => why(db, change)).find(Boolean) || '';
@@ -198,7 +199,7 @@ export function planUndo(db: Db, change: ChangeToUndo, actor: UndoActor, { skipC
   const todo: RecordChange[] = [];
   const conflicts: UndoPlan['conflicts'] = [];
   for (const r of change.records) {
-    if (r.collection === SCHEMA) continue;
+    if (r.collection === SCHEMA || RETIRED_LISTS.includes(r.collection)) continue;
     const current = canonical(now(keyOf(r)));
     if (current === canonical(r.before)) continue;
     if (current === canonical(r.after)) todo.push(r);

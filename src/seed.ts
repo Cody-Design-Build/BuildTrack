@@ -46,13 +46,24 @@ export function isPreLaunch(saved: Record<string, unknown>) {
 }
 
 /**
+ * Lists older versions saved that this version doesn't have: `docs` held placeholder documents
+ * from before each kind of document had records of its own. Loading drops an empty one and keeps
+ * one that still has rows exactly as saved, so the database's rows are never written back or
+ * deleted, and nothing reads them. A backup's copy isn't restored, and undo never puts their
+ * records back.
+ */
+export const RETIRED_LISTS = ['docs'];
+
+/**
  * Data saved by any version, ready for the app: every list present, and a list the company has
  * never had (a feature newer than its data) filled with the sample records of the core area
  * (src/core/areas.ts) or plugin that keeps it. Each `sample` skips records for jobs, vendors and
- * budgets that aren't there, so a company's own data gets only empty lists. Pre-launch browser data becomes the sample data.
+ * budgets that aren't there, so a company's own data gets only empty lists. Pre-launch browser data
+ * becomes the sample data. See RETIRED_LISTS for lists that are gone.
  */
 export function readyDb(saved: unknown): Db {
-  const raw = (saved && typeof saved === 'object' ? saved : {}) as Record<string, unknown>;
+  const raw = { ...(saved && typeof saved === 'object' ? saved : {}) } as Record<string, unknown[] | undefined>;
+  for (const k of RETIRED_LISTS) if (!raw[k]?.length) delete raw[k];
   const missing = new Set<string>(ALL_LISTS.filter((k) => !Array.isArray(raw[k])));
   let db = withEveryList(raw as unknown as Db, ALL_LISTS);
   for (const p of [...CORE_AREAS, ...PLUGIN_BASES]) {
@@ -68,8 +79,7 @@ export function readyDb(saved: unknown): Db {
     }
     db = next as unknown as Db;
   }
-  // the placeholder `docs` list held only sample rows: emptied, so the next save deletes them
-  return db.docs.length ? { ...db, docs: [] } : db;
+  return db;
 }
 
 /**
@@ -81,6 +91,7 @@ export function readBackup(text: string): Db {
   const saved = JSON.parse(text) as Record<string, unknown> | null;
   if (!saved || typeof saved !== 'object' || !['people', 'accounts', 'jobs'].every((k) => Array.isArray(saved[k]))) throw new Error('not a BuildTrack backup');
   if (isPreLaunch(saved)) throw new Error('saved before BuildTrack went live');
+  for (const k of RETIRED_LISTS) delete saved[k];
   return readyDb(saved);
 }
 

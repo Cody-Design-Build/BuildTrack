@@ -89,24 +89,6 @@ export interface Job {
   progress: number; // 0..100
 }
 
-
-/**
- * Placeholder documents from before every kind of document had records of its own. Nothing reads
- * them any more and readyDb() (src/seed.ts) empties the list; it goes once that has reached the
- * live data. Documents are registered as kinds instead (src/core/documents/kinds.ts).
- */
-export type DocKind = 'Bid Request' | 'Subcontractor Agreement' | 'Purchase Order';
-
-export interface Doc {
-  id: string;
-  jobId: string;
-  partyId: string; // person or account the document is with
-  kind: DocKind;
-  number: string;
-  amount: number;
-  status: 'Draft' | 'Pending' | 'Approved' | 'Open' | 'Paid';
-}
-
 export interface TeamMember {
   id: string;
   name: string;
@@ -217,7 +199,6 @@ export interface Db {
   memberships: Membership[];
   jobLinks: JobLink[];
   jobs: Job[];
-  docs: Doc[];
   team: TeamMember[];
   /** Each person's saved look and presets (Settings → Appearance), so they follow them between devices. */
   preferences: Preferences[];
@@ -243,7 +224,7 @@ export interface Db {
 type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof Db];
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
-  people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, docs: true, team: true,
+  people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, team: true,
   preferences: true, skills: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */
@@ -427,6 +408,5 @@ export function coreSample(): Partial<Db> {
     { id: 'j11', name: '1448 Elm - Full Remodel', address: '1448 Elm Street', status: 'In Progress', total: 696419, projectedCost: 522600, start: '2026-06-01', end: '2027-04-30', progress: 70 },
     { id: 'j12', name: '2243 Lincoln - Remodel', address: '2243 Lincoln Way', status: 'In Progress', total: 908963, projectedCost: 702000, start: '2026-10-10', end: '2027-05-14', progress: 25 },
     ],
-    docs: [],
   };
 }
