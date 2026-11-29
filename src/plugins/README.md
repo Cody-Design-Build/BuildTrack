@@ -49,6 +49,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `homeLists`       | Cards in Home's side column, above Activity                             |
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
 | `settingsPages`   | Pages in Settings (`label`, `icon`, `order` among General 10 … Data 60, and the page) |
+| `documentViews`   | Views beside the documents on the Documents page and a job's Documents tab, in its **Documents \| …** switcher (`label`, and the view, given `job` on the tab); the choice is kept in the address (`?view=`, `doc-view` on the tab). Documents: Packages |
 | `attachmentSources` | Somewhere else files on a record can come from, beside Attach files: its button, its id `prefix`, and how to open one (Files: Link from Dropbox) |
 | `uploadTarget`    | Where new attachments go instead of BuildTrack's store, given the record and its job; a file it doesn't take is stored as before (Files: the job's Dropbox folder) |
 | `attachmentKinds` | Its records that take attachments (`collection`, plural `label`), so a plugin that sends them elsewhere can let the company choose where each kind goes |
@@ -154,7 +155,9 @@ can read it. Data only one plugin needs is that plugin's alone:
   saved and synced like core's.
 
 The Schedule owns `scheduleEntries`, Tasks owns `tasks`, Bids owns `bidPackages` and `bids`, and
-Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs` this way. Job costing
+Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs`, and Documents owns `packages` and
+`packageParts` (draft packages, changed only through its `packages.ts` rules; a file in a package
+is one a record of the job holds, read through fileUses/v1) this way. Job costing
 gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was
 made against: core's bill rules carry that field but never read Bids' lists.
 

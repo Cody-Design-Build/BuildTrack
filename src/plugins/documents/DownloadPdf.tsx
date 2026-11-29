@@ -5,27 +5,33 @@
 // server (local, a preview, the demo) there is no PDF function and nothing for one to read, so the
 // button is Print / PDF: the browser's own print dialog, which can save a PDF. A layout there prints
 // the package's documents and pages in one sealed frame (./printLayout.ts), without job files or
-// page numbers, and the menu says so.
+// page numbers, and the menu says so. Customize… makes a draft package from the kind's first layout
+// (or of the document alone when its kind has none) and opens its package page (./PackagePage.tsx).
 //
 // `npm run dev:pdf` is the exception, for development only: the browser keeps its sample data, and
 // /api/pdf is the real function on a fake database holding the same (scripts/dev-pdf.ts, served by
 // vite.config.ts). The switch also needs Vite's dev server (import.meta.env.DEV), so no build has it.
 import { useState } from 'react';
-import { ChevronDown, Download, Printer } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronDown, Download, ListPlus, Printer } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Modal } from '../../components/Layout';
 import { useDocumentOnPage, usePrintDocument } from '../../components/DocPage';
-import { useStore } from '../../store';
+import { useStoreOf } from '../../store';
+import { uid } from '../../model';
 import { cloud, currentCompany, savedOrWhyNot } from '../../cloud';
 import { documentOf, documentRefs, pdfChoices, type PdfChoice } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { layoutsFor } from '../../core/documents/package';
 import { askPdf, PdfFailure, type PdfAsk } from '../../documents/pdf-client';
 import type { PdfReply } from '../../agent/sdk';
-import { documentKinds, usePlugins } from '../registry';
+import { documentKinds, fileUses, usePlugins } from '../registry';
+import type { DocumentsDb } from './types';
 
 /** Development against the fake database (`vite --mode pdf`), only in the dev server. */
 const DEV_PDF = import.meta.env.DEV && import.meta.env.MODE === 'pdf';
+/** Whether there's a PDF function to ask: connected, or developing against the fake database. */
+export const hasPdfServer = () => !!cloud || DEV_PDF;
 
 /** Who is asking: the session's token (the harness signs in whoever asks). */
 async function token(): Promise<string> {
@@ -40,8 +46,9 @@ async function token(): Promise<string> {
  * which name) without leaving the page. Edits still waiting to be saved go first, and if they
  * can't be saved no PDF is asked for: the server draws what the database holds.
  */
-async function download(ask: PdfAsk): Promise<PdfReply> {
-  const unsaved = await savedOrWhyNot();
+export async function download(ask: PdfAsk): Promise<PdfReply> {
+  // (developing against the fake database there's no database to save to: it holds the sample data)
+  const unsaved = cloud ? await savedOrWhyNot() : '';
   if (unsaved) throw new PdfFailure(`Your latest changes aren't saved yet, so the PDF would be missing them. ${unsaved}`);
   const reply = await askPdf(ask, { authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
   const link = window.document.createElement('a');
@@ -58,7 +65,8 @@ type Problem = { title: string; text: string };
 type Notes = { title: string; warnings: string[] };
 
 export function DownloadPdf({ collection, id }: { collection: string; id: string }) {
-  const { db } = useStore();
+  const { db, update } = useStoreOf<DocumentsDb>();
+  const navigate = useNavigate();
   const plugins = usePlugins();
   const kinds = documentKinds(plugins);
   const print = usePrintDocument();
@@ -68,7 +76,7 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
   const [notes, setNotes] = useState<Notes>();
   const found = documentOf(db, kinds, collection, id);
   if (!found || !print) return null;
-  const server = !!cloud || DEV_PDF;
+  const server = hasPdfServer();
   // a company's own layouts once its templates have loaded (Standard's at once when none is active)
   const layouts = onPage?.bundle ? layoutsFor(onPage.bundle, found.kind.id) : [];
   const choices = pdfChoices(found.kind, layouts);
@@ -90,6 +98,21 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
       });
     done
       .catch((e: unknown) => setProblem({ title: server ? "The PDF couldn't be made" : "It couldn't be printed", text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => setBusy(false));
+  };
+
+  /** A draft package about this document, from its kind's first layout, opened on its page. */
+  const customize = () => {
+    setBusy(true);
+    import('./packages')
+      .then(({ customize: make }) => {
+        const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === id)!;
+        const pkg = uid('pk');
+        const at = new Date().toISOString();
+        update((d) => make(d, { kinds, sources: dataSources(plugins), files: fileUses(d) }, ref, layouts[0], pkg, at));
+        navigate(`/packages/${pkg}`);
+      })
+      .catch((e: unknown) => setProblem({ title: "The package couldn't be made", text: e instanceof Error ? e.message : String(e) }))
       .finally(() => setBusy(false));
   };
 
@@ -118,7 +141,6 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
     </>
   );
 
-  if (!server && !packages.length) return <button type="button" className="btn" onClick={print}><Printer size={14} /> Print / PDF</button>;
   const Icon = server ? Download : Printer;
   return (
     <>
@@ -132,19 +154,21 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
             <button type="button" className="btn icon-only not-in-menu" aria-label={server ? 'More ways to download or print' : 'More ways to print'}><ChevronDown size={14} /></button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {choices.map((c) => (
+            {(server || packages.length > 0) && choices.map((c) => (
               <DropdownMenuItem key={c.id} disabled={busy} onSelect={() => take(c)}><Icon /> {c.label}</DropdownMenuItem>
             ))}
+            <DropdownMenuItem disabled={busy || !onPage?.bundle} onSelect={customize}><ListPlus /> Customize…</DropdownMenuItem>
             {server ? (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={print}><Printer /> Print</DropdownMenuItem>
               </>
-            ) : <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</DropdownMenuLabel>}
+            ) : packages.length > 0 && <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</DropdownMenuLabel>}
           </DropdownMenuContent>
         </DropdownMenu>
         {packages.map((c) => <button key={c.id} type="button" className="btn only-in-menu" disabled={busy} onClick={() => take(c)}><Icon size={14} /> {c.label}</button>)}
         {server && <button type="button" className="btn only-in-menu" onClick={print}><Printer size={14} /> Print</button>}
+        <button type="button" className="btn only-in-menu" disabled={busy || !onPage?.bundle} onClick={customize}><ListPlus size={14} /> Customize…</button>
       </span>
       {dialogs}
     </>

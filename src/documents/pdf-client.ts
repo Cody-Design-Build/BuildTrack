@@ -1,9 +1,10 @@
 // Asks the PDF function (/api/pdf, ./server/http.ts) for a PDF of one document, or of a package
-// from one of its kind's layouts, as the signed-in person: the same file an agent's download_pdf
+// from one of its kind's layouts or of given parts (a draft package), as the signed-in person: the same file an agent's download_pdf
 // and the command line get. No browser APIs but fetch, so the tests run it against the real
 // function (scripts/pdf.test.ts); the Download PDF button (src/plugins/documents/DownloadPdf.tsx)
 // gives it the session's token.
 import type { PdfReply } from '../agent/sdk';
+import type { PartSpec } from '../core/documents/package';
 
 /** Why no PDF came, in a sentence to show the person. `status` is the HTTP status, 0 when no answer came. */
 export class PdfFailure extends Error {
@@ -24,10 +25,12 @@ export function pdfAnswer(status: number, text: string): PdfReply {
   throw new PdfFailure(body?.error_description || `The PDF service answered ${status}.`, status);
 }
 
-/** What to make: one document, or a package of it from one of its kind's layouts (by name). */
+/** What to make: one document, or a package of it from one of its kind's layouts (by name), or of these parts, numbered through unless `numbering` is false. */
 export interface PdfAsk {
   document: { kind: string; id: string };
   layout?: string;
+  parts?: PartSpec[];
+  numbering?: boolean;
 }
 
 /** A PDF of one document, or of a package: a link to the stored file, good for 10 minutes. `headers` say who asks, for which company. */
