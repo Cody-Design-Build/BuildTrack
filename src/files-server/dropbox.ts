@@ -12,6 +12,8 @@ import type { Folder } from './api';
 import { refresh } from './oauth';
 
 export const API = 'https://api.dropboxapi.com';
+/** The host of routes that move file content, such as files/get_thumbnail_batch. */
+export const CONTENT = 'https://content.dropboxapi.com';
 
 /** The Dropbox app, and how to reach Dropbox (tests pass a fake `fetch`). */
 export interface DropboxApp {
@@ -110,9 +112,10 @@ export function readJson<T>(where: string, text: string): T {
 
 /**
  * Calls an RPC route (`files/list_folder`) with JSON arguments and returns its JSON result.
- * `args` undefined sends no body, as Dropbox's examples do for routes that take none.
+ * `args` undefined sends no body, as Dropbox's examples do for routes that take none. `host` is
+ * CONTENT for the RPC routes Dropbox serves there (files/get_thumbnail_batch).
  */
-export async function call<T>(s: Session, route: string, args?: unknown): Promise<T> {
+export async function call<T>(s: Session, route: string, args?: unknown, host = API): Promise<T> {
   let refreshed = false;
   let waited = false;
   let rerooted = false;
@@ -123,7 +126,7 @@ export async function call<T>(s: Session, route: string, args?: unknown): Promis
     if (s.root) headers['dropbox-api-path-root'] = JSON.stringify({ '.tag': 'root', root: s.root });
     let res: Response;
     try {
-      res = await s.app.fetch(`${API}/2/${route}`, { method: 'POST', headers, ...(args !== undefined ? { body: JSON.stringify(args) } : {}) });
+      res = await s.app.fetch(`${host}/2/${route}`, { method: 'POST', headers, ...(args !== undefined ? { body: JSON.stringify(args) } : {}) });
     } catch {
       throw new DropboxError('unavailable', UNREACHABLE);
     }

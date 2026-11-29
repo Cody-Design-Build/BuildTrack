@@ -38,7 +38,12 @@ export type FilesRequest =
   | { op: 'test' }
   | { op: 'folders'; folder?: string }
   | { op: 'roots'; roots: Partial<Record<RootKind, string>> }
-  | { op: 'disconnect' };
+  | { op: 'disconnect' }
+  | { op: 'list'; folder: string }
+  | { op: 'search'; query: string }
+  | { op: 'file'; id: string }
+  | { op: 'thumbnails'; ids: string[]; size: ThumbnailSize }
+  | { op: 'link'; id: string };
 
 export type FilesOp = FilesRequest['op'];
 
@@ -65,6 +70,40 @@ export interface TestReply {
 /** A folder's subfolders, for the folder picker. The top of the Dropbox is `{ id: '', name: 'Dropbox', path: '' }`. */
 export interface FoldersReply { folder: Folder; folders: Folder[] }
 
+// ---------- Browsing: any member, only inside the chosen folders ----------
+
+/**
+ * A file or folder inside one of the chosen folders. `id` is Dropbox's (`id:…`), `path` where it
+ * is now, `root` the chosen folder it is in. A file's `modified` is Dropbox's server time (ISO);
+ * `thumbnail` says Dropbox can make one (an image type it converts, under 20 MB).
+ */
+export type DropboxEntry =
+  | { kind: 'folder'; id: string; name: string; path: string; root: RootKind }
+  | { kind: 'file'; id: string; name: string; path: string; root: RootKind; size: number; modified: string; thumbnail: boolean };
+export type DropboxFile = Extract<DropboxEntry, { kind: 'file' }>;
+
+/** A chosen folder as Dropbox finds it now: its current name and path, or the stored ones when the connected account can no longer reach it. */
+export interface RootPlace { kind: RootKind; folder: Folder; reachable: boolean }
+
+/**
+ * `folder` '': the chosen folders (`roots`), each reachable or not, and no entries. Otherwise that
+ * folder (by id, inside a chosen one) and everything in it, every page: folders first, by name.
+ */
+export interface ListReply { folder: Folder | null; root?: RootKind; roots: RootPlace[]; entries: DropboxEntry[] }
+
+/** Matches inside the chosen folders, at most SEARCH_MAX; `more` when Dropbox had more. */
+export interface SearchReply { entries: DropboxEntry[]; more: boolean }
+export const SEARCH_MAX = 200;
+
+/** Thumbnails Dropbox makes: `small` for lists, `large` for the side panel. At most THUMBNAILS_MAX per request. */
+export type ThumbnailSize = 'small' | 'large';
+export const THUMBNAILS_MAX = 25;
+/** Base64 JPEG by file id; a file Dropbox couldn't convert is left out. */
+export interface ThumbnailsReply { thumbnails: { id: string; jpeg: string }[] }
+
+/** A link to the file's bytes at Dropbox, for about 4 hours, made only for a file inside a chosen folder. */
+export interface LinkReply { url: string; entry: DropboxFile }
+
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
@@ -73,6 +112,11 @@ export interface FilesReplies {
   folders: FoldersReply;
   roots: StatusReply;
   disconnect: WarnedReply;
+  list: ListReply;
+  search: SearchReply;
+  file: { entry: DropboxEntry };
+  thumbnails: ThumbnailsReply;
+  link: LinkReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

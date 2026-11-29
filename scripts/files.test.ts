@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { keyring, open, seal } from '../src/files-server/crypto';
+import { inside, type Resolved } from '../src/files-server/confine';
 import type { FilesRequest } from '../src/files-server/api';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox, type FakeCall } from './fake-dropbox';
@@ -546,6 +547,187 @@ let first: Awaited<ReturnType<typeof connectAs>>;
     dbx.unlink(personal.account_id);
   }
   check(dbx.liveGrants() === 0, 'no grant is left live after these');
+}
+
+// ---------- Confinement, by path (src/files-server/confine.ts) ----------
+{
+  const jobs = (path: string | null): Resolved => ({ kind: 'jobs', folder: { id: 'id:j', name: 'Jobs', path: path ?? '' }, pathLower: path });
+  const roots = [jobs('/jobs'), { kind: 'company' as const, folder: { id: 'id:c', name: 'Company', path: '/Company' }, pathLower: '/company' }];
+  check(inside(roots, '/private/payroll.pdf') === undefined, 'confine: a path outside every chosen folder is refused');
+  check(inside(roots, '/jobs/../private/payroll.pdf') === undefined && inside(roots, '/jobs/./a.pdf') === undefined && inside(roots, '/jobs//a.pdf') === undefined, 'confine: a path with "..", "." or an empty segment is refused, though it starts with the folder\'s path');
+  check(inside(roots, '/jobs archive/secret.pdf') === undefined && inside(roots, '/jobsarchive/secret.pdf') === undefined, 'confine: a sibling whose name starts with the folder\'s (/Jobs against /Jobs Archive) is refused');
+  check(inside(roots, '/JOBS/2243 Lincoln/A101.PDF') === 'jobs' && inside([jobs('/Jobs')], '/jobs/a.pdf') === 'jobs', 'confine: case differences in either path don\'t matter');
+  check(inside(roots, null) === undefined && inside(roots, undefined) === undefined && inside(roots, '') === undefined && inside(roots, 'jobs/a.pdf') === undefined, 'confine: a null, empty or relative path is refused');
+  check(inside(roots, '/jobs') === 'jobs' && inside(roots, '/company/insurance/coi.pdf') === 'company', 'confine: the chosen folder itself and anything below it are inside');
+  check(inside([jobs(null)], '/jobs/a.pdf') === undefined && inside([jobs('')], '/a.pdf') === undefined, 'confine: a chosen folder that can\'t be reached (or has no path) lets nothing in');
+  check(inside([...roots, { kind: 'customers', folder: { id: 'id:k', name: 'Clients', path: '/Jobs/Clients' }, pathLower: '/jobs/clients' }], '/jobs/clients/x.pdf') === 'customers', 'confine: when chosen folders nest, the deepest names the file');
+}
+
+// ---------- Browsing the chosen folders ----------
+const browsing = dbx.add({
+  account_id: 'dbid:AABrowse', name: 'Office Files', email: 'files@example.com', rootNs: '4001', homeNs: '4001', homePath: '',
+  items: [
+    { tag: 'folder', id: 'id:b-jobs', path: '/Jobs' },
+    { tag: 'folder', id: 'id:b-lincoln', path: '/Jobs/2243 Lincoln' },
+    { tag: 'folder', id: 'id:b-plans', path: '/Jobs/2243 Lincoln/Plans' },
+    { tag: 'file', id: 'id:b-a101', path: '/Jobs/2243 Lincoln/Plans/A101 floor plan.pdf', size: 2_400_000, modified: '2026-11-20T10:00:00Z' },
+    { tag: 'file', id: 'id:b-a102', path: '/Jobs/2243 Lincoln/Plans/A102 elevations.pdf' },
+    { tag: 'file', id: 'id:b-photo', path: '/Jobs/2243 Lincoln/site photo.JPG', size: 3_000_000 },
+    { tag: 'file', id: 'id:b-huge', path: '/Jobs/2243 Lincoln/drone.jpg', size: 25 * 1024 * 1024 },
+    { tag: 'file', id: 'id:b-unmounted', path: '/Jobs/2243 Lincoln/elsewhere.pdf', unmounted: true },
+    { tag: 'folder', id: 'id:b-big', path: '/Jobs/Big' },
+    { tag: 'folder', id: 'id:b-archive', path: '/Jobs Archive' },
+    { tag: 'file', id: 'id:b-secret', path: '/Jobs Archive/A101 secret.pdf' },
+    { tag: 'folder', id: 'id:b-private', path: '/Private' },
+    { tag: 'file', id: 'id:b-payroll', path: '/Private/payroll.jpg' },
+    { tag: 'folder', id: 'id:b-cust', path: '/Customers' },
+    { tag: 'file', id: 'id:b-custfile', path: '/Customers/Harper contract.pdf' },
+  ],
+});
+for (let i = 0; i < 5000; i++) browsing.items.push({ tag: 'file', id: `id:b-big-${i}`, path: `/Jobs/Big/scan ${String(i).padStart(4, '0')}.pdf` });
+{
+  const nobody = await ask('member', { op: 'list', folder: '' });
+  check(nobody.status === 409 && nobody.body.error === 'not_connected', `with nothing connected, browsing says so (${nobody.status} ${nobody.body.error})`);
+  await connectAs('admin', browsing.account_id);
+  keep();
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:b-jobs', customers: 'id:b-cust' } });
+  const from = replies.length;
+
+  const top = await ask('member', { op: 'list', folder: '' });
+  check(top.status === 200 && top.body.folder === null && top.body.roots.map((r: any) => `${r.kind}:${r.folder.name}:${r.reachable}`).join() === 'jobs:Jobs:true,customers:Customers:true' && top.body.entries.length === 0,
+    `a member browses: the top lists the chosen folders, each reachable (${top.status} ${JSON.stringify(top.body.roots ?? top.body)})`);
+  const before = dbx.calls.length;
+  const lincoln = await ask('member', { op: 'list', folder: 'id:b-lincoln' });
+  check(lincoln.status === 200 && lincoln.body.root === 'jobs' && lincoln.body.folder.path === '/Jobs/2243 Lincoln'
+    && lincoln.body.entries.map((e: any) => e.name).join() === 'Plans,drone.jpg,site photo.JPG',
+  `a folder lists its folders first, then files, by name; an unmounted file (null path) is left out (${lincoln.body.entries?.map((e: any) => e.name).join(', ')})`);
+  const photo = lincoln.body.entries.find((e: any) => e.id === 'id:b-photo');
+  check(photo?.kind === 'file' && photo.size === 3_000_000 && photo.modified === '2026-11-01T00:00:00Z' && photo.thumbnail === true && photo.root === 'jobs'
+    && lincoln.body.entries.find((e: any) => e.id === 'id:b-huge')?.thumbnail === false, 'each file has its size, Dropbox\'s modified time, and whether Dropbox makes a thumbnail (an image under 20 MB)');
+  const looked = callsSince(before);
+  check(looked.filter((c) => c.route === 'files/get_metadata').map((c) => JSON.parse(c.body).path).sort().join() === 'id:b-cust,id:b-jobs,id:b-lincoln'
+    && JSON.parse(looked.find((c) => c.route === 'files/list_folder')!.body).path === 'id:b-lincoln',
+  'the chosen folders and the folder are looked up by id in the same request, then listed by id');
+
+  dbx.pageSize = 2000;
+  const pagesBefore = dbx.calls.length;
+  const big = await ask('member', { op: 'list', folder: 'id:b-big' });
+  const pages = callsSince(pagesBefore).filter((c) => c.route.startsWith('files/list_folder')).length;
+  check(big.status === 200 && big.body.entries.length === 5000 && new Set(big.body.entries.map((e: any) => e.id)).size === 5000 && pages === 3,
+    `a folder of 5,000 entries pages through without loss (${big.body.entries?.length} entries, ${pages} pages)`);
+  dbx.pageSize = 2;
+
+  const refusals: [string, Record<string, unknown>][] = [];
+  for (const id of ['id:b-payroll', 'id:b-secret', 'id:b-archive', 'id:b-unmounted', 'id:nothere']) {
+    for (const op of ['file', 'link', 'list']) refusals.push([`${op} ${id}`, op === 'list' ? { op, folder: id } : { op, id }]);
+  }
+  const linksBefore = dbx.calls.filter((c) => c.route === 'files/get_temporary_link').length;
+  const refused = await Promise.all(refusals.map(([, body]) => ask('member', body)));
+  const outsideWords = refused[0].body.error_description;
+  check(refused.every((r) => r.status === 404 && r.body.error === 'outside' && r.body.error_description === outsideWords),
+    `a file outside every chosen folder is refused by id, as is the sibling /Jobs Archive, an unmounted file and an id that isn't there, all in the same words (${refused.map((r) => r.status).join(',')})`);
+  check(dbx.calls.filter((c) => c.route === 'files/get_temporary_link').length === linksBefore, 'and no temporary link was made for any of them');
+  for (const body of [{ op: 'file', id: 'id:b-jobs/../Private/payroll.jpg' }, { op: 'file', id: '/Private/payroll.jpg' }, { op: 'link', id: 'id:b-jobs/A101.pdf' }, { op: 'list', folder: '/Jobs' }, { op: 'thumbnails', ids: ['../payroll.jpg'], size: 'small' }]) {
+    const r = await ask('member', body);
+    check(r.status === 400 && r.body.error === 'invalid_request', `a path, or a path with ".." from an id, is refused before Dropbox is asked: ${JSON.stringify(body)}`);
+  }
+
+  const a101 = await ask('member', { op: 'file', id: 'id:b-a101' });
+  check(a101.status === 200 && a101.body.entry.name === 'A101 floor plan.pdf' && a101.body.entry.size === 2_400_000 && a101.body.entry.modified === '2026-11-20T10:00:00Z' && a101.body.entry.thumbnail === false,
+    'one file\'s facts by id: name, size, modified; a PDF gets no thumbnail');
+
+  // the Jobs folder is renamed in Dropbox, and someone makes a new /Jobs with a file in it
+  for (const i of browsing.items) if (i.path === '/Jobs' || i.path.startsWith('/Jobs/')) i.path = i.path.replace(/^\/Jobs/, '/Projects');
+  browsing.items.push({ tag: 'folder', id: 'id:b-newjobs', path: '/Jobs' }, { tag: 'file', id: 'id:b-imposter', path: '/Jobs/A101 floor plan.pdf' });
+  const renamed = await ask('member', { op: 'file', id: 'id:b-a101' });
+  check(renamed.status === 200 && renamed.body.entry.path === '/Projects/2243 Lincoln/Plans/A101 floor plan.pdf', `a file inside a renamed chosen folder is allowed, with its new path (${renamed.body.entry?.path})`);
+  const imposter = await ask('member', { op: 'file', id: 'id:b-imposter' });
+  check(imposter.status === 404 && imposter.body.error === 'outside', 'a file at the chosen folder\'s old path, after the folder was renamed, is refused');
+  const topRenamed = await ask('member', { op: 'list', folder: '' });
+  check(topRenamed.body.roots[0].folder.name === 'Projects' && topRenamed.body.roots[0].folder.path === '/Projects', 'the top shows a renamed chosen folder by its new name');
+
+  // the Customers folder is deleted, and a folder of that name made again with a file
+  browsing.items = browsing.items.filter((i) => i.id !== 'id:b-cust');
+  const gone = await ask('member', { op: 'list', folder: '' });
+  check(gone.status === 200 && gone.body.roots.map((r: any) => `${r.kind}:${r.reachable}`).join() === 'jobs:true,customers:false' && gone.body.roots[1].folder.name === 'Customers',
+    'a deleted chosen folder shows as unreachable, by its stored name, and the other still lists');
+  check((await ask('member', { op: 'file', id: 'id:b-custfile' })).status === 404, 'a file under a deleted chosen folder is refused');
+  check((await ask('member', { op: 'list', folder: 'id:b-lincoln' })).status === 200, 'the reachable folder still browses');
+
+  // search
+  dbx.searchPageSize = 3;
+  const searchBefore = dbx.calls.length;
+  const found = await ask('member', { op: 'search', query: 'A101' });
+  const searched = callsSince(searchBefore).filter((c) => c.route === 'files/search_v2').map((c) => JSON.parse(c.body));
+  check(found.status === 200 && found.body.entries.map((e: any) => e.id).join() === 'id:b-a101' && !found.body.more,
+    `search finds A101 inside Jobs and nothing from /Jobs Archive or the new /Jobs (${found.body.entries?.map((e: any) => e.path).join(', ')})`);
+  check(searched.length === 1 && JSON.stringify(searched[0]) === JSON.stringify({ query: 'A101', options: { path: 'id:b-jobs', max_results: 100 } }), `search is scoped to each reachable chosen folder by id (${JSON.stringify(searched)})`);
+  const scans = await ask('member', { op: 'search', query: 'scan 004' });
+  const want = browsing.items.filter((i) => /scan \d*004/.test(i.path) || /scan 004\d/.test(i.path)).length;
+  check(want > dbx.searchPageSize && scans.body.entries.length === want && callsSince(searchBefore).some((c) => c.route === 'files/search/continue_v2'), `search pages with search/continue_v2 (${scans.body.entries?.length} of ${want})`);
+  stage('files/search_v2', (c) => {
+    const ok = dbx.intercept;
+    dbx.intercept = undefined;
+    return dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: c.body }).then(async (r) => {
+      dbx.intercept = ok;
+      const body = await r.json() as any;
+      const leak = { '.tag': 'file', id: 'id:b-payroll', name: 'payroll.jpg', path_lower: '/private/payroll.jpg', path_display: '/Private/payroll.jpg', size: 1, server_modified: '2026-11-01T00:00:00Z', client_modified: '2026-11-01T00:00:00Z', rev: '01', is_downloadable: true };
+      const sibling = { ...leak, id: 'id:b-secret', name: 'A101 secret.pdf', path_lower: '/jobs archive/a101 secret.pdf', path_display: '/Jobs Archive/A101 secret.pdf' };
+      body.matches.push({ metadata: { '.tag': 'metadata', metadata: leak } }, { metadata: { '.tag': 'metadata', metadata: sibling } }, { metadata: { '.tag': 'metadata', metadata: { ...leak, path_lower: null } } });
+      return jsonReply(200, body);
+    }) as unknown as Response;
+  });
+  const filtered = await ask('member', { op: 'search', query: 'A101' });
+  unstage();
+  check(filtered.body.entries.map((e: any) => e.id).join() === 'id:b-a101', `search results Dropbox returns from outside the chosen folders are dropped (${filtered.body.entries?.map((e: any) => e.id).join(', ')})`);
+  check((await ask('member', { op: 'search', query: '   ' })).status === 400, 'an empty search is refused');
+
+  // thumbnails
+  const thumbsBefore = dbx.calls.length;
+  const thumbs = await ask('member', { op: 'thumbnails', ids: ['id:b-photo', 'id:b-a101', 'id:b-huge', 'id:b-payroll', 'id:nothere'], size: 'small' });
+  const batch = callsSince(thumbsBefore).find((c) => c.route === 'files/get_thumbnail_batch')!;
+  check(thumbs.status === 200 && thumbs.body.thumbnails.map((t: any) => t.id).join() === 'id:b-photo' && /^\/9j\//.test(thumbs.body.thumbnails[0].jpeg),
+    `thumbnails: the photo gets a JPEG; the PDF, the 25 MB image, a missing id and an image outside the chosen folders get none (${thumbs.body.thumbnails?.map((t: any) => t.id).join(', ')})`);
+  check(batch.url === 'https://content.dropboxapi.com/2/files/get_thumbnail_batch' && JSON.stringify(JSON.parse(batch.body).entries[0]) === JSON.stringify({ path: 'id:b-photo', format: 'jpeg', size: 'w128h128', mode: 'bestfit' }),
+    'thumbnails come from get_thumbnail_batch on the content host, by id');
+  const twentySix = Array.from({ length: 26 }, (_, i) => `id:b-big-${i}`);
+  check((await ask('member', { op: 'thumbnails', ids: twentySix, size: 'small' })).status === 400, 'more than 25 thumbnails at once are refused');
+  const large = await ask('member', { op: 'thumbnails', ids: ['id:b-photo'], size: 'large' });
+  check(large.status === 200 && JSON.parse(callsSince(thumbsBefore).filter((c) => c.route === 'files/get_thumbnail_batch').at(-1)!.body).entries[0].size === 'w960h640', 'the side panel asks for a large one');
+
+  // a temporary link
+  const linkBefore = dbx.calls.length;
+  const opened = await ask('member', { op: 'link', id: 'id:b-a101' });
+  const linkCalls = callsSince(linkBefore).map((c) => c.route);
+  check(opened.status === 200 && opened.body.url.startsWith(dbx.linkBase) && opened.body.entry.name === 'A101 floor plan.pdf' && dbx.content(opened.body.url).headers.get('content-type') === 'application/pdf',
+    'Open makes a temporary link to a file inside a chosen folder, which serves the PDF');
+  check(linkCalls.indexOf('files/get_temporary_link') > linkCalls.lastIndexOf('files/get_metadata') && linkCalls.filter((r) => r === 'files/get_metadata').length === 3,
+    `the link is made only after the file and both chosen folders were looked up (${linkCalls.join(', ')})`);
+  check((await ask('member', { op: 'link', id: 'id:b-plans' })).status === 404, 'a folder gets no temporary link');
+  stage('files/get_temporary_link', () => jsonReply(200, { metadata: { id: 'id:b-a101', name: 'A101 floor plan.pdf', path_lower: '/private/a101 floor plan.pdf', path_display: '/Private/A101 floor plan.pdf', size: 1, server_modified: '2026-11-01T00:00:00Z' }, link: `${dbx.linkBase}moved/file` }));
+  const movedOut = await ask('member', { op: 'link', id: 'id:b-a101' });
+  unstage();
+  check(movedOut.status === 404 && !JSON.stringify(movedOut.body).includes('moved/file'), 'a file moved out between the check and the link is refused, and the link isn\'t passed on');
+
+  // passing trouble and a refused connection
+  dbx.rateLimits = [2];
+  const waitedOut = await ask('member', { op: 'list', folder: 'id:b-plans' });
+  check(waitedOut.status === 200 && waits.at(-1) === 2000, 'a 429 with Retry-After while browsing is waited out once, and the list arrives');
+  dbx.rateLimits = [30];
+  const limited = await ask('member', { op: 'list', folder: 'id:b-plans' });
+  check(limited.status === 502 && /Try again in 30 seconds/.test(limited.body.error_description), `a long one is reported in plain words (${limited.body.error_description})`);
+  dbx.rateLimits = [];
+
+  const otherCompany = await ask('other', { op: 'list', folder: 'id:b-plans' });
+  check(otherCompany.status === 409 && otherCompany.body.error === 'not_connected', 'another company sees none of it');
+  check(replies.slice(from).every((r) => !r.includes('/Private/') && !r.includes('payroll') && !r.includes('Jobs Archive')), 'no reply while browsing names anything outside the chosen folders');
+
+  dbx.unlink(browsing.account_id);
+  const status = await ask('member', { op: 'status' });
+  const revoked = await ask('member', { op: 'list', folder: '' });
+  check(status.body.problem?.fix === 'reconnect' && revoked.status === 409 && revoked.body.error === 'dropbox_auth' && !revoked.body.roots && !revoked.body.entries,
+    `a revoked connection: status says to connect again, and browsing lists nothing (${revoked.status} ${revoked.body.error})`);
+  await ask('admin', { op: 'disconnect' });
 }
 
 // ---------- Nothing secret leaves ----------
