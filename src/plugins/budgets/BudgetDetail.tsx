@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
@@ -17,6 +17,7 @@ import { money, uid, pct } from '../../model';
 import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
 import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { moneyRule } from '../../core/money-in/rules';
+import { scheduleProblem } from '../../core/money-in/schedule';
 import { useCloneBudget } from './Budgets';
 import { PaymentScheduleCard } from './PaymentSchedule';
 
@@ -125,6 +126,11 @@ export default function BudgetDetail() {
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
               <Lock size={12} /> Locked · clone to make changes
             </span>
+          )}
+          {!editable && scheduleProblem(db, budget) && (
+            <button type="button" className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline" title={scheduleProblem(db, budget)} onClick={() => setView('details')}>
+              <AlertTriangle size={12} /> Payment schedule has a problem · see Details
+            </button>
           )}
         </>
       }

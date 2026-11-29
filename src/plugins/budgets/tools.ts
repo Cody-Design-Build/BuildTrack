@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { checkCostCode, checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
 import { round2, uid } from '../../model';
 import { BUDGET_KINDS, COST_TYPES, type BudgetLine, type PaymentStep } from '../../core/money-in/types';
-import { scheduleOf, whyNotSchedule } from '../../core/money-in/schedule';
+import { scheduleOf, scheduleProblem, whyNotSchedule } from '../../core/money-in/schedule';
 import base from './base';
 import {
   approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
@@ -168,7 +168,7 @@ export default {
     defineTool({
       name: 'set_payment_schedule',
       title: "Set a proposal's payment schedule",
-      description: "Replaces a draft proposal's payment schedule: the payments the customer is asked for, in order, each a percent of the proposal's whole total, a fixed amount, or the balance (what the others leave). They must add up to exactly the total, or it is refused with the difference. An empty list removes the schedule. Change orders have none.",
+      description: "Replaces a draft proposal's payment schedule: the payments the customer is asked for, in order, each a percent of the proposal's whole total, a fixed amount, or the balance (what the others leave). Percents alone must add up to exactly 100; fixed amounts alone to exactly the total; fixed amounts and percents together need a balance; and every payment must come to more than $0.00. Otherwise it is refused, saying what to fix. Without a balance, percents share the total so each is within a cent of its share. An empty list removes the schedule. Change orders have none.",
       input: z.object({ budgetId: z.string(), steps: z.array(STEP) }),
       writes: true,
       confirm: ({ db }, { budgetId, steps }) => {
@@ -225,7 +225,8 @@ export default {
         refuseIf(whyNotBudgetStatus(db, budgetId, 'Approved'));
         const s = summary(db, budgetId);
         const others = declineOtherProposals ? openAlternates(db, b) : [];
-        return `Record ${s.label} (${usd(s.price)}) on ${names(db).job(b.jobId)} as signed by ${signedBy} on ${date}?${others.length ? ` This also declines ${others.map(budgetLabel).join(', ')}.` : ''}`;
+        const problem = scheduleProblem(db, b);
+        return `Record ${s.label} (${usd(s.price)}) on ${names(db).job(b.jobId)} as signed by ${signedBy} on ${date}?${others.length ? ` This also declines ${others.map(budgetLabel).join(', ')}.` : ''}${problem ? ` Note that its payment schedule has a problem, so its document leaves the payments out: ${problem}` : ''}`;
       },
       run: async (ctx, { budgetId, signedBy, date, declineOtherProposals }) => {
         const b = find(ctx.db.budgets, budgetId, 'budget');

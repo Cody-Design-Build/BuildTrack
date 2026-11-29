@@ -277,7 +277,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   // a payment schedule on the new $1,250.00 proposal: refused unless it adds up, asked first, then offered as a source
   const scheduleOn = () => st.db.budgets.find((b) => b.id === bud.data.id)?.paymentSchedule;
   const short = await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [{ label: 'Deposit', when: 'At signing', percent: 10 }, { label: 'Framing', percent: 40 }], confirmed: true });
-  check(short.error?.includes('$625.00 short of the total $1,250.00') && !scheduleOn(), `set_payment_schedule refuses payments that don't add up, with the difference, before anyone is asked (${short.error})`);
+  check(short.error?.includes('The percents add up to 50%, not 100%.') && !scheduleOn(), `set_payment_schedule refuses payments that don't add up, saying what to fix, before anyone is asked (${short.error})`);
   check((await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [{ label: 'Deposit', percent: 10, amount: 100 }] })).error?.includes('exactly one of percent, amount or balance'), 'a payment with both a percent and an amount is refused');
   const steps = [{ label: 'Deposit', when: 'At signing', amount: 250 }, { label: 'Framing', when: 'When framing passes inspection', percent: 40 }, { label: 'Completion', when: 'At the final walkthrough', balance: true }];
   const askSchedule = await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps });

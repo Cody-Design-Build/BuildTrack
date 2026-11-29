@@ -56,7 +56,7 @@ function smallDecimal(n: number): [number, number] | undefined {
 }
 
 /** `n` as [digits, decimals]: rounded to 15 significant digits (see cents). */
-function decimal(n: number): [bigint, number] {
+export function decimal(n: number): [bigint, number] {
   const [mantissa, exp = '0'] = Math.abs(n).toPrecision(15).split('e');
   const [whole, frac = ''] = mantissa.split('.');
   const digits = BigInt(whole + frac), decimals = frac.length - Number(exp);

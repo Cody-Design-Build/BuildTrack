@@ -5,6 +5,7 @@ import { settleAfterUndo, whyNotUndoStatus } from '../payable';
 import type { ChangeToUndo } from '../history/undo';
 import type { Budget } from './types';
 import { budgetLabel, syncJobTotal } from './budgets';
+import { scheduleWords } from './schedule';
 import { invoiceLabel, invoicePayable } from './invoices';
 import { sampleBudgets, sampleCostCodes, sampleInvoices } from './sample';
 
@@ -23,6 +24,15 @@ function whyNotUndoApproval(db: Db, change: ChangeToUndo): string {
 export const budgetsArea: CoreArea = {
   id: 'core.budgets',
   sample: sampleBudgets,
+  // a change to a draft's payment schedule alone: say what it is now, e.g. "Changed the payment schedule of Proposal 2-2: Deposit 10%, …"
+  describe: (e) => {
+    if (e.collection !== 'budgets' || e.op !== 'update') return undefined;
+    const [was, now] = [e.before as Budget, e.after as Budget];
+    const changed = Object.keys({ ...was, ...now }).filter((k) => k !== 'updated' && JSON.stringify(was[k as keyof Budget]) !== JSON.stringify(now[k as keyof Budget]));
+    if (changed.join() !== 'paymentSchedule') return undefined;
+    const steps = now.paymentSchedule ?? [];
+    return steps.length ? `Changed the payment schedule of ${budgetLabel(now)}: ${scheduleWords(steps)}` : `Removed the payment schedule from ${budgetLabel(now)}`;
+  },
   filesInUse: (db) => db.budgets.flatMap((b) => (b.signedCopy ? [b.signedCopy.fileId] : [])),
   removeParty: (d, id) => ({
     ...d,

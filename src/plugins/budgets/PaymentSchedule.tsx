@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { NumCell, TextCell } from '../../components/Cells';
 import { useStore } from '../../store';
@@ -16,10 +17,24 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
   const { db, update } = useStore();
   const steps = budget.paymentSchedule ?? [];
   const editable = isEditable(budget);
+  // after Remove, focus the next payment's Remove (or the last one's, or Add payment when none is left)
+  const list = useRef<HTMLOListElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const [focusAt, setFocusAt] = useState<number>();
+  useEffect(() => {
+    if (focusAt === undefined) return;
+    const removes = list.current?.querySelectorAll<HTMLButtonElement>('button[data-remove]') ?? [];
+    (removes[Math.min(focusAt, removes.length - 1)] ?? addButton.current)?.focus();
+    setFocusAt(undefined);
+  }, [focusAt]);
   if (budget.kind !== 'Proposal' || (!editable && !steps.length)) return null;
   const split = scheduleOf(db, budget);
   const save = (next: PaymentStep[]) => update((d) => setPaymentSchedule(d, budget.id, next));
   const put = (i: number, s: PaymentStep) => save(steps.map((x, j) => (j === i ? s : x)));
+  const remove = (i: number) => {
+    save(steps.filter((_, j) => j !== i));
+    setFocusAt(i);
+  };
   // a new payment goes before the balance; the first one is the balance, so the schedule adds up from the start
   const add = () => {
     const at = steps.findIndex((s) => 'balance' in s);
@@ -36,13 +51,13 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
     <section className="card mb-4" aria-labelledby="payment-schedule-title">
       <div className="card-head">
         <h2 id="payment-schedule-title">Payment schedule</h2>
-        {editable && <button type="button" className="btn btn-sm" onClick={add}><Plus size={14} /> Add payment</button>}
+        {editable && <button ref={addButton} type="button" className="btn btn-sm" onClick={add}><Plus size={14} /> Add payment</button>}
       </div>
       <div className="card-body">
         {!steps.length ? (
-          <p className="text-sm text-muted-foreground">No payment schedule. Add the payments the customer makes, e.g. a deposit at signing, then a share at each stage. Percents are of the whole total; the balance is whatever is left.</p>
+          <p className="text-sm text-muted-foreground">No payment schedule. Add the payments the customer makes, e.g. a deposit at signing, then a share at each stage. Percents are of the whole total, and on their own must add up to exactly 100%; with a fixed amount, end on the balance, which is whatever is left.</p>
         ) : (
-          <ol className="m-0 list-none p-0">
+          <ol ref={list} className="m-0 list-none p-0">
             {steps.map((s, i) => {
               const n = `Payment ${i + 1}`;
               return (
@@ -58,7 +73,7 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
                         {'percent' in s && <span className="inline-flex items-center gap-1"><NumCell value={s.percent} label={`${n} percent`} width={56} onSave={(v) => put(i, { ...s, percent: v })} /><span className="text-muted-foreground">%</span></span>}
                         {'amount' in s && <NumCell value={s.amount} label={`${n} amount`} width={96} onSave={(v) => put(i, { ...s, amount: v })} />}
                         <b className="min-w-[6.5rem] text-right tabular-nums">{usd(split.amounts[i])}</b>
-                        <button type="button" className="icon-btn" title={`Remove ${s.label || n}`} aria-label={`Remove ${n}`} onClick={() => save(steps.filter((_, j) => j !== i))}><Trash2 size={14} /></button>
+                        <button type="button" className="icon-btn" data-remove title={`Remove ${s.label || n}`} aria-label={`Remove ${n}`} onClick={() => remove(i)}><Trash2 size={14} /></button>
                       </div>
                     </>
                   ) : (
@@ -77,9 +92,11 @@ export function PaymentScheduleCard({ budget }: { budget: Budget }) {
         {steps.length > 0 && (
           <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm" role="status">
             <span>Total <b className="tabular-nums">{usd(split.total)}</b>{split.left !== 0 && <> · {split.left > 0 ? 'Left to assign' : 'Over by'} <b className="tabular-nums">{usd(Math.abs(split.left))}</b></>}</span>
-            {split.why
-              ? <span className="text-destructive">{split.why}{editable && ' It can be sent once it adds up.'}</span>
-              : <span className="text-[var(--success-strong)]">Adds up to the total</span>}
+            {!split.why
+              ? <span className="text-[var(--success-strong)]">Adds up to the total</span>
+              : editable
+                ? <span className="text-destructive">{split.why} Until then it can't be sent.</span>
+                : <span className="text-destructive">{split.problem} Its document leaves the payments out. To correct it, clone this proposal, fix the schedule on the copy and send the copy.</span>}
           </div>
         )}
       </div>

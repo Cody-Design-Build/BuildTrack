@@ -11,8 +11,9 @@ import type { Db } from '../src/data';
 import { seed } from '../src/seed';
 import { money, round2 } from '../src/model';
 import { buildJob, putJob } from '../src/jobs';
-import { approveBudget, cloneBudget, createBudget, editBudget, jobRollup, setBudgetStatus, setPaymentSchedule, whyNotBudgetStatus } from '../src/core/money-in/budgets';
-import { scheduleOf, splitTotal, whyNotSchedule } from '../src/core/money-in/schedule';
+import { approveBudget, budgetLabel, cloneBudget, createBudget, editBudget, jobRollup, setBudgetStatus, setPaymentSchedule, whyNotBudgetStatus } from '../src/core/money-in/budgets';
+import { scheduleOf, scheduleProblem, splitTotal, whyNotSchedule } from '../src/core/money-in/schedule';
+import { describeEntry } from '../src/core/history/describe';
 import { billedAt, createInvoice, deleteInvoice, editInvoice, invoiceMoney, invoiceTotals, jobBilling, recordPayment, setInvoiceStatus, unpaidInvoices } from '../src/core/money-in/invoices';
 import { EXACT, LEGACY, moneyRule } from '../src/core/money-in/rules';
 import { budgetDocument } from '../src/core/documents/budget';
@@ -392,8 +393,9 @@ for (const [what, lines] of [
 
 // ── Payment schedules (src/core/money-in/schedule.ts) ───────────────────────────────────────
 // A proposal's payments add up to exactly the total its document prints, under either money rule:
-// percents are of the whole total, rounded to the cent, and the balance (or else the last percent
-// step) takes the rounding. Through the real rules, on drafts made now and made before exact money.
+// percents are of the whole total; with a balance each is rounded to the cent and the balance takes
+// the rest, without one they share the total by largest remainder. Through the real rules, on drafts
+// made now and made before exact money.
 
 /** A draft proposal with these lines, made now or (legacy) before exact money. */
 function draft(lines: Partial<BudgetLine>[], legacy = false) {
@@ -474,7 +476,7 @@ const usd = (c: number) => money(c / 100, true);
   const overBalance = splitTotal(1000000, [{ id: 'a', label: 'Deposit', when: '', amount: 12000 }, { id: 'b', label: 'Rest', when: '', balance: true }]);
   check(`a balance can't be negative ("${overBalance.why}")`, overBalance.why.includes('$2,000.00 more than the total'));
   const twoBalances = splitTotal(1000000, [{ id: 'a', label: 'A', when: '', balance: true }, { id: 'b', label: 'B', when: '', balance: true }]);
-  check('only one payment can be the balance', twoBalances.why === 'Only one payment can be the balance.');
+  check('only one payment can be the balance', twoBalances.why === 'Only one payment can be the balance. Make the others a percent or a fixed amount.');
   check('a payment needs a name, and a percent above 0 and at most 100 or an amount above 0', splitTotal(100, [{ id: 'a', label: ' ', when: '', percent: 100 }]).why === 'Payment 1 needs a name.' && splitTotal(100, pctSteps(0, 100)).why.includes('more than 0%') && splitTotal(100, pctSteps(150)).why.includes('at most 100%') && splitTotal(100, [{ id: 'a', label: 'A', when: '', amount: -5 }]).why.includes('more than $0.00'));
   check('no steps is no schedule, and fine', splitTotal(100, []).why === '' && splitTotal(100, []).amounts.length === 0);
 }
@@ -502,6 +504,7 @@ const usd = (c: number) => money(c / 100, true);
   check(`50% and 49.99% of $40.00 are refused though they round to the total ("${under50.why}")`, under50.why.startsWith('The percents add up to 99.99%, not 100%.'));
   const twelve = splitTotal(125000, pctSteps(...Array(12).fill(8.3333)));
   check(`twelve 8.3333% payments of $1,250.00 are refused, saying how to make 12 equal payments ("${twelve.why}")`, twelve.why.startsWith('The percents add up to 99.9996%, not 100%.') && twelve.why.includes('For 12 equal payments, make 11 of them 8.33% and the last The balance.'));
+  check('three 10% payments get no equal-payments hint: they are not a split of the whole', !splitTotal(125000, pctSteps(10, 10, 10)).why.includes('equal payments'));
   const evenTwelve = splitTotal(125000, [...pctSteps(...Array(11).fill(8.33)), { id: 'b', label: 'Last', when: '', balance: true }]);
   check(`eleven 8.33% payments and the balance on $1,250.00 are ${usd(evenTwelve.amounts[0])} and ${usd(evenTwelve.amounts[11])}`, !evenTwelve.why && evenTwelve.amounts[11] === 125000 - 11 * evenTwelve.amounts[0]);
   check('percents that add up to 100 as typed are accepted though their floats do not (39.03 + 39.27 + 21.7)', 39.03 + 39.27 + 21.7 !== 100 && !splitTotal(123456, pctSteps(39.03, 39.27, 21.7)).why);
@@ -513,7 +516,7 @@ const usd = (c: number) => money(c / 100, true);
     ['$1,200.00 fixed against a balance', [{ id: 'a', label: 'A', when: '', amount: 1200 }, { id: 'b', label: 'B', when: '', balance: true }]],
   ] as [string, PaymentStep[]][]) {
     const s = splitTotal(100010, steps);
-    check(`${what}: the listed payments (${s.amounts.map((a) => usd(a)).join(' + ')}) and ${usd(s.left)} left make the total`, sumOf(s.amounts) + s.left === 100010 && (!s.why.includes('come to') || s.why.includes(`come to ${usd(sumOf(s.amounts))}`)));
+    check(`${what}: the listed payments (${s.amounts.map((a) => usd(a)).join(' + ')}) and ${usd(s.left)} left make the total`, sumOf(s.amounts) + s.left === 100010 && (!s.why.includes('come to $') || s.why.includes(`come to ${usd(sumOf(s.amounts))}`)));
   }
 }
 {
@@ -548,6 +551,28 @@ const usd = (c: number) => money(c / 100, true);
   const none = scheduleOf(d, old);
   check('a budget saved before payment schedules reads as having none, and can still be sent', !('paymentSchedule' in old) && !none.why && none.amounts.length === 0 && whyNotSchedule(d, old) === '');
   check('removing every payment removes the schedule', !('paymentSchedule' in JSON.parse(JSON.stringify(budgetOf(setPaymentSchedule(d, id, []), id)))));
+}
+
+{
+  // The sample schedules add up and read sensibly; history says what a schedule change did.
+  const s = seed();
+  for (const id of ['bud-j6', 'bud-j12', 'alt-j2-b']) {
+    const b = s.budgets.find((x) => x.id === id)!;
+    const split = scheduleOf(s, b);
+    check(`sample ${budgetLabel(b)}: ${b.paymentSchedule!.map((st, i) => `${st.label} ${usd(split.amounts[i])}`).join(', ')} = ${usd(split.total)}`, !split.why && sumOf(split.amounts) === split.total && split.amounts.every((a) => a > 0));
+  }
+  let { d, id } = draft([{ unitCost: 1000 }]);
+  const before = budgetOf(d, id);
+  d = setPaymentSchedule(d, id, [{ id: 'a', label: 'Deposit', when: 'At signing', percent: 10 }, { id: 'b', label: 'Rough-in', when: '', amount: 400 }, { id: 'c', label: 'Completion', when: '', balance: true }]);
+  const said = describeEntry({ collection: 'budgets', recordId: id, op: 'update', before, after: budgetOf(d, id) }, d);
+  check(`history says what a schedule change did ("${said}")`, said === `Changed the payment schedule of ${budgetLabel(before)}: Deposit 10%, Rough-in $400.00, Completion the balance`);
+  const removed = describeEntry({ collection: 'budgets', recordId: id, op: 'update', before: budgetOf(d, id), after: budgetOf(setPaymentSchedule(d, id, []), id) }, d);
+  check(`and when it is removed ("${removed}")`, removed === `Removed the payment schedule from ${budgetLabel(before)}`);
+  const titled = describeEntry({ collection: 'budgets', recordId: id, op: 'update', before, after: { ...budgetOf(d, id), title: 'New' } }, d);
+  check(`a change to more than the schedule keeps the generic words ("${titled}")`, !titled.includes('payment schedule'));
+  // a sent proposal whose schedule doesn't add up (an older tab sent it) says so, and can still be approved
+  const sent: Db = { ...d, budgets: d.budgets.map((b) => (b.id === id ? { ...b, status: 'Sent' as const, paymentSchedule: pctSteps(10, 40, 40) } : b)) };
+  check(`a sent proposal with a broken schedule names the problem ("${scheduleProblem(sent, budgetOf(sent, id))}") and can still be approved`, scheduleProblem(sent, budgetOf(sent, id)) === 'The percents add up to 90%, not 100%.' && whyNotBudgetStatus(sent, id, 'Approved') === '');
 }
 
 console.log(failed ? `\n${failed} money check(s) failed` : '\nAll money checks passed');
