@@ -13,7 +13,7 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { diffRecords, adminOnly, type AnyDb } from '../src/records';
 import { describeChange } from '../src/core/history/describe';
 import { sha256 } from '../src/core/documents/sha256';
-import { activateBundle, activeBundle, activeBundleState, addBundleVersion, bundleVersionId, storedFileId, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
+import { activateBundle, activeBundle, activeBundleState, addBundleVersion, bundleOf, bundleVersionId, storedFileId, resetBundle, rollBackTarget, STANDARD_FONT_FILES, whyNotActivate, type BundleProblem } from '../src/core/documents/bundle';
 import { MAX_BUNDLE_FILE, type BundleInput } from '../src/core/documents/bundle-check';
 import { checkBundle } from '../src/core/documents/check';
 import { dataSources } from '../src/core/documents/data';
@@ -275,9 +275,20 @@ const zipOf = (files: Record<string, string | Uint8Array>, folder = 'acme-design
   const read = readKitZip(zipOf(files));
   const stop = read.problems.find((p) => p.stops);
   check(`an upload with a <script> is refused, naming ${stop?.path}, line ${stop?.line}`, stop?.path === LAYOUT && /<script>/.test(stop.what) && stop.line === lineOf(files[LAYOUT] as string, '<script>'), show(read.problems));
+  // an agent's draft keeps it (src/plugins/documents/bundle-tools.ts), to fix: it can't be activated or drawn
+  const draft = addBundleVersion(db, bundleFilesOf(read.files, new Set(), 'x').files, { note: 'Draft', createdBy: '', created: 'x', problems: read.problems });
+  const drawn = bundleOf(draft.db, draft.version);
+  check(`a draft whose check found a problem that stops is kept, can't be activated ("${whyNotActivate(draft.db, draft.version.id)}") and draws as Standard with that problem`,
+    /can't be used: documents\/document\.mustache, line \d+: .*<script>/.test(whyNotActivate(draft.db, draft.version.id)) && drawn.bundle === STANDARD && drawn.problems[0]?.path === LAYOUT && !rollBackTarget(draft.db));
   let threw = false;
-  try { addBundleVersion(db, bundleFilesOf(read.files, new Set(), 'x').files, { note: '', createdBy: '', created: 'x', problems: read.problems }); } catch { threw = true; }
-  check('and a version with a problem that stops is never kept', threw);
+  try { activateBundle(draft.db, draft.version.id); } catch { threw = true; }
+  check('and activateBundle refuses it', threw);
+  // a page problem only the full check finds (an unknown merge field) still stops the draft being drawn
+  const page = standardKit();
+  page['pages/terms.md'] = 'Dear {{customer.nickname}},\n';
+  const readPage = readKitZip(zipOf(page), { offered: [] });
+  const pageDraft = addBundleVersion(db, bundleFilesOf(readPage.files, new Set(), 'x').files, { note: 'Page draft', createdBy: '', created: 'x', problems: readPage.problems });
+  check(`a stopping problem only the full check finds (${show(readPage.problems.filter((p) => p.stops))}) is kept with the draft, and stops it being drawn`, readPage.problems.some((p) => p.stops) && bundleOf(pageDraft.db, pageDraft.version).problems.length > 0 && whyNotActivate(pageDraft.db, pageDraft.version.id) !== '');
   const big = standardKit();
   big['theme/assets/photo.png'] = new Uint8Array(randomBytes(MAX_BUNDLE_FILE + 1024));
   big[LAYOUT] = (big[LAYOUT] as string).replace('<div class="bd-company">', '<img alt="" src="../theme/assets/photo.png"><div class="bd-company">');
