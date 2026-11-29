@@ -30,18 +30,20 @@ export interface DropboxApp {
  */
 export type DropboxErrorKind = 'auth' | 'not_found' | 'busy' | 'unavailable' | 'refused';
 export class DropboxError extends Error {
-  /** `summary`: a refused route's error_summary (`reset/..`), for the callers that act on one. */
-  constructor(public kind: DropboxErrorKind, message: string, public summary = '') {
+  /** `summary` and `detail`: Dropbox's error_summary (`path/conflict/folder/..`) and `error` of a refused call, for code to tell errors apart; never shown. */
+  constructor(public kind: DropboxErrorKind, message: string, public summary = '', public detail?: unknown) {
     super(message);
   }
+  /** Seconds Dropbox asked to wait, on `busy`. */
+  retryAfter?: number;
 }
 
 export const NOT_CONNECTED = 'Dropbox no longer accepts BuildTrack\'s connection (it was revoked, or the account lost access). An owner or admin can connect again in Settings → Files.';
 export const UNREACHABLE = 'Dropbox can\'t be reached right now. Try again in a minute.';
 export const UNREADABLE = 'Dropbox sent an answer BuildTrack couldn\'t read. Try again in a minute.';
 
-/** Removes anything that looks like a token from text Dropbox sent, before it is logged or shown. */
-const redact = (text: string) => text.replace(/\b(bearer|basic)\s+[^\s"',]+/gi, '$1 [removed]').replace(/[\w.~+=-]{24,}/g, '[removed]');
+/** Removes anything that looks like a token or a temporary upload link from text Dropbox sent, before it is logged or shown. */
+const redact = (text: string) => text.replace(/\b(bearer|basic)\s+[^\s"',]+/gi, '$1 [removed]').replace(/apitul\/[^\s"',]+/g, 'apitul/[removed]').replace(/[\w.~+=-]{24,}/g, '[removed]');
 /** Logs what Dropbox said that people won't see. */
 export const logDropbox = (where: string, status: number, text: string) => console.error(`[files] Dropbox ${where} answered ${status}: ${redact(text.slice(0, 500))}`);
 
@@ -53,7 +55,9 @@ export function retryAfter(res: Response): number {
 }
 export function busy(seconds: number) {
   const n = Math.max(1, Math.ceil(seconds));
-  return new DropboxError('busy', `Dropbox is limiting requests for this account. Try again in ${n} second${n === 1 ? '' : 's'}.`);
+  const e = new DropboxError('busy', `Dropbox is limiting requests for this account. Try again in ${n} second${n === 1 ? '' : 's'}.`);
+  e.retryAfter = n;
+  return e;
 }
 
 /** One company's connection, for one request. `root` is the team space's namespace, sent as Dropbox-API-Path-Root; null for a personal Dropbox. */
@@ -111,23 +115,30 @@ export function readJson<T>(where: string, text: string): T {
   }
 }
 
+/** JSON for the Dropbox-API-Arg header: "Non-ASCII characters and 0x7F must use JSON \uXXXX escape sequences to be HTTP-header-safe." */
+export const headerJson = (v: unknown) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /**
  * Calls an RPC route (`files/list_folder`) with JSON arguments and returns its JSON result.
  * `args` undefined sends no body, as Dropbox's examples do for routes that take none. `host` is
- * CONTENT for the RPC routes Dropbox serves there (files/get_thumbnail_batch).
+ * CONTENT for the RPC routes Dropbox serves there (files/get_thumbnail_batch). With `bytes` it calls
+ * a content-upload route instead (files/upload_session/append_v2, on CONTENT): the arguments go in
+ * Dropbox-API-Arg and the body is the bytes.
  */
-export async function call<T>(s: Session, route: string, args?: unknown, host = API): Promise<T> {
+export async function call<T>(s: Session, route: string, args?: unknown, host = API, bytes?: Uint8Array): Promise<T> {
   let refreshed = false;
   let waited = false;
   let rerooted = false;
   for (;;) {
     const token = await accessToken(s);
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (args !== undefined) headers['content-type'] = 'application/json';
+    if (bytes) Object.assign(headers, { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(args ?? {}) });
+    else if (args !== undefined) headers['content-type'] = 'application/json';
     if (s.root) headers['dropbox-api-path-root'] = JSON.stringify({ '.tag': 'root', root: s.root });
+    const sent: BodyInit | undefined = bytes ? (bytes as Uint8Array<ArrayBuffer>) : args !== undefined ? JSON.stringify(args) : undefined;
     let res: Response;
     try {
-      res = await s.app.fetch(`${host}/2/${route}`, { method: 'POST', headers, ...(args !== undefined ? { body: JSON.stringify(args) } : {}) });
+      res = await s.app.fetch(`${host}/2/${route}`, { method: 'POST', headers, ...(sent !== undefined ? { body: sent } : {}) });
     } catch {
       throw new DropboxError('unavailable', UNREACHABLE);
     }
@@ -160,11 +171,12 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
       throw busy(seconds);
     }
     logDropbox(route, res.status, text);
-    if (res.status === 409 && /^(path|path_lookup)\/not_found/.test(body.error_summary ?? '')) {
-      throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.');
+    const summary = body.error_summary ?? '';
+    if (res.status === 409 && /^(path|path_lookup)\/not_found/.test(summary)) {
+      throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.', summary);
     }
     if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
-    throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, body.error_summary ?? '');
+    throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, summary, body.error);
   }
 }
 

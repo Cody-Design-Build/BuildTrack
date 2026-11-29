@@ -24,6 +24,23 @@
 //                                                 up to 25 entries, each a success (untagged FileMetadata and a base64
 //                                                 JPEG) or a failure (path, unsupported_extension, unsupported_image)
 //   /2/files/get_temporary_link                   untagged FileMetadata and a link, which `content()` serves
+//   /2/files/get_temporary_upload_link            a one-use link (uploadBase, Dropbox's content.dropboxapi.com/apitul/1/<id>)
+//                                                 for a CommitInfo fixed now and evaluated when the link is used; the
+//                                                 link answers as Dropbox documents (see `upload()` below)
+//   content.dropboxapi.com/2/files/upload_session/start, append_v2, finish
+//                                                 content-upload routes: arguments in Dropbox-API-Arg (non-ASCII must be
+//                                                 \u-escaped), bytes in an application/octet-stream body, at most 150 MiB a
+//                                                 call; cursors and offsets checked (incorrect_offset carries
+//                                                 correct_offset), each call's content_hash checked, sessions sequential
+//                                                 or concurrent (4 MiB multiples), a session gone after 7 days
+//   /2/files/create_folder_v2                     by path (not id), creating missing parents; path/conflict/folder or
+//                                                 /file without autorename
+//
+// Writes follow files.WriteMode `add` (the only mode BuildTrack uses; overwrite and update are
+// refused as not part of this fake): a path that holds a folder, or a file with other contents, is
+// a conflict, which autorename turns into "name (1).ext", "name (2).ext"…; a file with identical
+// contents is left as it is and returned. Uploaded files keep their size and real content hash
+// (Dropbox's: SHA-256 of each 4 MiB block's SHA-256), not their bytes.
 //
 // Each route is served on its own host only (get_thumbnail_batch on content.dropboxapi.com, the rest
 // on api.dropboxapi.com), and its arguments are checked against the route's documented argument
@@ -44,10 +61,10 @@
 // their member folder as one folder in it. Ids stay the same whichever root is used.
 //
 // It refuses (and records) any route that deletes, so a test notices one at once.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
-/** `path` is from the account's root namespace, e.g. '/Jobs/2243 Lincoln'. A file has a size (1024 unless given) and a modified time; `unmounted` gives it a null path, as Dropbox does for an item that isn't mounted. */
-export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string; size?: number; modified?: string; unmounted?: boolean }
+/** `path` is from the account's root namespace, e.g. '/Jobs/2243 Lincoln'. A file has a size (1024 unless given), a modified time and a content hash (a stand-in unless it was uploaded); `unmounted` gives it a null path, as Dropbox does for an item that isn't mounted. */
+export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string; size?: number; modified?: string; unmounted?: boolean; hash?: string }
 
 export interface FakeAccount {
   account_id: string;
@@ -61,7 +78,8 @@ export interface FakeAccount {
   items: FakeItem[];
 }
 
-export interface FakeCall { url: string; route: string; headers: Record<string, string>; body: string }
+/** One request the fake was sent. A binary body is described in `body` ("<4194304 bytes>") and measured in `bytes`. */
+export interface FakeCall { url: string; route: string; headers: Record<string, string>; body: string; bytes: number }
 
 /** What a recursive cursor remembers of one item under its folder, by path_lower. */
 interface Snap { id: string; tag: 'file' | 'folder'; display: string; version: string }
@@ -71,7 +89,15 @@ interface Feed { account: string; root: string | null; folder: string; snapshot:
 const API = 'https://api.dropboxapi.com';
 const CONTENT = 'https://content.dropboxapi.com';
 /** The routes BuildTrack calls on the content host; every other route is on the API host. */
-const ON_CONTENT = new Set(['files/get_thumbnail_batch']);
+const ON_CONTENT = new Set(['files/get_thumbnail_batch', 'files/upload_session/start', 'files/upload_session/append_v2', 'files/upload_session/finish']);
+/** Of those, the content-upload routes: arguments in Dropbox-API-Arg, bytes in the body. */
+const CONTENT_UPLOAD = new Set(['files/upload_session/start', 'files/upload_session/append_v2', 'files/upload_session/finish']);
+/** "A single request should not upload more than 150 MiB" (upload_session/start, append_v2, finish); inferred for a temporary upload link. */
+const CALL_MAX = 150 * 1024 * 1024;
+const BLOCK = 4 * 1024 * 1024;
+const WEEK = 7 * 24 * 3600 * 1000;
+/** CORS on a temporary upload link, as Dropbox answered a preflight on 2026-11-28 (buildtrack-notes, dropbox-api RESULT.md, question 7). */
+const LINK_CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'HEAD, GET, POST, OPTIONS, PUT', 'access-control-allow-headers': 'Content-Type' };
 const AUTHORIZE = 'https://www.dropbox.com/oauth2/authorize';
 const HOUR4 = 14_400;
 
@@ -81,6 +107,31 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 /** A 409 route error, shaped as Dropbox sends it (the summary ends in dots, which clients must not match exactly). */
 const routeError = (summary: string, error: unknown) => json(409, { error_summary: `${summary}/..`, error });
 const notFound = () => routeError('path/not_found', { '.tag': 'path', path: { '.tag': 'not_found' } });
+
+/** Dropbox's content hash, fed block by block as bytes arrive. */
+class BlockHasher {
+  private digests: Buffer[] = [];
+  private carry = Buffer.alloc(0);
+  size = 0;
+  add(bytes: Uint8Array) {
+    this.size += bytes.length;
+    let data = Buffer.concat([this.carry, bytes]);
+    while (data.length >= BLOCK) {
+      this.digests.push(createHash('sha256').update(data.subarray(0, BLOCK)).digest());
+      data = data.subarray(BLOCK);
+    }
+    this.carry = Buffer.from(data);
+  }
+  hex() {
+    const all = this.carry.length ? [...this.digests, createHash('sha256').update(this.carry).digest()] : this.digests;
+    return createHash('sha256').update(Buffer.concat(all)).digest('hex');
+  }
+}
+export const fakeContentHash = (bytes: Uint8Array) => {
+  const h = new BlockHasher();
+  h.add(bytes);
+  return h.hex();
+};
 
 const token = (prefix: string) => `${prefix}.${randomBytes(24).toString('base64url')}`;
 /** A union value's tag, from either form: "jpeg" or {".tag": "jpeg"}. */
@@ -125,6 +176,9 @@ function pdf(name: string): string {
   return out;
 }
 
+/** A files.CommitInfo as the fake keeps it (mode is always `add`). */
+interface Commit { path: string; autorename: boolean }
+
 export class FakeDropbox {
   readonly key = 'fake-app-key';
   readonly secret = 'fake-app-secret';
@@ -139,11 +193,13 @@ export class FakeDropbox {
   searchPageSize = 3;
   /** Where temporary links point; the development harness serves them itself. */
   linkBase = 'https://ucfake.dl.dropboxusercontent.com/cd/0/get/';
+  /** Where temporary upload links point (Dropbox's own host); the development harness serves them on another port, so the browser's upload is cross-origin as with Dropbox. */
+  uploadBase = 'https://content.dropboxapi.com/apitul/1/';
   /** Seconds the next calls are told to wait (429 with Retry-After), one call each. */
   rateLimits: number[] = [];
   now = () => Date.now();
   /** Answers instead of Dropbox while it returns a Response: a failure a test stages (a 5xx, a plain-text 400, a token-endpoint error). */
-  intercept?: (call: FakeCall) => Response | undefined;
+  intercept?: (call: FakeCall, bytes: Uint8Array) => Response | undefined;
 
   private codes = new Map<string, { account: string; redirectUri: string; used: boolean }>();
   private refreshTokens = new Map<string, { account: string; revoked: boolean }>();
@@ -154,6 +210,8 @@ export class FakeDropbox {
   private feeds = new Map<string, Feed>();
   /** Items removed in Dropbox, which restore() brings back with their ids. */
   private trash = new Map<string, FakeItem[]>();
+  private uploadLinks = new Map<string, { account: string; root: string | null; commit: Commit; expiresAt: number; used: boolean }>();
+  private sessions = new Map<string, { account: string; offset: number; closed: boolean; concurrent: boolean; hasher: BlockHasher; expiresAt: number }>();
 
   add(account: FakeAccount) {
     this.accounts.set(account.account_id, account);
@@ -247,18 +305,32 @@ export class FakeDropbox {
   issued() {
     return [...this.refreshTokens.keys(), ...this.accessTokens.keys()];
   }
+  /** Temporary upload links handed out, to check none reaches a log line. */
+  issuedUploadLinks() {
+    return [...this.uploadLinks.keys()].map((id) => `${this.uploadBase}${id}`);
+  }
+  /** Upload sessions started and never finished: what Dropbox would let go after 7 days. */
+  openSessions() {
+    return this.sessions.size;
+  }
 
   /** The `fetch` to give the server. */
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = String(input instanceof Request ? input.url : input);
     const headers: Record<string, string> = {};
     new Headers(init.headers).forEach((v, k) => (headers[k] = v));
-    const body = init.body == null ? '' : String(init.body);
+    const raw = init.body == null ? '' : typeof init.body === 'string' ? init.body : new Uint8Array(init.body instanceof ArrayBuffer ? init.body : await new Response(init.body).arrayBuffer());
+    const body = typeof raw === 'string' ? raw : `<${raw.length} bytes>`;
+    const bytes = typeof raw === 'string' ? new Uint8Array(Buffer.from(raw)) : raw;
+    if (url.startsWith(this.uploadBase)) {
+      this.calls.push({ url: `${this.uploadBase}<link>`, route: 'temporary upload link', headers, body, bytes: bytes.length });
+      return this.upload(url, init.method ?? 'GET', headers, bytes);
+    }
     const host = url.startsWith(`${CONTENT}/2/`) ? CONTENT : API;
     const route = url.startsWith(`${host}/2/`) ? url.slice(`${host}/2/`.length) : url.replace(API, '');
-    const call = { url, route, headers, body };
+    const call = { url, route, headers, body, bytes: bytes.length };
     this.calls.push(call);
-    const staged = this.intercept?.(call);
+    const staged = this.intercept?.(call, bytes);
     if (staged) return staged;
     if (/delete/.test(route)) {
       this.deleteCalls.push(route);
@@ -270,8 +342,21 @@ export class FakeDropbox {
     if (ON_CONTENT.has(route) !== (host === CONTENT)) return text(400, `Unknown API function: "${route}"`);
 
     // RPC routes: JSON in, JSON out. No arguments: no body (or `null`) and no Content-Type.
+    // Content-upload routes: JSON in Dropbox-API-Arg, bytes in the body.
     let args: Record<string, unknown> | null = null;
-    if (body) {
+    if (CONTENT_UPLOAD.has(route)) {
+      if (!/^(application\/octet-stream|text\/plain; charset=dropbox-cors-hack)/.test(headers['content-type'] ?? '')) {
+        return text(400, `Error in call to API function "${route}": Bad HTTP "Content-Type" header: "${headers['content-type'] ?? ''}".  Expecting one of "application/octet-stream", "text/plain; charset=dropbox-cors-hack".`);
+      }
+      const arg = headers['dropbox-api-arg'];
+      if (arg === undefined) return text(400, `Error in call to API function "${route}": Must provide HTTP header "Dropbox-API-Arg" or URL parameter "arg".`);
+      if (/[^\x20-\x7e]/.test(arg)) return text(400, `Error in call to API function "${route}": HTTP header "Dropbox-API-Arg": could not decode input as JSON`);
+      try {
+        args = JSON.parse(arg) as Record<string, unknown> | null;
+      } catch {
+        return text(400, `Error in call to API function "${route}": HTTP header "Dropbox-API-Arg": could not decode input as JSON`);
+      }
+    } else if (body) {
       if (!(headers['content-type'] ?? '').startsWith('application/json')) {
         return text(400, `Error in call to API function "${route}": Bad HTTP "Content-Type" header: "${headers['content-type'] ?? ''}".  Expecting one of "application/json", "application/json; charset=utf-8", "text/plain; charset=dropbox-cors-hack".`);
       }
@@ -420,10 +505,175 @@ export class FakeDropbox {
         this.links.set(id, { account: account.account_id, id: item.id, expiresAt: this.now() + HOUR4 * 1000 });
         return json(200, { metadata: this.fileMetadata(account, root, item), link: `${this.linkBase}${id}/file` });
       }
+      case 'files/get_temporary_upload_link': {
+        const bad = this.badArgs(route, args, { commit_info: 'object', duration: 'number' }, ['commit_info']);
+        if (bad) return bad;
+        const commit = this.commitArg(route, args!.commit_info);
+        if (commit instanceof Response) return commit;
+        const duration = args!.duration === undefined ? HOUR4 : Number(args!.duration);
+        if (!(duration >= 60 && duration <= HOUR4)) return text(400, `Error in call to API function "${route}": request body: duration: ${args!.duration} is not within range [60.0, 14400.0]`);
+        const id = randomBytes(12).toString('base64url');
+        this.uploadLinks.set(id, { account: account.account_id, root, commit, expiresAt: this.now() + duration * 1000, used: false });
+        return json(200, { link: `${this.uploadBase}${id}` });
+      }
+      case 'files/upload_session/start': {
+        const bad = this.badArgs(route, args, { close: 'boolean', content_hash: 'string', session_type: 'union' }, []);
+        if (bad) return bad;
+        const concurrent = args?.session_type !== undefined && tagOf(args.session_type) === 'concurrent';
+        if (concurrent && bytes.length) return routeError('concurrent_session_data_not_allowed', { '.tag': 'concurrent_session_data_not_allowed' });
+        if (concurrent && args?.close) return routeError('concurrent_session_close_not_allowed', { '.tag': 'concurrent_session_close_not_allowed' });
+        if (bytes.length > CALL_MAX) return routeError('payload_too_large', { '.tag': 'payload_too_large' });
+        if (typeof args?.content_hash === 'string' && args.content_hash !== fakeContentHash(bytes)) return routeError('content_hash_mismatch', { '.tag': 'content_hash_mismatch' });
+        const hasher = new BlockHasher();
+        hasher.add(bytes);
+        const id = `pid_upload_session:${randomBytes(24).toString('base64url')}`;
+        this.sessions.set(id, { account: account.account_id, offset: bytes.length, closed: !!args?.close, concurrent, hasher, expiresAt: this.now() + WEEK });
+        return json(200, { session_id: id });
+      }
+      case 'files/upload_session/append_v2': {
+        const bad = this.badArgs(route, args, { cursor: 'object', close: 'boolean', content_hash: 'string' }, ['cursor']);
+        if (bad) return bad;
+        const found = this.sessionAt(route, account, args!.cursor);
+        if (found instanceof Response) return found;
+        const { session, offset } = found;
+        if (session.closed) return routeError('closed', { '.tag': 'closed' });
+        if (bytes.length > CALL_MAX) return routeError('payload_too_large', { '.tag': 'payload_too_large' });
+        if (offset !== session.offset) return routeError('incorrect_offset', { '.tag': 'incorrect_offset', correct_offset: session.offset });
+        if (session.concurrent && !args!.close && bytes.length % BLOCK) return routeError('concurrent_session_invalid_data_size', { '.tag': 'concurrent_session_invalid_data_size' });
+        if (typeof args!.content_hash === 'string' && args!.content_hash !== fakeContentHash(bytes)) return routeError('content_hash_mismatch', { '.tag': 'content_hash_mismatch' });
+        session.hasher.add(bytes);
+        session.offset += bytes.length;
+        session.closed = !!args!.close;
+        return json(200, null);
+      }
+      case 'files/upload_session/finish': {
+        const bad = this.badArgs(route, args, { cursor: 'object', commit: 'object', content_hash: 'string' }, ['cursor', 'commit']);
+        if (bad) return bad;
+        const commit = this.commitArg(route, args!.commit);
+        if (commit instanceof Response) return commit;
+        const found = this.sessionAt(route, account, args!.cursor, 'lookup_failed');
+        if (found instanceof Response) return found;
+        const { session, offset } = found;
+        if (session.concurrent && bytes.length) return routeError('concurrent_session_data_not_allowed', { '.tag': 'concurrent_session_data_not_allowed' });
+        if (offset !== session.offset) return routeError('lookup_failed/incorrect_offset', { '.tag': 'lookup_failed', lookup_failed: { '.tag': 'incorrect_offset', correct_offset: session.offset } });
+        if (bytes.length > CALL_MAX) return routeError('payload_too_large', { '.tag': 'payload_too_large' });
+        if (typeof args!.content_hash === 'string' && args!.content_hash !== fakeContentHash(bytes)) return routeError('content_hash_mismatch', { '.tag': 'content_hash_mismatch' });
+        session.hasher.add(bytes);
+        const written = this.write(account, root, commit, session.hasher.size, session.hasher.hex());
+        if (written instanceof Response) return written;
+        this.sessions.delete(String((args!.cursor as Record<string, unknown>).session_id));
+        return json(200, this.fileMetadata(account, root, written));
+      }
+      case 'files/create_folder_v2': {
+        const bad = this.badArgs(route, args, { path: 'string', autorename: 'boolean' }, ['path']);
+        if (bad) return bad;
+        const path = String(args!.path);
+        if (!path.startsWith('/') && !/^ns:\d+/.test(path)) return text(400, `Error in call to API function "${route}": request body: path: '${path}' did not match pattern '(/(.|[\\r\\n])*)|(ns:[0-9]+(/.*)?)'`);
+        const made = this.place(account, root, path, !!args!.autorename, (taken) => (taken ? 'conflict' : 'free'));
+        if (made instanceof Response) return made;
+        const item: FakeItem = { tag: 'folder', id: `id:${randomBytes(9).toString('base64url')}`, path: made };
+        account.items.push(item);
+        const seen = this.seen(account, root, item)!;
+        return json(200, { metadata: { name: seen.split('/').pop()!, id: item.id, path_lower: seen.toLowerCase(), path_display: seen } });
+      }
       default:
         return text(400, `Unknown API function: "${route}"`);
     }
   };
+
+  /**
+   * A temporary upload link, used (get_temporary_upload_link in Dropbox's reference): POST with
+   * Content-Type application/octet-stream or text/plain; 409 "Temporary upload link is invalid."
+   * for a link it never made, or a commit that fails; 410 once consumed or expired; 200 with
+   * {"content-hash": …}. The preflight and every answer allow any origin. Larger than 150 MiB is a
+   * 409 here: that the link shares files/upload's limit is the plan's inference, not documented.
+   */
+  private upload(url: string, method: string, headers: Record<string, string>, bytes: Uint8Array): Response {
+    const answer = (status: number, body: string, type = 'text/plain; charset=utf-8') => new Response(body, { status, headers: { 'content-type': type, ...LINK_CORS } });
+    if (method === 'OPTIONS') return new Response(null, { status: 200, headers: LINK_CORS });
+    if (method !== 'POST') return answer(405, 'Method Not Allowed');
+    if (!/^(application\/octet-stream|text\/plain)/.test(headers['content-type'] ?? '')) return answer(400, 'Content-Type must be application/octet-stream or text/plain.');
+    const held = this.uploadLinks.get(url.slice(this.uploadBase.length).split(/[/?#]/)[0]);
+    if (!held) return answer(409, 'Temporary upload link is invalid.');
+    if (held.used) return answer(410, 'Temporary upload link has been recently consumed.');
+    if (held.expiresAt <= this.now()) return answer(410, 'Temporary upload link has expired.');
+    held.used = true;
+    if (bytes.length > CALL_MAX) return answer(409, 'Temporary upload link failed.');
+    const account = this.accounts.get(held.account)!;
+    const hash = fakeContentHash(bytes);
+    const written = this.write(account, held.root, held.commit, bytes.length, hash);
+    if (written instanceof Response) return answer(409, 'Temporary upload link failed.');
+    return answer(200, JSON.stringify({ 'content-hash': hash }), 'application/json');
+  }
+
+  /** A files.CommitInfo argument, checked: path (required), mode `add` (others valid at Dropbox, not here), autorename and the rest. */
+  private commitArg(route: string, raw: unknown): Commit | Response {
+    const c = (raw ?? {}) as Record<string, unknown>;
+    const bad = this.badArgs(`${route} commit`, c, { path: 'string', mode: 'union', autorename: 'boolean', client_modified: 'string', mute: 'boolean', property_groups: 'object', strict_conflict: 'boolean' }, ['path']);
+    if (bad) return bad;
+    const mode = c.mode === undefined || c.mode === null ? 'add' : tagOf(c.mode);
+    if (!['add', 'overwrite', 'update'].includes(mode)) return text(400, `Error in call to API function "${route}": commit.mode: unknown tag '${mode}'`);
+    if (mode !== 'add') return text(400, `Error in call to API function "${route}": mode ${mode} is valid at Dropbox, and not part of this fake (BuildTrack only adds)`);
+    return { path: String(c.path), autorename: c.autorename === true };
+  }
+
+  /** The session an UploadSessionCursor names, or Dropbox's error: not_found when it is unknown, another account's, or over 7 days old. */
+  private sessionAt(route: string, a: FakeAccount, raw: unknown, wrap?: 'lookup_failed') {
+    const cursor = (raw ?? {}) as Record<string, unknown>;
+    const bad = this.badArgs(`${route} cursor`, cursor, { session_id: 'string', offset: 'number' }, ['session_id', 'offset']);
+    if (bad) return bad;
+    const session = this.sessions.get(String(cursor.session_id));
+    if (!session || session.account !== a.account_id || session.expiresAt <= this.now()) {
+      return wrap ? routeError('lookup_failed/not_found', { '.tag': 'lookup_failed', lookup_failed: { '.tag': 'not_found' } }) : routeError('not_found', { '.tag': 'not_found' });
+    }
+    return { session, offset: Number(cursor.offset) };
+  }
+
+  /**
+   * Where a new item at `path` goes, as an absolute path from the root namespace, creating missing
+   * parent folders: or Dropbox's path error. `taken(existing)` says whether the item already at a
+   * candidate path is a conflict ('conflict'), the answer itself ('same'), or nothing ('free').
+   */
+  private place(a: FakeAccount, root: string | null, path: string, autorename: boolean, taken: (existing: FakeItem | undefined) => 'conflict' | 'same' | 'free'): string | Response {
+    const segments = path.split('/').slice(1);
+    if (!path.startsWith('/') || /[/\s]$/.test(path) || segments.some((x) => x === '' || x === '.' || x === '..')) return routeError('path/malformed_path', { '.tag': 'path', path: { '.tag': 'malformed_path' } });
+    // eslint-disable-next-line no-control-regex
+    if (segments.some((x) => /[\\\u0000-\u001f]/.test(x))) return routeError('path/disallowed_name', { '.tag': 'path', path: { '.tag': 'disallowed_name' } });
+    const base = root ? '' : a.homePath;
+    const at = (p: string) => a.items.find((i) => i.path.toLowerCase() === p.toLowerCase());
+    let parent = base;
+    for (const seg of segments.slice(0, -1)) {
+      parent = `${parent}/${seg}`;
+      const there = at(parent);
+      if (there?.tag === 'file') return routeError('path/conflict/file_ancestor', { '.tag': 'path', path: { '.tag': 'conflict', conflict: { '.tag': 'file_ancestor' } } });
+      if (!there) a.items.push({ tag: 'folder', id: `id:${randomBytes(9).toString('base64url')}`, path: parent });
+    }
+    const name = segments[segments.length - 1];
+    const dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    for (let n = 0; ; n++) {
+      const candidate = `${parent}/${n ? `${stem} (${n})${ext}` : name}`;
+      const existing = at(candidate);
+      const verdict = taken(existing);
+      if (verdict === 'free') return candidate;
+      if (verdict === 'same') return candidate;
+      if (!autorename) {
+        const what = existing!.tag === 'folder' ? 'folder' : 'file';
+        return routeError(`path/conflict/${what}`, { '.tag': 'path', path: { '.tag': 'conflict', conflict: { '.tag': what } } });
+      }
+    }
+  }
+
+  /** Writes a file of `size` bytes with content hash `hash` by mode `add`: the item now at the path (an identical file already there is left as it is). */
+  private write(a: FakeAccount, root: string | null, commit: Commit, size: number, hash: string): FakeItem | Response {
+    const placed = this.place(a, root, commit.path, commit.autorename, (e) => (!e ? 'free' : e.tag === 'file' && e.hash === hash ? 'same' : 'conflict'));
+    if (placed instanceof Response) return placed;
+    const same = a.items.find((i) => i.path.toLowerCase() === placed.toLowerCase());
+    if (same) return same;
+    const item: FakeItem = { tag: 'file', id: `id:${randomBytes(9).toString('base64url')}`, path: placed, size, hash, modified: new Date(this.now()).toISOString().replace(/\.\d+Z$/, 'Z') };
+    a.items.push(item);
+    return item;
+  }
 
   private tokenEndpoint(headers: Record<string, string>, body: string): Response {
     if (!(headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')) return json(400, { error: 'invalid_request', error_description: 'expected a form body' });
@@ -540,7 +790,7 @@ export class FakeDropbox {
     const modified = i.modified ?? '2026-11-01T00:00:00Z';
     return {
       name: path.split('/').pop()!, id: i.id, client_modified: modified, server_modified: modified, rev: '0123456789abcdef', size: i.size ?? 1024,
-      path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, content_hash: '0'.repeat(64),
+      path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, content_hash: i.hash ?? '0'.repeat(64),
     };
   }
 
