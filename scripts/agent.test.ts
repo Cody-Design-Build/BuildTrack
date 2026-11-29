@@ -266,6 +266,14 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const bud = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal', title: 'ADU shell', lines: [{ group: 'Framing', name: 'Walls', costCodeId: code, quantity: 10, unit: 'hr', unitCost: 100, markup: 25 }] });
   check(bud.data?.cost === 1000 && bud.data.price === 1250 && bud.data.status === 'Draft', 'create_budget works out cost and price');
   check((await call(c, 'add_budget_lines', { budgetId: bud.data.id, lines: [{ group: 'Framing', name: 'Roof', costCodeId: 'nope', quantity: 1, unit: 'lump', unitCost: 1, markup: 0 }] })).error.includes('cost code'), 'a wrong cost code is refused');
+
+  // an allowance on a sample draft: listed by the allowances source with its price, never its cost
+  const draft = st.db.budgets.find((b) => b.status === 'Draft' && b.kind === 'Proposal')!;
+  await call(c, 'add_budget_lines', { budgetId: draft.id, lines: [{ group: 'Finishes', name: 'Verify tile allowance', costCodeId: code, quantity: 1, unit: 'lump', unitCost: 6000, markup: 20, allowance: true }, { group: 'Finishes', name: 'Verify tile labor', costCodeId: code, quantity: 1, unit: 'lump', unitCost: 2000, markup: 20 }] });
+  const added = st.db.budgetLines.filter((l) => l.budgetId === draft.id && l.name.startsWith('Verify tile'));
+  check(added.find((l) => l.name === 'Verify tile allowance')?.allowance === true && !('allowance' in added.find((l) => l.name === 'Verify tile labor')!), 'add_budget_lines marks a line as an allowance, and saves a line without one as before');
+  const allowed = await call(c, 'document_data', { jobId: draft.jobId, document: draft.id, source: 'allowances' });
+  check(JSON.stringify(allowed.data?.data) === JSON.stringify({ document: `Proposal ${draft.number}`, items: [{ area: 'Finishes', name: 'Verify tile allowance', description: '', amount: '$7,200.00' }], total: '$7,200.00' }), `document_data lists the allowance at its price, not its $6,000.00 cost (${JSON.stringify(allowed.data?.data)})`);
   const ask = await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent' });
   check(ask.data?.needsConfirmation && ask.data.change.includes('$1,250.00') && st.db.budgets.find((b) => b.id === bud.data.id)?.status === 'Draft', 'without a form, a status change asks first and changes nothing');
   check((await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent', confirmed: true })).data?.status === 'Sent', 'with confirmed: true it goes ahead');
