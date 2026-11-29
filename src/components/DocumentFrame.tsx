@@ -1,50 +1,40 @@
 // A document drawn from its template bundle (Standard unless given), sealed in a frame: the page
 // renderDocument() makes, in an <iframe srcdoc> sandboxed without scripts, under the page's own
-// policy (DOCUMENT_POLICY: nothing loads from any address). What a template holds can't run, load,
-// navigate, or reach the app's styles or session. The app reaches in (same origin, so it can) to
-// fit the frame to the document, patch edits in place, and match the app's light or dark mode.
-// Printing prints a frame of its own (printDocument), so Print / PDF gives the same pages from any
-// view. Allowing scripts here would hand a company's template the app's origin and session.
+// policy (documentPolicy: nothing loads but fonts, and those only from the directory of the app's
+// own origin that holds Inter's files). What a template holds can't run, navigate, reach the app's
+// styles or session, or load anything but a font from there, which no script could read. The app
+// reaches in (same origin, so it can) to fit the frame to the document, patch edits in place, match
+// the app's light or dark mode, and tell the document the window's width. Printing prints a frame
+// of its own (printDocument), so Print / PDF gives the same pages from any view. Allowing scripts
+// here would hand a company's template the app's origin and session.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DocumentModel } from '../core/documents/model';
 import { documentBody, renderDocument, type Bundle } from '../documents/render';
-import { inlineBundle } from '../documents/inline';
+import { withFiles } from '../documents/inline';
 import { STANDARD } from '../documents/standard';
 import { useLookState } from '../appearance';
 
 /** The whole guard: same origin so the app can reach in, modals so the frame can print, nothing else. */
 export const DOCUMENT_SANDBOX = 'allow-same-origin allow-modals';
 
-/** Inter's files as the app ships them, by the path Standard's stylesheet names (fonts/<file>). */
+/**
+ * Inter's files, the very ones the app's own stylesheet loads (so the browser has the ones the app
+ * uses already), by the path Standard's stylesheet names (fonts/<file>), as full URLs.
+ */
 const INTER = Object.fromEntries(
   Object.entries(import.meta.glob('/node_modules/@fontsource-variable/inter/files/inter-*-wght-normal.woff2', { query: '?url', import: 'default', eager: true }) as Record<string, string>)
-    .map(([path, url]) => [`fonts/${path.split('/').pop()}`, url]),
+    .map(([path, url]) => [`fonts/${path.split('/').pop()}`, new URL(url, location.href).href]),
 );
 
-const dataUrl = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+/** The one directory they're all in: the only place a document's page may load anything from. */
+export const FONTS = (() => {
+  const dirs = [...new Set(Object.values(INTER).map((url) => url.slice(0, url.lastIndexOf('/') + 1)))];
+  if (dirs.length !== 1) throw new Error(`Inter's files should be in one directory, not ${dirs.join(', ')}`);
+  return dirs[0];
+})();
 
-let standard: Promise<Bundle> | undefined;
-/**
- * Standard with Inter written in as data: URLs, read once from the files the app already ships
- * (so from the browser's cache). Without them it still draws, in a fallback font, and tries again
- * next time.
- */
-function standardBundle(): Promise<Bundle> {
-  standard ??= inlineBundle(STANDARD, async (path) => INTER[path] && dataUrl(await (await fetch(INTER[path])).blob())).then(
-    ({ bundle }) => bundle,
-    () => {
-      standard = undefined;
-      return STANDARD;
-    },
-  );
-  return standard;
-}
+/** Standard, its fonts the app's own: each subset loads only when a document uses it (its unicode-range). */
+const SCREEN = withFiles(STANDARD, INTER).bundle;
 
 /**
  * Puts `to`'s children into `from`, changing only what differs, so an edit restyles and repaints
@@ -85,13 +75,31 @@ function matchApp(frame: HTMLIFrameElement, doc: Document) {
   doc.documentElement.dataset.mode = document.documentElement.dataset.mode ?? 'light';
 }
 
+let probe: HTMLElement | undefined;
+/**
+ * Tells the document the window's width: --bd-vw is the window's 1vw, which Standard's padding
+ * scales with, as it did laid out in the page around it. The frame is narrower than the window
+ * (from 641 px on, where the page has gutters), so its own 1vw would make the paper's padding
+ * thinner. Up to 640 px the frame is as wide as the window, so Standard's phone layout
+ * (max-width: 560px) needs nothing.
+ */
+function matchWindow(doc: Document) {
+  if (!probe) {
+    probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position: fixed; left: 0; top: 0; width: 100vw; height: 0; visibility: hidden; pointer-events: none';
+    document.body.append(probe);
+  }
+  doc.documentElement.style.setProperty('--bd-vw', `${probe.getBoundingClientRect().width / 100}px`);
+}
+
 /**
  * A document on a page. `title` names the frame for assistive technology and proofs; `onKeyDown`
  * hears keys pressed inside it (the page's own shortcuts, like Print).
  */
 export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: DocumentModel; title: string; bundle?: Bundle; onKeyDown?: (e: KeyboardEvent) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
-  const [base, setBase] = useState<Bundle | undefined>(bundle);
+  const base = bundle ?? SCREEN;
   const [doc, setDoc] = useState<Document>();
   const look = useLookState();
   const keys = useRef(onKeyDown);
@@ -100,19 +108,10 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
   latest.current = model;
   const drawn = useRef('');
 
-  useEffect(() => {
-    let live = true;
-    if (bundle) setBase(bundle);
-    else void standardBundle().then((b) => live && setBase(b));
-    return () => {
-      live = false;
-    };
-  }, [bundle]);
-
   // A new bundle writes the frame anew; everything after patches it.
   useEffect(() => {
     const frame = ref.current;
-    if (!base || !frame) return;
+    if (!frame) return;
     setDoc(undefined);
     let fit: ResizeObserver | undefined;
     frame.style.visibility = 'hidden'; // until it matches the app, so it never flashes white
@@ -120,6 +119,7 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
       const d = frame.contentDocument;
       if (!d) return;
       matchApp(frame, d);
+      matchWindow(d);
       // Room for the paper's shadow, into the page's gutters (the frame's negative margins give it
       // back), and never a scrollbar: the frame is as tall as its document.
       Object.assign(d.documentElement.style, { padding: '20px 8px 16px', overflow: 'hidden' });
@@ -131,7 +131,7 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
       setDoc(d);
     };
     frame.addEventListener('load', loaded);
-    frame.srcdoc = renderDocument(latest.current, base);
+    frame.srcdoc = renderDocument(latest.current, base, FONTS);
     drawn.current = documentBody(latest.current, base);
     return () => {
       frame.removeEventListener('load', loaded);
@@ -141,7 +141,7 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
 
   // Before the browser paints, so an edit shows in the same frame as the rest of the page.
   useLayoutEffect(() => {
-    if (!doc || !base) return;
+    if (!doc) return;
     const body = documentBody(model, base);
     if (body === drawn.current) return;
     drawn.current = body;
@@ -154,6 +154,13 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
     if (doc && ref.current) matchApp(ref.current, doc);
   }, [doc, look]);
 
+  useEffect(() => {
+    if (!doc) return;
+    const resized = () => matchWindow(doc);
+    addEventListener('resize', resized);
+    return () => removeEventListener('resize', resized);
+  }, [doc]);
+
   // Drawn under whatever sits above it (inside an `isolate` parent), so the band its shadow
   // reaches into stays clickable.
   return <iframe ref={ref} title={title} sandbox={DOCUMENT_SANDBOX} className="relative -z-10 -mx-2 -mt-5 -mb-4 block w-[calc(100%+16px)] border-0" />;
@@ -161,11 +168,11 @@ export function DocumentFrame({ model, title, bundle, onKeyDown }: { model: Docu
 
 let printing: HTMLIFrameElement | undefined;
 /**
- * Prints a document: its page in a frame of its own, off screen, which prints itself. `title`
- * becomes the PDF's suggested file name.
+ * Prints a document: its page in a frame of its own, off screen, which prints itself once its fonts
+ * have loaded. `title` becomes the PDF's suggested file name. If a font it needs doesn't load, it
+ * doesn't print and says so: in another font its lines and pages would break differently.
  */
 export async function printDocument(model: DocumentModel, title: string) {
-  const base = await standardBundle();
   printing?.remove();
   const frame = (printing = document.createElement('iframe'));
   frame.setAttribute('sandbox', DOCUMENT_SANDBOX);
@@ -173,13 +180,17 @@ export async function printDocument(model: DocumentModel, title: string) {
   frame.tabIndex = -1;
   Object.assign(frame.style, { position: 'fixed', left: '-10000px', top: '0', width: '816px', height: '1056px', border: '0' });
   const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
-  frame.srcdoc = renderDocument(model, base);
+  frame.srcdoc = renderDocument(model, SCREEN, FONTS);
   document.body.append(frame);
   await loaded;
   const doc = frame.contentDocument!;
   doc.title = title;
   void doc.body.offsetHeight; // lay it out, so the fonts it uses start loading
   await doc.fonts.ready;
+  if ([...doc.fonts].some((f) => f.status === 'error')) {
+    frame.remove();
+    throw new Error("The document's font didn't load, so it wasn't printed: in another font its lines and pages would break differently. Check your connection (or reload, if BuildTrack was just updated) and try again.");
+  }
   frame.contentWindow!.addEventListener('afterprint', () => frame.remove(), { once: true });
   frame.contentWindow!.print();
 }

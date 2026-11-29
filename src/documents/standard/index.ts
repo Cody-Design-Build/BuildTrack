@@ -1,5 +1,5 @@
 // Standard: the built-in bundle, the document look every company starts with. Its stylesheet names
-// Inter's files as fonts/<file>; whoever draws a document writes them in (withFiles in ../render).
+// Inter's files as fonts/<file>; whoever draws a document points them at its copies (withFiles in ../inline).
 import type { Bundle } from '../render';
 import document from './document.mustache?raw';
 import cell from './cell.mustache?raw';

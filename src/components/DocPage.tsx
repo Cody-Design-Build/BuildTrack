@@ -1,16 +1,14 @@
 // The page for one document (a budget, invoice, bill or bid package): its title block with a
 // Print / PDF button, the bar with the way back, its status and the view switcher, and the views.
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { Page, type PageRecord } from './Layout';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
-
-// The template engine, Standard and the frame load with the first document a person opens.
-const frame = () => import('./DocumentFrame');
-const DocumentFrame = lazy(() => frame().then((m) => ({ default: m.DocumentFrame })));
+// Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
+import { DocumentFrame, printDocument } from './DocumentFrame';
 
 export interface DocView<V extends string> {
   id: V;
@@ -46,8 +44,12 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     document.title = tabTitle;
     return () => { document.title = prev; };
   }, [tabTitle]);
+  const [printProblem, setPrintProblem] = useState('');
   const print = useRef(() => {});
-  print.current = () => void frame().then((m) => m.printDocument(doc, tabTitle));
+  print.current = () => {
+    setPrintProblem('');
+    printDocument(doc, tabTitle).catch((e: Error) => setPrintProblem(e.message));
+  };
   // Ctrl+P (⌘P) prints the document, not the app around it, as Print / PDF does.
   const printKey = (e: KeyboardEvent) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'p') {
@@ -82,11 +84,12 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       }
       after={dialogs}
     >
+      {printProblem && <p role="alert" className="mb-3 text-sm text-destructive">{printProblem}</p>}
       {children}
       {view === 'document' && (
         <div className="isolate">
           {documentOptions}
-          <Suspense><DocumentFrame model={doc} title={docTitle} onKeyDown={printKey} /></Suspense>
+          <DocumentFrame model={doc} title={docTitle} onKeyDown={printKey} />
         </div>
       )}
     </Page>

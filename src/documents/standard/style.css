@@ -1,5 +1,5 @@
 /* Standard: the built-in document look, on its own. It holds everything a document needs: Inter
-   (named fonts/<file>; whoever draws a document writes Inter's files in as data: URLs), Tailwind's
+   (named fonts/<file>; whoever draws a document points them at its copies of Inter), Tailwind's
    reset and the body rules documents once inherited from the app, and the document itself. The
    same page shows on screen (in the app's sealed frame), prints and makes a PDF. */
 @layer theme, base, legacy, components, utilities;
@@ -295,7 +295,8 @@ input:where([type='button'], [type='reset'], [type='submit']),
   position: relative;
   max-width: 816px; /* 8.5in at 96dpi */
   margin: 0 auto;
-  padding: clamp(24px, 5vw, 56px);
+  /* 5vw, of the window: in the app's frame, narrower than the window, --bd-vw is the window's 1vw. */
+  padding: clamp(24px, calc(5 * var(--bd-vw, 1vw)), 56px);
   background: #fff;
   color: var(--bd-ink);
   border-radius: 6px;
