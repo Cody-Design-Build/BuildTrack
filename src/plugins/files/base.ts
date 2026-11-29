@@ -12,11 +12,12 @@ export default definePluginBase<FilesDb>({
   description: 'One place for every stored file: bill and bid package attachments, bid quotes and signed proposals, each under the record it belongs to, with your own tags and links to any job, person, company or document.',
   role: { id: 'files', label: 'Files' },
   sample: sampleFiles,
-  collections: ['fileRefs', 'fileLinks', 'fileTags'],
+  collections: ['fileTags', 'fileTaggings', 'fileLinks', 'fileRefs'],
   collectionNotes: [
     { key: 'fileTags', label: 'file tags', what: "The company's tags for files: name, colour and what each is for" },
-    { key: 'fileRefs', label: 'tagged files', what: 'Each file with tags or links: its name, size and date, and its tags', after: 'fileTags' },
-    { key: 'fileLinks', label: 'file links', what: 'Each link from a file to a job, person, company or document', after: 'fileRefs' },
+    { key: 'fileTaggings', label: 'tags on files', one: 'tag on a file', what: 'Each tag on each file', after: 'fileTags' },
+    { key: 'fileLinks', label: 'file links', what: 'Each link from a file to a job, person, company or document', after: 'fileTaggings' },
+    { key: 'fileRefs', label: 'outside file details', what: 'The last-known name, folder, size and date of files kept outside BuildTrack, such as in Dropbox', after: 'fileLinks' },
   ],
   removeParty: (d, id) => unlinkParty(d, id),
 });

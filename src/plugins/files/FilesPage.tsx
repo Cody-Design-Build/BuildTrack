@@ -6,11 +6,10 @@ import { PageHeader } from '../../components/Layout';
 import { Segmented, useRememberedChoice } from '../../components/DocLayout';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { useNotable } from '../../notable';
 import { fileSize } from '../../files';
 import { fmtDate, plural } from '../../model';
-import { fileUses, usePlugins } from '../registry';
-import { fileEntries, linkedGroups, tagGroups, type FileRow } from './files';
+import { linkedGroups, tagGroups, type FileRow } from './files';
+import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
 import { LinkButton, TagMenu, TagPill } from './Tagging';
@@ -33,10 +32,7 @@ export function FilesPage() {
   const [open, setOpen] = useState(false);
   const [whole, setWhole] = useState<string[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
-  const plugins = usePlugins();
-  const notable = useNotable();
-  const uses = useMemo(() => fileUses(db), [db, plugins]);
-  const entries = useMemo(() => fileEntries(db, notable, uses), [db, notable, uses]);
+  const { uses, entries } = useFileEntries();
   const groups = useMemo(() => (view === 'tags' ? tagGroups(db, entries, q) : linkedGroups(db, entries, q)), [view, db, entries, q]);
   const count = new Set(groups.flatMap((g) => g.rows.map((r) => r.entry.file.fileId))).size;
   const selected = entries.filter((e) => chosen.includes(e.file.fileId));
@@ -61,7 +57,8 @@ export function FilesPage() {
               {count > 0 && <span className="muted small-text">{plural(count, 'file')}</span>}
             </div>
             {selected.length > 0 && (
-              <div className="toolbar flex-wrap rounded-md border bg-muted/40 px-3 py-2" role="group" aria-label="Chosen files">
+              // stays in reach while the list scrolls under it
+              <div className="toolbar sticky top-0 z-10 flex-wrap rounded-md border bg-card px-3 py-2 shadow-sm" role="group" aria-label="Chosen files">
                 <span className="text-sm font-medium">{plural(selected.length, 'file')} chosen</span>
                 <TagMenu files={selected} />
                 <LinkButton files={selected} onLinked={() => setChosen([])} />

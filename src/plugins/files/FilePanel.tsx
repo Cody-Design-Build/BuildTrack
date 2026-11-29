@@ -11,8 +11,8 @@ import { MISSING_FILE, fileSize } from '../../files';
 import { fmtDate, plural } from '../../model';
 import { sameRef } from '../../core/notes/notes';
 import type { StoredFile } from '../../data';
-import { useSlot } from '../registry';
-import { linkFiles, storedSubject, unlinkFiles, untagFiles, type FileEntry, type Place } from './files';
+import { HistoryOf } from '../../components/HistoryPanel';
+import { ANNOTATIONS, annotationPrefix, linkFiles, storedSubject, unlinkFiles, untagFiles, type FileEntry, type Place } from './files';
 import type { FilesDb } from './types';
 import { RecordFinder, TagMenu, TagPill } from './Tagging';
 
@@ -31,7 +31,7 @@ function FileDetails({ entry }: { entry: FileEntry }) {
   const { update } = useStoreOf<FilesDb>();
   const notable = useNotable();
   const url = useFileUrl(file.fileId);
-  const actions = useSlot('recordActions');
+  const subject = storedSubject(file);
   const ready = url !== '' && url !== 'missing';
   const held = places.filter((p) => !p.link);
   const linked = places.filter((p) => p.link);
@@ -54,7 +54,7 @@ function FileDetails({ entry }: { entry: FileEntry }) {
         <section aria-label="Tags">
           <h3 className="mb-1.5 text-sm font-semibold">Tags</h3>
           <div className="flex flex-wrap items-center gap-1.5">
-            {tags.map((t) => <TagPill key={t.id} tag={t} onRemove={() => update((d) => untagFiles(d, [entry.ref], [t.id]))} />)}
+            {tags.map((t) => <TagPill key={t.id} tag={t} onRemove={() => update((d) => untagFiles(d, [subject], [t.id]))} />)}
             <TagMenu files={[entry]} label={tags.length ? 'Change' : 'Add a tag'} />
           </div>
         </section>
@@ -67,12 +67,12 @@ function FileDetails({ entry }: { entry: FileEntry }) {
         <section aria-label="Linked to">
           <h3 className="mb-1.5 text-sm font-semibold">Linked to</h3>
           {linked.length > 0 ? (
-            <PlaceList places={linked} onUnlink={(p) => update((d) => unlinkFiles(d, notable, [entry.ref], p.record))} />
+            <PlaceList places={linked} onUnlink={(p) => update((d) => unlinkFiles(d, notable, [subject], p.record))} />
           ) : (
             <p className="mb-1.5 text-sm text-muted-foreground">Link it to any job, person, company or document it belongs with.</p>
           )}
           <div className="mt-2">
-            <RecordFinder skip={(r) => places.some((p) => sameRef(p.record, r))} onPick={(to) => update((d) => linkFiles(d, notable, [storedSubject(file)], to))} />
+            <RecordFinder skip={(r) => places.some((p) => sameRef(p.record, r))} onPick={(to) => update((d) => linkFiles(d, notable, [subject], to))} />
           </div>
         </section>
         <div className="flex flex-wrap gap-2">
@@ -81,8 +81,7 @@ function FileDetails({ entry }: { entry: FileEntry }) {
           ) : (
             <button type="button" className="btn" disabled><Download size={14} /> Download</button>
           )}
-          {/* the file's own record: History lists each tag and link change */}
-          {actions.map(({ id, component: C }) => <C key={id} collection="fileRefs" id={entry.ref} />)}
+          <HistoryOf filter={{ idsStarting: { collections: [...ANNOTATIONS], prefix: annotationPrefix(entry.ref) } }} what="Every change to this file's tags and links, newest first." />
         </div>
       </div>
     </>

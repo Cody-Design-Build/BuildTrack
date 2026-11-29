@@ -9,28 +9,46 @@ import type { Notable, RecordRef } from '../../core/notes/types';
 import { recordOf, sameRef } from '../../core/notes/notes';
 import { describedAs } from '../../core/history/described';
 import { SLOTS } from '../../colors';
-import { localIso, partyName, plural, uid } from '../../model';
-import type { FileLink, FileRef, FileTag, FilesDb } from './types';
+import { partyName, plural, uid } from '../../model';
+import type { FileLink, FileTag, FileTagging, FilesDb } from './types';
 
 // ── Ids ────────────────────────────────────────────────────────────────────────────────────
 
-/** The FileRef id of a file BuildTrack stores. */
+/** A stored file's id in this plugin's records. */
 export const storedRefId = (fileId: string) => `stored:${fileId}`;
+/** A tag's id on a file: the same file and tag always make the same record. */
+export const taggingId = (file: string, tagId: string) => `${file}|tag:${tagId}`;
 /** A link's id: the same file and record always make the same link. */
 export const linkId = (file: string, to: RecordRef) => `${file}|${to.collection}:${to.id}`;
+/** Every tagging and link of a file has an id starting with this, which is how its History finds them. */
+export const annotationPrefix = (file: string) => `${file}|`;
+export const ANNOTATIONS = ['fileTaggings', 'fileLinks'] as const;
 
-/** What the rules need to know about a file to give it a FileRef. */
-export type FileSubject = Pick<FileRef, 'id' | 'name' | 'path' | 'size' | 'modified'>;
-export const storedSubject = (f: StoredFile): FileSubject => ({ id: storedRefId(f.fileId), name: f.name, path: '', size: f.size, modified: f.uploaded });
+/** A file as the rules need it: its id in this plugin's records, and its name to describe the change. */
+export interface FileSubject {
+  id: string;
+  name: string;
+}
+export const storedSubject = (f: StoredFile): FileSubject => ({ id: storedRefId(f.fileId), name: f.name });
 
 // ── Words ──────────────────────────────────────────────────────────────────────────────────
 
 const quoted = (names: string[]) => names.map((n) => `“${n}”`).join(names.length === 2 ? ' and ' : ', ');
-const filesWords = (names: string[]) => (names.length === 1 ? names[0] : plural(names.length, 'file'));
+const filesWords = (files: FileSubject[]) => (files.length === 1 ? files[0].name : plural(files.length, 'file'));
 /** "budgetLines" → "budget lines". */
 const words = (collection: string) => collection.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 /** The kind of record, plural, as the Files page groups links: "bidPackages" → "Bid packages". */
 export const kindOf = (collection: string) => words(collection).replace(/^./, (c) => c.toUpperCase());
+/** Each file once, in the order given. */
+const once = (files: FileSubject[]) => {
+  const seen = new Set<string>();
+  return files.filter((f) => !seen.has(f.id) && !!seen.add(f.id));
+};
+/** The files among `files` that `records` (taggings or links) belong to. */
+const filesOf = (files: FileSubject[], records: { file: string }[]) => {
+  const hit = new Set(records.map((r) => r.file));
+  return once(files).filter((f) => hit.has(f.id));
+};
 
 /** A linked record's name and page, from the plugin that owns its kind; undefined when it's gone or no kind that's on takes links. */
 export function targetOf(db: Db, notable: Notable[], to: RecordRef): { label: string; href: string; kind: Notable } | undefined {
@@ -38,24 +56,6 @@ export function targetOf(db: Db, notable: Notable[], to: RecordRef): { label: st
   const record = kind && recordOf(db, to);
   if (!kind || !record) return undefined;
   return { label: kind.label?.(record, db) || to.id, href: kind.href?.(record) ?? '', kind };
-}
-
-// ── Keeping FileRefs tidy ──────────────────────────────────────────────────────────────────
-
-/** The data with `ids`' FileRefs touched (`updated`), or deleted when they have no tags and no links left. */
-function settle(db: FilesDb, ids: Set<string>, now: string): FilesDb {
-  const linked = new Set(db.fileLinks.filter((l) => ids.has(l.file)).map((l) => l.file));
-  return {
-    ...db,
-    fileRefs: db.fileRefs.flatMap((r) => (!ids.has(r.id) ? [r] : r.tags.length || linked.has(r.id) ? [{ ...r, updated: now }] : [])),
-  };
-}
-
-/** The data with a FileRef for every subject that has none yet. */
-function withRefs(db: FilesDb, files: FileSubject[], now: string): FilesDb {
-  const have = new Set(db.fileRefs.map((r) => r.id));
-  const fresh = files.filter((f, i) => !have.has(f.id) && files.findIndex((x) => x.id === f.id) === i);
-  return fresh.length ? { ...db, fileRefs: [...db.fileRefs, ...fresh.map((f): FileRef => ({ ...f, tags: [], updated: now }))] } : db;
 }
 
 // ── Tagging ────────────────────────────────────────────────────────────────────────────────
@@ -70,24 +70,21 @@ export function whyNotTagFiles(db: FilesDb, files: { id: string }[], tagIds: str
 
 const tagNames = (db: FilesDb, tagIds: string[]) => tagIds.map((t) => db.fileTags.find((x) => x.id === t)?.name ?? t);
 
-/** Adds the tags to each file, making its FileRef if it has none. */
-export function tagFiles(db: FilesDb, files: FileSubject[], tagIds: string[], now = localIso()): FilesDb {
+/** Adds the tags to each file: one record per file and tag, written by nothing else. */
+export function tagFiles(db: FilesDb, files: FileSubject[], tagIds: string[]): FilesDb {
   if (whyNotTagFiles(db, files, tagIds)) return db;
-  const tagged = new Map(db.fileRefs.map((r) => [r.id, r.tags]));
-  const touched = new Set(files.filter((f) => !tagIds.every((t) => tagged.get(f.id)?.includes(t))).map((f) => f.id));
-  if (!touched.size) return db;
-  const d = withRefs(db, files.filter((f) => touched.has(f.id)), now);
-  const next = { ...d, fileRefs: d.fileRefs.map((r) => (touched.has(r.id) ? { ...r, tags: [...new Set([...r.tags, ...tagIds])], updated: now } : r)) };
-  return describedAs(next, `Tagged ${filesWords(next.fileRefs.filter((r) => touched.has(r.id)).map((r) => r.name))} ${quoted(tagNames(db, tagIds))}`);
+  const have = new Set(db.fileTaggings.map((t) => t.id));
+  const fresh = once(files).flatMap((f) => tagIds.filter((t) => !have.has(taggingId(f.id, t))).map((tag): FileTagging => ({ id: taggingId(f.id, tag), file: f.id, tag })));
+  if (!fresh.length) return db;
+  return describedAs({ ...db, fileTaggings: [...db.fileTaggings, ...fresh] }, `Tagged ${filesWords(filesOf(files, fresh))} ${quoted(tagNames(db, tagIds))}`);
 }
 
-/** Takes the tags off each file. A file left with no tags and no links loses its FileRef. */
-export function untagFiles(db: FilesDb, fileIds: string[], tagIds: string[], now = localIso()): FilesDb {
-  const hit = db.fileRefs.filter((r) => fileIds.includes(r.id) && r.tags.some((t) => tagIds.includes(t)));
-  if (!hit.length) return db;
-  const touched = new Set(hit.map((r) => r.id));
-  const next = settle({ ...db, fileRefs: db.fileRefs.map((r) => (touched.has(r.id) ? { ...r, tags: r.tags.filter((t) => !tagIds.includes(t)) } : r)) }, touched, now);
-  return describedAs(next, `Removed ${quoted(tagNames(db, tagIds))} from ${filesWords(hit.map((r) => r.name))}`);
+/** Takes the tags off each file. */
+export function untagFiles(db: FilesDb, files: FileSubject[], tagIds: string[]): FilesDb {
+  const gone = new Set(files.flatMap((f) => tagIds.map((t) => taggingId(f.id, t))));
+  const dropped = db.fileTaggings.filter((t) => gone.has(t.id));
+  if (!dropped.length) return db;
+  return describedAs({ ...db, fileTaggings: db.fileTaggings.filter((t) => !gone.has(t.id)) }, `Removed ${quoted(tagNames(db, tagIds))} from ${filesWords(filesOf(files, dropped))}`);
 }
 
 // ── Linking ────────────────────────────────────────────────────────────────────────────────
@@ -102,43 +99,41 @@ export function whyNotLinkFiles(db: FilesDb, notable: Notable[], files: { id: st
   return '';
 }
 
-/** Links each file to the record, making its FileRef if it has none. Linking a file twice to one record keeps one link. */
-export function linkFiles(db: FilesDb, notable: Notable[], files: FileSubject[], to: RecordRef, now = localIso()): FilesDb {
+/** Links each file to the record. Linking a file twice to one record keeps one link. */
+export function linkFiles(db: FilesDb, notable: Notable[], files: FileSubject[], to: RecordRef): FilesDb {
   if (whyNotLinkFiles(db, notable, files, to)) return db;
   const have = new Set(db.fileLinks.map((l) => l.id));
-  const fresh = files.filter((f, i) => !have.has(linkId(f.id, to)) && files.findIndex((x) => x.id === f.id) === i);
+  const fresh = once(files).filter((f) => !have.has(linkId(f.id, to)));
   if (!fresh.length) return db;
-  const d = withRefs(db, fresh, now);
   const links = fresh.map((f): FileLink => ({ id: linkId(f.id, to), file: f.id, to: { collection: to.collection, id: to.id } }));
-  const next = settle({ ...d, fileLinks: [...d.fileLinks, ...links] }, new Set(fresh.map((f) => f.id)), now);
-  return describedAs(next, `Linked ${filesWords(fresh.map((f) => f.name))} to ${targetOf(db, notable, to)?.label ?? to.id}`);
+  return describedAs({ ...db, fileLinks: [...db.fileLinks, ...links] }, `Linked ${filesWords(fresh)} to ${targetOf(db, notable, to)?.label ?? to.id}`);
 }
 
-/** Unlinks each file from the record. A file left with no tags and no links loses its FileRef. */
-export function unlinkFiles(db: FilesDb, notable: Notable[], fileIds: string[], to: RecordRef, now = localIso()): FilesDb {
-  const gone = new Set(fileIds.map((f) => linkId(f, to)));
+/** Unlinks each file from the record. */
+export function unlinkFiles(db: FilesDb, notable: Notable[], files: FileSubject[], to: RecordRef): FilesDb {
+  const gone = new Set(files.map((f) => linkId(f.id, to)));
   const dropped = db.fileLinks.filter((l) => gone.has(l.id));
   if (!dropped.length) return db;
-  const names = dropped.map((l) => db.fileRefs.find((r) => r.id === l.file)?.name ?? l.file);
-  const next = settle({ ...db, fileLinks: db.fileLinks.filter((l) => !gone.has(l.id)) }, new Set(dropped.map((l) => l.file)), now);
-  return describedAs(next, `Unlinked ${filesWords(names)} from ${targetOf(db, notable, to)?.label ?? to.id}`);
+  return describedAs({ ...db, fileLinks: db.fileLinks.filter((l) => !gone.has(l.id)) }, `Unlinked ${filesWords(filesOf(files, dropped))} from ${targetOf(db, notable, to)?.label ?? to.id}`);
 }
 
 /** The data without links to a person or company being deleted (removeParty). */
-export function unlinkParty(db: FilesDb, partyId: string, now = localIso()): FilesDb {
+export function unlinkParty(db: FilesDb, partyId: string): FilesDb {
   const isParty = (l: FileLink) => (l.to.collection === 'people' || l.to.collection === 'accounts') && l.to.id === partyId;
-  const dropped = db.fileLinks.filter(isParty);
-  if (!dropped.length) return db;
-  return settle({ ...db, fileLinks: db.fileLinks.filter((l) => !isParty(l)) }, new Set(dropped.map((l) => l.file)), now);
+  return db.fileLinks.some(isParty) ? { ...db, fileLinks: db.fileLinks.filter((l) => !isParty(l)) } : db;
 }
 
 // ── The company's tags ─────────────────────────────────────────────────────────────────────
+
+/** The longest a tag's name can be: it has to fit a pill in the Files table and in Settings. */
+export const TAG_NAME_MAX = 40;
 
 export const newTag = (): FileTag => ({ id: uid('tag'), name: '', color: 'blue', description: '' });
 
 export function whyNotPutTag(db: FilesDb, tag: FileTag): string {
   const name = tag.name.trim();
   if (!name) return 'Give the tag a name.';
+  if (name.length > TAG_NAME_MAX) return `A tag's name is at most ${TAG_NAME_MAX} characters; this one has ${name.length}.`;
   if (db.fileTags.some((t) => t.id !== tag.id && t.name.trim().toLowerCase() === name.toLowerCase())) return `There's already a tag called ${name}.`;
   if (!SLOTS.includes(tag.color)) return `A tag's colour is one of ${SLOTS.join(', ')}.`;
   return '';
@@ -154,20 +149,26 @@ export function putTag(db: FilesDb, tag: FileTag): FilesDb {
   return describedAs(next, old ? `Changed tag “${clean.name}”` : `Created tag “${clean.name}”`);
 }
 
-/** Deletes a tag and takes it off every file. */
-export function removeTag(db: FilesDb, tagId: string, now = localIso()): FilesDb {
-  const tag = db.fileTags.find((t) => t.id === tagId);
-  if (!tag) return db;
-  const touched = new Set(db.fileRefs.filter((r) => r.tags.includes(tagId)).map((r) => r.id));
-  const stripped = db.fileRefs.map((r) => (touched.has(r.id) ? { ...r, tags: r.tags.filter((t) => t !== tagId) } : r));
-  const next = settle({ ...db, fileTags: db.fileTags.filter((t) => t.id !== tagId), fileRefs: stripped }, touched, now);
-  return describedAs(next, `Deleted tag “${tag.name}”${touched.size ? `, from ${plural(touched.size, 'file')}` : ''}`);
+/** Makes a new tag and puts it on the files, in one change: a tag made on the fly from the Tag menu. */
+export function tagFilesWithNew(db: FilesDb, tag: FileTag, files: FileSubject[]): FilesDb {
+  if (whyNotPutTag(db, tag) || db.fileTags.some((t) => t.id === tag.id)) return db;
+  const made = putTag(db, tag);
+  const next = tagFiles(made, files, [tag.id]);
+  return next === made ? made : describedAs(next, `Created tag “${tag.name.trim()}” and tagged ${filesWords(once(files))} with it`);
 }
 
-/** How many files carry each tag. */
-export function tagCounts(db: FilesDb): Map<string, number> {
+/** Deletes a tag and takes it off every file, in one change, so undoing it brings both back. */
+export function removeTag(db: FilesDb, tagId: string): FilesDb {
+  const tag = db.fileTags.find((t) => t.id === tagId);
+  if (!tag) return db;
+  const next = { ...db, fileTags: db.fileTags.filter((t) => t.id !== tagId), fileTaggings: db.fileTaggings.filter((t) => t.tag !== tagId) };
+  return describedAs(next, `Deleted tag “${tag.name}”`);
+}
+
+/** How many of the listed files carry each tag: from the same entries the Files page lists. */
+export function tagCounts(entries: FileEntry[]): Map<string, number> {
   const out = new Map<string, number>();
-  for (const r of db.fileRefs) for (const t of r.tags) out.set(t, (out.get(t) ?? 0) + 1);
+  for (const e of entries) for (const t of e.tags) out.set(t.id, (out.get(t.id) ?? 0) + 1);
   return out;
 }
 
@@ -179,19 +180,27 @@ export type Place = FileUse & { link?: string };
 /** A file the page lists: the file, its tags, and every record it's on or linked to. */
 export interface FileEntry {
   file: StoredFile;
-  ref: string; // its FileRef id, whether or not the FileRef exists yet
-  tags: FileTag[];
+  ref: string; // its id in this plugin's records (storedRefId)
+  tags: FileTag[]; // in the company's order of tags
   places: Place[];
 }
 
 /**
  * Every file the plugins that are on hold (`uses`), with its tags and its links to records that
- * exist and whose kind takes links while its plugin is on (`notable`). Tags and links on a file no
- * record holds now (removed, or its plugin is off) are kept, and not listed.
+ * exist and whose kind takes links while its plugin is on (`notable`). The one place the page and
+ * Settings read files from, so their counts agree. Taggings and links of a file no record holds now
+ * (its attachment removed, or its plugin off), and taggings of a deleted tag, are kept in the data,
+ * so undoing the removal brings them back, and ignored here.
  */
 export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): FileEntry[] {
-  const refs = new Map(db.fileRefs.map((r) => [r.id, r]));
-  const tags = new Map(db.fileTags.map((t) => [t.id, t]));
+  const order = new Map(db.fileTags.map((t, i) => [t.id, i]));
+  const tagsOf = new Map<string, FileTag[]>();
+  for (const t of db.fileTaggings) {
+    const tag = db.fileTags[order.get(t.tag) ?? -1];
+    if (!tag) continue;
+    if (!tagsOf.has(t.file)) tagsOf.set(t.file, []);
+    tagsOf.get(t.file)!.push(tag);
+  }
   const links = new Map<string, FileLink[]>();
   for (const l of db.fileLinks) {
     if (!links.has(l.file)) links.set(l.file, []);
@@ -203,7 +212,8 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
     if (e) e.places.push(u);
     else {
       const ref = storedRefId(u.file.fileId);
-      entries.set(u.file.fileId, { file: u.file, ref, tags: (refs.get(ref)?.tags ?? []).flatMap((t) => tags.get(t) ?? []), places: [u] });
+      const tags = (tagsOf.get(ref) ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      entries.set(u.file.fileId, { file: u.file, ref, tags, places: [u] });
     }
   }
   for (const e of entries.values()) {

@@ -1,35 +1,43 @@
-// The Files plugin's records, and the data as it sees it. Only files someone tagged or linked
-// become records; every other file is listed from the records that hold it (fileUses/v1).
+// The Files plugin's records, and the data as it sees it. A tag on a file and a link from a file
+// are each their own record, so two people annotating one file at once never write the same
+// record. Every other file is listed from the records that hold it (fileUses/v1).
 import type { Db } from '../../data';
 import type { RecordRef } from '../../core/notes/types';
 import type { Slot } from '../../colors';
 
 /**
- * One file with tags or links. Its id says where the file lives and is its id there:
- * 'stored:<fileId>' for a file BuildTrack stores, 'dropbox:id:…' for a Dropbox file (later). Name,
- * path, size and modified are a last-known copy, for showing and searching. Tags stay inside it:
- * two people tagging one file at the same moment keep one of the two tags, which is rare, shows,
- * and is one click to redo. `updated` changes with every tag and link, so the file's History
- * lists them all.
+ * Last-known facts about a file kept outside BuildTrack (Dropbox, from a later change), for showing
+ * and searching: never its tags or links. Its id says where the file lives and is its id there,
+ * 'dropbox:id:…'. A file BuildTrack stores has none: its facts are in the record that holds it.
+ * Nothing writes these yet.
  */
 export interface FileRef {
   id: string;
   name: string;
-  path: string; // '' for a stored file
+  path: string;
   size: number;
-  modified: string; // ISO; when a stored file was uploaded
-  tags: string[]; // FileTag ids
-  updated: string; // ISO
+  modified: string; // ISO
 }
 
 /**
- * A file linked to a record (a job, person, company or document). Its own record, so two people
- * linking one file at once keep both links. Its id is `${file}|${collection}:${id}`, so linking
- * the same pair twice is one record. A link to a record deleted since is kept and ignored.
+ * One tag on one file. Its id is `${file}|tag:${tagId}`, so tagging a file twice is one record and
+ * two people tagging one file at once keep both tags. `file` is the file's id in this plugin:
+ * 'stored:<fileId>' for a file BuildTrack stores (storedRefId).
+ */
+export interface FileTagging {
+  id: string;
+  file: string;
+  tag: string; // FileTag id
+}
+
+/**
+ * A file linked to a record (a job, person, company or document). Its id is
+ * `${file}|${collection}:${id}`, so linking the same pair twice is one record. A link to a record
+ * deleted since is kept and ignored.
  */
 export interface FileLink {
   id: string;
-  file: string; // FileRef id
+  file: string;
   to: RecordRef;
 }
 
@@ -42,4 +50,4 @@ export interface FileTag {
 }
 
 /** Core's lists plus the Files plugin's own, which only this plugin can name. */
-export type FilesDb = Db & { fileRefs: FileRef[]; fileLinks: FileLink[]; fileTags: FileTag[] };
+export type FilesDb = Db & { fileRefs: FileRef[]; fileTaggings: FileTagging[]; fileLinks: FileLink[]; fileTags: FileTag[] };

@@ -132,7 +132,7 @@ can read it. Data only one plugin needs is that plugin's alone:
   saved and synced like core's.
 
 The Schedule owns `scheduleEntries`, Tasks owns `tasks`, Bids owns `bidPackages` and `bids`, and
-Files owns `fileRefs`, `fileLinks` and `fileTags` this way. Job costing
+Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs` this way. Job costing
 gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was
 made against: core's bill rules carry that field but never read Bids' lists.
 

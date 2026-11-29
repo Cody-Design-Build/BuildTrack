@@ -7,7 +7,7 @@ import type { Db } from './data';
 import { cloud } from './cloud';
 import { diffRecords, type AnyDb } from './records';
 import { describeChange, recordChanges } from './core/history/describe';
-import type { HistorySource, ResolvedEntry } from './core/history/source';
+import { startsWithin, type HistorySource, type ResolvedEntry } from './core/history/source';
 import { meOf } from './model';
 
 const DB_NAME = 'buildtrack-history';
@@ -143,7 +143,7 @@ export function useLocalHistory(db: Db) {
 }
 
 export const localHistory: HistorySource = {
-  async list({ record, changeId, by, via, clientId, collection, since, before, after, limit }) {
+  async list({ record, idsStarting, changeId, by, via, clientId, collection, since, before, after, limit }) {
     await flush(); // so a change made a moment ago is listed
     return inStore('readonly', (s) => {
       const out: ResolvedEntry[] = [];
@@ -156,6 +156,7 @@ export const localHistory: HistorySource = {
         const { change: _, ...e } = c.value as Stored;
         if (since && e.at < since) return void (after !== undefined && c.continue());
         const hit = (!record || (e.collection === record.collection && e.recordId === record.id))
+          && (!idsStarting || startsWithin(e, idsStarting))
           && (!changeId || e.changeId === changeId)
           && (!collection || e.collection === collection)
           && (!by || e.who.memberId === by)

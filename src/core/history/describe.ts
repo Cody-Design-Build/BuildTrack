@@ -5,7 +5,7 @@
 // Plain code: the app and the agent server both use it.
 import type { Activity, Db } from '../../data';
 import { META, SCHEMA, type AnyDb, type Changes } from '../../records';
-import { DESCRIBERS } from '../../seed';
+import { DESCRIBERS, LIST_WORDS } from '../../seed';
 import type { RecordChange } from './types';
 import { givenDescription } from './described';
 
@@ -21,11 +21,13 @@ export function labelOf(r: Rec): string {
   return [s('kind'), s('number')].filter(Boolean).join(' ') || s('name') || person || s('title') || s('description') || s('id');
 }
 
-/** "budgetLines" → "budget lines"; an installed plugin's "acme.punch-list.items" → "items". */
-export const words = (name: string) => name.split('.').pop()!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+/** A list in plain words: its plugin's label when it gives one ("fileTaggings" → "tags on files"), else "budgetLines" → "budget lines"; an installed plugin's "acme.punch-list.items" → "items". */
+export const words = (name: string) => LIST_WORDS.get(name)?.label ?? name.split('.').pop()!.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
-/** One record of a collection: "jobs" → "job", "people" → "person", "activity" → "activity". */
+/** One record of a collection: "jobs" → "job", "people" → "person", "activity" → "activity", "fileTaggings" → "tag on a file". */
 export function noun(collection: string) {
+  const one = LIST_WORDS.get(collection)?.one;
+  if (one) return one;
   const w = words(collection);
   if (w.endsWith('people')) return `${w.slice(0, -6)}person`;
   if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;

@@ -1,24 +1,26 @@
 // Tagging and linking files, wherever files are chosen: the Files page's selected rows and the
-// side panel's one file. Each control applies the rules in files.ts.
+// side panel's one file; and the form for a tag, in Settings → Files and on the fly from the Tag
+// menu. Each control applies the rules in files.ts.
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Link2, Tag, X } from 'lucide-react';
+import { Link2, Plus, Tag, X } from 'lucide-react';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Modal } from '../../components/Page';
+import { Field, Modal } from '../../components/Page';
 import { Pill } from '../../components/Status';
 import { useStoreOf } from '../../store';
 import { findRecords, useNotable } from '../../notable';
 import type { RecordRef } from '../../core/notes/types';
 import { words } from '../../core/history/describe';
-import { linkFiles, storedSubject, tagFiles, untagFiles, whyNotLinkFiles, type FileEntry } from './files';
+import { SLOTS } from '../../colors';
+import { linkFiles, newTag, putTag, storedSubject, tagFiles, tagFilesWithNew, untagFiles, whyNotLinkFiles, whyNotPutTag, type FileEntry } from './files';
 import type { FileTag, FilesDb } from './types';
 
 /** A tag as a coloured label, in the theme's shade of its colour. */
 export function TagPill({ tag, onRemove }: { tag: FileTag; onRemove?: () => void }) {
-  if (!onRemove) return <Pill label={tag.name} color={`var(--c-${tag.color})`} />;
+  if (!onRemove) return <span className="inline-flex min-w-0 max-w-full" title={tag.name}><Pill label={tag.name} color={`var(--c-${tag.color})`} /></span>;
   return (
-    <span className="inline-flex items-center gap-0.5">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-0.5" title={tag.name}>
       <Pill label={tag.name} color={`var(--c-${tag.color})`} />
       <button type="button" className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Remove tag ${tag.name}`} onClick={onRemove}>
         <X className="size-3" />
@@ -29,37 +31,91 @@ export function TagPill({ tag, onRemove }: { tag: FileTag; onRemove?: () => void
 
 /**
  * A menu of the company's tags for the chosen files: a tag every one of them has is ticked, and
- * choosing it takes it off them all; choosing any other tag adds it to every one.
+ * choosing it takes it off them all; choosing any other tag adds it to every one. New tag… makes a
+ * tag and puts it on them in one go.
  */
 export function TagMenu({ files, label = 'Tag' }: { files: FileEntry[]; label?: string }) {
   const { db, update } = useStoreOf<FilesDb>();
+  const [making, setMaking] = useState(false);
+  const subjects = files.map((f) => storedSubject(f.file));
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className="btn btn-sm"><Tag size={14} /> {label}</button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
-        <DropdownMenuLabel>{files.length === 1 ? 'Tags on this file' : `Tags on ${files.length} files`}</DropdownMenuLabel>
-        {db.fileTags.map((t) => {
-          const on = files.filter((f) => f.tags.some((x) => x.id === t.id)).length;
-          const all = on === files.length;
-          return (
-            <DropdownMenuCheckboxItem
-              key={t.id}
-              checked={all ? true : on ? 'indeterminate' : false}
-              onSelect={(e) => e.preventDefault()}
-              onCheckedChange={() => update((d) => (all ? untagFiles(d, files.map((f) => f.ref), [t.id]) : tagFiles(d, files.map((f) => storedSubject(f.file)), [t.id])))}
-            >
-              <TagPill tag={t} />
-            </DropdownMenuCheckboxItem>
-          );
-        })}
-        {db.fileTags.length > 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem asChild>
-          <Link to="/settings?section=files">{db.fileTags.length ? 'Manage tags…' : 'Make the first tag…'}</Link>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="btn btn-sm"><Tag size={14} /> {label}</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-56">
+          <DropdownMenuLabel>{files.length === 1 ? 'Tags on this file' : `Tags on ${files.length} files`}</DropdownMenuLabel>
+          {db.fileTags.map((t) => {
+            const on = files.filter((f) => f.tags.some((x) => x.id === t.id)).length;
+            const all = on === files.length;
+            return (
+              <DropdownMenuCheckboxItem
+                key={t.id}
+                checked={all ? true : on ? 'indeterminate' : false}
+                onSelect={(e) => e.preventDefault()}
+                onCheckedChange={() => update((d) => (all ? untagFiles(d, subjects, [t.id]) : tagFiles(d, subjects, [t.id])))}
+              >
+                <TagPill tag={t} />
+              </DropdownMenuCheckboxItem>
+            );
+          })}
+          {db.fileTags.length > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuItem onSelect={() => setMaking(true)}><Plus size={14} /> New tag…</DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link to="/settings?section=files">Manage tags…</Link>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {making && (
+        <Modal title={files.length === 1 ? `New tag for ${files[0].file.name}` : `New tag for ${files.length} files`} onClose={() => setMaking(false)}>
+          <TagForm tag={newTag()} save={(d, t) => tagFilesWithNew(d, t, subjects)} onDone={() => setMaking(false)} />
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** A tag's name, colour and what it's for. Saving applies `save` (putTag unless given), which adds the tag or changes the one with its id. */
+export function TagForm({ tag, onDone, save = putTag }: { tag: FileTag; onDone: () => void; save?: (d: FilesDb, tag: FileTag) => FilesDb }) {
+  const { db, update } = useStoreOf<FilesDb>();
+  const [draft, setDraft] = useState(tag);
+  const isNew = !db.fileTags.some((t) => t.id === tag.id);
+  const why = whyNotPutTag(db, draft);
+  const submit = () => {
+    if (why) return;
+    update((d) => save(d, draft));
+    onDone();
+  };
+  return (
+    <form
+      aria-label={isNew ? 'New tag' : `Edit ${tag.name}`}
+      className="flex flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <div className="field-row">
+        <Field label="Name">
+          <input value={draft.name} autoFocus onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        </Field>
+        <Field label="Colour">
+          <select value={draft.color} onChange={(e) => setDraft({ ...draft, color: e.target.value as FileTag['color'] })}>
+            {SLOTS.map((s) => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+          </select>
+        </Field>
+      </div>
+      <Field label="What it's for">
+        <textarea rows={2} value={draft.description} placeholder="Which files get this tag" onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+      </Field>
+      {why && draft.name.trim() && <p className="text-xs text-destructive" role="status">{why}</p>}
+      <div className="flex min-w-0 items-center justify-end gap-2">
+        {draft.name.trim() && <span className="mr-auto min-w-0"><TagPill tag={{ ...draft, name: draft.name.trim() }} /></span>}
+        <button type="button" className="btn" onClick={onDone}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={!!why}>{isNew ? 'Add tag' : 'Save'}</button>
+      </div>
+    </form>
   );
 }
 

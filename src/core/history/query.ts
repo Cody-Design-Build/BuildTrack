@@ -25,7 +25,7 @@ interface Row {
 const COLUMNS = 'seq,collection,record_id,op,before,after,at,by,client_id,change_id,description,context';
 
 /** Entries matching the filter, newest first. `team` is `db.team`, to name the people behind the accounts. */
-export async function readHistory(sb: SupabaseClient, company: string, team: TeamMember[], { record, changeId, by, via, clientId, collection, since, before, after, limit }: HistoryFilter): Promise<ResolvedEntry[]> {
+export async function readHistory(sb: SupabaseClient, company: string, team: TeamMember[], { record, idsStarting, changeId, by, via, clientId, collection, since, before, after, limit }: HistoryFilter): Promise<ResolvedEntry[]> {
   const members = sb.rpc('company_team', { company }).then(({ data, error }) => {
     if (error) throw new Error(error.message);
     return data as MemberAccount[];
@@ -34,6 +34,8 @@ export async function readHistory(sb: SupabaseClient, company: string, team: Tea
   const clients = sb.rpc('history_clients', { company }).then(({ data, error }) => (error ? [] : (data as HistoryClient[])));
   let q = sb.from('record_history').select(COLUMNS).eq('company_id', company).order('seq', { ascending: after !== undefined }).limit(limit);
   if (record) q = q.eq('collection', record.collection).eq('record_id', record.id);
+  // LIKE's own wildcards and escape in the prefix stand for themselves (PostgREST reads * as %, and no id holds one)
+  if (idsStarting) q = q.in('collection', idsStarting.collections).like('record_id', `${idsStarting.prefix.replace(/[\\%_]/g, '\\$&')}%`);
   if (changeId) q = q.eq('change_id', changeId);
   if (clientId) q = q.eq('client_id', clientId);
   if (collection) q = q.eq('collection', collection);

@@ -61,14 +61,12 @@ const file = F.storedSubject(plans), other = F.storedSubject(coi);
 const [jobA, jobB] = start.jobs.filter((j) => j.id !== bill.jobId);
 const A: RecordRef = { collection: 'jobs', id: jobA.id }, B: RecordRef = { collection: 'jobs', id: jobB.id }, P: RecordRef = { collection: 'people', id: start.people[0].id };
 
-// The rules as the page calls them.
-// (this head's rules stamp each change; every call gets its own second, so no change can match the one before by luck)
-let tick = 0;
-const at = () => new Date(Date.UTC(2026, 10, 28, 10, 0, tick++)).toISOString().slice(0, 19);
-const tag = (d: FilesDb, tagId: string, files = [file]) => F.tagFiles(d, files, [tagId], at());
-const untag = (d: FilesDb, tagId: string, files = [file]) => F.untagFiles(d, files.map((f) => f.id), [tagId], at());
-const link = (d: FilesDb, to: RecordRef, files = [file]) => F.linkFiles(d, NOTABLE, files, to, at());
-const unlink = (d: FilesDb, to: RecordRef, files = [file]) => F.unlinkFiles(d, NOTABLE, files.map((f) => f.id), to, at());
+// The rules as the page calls them. No rule stamps a time on a record, so nothing depends on when
+// each save happens; the order of the two saves is what each pair varies.
+const tag = (d: FilesDb, tagId: string, files = [file]) => F.tagFiles(d, files, [tagId]);
+const untag = (d: FilesDb, tagId: string, files = [file]) => F.untagFiles(d, files, [tagId]);
+const link = (d: FilesDb, to: RecordRef, files = [file]) => F.linkFiles(d, NOTABLE, files, to);
+const unlink = (d: FilesDb, to: RecordRef, files = [file]) => F.unlinkFiles(d, NOTABLE, files, to);
 
 /** What the Files page shows for a file: its tags' ids and the records it's linked to, each sorted. */
 function shown(d: FilesDb, fileId = plans.fileId) {
@@ -92,8 +90,11 @@ async function race(from: FilesDb, first: ['ana' | 'ben', (d: FilesDb) => FilesD
     const next = edit(loaded[i] as unknown as FilesDb) as unknown as AnyDb;
     await writeChanges(people[who], company, diffRecords(loaded[i], next, sorts[i], who), { id, description: who });
   }
-  return { end: (await loadRecords(people.ana, company, new Map())) as unknown as FilesDb, changeIds };
+  const end = (await loadRecords(people.ana, company, new Map())) as unknown as FilesDb;
+  fileRecords += end.fileRefs.length;
+  return { end, changeIds };
 }
+let fileRecords = 0;
 
 /** Runs the pair both ways round; `expect` checks the data afterwards, either way. */
 async function pair(what: string, from: FilesDb, ana: (d: FilesDb) => FilesDb, ben: (d: FilesDb) => FilesDb, expect: (end: FilesDb) => [boolean, string]) {
@@ -132,7 +133,7 @@ await pair('Ana tags COI, Ben tags A-201 (two files)', start, (d) => tag(d, 'tag
 // Deleting a tag while someone tags a file with it: the tag is gone (the deletion holds), the other
 // person's tagging is kept in the data and listed nowhere, and undoing the deletion brings it back.
 for (const ben of [false, true]) {
-  const del = (d: FilesDb) => F.removeTag(d, 'tag-permit', at());
+  const del = (d: FilesDb) => F.removeTag(d, 'tag-permit');
   const add = (d: FilesDb) => tag(d, 'tag-permit');
   const { end, changeIds } = await race(tagged, ben ? ['ben', add] : ['ana', del], ben ? ['ana', del] : ['ben', add]);
   const s = shown(end);
@@ -158,6 +159,8 @@ for (const ben of [false, true]) {
   check(!plan.conflicts.length && after.every((s) => !s.tags.length && same(s.links, ids([A]))),
     `tag two files, then link the same two to a job: undoing the tagging has ${plan.conflicts.length} conflicts and leaves both files linked to job A and untagged`);
 }
+
+check(fileRecords === 0, `no tag or link change wrote a file record (${fileRecords} after all the races)`);
 
 console.log(`\n${passed} ✓, ${failed} ✗`);
 if (failed) process.exit(1);
