@@ -22,6 +22,10 @@ const JOB_FOLDERS: FolderTemplate = {
     { id: 'invoices', name: 'Invoices', holds: "Bills from vendors and the company's invoices to the customer." },
     { id: 'bids', name: 'Bids', holds: 'Bid packages sent and the quotes that came back.' },
   ],
+  uploads: { bills: 'invoices', bidPackages: 'bids', bids: 'bids' },
 };
+
+/** Where the starter template sends each kind of attachment: also what a template saved before `uploads` existed is read as. */
+export const STARTER_UPLOADS: Readonly<Record<string, string>> = JOB_FOLDERS.uploads!;
 
 export const sampleFiles = (): Pick<FilesDb, 'fileTags' | 'folderTemplates'> => ({ fileTags: TAGS, folderTemplates: [JOB_FOLDERS] });

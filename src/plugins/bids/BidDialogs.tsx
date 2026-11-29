@@ -128,7 +128,7 @@ export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; on
       <Field label="Notes"><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Can start Jan 11" /></Field>
       <div className="mb-3">
         <div className="mb-1 text-sm font-medium">Their quote</div>
-        <Attachments files={live.attachments} onChange={(next) => update((d) => editBid(d, bid.id, () => ({ attachments: next })))} hint="Attach the PDF or photo they sent." />
+        <Attachments files={live.attachments} place={{ record: { collection: 'bids', id: live.id }, job: live.jobId }} onChange={(next) => update((d) => editBid(d, bid.id, () => ({ attachments: next })))} hint="Attach the PDF or photo they sent." />
       </div>
       <div className="row-end">
         <span style={{ flex: 1 }} />

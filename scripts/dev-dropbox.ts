@@ -18,6 +18,7 @@
 //   {"reset": true}                          back to the start
 //   {"limit": 30}                            Dropbox answers the next call 429 with Retry-After: 30 (once per entry: [30, 30])
 //   {"failAppends": 2}                       Dropbox answers the next 2 upload_session/append_v2 calls 503
+//   {"failUploads": 2}                       Dropbox answers the next 2 get_temporary_upload_link calls 503 (an outage)
 //   {"loseAnswer": "finish" | "lastAppend"}  the next commit, or closing chunk, reaches Dropbox but its answer is lost (504)
 //   {"damageNext": true}                     the next file Dropbox writes holds other bytes than were sent
 // GET /__dev/dropbox reads who requests are signed in as, how many times each operation was asked
@@ -171,7 +172,7 @@ export async function devFiles(request: Request): Promise<Response> {
   if (url.pathname.startsWith('/__dev/dropbox/link/')) return w.dbx.content(`${w.dbx.linkBase}${url.pathname.slice('/__dev/dropbox/link/'.length)}`);
   if (url.pathname === '/__dev/dropbox') {
     if (request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean; limit?: number | number[]; failAppends?: number; loseAnswer?: 'finish' | 'lastAppend'; damageNext?: boolean };
+      const body = (await request.json().catch(() => ({}))) as { as?: Role; unlink?: boolean; lose?: string; rename?: [string, string]; move?: [string, string]; remove?: string; restore?: string; replace?: string; expire?: boolean; reset?: boolean; limit?: number | number[]; failAppends?: number; failUploads?: number; loseAnswer?: 'finish' | 'lastAppend'; damageNext?: boolean };
       const acct = w.dbx.accounts.get('dbid:AADevOffice')!;
       if (body.reset) {
         world = start(url.origin);
@@ -192,6 +193,10 @@ export async function devFiles(request: Request): Promise<Response> {
       if (body.failAppends) {
         let left = body.failAppends;
         w.dbx.intercept = (c) => (c.route === 'files/upload_session/append_v2' && left-- > 0 ? new Response('upstream trouble', { status: 503 }) : undefined);
+      }
+      if (body.failUploads) {
+        let left = body.failUploads;
+        w.dbx.intercept = (c) => (c.route === 'files/get_temporary_upload_link' && left-- > 0 ? new Response('upstream trouble', { status: 503 }) : undefined);
       }
       if (body.as && ROLES.includes(body.as)) w.as = body.as;
       if (body.unlink) w.dbx.unlink(acct.account_id);

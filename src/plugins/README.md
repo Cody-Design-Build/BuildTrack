@@ -50,6 +50,8 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | `quickAdd`        | Entries in Home's New menu (`label`, `icon`, and the form to open)      |
 | `settingsPages`   | Pages in Settings (`label`, `icon`, `order` among General 10 … Data 60, and the page) |
 | `attachmentSources` | Somewhere else files on a record can come from, beside Attach files: its button, its id `prefix`, and how to open one (Files: Link from Dropbox) |
+| `uploadTarget`    | Where new attachments go instead of BuildTrack's store, given the record and its job; a file it doesn't take is stored as before (Files: the job's Dropbox folder) |
+| `attachmentKinds` | Its records that take attachments (`collection`, plural `label`), so a plugin that sends them elsewhere can let the company choose where each kind goes |
 | `costEntries`     | Its share of the **costs/v1** contract (below)                          |
 | `waiting`         | Its share of the **waiting/v1** contract: Home's lists (below)          |
 | `scopeGroups`     | Its share of the **scope/v1** contract: lines to copy (below)           |

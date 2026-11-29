@@ -3,17 +3,24 @@
 // An upload's bytes live in the file store (src/files.ts: the team's bucket, cached in this
 // browser); the record keeps StoredFile entries. A plugin can offer files from elsewhere beside
 // Attach files (`attachmentSources`: Files links Dropbox files); those stay where they are, and
-// the source opens them.
+// the source opens them. A plugin can also take new attachments instead of the store
+// (`uploadTarget`: Files sends them to the job's Dropbox folder); a file it doesn't take is stored
+// as before (./attach.ts).
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, FileText, Image as ImageIcon, Paperclip, Trash2 } from 'lucide-react';
 import { isLinked, type StoredFile } from '../data';
 import { MAX_FILE_BYTES, MISSING_FILE, fileSize, getFile, putFile } from '../files';
 import { fmtDate, localIso, uid } from '../model';
-import { activePlugins, useSlot } from '../plugins/registry';
+import { useStore } from '../store';
+import { activePlugins, uploadTarget, useSlot } from '../plugins/registry';
+import type { UploadPlace } from '../plugins/sdk';
+import { attachFile, type Attached } from './attach';
+
+const tooBig = (file: File) => `${file.name} is ${fileSize(file.size)}. The limit is ${fileSize(MAX_FILE_BYTES)}.`;
 
 /** Saves an uploaded file to the browser's file store and describes it for the data. */
 export async function storeUpload(file: File): Promise<StoredFile> {
-  if (file.size > MAX_FILE_BYTES) throw new Error(`That file is ${fileSize(file.size)}. The limit is ${fileSize(MAX_FILE_BYTES)}.`);
+  if (file.size > MAX_FILE_BYTES) throw new Error(tooBig(file));
   const fileId = uid('f');
   await putFile(fileId, file);
   return { fileId, name: file.name, type: file.type || 'application/octet-stream', size: file.size, uploaded: localIso() };
@@ -87,22 +94,43 @@ export function useLinkedSource(fileId = ''): string {
   return isLinked(fileId) ? (source?.label ?? 'another place') : '';
 }
 
-export function Attachments({ files, onChange, hint = 'PDFs, photos or any other file, up to 25 MB each.' }: { files: StoredFile[]; onChange: (next: StoredFile[]) => void; hint?: string }) {
+/**
+ * `place`: the record these files are on and its job, so a plugin can send new ones elsewhere
+ * (Files: the job's Dropbox folder). Without it, files are stored in BuildTrack.
+ */
+export function Attachments({ files, onChange, place, hint = 'PDFs, photos or any other file, up to 25 MB each.' }: { files: StoredFile[]; onChange: (next: StoredFile[]) => void; place?: UploadPlace; hint?: string }) {
+  const { db } = useStore();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [notes, setNotes] = useState<NonNullable<Attached['note']>[]>([]);
+  // a file on its way to Dropbox isn't on the record until it arrives: the browser asks before the page goes
+  useEffect(() => {
+    if (!busy) return;
+    const stay = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', stay);
+    return () => window.removeEventListener('beforeunload', stay);
+  }, [busy]);
   const add = async (list: FileList) => {
+    const chosen = Array.from(list); // before anything waits: the input is cleared once this returns
     setBusy(true);
-    setError('');
+    setNotes([]);
+    const target = place ? await uploadTarget(db, place).catch(() => undefined) : undefined;
     const added: StoredFile[] = [];
-    for (const file of Array.from(list)) {
+    const said: NonNullable<Attached['note']>[] = [];
+    for (const file of chosen) {
       try {
-        added.push(await storeUpload(file));
+        if (file.size > MAX_FILE_BYTES) throw new Error(tooBig(file));
+        const got = await attachFile(file, target, storeUpload, setStatus);
+        added.push(got.file);
+        if (got.note) said.push(got.note);
       } catch (e) {
-        setError(e instanceof Error ? e.message : `Couldn't save ${file.name}.`);
+        said.push({ text: e instanceof Error ? e.message : `Couldn't save ${file.name}.`, problem: true });
       }
     }
     if (added.length) onChange([...files, ...added]);
+    setNotes(said);
+    setStatus('');
     setBusy(false);
   };
   const link = (picked: StoredFile[]) => {
@@ -125,7 +153,8 @@ export function Attachments({ files, onChange, hint = 'PDFs, photos or any other
         <AttachFrom onPick={link} />
         <span className="text-xs text-muted-foreground">{hint}</span>
       </div>
-      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+      {busy && status && <p role="status" className="mt-2 text-sm text-muted-foreground">{status}</p>}
+      {notes.map((n, i) => <p key={i} role={n.problem ? 'alert' : 'status'} className={`mt-2 text-sm ${n.problem ? 'text-destructive' : 'text-muted-foreground'}`}>{n.text}</p>)}
     </div>
   );
 }

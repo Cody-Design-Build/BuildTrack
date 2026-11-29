@@ -38,6 +38,7 @@ export default definePluginBase<BidsDb>({
   whyNotUndo: whyNotUndoAward,
   afterUndo: dropUnawardedBills,
   costEntries: bidCostEntries,
+  attachmentKinds: [{ collection: 'bidPackages', label: 'Bid packages' }, { collection: 'bids', label: 'Bids' }],
   fileUses: (db) => [
     ...db.bidPackages.flatMap((p) => p.attachments.map((file) => ({ file, record: { collection: 'bidPackages', id: p.id }, kind: 'Bid packages', jobId: p.jobId, label: p.title, href: `/bids/${p.id}` }))),
     ...db.bids.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bids', id: b.id }, kind: 'Bids', jobId: b.jobId, partyId: b.vendorId, label: bidLabel(b, db), href: `/bids/${b.packageId}` }))),

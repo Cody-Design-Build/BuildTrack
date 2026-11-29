@@ -5,7 +5,7 @@
 // sees the same modules. <PluginChoicesSync> in main.tsx passes them in here.
 import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
-import type { CostEntry, FileUse, Plugin, ScopeGroup, WaitingItem, WaitingList } from './sdk';
+import type { AttachmentKind, CostEntry, FileUse, Plugin, ScopeGroup, UploadPlace, UploadTarget, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
@@ -132,6 +132,17 @@ export function scopeGroups(db: Db, jobId: string): ScopeGroup[] {
 export function fileUses(db: Db): FileUse[] {
   return on().flatMap((p) => p.fileUses?.(db) ?? []);
 }
+/** Where files attached at `place` go instead of BuildTrack's own store: the first plugin that's on and gives a target, else undefined (the store). */
+export async function uploadTarget(db: Db, place: UploadPlace): Promise<UploadTarget | undefined> {
+  for (const p of on()) {
+    const target = await p.uploadTarget?.(db, place);
+    if (target) return target;
+  }
+  return undefined;
+}
+
+/** The kinds of record that take attachments, from the plugins that are on (in a component, pass usePlugins() so the list follows them). */
+export const attachmentKinds = (plugins: Pick<Plugin, 'attachmentKinds'>[] = on()): AttachmentKind[] => plugins.flatMap((p) => p.attachmentKinds ?? []);
 /** Every documents/v1 kind from the plugins that are on (in a component, pass usePlugins() so the list follows them). */
 export const documentKinds = (plugins: Pick<Plugin, 'documentKinds'>[] = on()): DocumentKind[] => plugins.flatMap((p) => p.documentKinds ?? []);
 

@@ -96,6 +96,14 @@ export interface FolderTemplate {
   id: string;
   name: string;
   subfolders: TemplateFolder[];
+  /**
+   * Where files attached in BuildTrack go in a record's folder: by the list of the record they're
+   * attached to ('bills', an AttachmentKind), the `id` of the subfolder (TemplateFolder). A kind
+   * not here, or naming a subfolder the template no longer has, goes to the folder itself.
+   * Templates saved before this field have none, read as the starter template's choices for the
+   * subfolders they have (uploadsTo in ./folders.ts).
+   */
+  uploads?: Record<string, string>;
 }
 
 /**

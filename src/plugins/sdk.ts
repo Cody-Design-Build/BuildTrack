@@ -93,6 +93,29 @@ export interface AttachmentSource {
   url(file: StoredFile): Promise<string>;
 }
 
+/** A kind of record that takes attachments: its list, and its name in plain words, plural ('Bills'). */
+export interface AttachmentKind {
+  collection: string;
+  label: string;
+}
+
+/** Where files are being attached: the record that keeps them, and its job when it has one. */
+export interface UploadPlace {
+  record: RecordRef;
+  job?: string;
+}
+
+/**
+ * Somewhere other than BuildTrack's own store that takes new attachments (Files: the job's Dropbox
+ * folder). `send` gives the file as the record keeps it and a sentence saying where it went, and
+ * says how it is going through `onStatus`; it throws with a sentence saying why not, and the file
+ * is then stored in BuildTrack instead (src/components/attach.ts).
+ */
+export interface UploadTarget {
+  label: string; // 'Dropbox'
+  send(file: File, onStatus: (words: string) => void): Promise<{ file: StoredFile; saved: string }>;
+}
+
 // ── Contracts ──────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -245,6 +268,13 @@ export interface Plugin<D extends Db = Db> {
   settingsPages?: SettingsPage[];
   /** Other places files on a record can come from, offered beside Attach files. */
   attachmentSources?: AttachmentSource[];
+  /**
+   * Where files attached at `place` go instead of BuildTrack's own store, or undefined for the
+   * store. Asked each time files are attached; the first plugin that gives one is used.
+   */
+  uploadTarget?(db: D, place: UploadPlace): Promise<UploadTarget | undefined>;
+  /** Its records that take attachments, so a plugin that sends them elsewhere can let the company choose where each kind goes. */
+  attachmentKinds?: AttachmentKind[];
 
   /**
    * Its documents that take payments (src/core/payable.ts). Payments are the kernel's records
@@ -304,7 +334,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'attachmentSources'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

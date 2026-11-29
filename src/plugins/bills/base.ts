@@ -13,6 +13,7 @@ export default definePluginBase({
   payable: billPayable,
   costEntries: billCostEntries,
   waiting: { draftBills },
+  attachmentKinds: [{ collection: 'bills', label: 'Bills' }],
   fileUses: (db) => db.bills.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bills', id: b.id }, kind: 'Bills', jobId: b.jobId, partyId: b.vendorId, label: billLabel(b), href: `/bills/${b.id}` }))),
   documentKinds: [{
     id: 'bill',
