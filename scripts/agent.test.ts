@@ -1292,6 +1292,68 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(JSON.parse(JSON.stringify(all))) === JSON.stringify(all) && all.every((r) => typeof r.id === 'string'), "the plugin's records are plain JSON with string ids");
 }
 
+// ── Files on a record's page (filesOn in src/plugins/files/files.ts): a job's Files tab, a person's, company's or document's Files section ──
+{
+  const F = await import('../src/plugins/files/files');
+  const { notableOf } = await import('../src/seed');
+  const { setSignedCopy } = await import('../src/core/money-in/budgets');
+  const { editPackage } = await import('../src/plugins/bids/bids');
+  type FilesTestDb = FilesDb & BidsDb;
+  const file = (fileId: string, name: string, uploaded: string): StoredFile => ({ fileId, name, type: 'application/pdf', size: 1024, uploaded });
+  const ref = (collection: string, id: string) => ({ collection, id });
+  const sample = seed() as FilesTestDb;
+  // job 12 has a bill, a bid package and a signed proposal; job 8's bill and job 7's signed proposal hold files from elsewhere
+  const bill = sample.bills.find((b) => b.id === 'bill-j12-1')!;
+  const pkg = sample.bidPackages.find((p) => p.id === 'bp-j12-1')!;
+  const budget = sample.budgets.find((b) => b.id === 'bud-j12')!;
+  const otherBill = sample.bills.find((b) => b.id === 'bill-j8-1')!;
+  const otherBudget = sample.budgets.find((b) => b.id === 'bud-j7')!;
+  let d = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as FilesTestDb;
+  d = editPackage(d, pkg.id, () => ({ attachments: [file('f-plans', 'Plans rev B.pdf', '2026-11-21T09:00:00')] }));
+  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-22T09:00:00')) as FilesTestDb;
+  d = editBill(d, otherBill.id, () => ({ attachments: [file('f-other', 'Other job permit.pdf', '2026-11-23T09:00:00')] })) as FilesTestDb;
+  d = setSignedCopy(d, otherBudget.id, file('f-j7', 'ADU signed proposal.pdf', '2026-11-24T09:00:00')) as FilesTestDb;
+  const subject = (fileId: string) => F.storedSubject(F.fileEntries(d, NOTABLE, PLUGIN_BASES.flatMap((p) => p.fileUses?.(d) ?? [])).find((e) => e.file.fileId === fileId)!.file);
+  const job = ref('jobs', bill.jobId);
+  const toBill = ref('bills', bill.id);
+  const person = ref('people', d.people[0].id);
+  let linked = F.linkFiles(d, NOTABLE, [subject('f-other')], job) as FilesTestDb;
+  linked = F.linkFiles(linked, NOTABLE, [subject('f-bill')], job) as FilesTestDb;
+  linked = F.linkFiles(linked, NOTABLE, [subject('f-j7')], toBill) as FilesTestDb;
+  linked = F.linkFiles(linked, NOTABLE, [subject('f-plans')], person) as FilesTestDb;
+  const onPage = (db: FilesTestDb, on: RecordRef, plugins: PluginBase[] = PLUGIN_BASES, notable = NOTABLE) => F.filesOn(F.fileEntries(db, notable, plugins.flatMap((p) => p.fileUses?.(db) ?? [])), on);
+  const ids = (files: { entry: { file: StoredFile } }[]) => files.map((f) => f.entry.file.fileId);
+
+  // 1. a job's list: its documents' files, a file from another job linked to it, and a file linked to its bill, each once
+  const onJob = onPage(linked, job);
+  check(JSON.stringify(ids(onJob)) === JSON.stringify(['f-j7', 'f-other', 'f-signed', 'f-plans', 'f-bill']), `a job's Files tab lists its bill's, bid package's and signed proposal's files, a file from another job linked to it, and one linked to its bill, each once, newest first (${ids(onJob).join(', ')})`);
+  const billFile = onJob.find((f) => f.entry.file.fileId === 'f-bill')!;
+  check(billFile.places.length === 2 && billFile.link === F.linkId(F.storedRefId('f-bill'), job), "a file held by the job's bill and linked to the job is listed once, with both places and its own link (so Unlink shows)");
+  check(onJob.find((f) => f.entry.file.fileId === 'f-plans')!.link === undefined && onJob.find((f) => f.entry.file.fileId === 'f-j7')!.link === undefined, "a file that is on the job only through its documents, or a link to its bill, has no link of the job's own to unlink");
+
+  // 2. a file linked to a job is on both jobs' lists
+  check(ids(onPage(linked, ref('jobs', otherBill.jobId))).includes('f-other') && ids(onJob).includes('f-other'), "a file linked to a job is on its own bill's job and on the job it's linked to");
+
+  // 3. a company's list holds its bills' files; a person's the files linked to them; a bill's its attachment and the files linked to it
+  check(ids(onPage(linked, ref('accounts', bill.vendorId))).includes('f-bill'), "a company's Files section lists the files on its bills");
+  check(JSON.stringify(ids(onPage(linked, person))) === JSON.stringify(['f-plans']) && onPage(linked, person)[0].link === F.linkId(F.storedRefId('f-plans'), person), "a person's Files section lists the file linked to them, with its link");
+  const onBill = onPage(linked, toBill);
+  check(JSON.stringify(ids(onBill)) === JSON.stringify(['f-j7', 'f-bill']) && !onBill[1].link && onBill[0].link === F.linkId(F.storedRefId('f-j7'), toBill), "a bill's Files section lists its attachment and the file linked to it, and only the linked one can be unlinked");
+
+  // 4. with Bills off (and Bids, which needs it), the bills' files and the links to bills leave the job's list
+  const billsOff = activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }));
+  const offIds = ids(onPage(linked, job, billsOff, notableOf(billsOff)));
+  check(JSON.stringify(offIds) === JSON.stringify(['f-signed']) && ids(onPage(linked, ref('jobs', otherBudget.jobId), billsOff, notableOf(billsOff))).includes('f-j7'), `with Bills off, a job's list loses its bill's file, the other job's bill's file and the file linked to its bill, which stays on its own job (${offIds.join(', ')})`);
+
+  // 5. a deleted job's link is ignored: the file is on no job's list but its own
+  const third = d.jobs.find((j) => ![bill.jobId, otherBill.jobId, otherBudget.jobId].includes(j.id))!;
+  const toThird = F.linkFiles(d, NOTABLE, [subject('f-other')], ref('jobs', third.id)) as FilesTestDb;
+  check(ids(onPage(toThird, ref('jobs', third.id))).includes('f-other'), 'a file linked to a third job is on its list');
+  const deleted = { ...toThird, jobs: toThird.jobs.filter((j) => j.id !== third.id) };
+  const jobsWith = deleted.jobs.filter((j) => ids(onPage(deleted, ref('jobs', j.id))).includes('f-other')).map((j) => j.id);
+  check(deleted.fileLinks.length === 1 && JSON.stringify(jobsWith) === JSON.stringify([otherBill.jobId]), `after the linked job is deleted, its link is kept and ignored: the file is on its own job's list only (${jobsWith.join(', ')})`);
+}
+
 // ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──
 {
   const { logOf } = await import('../src/plugins/notes/timeline');
