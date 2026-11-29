@@ -12,7 +12,7 @@ import type { Job } from '../../data';
 import { plural } from '../../model';
 import { filesOn, subjectOf, unlinkFiles, type FileEntry } from './files';
 import { useFileEntries } from './useFileEntries';
-import { findingWords, folderCheck, ignoredKeys, ignoreFinding, rootWords, summary, unignoreFinding, useAsSubfolder, type Finding, type Listing } from './check';
+import { findingWords, folderCheck, ignoredKeys, ignoreFinding, rootWords, sharedWith, summary, UNIGNORABLE, unignoreFinding, useAsSubfolder, type Finding, type Listing } from './check';
 import type { FileRef, FilesDb, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 import { dropboxWebUrl, folderOfPath } from './dropbox';
 import { FilePanel } from './FilePanel';
@@ -36,10 +36,12 @@ export function FolderCheck({ job, folder, template, listing, busy, onMake }: { 
   const [shown, setShown] = useState('');
   const [panel, setPanel] = useState(false);
   if (!listing || listing.state === 'gone') return null;
-  const findings = folderCheck(folder, template, listing, refs);
+  const shared = sharedWith(db, job);
+  const findings = folderCheck(folder, template, listing.state === 'listed' && shared ? { ...listing, sharedWith: shared } : listing, refs);
   const ignoredSet = ignoredKeys(db, job);
-  const open = findings.filter((f) => !ignoredSet.has(f.key));
-  const ignored = findings.filter((f) => ignoredSet.has(f.key));
+  const isIgnored = (f: Finding) => !UNIGNORABLE.has(f.kind) && ignoredSet.has(f.key);
+  const open = findings.filter((f) => !isIgnored(f));
+  const ignored = findings.filter(isIgnored);
   const missingSubs = open.flatMap((f) => (f.kind === 'missing-subfolder' ? [f.sub] : []));
   const skip = ignored.flatMap((f) => (f.kind === 'missing-subfolder' ? [f.sub.id] : []));
   const ignore = (f: Finding) => update((d) => ignoreFinding(d, job, f));
@@ -89,6 +91,7 @@ function headline(f: Finding): string {
   switch (f.kind) {
     case 'no-folder': return 'This job has no Dropbox folder.';
     case 'gone': return "This job's folder isn't in the chosen Dropbox folders.";
+    case 'shared': return `This folder is also ${f.with}'s folder.`;
     case 'outside-jobs': return `This folder is in ${rootWords(f.root)}, not in Jobs.`;
     case 'partial': return 'This folder holds more than the check reads at once; only the first part was checked.';
     case 'missing-subfolder': return `${f.sub.name} is missing.`;
@@ -102,6 +105,7 @@ function headline(f: Finding): string {
 function advice(f: Finding): string {
   switch (f.kind) {
     case 'outside-jobs': return 'Move it into Jobs in Dropbox. The job keeps its folder wherever it is.';
+    case 'shared': return 'Two jobs never share a folder: link or make another folder for one of them.';
     case 'extra-folder': return 'Move what it holds into a template folder in Dropbox, or use it as a missing one.';
     case 'loose-file':
       if (!f.suggest) return 'Move it into the template folder it belongs in, in Dropbox.';
@@ -152,7 +156,7 @@ function FindingRow({ f, missingSubs, onIgnore, onUseAs, onOpen, canUnlink, onUn
         {f.kind === 'missing-file' && <button type="button" className="btn btn-sm" aria-label={`Open “${f.ref.name}”`} onClick={() => onOpen(f.ref.id)}>Open</button>}
         {f.kind === 'missing-file' && canUnlink(f.ref.id) && <button type="button" className="btn btn-sm" aria-label={`Unlink “${f.ref.name}”`} onClick={() => onUnlink(f.ref.id)}><Unlink size={14} /> Unlink</button>}
         {where && <a className="btn btn-sm" href={where} target="_blank" rel="noreferrer" aria-label={`Open ${f.kind === 'loose-file' ? `“${f.file.name}”` : f.kind === 'extra-folder' || f.kind === 'outside-jobs' ? `“${f.folder.name}”` : ''} in Dropbox`}><ExternalLink size={14} /> Open in Dropbox</a>}
-        <button type="button" className="btn btn-sm" aria-label={`Ignore ${findingWords(f)}`} onClick={onIgnore}><EyeOff size={14} /> Ignore</button>
+        {!UNIGNORABLE.has(f.kind) && <button type="button" className="btn btn-sm" aria-label={`Ignore ${findingWords(f)}`} onClick={onIgnore}><EyeOff size={14} /> Ignore</button>}
       </div>
     </li>
   );

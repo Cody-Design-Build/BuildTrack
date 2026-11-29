@@ -11,31 +11,34 @@
 // Dropbox calls, with R chosen folders and k folders asked about (at most CHECK_MAX): k lookups,
 // R for the chosen folders, and one page of list_folder for each folder inside: at most 2k + R.
 // The request counts once against the person's allowance (./throttle.ts), and each folder takes
-// two of their second allowance (its lookup and its page), the one `changes` and `jobFolder` draw
-// on. Folders it has no room for come back `later`, with how many seconds until there is.
+// one from an allowance of its own (CHECK_BURST below), which nothing else draws on. Folders it has
+// no room for come back `later`, with how many seconds until there is.
 import { CHECK_MAX, type CheckReply, type DropboxEntry, type FolderLook, type Roots } from './api';
 import { inside, lookup, resolveRoots, type Meta } from './confine';
 import { call, type Session } from './dropbox';
 import { shown } from './browse';
-import { LOOKUPS_PER_SECOND } from './throttle';
 
 /** Entries of one job folder a check reads: one page, Dropbox's largest. */
 export const CHECK_ENTRIES = 2000;
-/** What one folder costs of the second allowance: its lookup and its page. */
-export const CHECK_COST = 2;
-/** Dropbox calls one person's `check` may make for job folders: CHECK_BURST at once, then CHECK_PER_SECOND. Its own, so a company check never slows that person's `changes`. */
-export const CHECK_BURST = 300;
-export const CHECK_PER_SECOND = 5;
+/**
+ * Job folders one person's `check` may read: CHECK_BURST at once, then CHECK_PER_SECOND. Its own
+ * allowance, so a company check never slows that person's `changes`, `jobFolder` or uploads. A
+ * folder costs at most two Dropbox calls (its lookup and its page): 150 at once reads 150 job
+ * folders straight away and 200 in under half a minute, and 2 a second holds a loop to about 240
+ * calls a minute for folders, plus its requests' chosen folders (scripts/files-check.test.ts).
+ */
+export const CHECK_BURST = 150;
+export const CHECK_PER_SECOND = 2;
 
 interface ListPage { entries: Meta[]; has_more: boolean }
 
-/** The job folders asked about (ids), each listed, outside or later; `allow` takes up to the lookups wanted from the person's second allowance and says how many it granted. */
+/** The job folders asked about (ids), each listed, outside or later; `allow` takes up to the folders wanted from the person's allowance for checks (CHECK_BURST) and says how many it granted. */
 export async function checkFolders(s: Session, roots: Roots, ids: string[], allow: (wanted: number) => number): Promise<CheckReply> {
   const unique = [...new Set(ids)].slice(0, CHECK_MAX);
-  const room = Math.floor(allow(CHECK_COST * unique.length) / CHECK_COST);
+  const room = allow(unique.length);
   const now = unique.slice(0, room);
   const later: FolderLook[] = unique.slice(room).map((id) => ({ id, state: 'later' }));
-  const retry = later.length ? { retryAfter: Math.ceil((CHECK_COST * later.length) / LOOKUPS_PER_SECOND) } : {};
+  const retry = later.length ? { retryAfter: Math.ceil(later.length / CHECK_PER_SECOND) } : {};
   if (!now.length) return { folders: later, ...retry };
 
   const metas = await Promise.all(now.map((id) => lookup(s, id)));

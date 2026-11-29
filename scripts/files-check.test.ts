@@ -9,11 +9,15 @@ import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { CHECK_MAX, type CheckReply, type FolderLook } from '../src/files-server/api';
 import { LOOKUP_BURST, LOOKUPS_PER_SECOND, Throttle } from '../src/files-server/throttle';
+import { CHECK_BURST, CHECK_PER_SECOND } from '../src/files-server/check';
+import { FOLDER_BURST, FOLDERS_PER_SECOND } from '../src/files-server/folders';
 import { givenDescription } from '../src/core/history/described';
 import { readyDb } from '../src/seed';
 import type { Job } from '../src/data';
-import { folderCheck, ignoreFinding, ignoredKeys, readFolders, suggestSubfolder, summary, unignoreFinding, useAsSubfolder, whyNotUseAs, type Finding, type Listing } from '../src/plugins/files/check';
-import { jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, saveJobFolder, suggestFolders } from '../src/plugins/files/folders';
+import { folderCheck, ignoreFinding, ignoredKeys, readFolders, sharedWith, suggestSubfolder, summary, unignoreFinding, useAsSubfolder, whyNotUseAs, type Finding, type Listing } from '../src/plugins/files/check';
+import { folderName, folderOwner, jobFolderOf, jobFolderRequest, jobTemplate, linkJobFolders, saveJobFolder, suggestFolders } from '../src/plugins/files/folders';
+import { sameName } from '../src/files-server/names';
+import type { Folder } from '../src/files-server/api';
 import { relinkFile } from '../src/plugins/files/files';
 import type { FileRef, FilesDb } from '../src/plugins/files/types';
 import { FakeSupabase } from './fake-supabase';
@@ -66,10 +70,19 @@ let clock = Date.parse('2026-11-29T12:00:00Z');
 dbx.now = () => clock;
 let throttle = new Throttle();
 let lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+let folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
+let checks: Pick<Throttle, 'grant'> = new Throttle(CHECK_BURST, CHECK_PER_SECOND);
+/** Every allowance full again, as for a person who hasn't asked for anything yet. */
+const fresh = () => {
+  throttle = new Throttle();
+  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+  folders = new Throttle(FOLDER_BURST, FOLDERS_PER_SECOND);
+  checks = new Throttle(CHECK_BURST, CHECK_PER_SECOND);
+};
 const replies: string[] = [];
 async function ask(who: string, body: Record<string, unknown>) {
   const res = await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', { method: 'POST', headers: { authorization: `Bearer tok-${who}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), env,
-    { signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle, lookups });
+    { signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle, lookups, folders, checks });
   const text = await res.text();
   replies.push(text);
   return { status: res.status, body: JSON.parse(text) as any, retryAfter: Number(res.headers.get('retry-after')) || 0 };
@@ -118,13 +131,17 @@ async function companyCheck(d: FilesDb, who = 'member') {
     return r.body as CheckReply;
   };
   await readFolders(folders, askCheck, (got) => got.forEach((l) => looks.set(l.id, l)), () => true, async (ms) => void ((clock += ms), (waited += ms)));
-  const inJobs = (await ask(who, { op: 'list', folder: 'id:jobs' })).body.entries.filter((e: any) => e.kind === 'folder');
+  const inJobs = d.jobs.some((j) => !jobFolderOf(d, j)) ? (await ask(who, { op: 'list', folder: 'id:jobs' })).body.entries.filter((e: any) => e.kind === 'folder') : [];
   const suggestions = suggestFolders(d, t, inJobs);
   const findings = new Map<string, Finding[]>();
   for (const j of d.jobs) {
     const f = jobFolderOf(d, j);
     const look = f && looks.get(f.folderId);
-    const listing: Listing = !f ? { state: 'none', suggestion: suggestions.find((s) => s.job.id === j.id)?.folder } : look?.state === 'listed' ? { state: 'listed', folder: look.folder, root: look.root, entries: look.entries, more: look.more } : { state: 'gone' };
+    const named = inJobs.find((x: Folder) => sameName(x.name, folderName(t, j)));
+    const owner = named && folderOwner(d, named.id);
+    const taken = named && owner && owner.id !== j.id ? { folder: named, job: owner.name } : undefined;
+    const listing: Listing = !f ? { state: 'none', suggestion: suggestions.find((s) => s.job.id === j.id)?.folder, taken }
+      : look?.state === 'listed' ? { state: 'listed', folder: look.folder, root: look.root, entries: look.entries, more: look.more, sharedWith: sharedWith(d, j) } : { state: 'gone' };
     findings.set(j.id, folderCheck(f, t, listing, refsOf(d, j.id)));
   }
   return { findings, looks, requests, waited };
@@ -178,7 +195,7 @@ const elmFindings = () => run.findings.get('j-elm')!;
   // Drawings holds what the template calls Plans: BuildTrack keeps its id, nothing is renamed
   const plans = t.subfolders.find((s) => s.id === 'plans')!;
   const drawings = (elmFindings().find((x) => x.kind === 'extra-folder' && x.folder.name === 'Drawings') as any).folder;
-  check(whyNotUseAs(db, J['j-elm'], plans, elmFindings()) === '' && /already/.test(whyNotUseAs(db, J['j-elm'], t.subfolders[1], elmFindings())), 'a folder can stand for a missing template folder, not for one the folder has');
+  check(whyNotUseAs(db, J['j-elm'], plans, drawings, elmFindings()) === '' && /already/.test(whyNotUseAs(db, J['j-elm'], t.subfolders[1], drawings, elmFindings())), 'a folder can stand for a missing template folder, not for one the folder has');
   const before = dbx.calls.length;
   const used = useAsSubfolder(db, J['j-elm'], plans, drawings, elmFindings());
   check(used !== db && givenDescription(used) === 'Used “Drawings” as Plans in Elm\'s Dropbox folder' && dbx.calls.length === before, 'Use as Plans is one change in History, and asks nothing of Dropbox');
@@ -252,6 +269,51 @@ const elmFindings = () => run.findings.get('j-elm')!;
   check(ignoreFinding(db, J['j-gone'], { kind: 'gone', key: 'gone' }) === db, 'a folder that is gone can\'t be ignored: it is fixed by making or linking a folder');
 }
 
+// ---------- What review found: partial listings, ignores, Use as, the allowance ----------
+{
+  // a folder the check read only in part: reported, and never counted as fitting
+  dbx.pageSize = 2;
+  const part = await ask('member', { op: 'check', folders: ['id:lincoln'] });
+  dbx.pageSize = 2000;
+  const look = part.body.folders[0];
+  const partial = folderCheck(jobFolderOf(db, J['j-lincoln']), t, { state: 'listed', folder: look.folder, root: look.root, entries: look.entries, more: look.more }, []);
+  check(look.more === true && partial.some((f) => f.kind === 'partial'), 'a folder with more than one page is reported as checked in part');
+  check(ignoreFinding(db, J['j-lincoln'], { kind: 'partial', key: 'partial' }) === db, 'a partial check can\'t be ignored, so a job read in part never counts as fitting');
+
+  // an ignore counts only for its own job, by the job it names
+  const odd = job('j-elm|missing:plans', 'Odd', '1 Odd Street');
+  const withOdd = { ...db, jobs: [...db.jobs, odd] };
+  const hers = ignoreFinding(withOdd, odd, { kind: 'no-folder', key: 'no-folder' });
+  check(!ignoredKeys(hers, J['j-elm']).has('missing:plans') && !ignoredKeys(hers, J['j-elm']).size, 'a job whose id starts with another job\'s id and "|" doesn\'t lend that job its ignores');
+  const forged = { ...db, folderIgnores: [{ id: 'dropbox|jobs:j-elm|loose:id:x', of: { collection: 'jobs', id: 'j-market' }, finding: 'loose:id:x' }] };
+  check(!ignoredKeys(forged, J['j-elm']).size && ignoredKeys(forged, J['j-market']).has('loose:id:x'), 'an ignore belongs to the job its record names, whatever its id says');
+
+  // Use as: only a folder directly in this job's folder, not another job's, not a file, nothing outside
+  const elmNow = run.findings.get('j-elm')!;
+  const contracts = t.subfolders.find((s) => s.id === 'contracts')!;
+  const missingContracts = [...elmNow.filter((f) => f.kind !== 'missing-subfolder'), { kind: 'missing-subfolder', key: 'missing:contracts', sub: contracts } as Finding];
+  const tries = [
+    { what: "another job's folder", folder: { id: 'id:lincoln', name: '2243 Lincoln Way', path: '/Jobs/2243 Lincoln Way' } },
+    { what: 'a file', folder: { id: 'id:elm-site', name: 'Site 01.jpg', path: '/Jobs/1448 Elm/Site 01.jpg' } },
+    { what: 'a folder outside', folder: { id: 'id:secret', name: '697 Ridge', path: '/Private/697 Ridge' } },
+    { what: 'a folder deeper inside', folder: { id: 'id:elm-old', name: 'Before.jpg', path: '/Jobs/1448 Elm/Photos/Before.jpg' } },
+  ];
+  const refused = tries.filter((x) => useAsSubfolder(db, J['j-elm'], contracts, x.folder, missingContracts) === db && whyNotUseAs(db, J['j-elm'], contracts, x.folder, missingContracts) !== '');
+  check(refused.length === tries.length, `Use as refuses ${tries.map((x) => x.what).join(', ')} (${refused.length} of ${tries.length})`);
+  const nested = { ...db, recordFolders: [...db.recordFolders, { id: 'dropbox|jobs:j-hill2', of: { collection: 'jobs', id: 'j-hill2' }, provider: 'dropbox' as const, folderId: 'id:elm-permits', lastPath: '/Jobs/1448 Elm/Permits', subfolders: {} }], jobs: [...db.jobs, job('j-hill2', 'Hill 2', '2 Hill')] };
+  const permitsNow = (elmNow.find((f) => f.kind === 'extra-folder' && f.folder.id === 'id:elm-permits') as any)?.folder ?? { id: 'id:elm-permits', name: 'Permit docs', path: '/Jobs/1448 Elm/Permit docs' };
+  check(useAsSubfolder(nested, J['j-elm'], contracts, permitsNow, missingContracts) === nested, 'Use as refuses a folder in this job\'s folder that is another job\'s folder');
+
+  // the allowance for check: an odd amount left loses nothing
+  let left = 5;
+  const asked: number[] = [];
+  checks = { grant: (_w: string, _n: number, wanted: number) => (asked.push(wanted), Math.min(wanted, left)) };
+  const odd5 = await ask('member', { op: 'check', folders: ['id:lincoln', 'id:elm', 'id:market', 'id:hill', 'id:bulk-none1', 'id:bulk-none2', 'id:bulk-none3'] });
+  const read = odd5.body.folders.filter((f: FolderLook) => f.state !== 'later').length;
+  check(read === 5 && asked[0] === 7, `with 5 left, a check of 7 folders reads 5 and leaves 2 for later: nothing granted goes unused (read ${read}, asked for ${asked[0]})`);
+  fresh();
+}
+
 // ---------- What it never does ----------
 {
   const writes = dbx.calls.filter((c) => !['files/get_metadata', 'files/list_folder', 'files/list_folder/continue', 'files/create_folder_v2', 'oauth2/token', '/oauth2/token', 'users/get_current_account'].includes(c.route));
@@ -263,55 +325,88 @@ const elmFindings = () => run.findings.get('j-elm')!;
 }
 
 // ---------- What it costs ----------
+const ME = 'company-a:u-member';
+/** A company of `n` jobs, each linked to its own folder in Jobs with one loose file. */
+function company(n: number) {
+  for (let k = 0; k < n; k++) if (!office.items.some((i) => i.id === `id:bulk${k}`)) office.items.push(folder(`id:bulk${k}`, `/Jobs/Bulk ${k}`), file(`id:bulk${k}-loose`, `/Jobs/Bulk ${k}/loose.pdf`));
+  const jobs = Array.from({ length: n }, (_, k) => job(`jb${k}`, `Bulk ${k}`, `Bulk ${k}`));
+  const d = readyDb({ jobs, people: [], accounts: [] }) as FilesDb;
+  return linkJobFolders(d, jobs.map((j, k) => ({ job: j, folder: { id: `id:bulk${k}`, name: j.name, path: `/Jobs/${j.name}` } })));
+}
+const measured: string[] = [];
 {
-  // 50 job folders, as a company report reads them
-  for (let n = 0; n < 50; n++) office.items.push(folder(`id:bulk${n}`, `/Jobs/Bulk ${n}`), file(`id:bulk${n}-loose`, `/Jobs/Bulk ${n}/loose.pdf`));
-  const jobs = Array.from({ length: 50 }, (_, n) => job(`jb${n}`, `Bulk ${n}`, `Bulk ${n}`));
-  let big = readyDb({ jobs, people: [], accounts: [] }) as FilesDb;
-  big = linkJobFolders(big, jobs.map((j, n) => ({ job: j, folder: { id: `id:bulk${n}`, name: j.name, path: `/Jobs/${j.name}` } })));
-  throttle = new Throttle();
-  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
-  const from = dbx.calls.length, t0 = performance.now();
-  const r = await companyCheck(big);
-  const ms = performance.now() - t0;
-  const calls = dbx.calls.length - from;
-  check(r.looks.size === 50 && [...r.findings.values()].every((f) => f.filter((x) => x.kind === 'loose-file').length === 1) && r.requests === 5 && r.waited === 0,
-    `a company of 50 job folders: 5 check requests, nothing waited, every folder read (${r.looks.size})`);
-  check(calls === 50 * 2 + 5 * 2 + 4, `${calls} Dropbox calls: 2 per folder, the 2 chosen folders per request, and the list of Jobs for jobs without a folder (2 × 50 + 2 × 5 + 4)`);
-  check(ms < 20_000, `in ${Math.round(ms)} ms on the fake (the plan's limit: 20 s)`);
-
-  // 200 job folders, by someone who used their allowance browsing first: slowed, never refused
-  for (let n = 50; n < 200; n++) office.items.push(folder(`id:bulk${n}`, `/Jobs/Bulk ${n}`));
-  const more = Array.from({ length: 200 }, (_, n) => job(`jb${n}`, `Bulk ${n}`, `Bulk ${n}`));
-  let bigger = readyDb({ jobs: more, people: [], accounts: [] }) as FilesDb;
-  bigger = linkJobFolders(bigger, more.map((j, n) => ({ job: j, folder: { id: `id:bulk${n}`, name: j.name, path: `/Jobs/${j.name}` } })));
-  throttle = new Throttle();
-  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
-  for (let n = 0; n < 60; n++) throttle.take('company-a:u-member', clock); // a folder of images opened just before
-  lookups.grant('company-a:u-member', clock, 250); // and a cold Files page's changes
-  const t1 = clock;
-  const r2 = await companyCheck(bigger);
-  check(r2.looks.size === 200 && [...r2.looks.values()].every((l) => l.state === 'listed'), `200 job folders with the allowance nearly used up: every one read, the waits taken (${Math.round((clock - t1) / 1000)} s, ${r2.requests} requests)`);
+  for (const n of [50, 200]) {
+    fresh();
+    const d = company(n);
+    const from = dbx.calls.length, t0 = clock;
+    const r = await companyCheck(d);
+    const calls = dbx.calls.length - from;
+    const seconds = Math.round((clock - t0) / 1000);
+    measured.push(`${n} folders: ${r.requests} requests, ${calls} calls, ${seconds} s`);
+    check(r.looks.size === n && [...r.looks.values()].every((l) => l.state === 'listed') && calls === 2 * n + 2 * r.requests,
+      `a company of ${n} job folders, with two chosen folders: every folder read in ${r.requests} check requests, ${calls} Dropbox calls (2 a folder, 2 a request), ${seconds} s with the waits`);
+    if (n === 50) check(r.requests === 5 && r.waited === 0 && seconds < 20, 'the 50 take 5 requests, no wait, under the plan\'s 20 s');
+    if (n === 200) {
+      check(seconds <= 30, `the 200 finish in about 20 s, waits included (${seconds} s)`);
+      // the same person, straight after: fresh names, a job's folder and an upload are not slowed
+      acct50: {
+        const refs = Array.from({ length: 50 }, (_, k) => ({ id: `id:bulk${k}-loose`, path: `/Jobs/Bulk ${k}/loose.pdf` }));
+        const ch = await ask('member', { op: 'changes', refs });
+        const answered = ch.body.changes?.length ?? 0;
+        const jf = await ask('member', { op: 'jobFolder', name: 'After Check', subfolders: [{ key: 'plans', name: 'Plans' }, { key: 'photos', name: 'Photos' }] });
+        const up = await ask('member', { op: 'upload', folder: 'id:bulk0', name: 'after.pdf', size: 1000 });
+        measured.push(`after the 200: changes answered ${answered} of 50, jobFolder ${jf.status}, upload ${up.status}`);
+        check(answered === 50 && !ch.body.more && jf.status === 200 && up.status === 200,
+          `right after that check, the same person's changes answers ${answered} of 50 files at once, jobFolder ${jf.status}, upload ${up.status}: the check draws on no allowance of theirs`);
+        break acct50;
+      }
+    }
+  }
 }
 
 // ---------- One member looping: held to what throttle.ts allows ----------
 {
-  throttle = new Throttle();
-  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
-  const ids = Array.from({ length: CHECK_MAX }, (_, n) => `id:bulk${n}`); // real folders: the dearest kind, two calls each
-  const minute = async () => {
-    const from = dbx.calls.length, t0 = clock;
-    let served = 0;
-    while (clock - t0 < 60_000) {
-      const r = await ask('member', { op: 'check', folders: ids });
-      if (r.status === 200 && r.body.folders.some((f: FolderLook) => f.state === 'listed')) served++;
-      clock += r.status === 429 ? 2000 : 100;
+  // more chosen folders make every request dearer: Customers, Vendors and Company too
+  office.items.push(folder('id:vendors', '/Vendors'), folder('id:company', '/Company'));
+  const roots = async (r: Record<string, string>) => (await ask('admin', { op: 'roots', roots: r })).status;
+  for (const [R, chosen] of [[2, { jobs: 'id:jobs', customers: 'id:customers' }], [4, { jobs: 'id:jobs', customers: 'id:customers', vendors: 'id:vendors', company: 'id:company' }]] as const) {
+    check((await roots(chosen)) === 200, `${R} chosen folders`);
+    for (const per of [1, 3, CHECK_MAX]) {
+      fresh();
+      const ids = Array.from({ length: per }, (_, n) => `id:bulk${n}`); // real folders: the dearest kind, two calls each
+      const minute = async () => {
+        const from = dbx.calls.length, t0 = clock;
+        while (clock - t0 < 60_000) {
+          const r = await ask('member', { op: 'check', folders: ids });
+          clock += r.status === 429 ? 2000 : 100;
+        }
+        return dbx.calls.length - from;
+      };
+      const m = [await minute(), await minute(), await minute()];
+      measured.push(`loop, ${R} chosen folders, ${per} a request: ${m.join(', ')} calls in minutes 1 to 3`);
+      check(m[0] <= 1000 && m[1] <= 800 && m[2] <= 800, `a member looping check with ${R} chosen folders and ${per} folder${per === 1 ? '' : 's'} a request makes ${m.join(', ')} Dropbox calls in minutes 1, 2 and 3`);
     }
-    return { calls: dbx.calls.length - from, served };
-  };
-  const m = [await minute(), await minute(), await minute()];
-  check(m[0].calls <= 1500 && m[1].calls <= 800 && m[2].calls <= 800,
-    `a member looping check makes ${m.map((x) => x.calls).join(', ')} Dropbox calls in its first three minutes (throttle.ts holds a loop to about 800 a minute; ${m.map((x) => x.served).join(', ')} requests read folders)`);
+  }
+  // with four chosen folders, one member alternating check and changes, each allowance used to the full
+  {
+    fresh();
+    const ids = Array.from({ length: CHECK_MAX }, (_, n) => `id:bulk${n}`);
+    let k = 0, n = 0;
+    const minute = async () => {
+      const from = dbx.calls.length, t0 = clock;
+      while (clock - t0 < 60_000) {
+        const body = k++ % 2 ? { op: 'check', folders: ids } : { op: 'changes', refs: Array.from({ length: 100 }, () => ({ id: `id:loop${n++}`, path: '' })) };
+        const r = await ask('member', body);
+        clock += r.status === 429 ? 2000 : 100;
+      }
+      return dbx.calls.length - from;
+    };
+    const m = [await minute(), await minute(), await minute()];
+    measured.push(`loop of check and changes together, 4 chosen folders: ${m.join(', ')} calls in minutes 1 to 3`);
+    check(m[1] <= 800 && m[2] <= 800, `a member alternating check and changes with 4 chosen folders makes ${m.join(', ')} Dropbox calls in minutes 1, 2 and 3: steady under the 800 a minute throttle.ts documents`);
+  }
+  await roots({ jobs: 'id:jobs', customers: 'id:customers' });
+  console.log(measured.map((m) => `  · ${m}`).join('\n'));
 }
 
 // ---------- Perf: folderCheck on a folder of 2,000 entries ----------

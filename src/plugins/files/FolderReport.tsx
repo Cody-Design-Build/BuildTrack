@@ -11,8 +11,9 @@ import { useStoreOf } from '../../store';
 import { plural } from '../../model';
 import type { Folder, FolderLook, Roots } from '../../files-server/api';
 import { askFiles, FilesFailure } from './client';
-import { folderCheck, ignoredKeys, ignoreFinding, readFolders, summary, type AskCheck, type Finding, type Listing } from './check';
-import { jobFolderOf, jobTemplate, suggestFolders } from './folders';
+import { folderCheck, ignoredKeys, ignoreFinding, readFolders, sharedWith, summary, UNIGNORABLE, type AskCheck, type Finding, type Listing } from './check';
+import { folderName, folderOwner, jobFolderOf, jobTemplate, suggestFolders } from './folders';
+import { sameName } from '../../files-server/names';
 import { filesOn } from './files';
 import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
@@ -77,16 +78,24 @@ export function FolderReport({ roots, onClose }: { roots: Roots; onClose: () => 
   useEffect(() => void start(true), []);
 
   const suggestions = useMemo(() => (t && run.inJobs ? suggestFolders(db, t, run.inJobs) : []), [db, t, run.inJobs]);
+  /** The folder in Jobs the template names for a job, when it is another job's (the tab shows it as an alert). */
+  const takenFor = (job: (typeof db.jobs)[number]) => {
+    const name = t ? folderName(t, job) : '';
+    const named = name ? run.inJobs?.find((f) => sameName(f.name, name)) : undefined;
+    const owner = named && folderOwner(db, named.id);
+    return named && owner && owner.id !== job.id ? { folder: named, job: owner.name } : undefined;
+  };
   const rows = db.jobs.flatMap((job) => {
     const folder = jobFolderOf(db, job);
     const look = folder && run.looks.get(folder.folderId);
     if (folder ? !look : !run.inJobs && needsJobs && roots.jobs) return []; // not read yet
-    const listing: Listing = !folder ? { state: 'none', suggestion: suggestions.find((s) => s.job.id === job.id)?.folder }
-      : look?.state === 'listed' ? { state: 'listed', folder: look.folder, root: look.root, entries: look.entries, more: look.more } : { state: 'gone' };
+    const listing: Listing = !folder ? { state: 'none', suggestion: suggestions.find((s) => s.job.id === job.id)?.folder, taken: takenFor(job) }
+      : look?.state === 'listed' ? { state: 'listed', folder: look.folder, root: look.root, entries: look.entries, more: look.more, sharedWith: sharedWith(db, job) } : { state: 'gone' };
     const refs = filesOn(entries, { collection: 'jobs', id: job.id }).flatMap((f) => (f.entry.dropbox ? [f.entry.dropbox] : []));
     const all = folderCheck(folder, t, listing, refs);
     const ignored = ignoredKeys(db, job);
-    return [{ job, open: all.filter((f) => !ignored.has(f.key)), ignored: all.filter((f) => ignored.has(f.key)).length }];
+    const isIgnored = (f: Finding) => !UNIGNORABLE.has(f.kind) && ignored.has(f.key);
+    return [{ job, open: all.filter((f) => !isIgnored(f)), ignored: all.filter(isIgnored).length }];
   });
   const checked = rows.length;
   const total = db.jobs.length;

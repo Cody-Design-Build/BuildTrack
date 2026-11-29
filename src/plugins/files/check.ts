@@ -12,7 +12,7 @@ import type { RecordRef } from '../../core/notes/types';
 import { describedAs } from '../../core/history/described';
 import { plural } from '../../model';
 import { CHECK_MAX, type CheckReply, type DropboxEntry, type DropboxFile, type Folder, type FolderLook, type RootKind } from '../../files-server/api';
-import { jobFolderOf, recordFolderId, subfolderStates } from './folders';
+import { folderOwner, jobFolderOf, recordFolderId, subfolderStates } from './folders';
 import type { FileRef, FilesDb, FolderIgnore, FolderTemplate, RecordFolder, TemplateFolder } from './types';
 
 /**
@@ -22,14 +22,18 @@ import type { FileRef, FilesDb, FolderIgnore, FolderTemplate, RecordFolder, Temp
  * has no folder, with the folder in Jobs that fits it, if one does (suggestFolders).
  */
 export type Listing =
-  | { state: 'listed'; folder: Folder; root: RootKind; entries: DropboxEntry[]; more?: boolean }
+  | { state: 'listed'; folder: Folder; root: RootKind; entries: DropboxEntry[]; more?: boolean; sharedWith?: string }
   | { state: 'gone' }
-  | { state: 'none'; suggestion?: Folder };
+  | { state: 'none'; suggestion?: Folder; taken?: Taken };
+
+/** The folder the template names for a job, already another job's folder (`job`: that job's name). */
+export interface Taken { folder: Folder; job: string }
 
 /** One thing that doesn't fit, with what its fix needs. `key` is stable across renames: see the top of this file. */
 export type Finding =
-  | { kind: 'no-folder'; key: 'no-folder'; suggestion?: Folder }
+  | { kind: 'no-folder'; key: 'no-folder'; suggestion?: Folder; taken?: Taken }
   | { kind: 'gone'; key: 'gone' }
+  | { kind: 'shared'; key: 'shared'; with: string }
   | { kind: 'outside-jobs'; key: 'outside-jobs'; folder: Folder; root: RootKind }
   | { kind: 'partial'; key: 'partial' }
   | { kind: 'missing-subfolder'; key: string; sub: TemplateFolder }
@@ -47,9 +51,13 @@ const asFolder = (e: { id: string; name: string; path: string }): Folder => ({ i
  */
 export function folderCheck(folder: RecordFolder | undefined, template: FolderTemplate | undefined, listing: Listing, refs: FileRef[]): Finding[] {
   const missing: Finding[] = refs.filter((r) => r.missing).map((ref) => ({ kind: 'missing-file', key: `missing-file:${ref.id}`, ref }));
-  if (!folder) return [{ kind: 'no-folder', key: 'no-folder', ...(listing.state === 'none' && listing.suggestion ? { suggestion: listing.suggestion } : {}) }, ...missing];
+  if (!folder) {
+    const none = listing.state === 'none' ? listing : undefined;
+    return [{ kind: 'no-folder', key: 'no-folder', ...(none?.suggestion ? { suggestion: none.suggestion } : {}), ...(none?.taken ? { taken: none.taken } : {}) }, ...missing];
+  }
   if (listing.state !== 'listed') return [{ kind: 'gone', key: 'gone' }, ...missing];
   const out: Finding[] = [];
+  if (listing.sharedWith) out.push({ kind: 'shared', key: 'shared', with: listing.sharedWith });
   if (listing.root !== 'jobs') out.push({ kind: 'outside-jobs', key: 'outside-jobs', folder: listing.folder, root: listing.root });
   if (listing.more) out.push({ kind: 'partial', key: 'partial' });
   const states = template ? subfolderStates(template, folder, listing.entries) : [];
@@ -110,6 +118,7 @@ export function findingWords(f: Finding): string {
   switch (f.kind) {
     case 'no-folder': return 'no Dropbox folder';
     case 'gone': return 'its folder not in the chosen folders';
+    case 'shared': return `its folder also ${f.with}'s`;
     case 'outside-jobs': return `its folder in ${rootWords(f.root)}, not Jobs`;
     case 'partial': return 'a folder too big to check whole';
     case 'missing-subfolder': return `${f.sub.name} missing`;
@@ -123,8 +132,11 @@ export function findingWords(f: Finding): string {
 export function summary(findings: Finding[]): string {
   const count = (k: FindingKind) => findings.filter((f) => f.kind === k).length;
   const subs = findings.flatMap((f) => (f.kind === 'missing-subfolder' ? [f.sub.name] : []));
+  const taken = findings.flatMap((f) => (f.kind === 'no-folder' && f.taken ? [f.taken] : []))[0];
+  const shared = findings.flatMap((f) => (f.kind === 'shared' ? [f.with] : []))[0];
   const parts = [
-    count('no-folder') && 'no folder',
+    count('no-folder') && (taken ? `no folder (“${taken.folder.name}” is ${taken.job}'s)` : 'no folder'),
+    shared && `folder also ${shared}'s`,
     count('gone') && 'folder not in the chosen folders',
     count('outside-jobs') && 'folder outside Jobs',
     subs.length && `${subs.length > 2 ? plural(subs.length, 'template folder') : subs.join(' and ')} missing`,
@@ -136,20 +148,29 @@ export function summary(findings: Finding[]): string {
   return parts.join(', ');
 }
 
+/** Another job whose folder this job's folder also is (saved before two jobs were kept from sharing one), if any. */
+export function sharedWith(db: Pick<FilesDb, 'recordFolders' | 'jobs'>, job: Pick<Job, 'id'>): string | undefined {
+  const mine = jobFolderOf(db, job);
+  const other = mine && db.recordFolders.find((f) => f.of.collection === 'jobs' && f.of.id !== job.id && f.folderId === mine.folderId && db.jobs.some((j) => j.id === f.of.id));
+  return other && db.jobs.find((j) => j.id === other.of.id)?.name;
+}
+
 // ── Ignoring a finding ─────────────────────────────────────────────────────────────────────
 
 const jobRef = (job: Pick<Job, 'id'>): RecordRef => ({ collection: 'jobs', id: job.id });
 export const ignoreId = (of: RecordRef, key: string) => `${recordFolderId(of)}|${key}`;
 
-/** The keys of the job's findings someone chose to leave as they are. */
+/** The keys of the job's findings someone chose to leave as they are: the ignores whose record names this job. */
 export function ignoredKeys(db: Pick<FilesDb, 'folderIgnores'>, job: Pick<Job, 'id'>): Set<string> {
-  const prefix = `${recordFolderId(jobRef(job))}|`;
-  return new Set(db.folderIgnores.filter((i) => i.id.startsWith(prefix)).map((i) => i.finding));
+  return new Set(db.folderIgnores.filter((i) => i.of.collection === 'jobs' && i.of.id === job.id).map((i) => i.finding));
 }
+
+/** Findings that can't be left as they are: a broken link is fixed, and a folder checked in part was never checked whole. */
+export const UNIGNORABLE: ReadonlySet<FindingKind> = new Set(['gone', 'partial', 'shared']);
 
 /** Leaves a finding as it is: the check lists it under Ignored, as one change. Ignoring it again writes nothing. */
 export function ignoreFinding(db: FilesDb, job: Job, f: Finding): FilesDb {
-  if (f.kind === 'gone') return db; // a broken link is fixed, not ignored
+  if (UNIGNORABLE.has(f.kind)) return db;
   const of = jobRef(job);
   const id = ignoreId(of, f.key);
   if (db.folderIgnores.some((i) => i.id === id)) return db;
@@ -166,10 +187,17 @@ export function unignoreFinding(db: FilesDb, job: Job, f: Finding): FilesDb {
 
 // ── Fixes that change only BuildTrack's records ────────────────────────────────────────────
 
-/** Why `folder` can't stand for the template subfolder `sub` in the job's folder, '' when it can: `sub` must be missing there. */
-export function whyNotUseAs(db: FilesDb, job: Job, sub: TemplateFolder, findings: Finding[]): string {
+/**
+ * Why `folder` can't stand for the template subfolder `sub` in the job's folder, '' when it can:
+ * `sub` must be missing there, and `folder` one the check found directly in the job's folder and
+ * outside the template (so a folder, inside the chosen folders), and no job's own folder.
+ */
+export function whyNotUseAs(db: FilesDb, job: Job, sub: TemplateFolder, folder: Folder, findings: Finding[]): string {
   if (!jobFolderOf(db, job)) return `${job.name} has no Dropbox folder.`;
   if (!findings.some((f) => f.kind === 'missing-subfolder' && f.sub.id === sub.id)) return `${job.name}'s folder has its ${sub.name} folder already.`;
+  if (!findings.some((f) => f.kind === 'extra-folder' && f.folder.id === folder.id)) return `“${folder.name}” isn't a folder in ${job.name}'s folder outside the template.`;
+  const owner = folderOwner(db, folder.id);
+  if (owner) return `“${folder.name}” is the folder of ${owner.name}.`;
   return '';
 }
 
@@ -180,7 +208,7 @@ export function whyNotUseAs(db: FilesDb, job: Job, sub: TemplateFolder, findings
  */
 export function useAsSubfolder(db: FilesDb, job: Job, sub: TemplateFolder, folder: Folder, findings: Finding[]): FilesDb {
   const old = jobFolderOf(db, job);
-  if (!old || whyNotUseAs(db, job, sub, findings) || old.subfolders[sub.id] === folder.id) return db;
+  if (!old || whyNotUseAs(db, job, sub, folder, findings) || old.subfolders[sub.id] === folder.id) return db;
   const next: RecordFolder = { ...old, subfolders: { ...old.subfolders, [sub.id]: folder.id } };
   return describedAs({ ...db, recordFolders: db.recordFolders.map((f) => (f.id === old.id ? next : f)) }, `Used “${folder.name}” as ${sub.name} in ${job.name}'s Dropbox folder`);
 }
