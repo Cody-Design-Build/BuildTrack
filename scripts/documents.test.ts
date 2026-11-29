@@ -18,7 +18,9 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { dataAt, dataSources, type DataAt, type FieldSchema } from '../src/core/documents/data';
 import { MERGE_FIELDS, mergeFields } from '../src/core/documents/merge';
 import { jobBilling } from '../src/core/money-in/invoices';
-import { jobRollup } from '../src/core/money-in/budgets';
+import { approveBudget, createBudget, editBudget, jobRollup, setBudgetStatus } from '../src/core/money-in/budgets';
+import type { BudgetDisplay, BudgetLine } from '../src/core/money-in/types';
+import { buildJob, putJob, putJobLink } from '../src/jobs';
 import { money } from '../src/model';
 
 let failed = 0;
@@ -240,6 +242,48 @@ const billFields = mergeFields(db, dataAt(db, kinds, aBill.jobId, aBill));
 check('with a bill, the party is its vendor and the document fields are the bill\'s', billFields.party.name === db.accounts.find((a) => a.id === aBill.partyId)?.name && billFields.document.name === aBill.name && billFields.document.amount === money(aBill.amount!, true));
 check('a party named for the copy wins', mergeFields(db, dataAt(db, kinds, aBill.jobId, aBill, 'c1')).party.name === 'Harper Household');
 check('job_summary names the job and its customer', source('job_summary').build(db, dataAt(db, kinds, 'j12'))?.customer === 'Harper Household');
+
+// Awkward cases through the real rules: a job with one budget, made, sent and (unless not) approved.
+function jobWith(lines: Partial<BudgetLine>[], opts: { display?: BudgetDisplay; approve?: boolean } = {}) {
+  const job = buildJob({ name: `Test job ${Math.random()}`, address: '1 Test St' });
+  let d = createBudget(putJob(seed(), job), job.id, 'Proposal', 'c1', 'b-test');
+  d = editBudget(d, 'b-test', () => ({
+    budget: opts.display && { display: opts.display },
+    lines: lines.map((l, i) => ({ id: `bl-test-${i}`, budgetId: 'b-test', group: 'Work', costCodeId: d.costCodes[0].id, name: 'Item', description: '', costType: 'Labor', quantity: 1, unit: 'ea', unitCost: 100, markup: 0, vendorId: '', ...l })),
+  }));
+  d = setBudgetStatus(d, 'b-test', 'Sent');
+  if (opts.approve !== false) d = approveBudget(d, 'b-test', { signedBy: 'Pat', date: '2026-11-02' });
+  const ref = documentRefs(d, kinds, { jobId: job.id })[0];
+  return { d, job, at: dataAt(d, kinds, job.id, ref) };
+}
+{
+  const { d, job } = jobWith([{ unitCost: 17.15, markup: 10 }]);
+  const at = dataAt(d, kinds, job.id);
+  const total = source('contract_summary').build(d, at)!.total, contract = source('billing_summary').build(d, at)!.contract;
+  check(`a contract of $17.15 at 10% markup is one figure in contract_summary and billing_summary (${total}, ${contract})`, total === contract && total === money(jobBilling(d, job.id).contract, true));
+}
+{
+  const { d, at } = jobWith([{ unitCost: 0.3 }, { unitCost: -0.1 }, { unitCost: -0.2 }]);
+  const printed = JSON.stringify([mergeFields(d, at), ...sources.map((s) => s.build(d, at)), ...sources.map((s) => s.build(d, { jobId: at.jobId }))]);
+  check('lines that sum to zero print $0.00, never -$0.00', !printed.includes('-$0.00') && printed.includes('$0.00'));
+}
+for (const display of [{ detail: 'lines', quantities: true }, { detail: 'lines', quantities: false }, { detail: 'groups', quantities: true }, { detail: 'groups', quantities: false }, { detail: 'total', quantities: true }, { detail: 'total', quantities: false }] as BudgetDisplay[]) {
+  const { d, at } = jobWith([{ name: 'Tile', quantity: 42, unit: 'sqft', unitCost: 12 }], { display, approve: false });
+  const doc = budgetDocument(d, d.budgets.find((b) => b.id === 'b-test')!);
+  const docShows = JSON.stringify(doc.body).includes('42 sqft');
+  const quantity = source('scope_by_area').build(d, at)!.areas[0].items[0].quantity;
+  check(`scope_by_area shows a quantity exactly when the document does (${display.detail}, quantities ${display.quantities ? 'on' : 'off'}: document ${docShows ? 'shows' : 'hides'} it, source "${quantity}")`, (quantity === '42 sqft') === docShows);
+}
+{
+  const job = buildJob({ name: 'Dangling customer', address: '2 Test St' });
+  let d = putJobLink(putJob(db, job), { jobId: job.id, partyId: 'gone', role: 'Customer' });
+  d = putJobLink(d, { jobId: job.id, partyId: 'p1', role: 'Customer' });
+  const person = d.people.find((p) => p.id === 'p1')!;
+  const name = `${person.firstName} ${person.lastName}`.trim();
+  const at = dataAt(d, kinds, job.id);
+  check(`a Customer link to someone deleted is skipped: the customer is ${name}`, mergeFields(d, at).customer.name === name && source('job_summary').build(d, at)?.customer === name);
+}
+check('the merge fields say customer is the job\'s customer and party is who the document is addressed to', /job's customer/i.test(MERGE_FIELDS.customer.about) && /addressed to/i.test(MERGE_FIELDS.party.about));
 
 // Perf: every source and the merge fields for one job, warm. Fails over 5 ms.
 const timings = db.jobs.map((j) => {
