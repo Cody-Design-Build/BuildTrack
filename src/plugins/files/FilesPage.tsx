@@ -42,7 +42,7 @@ export function FilesPage() {
             <div className="toolbar flex-wrap">
               <SearchInput compact value={q} onChange={setQ} placeholder="Search files" />
               <span className="grow" />
-              <span className="muted small-text">{plural(count, 'file')}</span>
+              {count > 0 && <span className="muted small-text">{plural(count, 'file')}</span>}
             </div>
             {groups.length === 0 && <div className="card b-empty"><p>No files match “{q.trim()}”.</p></div>}
             {groups.map((g) => {

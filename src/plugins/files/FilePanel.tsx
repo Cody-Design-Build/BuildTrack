@@ -12,7 +12,7 @@ import type { FileUse } from '../sdk';
 export function FilePanel({ file, uses, open, onOpenChange }: { file?: StoredFile; uses: FileUse[]; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-lg">
+      <SheetContent side="right" className="w-full gap-0 pb-[var(--tabs-h)] sm:max-w-lg sm:pb-0">
         {file && <FileDetails key={file.fileId} file={file} uses={uses} />}
       </SheetContent>
     </Sheet>
