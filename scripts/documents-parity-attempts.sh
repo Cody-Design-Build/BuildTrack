@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tries to fool `npm run test:documents`. Each attempt makes one edit that changes how a document
-# looks (in a template, the view, Standard's CSS, or the app's own CSS and formatting helpers that
-# the reference once shared), runs the guard, and puts the files back. The guard must fail on
+# looks (in a template, the view, Standard's CSS, the app's frame, or the app's formatting helpers
+# that the reference once shared), runs the guard, and puts the files back. The guard must fail on
 # every attempt; the script exits 1 if any attempt passes.
 #
 # Out of scope, and so not attempted: rules for a dark colour scheme (prefers-color-scheme: dark) or
@@ -60,22 +60,23 @@ attempt total-span-floor $V 's/const span = n - r\.cells\.length;/const span = M
 attempt grand-no-cents $V 's/amount: cents\(t\.amount\)/amount: t.grand ? money(t.amount) : cents(t.amount)/'
 attempt percent-round $V 's/percent: \{ value: `\$\{Math\.round\(Number\(value\) \* 10\) \/ 10\}%`/percent: { value: `\${Math.round(Number(value))}%`/'
 attempt quantity-null-dash $V "s/quantity: \{ value: value == null \? '' : String\(value\) \}/quantity: { value: value == null ? '—' : String(value) }/"
-# CSS: Standard's own, and the app's sources it is generated from (with and without regenerating).
+# CSS: Standard's own, the only source of the document look.
 attempt style-direct $style 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/'
-attempt app-css-regenerated src/styles.css 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/' 'node scripts/make-standard-css.mjs'
-attempt app-css-not-regenerated src/styles.css 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/'
-attempt preflight-regenerated node_modules/tailwindcss/preflight.css 's/margin: 0; \/\* 2 \*\//margin: 1px; \/* 2 *\//' 'node scripts/make-standard-css.mjs'
+attempt style-reset $style 's/box-sizing: border-box;\n  margin: 0;/box-sizing: border-box;\n  margin: 1px;/'
 # The app's formatting helpers, which the reference used to import too.
 attempt app-money-no-cents src/model.ts 's/minimumFractionDigits: cents \? 2 : 0, maximumFractionDigits: cents \? 2 : 0/minimumFractionDigits: 0, maximumFractionDigits: 0/'
 attempt app-longdate-short src/core/documents/model.ts "s/month: 'long'/month: 'short'/"
 # A rule that only bites between the phone and the desktop widths.
-attempt clamp-6vw src/styles.css 's/padding: clamp\(24px, 5vw, 56px\);/padding: clamp(24px, 6vw, 56px);/' 'node scripts/make-standard-css.mjs'
-attempt screen-tablet-only src/styles.css 's/(\@media \(max-width: 560px\) \{)/\@media screen and (min-width: 600px) and (max-width: 1100px) { .budget-doc .bd-company { color: red; } }\n$1/' 'node scripts/make-standard-css.mjs'
+attempt clamp-6vw $style 's/padding: clamp\(24px, 5vw, 56px\);/padding: clamp(24px, 6vw, 56px);/'
+attempt screen-tablet-only $style 's/(\@media \(max-width: 560px\) \{)/\@media screen and (min-width: 600px) and (max-width: 1100px) { .budget-doc .bd-company { color: red; } }\n$1/'
 # Print: a table row left free to split across two pages.
-attempt no-row-break-avoid src/styles.css 's/  \.print-only \.bd-lines tr \{ break-inside: avoid; \}\n//' 'node scripts/make-standard-css.mjs'
+attempt no-row-break-avoid $style 's/  \.budget-doc \.bd-lines tr \{ break-inside: avoid; \}\n//'
+# The app's frame: narrower than the page's column (so the paper's padding shrinks), and allowed to run scripts.
+attempt frame-narrower src/components/DocumentFrame.tsx 's/w-\[calc\(100%\+16px\)\]/w-[calc(100%-160px)]/'
+attempt frame-scripts src/components/DocumentFrame.tsx "s/DOCUMENT_SANDBOX = 'allow-same-origin allow-modals'/DOCUMENT_SANDBOX = 'allow-same-origin allow-modals allow-scripts'/"
 # The reference edited the same way as Standard (or as the app it is generated from).
 attempt reference-and-template scripts/reference/DocumentView.tsx 's/License #\{/License No. {/' '' $T 's/License #<!---->/License No. <!---->/'
-attempt reference-and-app-css scripts/reference/assets/index-Bij7tYVi.css 's/\.budget-doc \.bd-title\{margin:4px 0 6px;font-size:16px/.budget-doc .bd-title{margin:4px 0 6px;font-size:17px/' 'node scripts/make-standard-css.mjs' src/styles.css 's/\.budget-doc \.bd-title \{ font-size: 16px;/.budget-doc .bd-title { font-size: 17px;/'
+attempt reference-and-standard-css scripts/reference/assets/index-Bij7tYVi.css 's/\.budget-doc \.bd-title\{margin:4px 0 6px;font-size:16px/.budget-doc .bd-title{margin:4px 0 6px;font-size:17px/' '' $style 's/\.budget-doc \.bd-title \{ font-size: 16px;/.budget-doc .bd-title { font-size: 17px;/'
 attempt reference-and-app-money scripts/reference/format.ts 's/maximumFractionDigits: cents \? 2 : 0 \}\)/maximumFractionDigits: cents ? 2 : 0 }).replace("\$", "US\$")/' '' src/model.ts 's/(export const money = \(n: number, cents = false\) =>\n  \(n < 0 \? .-\$. : .\$.\) \+ Math\.abs\(n\)\.toLocaleString\(.en-US., \{ minimumFractionDigits: cents \? 2 : 0, maximumFractionDigits: cents \? 2 : 0 \}\))/$1.replace("\$", "US\$")/'
 attempt reference-font-swap scripts/reference/assets/inter-latin-wght-normal-Dx4kXJAl.woff2 's/^/x/' 'cp node_modules/@fontsource-variable/inter/files/inter-latin-wght-italic.woff2 scripts/reference/assets/inter-latin-wght-normal-Dx4kXJAl.woff2'
 

@@ -5,9 +5,12 @@
 // the app can move it. Each sample document, and the made-up ones that reach what no sample does,
 // is drawn both ways in Chromium and compared in five captures: the screen at 1280 px and at
 // 390 px (both at 2x) and 768 px (at 1x) and print media, pixel by pixel, and page.pdf(), byte by
-// byte. The reference's files are pinned by their sha256 in scripts/reference.sha256. Controls
-// prove the comparison can fail, and checks keep the generated stylesheet, the view and the
-// captures honest.
+// byte. A sixth runs the app itself (its Vite dev server, on sample data): every sample document
+// that has a page is opened in its Document view at 1440 px, and the paper in the app's sealed
+// frame (src/components/DocumentFrame.tsx) must equal the reference's paper pixel for pixel. The
+// frame's guard is pinned, and a hostile template inside it must run nothing and reach no server.
+// The reference's files are pinned by their sha256 in scripts/reference.sha256. Controls prove the
+// comparison can fail, and checks keep the stylesheet, the view and the captures honest.
 //
 // Run with `npm run test:documents` (bundled by scripts/agent-test.mjs). It needs a Chrome or
 // Chromium (CHROME_PATH, else the usual places). When PDFs differ it saves them and, if pdftoppm
@@ -24,11 +27,14 @@ import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
 import { seed } from '../src/seed';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import { documentRefs } from '../src/core/documents/kinds';
 import { madeUpDocuments, sampleDocuments } from '../src/documents/kit/samples';
-import { renderDocument } from '../src/documents/render';
-import { STANDARD } from '../src/documents/standard';
+import { createServer as viteServer } from 'vite';
+import { DOCUMENT_POLICY, renderDocument } from '../src/documents/render';
+import { inlineBundle } from '../src/documents/inline';
+import { STANDARD_FONTS } from '../src/documents/server/fonts';
+import { STANDARD as STANDARD_FILES } from '../src/documents/standard';
 import { documentView, VIEW_SCHEMA } from '../src/documents/view';
-import { STANDARD_CSS, standardCss } from './make-standard-css.mjs';
 
 const ROOT = process.cwd();
 const REFERENCE = path.join(ROOT, 'scripts/reference');
@@ -54,7 +60,11 @@ async function step(name, fn) { const t0 = performance.now(); try { return await
 
 // ---- The documents: every sample one, and the made-up ones (src/documents/kit/samples.ts) ----
 
-const samples = sampleDocuments(seed(), PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []));
+const sampleDb = seed();
+const kinds = PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []);
+// Each sample drawn as its record's own page shows it has that page's route: a budget's own display, not the other three.
+const routes = new Map(documentRefs(sampleDb, kinds).flatMap((r) => [[`${r.kind}-${r.id}`, r.href], [`${r.kind}-${r.id}-own`, r.href]]));
+const samples = sampleDocuments(sampleDb, kinds).map((d) => ({ ...d, route: routes.get(d.id) }));
 const docs = [...samples, ...madeUpDocuments(samples)];
 console.log(`${docs.length} documents: ${samples.length} samples and ${docs.length - samples.length} made up`);
 
@@ -75,7 +85,24 @@ console.log(`${docs.length} documents: ${samples.length} samples and ${docs.leng
     `${off.join('; ')}. The reference is how documents look today and must not be edited to make a difference pass: change the Standard bundle to match it instead`);
 }
 
-check('style.css equals a fresh run of scripts/make-standard-css.mjs', standardCss(ROOT) === fs.readFileSync(STANDARD_CSS, 'utf8') && STANDARD.css === standardCss(ROOT), 'run node scripts/make-standard-css.mjs');
+// Standard's stylesheet names Inter's files as fonts/<file>; a document's page may load nothing
+// from an address, so they are written in as data: URLs, as the app and the PDF server do.
+const { bundle: STANDARD, bytes: fontBytes } = await inlineBundle(STANDARD_FILES, (p) => STANDARD_FONTS[p]);
+check('every file Standard\'s stylesheet names is written in as data:', !/url\((?!data:)/.test(STANDARD.css));
+console.log(`  Standard with its fonts: ${(STANDARD.css.length / 1024).toFixed(0)} kB of CSS per document page (${(fontBytes / 1024).toFixed(0)} kB of it fonts)`);
+
+// The frame's whole guard: its sandbox (no scripts, so a template can't use the app's origin) and the
+// page's policy, first in <head>.
+const PINNED_SANDBOX = 'allow-same-origin allow-modals';
+const PINNED_POLICY = "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+{
+  const frame = fs.readFileSync(path.join(ROOT, 'src/components/DocumentFrame.tsx'), 'utf8');
+  const sandboxes = [...frame.matchAll(/sandbox(?:=\{|', )(\w+)/g)].map((m) => m[1]);
+  check(`DocumentFrame.tsx: the sandbox is "${PINNED_SANDBOX}", both frames use it, and "allow-scripts" appears nowhere`,
+    frame.includes(`DOCUMENT_SANDBOX = '${PINNED_SANDBOX}'`) && sandboxes.length === 2 && sandboxes.every((v) => v === 'DOCUMENT_SANDBOX') && !frame.includes('allow-scripts'), `sandbox values: ${sandboxes.join(', ')}`);
+  const head = renderDocument(docs[0].model).match(/<head>(<meta[^>]*>)/)?.[1];
+  check('the policy is pinned and is the first thing in every document page\'s <head>', DOCUMENT_POLICY === PINNED_POLICY && head === `<meta http-equiv="Content-Security-Policy" content="${PINNED_POLICY}">`, head);
+}
 
 /** Paths in a view that are missing, or not in VIEW_SCHEMA. Null is a present, empty value. */
 function keyProblems(value, schema, at = 'view') {
@@ -90,10 +117,10 @@ const missing = docs.flatMap((d) => keyProblems(documentView(d.model), VIEW_SCHE
 check(`every key of DocumentViewData is present on all ${docs.length} views`, !missing.length, missing.slice(0, 5).join('; '));
 
 // renderDocument, warm: every document drawn 3 times first, then 20 times each.
-for (let n = 0; n < 3; n++) for (const d of docs) renderDocument(d.model);
+for (let n = 0; n < 3; n++) for (const d of docs) renderDocument(d.model, STANDARD);
 const perDoc = docs.map((d) => {
   const t0 = performance.now();
-  for (let n = 0; n < 20; n++) renderDocument(d.model);
+  for (let n = 0; n < 20; n++) renderDocument(d.model, STANDARD);
   return ((performance.now() - t0) / 20) * 1000;
 }).sort((a, b) => a - b);
 console.log(`  renderDocument, warm: median ${perDoc[perDoc.length >> 1].toFixed(0)} µs per document (range ${perDoc[0].toFixed(0)}–${perDoc[perDoc.length - 1].toFixed(0)} µs over ${docs.length})`);
@@ -157,14 +184,13 @@ const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8
 
 const pages = new Map(); // "/standard/<name>.html" -> HTML
 const notFound = new Set();
-const FONTS = path.join(ROOT, 'node_modules/@fontsource-variable/inter/files');
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.woff2': 'font/woff2', '.html': 'text/html' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const send = (body, file) => res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(body);
   if (url === '/reference.html') return send(referencePage, url);
   if (pages.has(url)) return send(pages.get(url), url);
-  const file = url === '/reference.js' ? path.join(CACHE, 'reference.js') : url.startsWith('/assets/') ? path.join(REFERENCE, 'assets', path.basename(url)) : url.startsWith('/standard/fonts/') ? path.join(FONTS, path.basename(url)) : null;
+  const file = url === '/reference.js' ? path.join(CACHE, 'reference.js') : url.startsWith('/assets/') ? path.join(REFERENCE, 'assets', path.basename(url)) : null;
   if (!file || !fs.existsSync(file)) {
     if (url !== '/favicon.ico') notFound.add(url);
     return res.writeHead(404).end();
@@ -347,6 +373,178 @@ function pdfDrawsText(pdf) {
   return false;
 }
 
+// ---- The app: the paper in its sealed frame, at 1440 px ----
+
+const appDocs = samples.filter((d) => d.route);
+
+/**
+ * The app's own dev server on sample data: no Supabase settings from the shell or any .env file.
+ * It also serves /__frame-harness, a page that shows DocumentFrame alone with any model and bundle.
+ */
+async function startApp() {
+  for (const k of Object.keys(process.env)) if (k.startsWith('VITE_')) delete process.env[k];
+  const harness = {
+    name: 'frame-harness',
+    configureServer(s) {
+      s.middlewares.use('/__frame-harness', async (req, res) => {
+        const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Frame harness</title></head><body><div id="root"></div><script type="module">
+          import { createElement } from 'react'; import { createRoot } from 'react-dom/client';
+          import { DocumentFrame } from '/src/components/DocumentFrame.tsx';
+          const root = createRoot(document.getElementById('root'));
+          let first; // one bundle for the page's life, so a second model patches the frame
+          window.show = (model, bundle) => root.render(createElement(DocumentFrame, { model, bundle: (first ??= bundle), title: 'Harness' }));
+        </script></body></html>`;
+        res.setHeader('content-type', 'text/html').end(await s.transformIndexHtml('/__frame-harness', html));
+      });
+    },
+  };
+  const free = http.createServer();
+  await new Promise((r) => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port;
+  await new Promise((r) => free.close(r));
+  const s = await viteServer({
+    root: ROOT, mode: 'development', logLevel: 'error', envDir: fs.mkdtempSync(path.join(os.tmpdir(), 'documents-parity-env-')),
+    server: { host: '127.0.0.1', port, strictPort: true, hmr: false }, plugins: [harness],
+  });
+  return s.listen();
+}
+
+/** Waits for a frame on the page to show the document labelled `label`, fitted and in its fonts; its paper's place on the page. */
+function framedPaper(page, label) {
+  return page.waitForFunction((label) => {
+    const frame = document.querySelector('main iframe, #root iframe');
+    const doc = frame?.contentDocument;
+    const paper = doc?.querySelector('.budget-doc');
+    if (!paper || paper.getAttribute('aria-label') !== label || frame.style.visibility || doc.fonts.status !== 'loaded' || ![...doc.fonts].some((f) => f.status === 'loaded')) return null;
+    if (Math.abs(frame.getBoundingClientRect().height - doc.documentElement.getBoundingClientRect().height) > 0.01) return null;
+    const f = frame.getBoundingClientRect(), r = paper.getBoundingClientRect();
+    return { x: f.x + r.x + scrollX, y: f.y + r.y + scrollY, width: r.width, height: r.height, column: { x: f.x + 8 + scrollX, width: f.width - 16 } };
+  }, label, { timeout: 15000 }).then((h) => h.jsonValue());
+}
+
+/** A rectangle of the page, at 1x, the window made tall enough to hold it. Whole rows only. */
+async function clip(page, cdp, r) {
+  await page.setViewportSize({ width: 1440, height: Math.ceil(r.y + r.height) + 40 });
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { x: r.x, y: r.y, width: r.width, height: Math.floor(r.height), scale: 1 } });
+  return Buffer.from(data, 'base64');
+}
+
+/**
+ * Opens every sample document that has a page in the app, in its Document view at 1440 px, and
+ * compares the paper with the reference's paper at the same width. Returns the ones that differ.
+ */
+async function appCaptures(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const reference = await context.newPage();
+  await reference.goto(`${ORIGIN}/reference.html`, { waitUntil: 'load' });
+  const refCdp = await context.newCDPSession(reference);
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${base}/`);
+  await page.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
+  const differing = [];
+  for (const doc of appDocs) {
+    const label = `${documentView(doc.model).name} document`;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); scrollTo(0, 0); }, doc.route);
+    const view = page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Document', exact: true });
+    if ((await view.getAttribute('aria-pressed')) !== 'true') await view.click();
+    const paper = await framedPaper(page, label).catch(() => null);
+    if (!paper) { differing.push(`${doc.id} (no document in the frame${errors.length ? `: ${errors.join('; ')}` : ''})`); continue; }
+    const theirs = await step('app 1440', () => clip(page, cdp, paper));
+    // The paper's rounded corners show what is behind it: the app's page, so the reference's too.
+    const behind = await page.evaluate(() => getComputedStyle(document.querySelector('main .page')).backgroundColor);
+    await reference.evaluate((c) => (document.documentElement.style.background = c), behind);
+    await reference.setViewportSize({ width: 1440, height: 900 });
+    // Today's paper where the app had it, in a column of the app's width: a rotated stamp is drawn
+    // a little differently at another place on the page.
+    await reference.evaluate(({ column, y }) => Object.assign(document.getElementById('screen').style, { marginLeft: `${column.x}px`, width: `${column.width}px`, marginTop: `${y - 4}px` }), paper);
+    await reference.evaluate((m) => window.renderReact(m), { ...doc.model, kind: FROZEN_KINDS[doc.model.kind] ?? doc.model.kind });
+    await reference.evaluate(() => document.fonts.ready);
+    const r = await reference.evaluate(() => { const b = document.querySelector('#screen .budget-doc').getBoundingClientRect(); return { x: b.x + scrollX, y: b.y + scrollY, width: b.width, height: b.height }; });
+    const ours = await step('reference app 1440', () => clip(reference, refCdp, r));
+    const px = differingPixels(ours, theirs);
+    if (px) {
+      fs.writeFileSync(path.join(DIFFS, `${doc.id}.app-1440.reference.png`), ours);
+      fs.writeFileSync(path.join(DIFFS, `${doc.id}.app-1440.app.png`), theirs);
+      differing.push(`${doc.id} (${px === Infinity ? `paper ${r.width}×${r.height} against ${paper.width}×${paper.height}` : `${px} px`})`);
+    }
+  }
+  await context.close();
+  return differing;
+}
+
+/**
+ * A template that tries everything: scripts and handlers, outside images, styles, fonts and frames,
+ * a form, a refresh, links out of the frame, and styles aimed at the page around it. It is shown in
+ * the real DocumentFrame, then patched with a second document, and its links and form are clicked.
+ * Returns [what, ok, detail] for each check.
+ */
+async function hostile(browser, base) {
+  const requests = [];
+  const evil = http.createServer((req, res) => { requests.push(req.url); res.end('evil'); });
+  await new Promise((r) => evil.listen(0, '127.0.0.1', r));
+  const EVIL = `http://127.0.0.1:${evil.address().port}`;
+  const pwn = (what) => `try{(window.top.__pwned=window.top.__pwned||[]).push('${what}')}catch(e){(window.__pwned=window.__pwned||[]).push('${what}')}`;
+  const bundle = {
+    document: `<div id="hostile"><h1>{{name}}</h1>
+<script>${pwn('script')};fetch('${EVIL}/fetch')</script>
+<img alt="x" src="data:," onerror="${pwn('onerror')}"><svg onload="${pwn('svg-onload')}"></svg>
+<img alt="outside" src="${EVIL}/img-{{meta.0.text}}.png"><link rel="stylesheet" href="${EVIL}/link.css">
+<form action="${EVIL}/form" method="post"><input name="q" value="secret"><button id="hostile-submit" type="submit">Submit</button></form>
+<meta http-equiv="refresh" content="1;url=${EVIL}/refresh">
+<a id="hostile-plain" href="${EVIL}/plain">Plain link</a> <a id="hostile-top" href="${EVIL}/top" target="_top">Top link</a> <a id="hostile-blank" href="${EVIL}/blank" target="_blank">Blank link</a>
+<iframe src="${EVIL}/frame" title="inner"></iframe><object data="${EVIL}/object"></object><video src="${EVIL}/video.mp4" autoplay></video>
+<div class="hostile-bg">bg</div><div class="hostile-overlay">OVERLAY</div></div>`,
+    partials: {},
+    css: `@import url(${EVIL}/import.css); @font-face{font-family:Evil;src:url(${EVIL}/font.woff2)} #hostile{font-family:Evil}
+.hostile-bg{background:url(${EVIL}/bg.png)} html, body, :root { background: red !important; --primary: red !important; }
+.hostile-overlay { position: fixed; inset: 0; background: rgb(255 0 0 / 0.35); z-index: 2147483647; }`,
+  };
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const popups = [];
+  context.on('page', (p) => popups.push(p.url()));
+  await page.goto(`${base}/__frame-harness`);
+  await page.waitForFunction(() => window.show);
+  const model = docs[0].model;
+  const shown = (name) => page.waitForFunction((name) => {
+    const f = document.querySelector('iframe');
+    return !f?.style.visibility && f?.contentDocument?.querySelector('#hostile h1')?.textContent === name;
+  }, name, { timeout: 15000 });
+  await page.evaluate(([m, b]) => window.show(m, b), [model, bundle]);
+  await shown(model.name);
+  await page.evaluate(([m, b]) => window.show(m, b), [{ ...model, name: `${model.name} again`, meta: [{ label: 'Number', text: 'patched' }] }, bundle]);
+  await shown(`${model.name} again`);
+  // Clicked on the elements themselves: the overlay covers them.
+  const frame = page.frameLocator('iframe[title="Harness"]');
+  const unclicked = [];
+  for (const id of ['hostile-plain', 'hostile-top', 'hostile-blank', 'hostile-submit']) {
+    await frame.locator(`#${id}`).dispatchEvent('click', {}, { timeout: 3000 }).catch(() => unclicked.push(id));
+    await page.waitForTimeout(200);
+  }
+  await page.waitForTimeout(1000); // past the refresh
+  const state = await page.evaluate(() => {
+    const f = document.querySelector('iframe');
+    return {
+      sandbox: f.getAttribute('sandbox'), top: location.pathname, frameUrl: f.contentWindow.location.href,
+      pwned: [...(window.__pwned ?? []), ...(f.contentWindow.__pwned ?? [])],
+      background: getComputedStyle(document.body).backgroundColor,
+    };
+  }).catch((e) => ({ error: e.message }));
+  await context.close();
+  evil.close();
+  return [
+    [`its sandbox is "${PINNED_SANDBOX}"`, state.sandbox === PINNED_SANDBOX, state.sandbox ?? state.error],
+    ['no script or handler ran, in the frame or the page', Array.isArray(state.pwned) && !state.pwned.length, (state.pwned ?? []).join(', ') || state.error],
+    ['its server got 0 requests, through a patch, links, a form and a refresh', !requests.length, requests.join(', ')],
+    ['each link and the form were clicked, and the page and the frame stayed where they were, and nothing opened', !unclicked.length && state.top === '/__frame-harness' && state.frameUrl === 'about:srcdoc' && !popups.length, `${unclicked.length ? `could not click ${unclicked.join(', ')}; ` : ''}${state.top} ${state.frameUrl} ${popups.join(', ')}`],
+    ['its styles stayed inside the frame', state.background === 'rgba(0, 0, 0, 0)', state.background],
+  ];
+}
+
 // ---- The run ----
 
 function chrome() {
@@ -422,6 +620,19 @@ function saved(diff, tab, ref, name, tmp) {
   return tab.mode.pdf ? pdfPixels(ref, diff.bytes, tmp) : `${diff.px} px`;
 }
 
+// The app's captures and the hostile template run beside the others, in a browser of their own.
+const appRun = (async () => {
+  const [vite, browser] = await Promise.all([startApp(), chromium.launch({ executablePath: chrome() })]);
+  const base = vite.resolvedUrls.local[0].replace(/\/$/, '');
+  const t0 = performance.now();
+  const differing = await appCaptures(browser, base);
+  const t1 = performance.now();
+  const checks = await hostile(browser, base);
+  await browser.close();
+  await vite.close();
+  return { differing, checks, seconds: [(t1 - t0) / 1000, (performance.now() - t1) / 1000] };
+})();
+
 let next = 0;
 await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
   const tmp = fs.mkdtempSync(path.join(tmpRoot, `w${w}-`));
@@ -449,6 +660,9 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
 }));
 phase('captures');
 await Promise.all(browsers.map((b) => b.close()));
+const { differing: appDiffering, checks: contained, seconds } = await appRun;
+phase('app (beside the captures)');
+console.log(`  the app's captures took ${seconds[0].toFixed(1)} s and the hostile template ${seconds[1].toFixed(1)} s, beside the others`);
 server.close();
 fs.rmSync(tmpRoot, { recursive: true, force: true });
 
@@ -468,6 +682,8 @@ check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expecte
 const keepBudgets = keepFailed.filter((id) => ['proposal', 'change-order'].includes(docs.find((d) => d.id === id).kind)).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} proposals and change orders and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
 check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} documents tried, one of each kind, differ at 768 px (${colourFailed.length} differ)`, colourFailed.length === colourDocs.size);
+check(`app 1440: ${appDocs.length - appDiffering.length} of ${appDocs.length} sample documents with a page at 0 differing pixels inside the paper, in the app's frame`, appDocs.length > 0 && !appDiffering.length, appDiffering.slice(0, 8).join(', '));
+for (const [what, ok, detail] of contained) check(`hostile template in the frame: ${what}`, ok, detail);
 phase('results');
 console.log(`  phases: ${phases.join(', ')}`);
 console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);

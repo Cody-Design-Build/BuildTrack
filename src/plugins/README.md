@@ -15,10 +15,10 @@ Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
 - what is on a printed document, in one shape (`DocumentModel`, `src/core/documents/model.ts`),
   built by a pure function per kind beside its rules (`billDocument()`, `invoiceDocument()`,
   `budgetDocument()` in `src/core/documents/`; a plugin whose own data makes a document builds
-  it the same way, like Bids' `bidPackageDocument()`), and drawn black on white by one renderer,
-  `src/components/DocumentView.tsx`. A document's page passes the model to `DocPage`, which shows
-  it in the Document view and prints it. No plugin draws a document; restyling them all means
-  changing that one component.
+  it the same way, like Bids' `bidPackageDocument()`), and drawn black on white from one template
+  bundle (`src/documents/`, the built-in Standard). A document's page passes the model to
+  `DocPage`, which shows it in a sealed frame (`DocumentFrame`) in the Document view and prints it.
+  No plugin draws a document; restyling them all means changing the bundle.
 
 Jobs, contacts, tasks, the schedule, budgets, bids, invoices, bills, expenses, job costing,
 history and notes (the Log on jobs, people and companies, and a small log on their documents) each live in a folder here. Each folder has:
