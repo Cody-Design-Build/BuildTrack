@@ -27,7 +27,7 @@ BuildTrack reads `root_info` from `users/get_current_account` when it connects:
 | A team, root namespace differs from home | Team space: *team name* | `{".tag": "root", "root": <root namespace>}` on every call |
 | A team, root equals home (team folders inside each member's folder) | Dropbox team: *team name* | not sent |
 
-The root namespace is stored in `file_connections.root_namespace`. If Dropbox answers 422 `invalid_root` (the team moved to a new team space), the server retries the call once with the root Dropbox names.
+The root namespace is stored in `file_connections.root_namespace`. If Dropbox answers 422 `invalid_root` (the team moved to a new team space), the server retries the call once with the root Dropbox names. That function instance keeps using the new root, so its later calls skip the 422. The new root is not stored: `connect_files` would also rewrite who connected and when, and `set_file_roots` changes only the folders. Storing it needs a migration.
 
 ## The token
 
@@ -35,10 +35,15 @@ The root namespace is stored in `file_connections.root_namespace`. If Dropbox an
 - The refresh token is sealed with AES-256-GCM under `FILES_TOKEN_KEY`, with the company and provider bound in as associated data. A value copied into another company's row does not open. `key_id` is a short hash of the key that sealed the row.
 - Members can read the row, because the server reads it with the person's own token and holds no Supabase secret key. Without `FILES_TOKEN_KEY`, the row is useless.
 - Each function instance keeps the access tokens it got in memory. It refreshes with 5 minutes left, and once more when Dropbox answers `expired_access_token`.
-- No reply from `/api/files` contains a Dropbox token, the app secret or the sealed value.
-- **Disconnect** revokes the token at Dropbox (`auth/token/revoke`), then deletes the row through `disconnect_files`. Tags and links stay. A token that Dropbox already refuses, or that the server can no longer open, cannot be revoked, so the row is deleted anyway.
+- No reply from `/api/files` contains a Dropbox token, the app secret or the sealed value. No log line does either: the server removes anything that looks like a token from what Dropbox says before it logs it.
+- Every grant Dropbox gives is either stored or revoked. Connecting again revokes the grant it replaces. If anything fails after the code exchange (Dropbox, the state check or the database), the new grant is revoked.
+- **Disconnect** revokes the current grant at Dropbox (`auth/token/revoke`), then deletes the row through `disconnect_files`. Tags and links stay. If the held access token has expired, the server refreshes it and revokes again. A grant Dropbox already refuses counts as revoked.
+- Disconnect deletes the row even when Dropbox can't be told. In that case (it is down, it refuses the app's secret, or the server can't open the row), the server logs why and Settings tells the admin to remove BuildTrack from Dropbox's connected apps.
+- A revoke that fails is logged, without the token.
 
-To rotate the key, move the old value to `FILES_TOKEN_KEY_PREVIOUS` and put a new one in `FILES_TOKEN_KEY`. Rows sealed with the old key still open, and new connections use the new one. Rotating does not answer a leak: an old copy of the row and the old key still give a working token. After a leak, disconnect and connect again.
+The surest reset is to remove BuildTrack under connected apps in the Dropbox account's settings (dropbox.com/account/connected_apps). That ends every grant the app holds for the account, including any that BuildTrack failed to revoke.
+
+To rotate the key, move the old value to `FILES_TOKEN_KEY_PREVIOUS` and put a new one in `FILES_TOKEN_KEY`. Rows sealed with the old key still open, and new connections use the new one. Rotating does not answer a leak: an old copy of the row and the old key give a working token until that grant is revoked. After a leak, disconnect, then remove BuildTrack from Dropbox's connected apps.
 
 ## The OAuth state
 
@@ -49,7 +54,9 @@ The `state` is the only thing that ties Dropbox's redirect to the person who sta
 - On finish, the server refuses a state that it did not sign, that has expired, that another person or company started, that started on another address, or whose `updated_at` no longer matches the row. Connecting changes `updated_at`, so a state works once. Choosing folders or disconnecting in the meantime also ends it.
 - Dropbox also lets each code be exchanged once.
 
-Two finishes that arrive at the same moment with the same state could both pass the `updated_at` check. Both would need the person's own BuildTrack token and two codes from Dropbox. This is accepted.
+The same Dropbox page can be allowed twice, which gives two codes for one state. Finish checks the state again just before `connect_files`, and reads the row back after it. A finish whose row another finish has already overwritten revokes its own grant. One small window is left: if both finishes pass the second check before either writes, and the first reads its row back before the second writes, the first grant stays live at Dropbox. Nothing stores its token. Closing the window needs a compare-and-set in `connect_files`, which is a migration. Both finishes also need the person's own BuildTrack token.
+
+BuildTrack does not use PKCE. Dropbox's OAuth guide offers the `code_verifier` to public clients in place of the app secret, behind the app's **Allow public clients** setting. The guide does not say a server that sends its secret may send a verifier as well.
 
 ## `/api/files`
 
@@ -59,13 +66,19 @@ Two finishes that arrive at the same moment with the same state could both pass 
 |---|---|---|
 | `status` | any member | The connection, from the row and a live `users/get_current_account`. `problem` says when Dropbox no longer accepts it |
 | `start` | owners and admins | The Dropbox authorize address, with a signed state |
-| `finish` | the person who started | Checks the state, exchanges the code, reads the account, seals the token, calls `connect_files`. If the database refuses, the new token is revoked |
+| `finish` | the person who started | Checks the state, exchanges the code, reads the account, seals the token, calls `connect_files`. Revokes the grant it replaced. If any step after the exchange fails, revokes the new grant |
 | `test` | any member | Reaches each chosen folder by id. Says which ones the account can no longer reach |
 | `folders` | owners and admins | A folder's subfolders by id (`''` is the top), every page |
 | `roots` | owners and admins | Looks up each chosen id, then calls `set_file_roots` |
-| `disconnect` | owners and admins | Revokes at Dropbox, then calls `disconnect_files` |
+| `disconnect` | owners and admins | Revokes at Dropbox, then calls `disconnect_files`. `warning` says when Dropbox couldn't be told |
 
-Dropbox errors become sentences. A 429 with `Retry-After` up to 10 seconds is waited out once. A 401 means Dropbox no longer accepts the connection, and an owner or admin connects again.
+The server parses each request into one of the operations in `src/files-server/api.ts`, with its fields checked, before anything runs. Any other `op`, including names every JavaScript object has such as `constructor`, gets a 400.
+
+Dropbox errors become BuildTrack's own sentences. Dropbox's text reaches people only as the `user_message` of a JSON error. The server logs everything else Dropbox says, with tokens removed.
+
+- A 401 `expired_access_token` or `invalid_access_token` makes the server refresh once. If the refresh gets `invalid_grant`, or the fresh token is refused too, Dropbox no longer accepts the connection. `status` returns `problem.fix: "reconnect"`, and Settings offers owners and admins **Connect again**.
+- Anything that passes (Dropbox down, a rate limit, another refusal) returns `problem.fix: "retry"`. Settings shows the sentence, such as "Dropbox can't be reached right now", with **Try again**.
+- A 429 from the API or the token endpoint, with `Retry-After` up to 10 seconds, is waited out once. `Retry-After` can be seconds or an HTTP date.
 
 BuildTrack never deletes in Dropbox. `scripts/build-agent.mjs` fails the build, and `scripts/files.test.ts` fails, when `api/_files.mjs` names a Dropbox delete route.
 
