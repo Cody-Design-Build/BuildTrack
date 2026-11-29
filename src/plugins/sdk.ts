@@ -78,6 +78,18 @@ export interface SettingsPage {
 }
 
 /**
+ * A view of the Documents page and of a job's Documents tab beside the list of documents itself
+ * (Packages): its button in the page's **Documents | …** switcher (`id` is what appears in the
+ * address, `?view=`) and what it shows, for one job when `job` is given, else across jobs.
+ */
+export interface DocumentView {
+  id: string;
+  label: string;
+  order: number;
+  component: ComponentType<{ job?: Job }>;
+}
+
+/**
  * Somewhere else files on a record can come from (Dropbox): its button beside Attach files, and
  * how to open one of its files. It gives files as StoredFiles whose id starts with `prefix`
  * (isLinked in src/data.ts); the record keeps them like uploads, and nothing is copied.
@@ -266,6 +278,8 @@ export interface Plugin<D extends Db = Db> {
   quickAdd?: QuickAddItem[];
   /** Pages in Settings. */
   settingsPages?: SettingsPage[];
+  /** Views of the Documents page and a job's Documents tab, beside the documents (Packages). */
+  documentViews?: DocumentView[];
   /** Other places files on a record can come from, offered beside Attach files. */
   attachmentSources?: AttachmentSource[];
   /**
@@ -334,7 +348,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'attachmentSources' | 'uploadTarget'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

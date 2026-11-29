@@ -1,0 +1,332 @@
+// The package page, /packages/:id: a draft package put together from one job. Its parts on the left
+// (add a document of the job, a data page, a page, a file of the job; remove; drag or move to
+// reorder; start over from a layout), who it goes to, what to know (warnings), and on the right a
+// live preview of every part. People choose and order parts; there's no text editing here (a
+// one-off page comes from an agent, and is shown and can be removed). Every change goes through the
+// rules in ./packages.ts.
+//
+// The preview draws each part in the sealed frame documents use (DocumentFrame: no scripts, nothing
+// loads but the app's fonts), since a company's templates and the words in records are untrusted. A
+// file part is a card saying it's added when the PDF is made. The frames stay where they are in the
+// page, in a fixed order, and the package's order only places them (CSS `order`): a frame moved in
+// the page would load its document again.
+//
+// Download PDF sends the draft's parts to the PDF function as they are (the server draws its own
+// copy of the data, so a draft the server hasn't seen still works); with no server it prints the
+// documents and pages in one frame, without job files, as a layout's entry does. Loaded only when a
+// package page opens, so micromark stays out of the app's first load.
+import { useMemo, useState, type DragEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowDown, ArrowUp, Download, FileText, GripVertical, Printer, Trash2, TriangleAlert, X } from 'lucide-react';
+import { Modal, Page } from '../../components/Layout';
+import { Field } from '../../components/Page';
+import { Pill } from '../../components/Status';
+import { DocumentFrame, FONTS, type FramedPage } from '../../components/DocumentFrame';
+import { useDocumentBundle } from '../../components/useDocumentBundle';
+import { useStoreOf } from '../../store';
+import { useLookups } from '../../lookups';
+import { fmtDate } from '../../model';
+import { documentRefs } from '../../core/documents/kinds';
+import { dataSources } from '../../core/documents/data';
+import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
+import { pageFiles, pageTitle } from '../../documents/pages';
+import { documentKinds, fileUses, usePlugins } from '../registry';
+import {
+  aboutRef, addPart, deletePackage, fromLayout, movePart, packageAsk, partsOf, removePart, setRecipients,
+  whyNotAddPart, whyNotDeletePackage, whyNotEditPackage, type PackageContext,
+} from './packages';
+import { drawPackage, type DrawnPackagePart } from './draw';
+import { download, hasPdfServer } from './DownloadPdf';
+import { PACKAGE_STATUS_COLOR } from './PackageList';
+import type { DocPackage, DocumentsDb } from './types';
+
+const now = () => new Date().toISOString();
+const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+export default function PackagePage() {
+  const { id = '' } = useParams();
+  const { db } = useStoreOf<DocumentsDb>();
+  const pkg = db.packages.find((p) => p.id === id);
+  if (!pkg) {
+    return (
+      <Page title="Package not found" crumb="Packages">
+        <p className="text-sm text-muted-foreground">There's no such package. It may have been deleted. <Link className="text-primary hover:underline" to="/documents?view=packages">All packages</Link></p>
+      </Page>
+    );
+  }
+  return <PackageEditor pkg={pkg} />;
+}
+
+function PackageEditor({ pkg }: { pkg: DocPackage }) {
+  const { db, update } = useStoreOf<DocumentsDb>();
+  const navigate = useNavigate();
+  const L = useLookups();
+  const plugins = usePlugins();
+  const kinds = useMemo(() => documentKinds(plugins), [plugins]);
+  const sources = useMemo(() => dataSources(plugins), [plugins]);
+  const files = useMemo(() => fileUses(db), [db, plugins]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ctx = useMemo<PackageContext>(() => ({ kinds, sources, files }), [kinds, sources, files]);
+  const look = useDocumentBundle();
+  const bundle = look.bundle;
+  const drawn = useMemo(() => (bundle ? drawPackage(db, ctx, pkg, bundle, FONTS) : undefined), [db, ctx, pkg, bundle]);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const [notes, setNotes] = useState<string[]>();
+  const [dragging, setDragging] = useState<string>();
+
+  const job = db.jobs.find((j) => j.id === pkg.jobId);
+  const about = aboutRef(db, kinds, pkg);
+  const parts = partsOf(db, pkg.id);
+  const locked = whyNotEditPackage(db, pkg.id);
+  const server = hasPdfServer();
+  const layout = pkg.layout ? bundleLayouts(bundle)[pkg.layout] : undefined;
+  const layouts = about && bundle ? layoutsFor(bundle, about.kind) : [];
+
+  // what can be added: the job's documents, data pages, pages and files, each allowed by the rules
+  const allowed = (part: PartSpec) => !whyNotAddPart(db, ctx, pkg.id, part);
+  const pages = bundle ? Object.keys(pageFiles(bundle).written).sort() : [];
+  const dataPages = bundle ? sources.filter((s) => pageFiles(bundle).data[s.id] !== undefined) : [];
+  const docs = documentRefs(db, kinds, { jobId: pkg.jobId });
+  const jobFiles = [...new Map(files.filter((u) => u.jobId === pkg.jobId).map((u) => [u.file.fileId, u] as const)).values()];
+  const options: { group: string; items: { key: string; label: string; part: PartSpec }[] }[] = [
+    { group: 'Documents of this job', items: docs.map((d) => ({ key: `doc:${d.kind}:${d.id}`, label: `${d.name}${d.title ? ` · ${d.title}` : ''}`, part: { document: { kind: d.kind, id: d.id } } })) },
+    { group: 'Data pages', items: dataPages.map((s) => ({ key: `data:${s.id}`, label: s.label, part: { data: s.id } })) },
+    { group: 'Pages', items: pages.map((name) => ({ key: `page:${name}`, label: pageTitle(name), part: { page: name } })) },
+    { group: 'Files of this job', items: jobFiles.map((u) => ({ key: `file:${u.file.fileId}`, label: `${u.file.name} · ${u.label}`, part: { file: u.file } })) },
+  ].map((g) => ({ ...g, items: g.items.filter((i) => allowed(i.part)) })).filter((g) => g.items.length);
+
+  const add = (key: string) => {
+    const item = options.flatMap((g) => g.items).find((i) => i.key === key);
+    if (item) update((d) => addPart(d, ctx, pkg.id, item.part, now()));
+  };
+  const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
+  const remove = (partId: string) => update((d) => removePart(d, ctx, partId, now()));
+  const startFrom = (name: string) => {
+    const l = layouts.find((x) => x.name === name);
+    if (!l || (parts.length && !confirm(`Replace the ${parts.length} parts of ${pkg.name} with ${l.label}'s?`))) return;
+    update((d) => fromLayout(d, ctx, pkg.id, l, now()));
+  };
+  const toggleRecipient = (partyId: string, on: boolean) =>
+    update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
+  const discard = () => {
+    if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
+    update((d) => deletePackage(d, pkg.id));
+    navigate(job ? `/jobs?job=${job.id}&tab=documents&doc-view=packages` : '/documents?view=packages');
+  };
+
+  const downloadPdf = () => {
+    if (!bundle) return;
+    setBusy(true);
+    const done = server
+      ? (() => {
+        const ask = packageAsk(db, ctx, pkg, layout?.numbering ?? true);
+        if (typeof ask === 'string') return Promise.reject(new Error(ask));
+        return download(ask).then((reply) => { if (reply.warnings?.length) setNotes(reply.warnings); });
+      })()
+      : import('./printLayout').then(async ({ printParts }) => {
+        const left = await printParts(db, kinds, sources, drawn!.at, parts.map((p) => p.part), pkg.name, bundle);
+        if (left.length) setNotes(left);
+      });
+    done.catch((e: unknown) => setProblem(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
+  };
+
+  // who it can go to: the job's people and companies, the document's party, and whoever it goes to now
+  const candidates = [...new Set([...pkg.to, ...(about?.partyId ? [about.partyId] : []), ...(L.linksByJob.get(pkg.jobId) ?? []).map((l) => l.partyId)])]
+    .map((pid) => L.party.get(pid)).filter((p): p is NonNullable<typeof p> => !!p);
+  const roles = (partyId: string) => [...new Set([
+    ...(L.linksByJob.get(pkg.jobId) ?? []).filter((l) => l.partyId === partyId).map((l) => l.role),
+    ...(about?.partyId === partyId ? [`on ${about.name}`] : []),
+  ])];
+  const warnings = drawn ? [...drawn.warnings, ...drawn.parts.flatMap((p) => p.warnings.map((w) => (w.startsWith(`${p.name}:`) ? w : `${p.name}: ${w}`)))] : [];
+
+  const onDrop = (e: DragEvent, to: number) => {
+    e.preventDefault();
+    const from = e.dataTransfer.getData('text/plain') || dragging;
+    setDragging(undefined);
+    if (from) move(from, to);
+  };
+
+  const actions = (
+    <>
+      <button type="button" className="btn" disabled={busy || !bundle} onClick={downloadPdf}>
+        {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
+      </button>
+      <button type="button" className="btn danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}><Trash2 size={14} /> Delete package</button>
+    </>
+  );
+
+  return (
+    <Page title={pkg.name} crumb="Packages" actions={actions} record={{ collection: 'packages', id: pkg.id }}>
+      <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <section className="card">
+            <div className="card-head"><h2>Package</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
+            <div className="card-body grid gap-2 text-sm">
+              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={`/jobs?job=${job.id}&tab=documents&doc-view=packages`}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
+              <div><span className="text-muted-foreground">Goes with: </span>{about ? <Link className="text-primary hover:underline" to={about.href}>{about.name}</Link> : <span className="muted">{pkg.about ? 'A document that is gone' : 'No document in particular'}</span>}</div>
+              <div className="text-muted-foreground">{layout ? `Started from ${layout.label}. ` : ''}Updated {fmtDate(pkg.updated.slice(0, 10))}. {layout?.numbering === false ? 'Pages are not numbered.' : 'The PDF is numbered "Page N of M" throughout.'}</div>
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2>For</h2></div>
+            <div className="card-body grid gap-1.5 text-sm" role="group" aria-label="For">
+              {candidates.length ? candidates.map((p) => (
+                <label key={p.id} className="flex items-center gap-2">
+                  <input type="checkbox" checked={pkg.to.includes(p.id)} disabled={!!locked} onChange={(e) => toggleRecipient(p.id, e.target.checked)} />
+                  <span>{p.name}</span>
+                  <span className="text-xs text-muted-foreground">{[p.kind === 'account' ? 'Company' : 'Person', ...roles(p.id)].join(' · ')}</span>
+                </label>
+              )) : <p className="text-muted-foreground">Nobody is linked to this job yet.</p>}
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head"><h2>Parts</h2><span className="text-xs text-muted-foreground">{parts.length}</span></div>
+            <div className="card-body flex flex-col gap-3">
+              {parts.length === 0 && <p className="text-sm text-muted-foreground">No parts yet. Add the job's documents, pages, data pages and files below{layouts.length ? ', or start from a layout' : ''}.</p>}
+              <ol aria-label="Parts" className="flex flex-col gap-1.5">
+                {parts.map((p, i) => {
+                  const shown = drawn?.parts.find((x) => x.record.id === p.id);
+                  const name = shown?.name ?? '…';
+                  return (
+                    <li
+                      key={p.id}
+                      aria-label={name}
+                      draggable={!locked}
+                      onDragStart={(e) => { e.dataTransfer.setData('text/plain', p.id); e.dataTransfer.effectAllowed = 'move'; setDragging(p.id); }}
+                      onDragOver={(e) => { if (!locked) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+                      onDrop={(e) => onDrop(e, i)}
+                      onDragEnd={() => setDragging(undefined)}
+                      className={'flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
+                    >
+                      {!locked && <GripVertical size={14} className="shrink-0 cursor-grab text-muted-foreground" aria-hidden />}
+                      <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
+                      <span className="min-w-0 grow">
+                        <span className="block truncate font-medium">{name}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {shown?.type}
+                          {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
+                        </span>
+                      </span>
+                      {!locked && (
+                        <>
+                          <button type="button" className="btn icon-only" aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={14} /></button>
+                          <button type="button" className="btn icon-only" aria-label={`Move ${name} down`} disabled={i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={14} /></button>
+                          <button type="button" className="btn icon-only" aria-label={`Remove ${name}`} onClick={() => remove(p.id)}><X size={14} /></button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              {!locked && (
+                <div className="grid gap-2">
+                  <Field label="Add a part">
+                    <select value="" onChange={(e) => add(e.target.value)} disabled={!bundle || !options.length}>
+                      <option value="">{options.length ? 'Choose a part to add…' : 'Nothing more to add'}</option>
+                      {options.map((g) => (
+                        <optgroup key={g.group} label={g.group}>
+                          {g.items.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </Field>
+                  {layouts.length > 0 && (
+                    <Field label="Start from a layout">
+                      <select value="" onChange={(e) => startFrom(e.target.value)}>
+                        <option value="">Choose a layout…</option>
+                        {layouts.map((l) => <option key={l.name} value={l.name}>{l.label}</option>)}
+                      </select>
+                    </Field>
+                  )}
+                </div>
+              )}
+              {locked && <p className="text-sm text-muted-foreground">{locked}</p>}
+            </div>
+          </section>
+
+          {warnings.length > 0 && (
+            <section className="card border-[var(--warning)]">
+              <div className="card-head"><h2>Warnings</h2></div>
+              <ul aria-label="Warnings" className="card-body list-disc space-y-1 pl-8 text-sm">
+                {warnings.map((w) => <li key={w}>{w}</li>)}
+              </ul>
+            </section>
+          )}
+          {!server && <p className="text-xs text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</p>}
+        </div>
+
+        <section aria-label="Preview" className="min-w-0">
+          {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company's document templates can't be drawn, so this is Standard.</p>}
+          {!drawn && <p className="text-sm text-muted-foreground" role="status">Loading the document templates…</p>}
+          {drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
+        </section>
+      </div>
+      {problem && (
+        <Modal title={server ? "The PDF couldn't be made" : "It couldn't be printed"} onClose={() => setProblem(undefined)}>
+          <p role="alert" className="text-sm">{problem}</p>
+          <div className="flex justify-end"><button type="button" className="btn" onClick={() => setProblem(undefined)}>Close</button></div>
+        </Modal>
+      )}
+      {notes && (
+        <Modal title={`${pkg.name}: notes`} onClose={() => setNotes(undefined)}>
+          <ul aria-label="Notes" className="list-disc space-y-1 pl-5 text-sm">{notes.map((w) => <li key={w}>{w}</li>)}</ul>
+          <div className="flex justify-end"><button type="button" className="btn" onClick={() => setNotes(undefined)}>Close</button></div>
+        </Modal>
+      )}
+    </Page>
+  );
+}
+
+/**
+ * Each part drawn, in the package's order. The frames are kept in the page in a fixed order (by the
+ * part's id) and placed by `order`, so moving a part never moves a frame, which would load it again.
+ */
+function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: string[]; bundle: NonNullable<ReturnType<typeof useDocumentBundle>['bundle']> }) {
+  const fixed = useMemo(() => [...parts].sort((a, b) => (a.record.id < b.record.id ? -1 : 1)), [parts]);
+  if (!parts.length) return <p className="text-sm text-muted-foreground">The preview shows each part here as it's added.</p>;
+  return (
+    <div className="flex flex-col gap-4">
+      {fixed.map((p) => {
+        const place = order.indexOf(p.record.id);
+        return (
+          <div key={p.record.id} style={{ order: place }} data-part={p.record.id}>
+            <div className="mb-1 flex items-baseline gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{place + 1}. {p.name}</span> {p.type}</div>
+            <PartPreview part={p} bundle={bundle} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PartPreview({ part, bundle }: { part: DrawnPackagePart; bundle: Parameters<typeof DocumentFrame>[0]['bundle'] }) {
+  const d = part.drawn;
+  const framed = useMemo<FramedPage | undefined>(() => (d && 'html' in d ? { body: d.body, html: () => d.html } : undefined), [d]);
+  if (d && 'file' in d) {
+    return (
+      <div className="flex items-start gap-3 rounded-md border border-dashed bg-muted/40 p-4 text-sm">
+        <FileText size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
+        <div>
+          <div className="font-medium">{d.file.name}</div>
+          <div className="text-muted-foreground">{d.file.type || 'File'} · {size(d.file.size)}</div>
+          <div className="text-muted-foreground">Added when the PDF is made.</div>
+        </div>
+      </div>
+    );
+  }
+  if (!framed) {
+    return (
+      <div className="flex items-start gap-3 rounded-md border border-[var(--warning)] p-4 text-sm">
+        <TriangleAlert size={18} className="mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden />
+        <div>{part.warnings.join(' ') || "This part can't be drawn."} Remove it, or it's left out of the PDF.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="isolate rounded-md bg-muted/40 px-2">
+      <DocumentFrame page={framed} title={`Part: ${part.name}`} bundle={bundle} />
+    </div>
+  );
+}

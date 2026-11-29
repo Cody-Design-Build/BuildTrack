@@ -1,17 +1,20 @@
 // Every document of every kind (documents/v1, src/core/documents/kinds.ts): on the Documents page,
-// and for one job on its Documents tab. Filters are kept in the address.
+// and for one job on its Documents tab. Filters are kept in the address. Other plugins add views
+// beside the documents (`documentViews`: the Documents plugin's Packages), chosen in a
+// **Documents | …** switcher whose choice is kept in the address too.
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '../../components/Detail';
 import { Pill } from '../../components/Status';
+import { Segmented } from '../../components/DocLayout';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, plural } from '../../model';
 import type { Job } from '../../data';
 import { documentRefs } from '../../core/documents/kinds';
-import { documentKinds, usePlugins } from '../registry';
+import { documentKinds, usePlugins, useSlot } from '../registry';
 
 const PAGE = 100;
 
@@ -109,14 +112,37 @@ function DocumentList({ job }: { job?: Job }) {
   );
 }
 
+/** The documents, or a view another plugin adds beside them (`documentViews`), as the address says: `view` on the Documents page, `doc-view` on a job's tab. */
+function DocumentViews({ job }: { job?: Job }) {
+  const views = useSlot('documentViews');
+  const [params, setParams] = useSearchParams();
+  const key = job ? 'doc-view' : 'view';
+  const chosen = views.find((v) => v.id === params.get(key));
+  const choose = (id: string) => setParams((p) => {
+    if (id === 'documents') p.delete(key);
+    else p.set(key, id);
+    return p;
+  }, { replace: true });
+  return (
+    <>
+      {views.length > 0 && (
+        <div className="toolbar">
+          <Segmented label="Show" value={chosen?.id ?? 'documents'} onChange={choose} options={[{ id: 'documents', label: 'Documents' }, ...views.map((v) => ({ id: v.id, label: v.label }))]} />
+        </div>
+      )}
+      {chosen ? <chosen.component job={job} /> : <DocumentList job={job} />}
+    </>
+  );
+}
+
 export function Documents() {
   return (
     <div className="page fill">
       <PageHeader title="Documents" />
-      <DocumentList />
+      <DocumentViews />
     </div>
   );
 }
 
-/** A job's Documents tab: the same list, for one job. */
-export const JobDocuments = ({ job }: { job: Job }) => <DocumentList job={job} />;
+/** A job's Documents tab: the same views, for one job. */
+export const JobDocuments = ({ job }: { job: Job }) => <DocumentViews job={job} />;
