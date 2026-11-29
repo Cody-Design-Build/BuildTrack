@@ -138,7 +138,7 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
     <>
       <div className="card mt-2 space-y-2 p-4 text-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="min-w-0 grow break-all font-medium">{now.path || now.name}</span>
+          <span className="min-w-0 grow break-all font-medium">{gone ? `Last seen at ${now.path || now.name}` : now.path || now.name}</span>
           {!gone && now.path && <a className="btn btn-sm" href={dropboxWebUrl({ kind: 'folder', path: now.path })} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open in Dropbox</a>}
         </div>
         {states.length > 0 && (
