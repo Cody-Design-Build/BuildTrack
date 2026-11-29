@@ -725,8 +725,9 @@ for (let i = 0; i < 5000; i++) browsing.items.push({ tag: 'file', id: `id:b-big-
   const linkCalls = callsSince(linkBefore).map((c) => c.route);
   check(opened.status === 200 && opened.body.url.startsWith(dbx.linkBase) && opened.body.entry.name === 'A101 floor plan.pdf' && dbx.content(opened.body.url).headers.get('content-type') === 'application/pdf',
     'Open makes a temporary link to a file inside a chosen folder, which serves the PDF');
-  check(linkCalls.indexOf('files/get_temporary_link') > linkCalls.lastIndexOf('files/get_metadata') && linkCalls.filter((r) => r === 'files/get_metadata').length === 3,
-    `the link is made only after the file and both chosen folders were looked up (${linkCalls.join(', ')})`);
+  const made = linkCalls.indexOf('files/get_temporary_link');
+  check(linkCalls.slice(0, made).join() === 'files/get_metadata,files/get_metadata,files/get_metadata' && linkCalls.slice(made + 1).join() === 'files/get_metadata,files/get_metadata',
+    `the link is made only after the file and both chosen folders were looked up, and the folders are looked up again before it is passed on (${linkCalls.join(', ')})`);
   check((await ask('member', { op: 'link', id: 'id:b-plans' })).status === 404, 'a folder gets no temporary link');
   stage('files/get_temporary_link', () => jsonReply(200, { metadata: { id: 'id:b-a101', name: 'A101 floor plan.pdf', path_lower: '/private/a101 floor plan.pdf', path_display: '/Private/A101 floor plan.pdf', size: 1, server_modified: '2026-11-01T00:00:00Z' }, link: `${dbx.linkBase}moved/file` }));
   const movedOut = await ask('member', { op: 'link', id: 'id:b-a101' });

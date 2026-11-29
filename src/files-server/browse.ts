@@ -7,7 +7,7 @@
 // search/continue_v2, get_thumbnail_batch (an RPC route on the content host) and
 // get_temporary_link. File bytes never pass through here, except thumbnails, which are small.
 import { SEARCH_MAX, type DropboxEntry, type DropboxFile, type ListReply, type Roots, type RootKind, type SearchReply, type ThumbnailSize, type ThumbnailsReply, type LinkReply } from './api';
-import { confined, inside, Outside, resolveRoots, type Meta, type Resolved } from './confine';
+import { confined, inside, lookup, Outside, resolveRoots, type Meta, type Resolved } from './confine';
 import { call, CONTENT, type Session } from './dropbox';
 
 /** Dropbox converts these to thumbnails, up to 20 MB (files/get_thumbnail_batch). */
@@ -110,32 +110,34 @@ export async function file(s: Session, roots: Roots, id: string): Promise<{ entr
 type ThumbnailEntry = { '.tag': 'success'; metadata: Meta; thumbnail: string } | { '.tag': string };
 
 /**
- * Thumbnails of up to 25 images by id. Dropbox answers each with the file's metadata, which is
- * checked against the chosen folders, looked up at the same time: a thumbnail of anything outside
- * is dropped, as is one whose metadata names a file that wasn't asked for.
+ * Thumbnails of up to 25 images by id. Each id is looked up, then the chosen folders (as in
+ * confined), and only files inside are sent to Dropbox to be made: Dropbox takes longer to make a
+ * thumbnail than to refuse a missing id, so sending an outside id would show that it exists. Each
+ * answer's metadata is checked again, and one naming a file that wasn't sent is dropped.
  */
 export async function thumbnails(s: Session, roots: Roots, ids: string[], size: ThumbnailSize): Promise<ThumbnailsReply> {
-  const [resolved, batch] = await Promise.all([
-    resolveRoots(s, roots),
-    call<{ entries: ThumbnailEntry[] }>(s, 'files/get_thumbnail_batch', { entries: ids.map((path) => ({ path, format: 'jpeg', size: SIZES[size], mode: 'bestfit' })) }, CONTENT),
-  ]);
+  const unique = [...new Set(ids)];
+  const metas = await Promise.all(unique.map((id) => lookup(s, id)));
+  const resolved = await resolveRoots(s, roots);
+  const sent = new Set(unique.filter((id, n) => metas[n]?.['.tag'] === 'file' && metas[n]?.id === id && inside(resolved, metas[n]?.path_lower)));
+  if (!sent.size) return { thumbnails: [] };
+  const batch = await call<{ entries: ThumbnailEntry[] }>(s, 'files/get_thumbnail_batch', { entries: [...sent].map((path) => ({ path, format: 'jpeg', size: SIZES[size], mode: 'bestfit' })) }, CONTENT);
   // paired by the metadata's id, not by position: Dropbox doesn't promise the order
-  const asked = new Set(ids);
   const out: ThumbnailsReply['thumbnails'] = [];
   for (const e of batch.entries) {
-    if (e['.tag'] !== 'success' || !('thumbnail' in e) || !e.metadata.id || !asked.has(e.metadata.id)) continue;
+    if (e['.tag'] !== 'success' || !('thumbnail' in e) || !e.metadata.id || !sent.has(e.metadata.id)) continue;
     if (inside(resolved, e.metadata.path_lower)) out.push({ id: e.metadata.id, jpeg: e.thumbnail });
   }
   return { thumbnails: out };
 }
 
-/** A temporary link to a file inside a chosen folder: confined first, then made, then its metadata checked again. */
+/** A temporary link to a file inside a chosen folder: confined first, then made, then its metadata checked again against the chosen folders looked up again. */
 export async function link(s: Session, roots: Roots, id: string): Promise<LinkReply> {
-  const { meta, resolved } = await confined(s, roots, id);
+  const { meta } = await confined(s, roots, id);
   if (meta['.tag'] !== 'file') throw new Outside();
   const got = await call<{ metadata: Meta; link: string }>(s, 'files/get_temporary_link', { path: id });
-  // the file may have moved out between the two calls
-  const root = got.metadata.id === id ? inside(resolved, got.metadata.path_lower) : undefined;
+  // the file may have moved out between the two calls, or a chosen folder been swapped for a look-alike
+  const root = got.metadata.id === id ? inside(await resolveRoots(s, roots), got.metadata.path_lower) : undefined;
   if (!root) throw new Outside();
   return { url: got.link, entry: entryOf(got.metadata, root, 'file') as DropboxFile };
 }

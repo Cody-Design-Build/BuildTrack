@@ -1,12 +1,15 @@
 // Confinement: BuildTrack shows only what is inside the folders an owner or admin chose. Every
 // operation that takes a Dropbox id, and every list of results, decides with `inside`.
 //
-// Dropbox metadata has no parent id, so ancestry is checked by path: the chosen folders and the
-// item are looked up by id in the same request, under the same path root, and the item's
-// path_lower must equal a chosen folder's or start with it plus "/". Both paths are read now, so
-// renaming or moving a chosen folder never breaks the check. A null path_lower (an item that "is
-// not mounted", files.Metadata in Dropbox's API reference) is refused, and so is a path that
-// isn't absolute or has an empty, "." or ".." segment.
+// Dropbox metadata has no parent id, so ancestry is checked by path: the item and then the chosen
+// folders are looked up by id in the same request, under the same path root, and the item's
+// path_lower must equal a chosen folder's or start with it plus "/", compared exactly as Dropbox
+// wrote them (folding case again could only add matches, such as the Kelvin sign to "k"). Both
+// paths are read now, so renaming or moving a chosen folder never breaks the check. The chosen
+// folders are read after the item: a chosen folder renamed, and a look-alike made in its place
+// with a private file moved in, after the folders were read, would otherwise pass. A null
+// path_lower (an item that "is not mounted", files.Metadata in Dropbox's API reference) is
+// refused, and so is a path that isn't absolute or has an empty, "." or ".." segment.
 import type { Folder, RootKind, Roots } from './api';
 import { ROOT_KINDS } from './api';
 import { call, DropboxError, type Session } from './dropbox';
@@ -45,12 +48,10 @@ const wellFormed = (p: string) => p.startsWith('/') && p.slice(1).split('/').eve
 /** The chosen folder `pathLower` is in (or is), the deepest when chosen folders nest; undefined when it is in none. */
 export function inside(roots: readonly Resolved[], pathLower: string | null | undefined): RootKind | undefined {
   if (typeof pathLower !== 'string' || !wellFormed(pathLower)) return undefined;
-  const path = pathLower.toLowerCase();
   let best: { kind: RootKind; depth: number } | undefined;
-  for (const r of roots) {
-    if (r.pathLower === null || !wellFormed(r.pathLower)) continue;
-    const root = r.pathLower.toLowerCase();
-    if ((path === root || path.startsWith(`${root}/`)) && (!best || root.length > best.depth)) best = { kind: r.kind, depth: root.length };
+  for (const { kind, pathLower: root } of roots) {
+    if (root === null || !wellFormed(root)) continue;
+    if ((pathLower === root || pathLower.startsWith(`${root}/`)) && (!best || root.length > best.depth)) best = { kind, depth: root.length };
   }
   return best?.kind;
 }
@@ -85,9 +86,11 @@ export function resolveRoots(s: Session, roots: Roots): Promise<Resolved[]> {
   }));
 }
 
-/** The item with this id, when it is inside a chosen folder: looked up together with the chosen folders, or Outside. */
+/** The item with this id, when it is inside a chosen folder: looked up, then the chosen folders, or Outside. */
 export async function confined(s: Session, roots: Roots, id: string): Promise<{ meta: Meta; root: RootKind; resolved: Resolved[] }> {
-  const [resolved, meta] = await Promise.all([resolveRoots(s, roots), lookup(s, id)]);
+  const meta = await lookup(s, id);
+  // looked up even when the item isn't there, so a missing id and one outside take the same calls
+  const resolved = await resolveRoots(s, roots);
   const root = meta && meta['.tag'] !== 'deleted' ? inside(resolved, meta.path_lower) : undefined;
   if (!meta || !root) throw new Outside();
   return { meta, root, resolved };

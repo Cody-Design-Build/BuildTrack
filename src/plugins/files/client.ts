@@ -4,14 +4,15 @@
 //
 // `npm run dev:dropbox` is the exception, for development only: the browser keeps its sample data,
 // and /api/files is the real service on a fake Dropbox and a fake database (scripts/dev-dropbox.ts,
-// served by vite.config.ts). Its mode is fixed when Vite builds, so a production build drops it.
+// served by vite.config.ts). The switch also needs Vite's dev server (import.meta.env.DEV), so no
+// build has it, even `vite build --mode dropbox`.
 import { useEffect, useState } from 'react';
 import { cloud, currentCompany } from '../../cloud';
 import { useIsAdmin } from '../../lib/useIsAdmin';
 import type { FilesError, FilesOp, FilesReply, FilesRequest } from '../../files-server/api';
 
-/** Development against the fake Dropbox (`vite --mode dropbox`). */
-export const DEV_DROPBOX = import.meta.env.MODE === 'dropbox';
+/** Development against the fake Dropbox (`vite --mode dropbox`), only in the dev server. */
+export const DEV_DROPBOX = import.meta.env.DEV && import.meta.env.MODE === 'dropbox';
 
 export const hasFilesService = !!cloud || DEV_DROPBOX;
 

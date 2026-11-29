@@ -22,6 +22,7 @@ import { currentAccount, DropboxError, folderById, remember, revoke, rootFor, se
 import { authorizeUrl, exchange, redirectFor, whyNotState } from './oauth';
 import { file, link, list, search, thumbnails } from './browse';
 import { Outside } from './confine';
+import { slowDown, Throttle } from './throttle';
 
 export interface FilesEnv extends AgentEnv {
   dropboxAppKey?: string;
@@ -30,8 +31,12 @@ export interface FilesEnv extends AgentEnv {
   tokenKeyPrevious?: string;
 }
 
-/** What tests replace: sign-in, the network (a fake Dropbox), the clock and waiting. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }
+/** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting and the throttle. */
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'> }
+
+/** Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and admins' own operations never are, so Disconnect always works. */
+const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link']);
+const throttle = new Throttle();
 
 const PROVIDER = 'dropbox';
 
@@ -353,6 +358,8 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
   try {
     const req = parseRequest(raw);
     const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
+    const wait = THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(`${signedIn.company.id}:${String(signedIn.claims.sub)}`, c.now()) : 0;
+    if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
       try {
         c.ring = keyring(env.tokenKey, env.tokenKeyPrevious);
