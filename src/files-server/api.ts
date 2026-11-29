@@ -49,7 +49,8 @@ export type FilesRequest =
   | ({ op: 'chunk'; bytes: Uint8Array } & ChunkArg)
   | { op: 'commit'; folder: string; name: string; size: number; session: string; hash: string }
   | { op: 'uploaded'; folder: string; name: string; hash: string }
-  | { op: 'mkdir'; folder: string; name: string };
+  | { op: 'mkdir'; folder: string; name: string }
+  | { op: 'jobFolder'; name: string; folder?: string; subfolders: WantedFolder[] };
 
 export type FilesOp = FilesRequest['op'];
 
@@ -173,6 +174,20 @@ export interface UploadedReply { entry: DropboxFile; renamed: boolean; hash: str
 /** A new folder, or the one of that name already there (`existed`): never a second one. */
 export interface FolderMade { entry: Extract<DropboxEntry, { kind: 'folder' }>; existed: boolean }
 
+// ---------- A job's folder, from the company's template: any member ----------
+
+/** A subfolder a record's folder should hold: the template's key for it, its name, and the Dropbox id BuildTrack stored for it, if any. */
+export interface WantedFolder { key: string; name: string; id?: string }
+/** The most subfolders a template has, which bounds what making one folder costs in Dropbox calls. */
+export const TEMPLATE_FOLDERS_MAX = 20;
+
+/**
+ * A job's folder, made or found (`made` when this request made it), and each wanted subfolder in
+ * the order asked, by key: the one BuildTrack stored (by id, whatever it is called now), else the
+ * one with that name, else made now. Never a second folder or a numbered copy.
+ */
+export interface JobFolderReply { folder: Folder; made: boolean; subfolders: { key: string; folder: Folder; made: boolean }[] }
+
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
@@ -192,6 +207,7 @@ export interface FilesReplies {
   commit: UploadedReply;
   uploaded: UploadedReply;
   mkdir: FolderMade;
+  jobFolder: JobFolderReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

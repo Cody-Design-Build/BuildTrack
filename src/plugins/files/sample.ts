@@ -1,7 +1,8 @@
-// Starter tags, which every company gets when its data has none yet (like the default cost codes).
-// The sample data stores no files (a stored file needs its bytes), so there are no sample tagged
-// or linked files: tag a file once one is attached.
-import type { FileTag, FilesDb } from './types';
+// Starter tags and a starter job folder template, which every company gets when its data has none
+// yet (like the default cost codes); both are the company's to change in Settings → Files. The
+// sample data stores no files (a stored file needs its bytes), so there are no sample tagged or
+// linked files, and no job folders (there is no Dropbox in the sample data).
+import type { FileTag, FilesDb, FolderTemplate } from './types';
 
 const TAGS: FileTag[] = [
   { id: 'tag-plans', name: 'Plans', color: 'blue', description: 'Drawings and plan sets: architectural, structural and engineering, any revision.' },
@@ -11,4 +12,16 @@ const TAGS: FileTag[] = [
   { id: 'tag-photo', name: 'Photo', color: 'green', description: 'Site photos: progress, conditions before work, and problems found.' },
 ];
 
-export const sampleFiles = (): Pick<FilesDb, 'fileTags'> => ({ fileTags: TAGS });
+const JOB_FOLDERS: FolderTemplate = {
+  id: 'jobs',
+  name: '{address}',
+  subfolders: [
+    { id: 'plans', name: 'Plans', holds: 'Drawings and plan sets, every revision.' },
+    { id: 'photos', name: 'Photos', holds: 'Site photos: before work, progress and problems found.' },
+    { id: 'contracts', name: 'Contracts', holds: 'Signed contracts, subcontracts and change orders.' },
+    { id: 'invoices', name: 'Invoices', holds: "Bills from vendors and the company's invoices to the customer." },
+    { id: 'bids', name: 'Bids', holds: 'Bid packages sent and the quotes that came back.' },
+  ],
+};
+
+export const sampleFiles = (): Pick<FilesDb, 'fileTags' | 'folderTemplates'> => ({ fileTags: TAGS, folderTemplates: [JOB_FOLDERS] });
