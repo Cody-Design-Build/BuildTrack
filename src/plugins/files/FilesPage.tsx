@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Image as ImageIcon } from 'lucide-react';
-import { Checkbox } from '@/components/ui/checkbox';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { Segmented, useRememberedChoice } from '../../components/DocLayout';
@@ -16,7 +15,7 @@ import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
 import { LinkButton, TagMenu, TagPill } from './Tagging';
 
-/** Rows drawn per group until Show all: 2,000 rows take about 350 ms to draw, 200 about 45 ms. */
+/** Rows drawn per group until Show all: about 200 rows (four groups) draw in 80 ms, 2,000 would take several times that. */
 const GROUP_ROWS = 50;
 
 const VIEWS = [
@@ -135,7 +134,7 @@ function Row({ row: { entry, places }, chosen, onChoose, onOpen }: { row: FileRo
   const jobs = [...new Set(places.flatMap((p) => (p.jobId ? [p.jobId] : [])))];
   return (
     <tr>
-      <td><Checkbox checked={chosen} onCheckedChange={(on) => onChoose(file.fileId, on === true)} aria-label={`Choose ${file.name}`} /></td>
+      <td><input type="checkbox" checked={chosen} onChange={(e) => onChoose(file.fileId, e.target.checked)} aria-label={`Choose ${file.name}`} /></td>
       <td className="bt-wrap">
         <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(file.fileId)}>
           <Icon size={14} className="shrink-0 text-muted-foreground" />
