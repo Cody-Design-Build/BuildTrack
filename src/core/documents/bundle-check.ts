@@ -378,8 +378,8 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
   if (!(KIT.css in files)) stop(KIT.css, 'is missing.');
   if (problems.some((p) => p.stops)) return { problems, addresses };
 
-  /** Reads a template or page as Mustache, refusing what BuildTrack won't draw; undefined when it can't be read. */
-  const parse = (path: string, text: string, refuse: string): Token[] | undefined => {
+  /** Reads a template or page as Mustache, refusing the kinds of tag in `refuse` (unescaped output, new delimiters, a partial); undefined when it can't be read. */
+  const parse = (path: string, text: string, refuse: string[]): Token[] | undefined => {
     let tokens: Token[];
     try {
       tokens = Mustache.parse(text) as Token[];
@@ -409,10 +409,10 @@ export function analyseBundle(files: BundleInput, schema: Schema = VIEW_SCHEMA a
       text.split('\n').forEach((line, i) => {
         if (line.includes('{{block') && !BLOCK_SOURCE_LINE.test(line)) stop(path, 'has a {{block …}} that isn\'t alone on its line. Put each block on a line of its own, with nothing before it, as {{block contract_summary}}.', i + 1);
       });
-      if (parse(path, text, '&=>')) written[path] = { path, text: withBlocks(text), tokens: Mustache.parse(withBlocks(text)) as Token[] };
+      if (parse(path, text, ['&', '=', '>'])) written[path] = { path, text: withBlocks(text), tokens: Mustache.parse(withBlocks(text)) as Token[] };
       continue;
     }
-    const tokens = parse(path, text, '&=');
+    const tokens = parse(path, text, ['&', '=']);
     if (!tokens) continue;
     const out: Scan = { problems, addresses: (addresses[path] = []) };
     scanHtml(path, text, skeleton(text, tokens), files, out);

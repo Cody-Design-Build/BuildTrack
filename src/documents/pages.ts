@@ -38,8 +38,7 @@ export function pageFiles(bundle?: Bundle): PageFiles {
 /** A page's name as people read it: construction-agreement → Construction agreement. */
 export const pageTitle = (name: string) => name.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
-/** A block as written in a page: {{block <source>}} alone on its line. */
-export const BLOCK_LINE = /^ {0,3}\{\{block ([a-z0-9_]+)\}\}[ \t]*$/;
+/** A block alone on its line, as Markdown draws it: in a paragraph of its own (the check refuses one anywhere else). */
 const BLOCK = /<p>\{\{block ([a-z0-9_]+)\}\}<\/p>/g;
 /** A section or comment tag alone in a paragraph: the paragraph goes, so a hidden section leaves no empty one. */
 const ALONE = /<p>(\{\{[#^/!][^{}]*\}\})<\/p>/g;

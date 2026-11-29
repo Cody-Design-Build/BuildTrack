@@ -18,7 +18,7 @@ The contract price is {{contract_summary.total}}. It is made up of the following
 
 ## Payments
 
-The Owner pays the contract price as follows.
+The approved proposal is paid as follows. Each change order is billed as its work is done.
 
 {{/payment_schedule}}
 

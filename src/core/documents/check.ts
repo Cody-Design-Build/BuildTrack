@@ -12,7 +12,7 @@ import type { DataSource, FieldSchema } from './data';
 import { MERGE_FIELDS } from './merge';
 
 /** A source's fields as the checker reads a schema: text is a leaf, a list one item's fields, a group its fields. */
-export function schemaOf(fields: FieldSchema): Schema {
+function schemaOf(fields: FieldSchema): Schema {
   return Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f.type === 'text' ? true : f.type === 'list' ? [schemaOf(f.fields)] : schemaOf(f.fields)]));
 }
 
