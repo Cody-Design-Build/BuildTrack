@@ -541,9 +541,9 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
       if (diff) results[id].push(`${doc.id} (${saved(diff, tab, ref, doc.id, tmp)})`);
       // keep only matters where a page breaks, so its control is the PDF.
       if (pdf && (await step('control keep', () => controlDiffers(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
-      // The controls need one capture to fail, so they use the phone's, the smallest image. A
+      // The controls need one capture to fail, so they use the tablet's, the smallest image (1x). A
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
-      if (id !== 'phone 390') continue;
+      if (id !== 'tablet 768') continue;
       if (glyph && (await step('control glyph', () => controlDiffers(tab, ref, glyph)))) glyphFailed.add(doc.id);
       if (await step('control colour', () => controlDiffers(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
     }
@@ -565,11 +565,11 @@ for (const [id, differing] of Object.entries(results)) {
 const expected = docs.filter((d) => hasSubtotal(d.model)).map((d) => d.id);
 const unexpected = [...glyphFailed].filter((id) => !expected.includes(id));
 const caught = expected.filter((id) => glyphFailed.has(id));
-check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expected.length} documents with a subtotal row differ at 390 px (${glyphFailed.size} differ)`, expected.length > 0 && caught.length === expected.length && !unexpected.length,
+check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expected.length} documents with a subtotal row differ at 768 px (${glyphFailed.size} differ)`, expected.length > 0 && caught.length === expected.length && !unexpected.length,
   [unexpected.length && `also ${unexpected.join(', ')}`, caught.length < expected.length && `missed ${expected.filter((id) => !glyphFailed.has(id)).join(', ')}`].filter(Boolean).join('; '));
 const keepBudgets = keepFailed.filter((id) => id.startsWith('budget-')).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} budgets and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
-check(`control, --bd-muted one unit off in style.css: the run fails (${colourFailed.length} of ${docs.length} documents differ at 390 px)`, colourFailed.length > 0);
+check(`control, --bd-muted one unit off in style.css: the run fails (${colourFailed.length} of ${docs.length} documents differ at 768 px)`, colourFailed.length > 0);
 phase('results');
 console.log(`  phases: ${phases.join(', ')}`);
 console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
