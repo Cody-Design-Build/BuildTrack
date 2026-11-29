@@ -14,11 +14,14 @@
 // (pdf-<sha256>), so marking a package as sent keeps the very file made here, uploaded once.
 //
 // A package (src/core/documents/package.ts) is the document with pages around it, and files from
-// the company's folder of the `files` bucket, read as the person: each document and page drawn on
-// its own (so the document's pages are the pages it has alone), merged with the files, and stamped
-// "Page N of M" through the whole PDF unless its layout says not to (./assemble.ts). What can't go
-// in (a page the templates don't have, a file that's missing or can't be read, one kept in Dropbox)
-// is left out, and `warnings` say so. The single-document request is unchanged: same file, no stamp.
+// the company's folder of the `files` bucket or from the company's chosen Dropbox folders (read as
+// the person, confined by src/files-server/download.ts): each document and page drawn on its own
+// (so the document's pages are the pages it has alone), merged with the files, and stamped
+// "Page N of M" through the whole PDF unless its layout says not to (./assemble.ts). Stored files
+// that can't go in (missing or unreadable) and missing pages are left out, and `warnings` say so;
+// Dropbox files that are outside the chosen folders, missing in Dropbox, or not a PDF, JPEG or PNG
+// stop the request with a clear reason naming the file. The single-document request is unchanged:
+// same file, no stamp.
 //
 // It also does agents' work on the document templates, { templates } and { preview } (./bundle.ts).
 //
@@ -37,13 +40,20 @@
 // included, it's refused.
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isLinked } from '../../data';
 import { documentRefs, findDocument, type DocumentKind } from '../../core/documents/kinds';
 import { dataAt, dataSources } from '../../core/documents/data';
 import { mergeFields } from '../../core/documents/merge';
 import { layoutsFor, MAX_PARTS, resolveParts, LAYOUT_NAME, type PartSpec } from '../../core/documents/package';
 import { partProblem } from '../../core/documents/layout-check';
-import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../../agent/signin';
+import { json, loadCompany, signInRequest, supabaseSignIn, type SignIn, type SignedIn } from '../../agent/signin';
 import type { PdfReply } from '../../agent/sdk';
+import { ConnectionProblem, openConnection, type FilesEnv } from '../../files-server/connection';
+import { Outside } from '../../files-server/confine';
+import { KeyProblem } from '../../files-server/crypto';
+import { downloadFile } from '../../files-server/download';
+import { DropboxError } from '../../files-server/dropbox';
+import type { FilesDeps } from '../../files-server/http';
 import { renderDocument, type Bundle } from '../render';
 import { STANDARD } from '../standard';
 import { inlineBundle, storedDataUrl } from '../inline';
@@ -52,12 +62,14 @@ import { STANDARD_FONTS } from './fonts';
 import { browser } from './chromium';
 import { pdfPages, renderPdf, stampDate } from './guard';
 import { drawParts } from '../assemble';
-import { mergeParts, type PdfPart } from './assemble';
+import { isSupportedFileBytes, mergeParts, type PdfPart } from './assemble';
 import { bundleWork } from './bundle';
 
-export interface PdfEnv extends AgentEnv {
+export interface PdfEnv extends FilesEnv {
   vercelEnv?: string; // VERCEL_ENV: 'production', 'preview' or 'development'
 }
+
+export type PdfFilesDeps = Pick<FilesDeps, 'fetch' | 'sleep'>;
 
 const BUCKET = 'files';
 const LINK_SECONDS = 10 * 60;
@@ -141,8 +153,8 @@ function asked(body: unknown): Asked | string {
   return out;
 }
 
-/** Serves /api/pdf. `signIn` is replaced only by tests. */
-export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: SignIn = supabaseSignIn): Promise<Response> {
+/** Serves /api/pdf. `signIn` and `filesDeps` are replaced only by tests. */
+export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: SignIn = supabaseSignIn, filesDeps: PdfFilesDeps = {}): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === 'GET' && url.searchParams.has('probe')) return probe(env);
   if (request.method !== 'POST') return json(405, { error: 'method_not_allowed', error_description: 'POST {"document": {"kind", "id"}}.' }, { allow: 'POST' });
@@ -157,7 +169,7 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
   const ask = asked(body);
   if (typeof ask === 'string') return json(400, { error: 'invalid_request', error_description: ask });
   try {
-    return ask.layout || ask.parts ? await makePackage(signedIn, ask) : await makePdf(sb, company, ask.document);
+    return ask.layout || ask.parts ? await makePackage(signedIn, ask, env, filesDeps) : await makePdf(sb, company, ask.document);
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }
@@ -216,11 +228,48 @@ async function jobFile(sb: SupabaseClient, companyId: string, file: { fileId: st
 }
 
 /**
+ * A file kept in the company's Dropbox, fetched by id inside the chosen folders: its bytes (a PDF,
+ * JPEG or PNG), or the HTTP error response stopping the package download (outside the chosen
+ * folders / missing in Dropbox, wrong file type, or Dropbox unavailable / not connected).
+ */
+async function dropboxFile(
+  conn: () => Promise<Awaited<ReturnType<typeof openConnection>>>,
+  file: { fileId: string; name: string },
+): Promise<Uint8Array | Response> {
+  let opened: Awaited<ReturnType<typeof openConnection>>;
+  try {
+    opened = await conn();
+  } catch (e) {
+    if (e instanceof ConnectionProblem) return json(e.status, { error: e.code, error_description: `Can't include ${file.name}: ${e.message}` });
+    if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: `Can't include ${file.name}: ${e.message}` });
+    throw e;
+  }
+  const id = file.fileId.slice('dropbox:'.length);
+  let bytes: Uint8Array;
+  try {
+    ({ bytes } = await downloadFile(opened.session, opened.roots, id));
+  } catch (e) {
+    if (e instanceof Outside) {
+      return json(403, { error: 'outside', error_description: `${file.name} isn't in the chosen Dropbox folders (it may have been moved out of them or deleted in Dropbox).` });
+    }
+    if (e instanceof DropboxError) {
+      return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: `Couldn't read ${file.name} from Dropbox: ${e.message}` }, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
+    }
+    throw e;
+  }
+  if (!isSupportedFileBytes(bytes)) {
+    return json(422, { error: 'unsupported_file', error_description: `${file.name} isn't a PDF, JPEG or PNG, so it can't go in a package.` });
+  }
+  return bytes;
+}
+
+/**
  * A package of the document: from one of its kind's layouts (the company's active document
  * templates', else Standard's) or from the parts asked for. Each document and page is drawn on its
- * own, files are read from the company's folder, and everything is merged in order.
+ * own, files are read from the company's folder or confined Dropbox folders, and everything is
+ * merged in order.
  */
-async function makePackage({ sb, company, user }: SignedIn, ask: Asked): Promise<Response> {
+async function makePackage({ sb, company, user }: SignedIn, ask: Asked, env: PdfEnv, filesDeps: PdfFilesDeps): Promise<Response> {
   const t0 = performance.now();
   const { db, plugins } = await loadCompany(sb, company.id);
   const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
@@ -248,14 +297,31 @@ async function makePackage({ sb, company, user }: SignedIn, ask: Asked): Promise
   const warnings = [...resolved.warnings, ...drawn.warnings];
   const t1 = performance.now();
 
-  const { browser: b } = await browser();
+  // Fetch Dropbox-linked files first (confined to the company's chosen folders) so a missing,
+  // outside or unsupported file stops the request before rendering HTML pages.
+  let fileMs = 0;
+  let opened: Promise<Awaited<ReturnType<typeof openConnection>>> | undefined;
+  const conn = () => (opened ??= openConnection(sb, company.id, env, filesDeps));
+  const linkedBytes = new Map<number, Uint8Array>();
+  for (const [i, part] of drawn.parts.entries()) {
+    if ('html' in part || !isLinked(part.file.fileId)) continue;
+    const started = performance.now();
+    const got = await dropboxFile(conn, part.file);
+    fileMs += performance.now() - started;
+    if (got instanceof Response) return got;
+    linkedBytes.set(i, got);
+  }
+
+  let b: Awaited<ReturnType<typeof browser>>['browser'] | undefined;
   const pdfs: PdfPart[] = [];
   let htmlBytes = 0;
-  let fileMs = 0;
-  for (const part of drawn.parts) {
+  for (const [i, part] of drawn.parts.entries()) {
     if ('html' in part) {
+      b ??= (await browser()).browser;
       htmlBytes += part.html.length;
       pdfs.push({ pdf: await renderPdf(b, part.html), name: part.title });
+    } else if (linkedBytes.has(i)) {
+      pdfs.push({ pdf: linkedBytes.get(i)!, name: part.file.name });
     } else {
       const started = performance.now();
       const bytes = await jobFile(sb, company.id, part.file);

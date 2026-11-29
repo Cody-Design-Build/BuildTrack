@@ -27,7 +27,7 @@ BuildTrack's authorize link names the registered scopes (`SCOPES` in `src/files-
 |---|---|---|---|---|
 | `account_info.read` | Keep | We read the connected account's name and whether it is a personal or team account, to show who the connection acts as and to reach team folders. | Settings → Files: "Connected as", the kind of account, whether Dropbox still accepts the connection | `users/get_current_account` |
 | `files.metadata.read` | Keep | We list the folders the company chooses and the files in them, and search them, so people can find job files. We follow changes in those folders, so renamed, moved and deleted files show correctly. | Settings → Files folder picker. Files → Dropbox: Folders, search, a tagged or linked file's current name. **Link from Files** on bills, bid packages and bids | `files/get_metadata`, `files/list_folder`, `files/list_folder/continue`, `files/list_folder/get_latest_cursor`, `files/search_v2`, `files/search/continue_v2` |
-| `files.content.read` | Keep | We show thumbnails of images and open a file with a temporary link, so people can see job files without downloading them. | Files → Dropbox: thumbnails, a file's **Open** | `files/get_temporary_link`, `files/get_thumbnail_batch` |
+| `files.content.read` | Keep | We show thumbnails of images, open a file with a temporary link, and read PDF and image files to include them in a PDF package (such as a proposal with a plan set). | Files → Dropbox: thumbnails, a file's **Open**. Packages: **Download PDF** and **Mark as sent** with Dropbox files | `files/download`, `files/get_temporary_link`, `files/get_thumbnail_batch` |
 | `files.content.write` | Keep | People upload files into the chosen folders and make new folders there, and BuildTrack makes each job's folder and its subfolders from the company's template. BuildTrack never overwrites or deletes. | Files → Dropbox → Folders: **Upload files**, **New folder**. A job's Files tab: **Make folder**, **Make missing folders** | `files/get_temporary_upload_link`, `files/upload_session/start`, `files/upload_session/append_v2`, `files/upload_session/finish`, `files/create_folder_v2` |
 | `files.metadata.write` | Drop | Not used. | Nothing | |
 | `sharing.read` | Drop | Not used. | Nothing | |
@@ -47,7 +47,7 @@ Dropbox's developer guide says "Saved permission changes do not affect existing 
 
 - It calls no Dropbox route that deletes. `scripts/build-agent.mjs` and `scripts/files.test.ts` fail if the server's bundle names one (`scripts/dropbox-deletes.mjs`).
 - Browsing, search, thumbnails and links answer only about items inside the chosen folders, checked on every request (`src/files-server/confine.ts`). The folder picker, for owners and admins only, lists folder names anywhere in the account. Settings → Files shows every member the account's name and email, the team's name, who connected it and the chosen folders' full paths (`status` in `src/files-server/http.ts`, `src/plugins/files/DropboxSettings.tsx`).
-- It never sends a Dropbox token to the browser. File bytes go between Dropbox and the browser by temporary links, except thumbnails, and uploads over 150 MiB in 4 MiB pieces, which pass through and are not kept.
+- It never sends a Dropbox token to the browser. File bytes go between Dropbox and the browser by temporary links, except thumbnails, uploads over 150 MiB in 4 MiB pieces (which pass through and are not kept), and PDF or image files merged into a PDF package (read by id inside the chosen folders, verified before and after downloading).
 
 ## Other answers the form may ask for
 

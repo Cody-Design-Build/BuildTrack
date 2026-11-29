@@ -17,6 +17,8 @@ const STAMP_SIZE = 8;
 const isPdf = (b: Uint8Array) => b.length > 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
 const isJpeg = (b: Uint8Array) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 const isPng = (b: Uint8Array) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+/** Whether these bytes are a file kind a package can include: a PDF, JPEG or PNG. */
+export const isSupportedFileBytes = (b: Uint8Array) => isPdf(b) || isJpeg(b) || isPng(b);
 
 /** Why a PDF couldn't be read, in words. */
 function unreadable(name: string, e: unknown): string {

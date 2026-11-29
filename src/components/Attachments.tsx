@@ -84,8 +84,8 @@ export async function openFile(f: StoredFile) {
 }
 
 /** The buttons beside Attach files that add files from elsewhere (Link from Files), from the plugins that are on. */
-function AttachFrom({ onPick }: { onPick: (files: StoredFile[]) => void }) {
-  return useSlot('attachmentSources').map(({ id, component: Offer }) => <Offer key={id} onPick={onPick} />);
+function AttachFrom({ onPick, jobId }: { onPick: (files: StoredFile[]) => void; jobId?: string }) {
+  return useSlot('attachmentSources').map(({ id, component: Offer }) => <Offer key={id} onPick={onPick} jobId={jobId} />);
 }
 
 /** Where a linked file is kept ('Dropbox'), from its source; '' for an upload. */
@@ -156,7 +156,7 @@ export function Attachments({ files, onChange, place, hint = 'PDFs, photos or an
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <input ref={input} type="file" multiple hidden onChange={(e) => { if (e.target.files?.length) add(e.target.files); e.target.value = ''; }} />
         <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}><Paperclip size={14} /> {busy ? 'Saving…' : 'Attach files'}</button>
-        <AttachFrom onPick={link} />
+        <AttachFrom onPick={link} jobId={place?.job} />
         <span className="text-xs text-muted-foreground">{hint}</span>
       </div>
       {busy && status && <p role="status" className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{status}</p>}

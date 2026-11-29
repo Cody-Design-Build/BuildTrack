@@ -119,8 +119,8 @@ export interface AttachmentSource {
   order: number;
   prefix: string; // 'dropbox:'
   label: string; // 'Dropbox': a file from it reads "In Dropbox"
-  /** Its button, which gives the files picked. */
-  component: ComponentType<{ onPick: (files: StoredFile[]) => void }>;
+  /** Its button, which gives the files picked. `jobId` starts in or offers that job's folder; `buttonLabel` overrides the button text (e.g. on a package). */
+  component: ComponentType<{ onPick: (files: StoredFile[]) => void; jobId?: string; buttonLabel?: string }>;
   /** A short-lived address for one of its files' bytes; throws with a sentence saying why not. */
   url(file: StoredFile): Promise<string>;
 }

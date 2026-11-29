@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -46,7 +46,13 @@ import { STANDARD_PAGES } from '../src/documents/standard/pages';
 import { amount, dataSources } from '../src/core/documents/data';
 import { budgetTotals, linesByBudget } from '../src/core/money-in/budgets';
 import { FakeSupabase } from './fake-supabase';
-import { PNG } from 'pngjs';
+import { FakeDropbox } from './fake-dropbox';
+import { handleFilesRequest } from '../src/files-server/http';
+import { onward } from '../api/dropbox/callback.js';
+import { DROPBOX_DELETE } from './dropbox-deletes.mjs';
+import { addPart, customize, sendPackage, type PackageContext } from '../src/plugins/documents/packages';
+import { drawSnapshot, makeSnapshot } from '../src/plugins/documents/snapshot';
+import type { DocumentsDb } from '../src/plugins/documents/types';
 
 const started = performance.now();
 // the function logs one line per PDF (for Vercel's logs); keep them out of the test's output
@@ -574,19 +580,20 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
     `an owner-password PDF is merged with its pages intact: its 2 pages' words are read back and drawn (${ink.join(', ')} dark pixels)`, JSON.stringify(rCert).slice(0, 300));
 
   // what can't go in is left out, named, and the package still made
-  const resBad = await ask({ document: doc, parts: [{ document: 'this' }, { file: locked }, { file: broken }, { file: notes }, { file: { ...plansFile, fileId: 'gone', name: 'Gone.pdf' } }, { file: { ...plansFile, fileId: 'secret-b', name: 'Other company.pdf' } }, { file: { ...plansFile, fileId: 'dropbox:id:abc', name: 'In Dropbox.pdf' } }, { data: 'no_such_source' }, { page: 'no-such-page' }] });
+  const resBad = await ask({ document: doc, parts: [{ document: 'this' }, { file: locked }, { file: broken }, { file: notes }, { file: { ...plansFile, fileId: 'gone', name: 'Gone.pdf' } }, { file: { ...plansFile, fileId: 'secret-b', name: 'Other company.pdf' } }, { data: 'no_such_source' }, { page: 'no-such-page' }] });
   const rBad = await resBad.json();
   const said = (rBad.warnings ?? []).join(' | ');
-  check(resBad.status === 200 && rBad.pages === single.pages && ['Locked certificate.pdf needs a password', 'Broken.pdf couldn\'t be read as a PDF', 'Notes.txt isn\'t a PDF, JPEG or PNG', "Gone.pdf isn't in the company's files", "Other company.pdf isn't in the company's files", 'In Dropbox.pdf is kept in Dropbox', 'no_such_source', 'no-such-page'].every((w) => said.includes(w)),
-    `a file that's locked, broken, not a PDF or image, missing, another company's or in Dropbox, and a missing page or source, are each left out with a warning naming it, and the package is still made (${rBad.warnings?.length} warnings)`, said);
+  check(resBad.status === 200 && rBad.pages === single.pages && ['Locked certificate.pdf needs a password', 'Broken.pdf couldn\'t be read as a PDF', 'Notes.txt isn\'t a PDF, JPEG or PNG', "Gone.pdf isn't in the company's files", "Other company.pdf isn't in the company's files", 'no_such_source', 'no-such-page'].every((w) => said.includes(w)),
+    `a stored file that's locked, broken, not a PDF or image, missing or another company's, and a missing page or source, are each left out with a warning naming it, and the package is still made (${rBad.warnings?.length} warnings)`, said);
   const refused = await Promise.all([
     ask({ document: doc, layout: 'proposal-contract', parts: [{ document: 'this' }] }),
     ask({ document: doc, parts: [{ file: { ...plansFile, fileId: '../22222222-2222-4222-8222-222222222222/secret-b' } }] }),
+    ask({ document: doc, parts: [{ file: { ...plansFile, fileId: 'dropbox:id:abc/../secret' } }] }),
     ask({ document: doc, parts: [{ page: 'x', data: 'y' }] }),
     ask({ document: doc, parts: [] }),
     ask({ document: doc, layout: 'proposal-contract', numbering: false }),
   ]);
-  check(refused.every((r) => r.status === 400), `a request with a layout and parts, a file named by a path, a part naming two things, no parts, or numbering with a layout is refused (${refused.map((r) => r.status).join(', ')})`);
+  check(refused.every((r) => r.status === 400), `a request with a layout and parts, a file named by a path (stored or Dropbox), a part naming two things, no parts, or numbering with a layout is refused (${refused.map((r) => r.status).join(', ')})`);
   check((await ask({ document: doc, layout: 'no-such-layout' })).status === 404 && (await ask({ document: { kind: 'invoice', id: db.invoices[0].id }, layout: 'proposal-contract' })).status === 404, "a layout that isn't there, or isn't for the document's kind, gives not found");
   const unnumbered = await (await ask({ document: doc, parts: [{ page: 'cover-letter' }, { document: 'this' }], numbering: false })).json();
   check(!/Page \d+ of/.test(pdfText(stored(unnumbered.sha256)!.bytes) ?? 'Page 1 of'), 'with numbering off, no page is stamped');
@@ -621,6 +628,141 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const text2 = pdfText(stored(copy2.sha256)!.bytes) ?? '';
   check(copy1.fileId === `pdf-${copy1.sha256}` && copy2.fileId === `pdf-${copy2.sha256}` && copy1.sha256 !== copy2.sha256 && text1.includes(v1.name) && !text1.includes(v2.name) && text2.includes(v2.name) && !text2.includes(v1.name),
     `to: "<party>" makes a copy naming each vendor separately (${v1.name} vs ${v2.name}) with fileId pdf-<sha256>`);
+
+  // ---- Dropbox files in packages (F15) ----
+  const dbx = new FakeDropbox();
+  const dbxPdf = await PDFDocument.create({ updateMetadata: false });
+  const dbxFont = await dbxPdf.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= 2; i++) {
+    const p = dbxPdf.addPage([612, 792]);
+    p.drawText(`DROPBOX PLAN SHEET ${i}`, { x: 72, y: 700, size: 18, font: dbxFont });
+  }
+  const dbxPdfBytes = await dbxPdf.save();
+  const secretPdf = await PDFDocument.create({ updateMetadata: false });
+  secretPdf.addPage([612, 792]).drawText('TOP SECRET PAYROLL', { x: 72, y: 700, size: 18, font: await secretPdf.embedFont(StandardFonts.Helvetica) });
+  const secretPdfBytes = await secretPdf.save();
+  const dbxJpgBytes = new Uint8Array(fs.readFileSync('scripts/fixtures/photo.jpg'));
+  const dbxPngBytes = new Uint8Array(PNG.sync.write(png));
+  const dbxTxtBytes = new TextEncoder().encode('plain text not a pdf');
+  const acct = dbx.add({
+    account_id: 'dbid:AAOffice', name: 'Office Admin', email: 'office@example.com', rootNs: '1001', homeNs: '1001', homePath: '',
+    items: [
+      { tag: 'folder', id: 'id:jobs', path: '/Jobs' },
+      { tag: 'folder', id: 'id:job6', path: '/Jobs/Lincoln' },
+      { tag: 'file', id: 'id:dbx-plans', path: '/Jobs/Lincoln/Dropbox Plans.pdf', bytes: dbxPdfBytes },
+      { tag: 'file', id: 'id:dbx-photo', path: '/Jobs/Lincoln/Site Photo.jpg', bytes: dbxJpgBytes },
+      { tag: 'file', id: 'id:dbx-tile', path: '/Jobs/Lincoln/Tile Sample.png', bytes: dbxPngBytes },
+      { tag: 'file', id: 'id:dbx-notes', path: '/Jobs/Lincoln/Field Notes.txt', bytes: dbxTxtBytes },
+      { tag: 'folder', id: 'id:private', path: '/Private' },
+      { tag: 'file', id: 'id:secret', path: '/Private/Payroll.pdf', bytes: secretPdfBytes },
+    ],
+  });
+  const DBX_ENV: PdfEnv = { ...ENV, dropboxAppKey: dbx.key, dropboxAppSecret: dbx.secret, tokenKey: randomBytes(32).toString('base64') };
+  const askDbx = (body: unknown) =>
+    handlePdfRequest(new Request('http://app.test/api/pdf', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), DBX_ENV, signIn, { fetch: dbx.fetch, sleep: async () => {} });
+  const dbxFile = (id: string, name: string, type: string, size: number) => ({ fileId: `dropbox:${id}`, name, type, size, uploaded: '2026-11-29T10:00:00Z' });
+  const dbxPlansFile = dbxFile('id:dbx-plans', 'Dropbox Plans.pdf', 'application/pdf', dbxPdfBytes.length);
+  const dbxPhotoFile = dbxFile('id:dbx-photo', 'Site Photo.jpg', 'image/jpeg', dbxJpgBytes.length);
+  const dbxTileFile = dbxFile('id:dbx-tile', 'Tile Sample.png', 'image/png', dbxPngBytes.length);
+  const dbxNotesFile = dbxFile('id:dbx-notes', 'Field Notes.txt', 'text/plain', dbxTxtBytes.length);
+  const dbxSecretFile = dbxFile('id:secret', 'Payroll.pdf', 'application/pdf', secretPdfBytes.length);
+  const dbxMissingFile = dbxFile('id:does-not-exist', 'Missing Plans.pdf', 'application/pdf', 100);
+
+  // Before Dropbox is connected: stops with 409 naming the file
+  const notConn = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxPlansFile }] });
+  const notConnBody = await notConn.json();
+  check(notConn.status === 409 && notConnBody.error === 'not_connected' && /Dropbox Plans\.pdf/.test(notConnBody.error_description),
+    `before Dropbox is connected, a package with a Dropbox file stops with 409 naming the file ("${notConnBody.error_description}")`);
+
+  // Connect Dropbox and pick /Jobs as the chosen root, through the real Files service
+  fake.by = 'u-dana';
+  fake.roles.set(`${A.id}:u-dana`, 'owner');
+  const askFilesApi = (body: unknown) =>
+    handleFilesRequest(new Request('https://app.buildtrack.run/api/files', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }), DBX_ENV, { signIn, fetch: dbx.fetch, sleep: async () => {} });
+  const startUrl = (await (await askFilesApi({ op: 'start' })).json()).url;
+  const authRes = dbx.authorize(startUrl, acct.account_id);
+  if (!('redirect' in authRes)) throw new Error(authRes.error);
+  const backUrl = new URL(onward(authRes.redirect));
+  const finRes = await askFilesApi({ op: 'finish', code: backUrl.searchParams.get('code'), state: backUrl.searchParams.get('state') });
+  const rootsRes = await askFilesApi({ op: 'roots', roots: { jobs: 'id:jobs' } });
+  check(finRes.status === 200 && rootsRes.status === 200, 'Dropbox connects and sets /Jobs as the chosen root for the PDF tests');
+
+  // Linked Dropbox PDF + JPEG + PNG merged and numbered
+  const resDbx = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxPlansFile }, { file: dbxPhotoFile }, { file: dbxTileFile }] });
+  const rDbx = await resDbx.json();
+  const fDbx = rDbx.sha256 ? stored(rDbx.sha256)?.bytes : undefined;
+  const expectedDbxPages = single.pages + 2 + 1 + 1;
+  const dbxStamps = fDbx ? Array.from({ length: expectedDbxPages }, (_, i) => new RegExp(`Page ${i + 1} of ${expectedDbxPages}`).test(pageText(fDbx, i + 1))) : [];
+  const dbxSheet1 = fDbx ? pageText(fDbx, single.pages + 1) : '';
+  const dbxSheet2 = fDbx ? pageText(fDbx, single.pages + 2) : '';
+  check(resDbx.status === 200 && fDbx && rDbx.pages === expectedDbxPages && pdfPages(fDbx) === expectedDbxPages && dbxStamps.every(Boolean) && /DROPBOX PLAN SHEET 1/.test(dbxSheet1) && /DROPBOX PLAN SHEET 2/.test(dbxSheet2) && !rDbx.warnings.length,
+    `a linked Dropbox PDF and two Dropbox images (JPEG + PNG) are merged into a package (${expectedDbxPages} pages) and stamped "Page N of ${expectedDbxPages}" on every page`, `${resDbx.status} ${JSON.stringify(rDbx).slice(0, 300)}`);
+
+  // File outside the chosen roots is refused (403), never downloaded, and no bytes leak
+  const callsBeforeOut = dbx.calls.length;
+  const objsBeforeOut = fake.objects.size;
+  const resOut = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxSecretFile }] });
+  const outText = await resOut.text();
+  const downloadedOutside = dbx.calls.slice(callsBeforeOut).some((c) => c.route === 'files/download');
+  check(resOut.status === 403 && !downloadedOutside && fake.objects.size === objsBeforeOut && !outText.includes('TOP SECRET') && !outText.includes('/Private'),
+    `a Dropbox file outside the chosen roots is refused (403), never downloaded, stores nothing and leaks nothing`, `${resOut.status} ${outText}`);
+
+  // File moved outside the chosen roots between lookup and download is still refused (403) and its bytes discarded
+  let movedOut = false;
+  dbx.intercept = (c) => {
+    if (c.route === 'files/download' && !movedOut) {
+      movedOut = true;
+      dbx.move(acct, '/Jobs/Lincoln/Dropbox Plans.pdf', '/Private/Dropbox Plans.pdf');
+    }
+    return undefined;
+  };
+  const resRaced = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxPlansFile }] });
+  dbx.intercept = undefined;
+  dbx.move(acct, '/Private/Dropbox Plans.pdf', '/Jobs/Lincoln/Dropbox Plans.pdf');
+  check(movedOut && resRaced.status === 403, `a Dropbox file moved outside the chosen roots during download is still refused (403) and its bytes discarded`);
+
+  // Missing Dropbox file stops the download with an error naming the file
+  const resMiss = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxMissingFile }] });
+  const missBody = await resMiss.json();
+  check(resMiss.status === 403 && /Missing Plans\.pdf/.test(missBody.error_description),
+    `a missing Dropbox file stops the download (${resMiss.status}) naming the file ("${missBody.error_description}")`);
+
+  // Non-PDF/JPEG/PNG Dropbox file is refused with a clear reason naming the file
+  const resUnsupported = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxNotesFile }] });
+  const unsupBody = await resUnsupported.json();
+  check(resUnsupported.status === 422 && unsupBody.error === 'unsupported_file' && /Field Notes\.txt/.test(unsupBody.error_description) && /PDF, JPEG or PNG/.test(unsupBody.error_description),
+    `a Dropbox file that isn't a PDF/JPEG/PNG is refused (422) naming the file ("${unsupBody.error_description}")`);
+
+  // Package marked as sent keeps its stored PDF pages even after the Dropbox files are deleted
+  const pkgCtx: PackageContext = { kinds, sources: dataSources(PLUGIN_BASES), files: [] };
+  const propRef = documentRefs(db, kinds, { jobId: proposal.jobId }).find((r) => r.id === proposal.id)!;
+  const sentAt = '2026-11-29T14:00:00.000Z';
+  let draftDb = customize(db as DocumentsDb, pkgCtx, propRef, undefined, 'pk-dbx-sent', sentAt);
+  draftDb = addPart(draftDb, pkgCtx, 'pk-dbx-sent', { file: dbxPlansFile });
+  draftDb = addPart(draftDb, pkgCtx, 'pk-dbx-sent', { file: dbxPhotoFile });
+  const draftPkg = draftDb.packages.find((p) => p.id === 'pk-dbx-sent')!;
+  const recipient = draftPkg.to[0];
+  const sentRes = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxPlansFile }, { file: dbxPhotoFile }], to: recipient });
+  const sentReply = await sentRes.json();
+  const snap = makeSnapshot(draftDb, pkgCtx, draftPkg, STANDARD, true);
+  const sentDb = sendPackage(draftDb, pkgCtx, 'pk-dbx-sent', {
+    at: sentAt,
+    by: 'u1',
+    bundle: 'standard',
+    copies: [{ to: recipient, pdf: { fileId: sentReply.fileId, name: sentReply.name, type: 'application/pdf', size: sentReply.bytes, uploaded: sentAt } }],
+    snapshot: { fileId: 'fsnap-dbx', name: 'snap.json', type: 'application/json', size: 100, uploaded: sentAt },
+  });
+  const sentPkg = sentDb.packages.find((p) => p.id === 'pk-dbx-sent')!;
+  // Delete the Dropbox files now
+  dbx.remove(acct, '/Jobs/Lincoln/Dropbox Plans.pdf');
+  dbx.remove(acct, '/Jobs/Lincoln/Site Photo.jpg');
+  const afterDel = await askDbx({ document: doc, parts: [{ document: 'this' }, { file: dbxPlansFile }, { file: dbxPhotoFile }] });
+  const keptPdf = fake.objects.get(`files/${A.id}/${sentPkg.sent!.copies[0].pdf!.fileId}`)?.bytes;
+  const keptText = keptPdf ? pdfText(keptPdf) ?? '' : '';
+  const drawnSnap = drawSnapshot(snap, recipient, STANDARD);
+  check(sentRes.status === 200 && afterDel.status === 403 && !!keptPdf && pdfPages(keptPdf) === single.pages + 3 && keptText.includes('DROPBOX PLAN SHEET 1') && keptText.includes('DROPBOX PLAN SHEET 2') && drawnSnap.every((p) => p.drawn),
+    `a package marked as sent keeps its stored PDF (${keptPdf ? pdfPages(keptPdf) : 0} pages, including the Dropbox plan sheets) and snapshot even after the files are deleted in Dropbox`);
+  check(dbx.deleteCalls.length === 0, 'the PDF function never calls any Dropbox delete route');
 }
 
 // ---- Layouts in a company's templates ----
@@ -756,6 +898,7 @@ execFileSync(process.execPath, ['scripts/build-agent.mjs'], { stdio: 'ignore' })
 const agentBundle = fs.readFileSync('api/_agent.mjs', 'utf8');
 const pdfBundle = fs.readFileSync('api/_pdf.mjs', 'utf8');
 check(!/puppeteer|chromium|pdf-lib/i.test(agentBundle) && /puppeteer-core/.test(pdfBundle) && /@cantoo\/pdf-lib/.test(pdfBundle), `api/_agent.mjs (${agentBundle.length.toLocaleString()} bytes) contains neither puppeteer, chromium nor pdf-lib; api/_pdf.mjs does`);
+check(!DROPBOX_DELETE.test(pdfBundle), 'api/_pdf.mjs names no Dropbox delete endpoint');
 
 const timing = logged.map((l) => JSON.parse(l)).at(-1);
 log(`  the function's log line: ${JSON.stringify(timing)}`);

@@ -63,8 +63,8 @@
 // It refuses (and records) any route that deletes, so a test notices one at once.
 import { createHash, randomBytes } from 'node:crypto';
 
-/** `path` is from the account's root namespace, e.g. '/Jobs/2243 Lincoln'. A file has a size (1024 unless given), a modified time and a content hash (a stand-in unless it was uploaded); `unmounted` gives it a null path, as Dropbox does for an item that isn't mounted. */
-export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string; size?: number; modified?: string; unmounted?: boolean; hash?: string }
+/** `path` is from the account's root namespace, e.g. '/Jobs/2243 Lincoln'. A file has a size (1024 unless given), a modified time, optional real `bytes` (returned by `files/download` and temporary links) and a content hash (a stand-in unless it was uploaded); `unmounted` gives it a null path, as Dropbox does for an item that isn't mounted. */
+export interface FakeItem { tag: 'folder' | 'file'; id: string; path: string; size?: number; modified?: string; unmounted?: boolean; hash?: string; bytes?: Uint8Array }
 
 export interface FakeAccount {
   account_id: string;
@@ -89,9 +89,12 @@ interface Feed { account: string; root: string | null; folder: string; snapshot:
 const API = 'https://api.dropboxapi.com';
 const CONTENT = 'https://content.dropboxapi.com';
 /** The routes BuildTrack calls on the content host; every other route is on the API host. */
-const ON_CONTENT = new Set(['files/get_thumbnail_batch', 'files/upload_session/start', 'files/upload_session/append_v2', 'files/upload_session/finish']);
+const ON_CONTENT = new Set(['files/download', 'files/get_thumbnail_batch', 'files/upload_session/start', 'files/upload_session/append_v2', 'files/upload_session/finish']);
 /** Of those, the content-upload routes: arguments in Dropbox-API-Arg, bytes in the body. */
 const CONTENT_UPLOAD = new Set(['files/upload_session/start', 'files/upload_session/append_v2', 'files/upload_session/finish']);
+/** Content-download routes: arguments in Dropbox-API-Arg, bytes in the response body, metadata in Dropbox-API-Result. */
+const CONTENT_DOWNLOAD = new Set(['files/download']);
+const headerJson = (v: unknown) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 /** "A single request should not upload more than 150 MiB" (upload_session/start, append_v2, finish); inferred for a temporary upload link. */
 const CALL_MAX = 150 * 1024 * 1024;
 const BLOCK = 4 * 1024 * 1024;
@@ -349,9 +352,10 @@ export class FakeDropbox {
 
     // RPC routes: JSON in, JSON out. No arguments: no body (or `null`) and no Content-Type.
     // Content-upload routes: JSON in Dropbox-API-Arg, bytes in the body.
+    // Content-download routes: JSON in Dropbox-API-Arg, bytes in the response, metadata in Dropbox-API-Result.
     let args: Record<string, unknown> | null = null;
-    if (CONTENT_UPLOAD.has(route)) {
-      if (!/^(application\/octet-stream|text\/plain; charset=dropbox-cors-hack)/.test(headers['content-type'] ?? '')) {
+    if (CONTENT_UPLOAD.has(route) || CONTENT_DOWNLOAD.has(route)) {
+      if (CONTENT_UPLOAD.has(route) && !/^(application\/octet-stream|text\/plain; charset=dropbox-cors-hack)/.test(headers['content-type'] ?? '')) {
         return text(400, `Error in call to API function "${route}": Bad HTTP "Content-Type" header: "${headers['content-type'] ?? ''}".  Expecting one of "application/octet-stream", "text/plain; charset=dropbox-cors-hack".`);
       }
       const arg = headers['dropbox-api-arg'];
@@ -500,6 +504,18 @@ export class FakeDropbox {
           else results.push({ '.tag': 'success', metadata: this.fileMetadata(account, root, item), thumbnail: picture(item.id) });
         }
         return json(200, { entries: results });
+      }
+      case 'files/download': {
+        const bad = this.badArgs(route, args, { path: 'string' }, ['path']);
+        if (bad) return bad;
+        const item = this.find(account, root, String(args!.path));
+        if (!item) return notFound();
+        if (item.tag !== 'file') return routeError('path/not_file', { '.tag': 'path', path: { '.tag': 'not_file' } });
+        const meta = this.fileMetadata(account, root, item);
+        return new Response(this.itemBytes(item), {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream', 'dropbox-api-result': headerJson(meta) },
+        });
       }
       case 'files/get_temporary_link': {
         const bad = this.badArgs(route, args, { path: 'string' }, ['path']);
@@ -798,14 +814,23 @@ export class FakeDropbox {
     return { '.tag': 'folder', name: path.split('/').pop()!, id: i.id, path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path };
   }
 
-  /** files.FileMetadata: untagged, as get_temporary_link and get_thumbnail_batch return it. */
+  /** files.FileMetadata: untagged, as get_temporary_link, get_thumbnail_batch and download return it. */
   private fileMetadata(a: FakeAccount, root: string | null, i: FakeItem) {
     const path = this.seen(a, root, i)!;
     const modified = i.modified ?? '2026-11-01T00:00:00Z';
     return {
-      name: path.split('/').pop()!, id: i.id, client_modified: modified, server_modified: modified, rev: '0123456789abcdef', size: i.size ?? 1024,
+      name: path.split('/').pop()!, id: i.id, client_modified: modified, server_modified: modified, rev: '0123456789abcdef', size: i.size ?? i.bytes?.length ?? 1024,
       path_lower: i.unmounted ? null : path.toLowerCase(), path_display: i.unmounted ? null : path, is_downloadable: true, ...(this.omitContentHash ? {} : { content_hash: i.hash ?? '0'.repeat(64) }),
     };
+  }
+
+  /** A file's bytes: its stored `bytes` when given, else a stand-in JPEG, PDF or text matching its name. */
+  private itemBytes(item: FakeItem): Uint8Array<ArrayBuffer> {
+    if (item.bytes) return new Uint8Array(item.bytes);
+    const name = item.path.split('/').pop()!;
+    if (THUMBNAIL_TYPES.test(name)) return new Uint8Array(Buffer.from(picture(item.id), 'base64'));
+    if (/\.pdf$/i.test(name)) return new Uint8Array(Buffer.from(pdf(name)));
+    return new Uint8Array(Buffer.from(`${name}: a stand-in for the file's bytes.`));
   }
 
   /** Answers a temporary link (as Dropbox's download host does): the file's bytes, or 410 once it has expired. */
@@ -816,6 +841,7 @@ export class FakeDropbox {
     if (!held || !item) return text(404, 'Not found');
     if (held.expiresAt <= this.now()) return text(410, 'Gone');
     const name = item.path.split('/').pop()!;
+    if (item.bytes) return new Response(new Uint8Array(item.bytes), { headers: { 'content-type': 'application/octet-stream' } });
     if (THUMBNAIL_TYPES.test(name)) return new Response(new Uint8Array(Buffer.from(picture(item.id), 'base64')).buffer, { headers: { 'content-type': 'image/jpeg' } });
     if (/\.pdf$/i.test(name)) return new Response(pdf(name), { headers: { 'content-type': 'application/pdf' } });
     return text(200, `${name}: a stand-in for the file's bytes.`);

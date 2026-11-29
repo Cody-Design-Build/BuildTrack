@@ -52,6 +52,17 @@ On a bill, a bid package or a bid, **Link from Files** sits beside Attach files 
 
 A proposal's signed copy is always uploaded, never linked. It is the record of what the customer agreed to, and a Dropbox file can be changed, replaced or deleted by anyone with access to it there. A signed copy that holds a linked file anyway (written by hand or by an early build) still shows its name, reads "In Dropbox" and opens from Dropbox.
 
+### Dropbox files in packages
+
+A draft package can include PDF, JPEG and PNG files from Dropbox alongside the job's documents, pages and stored files. On the package page, **Add a part** lists linked Dropbox attachments already on the job's records, and **Add from Dropbox** opens the Dropbox picker starting in the job's Dropbox folder (when it has one) with quick access to files linked to the job, all chosen folders and search.
+
+When the package PDF is made (`/api/pdf`, `src/documents/server/http.ts`), each linked file is fetched by its Dropbox id (`files/download`) through `src/files-server/download.ts`, confined to the company's chosen folders both before and after downloading:
+
+- PDFs are appended (owner-password PDFs included) and JPEG and PNG images become Letter pages, all stamped "Page N of M" with the rest of the package.
+- A file outside the chosen folders or missing in Dropbox stops the download (403) naming the file, without downloading bytes of an outside file or revealing what lies outside.
+- A Dropbox file that isn't a PDF, JPEG or PNG stops the download (422) with a reason naming the file.
+- **Mark as sent** freezes the full merged PDF (including pages from Dropbox files) into BuildTrack's own `files` bucket, so opening or downloading the sent package keeps those pages unchanged even if the original file is later renamed or deleted in Dropbox.
+
 ### Fresh names: renames, moves and deletes
 
 People rename, move and delete files in Dropbox, and save files anew. When someone opens Files or a job's Files tab, the app asks `/api/files` for `changes` with every tagged or linked Dropbox file (its id, the path it was last seen at, and whether it is marked missing), the ones on screen first, and writes what came back with `applyChanges` (`src/plugins/files/files.ts`) through the normal store. At most once a minute per company in a browser, and never in a browser-only run. `applyChanges` writes only facts that changed, never tags or links, so the same answer applied twice, or by two people at once, writes nothing the second time.

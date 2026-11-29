@@ -119,32 +119,27 @@ export function readJson<T>(where: string, text: string): T {
 export const headerJson = (v: unknown) => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /**
- * Calls an RPC route (`files/list_folder`) with JSON arguments and returns its JSON result.
- * `args` undefined sends no body, as Dropbox's examples do for routes that take none. `host` is
- * CONTENT for the RPC routes Dropbox serves there (files/get_thumbnail_batch). With `bytes` it calls
- * a content-upload route instead (files/upload_session/append_v2, on CONTENT): the arguments go in
- * Dropbox-API-Arg and the body is the bytes.
+ * Sends one request to Dropbox (`${host}/2/${route}`), adding the bearer token and team-space
+ * path-root header, refreshing an expired access token once, updating a moved team root once,
+ * waiting out a short Retry-After once, and turning Dropbox's errors into DropboxError.
  */
-export async function call<T>(s: Session, route: string, args?: unknown, host = API, bytes?: Uint8Array): Promise<T> {
+async function send(s: Session, route: string, host: string, headersFor: (token: string) => Record<string, string>, body?: BodyInit): Promise<Response> {
   let refreshed = false;
   let waited = false;
   let rerooted = false;
   for (;;) {
     const token = await accessToken(s);
-    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
-    if (bytes) Object.assign(headers, { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(args ?? {}) });
-    else if (args !== undefined) headers['content-type'] = 'application/json';
+    const headers = headersFor(token);
     if (s.root) headers['dropbox-api-path-root'] = JSON.stringify({ '.tag': 'root', root: s.root });
-    const sent: BodyInit | undefined = bytes ? (bytes as Uint8Array<ArrayBuffer>) : args !== undefined ? JSON.stringify(args) : undefined;
     let res: Response;
     try {
-      res = await s.app.fetch(`${host}/2/${route}`, { method: 'POST', headers, ...(sent !== undefined ? { body: sent } : {}) });
+      res = await s.app.fetch(`${host}/2/${route}`, { method: 'POST', headers, ...(body !== undefined ? { body } : {}) });
     } catch {
       throw new DropboxError('unavailable', UNREACHABLE);
     }
-    if (res.ok) return readJson<T>(route, await res.text());
-    const { body, text } = await readError(res);
-    const tag = body.error?.['.tag'] ?? '';
+    if (res.ok) return res;
+    const { body: err, text } = await readError(res);
+    const tag = err.error?.['.tag'] ?? '';
     if (res.status === 401 && (tag === 'expired_access_token' || tag === 'invalid_access_token')) {
       // a held token Dropbox no longer takes: refresh once. If the refresh token is revoked, the
       // refresh says invalid_grant (auth); a fresh token Dropbox still refuses means the same.
@@ -153,11 +148,11 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
       forget(s.cacheKey);
       continue;
     }
-    if (res.status === 422 && tag === 'invalid_root' && body.error?.invalid_root?.root_namespace_id && !rerooted) {
+    if (res.status === 422 && tag === 'invalid_root' && err.error?.invalid_root?.root_namespace_id && !rerooted) {
       // the account's team space changed (it joined a team, or the team moved to a team space):
       // Dropbox says the new root, and folder ids still work under it
       rerooted = true;
-      s.root = body.error.invalid_root.root_namespace_id;
+      s.root = err.error.invalid_root.root_namespace_id;
       roots.set(s.cacheKey, s.root);
       continue;
     }
@@ -171,15 +166,52 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
       throw busy(seconds);
     }
     // nothing at that id or path is an answer about it, not a fault, so it isn't logged
-    const summary = body.error_summary ?? '';
+    const summary = err.error_summary ?? '';
     if (res.status === 409 && /^(path|path_lookup)\/not_found/.test(summary)) {
-      throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.', summary);
+      throw new DropboxError('not_found', userMessage(err) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.', summary);
     }
     // nor is a folder already there when one is made: its maker adopts it
     if (!(res.status === 409 && route === 'files/create_folder_v2' && summary.startsWith('path/conflict/folder'))) logDropbox(route, res.status, text);
     if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
-    throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, summary, body.error);
+    throw new DropboxError('refused', userMessage(err) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, summary, err.error);
   }
+}
+
+/**
+ * Calls an RPC route (`files/list_folder`) with JSON arguments and returns its JSON result.
+ * `args` undefined sends no body, as Dropbox's examples do for routes that take none. `host` is
+ * CONTENT for the RPC routes Dropbox serves there (files/get_thumbnail_batch). With `bytes` it calls
+ * a content-upload route instead (files/upload_session/append_v2, on CONTENT): the arguments go in
+ * Dropbox-API-Arg and the body is the bytes.
+ */
+export async function call<T>(s: Session, route: string, args?: unknown, host = API, bytes?: Uint8Array): Promise<T> {
+  const sent: BodyInit | undefined = bytes ? (bytes as Uint8Array<ArrayBuffer>) : args !== undefined ? JSON.stringify(args) : undefined;
+  const res = await send(s, route, host, (token) => {
+    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+    if (bytes) Object.assign(headers, { 'content-type': 'application/octet-stream', 'dropbox-api-arg': headerJson(args ?? {}) });
+    else if (args !== undefined) headers['content-type'] = 'application/json';
+    return headers;
+  }, sent);
+  return readJson<T>(route, await res.text());
+}
+
+/**
+ * Downloads a file by id (`id:…`) from Dropbox's content host (`files/download`), returning its
+ * bytes and the file metadata from the Dropbox-API-Result header. Callers confine the id to the
+ * company's chosen folders before and after downloading (./download.ts).
+ */
+export async function download<M>(s: Session, id: string): Promise<{ bytes: Uint8Array; meta: M }> {
+  const res = await send(s, 'files/download', CONTENT, (token) => ({
+    authorization: `Bearer ${token}`,
+    'dropbox-api-arg': headerJson({ path: id }),
+  }));
+  const result = res.headers.get('dropbox-api-result') ?? '';
+  const meta = readJson<M>('files/download', result);
+  if (!meta || typeof meta !== 'object') {
+    logDropbox('files/download', 200, result);
+    throw new DropboxError('unavailable', UNREADABLE);
+  }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), meta };
 }
 
 /**

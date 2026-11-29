@@ -91,7 +91,8 @@ function whyNotPart(db: D, ctx: PackageContext, pkg: DocPackage, part: PartSpec)
   }
   if ('data' in part) return ctx.sources.some((s) => s.id === part.data) ? '' : `No feature that's on offers the data "${part.data}".`;
   if ('file' in part) {
-    if (isLinked(part.file.fileId)) return `${part.file.name} is kept in Dropbox, and files from Dropbox can't go in a package yet.`;
+    // Dropbox files are fetched by id from the company's chosen folders on the server (confined there).
+    if (isLinked(part.file.fileId)) return /^dropbox:id:[\w-]+$/.test(part.file.fileId) ? '' : `${part.file.name} isn't a valid Dropbox file id.`;
     if (!sameJobFile(ctx, pkg.jobId, part.file.fileId)) return `${part.file.name} isn't a file of this job's records: a package's parts come from one job.`;
   }
   return '';
@@ -348,9 +349,9 @@ export interface PackagePartState {
 /**
  * Where a package's pages are drawn (its job, with the document it's about) and each of its parts
  * found, in order. A part that can't be found (a document deleted or of another job, a source whose
- * feature is off, a file kept in Dropbox) is left out with a warning, so the rest still draws; a file
- * no record of the job holds any more is warned about. `warnings` are the package's own: its job or
- * document gone.
+ * feature is off) is left out with a warning, so the rest still draws; a stored file no record of
+ * the job holds any more is warned about. `warnings` are the package's own: its job or document
+ * gone.
  */
 export function resolvePackage(db: D, ctx: PackageContext, pkg: DocPackage): { at: DataAt; parts: PackagePartState[]; warnings: string[] } {
   const warnings: string[] = [];
