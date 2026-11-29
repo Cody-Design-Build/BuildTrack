@@ -97,10 +97,10 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
 
   const add = (key: string) => {
     const item = options.flatMap((g) => g.items).find((i) => i.key === key);
-    if (item) update((d) => addPart(d, ctx, pkg.id, item.part, now()));
+    if (item) update((d) => addPart(d, ctx, pkg.id, item.part));
   };
   const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
-  const remove = (partId: string) => update((d) => removePart(d, ctx, partId, now()));
+  const remove = (partId: string) => update((d) => removePart(d, ctx, partId));
   const startFrom = (name: string) => {
     const l = layouts.find((x) => x.name === name);
     if (!l || (parts.length && !confirm(`Replace the ${parts.length} parts of ${pkg.name} with ${l.label}'s?`))) return;

@@ -66,10 +66,10 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   const part = { document: { kind: 'proposal', id: otherJob.id } };
   const why = whyNotAddPart(made, ctx, 'pk-test', part);
   check('a part from another job is refused with a reason', why === `${otherJob.name} is for another job: a package's parts come from one job.`, why);
-  check('… and addPart changes nothing', addPart(made, ctx, 'pk-test', part, at) === made);
+  check('… and addPart changes nothing', addPart(made, ctx, 'pk-test', part) === made);
   const fileWhy = whyNotAddPart(made, ctx, 'pk-test', { file: elsewhere });
   check('a file of another job\'s records is refused', fileWhy.includes("isn't a file of this job's records"), fileWhy);
-  check('a file of this job\'s records (fileUses/v1) is added', partsOf(addPart(made, ctx, 'pk-test', { file: plans }, at), 'pk-test').length === 4);
+  check('a file of this job\'s records (fileUses/v1) is added', partsOf(addPart(made, ctx, 'pk-test', { file: plans }), 'pk-test').length === 4);
   check('a file kept in Dropbox is refused, for now', whyNotAddPart(made, ctx, 'pk-test', { file: file('dropbox:id:abc', 'Photo.jpg') }).includes('Dropbox'));
   check('a package about another job\'s document is refused', whyNotNewPackage(db, ctx, { id: 'x', jobId: 'j2', about: { kind: 'proposal', id: otherJob.id }, by: 'u1', at }).includes('for another job'));
   const noBids = { ...ctx, kinds: kinds.filter((k) => k.id !== 'bid-package') };
@@ -81,12 +81,12 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   check('a data page whose source no feature that\'s on offers is refused', whyNotAddPart(made, { ...ctx, sources: [] }, 'pk-test', { data: 'job_summary' }).includes('job_summary'));
   check('{"document": "this"} needs a package about a document', whyNotAddPart(newPackage(db, ctx, { id: 'pk-j', jobId: 'j2', by: 'u1', at }), ctx, 'pk-j', { document: 'this' }).includes("isn't about one document"));
   const sent = { ...made, packages: made.packages.map((p) => (p.id === 'pk-test' ? { ...p, status: 'Sent' as const } : p)) };
-  check('a sent package refuses addPart', whyNotAddPart(sent, ctx, 'pk-test', { data: 'job_summary' }).includes("was sent, so it can't change") && addPart(sent, ctx, 'pk-test', { data: 'job_summary' }, at) === sent);
+  check('a sent package refuses addPart', whyNotAddPart(sent, ctx, 'pk-test', { data: 'job_summary' }).includes("was sent, so it can't change") && addPart(sent, ctx, 'pk-test', { data: 'job_summary' }) === sent);
 }
 
 // ---- moving a part changes only its place ----
 {
-  const withSummary = addPart(made, ctx, 'pk-test', { data: 'job_summary' }, at, 'pp-summary');
+  const withSummary = addPart(made, ctx, 'pk-test', { data: 'job_summary' }, 'pp-summary');
   const before = withSummary as unknown as AnyDb;
   const moved = movePart(withSummary, 'pp-summary', 0);
   check('the moved part is first, the rest in their order', partsOf(moved, 'pk-test').map((p) => p.id)[0] === 'pp-summary'
@@ -103,7 +103,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
 
 // ---- deleting a package deletes its parts ----
 {
-  const two = addPart(made, ctx, 'pk-test', { data: 'job_summary' }, at);
+  const two = addPart(made, ctx, 'pk-test', { data: 'job_summary' });
   const gone = deletePackage(two, 'pk-test');
   check('deleting a package deletes it and its parts', !gone.packages.some((p) => p.id === 'pk-test') && !gone.packageParts.some((p) => p.packageId === 'pk-test'));
   check('… and leaves other packages\' parts', gone.packageParts.length === db.packageParts.length && gone.packages.length === db.packages.length);
@@ -127,11 +127,11 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
 
 // ---- a part or document that's gone ----
 {
-  const withDoc = addPart(newPackage(db, ctx, { id: 'pk-g', jobId: 'j2', by: 'u1', at }), ctx, 'pk-g', { document: { kind: 'proposal', id: 'bud-j2' } }, at);
+  const withDoc = addPart(newPackage(db, ctx, { id: 'pk-g', jobId: 'j2', by: 'u1', at }), ctx, 'pk-g', { document: { kind: 'proposal', id: 'bud-j2' } });
   const deleted = { ...withDoc, budgets: withDoc.budgets.filter((b) => b.id !== 'bud-j2') };
   const drawn = drawPackage(deleted, ctx, deleted.packages.find((p) => p.id === 'pk-g')!, STANDARD);
   check('a deleted document shows as a warning on its part, which can still be removed', !drawn.parts[0].drawn && drawn.parts[0].warnings[0].includes("left out")
-    && partsOf(removePart(deleted, ctx, drawn.parts[0].record.id, at), 'pk-g').length === 0, drawn.parts[0].warnings);
+    && partsOf(removePart(deleted, ctx, drawn.parts[0].record.id), 'pk-g').length === 0, drawn.parts[0].warnings);
   const noJob = { ...made, jobs: made.jobs.filter((j) => j.id !== 'j2') };
   check('a package whose job was deleted still draws, saying so', drawPackage(noJob, ctx, noJob.packages.find((p) => p.id === 'pk-test')!, STANDARD).warnings[0]?.includes('job this package is for was deleted'));
 }
@@ -143,7 +143,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
     && JSON.stringify(ask.parts) === JSON.stringify([{ page: 'cover-letter' }, { document: { kind: 'proposal', id: 'bud-j2' } }, { page: 'construction-agreement' }]), ask);
   const empty = newPackage(db, ctx, { id: 'pk-e', jobId: 'j2', by: 'u1', at });
   check('an empty draft has nothing to download, and says so', packageAsk(empty, ctx, empty.packages.find((p) => p.id === 'pk-e')!, true) === 'Add a part to download the package.');
-  const pages = addPart(empty, ctx, 'pk-e', { data: 'job_summary' }, at);
+  const pages = addPart(empty, ctx, 'pk-e', { data: 'job_summary' });
   check('a draft with no document says to add one', String(packageAsk(pages, ctx, pages.packages.find((p) => p.id === 'pk-e')!, true)).includes("Add one of the job's documents"));
 }
 

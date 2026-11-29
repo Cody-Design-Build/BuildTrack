@@ -1,6 +1,12 @@
 import { definePluginBase } from '../sdk';
 import { samplePackages } from './sample';
-import type { DocumentsDb } from './types';
+import { nameAsWords, type PartSpec } from '../../core/documents/package';
+import type { DocumentsDb, PackagePart } from './types';
+
+/** A part in a few words for history, without the features' lists of kinds and sources (the rules' partName has them). */
+const partWords = (part: PartSpec) =>
+  'document' in part ? (part.document === 'this' ? 'the document it goes with' : `a ${nameAsWords(part.document.kind).toLowerCase()}`)
+    : 'data' in part ? nameAsWords(part.data.replace(/_/g, '-')) : 'page' in part ? nameAsWords(part.page) : 'text' in part ? part.title : part.file.name;
 
 // The screens for documents: Download PDF on a document's page, draft packages (the Packages list
 // and the package page) and Settings → Document templates (the kit, uploading a company's own
@@ -19,6 +25,14 @@ export default definePluginBase<DocumentsDb>({
     { key: 'packageParts', label: 'package parts', what: 'The parts of each package, in order: a document of the job, a data page, a written or one-off page, or a file of the job', after: 'packages' },
   ],
   sample: samplePackages,
+  // a part has no name of its own: say what was added to or removed from which package
+  describe: (e, db) => {
+    if (e.collection !== 'packageParts' || e.op === 'update') return undefined;
+    const { packageId, part } = (e.after ?? e.before) as PackagePart;
+    const pkg = db.packages.find((p) => p.id === packageId);
+    const name = partWords(part);
+    return e.op === 'insert' ? `Added ${name} to ${pkg?.name ?? 'a package'}` : `Removed ${name} from ${pkg?.name ?? 'a package'}`;
+  },
   // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it
   filesInUse: (db) => db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
   removeParty: (db, id) => (db.packages.some((p) => p.to.includes(id)) ? { ...db, packages: db.packages.map((p) => (p.to.includes(id) ? { ...p, to: p.to.filter((x) => x !== id) } : p)) } : db),

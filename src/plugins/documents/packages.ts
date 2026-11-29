@@ -143,8 +143,6 @@ export function newPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, input: New
   return describedAs({ ...db, packages: [...db.packages, pkg] }, `Created package ${pkg.name}`);
 }
 
-const touched = (db: D, packageId: string, at: string): D['packages'] => db.packages.map((p) => (p.id === packageId ? { ...p, updated: at } : p));
-
 /** Why `part` can't be added to the draft. */
 export function whyNotAddPart(db: D, ctx: PackageContext, packageId: string, part: PartSpec): string {
   const locked = whyNotEditPackage(db, packageId);
@@ -154,12 +152,15 @@ export function whyNotAddPart(db: D, ctx: PackageContext, packageId: string, par
   return whyNotPart(db, ctx, pkg, part);
 }
 
-/** Adds a part at the end of the draft. `id` is the new part's (a caller that needs it chooses it). */
-export function addPart(db: D, ctx: PackageContext, packageId: string, part: PartSpec, at: string, id = `pp${Math.random().toString(36).slice(2, 9)}`): D {
+/**
+ * Adds a part at the end of the draft. `id` is the new part's (a caller that needs it chooses it).
+ * Only the part is written, so two people adding parts at once never touch the same record.
+ */
+export function addPart(db: D, ctx: PackageContext, packageId: string, part: PartSpec, id = `pp${Math.random().toString(36).slice(2, 9)}`): D {
   if (whyNotAddPart(db, ctx, packageId, part) || db.packageParts.some((p) => p.id === id)) return db;
   const pkg = packageOf(db, packageId)!;
   return describedAs(
-    { ...db, packages: touched(db, packageId, at), packageParts: [...db.packageParts, { id, packageId, part }] },
+    { ...db, packageParts: [...db.packageParts, { id, packageId, part }] },
     `Added ${partName(db, ctx, pkg, part)} to ${pkg.name}`,
   );
 }
@@ -171,12 +172,12 @@ export function whyNotRemovePart(db: D, partId: string): string {
 }
 
 /** Takes a part out of its draft. */
-export function removePart(db: D, ctx: Pick<PackageContext, 'kinds' | 'sources'>, partId: string, at: string): D {
+export function removePart(db: D, ctx: Pick<PackageContext, 'kinds' | 'sources'>, partId: string): D {
   if (whyNotRemovePart(db, partId)) return db;
   const part = db.packageParts.find((p) => p.id === partId)!;
   const pkg = packageOf(db, part.packageId)!;
   return describedAs(
-    { ...db, packages: touched(db, pkg.id, at), packageParts: db.packageParts.filter((p) => p.id !== partId) },
+    { ...db, packageParts: db.packageParts.filter((p) => p.id !== partId) },
     `Removed ${partName(db, ctx, pkg, part.part)} from ${pkg.name}`,
   );
 }
@@ -273,7 +274,7 @@ export function customize(db: D, ctx: PackageContext, doc: DocumentRef, layout: 
   const by = meOf(db)?.id ?? '';
   const made = newPackage(db, ctx, { id, jobId: doc.jobId, about: { kind: doc.kind, id: doc.id }, name: `${doc.name} - ${layout?.label ?? 'Package'}`, by, at });
   if (made === db) return db;
-  const next = layout ? fromLayout(made, ctx, id, layout, at) : addPart(made, ctx, id, { document: 'this' }, at);
+  const next = layout ? fromLayout(made, ctx, id, layout, at) : addPart(made, ctx, id, { document: 'this' });
   const pkg = packageOf(next, id)!;
   return describedAs(next, `Created package ${pkg.name}`);
 }

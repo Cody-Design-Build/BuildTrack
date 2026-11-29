@@ -19,7 +19,7 @@ export interface DocPackage {
   status: 'Draft' | 'Sent';
   created: string; // ISO time
   createdBy: string; // team member id
-  updated: string; // ISO time: the package or its list of parts last changed (not a part moved)
+  updated: string; // ISO time: the package itself last changed (who it goes to, its layout); a part is a change of its own
 }
 
 /** One part of a package. Its place among the package's parts is the record's place in the list, so moving it changes nothing in it. */
