@@ -61,7 +61,14 @@ function FileTable({ uses, onOpen }: { uses: FileUse[]; onOpen: (fileId: string)
   const L = useLookups();
   return (
     <div className="table-wrap">
-      <table className="grid-table bt-table">
+      <table className="grid-table bt-table table-fixed">
+        <colgroup>
+          <col className="w-[34%]" />
+          <col className="w-[24%]" />
+          <col className="w-[22%]" />
+          <col className="w-[8rem]" />
+          <col className="w-[9rem]" />
+        </colgroup>
         <thead>
           <tr>
             <th>File</th>
