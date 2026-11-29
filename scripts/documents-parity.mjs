@@ -377,6 +377,9 @@ function differingPixels(a, b) {
   return n;
 }
 
+/** How many pages a PDF has. */
+const pdfPages = (pdf) => pdf.toString('latin1').match(/\/Type \/Page(?!s)/g)?.length ?? 0;
+
 /** The same PDF bytes, the dates Chrome stamps aside. Byte-identical PDFs draw identically at any dpi. */
 const withoutDates = (b) => b.toString('latin1').replace(/\/(CreationDate|ModDate) \([^)]*\)/g, '');
 const samePdf = (a, b) => withoutDates(a) === withoutDates(b);
@@ -541,8 +544,9 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
       if (!(pdf ? pdfDrawsText(ref) : inked(ref, state.name, scale))) blank.push(`${doc.id} ${id}`);
       const diff = await step(`standard ${id}`, () => differs(tab, ref, main));
       if (diff) results[id].push(`${doc.id} (${saved(diff, tab, ref, doc.id, tmp)})`);
-      // keep only matters where a page breaks, so its control is the PDF.
-      if (pdf && (await step('control keep', () => controlDiffers(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
+      // keep only matters where a page breaks, so its control is the PDF, of a document printed on
+      // more than one page.
+      if (pdf && pdfPages(ref) > 1 && (await step('control keep', () => controlDiffers(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
       // The controls need one capture to fail, so they use the tablet's, the smallest image (1x). A
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
       if (id !== 'tablet 768') continue;
