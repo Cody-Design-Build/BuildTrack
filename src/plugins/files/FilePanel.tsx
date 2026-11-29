@@ -5,7 +5,7 @@
 // Dropbox instead of Download.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, ExternalLink, FileText, Unlink } from 'lucide-react';
+import { Download, ExternalLink, FileText, RefreshCw, Unlink } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { useFileUrl } from '../../components/Attachments';
 import { useLookups } from '../../lookups';
@@ -140,16 +140,28 @@ function Preview({ file, url }: { file: StoredFile; url: string }) {
   );
 }
 
-/** What the Files service says about a Dropbox file now: its entry, or why not (`outside` when it has left the chosen folders). */
-type Found = { entry?: DropboxEntry; failure?: FilesFailure };
+/**
+ * What the Files service says about a Dropbox file now: its entry, or why not (`outside` when it
+ * has left the chosen folders). `checkAgain` asks again.
+ */
+type Found = { entry?: DropboxEntry; failure?: FilesFailure; checkAgain?: () => void };
 
-/** A Dropbox file looked up when its panel opens, refreshing its FileRef when Dropbox's facts changed; undefined for a stored file. */
+/** A file already marked missing, until someone asks again: it was found in none of the chosen folders. */
+const MARKED = new FilesFailure('outside', 'This file was found in none of the chosen Dropbox folders.');
+
+/**
+ * A Dropbox file looked up when its panel opens, refreshing its FileRef when Dropbox's facts
+ * changed; undefined for a stored file. A file already marked missing isn't looked up until
+ * `checkAgain`: the mark says what the lookup would.
+ */
 function useDropboxFile(entry: FileEntry): Found | undefined {
   const { db, update } = useStoreOf<FilesDb>();
   const id = entry.dropbox ? entry.ref.slice('dropbox:'.length) : '';
+  const [asks, setAsks] = useState(0);
+  const marked = !!entry.dropbox?.missing && !asks;
   const [found, setFound] = useState<Found>({});
   useEffect(() => {
-    if (!id || !hasFilesService) return;
+    if (!id || !hasFilesService || marked) return;
     let live = true;
     askFiles({ op: 'file', id }).then(
       (r) => live && setFound({ entry: r.entry }),
@@ -158,14 +170,18 @@ function useDropboxFile(entry: FileEntry): Found | undefined {
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, marked, asks]);
   useEffect(() => {
     if (found.entry?.kind !== 'file') return;
     const seen = seenChanges([found.entry]);
     if (applyChanges(db, seen) !== db) update((d) => applyChanges(d, seen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found.entry]);
-  return id ? found : undefined;
+  const checkAgain = () => {
+    setFound({});
+    setAsks((n) => n + 1);
+  };
+  return id ? { ...(marked ? { failure: MARKED } : found), checkAgain } : undefined;
 }
 
 function DropboxPreview({ entry, found, onShow }: { entry: FileEntry; found: Found; onShow?: (ref: string) => void }) {
@@ -173,7 +189,7 @@ function DropboxPreview({ entry, found, onShow }: { entry: FileEntry; found: Fou
   const wants = found.entry?.kind === 'file' && found.entry.thumbnail;
   const thumb = useThumbnails(wants ? [id] : [], 'large')(id);
   if (!hasFilesService) return <div className="card b-empty"><p>Dropbox files open on the live app.</p></div>;
-  if (found.failure?.code === 'outside') return <Gone entry={entry} onShow={onShow} />;
+  if (found.failure?.code === 'outside') return <Gone entry={entry} onShow={onShow} onCheckAgain={found.checkAgain} />;
   if (found.failure) return <div role="alert" className="card b-empty"><p>{found.failure.message}</p></div>;
   if (!found.entry || (wants && thumb === undefined)) return <div className="card b-empty"><p>Loading…</p></div>;
   if (thumb) return <img src={thumb} alt={entry.file.name} className="mx-auto max-h-[60vh] w-full rounded-md border bg-muted object-contain" />;
@@ -185,14 +201,15 @@ function DropboxPreview({ entry, found, onShow }: { entry: FileEntry; found: Fou
   );
 }
 
-/** A Dropbox file in none of the chosen folders: where it was last seen, and the file now in its place when there is one. */
-function Gone({ entry, onShow }: { entry: FileEntry; onShow?: (ref: string) => void }) {
+/** A Dropbox file in none of the chosen folders: where it was last seen, Check again, and the file now in its place when there is one. */
+function Gone({ entry, onShow, onCheckAgain }: { entry: FileEntry; onShow?: (ref: string) => void; onCheckAgain?: () => void }) {
   const facts = entry.dropbox;
   const where = facts?.path ? `It was last seen in ${folderOfPath(facts.path)}.` : '';
   return (
     <div className="space-y-3">
-      <div className="card b-empty">
+      <div className="card b-empty flex flex-col items-center gap-2">
         <p>{facts?.missing ? '' : 'This file isn\'t in the chosen Dropbox folders any more. '}{where} It was deleted there, or moved out of the folders BuildTrack shows. Its tags and links are kept.</p>
+        {onCheckAgain && <button type="button" className="btn btn-sm" onClick={onCheckAgain}><RefreshCw size={14} /> Check again</button>}
       </div>
       {facts?.missing?.candidate && <SameFile entry={entry} candidate={facts.missing.candidate} onShow={onShow} />}
     </div>
