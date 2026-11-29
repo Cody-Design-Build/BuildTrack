@@ -6,11 +6,13 @@
 // /files/connected, and that page posts the code and state back.
 // Run with `node scripts/agent-test.mjs scripts/files.test.ts` (part of `npm run test:agent`).
 import { build } from 'esbuild';
+import { build as viteBuild, type Rollup } from 'vite';
 import { randomBytes } from 'node:crypto';
 import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { keyring, open, seal } from '../src/files-server/crypto';
 import { inside, type Resolved } from '../src/files-server/confine';
+import { Remembered } from '../src/files-server/remembered';
 import type { FilesRequest } from '../src/files-server/api';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox, type FakeCall } from './fake-dropbox';
@@ -81,15 +83,18 @@ const waits: number[] = [];
 const replies: string[] = [];
 const ORIGIN = 'https://app.buildtrack.run';
 
-async function ask(who: string, body: FilesRequest | Record<string, unknown> | unknown, opts: { origin?: string; method?: string } = {}) {
+/** Every request but the throttle's own tests goes unthrottled (`throttled` uses the server's real one). */
+const unthrottled = { take: () => 0 };
+async function ask(who: string, body: FilesRequest | Record<string, unknown> | unknown, opts: { origin?: string; method?: string; throttled?: boolean } = {}) {
   const res = await handleFilesRequest(new Request(`${opts.origin ?? ORIGIN}/api/files`, {
     method: opts.method ?? 'POST',
     headers: { authorization: `Bearer tok-${who}`, 'content-type': 'application/json' },
     ...(opts.method === 'GET' ? {} : { body: JSON.stringify(body) }),
-  }), env, { signIn, fetch: dbx.fetch, now: () => clock, sleep: async (ms) => void waits.push(ms) });
+  }), env, { signIn, fetch: dbx.fetch, now: () => clock, sleep: async (ms) => void waits.push(ms), ...(opts.throttled ? {} : { throttle: unthrottled }) });
+  const headers = res.headers;
   const text = await res.text();
   replies.push(text);
-  return { status: res.status, body: JSON.parse(text) as any };
+  return { status: res.status, body: JSON.parse(text) as any, headers };
 }
 
 /** Connect the way a person does: Settings → Connect, allow at Dropbox, back through the callback to /files/connected, which finishes. */
@@ -556,7 +561,11 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   check(inside(roots, '/private/payroll.pdf') === undefined, 'confine: a path outside every chosen folder is refused');
   check(inside(roots, '/jobs/../private/payroll.pdf') === undefined && inside(roots, '/jobs/./a.pdf') === undefined && inside(roots, '/jobs//a.pdf') === undefined, 'confine: a path with "..", "." or an empty segment is refused, though it starts with the folder\'s path');
   check(inside(roots, '/jobs archive/secret.pdf') === undefined && inside(roots, '/jobsarchive/secret.pdf') === undefined, 'confine: a sibling whose name starts with the folder\'s (/Jobs against /Jobs Archive) is refused');
-  check(inside(roots, '/JOBS/2243 Lincoln/A101.PDF') === 'jobs' && inside([jobs('/Jobs')], '/jobs/a.pdf') === 'jobs', 'confine: case differences in either path don\'t matter');
+  check(inside(roots, '/jobs/2243 lincoln/a101.pdf') === 'jobs' && inside(roots, '/JOBS/a.pdf') === undefined && inside([jobs('/Jobs')], '/jobs/a.pdf') === undefined,
+    'confine: path_lower is compared exactly as Dropbox wrote it, with no case folding of its own');
+  const kitchens: Resolved = { kind: 'jobs', folder: { id: 'id:k', name: 'Kitchens', path: '/Kitchens' }, pathLower: '/kitchens' };
+  check(inside([kitchens], '/\u212Aitchens/payroll.pdf') === undefined && inside([kitchens], '/kitchens/plan.pdf') === 'jobs',
+    'confine: a folder whose name starts with the Kelvin sign (U+212A), a look-alike of K, is not the chosen /Kitchens');
   check(inside(roots, null) === undefined && inside(roots, undefined) === undefined && inside(roots, '') === undefined && inside(roots, 'jobs/a.pdf') === undefined, 'confine: a null, empty or relative path is refused');
   check(inside(roots, '/jobs') === 'jobs' && inside(roots, '/company/insurance/coi.pdf') === 'company', 'confine: the chosen folder itself and anything below it are inside');
   check(inside([jobs(null)], '/jobs/a.pdf') === undefined && inside([jobs('')], '/a.pdf') === undefined, 'confine: a chosen folder that can\'t be reached (or has no path) lets nothing in');
@@ -717,8 +726,9 @@ for (let i = 0; i < 5000; i++) browsing.items.push({ tag: 'file', id: `id:b-big-
   const linkCalls = callsSince(linkBefore).map((c) => c.route);
   check(opened.status === 200 && opened.body.url.startsWith(dbx.linkBase) && opened.body.entry.name === 'A101 floor plan.pdf' && dbx.content(opened.body.url).headers.get('content-type') === 'application/pdf',
     'Open makes a temporary link to a file inside a chosen folder, which serves the PDF');
-  check(linkCalls.indexOf('files/get_temporary_link') > linkCalls.lastIndexOf('files/get_metadata') && linkCalls.filter((r) => r === 'files/get_metadata').length === 3,
-    `the link is made only after the file and both chosen folders were looked up (${linkCalls.join(', ')})`);
+  const made = linkCalls.indexOf('files/get_temporary_link');
+  check(linkCalls.slice(0, made).join() === 'files/get_metadata,files/get_metadata,files/get_metadata' && linkCalls.slice(made + 1).join() === 'files/get_metadata,files/get_metadata',
+    `the link is made only after the file and both chosen folders were looked up, and the folders are looked up again before it is passed on (${linkCalls.join(', ')})`);
   check((await ask('member', { op: 'link', id: 'id:b-plans' })).status === 404, 'a folder gets no temporary link');
   stage('files/get_temporary_link', () => jsonReply(200, { metadata: { id: 'id:b-a101', name: 'A101 floor plan.pdf', path_lower: '/private/a101 floor plan.pdf', path_display: '/Private/A101 floor plan.pdf', size: 1, server_modified: '2026-11-01T00:00:00Z' }, link: `${dbx.linkBase}moved/file` }));
   const movedOut = await ask('member', { op: 'link', id: 'id:b-a101' });
@@ -744,6 +754,166 @@ for (let i = 0; i < 5000; i++) browsing.items.push({ tag: 'file', id: `id:b-big-
   check(status.body.problem?.fix === 'reconnect' && revoked.status === 409 && revoked.body.error === 'dropbox_auth' && !revoked.body.roots && !revoked.body.entries,
     `a revoked connection: status says to connect again, and browsing lists nothing (${revoked.status} ${revoked.body.error})`);
   await ask('admin', { op: 'disconnect' });
+}
+
+// ---------- Hardening: what reaches Dropbox, races within a request, the throttle ----------
+const race = dbx.add({
+  account_id: 'dbid:AARace', name: 'Race Files', email: 'race@example.com', rootNs: '5001', homeNs: '5001', homePath: '',
+  items: [],
+});
+const raceWorld = () => [
+  { tag: 'folder' as const, id: 'id:r-jobs', path: '/Jobs' },
+  { tag: 'file' as const, id: 'id:r-plan', path: '/Jobs/plan.jpg' },
+  ...Array.from({ length: 25 }, (_, i) => ({ tag: 'file' as const, id: `id:r-img-${i}`, path: `/Jobs/img ${i}.jpg` })),
+  { tag: 'folder' as const, id: 'id:r-private', path: '/Private' },
+  { tag: 'file' as const, id: 'id:r-pay', path: '/Private/payroll.jpg' },
+];
+race.items = raceWorld();
+/** Someone renames the chosen /Jobs, makes a new /Jobs, and moves `id` into it. */
+function swapJobs(id: string) {
+  for (const i of race.items) if (i.path === '/Jobs' || i.path.startsWith('/Jobs/')) i.path = i.path.replace(/^\/Jobs/, '/Projects');
+  race.items.push({ tag: 'folder', id: 'id:r-newjobs', path: '/Jobs' });
+  const moved = race.items.find((i) => i.id === id)!;
+  moved.path = `/Jobs/${moved.path.split('/').pop()}`;
+}
+/** Dropbox's own answer to a call, past any staging. */
+const passThrough = (c: FakeCall) => {
+  const staged = dbx.intercept;
+  dbx.intercept = undefined;
+  const reply = dbx.fetch(c.url, { method: 'POST', headers: c.headers, body: c.body });
+  dbx.intercept = staged;
+  return reply;
+};
+{
+  await connectAs('admin', race.account_id);
+  keep();
+  await ask('admin', { op: 'roots', roots: { jobs: 'id:r-jobs' } });
+  const from = replies.length;
+
+  // 1. thumbnails: only ids inside the chosen folders are sent to Dropbox to be made
+  let n = dbx.calls.length;
+  const mixed = await ask('member', { op: 'thumbnails', ids: ['id:r-plan', 'id:r-pay', 'id:r-nothere'], size: 'small' });
+  const sent = callsSince(n).filter((c) => c.route === 'files/get_thumbnail_batch').flatMap((c) => JSON.parse(c.body).entries.map((e: any) => e.path));
+  check(mixed.status === 200 && mixed.body.thumbnails.map((t: any) => t.id).join() === 'id:r-plan' && sent.join() === 'id:r-plan',
+    `thumbnails: an image outside the chosen folders and a missing id are never sent to get_thumbnail_batch (sent ${sent.join(', ')})`);
+  n = dbx.calls.length;
+  const none = await ask('member', { op: 'thumbnails', ids: ['id:r-pay', 'id:r-nothere'], size: 'small' });
+  check(none.status === 200 && none.body.thumbnails.length === 0 && !callsSince(n).some((c) => c.route === 'files/get_thumbnail_batch'),
+    'thumbnails: with nothing inside, Dropbox is not asked to make any');
+  n = dbx.calls.length;
+  const twentyFive = await ask('member', { op: 'thumbnails', ids: Array.from({ length: 25 }, (_, i) => `id:r-img-${i}`), size: 'small' });
+  const routes = callsSince(n).map((c) => c.route);
+  const count = (r: string) => routes.filter((x) => x === r).length;
+  console.log(`  thumbnails of 25 ids never listed (cold), one chosen folder: ${routes.length} Dropbox calls (${count('files/get_metadata')} get_metadata, ${count('files/get_thumbnail_batch')} get_thumbnail_batch)`);
+  check(twentyFive.body.thumbnails?.length === 25 && count('files/get_thumbnail_batch') === 1 && count('files/get_metadata') === 26,
+    'thumbnails of 25 ids never listed: each id and the chosen folder looked up once, then one batch');
+
+  // the normal case: ids the member was just shown go straight to the batch
+  await ask('member', { op: 'list', folder: 'id:r-jobs' });
+  n = dbx.calls.length;
+  const listed = await ask('member', { op: 'thumbnails', ids: Array.from({ length: 25 }, (_, i) => `id:r-img-${i}`), size: 'small' });
+  const warm = callsSince(n).map((c) => c.route);
+  console.log(`  thumbnails of 25 ids just listed, one chosen folder: ${warm.length} Dropbox calls (${warm.join(', ')})`);
+  check(listed.body.thumbnails?.length === 25 && warm.join() === 'files/get_metadata,files/get_thumbnail_batch' && JSON.parse(callsSince(n)[0].body).path === 'id:r-jobs',
+    'thumbnails of 25 ids just listed cost 2 Dropbox calls: the chosen folder once, the batch once');
+  stage('files/search_v2', (c) => passThrough(c).then(async (r) => {
+    const body = await r.json() as any;
+    body.matches.push({ metadata: { '.tag': 'metadata', metadata: { '.tag': 'file', id: 'id:r-pay', name: 'payroll.jpg', path_lower: '/private/payroll.jpg', path_display: '/Private/payroll.jpg', size: 1, server_modified: '2026-11-01T00:00:00Z' } } });
+    return jsonReply(200, body);
+  }) as unknown as Response);
+  const leaky = await ask('member', { op: 'search', query: 'img' });
+  unstage();
+  n = dbx.calls.length;
+  await ask('member', { op: 'thumbnails', ids: ['id:r-pay'], size: 'small' });
+  const afterLeak = callsSince(n);
+  check(leaky.body.entries.length > 0 && !leaky.body.entries.some((e: any) => e.id === 'id:r-pay') && !afterLeak.some((c) => c.route === 'files/get_thumbnail_batch')
+    && afterLeak.some((c) => c.route === 'files/get_metadata' && JSON.parse(c.body).path === 'id:r-pay'),
+    'an outside id Dropbox returned in search is not remembered: thumbnails looks it up, and never sends it to the batch');
+  race.items.find((i) => i.id === 'id:r-plan')!.path = '/Private/plan.jpg';
+  n = dbx.calls.length;
+  const movedOut = await ask('member', { op: 'thumbnails', ids: ['id:r-plan'], size: 'small' });
+  const movedSent = callsSince(n).filter((c) => c.route === 'files/get_thumbnail_batch').flatMap((c) => JSON.parse(c.body).entries.map((e: any) => e.path));
+  check(movedSent.join() === 'id:r-plan' && movedOut.status === 200 && movedOut.body.thumbnails.length === 0,
+    'a file listed, then moved out, then asked for: sent as remembered, but its thumbnail is dropped by the check against the chosen folders');
+  race.items = raceWorld();
+  await connectAs('other', race.account_id);
+  keep();
+  await ask('other', { op: 'roots', roots: { jobs: 'id:r-jobs' } });
+  n = dbx.calls.length;
+  const otherThumb = await ask('other', { op: 'thumbnails', ids: ['id:r-img-0'], size: 'small' });
+  check(otherThumb.body.thumbnails?.length === 1 && callsSince(n).some((c) => c.route === 'files/get_metadata' && JSON.parse(c.body).path === 'id:r-img-0'),
+    'what one company was shown vouches for nothing in another: its first thumbnails look each id up');
+  await ask('other', { op: 'disconnect' });
+  {
+    let t = 0;
+    const mem = new Remembered(3, 1000, () => t);
+    mem.add('c1', ['a', 'b', 'c', 'd', 'e']);
+    const kept = ['a', 'b', 'c', 'd', 'e'].filter((id) => mem.has('c1', id)).join();
+    mem.add('c1', ['c', 'f']);
+    const after = ['c', 'd', 'e', 'f'].filter((id) => mem.has('c1', id)).join();
+    t = 1000;
+    check(kept === 'c,d,e' && after === 'c,e,f' && mem.size === 3 && !mem.has('c2', 'c') && !mem.has('c1', 'f'),
+      `remembered ids stay bounded (oldest dropped, ${kept} then ${after}), are per connection, and expire`);
+  }
+
+  // 2. a chosen folder swapped for a look-alike between the lookups of one request
+  const stageSwap = (id: string) => {
+    let first = true;
+    let swapped!: () => void;
+    const done = new Promise<void>((r) => (swapped = r));
+    dbx.intercept = (c) => {
+      if (c.route !== 'files/get_metadata') return undefined;
+      if (!first) return done.then(() => passThrough(c)) as unknown as Response;
+      first = false;
+      return passThrough(c).then((r) => {
+        swapJobs(id);
+        swapped();
+        return r;
+      }) as unknown as Response;
+    };
+  };
+  for (const op of ['file', 'link', 'list'] as const) {
+    race.items = raceWorld();
+    stageSwap(op === 'list' ? 'id:r-private' : 'id:r-pay');
+    const r = await ask('member', op === 'list' ? { op, folder: 'id:r-private' } : { op, id: 'id:r-pay' });
+    unstage();
+    check(r.status === 404 && r.body.error === 'outside', `${op}: a private item moved into a new folder named like the chosen one, after the first lookup of the request, is refused (${r.status})`);
+  }
+  race.items = raceWorld();
+  dbx.intercept = (c) => {
+    if (c.route !== 'files/get_temporary_link') return undefined;
+    swapJobs('id:r-plan');
+    return passThrough(c);
+  };
+  const late = await ask('member', { op: 'link', id: 'id:r-plan' });
+  unstage();
+  check(late.status === 404 && !JSON.stringify(late.body).includes(dbx.linkBase), `link: a file moved out to a look-alike of the chosen folder while its link was made is refused, as the chosen folder is looked up again (${late.status})`);
+  race.items = raceWorld();
+
+  // 4. one person's requests are limited; others' and admin operations are not
+  let ok = 0;
+  n = dbx.calls.length;
+  for (let i = 0; i < 60; i++) if ((await ask('member', { op: 'file', id: 'id:r-plan' }, { throttled: true })).status === 200) ok++;
+  const callsBefore = dbx.calls.length;
+  const limited = await ask('member', { op: 'thumbnails', ids: ['id:r-plan'], size: 'small' }, { throttled: true });
+  check(ok === 60 && limited.status === 429 && limited.body.error === 'too_many_requests' && limited.headers.get('retry-after') === '2' && /Try again in 2 seconds/.test(limited.body.error_description)
+    && dbx.calls.length === callsBefore, `a member is allowed 60 requests at once, then gets 429 with Retry-After, in BuildTrack's words, without Dropbox being asked (${ok}, ${limited.status} ${limited.headers.get('retry-after')} ${limited.body.error_description})`);
+  check((await ask('member', { op: 'search', query: 'plan' }, { throttled: true })).status === 429, 'search is limited the same way');
+  check((await ask('admin', { op: 'file', id: 'id:r-plan' }, { throttled: true })).status === 200, 'another person in the company is not held back by that');
+  clock += 2000;
+  check((await ask('member', { op: 'file', id: 'id:r-plan' }, { throttled: true })).status === 200, 'after Retry-After, one more request goes through');
+  for (let i = 0; i < 70; i++) await ask('admin', { op: 'file', id: 'id:r-plan' }, { throttled: true });
+  check((await ask('admin', { op: 'file', id: 'id:r-plan' }, { throttled: true })).status === 429, 'an admin who browsed too much is limited too');
+  check(replies.slice(from).every((r) => !/private|payroll/i.test(r)), 'no reply in these names anything outside the chosen folders');
+  const off = await ask('admin', { op: 'disconnect' }, { throttled: true });
+  check(off.status === 200 && off.body.connection === null, 'and can still disconnect');
+}
+
+// ---------- 5. A build in --mode dropbox has no development switch ----------
+{
+  const built = await viteBuild({ mode: 'dropbox', logLevel: 'silent', build: { write: false } }) as Rollup.RollupOutput;
+  const code = built.output.map((o) => (o.type === 'chunk' ? o.code : '')).join('\n');
+  check(code.length > 100_000 && !code.includes('/__dev/dropbox'), `vite build --mode dropbox leaves out the browser's switch to the development Dropbox (${code.length} bytes of JavaScript)`);
 }
 
 // ---------- Nothing secret leaves ----------

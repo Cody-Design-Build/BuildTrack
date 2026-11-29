@@ -21,11 +21,18 @@ On the Files page, **Dropbox** shows the chosen folders to everyone in the compa
 
 ### Only the chosen folders
 
-Every operation that takes a Dropbox id proves it is inside a chosen folder before it answers anything about it (`src/files-server/confine.ts`). Dropbox metadata has no parent id, so the check is by path: the chosen folders and the item are looked up by id in the same request, and the item's `path_lower` must equal a chosen folder's or start with it plus `/`. Both paths are read at that moment, so renaming or moving a chosen folder doesn't break it. A null path (an item that isn't mounted), a relative path, and a path with an empty, `.` or `..` segment are refused. Requests name items only by id (`id:…`): a path, or a path from an id (`id:abc/../x`), is refused before Dropbox is asked.
+Every operation that takes a Dropbox id proves it is inside a chosen folder before it answers anything about it (`src/files-server/confine.ts`). Dropbox metadata has no parent id, so the check is by path: the item and then the chosen folders are looked up by id in the same request, and the item's `path_lower` must equal a chosen folder's or start with it plus `/`. The two are compared exactly as Dropbox wrote them, with no case folding of BuildTrack's own, which could only add matches (the Kelvin sign `K` folds to `k`). Both paths are read at that moment, so renaming or moving a chosen folder doesn't break it. The chosen folders are read after the item, never alongside it: otherwise a chosen folder renamed, a new folder made with its old name and a private file moved into it, all after the folders were read, would let that file through. A null path (an item that isn't mounted), a relative path, and a path with an empty, `.` or `..` segment are refused. Requests name items only by id (`id:…`): a path, or a path from an id (`id:abc/../x`), is refused before Dropbox is asked.
 
-- A folder's listing, search results and thumbnails are filtered by the same check. Thumbnails are matched to files by the id in Dropbox's answer, not by their order.
-- A temporary link is made only after the file passed the check, and its metadata is checked again before the link is passed on.
-- An id outside the chosen folders and an id that isn't in Dropbox get the same answer (`outside`), so a refusal says nothing about what lies outside.
+- A folder's listing and search results are filtered by the same check.
+- Thumbnails: only files inside are sent to `get_thumbnail_batch`. Dropbox takes longer to make a thumbnail than to refuse a missing id, so sending an outside id would show that it exists. Files that `list`, `search` or `file` showed a member as inside in the last 2 minutes are remembered in the function instance's memory, by connection (so by company) and Dropbox id, at most 20,000, oldest dropped (`src/files-server/remembered.ts`). Those go straight to the batch. Any other id (a cold instance, or one the member didn't get from BuildTrack) is looked up and checked first. Every answer is then checked against the chosen folders read in that request, and matched to its file by the id in Dropbox's answer, not by order, so a file that moved out since it was shown gets no thumbnail. The memory only decides which ids are worth asking Dropbox about, never what comes back. 25 ids just listed, with one chosen folder, take 2 Dropbox calls (the folder and the batch). 25 ids never listed take 27 (25 lookups, the folder and the batch).
+- A temporary link is made only after the file passed the check. Its metadata is then checked again, against the chosen folders looked up again, before the link is passed on.
+- An id outside the chosen folders and an id that isn't in Dropbox get the same answer (`outside`) after the same Dropbox calls, so a refusal says nothing about what lies outside.
+
+### One person at a time
+
+All requests share the connected account's Dropbox rate limit, so the server limits how often one person browses: `test`, `list`, `search`, `file`, `thumbnails` and `link` (`src/files-server/throttle.ts`). Each person gets 60 requests at once, then one more every 2 seconds. 60 covers opening a folder of 1,400 images, whose thumbnails are all asked for at once in batches of 25. 30 a minute is more than a person clicking asks for, and holds a loop to about 800 Dropbox calls a minute. Past that, the server answers 429 `too_many_requests` with a `Retry-After` and "Try again in *n* seconds", without asking Dropbox. Owners' and admins' own operations (`start`, `finish`, `folders`, `roots`, `disconnect`) and `status` are never limited, so an admin can always disconnect.
+
+The count is kept in each function instance's memory, so it is best-effort: requests that land on different instances are counted separately, and a new instance starts everyone afresh.
 
 ### Tags and links on Dropbox files
 
@@ -97,10 +104,10 @@ BuildTrack does not use PKCE. Dropbox's OAuth guide offers the `code_verifier` t
 | `list` | any member | `folder: ''`: the chosen folders, each reachable or not. A folder id inside one: everything in it, every page (`list_folder`, `list_folder/continue`), folders first |
 | `search` | any member | `search_v2` scoped to each reachable chosen folder by id, paged with `search/continue_v2`, at most 200 matches, each id once |
 | `file` | any member | One item's facts by id |
-| `thumbnails` | any member | Up to 25 ids, `small` (`w128h128`) or `large` (`w960h640`), from `get_thumbnail_batch` on the content host. Base64 JPEG |
+| `thumbnails` | any member | Up to 25 ids, each checked first (or recently shown as inside), `small` (`w128h128`) or `large` (`w960h640`), from `get_thumbnail_batch` on the content host for those inside. Base64 JPEG |
 | `link` | any member | A temporary link (`get_temporary_link`, about 4 hours) to a file |
 
-`list`, `search`, `file`, `thumbnails` and `link` answer only about what is inside the chosen folders, and refuse anything else with 404 `outside`.
+`list`, `search`, `file`, `thumbnails` and `link` answer only about what is inside the chosen folders, and refuse anything else with 404 `outside`. With `test`, they are limited per person (429 `too_many_requests`, see One person at a time).
 
 The server parses each request into one of the operations in `src/files-server/api.ts`, with its fields checked, before anything runs. Any other `op`, including names every JavaScript object has such as `constructor`, gets a 400.
 
@@ -117,11 +124,11 @@ In development, `vite.config.ts` does the callback's redirect and serves `/api/f
 
 ## Looking at the connected screens without Dropbox
 
-`npm run dev:dropbox` runs the app on its browser sample data, with `/api/files` served by the real Files service on `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts` (`scripts/dev-dropbox.ts`, loaded by `vite.config.ts` only in `--mode dropbox`). It starts connected as the owner with Jobs and Customers chosen. POST JSON to `/__dev/dropbox` to sign in as a member, revoke the connection, lose a chosen folder, rename a file, or start over. Connect goes the whole way round through a stand-in for Dropbox's page. Nothing of it is in a build: `vite.config.ts` loads it only in the dev server, and the app's own switch is `import.meta.env.MODE`, which a build fixes to `production`.
+`npm run dev:dropbox` runs the app on its browser sample data, with `/api/files` served by the real Files service on `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts` (`scripts/dev-dropbox.ts`, loaded by `vite.config.ts` only in `--mode dropbox`). It starts connected as the owner with Jobs and Customers chosen. POST JSON to `/__dev/dropbox` to sign in as a member, revoke the connection, lose a chosen folder, rename a file, or start over. Connect goes the whole way round through a stand-in for Dropbox's page. Nothing of it is in a build: `vite.config.ts` loads it only in the dev server, and the app's own switch (`DEV_DROPBOX` in `src/plugins/files/client.ts`) needs both `import.meta.env.DEV` and the `dropbox` mode. Every build sets `DEV` to false, so even `vite build --mode dropbox` leaves the switch out, which `scripts/files.test.ts` checks in that build's output.
 
 ## Tests
 
-`scripts/files.test.ts` (in `npm run test:agent`) runs the real `handleFilesRequest` against `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts`. The fake Dropbox follows Dropbox's documented OAuth, the routes above, their arguments and their errors, each on its own host. It refuses any delete route. The confinement checks in it cover a file outside every chosen folder, a `..` path, a renamed chosen folder (a file inside it allowed, one at its old path refused), a deleted one, case differences, and a sibling whose name starts with the chosen folder's (`/Jobs` against `/Jobs Archive`).
+`scripts/files.test.ts` (in `npm run test:agent`) runs the real `handleFilesRequest` against `scripts/fake-dropbox.ts` and `scripts/fake-supabase.ts`. The fake Dropbox follows Dropbox's documented OAuth, the routes above, their arguments and their errors, each on its own host. It refuses any delete route. The confinement checks in it cover a file outside every chosen folder, a `..` path, a renamed chosen folder (a file inside it allowed, one at its old path refused), a deleted one, a sibling whose name starts with the chosen folder's (`/Jobs` against `/Jobs Archive`), a look-alike name with the Kelvin sign, a chosen folder swapped for a look-alike between the lookups of one request, which ids reach `get_thumbnail_batch` and how many calls that takes, the remembered ids, and the throttle.
 
 ## Not yet tried with a real Dropbox
 
