@@ -123,11 +123,14 @@ check(!unread.length, `every Dropbox route the server names can be read whole${u
 
 // ---------- What the app is registered with, and what connecting asks for ----------
 const url = new URL(authorizeUrl({ key: 'app-key' }, keyring(Buffer.alloc(32, 1).toString('base64')), { c: 'c', u: 'u', r: 'https://x.test/api/dropbox/callback', v: '' }, 0));
-check(!url.searchParams.has('scope'), 'the authorize link names no scope, so Dropbox grants every scope the app is registered with');
-
 const permissions = read('docs/self-hosting.md').split('\n').find((l) => l.includes('**Permissions**'));
 const registered = new Set(ticked(permissions ?? '').filter((s) => /^[a-z_]+\.[a-z_.]+$/.test(s)));
 check(registered.size > 0, `docs/self-hosting.md lists the registered scopes (${[...registered].join(', ')})`);
+const asked = (url.searchParams.get('scope') ?? '').split(' ').filter(Boolean);
+check(asked.length === registered.size && asked.every((s) => registered.has(s)),
+  `the authorize link names exactly the registered scopes, so Dropbox grants those and nothing else (${asked.join(' ')})`);
+check(!asked.some((s) => s.startsWith('team') || s.startsWith('members') || s.startsWith('groups')),
+  'the authorize link names no team scope, so a team admin connecting gets a token for themselves, not the whole team');
 
 // ---------- The review text ----------
 const review = read('docs/dropbox-review.md');

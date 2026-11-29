@@ -110,7 +110,7 @@ To let owners and admins connect your company's Dropbox in **Settings → Files*
 
 A new Dropbox app connects only its owner's account until you click *Enable additional users*, and links at most 50 accounts until Dropbox approves it for production. One company is one account, so a self-hosted install never gets near that. How the connection works: [Files and Dropbox](files.md).
 
-The scopes in step 2 are the ones BuildTrack's own app is registered with today. [Dropbox production review](dropbox-review.md) says which routes use each, and recommends dropping `files.metadata.write` and `sharing.read`, which nothing calls.
+The scopes in step 2 are the ones BuildTrack's own app is registered with today. [Dropbox production review](dropbox-review.md) says which routes use each, and recommends dropping `files.metadata.write` and `sharing.read`, which nothing calls. Connecting asks Dropbox for exactly this list (`SCOPES` in `src/files-server/oauth.ts`), so the app must have every one of them ticked and no team scopes are needed; change both together.
 
 ### Privacy policy and terms
 

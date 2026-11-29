@@ -12,6 +12,14 @@ import { readState, signState, type Keyring, type StatePayload } from './crypto'
 const AUTHORIZE = 'https://www.dropbox.com/oauth2/authorize';
 const TOKEN = 'https://api.dropboxapi.com/oauth2/token';
 
+/**
+ * The scopes connecting asks for: the app's registered individual scopes (docs/self-hosting.md),
+ * named so Dropbox grants exactly these. With none named, Dropbox grants every scope the app has,
+ * and an app that also has a team scope ticked hands a team admin a token for the whole team,
+ * which BuildTrack can't use (it acts as one person and reaches team folders through them).
+ */
+export const SCOPES = ['account_info.read', 'files.metadata.read', 'files.metadata.write', 'files.content.read', 'files.content.write', 'sharing.read'] as const;
+
 /** A state works for 10 minutes: long enough to sign in to Dropbox, short enough that a leaked one soon stops. */
 export const STATE_LIFETIME = 10 * 60_000;
 
@@ -24,6 +32,7 @@ export function authorizeUrl(app: Pick<DropboxApp, 'key'>, ring: Keyring, bound:
     client_id: app.key,
     response_type: 'code',
     token_access_type: 'offline', // a refresh token, so the connection outlives the 4-hour access token
+    scope: SCOPES.join(' '),
     redirect_uri: bound.r,
     state: signState(ring, { ...bound, e: now + STATE_LIFETIME }),
   });
