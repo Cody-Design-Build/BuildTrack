@@ -23,10 +23,8 @@ import { build as esbuild } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { PNG } from 'pngjs';
 import { seed } from '../src/seed';
-import { billDocument } from '../src/core/documents/bill';
-import { invoiceDocument } from '../src/core/documents/invoice';
-import { budgetDocument } from '../src/core/documents/budget';
-import { bidPackageDocument } from '../src/plugins/bids/document';
+import { PLUGIN_BASES } from '../src/plugins/bases';
+import { madeUpDocuments, sampleDocuments } from '../src/documents/kit/samples';
 import { renderDocument } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
 import { documentView, VIEW_SCHEMA } from '../src/documents/view';
@@ -54,115 +52,9 @@ function phase(name) { const now = performance.now(); phases.push(`${name} ${((n
 const steps = {};
 async function step(name, fn) { const t0 = performance.now(); try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + performance.now() - t0; } }
 
-// ---- The documents: every sample one, and the made-up ones ----
+// ---- The documents: every sample one, and the made-up ones (src/documents/kit/samples.ts) ----
 
-function sampleDocuments() {
-  const db = seed();
-  const docs = [];
-  for (const b of db.bills) docs.push({ id: `bill-${b.id}`, model: billDocument(db, b) });
-  for (const i of db.invoices) docs.push({ id: `invoice-${i.id}`, model: invoiceDocument(db, i) });
-  const displays = [undefined, { detail: 'lines', quantities: false }, { detail: 'groups', quantities: true }, { detail: 'total', quantities: true }];
-  for (const b of db.budgets) {
-    displays.forEach((d) => docs.push({ id: `budget-${b.id}-${d ? d.detail + (d.quantities ? '' : '-noqty') : 'own'}`, model: budgetDocument(db, d ? { ...b, display: d } : b) }));
-  }
-  for (const p of db.bidPackages) docs.push({ id: `bids-${p.id}`, model: bidPackageDocument(db, p) });
-  return docs;
-}
-
-/**
- * Documents that reach what no sample does: an approval, files, an empty body or none, missing
- * notes, a closing with no words, awkward text, totals spanning one column or none, a blank quantity,
- * rows that cross printed pages, negative totals, and a bill with nothing filled in. Not made up:
- * states no builder makes (no meta rows or parties, an empty scope group or group row, an empty
- * stamp, no signatures, a subtotal with a blank figure, a payment with no method).
- */
-function madeUpDocuments(docs) {
-  const pick = (kinds, pred = () => true) => structuredClone(docs.find((d) => kinds.split(' ').includes(d.model.kind) && pred(d.model)).model);
-  const approved = pick('proposal change-order', (m) => m.signatures);
-  approved.approval = { by: 'Maya Harper', date: '2026-10-03' };
-  approved.signatures = [{ caption: 'Customer signature', name: 'Maya Harper', date: '2026-10-03' }, { caption: 'Date', name: '' }];
-  const files = pick('bill');
-  files.files = ['plans.pdf', 'insurance <cert> & "W-9".pdf'];
-  files.totals = files.totals.map((t) => (t.payment ? { ...t, payment: { ...t.payment, reference: undefined } } : t));
-  const empty = pick('invoice');
-  empty.body = { kind: 'empty', text: 'Nothing billed yet.' };
-  empty.notes = { missing: 'No notes on this invoice.' };
-  empty.totals = [];
-  empty.stamp = undefined;
-  const awkward = pick('bill', (m) => m.body?.kind === 'table');
-  awkward.company = { name: 'Kim & Lee "Builders" <b>Co</b>', license: '' };
-  awkward.title = 'Title with {{ customer.name }} and {% raw %} and <script>alert(1)</script>';
-  awkward.notes = 'Line one\n  indented line two\n\nLine four with a verylongwordthatdoesnotbreakanywhereatallinthisnotefield';
-  awkward.parties[0].note = ['Part one, ', '', 'part three'];
-  const table = awkward.body;
-  table.sections[0].push({ kind: 'line', cells: [null, ...table.columns.slice(1).map((c) => (c.type === 'money' ? -12.5 : c.type === 'text' || c.type === 'note' ? '' : '3'))], sub: '' });
-  table.sections[0].push({ kind: 'line', cells: ['', ...table.columns.slice(1).map((c) => (c.type === 'money' ? 0 : c.type === 'text' || c.type === 'note' ? null : ''))] });
-  table.sections[0].push({ kind: 'heading', text: 'A heading', title: 'with a title' });
-  table.sections[0].push({ kind: 'total', label: 'Grand <total>', cells: [1234567.891] });
-  const scope = pick('proposal change-order', (m) => m.body?.kind === 'scope');
-  scope.body.groups[0].items.push({ name: 'Blank quantity', quantity: '' }, { name: 'With description', description: 'Two\nlines' });
-  const percent = pick('invoice', (m) => m.body?.kind === 'table');
-  for (const r of percent.body.sections.flat()) if (r.kind === 'line') r.cells = r.cells.map((v, i) => (percent.body.columns[i].type === 'percent' ? 33.333 + i : v));
-  const noBody = pick('bill');
-  delete noBody.body;
-  noBody.closing = [];
-  // A table with a quantity column: a line whose quantity is null, then a subtotal and a total
-  // whose figures fill every column but the first (a span of 1), and every column (no span).
-  const spans = pick('proposal change-order', (m) => m.body?.kind === 'table' && m.body.columns.some((c) => c.type === 'quantity'));
-  const columns = spans.body.columns;
-  const q = columns.findIndex((c) => c.type === 'quantity');
-  const line = spans.body.sections.flat().find((r) => r.kind === 'line');
-  spans.body.sections[0].push({ ...line, cells: line.cells.map((v, i) => (i === q ? null : v)) });
-  const figure = (c) => ({ money: 1250.5, percent: 12.5, quantity: '4 ea', blank: null }[c.type] ?? 'Text');
-  spans.body.sections.push([
-    { kind: 'subtotal', of: 'One column short', cells: columns.slice(1).map(figure) },
-    { kind: 'subtotal', of: 'Every column', cells: columns.map(figure) },
-    { kind: 'total', label: 'One column short', cells: columns.slice(1).map(figure) },
-    { kind: 'total', label: 'Every column', cells: columns.map(figure) },
-  ]);
-  spans.closing = '';
-  // A bill long enough to print on several pages, whose descriptions wrap to between two and eight
-  // lines (Chromium splits a row only at four lines or more), so its page breaks fall inside rows
-  // of the table: whether a row is kept whole shows here.
-  const long = pick('bill', (m) => m.body?.kind === 'table');
-  const words = 'Remove and dispose of existing finishes, frame and sheathe the new openings, set and shim windows, flash the sills and heads, insulate, hang and finish drywall to level four'.split(' ');
-  long.body.sections = [Array.from({ length: 24 }, (_, i) => ({
-    kind: 'line',
-    cells: [`${i + 1}. ${Array.from({ length: 12 + ((i * 17) % 70) }, (_, w) => words[(i + w) % words.length]).join(' ')}`, `0${(i % 9) + 1}-100 Rough carpentry`, 250 + ((i * 137) % 4000)],
-  }))];
-  // A change order that takes work out: its lines, subtotals and total are negative.
-  const deduct = pick('change-order', (m) => m.body?.kind === 'table');
-  const negate = (cells) => cells.map((v) => (typeof v === 'number' ? -Math.abs(v) - 0.25 : v));
-  for (const r of deduct.body.sections.flat()) if (r.cells) r.cells = negate(r.cells);
-  const before = deduct.totals[0].amount;
-  deduct.totals = [{ label: 'Previously approved', amount: before }, { label: 'This change order', amount: -1840.5 }, { label: 'New approved total', amount: before - 1840.5, grand: true }];
-  // A bill saved by an older version or left half filled in: no lines, no title or notes, no
-  // licence, no due date, a vendor with no trade written.
-  const sparse = pick('bill', (m) => m.body?.kind === 'table');
-  sparse.body.sections = [[]];
-  delete sparse.title;
-  delete sparse.notes;
-  delete sparse.company.license;
-  sparse.meta = sparse.meta.map((r) => (r.label === 'Due' ? { label: 'Due', date: '' } : r));
-  sparse.parties[0].note = '';
-  sparse.totals = [{ label: 'Bill total', amount: 0 }, { label: 'Balance owed', amount: 0, grand: true }];
-  sparse.closing = '$0.00 due .';
-  return [
-    { id: 'made-up-approved', model: approved },
-    { id: 'made-up-files', model: files },
-    { id: 'made-up-empty', model: empty },
-    { id: 'made-up-awkward', model: awkward },
-    { id: 'made-up-scope', model: scope },
-    { id: 'made-up-percent', model: percent },
-    { id: 'made-up-no-body', model: noBody },
-    { id: 'made-up-spans', model: spans },
-    { id: 'made-up-long', model: long },
-    { id: 'made-up-deduct', model: deduct },
-    { id: 'made-up-sparse', model: sparse },
-  ];
-}
-
-const samples = sampleDocuments();
+const samples = sampleDocuments(seed(), PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []));
 const docs = [...samples, ...madeUpDocuments(samples)];
 console.log(`${docs.length} documents: ${samples.length} samples and ${docs.length - samples.length} made up`);
 
@@ -573,8 +465,8 @@ const unexpected = [...glyphFailed].filter((id) => !expected.includes(id));
 const caught = expected.filter((id) => glyphFailed.has(id));
 check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expected.length} documents with a subtotal row differ at 768 px (${glyphFailed.size} differ)`, expected.length > 0 && caught.length === expected.length && !unexpected.length,
   [unexpected.length && `also ${unexpected.join(', ')}`, caught.length < expected.length && `missed ${expected.filter((id) => !glyphFailed.has(id)).join(', ')}`].filter(Boolean).join('; '));
-const keepBudgets = keepFailed.filter((id) => id.startsWith('budget-')).length;
-check(`control, keep inverted in the template: the PDFs of ${keepBudgets} budgets and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
+const keepBudgets = keepFailed.filter((id) => ['proposal', 'change-order'].includes(docs.find((d) => d.id === id).kind)).length;
+check(`control, keep inverted in the template: the PDFs of ${keepBudgets} proposals and change orders and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
 check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} documents tried, one of each kind, differ at 768 px (${colourFailed.length} differ)`, colourFailed.length === colourDocs.size);
 phase('results');
 console.log(`  phases: ${phases.join(', ')}`);
