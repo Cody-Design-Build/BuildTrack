@@ -2,82 +2,19 @@
 // Commands and their options are one table (COMMANDS); each command prints for people, or JSON
 // with --json. Exit codes: 0 ok, 1 tool or server error, 2 usage, 3 not signed in.
 // get, export, history and undo are thin clients over the server's own tools (list_records,
-// company_overview, the job facts tools, record_history, recent_changes, undo_change, undo_run).
+// company_overview, the job facts tools, record_history, recent_changes, undo_change, undo_run);
+// pdf and bundle, over the documents tools (./documents.ts).
 import { hostname } from 'node:os';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { createInterface } from 'node:readline/promises';
 import { CliError, UsageError } from './errors';
-import { credentialsPath, deleteCredentials, freshCredentials, readCredentials, writeCredentials, type Credentials } from './credentials';
+import { credentialsPath, deleteCredentials, readCredentials, writeCredentials, type Credentials } from './credentials';
 import { checkTarget, EXPORTED_BY, fileName, startExport } from './export';
 import { appAddress, login } from './login';
-import { connect, type Connection } from './mcp';
+import type { Connection } from './mcp';
+import { ask, asJson, need, out, remember, say, session, type Command, type Values } from './shell';
+import { DOCUMENT_COMMANDS } from './documents';
 import pkg from '../package.json';
-
-// ---------- Output: never a token ----------
-const secrets = new Set<string>();
-const remember = (c: Credentials) => (secrets.add(c.accessToken), secrets.add(c.refreshToken), c);
-const scrub = (s: string) => [...secrets].reduce((t, x) => (x ? t.split(x).join('[token]') : t), s);
-const out = (s: string) => void process.stdout.write(`${scrub(s)}\n`);
-const say = (s: string) => void process.stderr.write(`${scrub(s)}\n`);
-const asJson = (v: unknown) => JSON.stringify(v, null, 2);
-
-const terminal = () => !!(process.stdin.isTTY && process.stderr.isTTY);
-
-async function ask(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: terminal() });
-  try {
-    return await new Promise<string>((ok, fail) => {
-      rl.once('close', () => fail(new CliError('No answer was given.')));
-      rl.question(question).then(ok, fail);
-    });
-  } finally {
-    rl.close();
-  }
-}
-
-// ---------- Commands ----------
-type Values = Record<string, string | boolean | string[] | undefined>;
-interface Command {
-  /** After "buildtrack ": the command and its options. */
-  usage: string;
-  about: string;
-  /** After "buildtrack ": one real use. */
-  example: string;
-  options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>;
-  /** How many positional arguments it takes: exactly, or [at least, at most]. */
-  args: number | [number, number];
-  run(v: Values, args: string[]): Promise<void>;
-}
-
-/** A connection to the signed-in BuildTrack for one command. */
-async function session(v: Values, run: (c: Connection, creds: Credentials) => Promise<void>) {
-  const creds = remember(await freshCredentials());
-  const yes = v.yes === true;
-  const label = (typeof v.label === 'string' ? v.label : process.env.BUILDTRACK_LABEL)?.trim() || undefined;
-  const conn = await connect(creds, {
-    label,
-    yes,
-    confirm: async (message) => {
-      if (yes) return true;
-      if (!terminal()) return false;
-      return /^y(es)?$/i.test((await ask(`${message} [y/N] `)).trim());
-    },
-  });
-  try {
-    await run(conn, creds);
-  } finally {
-    await conn.close();
-  }
-}
-
-/** The tools of `names` this server offers; throws (exit 1) for the first that isn't. */
-async function need(conn: Connection, ...names: string[]) {
-  const offered = new Set((await conn.tools()).map((t) => t.name));
-  const missing = names.find((n) => !offered.has(n));
-  if (missing) throw new CliError(`This BuildTrack doesn't offer the ${missing} tool: the plugin it belongs to is off, or the server is older than this CLI.`);
-  return offered;
-}
 
 /** Who this connection acts for, from company_overview and list_members. */
 async function whoami(conn: Connection, creds: Credentials) {
@@ -391,6 +328,7 @@ const COMMANDS: Record<string, Command> = {
       });
     },
   },
+  ...DOCUMENT_COMMANDS,
   logout: {
     usage: 'logout',
     about: 'Removes the sign-in from this machine. The connection keeps access until you disconnect it in BuildTrack, Settings → Agents.',
