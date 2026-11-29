@@ -2,26 +2,30 @@
 // filter finds, newest first, a page at a time, with what each did, who, how and when. A change
 // opens to its fields before and after; on the Changes page also to which records, linked to their pages.
 // Each change has an Undo button for the person who made it and for owners and admins (UndoDialog.tsx).
+// On the Changes page, an agent's or the command line's changes are grouped under their run's
+// heading, which can undo the whole run and links to the run alone.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { Bot, ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useHistorySource, useStore } from '../store';
 import { usePlugins } from '../plugins/registry';
 import { sameDayLabel, timeLabel } from '../model';
-import { groupChanges, madeBy, nextPage, type Change, type FieldChange, type RecordDiff } from '../core/history/changes';
+import { groupChanges, groupRuns, madeBy, nextPage, RUN_GAP_MINUTES, runBy, runSpan, type Change, type FieldChange, type RecordDiff, type Run } from '../core/history/changes';
 import { words } from '../core/history/describe';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
-import { changeToUndo, type ChangeToUndo, type UndoActor } from '../core/history/undo';
-import { UndoButton, useUndoActor } from './UndoDialog';
+import { changesToUndo, readRun, type ChangeToUndo, type UndoActor } from '../core/history/undo';
+import { UndoButton, UndoRunButton, useUndoActor } from './UndoDialog';
 
 type Load = { kind: 'loading' } | { kind: 'ready'; more: boolean } | { kind: 'failed'; message: string };
 
 /**
  * The changes `filter` finds. It loads once: give it a `key` that changes with the filter.
  * With `records`, an opened change names each of its records and links to the record's page.
+ * With `runs`, agent and command-line changes are grouped under their run's heading; with `run`
+ * (a run's id), the list is that whole run, read at once.
  */
-export function ChangeList({ filter, empty, records = false }: { filter: HistoryFilter; empty: string; records?: boolean }) {
+export function ChangeList({ filter, empty, records = false, runs = false, run }: { filter: HistoryFilter; empty: string; records?: boolean; runs?: boolean; run?: string }) {
   const source = useHistorySource();
   const { db } = useStore();
   const [entries, setEntries] = useState<ResolvedEntry[]>([]);
@@ -29,7 +33,8 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
   /** The entries after `loaded`, and what the list shows next. */
   const page = (loaded: ResolvedEntry[]): Promise<[ResolvedEntry[], Load]> => {
     setLoad({ kind: 'loading' });
-    return nextPage(source, filter, loaded).then(
+    const next = run ? readRun(source, run, db).then((rows) => ({ entries: rows, more: false })) : nextPage(source, filter, loaded);
+    return next.then(
       ({ entries: rows, more }) => [rows, { kind: 'ready', more }],
       (e) => [loaded, { kind: 'failed', message: e instanceof Error ? e.message : String(e) }],
     );
@@ -44,30 +49,83 @@ export function ChangeList({ filter, empty, records = false }: { filter: History
     return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, version]);
-  const more = () => void page(entries).then(([rows, next]) => (setEntries(rows), setLoad(next)));
+  const loadMore = () => void page(entries).then(([rows, next]) => (setEntries(rows), setLoad(next)));
   const changes = useMemo(() => groupChanges(entries, db), [entries, db]);
   const actor = useUndoActor();
-  const toUndo = useMemo(() => {
-    const byId = new Map<string, ResolvedEntry[]>();
-    for (const e of entries) byId.set(e.changeId, [...(byId.get(e.changeId) ?? []), e]);
-    return new Map([...byId].map(([id, rows]) => [id, changeToUndo(rows, db)]));
-  }, [entries, db]);
+  const toUndo = useMemo(() => new Map(changesToUndo(entries, db).map((c) => [c.id, c])), [entries, db]);
   // one record's history, or one kind of record's, holds only some of each change's rows
-  const undo = { complete: !filter.record && !filter.collection, actor, onUndone: () => setVersion((v) => v + 1) };
+  const undo = { complete: run !== undefined || (!filter.record && !filter.collection), actor, onUndone: () => setVersion((v) => v + 1) };
+  const blocks = useMemo((): Block[] => (runs || run ? runBlocks(changes) : changes.map((c) => ({ changes: [c] }))), [runs, run, changes]);
+  // a run that reaches the oldest change loaded may go on in the next page
+  const more = load.kind === 'ready' && load.more;
+  const edge = more && changes.length ? Date.parse(changes[changes.length - 1].at) + RUN_GAP_MINUTES * 60_000 : -Infinity;
+  const item = (c: Change) => <ChangeItem key={c.id} change={c} records={records} known={toUndo.get(c.id)} {...undo} />;
   return (
     <>
       {load.kind === 'ready' && !changes.length && <p className="text-sm text-muted-foreground">{empty}</p>}
       <ol aria-label="Changes" className="flex flex-col gap-2">
-        {changes.map((c) => <ChangeItem key={c.id} change={c} records={records} known={toUndo.get(c.id)} {...undo} />)}
+        {blocks.map((b) => (b.run ? (
+          <RunGroup key={`run:${b.changes[0].id}`} run={b.run} first={b.first} alone={run !== undefined} undo={{ ...undo, complete: undo.complete && Date.parse(b.run.start) > edge }}
+            known={b.run.changes.flatMap((c) => toUndo.get(c.id) ?? [])}>
+            {b.changes.map(item)}
+          </RunGroup>
+        ) : b.changes.map(item)))}
       </ol>
       {load.kind === 'loading' && <p className="mt-3 text-sm text-muted-foreground">Loading…</p>}
       {load.kind === 'failed' && (
         <p role="alert" className="mt-3 text-sm text-destructive">
-          Couldn't load history: {load.message} <button type="button" className="btn btn-sm ml-2" onClick={more}>Try again</button>
+          Couldn't load history: {load.message} <button type="button" className="btn btn-sm ml-2" onClick={loadMore}>Try again</button>
         </p>
       )}
-      {load.kind === 'ready' && load.more && <button type="button" className="btn btn-sm mt-3" onClick={more}>Load more</button>}
+      {more && <button type="button" className="btn btn-sm mt-3" onClick={loadMore}>Load more</button>}
     </>
+  );
+}
+
+type Block = { run?: Run; first?: boolean; changes: Change[] };
+
+/**
+ * Changes as the list draws them: one at a time, and each stretch of consecutive changes of one
+ * run together under the run's heading. The list stays in time order, so a person's change in the
+ * middle of a run splits it; only the run's first stretch (`first`) offers to undo it.
+ */
+function runBlocks(changes: Change[]): Block[] {
+  const runOf = new Map<string, Run>();
+  for (const r of groupRuns(changes)) for (const c of r.changes) runOf.set(c.id, r);
+  const seen = new Set<Run>();
+  const out: Block[] = [];
+  for (const c of changes) {
+    const run = runOf.get(c.id);
+    const last = out[out.length - 1];
+    if (run && last?.run === run) last.changes.push(c);
+    else {
+      out.push({ run, first: run && !seen.has(run), changes: [c] });
+      if (run) seen.add(run);
+    }
+  }
+  return out;
+}
+
+/** A run's heading over its changes: who, for whom, when, how many; a link to the run alone, and Undo this run. */
+function RunGroup({ run, first, alone, undo, known, children }: {
+  run: Run; first?: boolean; alone: boolean; undo: Omit<UndoProps, 'known'>; known: ChangeToUndo[]; children: React.ReactNode;
+}) {
+  const n = run.changes.length;
+  return (
+    <li className="rounded-md border bg-muted/30">
+      <section aria-label={`Run: ${runBy(run)}`}>
+        <div className="flex flex-wrap items-center gap-2 p-3">
+          <Bot size={16} className="shrink-0 text-muted-foreground" aria-hidden />
+          <div className="min-w-0 grow">
+            <h3 className="text-sm font-medium">{runBy(run)}{first ? '' : ', continued'}</h3>
+            <p className="text-xs text-muted-foreground">{runSpan(run)} · {n} {n === 1 ? 'change' : 'changes'}</p>
+          </div>
+          {!alone && <Link to={`/changes?run=${encodeURIComponent(run.id)}`} className="btn btn-sm shrink-0">Show only this run</Link>}
+          {first && <UndoRunButton run={run} known={known} complete={undo.complete} actor={undo.actor} onUndone={undo.onUndone} />}
+        </div>
+        <ol aria-label="Changes in this run" className="flex flex-col gap-2 px-3 pb-3">{children}</ol>
+      </section>
+    </li>
   );
 }
 

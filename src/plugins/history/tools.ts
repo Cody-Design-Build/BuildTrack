@@ -1,12 +1,12 @@
 // Agent tools for history (server only, see src/agent/sdk.ts): one record's changes, recent
-// changes across the company, and undoing one change. All read through ctx.history, as the
-// signed-in person.
+// changes across the company, and undoing one change or one agent run. All read through
+// ctx.history, as the signed-in person.
 import { z } from 'zod';
 import { defineTool, refuseIf, type AgentContext } from '../../agent/sdk';
 import { readableCollections } from '../../agent/tools';
-import { groupChanges, type Change } from '../../core/history/changes';
-import type { HistoryFilter } from '../../core/history/source';
-import { changeToUndo, notUndone, planUndo, readChange, undoDescription, undoSummary, type UndoActor } from '../../core/history/undo';
+import { groupChanges, groupRuns, RUN_GAP_MINUTES, runSpan, type Change } from '../../core/history/changes';
+import type { HistoryFilter, ResolvedEntry } from '../../core/history/source';
+import { changesToUndo, changeToUndo, notUndone, planUndo, planUndoRun, readChange, readRun, runLine, runSummary, runUndoDescription, undoDescription, undoSummary, type UndoActor } from '../../core/history/undo';
 import { PLUGIN_BASES } from '../bases';
 import { allBases } from '../installed';
 import base from './base';
@@ -35,11 +35,31 @@ function hiddenCollections(ctx: AgentContext): Set<string> {
   return new Set(allBases(PLUGIN_BASES, ctx.db).flatMap((p) => p.collections ?? []).filter((c) => !readable.has(c)));
 }
 
+/** The agent server's clock is UTC: times it writes in words say so. */
+const ZONE = 'UTC';
+
+/**
+ * Each agent or CLI change's run id, by change id. A run the reply may hold only part of (it
+ * reaches the oldest row read, starts before `since`, or the reply shows one kind of record) is
+ * read whole first, so its id is the run's own, the same on every page.
+ */
+async function runIds(ctx: AgentContext, grouped: Change[], filter: Omit<HistoryFilter, 'limit'>, oldestRead?: string) {
+  const out = new Map<string, string>();
+  const gap = RUN_GAP_MINUTES * 60_000;
+  for (const r of groupRuns(grouped)) {
+    const reach = Date.parse(r.start) - gap;
+    const partial = !!filter.collection || (oldestRead !== undefined && reach <= Date.parse(oldestRead)) || (!!filter.since && reach <= Date.parse(filter.since));
+    const id = partial ? (groupRuns(groupChanges(await readRun({ list: ctx.history }, r.id, ctx.db), ctx.db))[0]?.id ?? r.id) : r.id;
+    for (const c of r.changes) out.set(c.id, id);
+  }
+  return out;
+}
+
 /**
  * Changes matching the filter, newest first, shaped for an agent. `before` in the answer pages
- * back: pass it to get older changes.
+ * back: pass it to get older changes. With `runs`, each agent or CLI change names its run.
  */
-async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, limit: number) {
+async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, limit: number, runs = false) {
   const hidden = hiddenCollections(ctx);
   const asked = filter.record?.collection ?? filter.collection;
   if (asked && hidden.has(asked)) throw new Error(`"${asked}" belongs to a plugin that is off, so its records are hidden.`);
@@ -52,6 +72,7 @@ async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, 
   let grouped: Change[] = groupChanges(entries, ctx.db);
   // the row limit may cut the oldest change short: leave it for the next page
   if (full && grouped.length > 1) grouped = grouped.slice(0, -1);
+  const runOf = runs ? await runIds(ctx, grouped, filter, full ? read[read.length - 1].at : undefined) : new Map<string, string>();
   const out = [];
   let size = 0;
   for (const c of grouped.slice(0, limit)) {
@@ -63,6 +84,7 @@ async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, 
       ...(c.who.memberId ? { memberId: c.who.memberId } : {}),
       via: c.via.kind,
       ...(c.via.kind === 'agent' ? { agent: c.via.name } : c.via.kind === 'cli' ? { connection: c.via.name } : {}),
+      ...(runOf.has(c.id) ? { run: runOf.get(c.id) } : {}),
       description: clip(c.description) as string,
       ...(tool ? { tool } : {}),
       ...(reason ? { reason } : {}),
@@ -88,17 +110,38 @@ async function actorOf(ctx: AgentContext): Promise<UndoActor> {
 
 /** The change, what undoing it does, and in words; or a refusal an agent can act on. */
 async function undoing(ctx: AgentContext, changeId: string, skipConflicts: boolean) {
-  const change = changeToUndo(await readChange({ list: ctx.history }, changeId), ctx.db);
+  const entries = await readChange({ list: ctx.history }, changeId);
+  const change = changeToUndo(entries, ctx.db);
   if (!change) throw new Error(`No change with id "${changeId}". recent_changes and record_history give each change's id.`);
-  const hidden = hiddenCollections(ctx);
-  const off = change.records.find((r) => hidden.has(r.collection));
-  if (off) throw new Error(`This change touches "${off.collection}", which belongs to a plugin that is off, so it can't be undone here.`);
+  refuseHidden(ctx, entries, 'change');
   const plan = planUndo(ctx.db, change, await actorOf(ctx), { skipConflicts: true });
   refuseIf(plan.refused);
   const { restores, leaves } = undoSummary(change, plan);
   if (!plan.restored.length) throw new Error(leaves.length ? `Every record of this change has changed since (${leaves.join('; ')}), so there is nothing to undo.` : 'Nothing to undo: every record of this change is already as it was before it.');
   if (leaves.length && !skipConflicts) throw new Error(`Some records of this change have changed since, and undo never overwrites later work: ${leaves.join('; ')}. Tell the person; only if they want the rest undone, call again with skipConflicts: true.`);
   return { change, plan, restores, leaves, note: notUndone(change) };
+}
+
+/** Records of plugins that are off can't be undone here: agents don't see them. */
+function refuseHidden(ctx: AgentContext, entries: ResolvedEntry[], what: string) {
+  const hidden = hiddenCollections(ctx);
+  const off = entries.find((e) => hidden.has(e.collection));
+  if (off) throw new Error(`This ${what} touches "${off.collection}", which belongs to a plugin that is off, so it can't be undone here.`);
+}
+
+/** The run, what undoing it does, and in words; or a refusal an agent can act on. */
+async function undoingRun(ctx: AgentContext, runId: string, skipConflicts: boolean) {
+  const entries = await readRun({ list: ctx.history }, runId, ctx.db);
+  const [run] = groupRuns(groupChanges(entries, ctx.db));
+  if (!run) throw new Error(`No agent run with id "${runId}". recent_changes gives each agent or command-line change's run.`);
+  refuseHidden(ctx, entries, 'run');
+  const plan = planUndoRun(ctx.db, changesToUndo(entries, ctx.db), await actorOf(ctx), { skipConflicts: true });
+  refuseIf(plan.refused);
+  const { restores, leaves } = runSummary(changeToUndo(entries, ctx.db)!, plan);
+  if (!plan.restored.length) throw new Error(leaves.length ? `Every record this run changed has changed since (${leaves.join('; ')}), so there is nothing to undo.` : 'Nothing to undo: every record this run changed is already as it was before it.');
+  if (leaves.length && !skipConflicts) throw new Error(`Some records this run changed have changed since, and undo never overwrites later work: ${leaves.join('; ')}. Tell the person; only if they want the rest undone, call again with skipConflicts: true.`);
+  const note = run.changes.map((c) => notUndone(c)).find(Boolean) ?? '';
+  return { run, plan, restores, leaves, note };
 }
 
 const limit = z.number().int().min(1).max(MOST).default(LIMIT).describe(`How many changes, at most ${MOST}`);
@@ -117,7 +160,7 @@ export default {
     defineTool({
       name: 'recent_changes',
       title: 'Recent changes',
-      description: 'Changes across the company, newest first, optionally only by one team member, only by people in the app, only by agents or only by the command line, only to one kind of record, or only since a date. Each says what it did, who, how, when, and each record\'s fields before and after.',
+      description: 'Changes across the company, newest first, optionally only by one team member, only by people in the app, only by agents or only by the command line, only to one kind of record, or only since a date. Each says what it did, who, how, when, and each record\'s fields before and after. Each change by an agent or the command line has a `run`: the id of the agent run it belongs to (that connection\'s changes for that person with no pause over 30 minutes), for undo_run.',
       input: z.object({
         by: z.string().optional().describe('A team member\'s id or name'),
         via: z.enum(['person', 'agent', 'cli']).optional().describe('"person": made in the app; "agent": made by an agent acting for someone; "cli": made with the buildtrack command line'),
@@ -140,7 +183,7 @@ export default {
           if (Number.isNaN(t)) throw new Error(`"${since}" is not a date. Use yyyy-mm-dd or an ISO time.`);
           from = new Date(t).toISOString();
         }
-        return changes(ctx, { by: member, via, collection, since: from, before }, limit);
+        return changes(ctx, { by: member, via, collection, since: from, before }, limit, true);
       },
     }),
     defineTool({
@@ -161,6 +204,26 @@ export default {
         const description = undoDescription(change);
         await ctx.save(plan.next, { description });
         return { undone: change.id, description, restored: restores, ...(leaves.length ? { leftAlone: leaves } : {}), ...(note ? { note } : {}) };
+      },
+    }),
+    defineTool({
+      name: 'undo_run',
+      title: 'Undo an agent run',
+      description: 'Undoes everything one agent run did (its `run` id from recent_changes): each of its changes, newest first, as one new change "Undo: <agent>\'s run for <person>, …" that can itself be undone with undo_change. A run is one agent\'s or command-line connection\'s changes for one person with no pause over 30 minutes, so the run you are working in right now counts too: only undo a run the person asked to undo, and show them the list of what goes back and what is left alone before they say yes. Records changed since are never overwritten: the tool refuses and lists them, and with skipConflicts it undoes the rest. If BuildTrack\'s rules refuse any one change (a payment on an invoice, an approval that has been billed), nothing is undone. Only the person the run worked for, or an owner or admin, can undo it.',
+      input: z.object({
+        runId: z.string().describe('The run\'s id: the `run` of one of its changes in recent_changes'),
+        skipConflicts: z.boolean().default(false).describe('Undo the rest when some records have changed since (those are left as they are). Only once the person has agreed.'),
+      }),
+      writes: true,
+      confirm: async (ctx, { runId, skipConflicts }) => {
+        const { run, restores, leaves, note } = await undoingRun(ctx, runId, skipConflicts);
+        return [`Undo this run: ${runLine(run, ZONE)}?`, `${restores.join('; ')}.`, leaves.length ? `Left as they are, changed since: ${leaves.join('; ')}.` : '', note].filter(Boolean).join(' ');
+      },
+      run: async (ctx, { runId, skipConflicts }) => {
+        const { run, plan, restores, leaves, note } = await undoingRun(ctx, runId, skipConflicts);
+        const description = runUndoDescription(run, ZONE);
+        await ctx.save(plan.next, { description });
+        return { undone: run.id, description, changes: run.changes.length, from: run.start, to: run.end, span: runSpan(run, ZONE), restored: restores, ...(leaves.length ? { leftAlone: leaves } : {}), ...(note ? { note } : {}) };
       },
     }),
   ],

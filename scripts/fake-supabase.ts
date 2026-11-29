@@ -1,6 +1,6 @@
 // A small in-memory stand-in for the Supabase client, enough for the record sync (src/records.ts)
 // and the agent server's database functions: reading the `records` and `record_history` tables
-// (select with eq, in, is null, not null, not in, gte and lt filters, order, range and limit), and rpc().
+// (select with eq, in, is null, not null, not in, gte, lt and gt filters, order, range and limit), and rpc().
 // save_records() follows the SQL
 // (supabase/migrations/20261128223744_record_history.sql): one call is all or nothing, a row
 // without `sort` keeps its place, and each insert, update (of data) and delete adds a row to
@@ -121,6 +121,9 @@ class Query<R extends object> implements PromiseLike<Result> {
   }
   lt(column: string, value: string | number) {
     return this.where((r) => (r[column] as string | number) < value);
+  }
+  gt(column: string, value: string | number) {
+    return this.where((r) => (r[column] as string | number) > value);
   }
   order(column: string, { ascending = true } = {}) {
     this.orders.push({ column, ascending });

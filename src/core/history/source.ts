@@ -12,6 +12,8 @@ export interface Who {
 
 /** How a change was made: by a person in the app, or for them by an agent or by a command-line connection (cli/). */
 export type Via = { kind: 'person' } | { kind: 'agent'; clientId: string; name: string } | { kind: 'cli'; clientId: string; name: string };
+/** An agent or command-line connection: how a change was made when not by a person in the app. */
+export type Connection = Exclude<Via, { kind: 'person' }>;
 
 /** The address every login of the BuildTrack CLI registers as its client_uri (cli/src/login.ts). */
 export const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';
@@ -32,16 +34,20 @@ export interface HistoryFilter {
   /** Changes made by this team member (their id in `db.team`). */
   by?: string;
   via?: Via['kind'];
+  /** Changes made through this one OAuth client (an agent or a CLI login). */
+  clientId?: string;
   collection?: string;
   /** Only entries at or after this time (ISO). */
   since?: string;
   /** Only entries older than this `seq`: the last `seq` of the page before, to page back. */
   before?: number;
+  /** Only entries newer than this `seq`, oldest first: to read forward from a change. */
+  after?: number;
   limit: number;
 }
 
 export interface HistorySource {
-  /** Entries matching the filter, newest first, at most `limit`. */
+  /** Entries matching the filter, newest first (oldest first with `after`), at most `limit`. */
   list(filter: HistoryFilter): Promise<ResolvedEntry[]>;
 }
 
@@ -74,7 +80,7 @@ export function whoOf(by: string | null, members: MemberAccount[], team: TeamMem
  * that claims it only changes its label between agent and CLI. It can never pass for a person:
  * that is a change with no client id, which comes from the token.
  */
-export function connectionOf(clientId: string, client: { name: string | null; uri: string | null } | undefined): Exclude<Via, { kind: 'person' }> {
+export function connectionOf(clientId: string, client: { name: string | null; uri: string | null } | undefined): Connection {
   const name = client?.name ?? '';
   if (client?.uri === CLI_MARKER) return { kind: 'cli', clientId, name: (name.startsWith(CLI_NAME) ? name.slice(CLI_NAME.length) : name) || 'a connection' };
   return { kind: 'agent', clientId, name: name || 'An agent' };

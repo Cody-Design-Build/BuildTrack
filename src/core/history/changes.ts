@@ -3,7 +3,7 @@
 import type { Db } from '../../data';
 import { META, SCHEMA } from '../../records';
 import { describeEntry, labelOf, noun, words } from './describe';
-import type { HistoryFilter, HistorySource, ResolvedEntry, Via, Who } from './source';
+import type { Connection, HistoryFilter, HistorySource, ResolvedEntry, Via, Who } from './source';
 import type { HistoryEntry, RecordChange } from './types';
 
 type Rec = Record<string, unknown>;
@@ -29,6 +29,8 @@ export interface Change {
   id: string;
   at: string;
   who: Who;
+  /** The account that made it (history's `by`), or null when unknown or in browser-only mode. */
+  by: string | null;
   via: Via;
   description: string;
   /** What the client said about it: tool, reason, the CLI's label, how it was confirmed. */
@@ -86,6 +88,7 @@ export function groupChanges(entries: ResolvedEntry[], db: Db): Change[] {
       id: first.changeId,
       at: first.at,
       who: first.who,
+      by: first.by,
       via: first.via,
       description: rows.find((e) => e.description)?.description ?? describeEntry(shown[0], db),
       context: first.context,
@@ -120,4 +123,76 @@ export function changesFilter(params: URLSearchParams): HistoryFilter {
 export async function nextPage(source: HistorySource, filter: HistoryFilter, loaded: ResolvedEntry[]): Promise<{ entries: ResolvedEntry[]; more: boolean }> {
   const rows = await source.list({ ...filter, before: loaded[loaded.length - 1]?.seq });
   return { entries: [...loaded, ...rows], more: rows.length === filter.limit };
+}
+
+/** The longest pause, in minutes, between two changes of one agent run. A guess: the one place to change it. */
+export const RUN_GAP_MINUTES = 30;
+
+/**
+ * One agent run: the changes one connection (an agent or a CLI login) made for one person, each
+ * within the gap of the next. Worked out when history is read; nothing about runs is stored.
+ */
+export interface Run {
+  /** The connection, the person and the run's oldest change (runId): the same however the list was paged. */
+  id: string;
+  via: Connection;
+  who: Who;
+  by: string | null;
+  /** When its oldest and its newest change were made. */
+  start: string;
+  end: string;
+  /** Newest first. */
+  changes: Change[];
+}
+
+/** A run's id. A client id or account id never holds a dot (both are UUIDs), so the id splits back into its parts. */
+export const runId = (clientId: string, by: string | null, oldestChangeId: string) => `${clientId}.${by ?? ''}.${oldestChangeId}`;
+
+/** The connection, person and change a run id names; undefined when it isn't one. */
+export function parseRunId(id: string): { clientId: string; by: string; changeId: string } | undefined {
+  const [clientId, by, ...rest] = id.split('.');
+  const changeId = rest.join('.');
+  return clientId && by !== undefined && changeId ? { clientId, by, changeId } : undefined;
+}
+
+/**
+ * Agent and command-line changes (newest first, as groupChanges gives them) as runs, newest first.
+ * A person's changes never join a run, and one between two of a run's changes doesn't break it.
+ */
+export function groupRuns(changes: Change[], gapMinutes = RUN_GAP_MINUTES): Run[] {
+  const gap = gapMinutes * 60_000;
+  const runs: { via: Connection; who: Who; by: string | null; changes: Change[]; oldest: number }[] = [];
+  const open = new Map<string, (typeof runs)[number]>();
+  for (const c of changes) {
+    if (c.via.kind === 'person') continue;
+    const key = `${c.via.clientId}\u0000${c.by ?? ''}`;
+    const at = Date.parse(c.at);
+    const run = open.get(key);
+    if (run && run.oldest - at <= gap) {
+      run.changes.push(c);
+      run.oldest = at;
+    } else {
+      const fresh = { via: c.via, who: c.who, by: c.by, changes: [c], oldest: at };
+      runs.push(fresh);
+      open.set(key, fresh);
+    }
+  }
+  return runs.map(({ via, who, by, changes: cs }) => {
+    const oldest = cs[cs.length - 1];
+    return { id: runId(via.clientId, by, oldest.id), via, who, by, start: oldest.at, end: cs[0].at, changes: cs };
+  });
+}
+
+/** Who made a run, in words: "Claude for Dana Cole", "CLI · laptop for Dana Cole". */
+export const runBy = ({ via, who }: Pick<Run, 'via' | 'who'>) => madeBy({ via, who, context: null });
+
+/**
+ * When a run happened, in words: "Nov 28, 10:02 AM–10:41 AM", or across days "Nov 28, 11:50 PM–Nov 29, 12:20 AM".
+ * In this computer's time zone, or in `timeZone`, which is then named (the agent server runs in UTC).
+ */
+export function runSpan({ start, end }: Pick<Run, 'start' | 'end'>, timeZone?: string): string {
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone });
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
+  const span = day(start) === day(end) ? `${day(start)}, ${time(start)}–${time(end)}` : `${day(start)}, ${time(start)}–${day(end)}, ${time(end)}`;
+  return timeZone ? `${span} ${timeZone}` : span;
 }

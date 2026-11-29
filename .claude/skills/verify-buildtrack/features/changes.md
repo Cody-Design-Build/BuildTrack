@@ -8,6 +8,7 @@ The Changes page lists every change in the company, newest first: what it did, w
 - `changes-filters` filters by `Person`, `Made by`, `Record type` and `Since`, kept in the address (`?by=&via=&type=&since=`).
 - `changes-records` opens a change to its records: a heading per record, linked to its page (jobs, people, accounts, budgets, invoices, bills, bid packages), and its fields table.
 - `changes-empty` says so in plain words when nothing matches.
+- `changes-runs` groups an agent's or the command line's changes under their run's heading (region `Run: <agent> for <person>`, its span and count, `Show only this run`, `Undo this run`), and `?run=<id>` shows one run alone with `Show all changes`.
 
 ## How to get to it (user POV)
 
@@ -36,4 +37,5 @@ Preconditions:
 - `Load more` pages by history rows, not by changes: a change of more than 50 records shows part of its records until `Load more` brings the rest into the same change. Restoring a backup in Settings → Data with many edited records makes such a change.
 - Filtering by record type shows only that type's records inside each change.
 - History is kept per browser in this mode: a fresh `bt start` lists nothing until you change something. Agent changes, other people and "Former member" need `npm run dev:live`, checked by a person.
+- So `bt` alone never shows a run heading: every change in this mode is a person's. Run grouping and `undo_run` are tested in `npm run test:agent` and through `scripts/agent-dev.mjs` with the CLI. `/changes?run=anything` shows the empty message.
 - A record deleted since the change is shown by name without a link; so is a record whose plugin is off.
