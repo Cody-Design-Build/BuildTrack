@@ -746,6 +746,200 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(askedInForm[0]?.startsWith('Undo "') && declined.data?.changed === false && st.db.invoices.find((i) => i.id === inv.id)!.status === 'Paid', 'undo_change asks in a form where the client has one; declining changes nothing');
 }
 
+// ── Agent runs (src/core/history/changes.ts groupRuns, undo.ts readRun and planUndoRun, the tool undo_run) ──
+{
+  const { groupRuns, parseRunId, runId, RUN_GAP_MINUTES } = await import('../src/core/history/changes');
+  const { changesToUndo, planUndoRun, readRun, runSummary, runUndoDescription } = await import('../src/core/history/undo');
+  type Change = ReturnType<typeof groupChanges>[number];
+  type Run = ReturnType<typeof groupRuns>[number];
+  type Via = ResolvedEntry['via'];
+  type Filter = Parameters<typeof readRun>[0] extends { list(f: infer F): unknown } ? F : never;
+  const db0 = seed();
+  const dana = db0.team[0];
+  const claude: Via = { kind: 'agent', clientId: 'claude', name: 'Claude' };
+  const cli: Via = { kind: 'cli', clientId: 'cli-laptop', name: 'laptop' };
+  const person: Via = { kind: 'person' };
+  const T0 = Date.parse('2026-11-28T17:00:00Z');
+  const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
+
+  // grouping (changes newest first, as groupChanges gives them)
+  const change = (id: string, min: number, via: Via, by = 'u-dana'): Change => ({ id, at: at(min), who: { memberId: dana.id, name: dana.name }, by, via, description: id, context: null, records: [] });
+  const shape = (runs: Run[]) => runs.map((r) => r.changes.map((c) => c.id).join('+')).join(' | ');
+  check(shape(groupRuns([change('b', 10, claude), change('a', 0, claude)])) === 'b+a' && RUN_GAP_MINUTES === 30, 'two agent changes 10 minutes apart are one run');
+  check(shape(groupRuns([change('b', 45, claude), change('a', 0, claude)])) === 'b | a', 'two agent changes 45 minutes apart are two runs');
+  check(shape(groupRuns([change('d', 15, cli), change('c', 10, claude), change('b', 5, cli), change('a', 0, claude)])) === 'd+b | c+a', 'changes by two connections interleaved in time are two runs');
+  check(shape(groupRuns([change('c', 20, claude), change('p', 10, person), change('a', 0, claude)])) === 'c+a', "a person's change between two agent changes neither breaks the run nor joins it");
+  check(shape(groupRuns([change('b', 5, claude, 'u-sam'), change('a', 0, claude)])) === 'b | a', 'one connection working for two people makes two runs');
+  const [three] = groupRuns([change('c', 20, claude), change('b', 10, claude), change('a', 0, claude)]);
+  check(three.id === runId('claude', 'u-dana', 'a') && three.start === at(0) && three.end === at(20) && three.via.kind === 'agent' && three.who.name === dana.name, 'a run has its connection, person, start and end, and an id from its oldest change');
+  check(JSON.stringify(parseRunId(three.id)) === JSON.stringify({ clientId: 'claude', by: 'u-dana', changeId: 'a' }) && parseRunId('nonsense') === undefined, 'a run id splits back into connection, person and change');
+
+  // history rows of real changes, made through `via` by Dana (or `by`) at minute `min`
+  let seq = 50_000;
+  const rowsOf = (prev: Db, next: Db, changeId: string, min: number, via: Via = claude, by = 'u-dana'): ResolvedEntry[] => {
+    const [a, b] = [prev as unknown as AnyDb, next as unknown as AnyDb];
+    const c = diffRecords(a, b, new Map(), 't');
+    const description = describeChange(a, b, c);
+    return recordChanges(a, c).map((x) => ({ ...x, seq: ++seq, at: at(min), by, clientId: via.kind === 'person' ? null : via.clientId, changeId, description, context: null, who: { memberId: dana.id, name: dana.name }, via }));
+  };
+  /** A history source over `all`, as the database answers: by change, by client, before or after a seq. */
+  const asked: Filter[] = [];
+  const sourceOf = (all: ResolvedEntry[]) => ({
+    list: async (f: Filter) => {
+      asked.push(f);
+      const hit = all.filter((e) => (!f.changeId || e.changeId === f.changeId) && (!f.clientId || e.clientId === f.clientId) && (f.before === undefined || e.seq < f.before) && (f.after === undefined || e.seq > f.after));
+      return hit.sort((x, y) => (f.after === undefined ? y.seq - x.seq : x.seq - y.seq)).slice(0, f.limit);
+    },
+  });
+  const newestFirst = (rows: ResolvedEntry[]) => [...rows].sort((a, b) => b.seq - a.seq);
+  const norm = (db: Db) => JSON.stringify(Object.fromEntries(Object.keys(db).sort().map((k) => {
+    const v = (db as unknown as Record<string, unknown>)[k];
+    return [k, Array.isArray(v) ? [...v].sort((x, y) => (String(x.id) < String(y.id) ? -1 : 1)) : v];
+  })), (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
+  const owner: UndoActor = { memberId: 'someone-else', accountId: 'u-boss', admin: true };
+
+  // a run of three changes: Claude adds a task, renames a job, then ticks the task off
+  const job = db0.jobs[0];
+  const task = buildTask({ name: 'Order the glass', jobId: job.id });
+  const s1 = putTask(db0, task);
+  const s2 = putJob(s1, { ...job, name: 'Renamed by the agent' });
+  const s3 = setTaskDone(s2, task.id, true);
+  // around it, in time order (as seq is): an earlier and a later run of Claude's, the CLI meanwhile, and Dana in the app
+  const timeline = [
+    rowsOf(db0, putJob(db0, { ...job, address: 'earlier' }), 'early', -40),
+    rowsOf(db0, s1, 'r1', 0),
+    rowsOf(s1, putJob(s1, { ...job, address: 'cli' }), 'cli-1', 5, cli),
+    rowsOf(s1, s2, 'r2', 10),
+    rowsOf(s2, putJob(s2, { ...job, notes: 'app' }), 'app-1', 15, person),
+    rowsOf(s2, s3, 'r3', 20),
+    rowsOf(s3, putJob(s3, { ...job, address: 'later' }), 'late', 60),
+  ];
+  const runRows = newestFirst([timeline[1], timeline[3], timeline[5]].flat());
+  const all = newestFirst(timeline.flat());
+  const whole = groupRuns(groupChanges(all, db0)).find((r) => r.changes.some((c) => c.id === 'r2'))!;
+  check(whole.changes.map((c) => c.id).join() === 'r3,r2,r1', '(the run is r3, r2, r1 among the other changes)');
+  const read = await readRun(sourceOf(all), whole.id, db0);
+  check(JSON.stringify(read.map((e) => e.seq)) === JSON.stringify(runRows.map((e) => e.seq)), 'readRun reads exactly the run: none of the earlier or later run, the CLI or the person');
+  // the run cut by a page boundary: the first page holds r3 only, the second the rest
+  const page1 = all.filter((e) => e.seq >= Math.min(...runRows.filter((x) => x.changeId === 'r3').map((x) => x.seq)));
+  const page2 = all.filter((e) => !page1.includes(e));
+  const cut = groupRuns(groupChanges(page1, db0)).find((r) => r.via.kind === 'agent' && r.changes[0].id === 'r3')!;
+  const fromCut = groupRuns(groupChanges(await readRun(sourceOf(all), cut.id, db0), db0))[0];
+  const older = groupRuns(groupChanges(page2, db0)).find((r) => r.changes.some((c) => c.id === 'r1'))!;
+  const both = groupRuns(groupChanges([...page1, ...page2], db0)).find((r) => r.changes.some((c) => c.id === 'r1'))!;
+  check(fromCut.id === whole.id && older.id === whole.id && both.id === whole.id && cut.id !== whole.id, 'the run id is the same whether the run arrives in one page or across two (and readRun from the part on the first page finds the whole run and its id)');
+  // a long run: readRun pages back and forward
+  let longDb = db0;
+  const longRows: ResolvedEntry[] = [];
+  for (let i = 0; i < 300; i++) {
+    const next = putTask(longDb, buildTask({ name: `Step ${i}`, jobId: job.id }));
+    longRows.push(...rowsOf(longDb, next, `long-${i}`, 100 + i));
+    longDb = next;
+  }
+  const longAll = newestFirst(longRows);
+  const firstPage = groupRuns(groupChanges(longAll.slice(0, 50), longDb))[0];
+  asked.length = 0;
+  const longRead = await readRun(sourceOf(longAll), firstPage.id, longDb);
+  check(longRead.length === 300 && groupRuns(groupChanges(longRead, longDb))[0].id === runId('claude', 'u-dana', 'long-0') && asked.filter((f) => f.before !== undefined).length >= 2, `readRun reads a run of 300 changes from its newest 50, a page at a time (${asked.length} reads)`);
+  check((await readRun(sourceOf(all), runId('cli-laptop', 'u-dana', 'r2'), db0)).length === 0 && (await readRun(sourceOf(all), runId('claude', 'u-dana', 'nope'), db0)).length === 0, 'an id whose change is another connection\'s, or no change, reads nothing');
+
+  // undoing it
+  const changes = changesToUndo(runRows, s3);
+  check(changes.map((c) => c.id).join() === 'r3,r2,r1', 'changesToUndo: the run\'s changes, newest first');
+  const plan = planUndoRun(s3, changes, owner, { skipConflicts: false });
+  check(!plan.refused && !plan.conflicts.length && plan.restored.length === 2 && norm(plan.next) === norm(db0), 'undoing a run of three changes restores all three, newest first, and the data equals the state before the run');
+  check(planUndoRun(plan.next, changes, owner, { skipConflicts: false }).restored.length === 0, 'undoing it again restores nothing');
+  const run = groupRuns(groupChanges(runRows, s3))[0];
+  check(/^Undo: Claude's run for Dana Cole, 3 changes, Nov 28, \d+:\d\d [AP]M–\d+:\d\d [AP]M UTC$/.test(runUndoDescription(run, 'UTC')), `saved as one change: "${runUndoDescription(run, 'UTC')}"`);
+  const net = changeToUndo(runRows, s3)!;
+  check(JSON.stringify(runSummary(net, plan)) === JSON.stringify({ restores: ['Removes task Order the glass', `Puts job ${job.name} back as it was`], leaves: [] }), 'the summary names what goes back across the run, as the run left it');
+
+  // a conflict in the middle change: that record is left alone, and with skipConflicts the others go back
+  const later = putJob(s3, { ...s3.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' });
+  const blocked = planUndoRun(later, changes, owner, { skipConflicts: false });
+  check(blocked.next === later && !blocked.restored.length && blocked.conflicts.map((c) => c.key.id).join() === job.id, 'a conflict in the middle change stops the run undo and lists that record');
+  const rest = planUndoRun(later, changes, owner, { skipConflicts: true });
+  check(rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && !rest.next.tasks.some((t) => t.id === task.id) && rest.restored.every((k) => k.id !== job.id), 'with skipConflicts the record in conflict keeps its later edit and the rest of the run is undone');
+  // someone edits the task between Claude's two changes to it: it is left alone in both, not half undone
+  const s2b = putTask(s2, { ...task, due: '2026-12-01' });
+  const s3b = setTaskDone(s2b, task.id, true);
+  const between = changesToUndo(newestFirst([...rowsOf(db0, s1, 'b1', 0), ...rowsOf(s1, s2, 'b2', 10), ...rowsOf(s2b, s3b, 'b3', 20)]), s3b);
+  const half = planUndoRun(s3b, between, owner, { skipConflicts: true });
+  check(half.conflicts.some((c) => c.key.id === task.id) && !half.restored.some((k) => k.id === task.id) && JSON.stringify(half.next.tasks.find((t) => t.id === task.id)) === JSON.stringify(s3b.tasks.find((t) => t.id === task.id)) && half.next.jobs.find((j) => j.id === job.id)!.name === job.name, 'a record changed by someone between two of the run\'s changes is left alone in both; the rest goes back');
+
+  // a rule that refuses one change refuses the whole run, and nothing changes
+  const sentBudget = db0.budgets.find((b) => b.status === 'Sent' && b.kind === 'Proposal')!;
+  const approved = approveBudget(db0, sentBudget.id, { signedBy: 'Pat', date: '2026-11-28', declineIds: [] });
+  const renamed = putJob(approved, { ...approved.jobs.find((j) => j.id === job.id)!, name: 'Renamed after approving' });
+  const moneyRun = changesToUndo(newestFirst([...rowsOf(db0, approved, 'm1', 0), ...rowsOf(approved, renamed, 'm2', 5)]), renamed);
+  const billed = createInvoice(renamed, sentBudget.jobId, sentBudget.partyId);
+  const refused = planUndoRun(billed, moneyRun, owner, { skipConflicts: true });
+  check(refused.refused.includes('is billed on Invoice') && refused.refused.startsWith("Can't undo \"") && refused.next === billed && !refused.restored.length, `a rule refusal in one change refuses the run, and the job rename is not undone either ("${refused.refused}")`);
+
+  // who may undo a run
+  const sam: UndoActor = { memberId: db0.team[1].id, accountId: 'u-sam', admin: false };
+  check(planUndoRun(s3, changes, sam, { skipConflicts: true }).refused.includes('Only the person who made a change') && planUndoRun(s3, changes, sam, { skipConflicts: true }).next === s3, "a member is refused another member's agent's run");
+  check(!planUndoRun(s3, changes, owner, { skipConflicts: true }).refused && !planUndoRun(s3, changes, { accountId: 'u-dana', admin: false }, { skipConflicts: true }).refused, 'an admin may undo it, and so may the member the agent worked for');
+
+  // a long run's summary counts records by kind
+  const manyNet = changeToUndo(longRows, longDb)!;
+  const manyPlan = planUndoRun(longDb, changesToUndo(longRows, longDb), owner, { skipConflicts: true });
+  check(JSON.stringify(runSummary(manyNet, manyPlan).restores) === JSON.stringify(['Removes 300 tasks']) && norm(manyPlan.next) === norm(db0), 'a long run is summed up by kind ("Removes 300 tasks") and undone whole');
+
+  // timing: groupRuns on 5,000 changes
+  const vias = [claude, cli, person, { kind: 'agent', clientId: 'other', name: 'Other' } as Via];
+  // four connections taking turns, a change every 5 minutes, with an hour's pause after every 50
+  const big = Array.from({ length: 5000 }, (_, i) => change(`g${i}`, -(i * 5 + Math.floor(i / 50) * 60), vias[i % 4]));
+  const t0 = performance.now();
+  const bigRuns = groupRuns(big);
+  const ms = performance.now() - t0;
+  check(bigRuns.length > 0 && ms < 50, `groupRuns on 5,000 changes: ${ms.toFixed(1)} ms, ${bigRuns.length} runs (bar 50 ms)`);
+}
+
+// ── undo_run and recent_changes' run ids, through a real MCP client ──────────────────────────
+{
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  fake.by = 'u-dana';
+  const c = await connect(st);
+  const before = st.db;
+  const job = before.jobs[2];
+  fake.clientId = 'claude';
+  const made = await call(c, 'create_task', { name: 'Call the glazier', jobId: job.id });
+  await call(c, 'update_job', { jobId: job.id, name: 'Renamed by Claude' });
+  await call(c, 'complete_task', { taskId: made.data.id });
+  fake.clientId = null;
+  await call(c, 'update_job', { jobId: before.jobs[3].id, notes: 'Dana in the app' });
+  type Out = { id: string; via: string; run?: string; description: string };
+  const recent = ((await call(c, 'recent_changes', { limit: 5 })).data?.changes ?? []) as Out[];
+  const agents = recent.filter((x) => x.via === 'agent');
+  check(agents.length === 3 && agents.every((x) => x.run && x.run === agents[0].run) && !recent.find((x) => x.via === 'person')?.run, `recent_changes gives each agent change its run id, the same for all three, and none to a person's change (${agents[0]?.run})`);
+  const paged = ((await call(c, 'recent_changes', { limit: 1, via: 'agent', before: fake.history.filter((h) => h.change_id === agents[0].id).at(-1)!.seq })).data?.changes ?? []) as Out[];
+  check(paged[0]?.run === agents[0].run, 'the same run id on a later page');
+  const runId = agents[0].run!;
+  const askedFirst = await call(c, 'undo_run', { runId });
+  check(askedFirst.data?.needsConfirmation && askedFirst.data.change.startsWith('Undo this run: Claude for Dana Cole') && askedFirst.data.change.includes('3 changes') && askedFirst.data.change.includes('Removes task Call the glazier') && st.db.tasks.length === before.tasks.length + 1, `undo_run asks first, stating the run and what goes back ("${askedFirst.data?.change}")`);
+  fake.clientId = 'claude';
+  const done = await call(c, 'undo_run', { runId, confirmed: true });
+  fake.clientId = null;
+  const now = st.db;
+  check(done.data?.changes === 3 && done.data.description.startsWith("Undo: Claude's run for Dana Cole, 3 changes, ") && now.tasks.length === before.tasks.length && now.jobs.find((j) => j.id === job.id)!.name === job.name, 'undo_run with confirmation undoes all three: the task is gone and the job has its name back');
+  const undoRows = fake.history.filter((h) => h.description === done.data?.description);
+  check(undoRows.length > 0 && new Set(undoRows.map((h) => h.change_id)).size === 1 && undoRows.every((h) => h.context?.tool === 'undo_run'), 'the run undo is one change in history, by undo_run');
+  check((await call(c, 'undo_run', { runId, confirmed: true })).error.includes('Nothing to undo') && fake.history.filter((h) => h.description?.startsWith("Undo: Claude's run")).length === undoRows.length, 'undoing the run again (its undo joined it, made through the same connection) has nothing left to undo and saves nothing');
+  check((await call(c, 'undo_run', { runId: 'nope' })).error.includes('No agent run'), 'undo_run on an unknown id says where run ids come from');
+  const sam = await connect(st, { user: { email: 'sam@example.com', name: 'Sam' } });
+  check((await call(sam, 'undo_run', { runId })).error.includes('Only the person who made a change'), "undo_run refuses someone else's run before anyone is asked");
+  const askedInForm: string[] = [];
+  const form = await connect(st, { modern: true, elicit: 'decline', asked: askedInForm });
+  fake.clientId = 'claude';
+  const again = await call(c, 'create_task', { name: 'Second try', jobId: job.id });
+  fake.clientId = null;
+  const run2 = (((await call(c, 'recent_changes', { limit: 1, via: 'agent' })).data?.changes ?? []) as Out[])[0].run!;
+  const declined = await call(form, 'undo_run', { runId: run2 });
+  check(askedInForm[0]?.startsWith('Undo this run: ') && declined.data?.changed === false && st.db.tasks.some((t) => t.id === again.data.id), 'undo_run asks in a form where the client has one; declining changes nothing');
+}
+
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────
 {
   const st: Store = { db: { ...store.db, plugins: undefined } };

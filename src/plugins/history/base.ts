@@ -21,6 +21,7 @@ BuildTrack keeps every version of every record. Each save is one **change**: a d
 - **Across the company** ("what did Dana do this week?", "what have agents changed today?"): \`recent_changes\` with \`by\` (a team member's id or name), \`via\`, \`collection\` and \`since\`.
 - More than one page: pass the answer's \`before\` to get older changes.
 - **Undoing** ("undo that", "put it back"): \`undo_change\` with the change's id puts each record back as it was before, as a new change "Undo: …" that can itself be undone, and applies BuildTrack's rules, so it may refuse with a reason to pass on. It never overwrites a record changed since: it lists those, and you pass \`skipConflicts\` only if the person wants the rest undone.
+- **Undoing everything an agent did** ("undo what Claude did this morning"): each agent or command-line change in \`recent_changes\` has a \`run\`, the id of its agent run (one connection's changes for one person with no pause over 30 minutes), and \`undo_run\` with that id undoes the whole run as one change. Your own current work is a run too, so call it only when the person asked, and show them the list of what goes back and what is left alone before they say yes.
 
 ## Explaining it
 

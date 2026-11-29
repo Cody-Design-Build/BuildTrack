@@ -1,6 +1,7 @@
 // The Changes page: every change in the company, newest first, by person, by who made it (people,
-// agents or the command line), by kind of record and from a day. The filters live in the address,
-// so a filtered view can be linked and survives a reload.
+// agents or the command line), by kind of record and from a day, with agents' changes grouped by
+// run; or one agent run alone (`?run=`). The filters live in the address, so a filtered view can
+// be linked and survives a reload.
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../components/Layout';
 import { dataLists } from '../../pages/DataSettings';
@@ -29,6 +30,21 @@ export function Changes() {
   const named = new Map(dataLists().map((t) => [t.key, t.label]));
   const lists = Object.keys(db).filter((k) => Array.isArray((db as unknown as Record<string, unknown>)[k]) && k !== 'activity');
   const types = [...named.keys(), ...lists.filter((k) => !named.has(k)).sort()].filter((k) => lists.includes(k));
+  const run = params.get('run');
+  if (run) {
+    return (
+      <div className="page scroll">
+        <PageHeader title="Changes" />
+        <div className="toolbar flex-wrap">
+          <span className="text-sm text-muted-foreground">One agent run</span>
+          <button type="button" className="btn btn-sm" onClick={() => setParams({}, { replace: true })}>Show all changes</button>
+        </div>
+        <div className="detail">
+          <ChangeList key={run} filter={filter} run={run} records empty="This run isn't in history. The link may be wrong, or the run may be another company's." />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="page scroll">
       <PageHeader title="Changes" />
@@ -54,7 +70,7 @@ export function Changes() {
         {filtered && <button type="button" className="btn btn-sm" onClick={() => setParams({}, { replace: true })}>Clear filters</button>}
       </div>
       <div className="detail">
-        <ChangeList key={JSON.stringify(filter)} filter={filter} records empty={filtered ? 'No changes match these filters.' : 'No changes yet. Changes show here as soon as anyone on the team, or an agent, makes one.'} />
+        <ChangeList key={JSON.stringify(filter)} filter={filter} records runs empty={filtered ? 'No changes match these filters.' : 'No changes yet. Changes show here as soon as anyone on the team, or an agent, makes one.'} />
       </div>
     </div>
   );

@@ -143,20 +143,24 @@ export function useLocalHistory(db: Db) {
 }
 
 export const localHistory: HistorySource = {
-  async list({ record, changeId, by, via, collection, since, before, limit }) {
+  async list({ record, changeId, by, via, clientId, collection, since, before, after, limit }) {
     await flush(); // so a change made a moment ago is listed
     return inStore('readonly', (s) => {
       const out: ResolvedEntry[] = [];
-      s.openCursor(before === undefined ? null : IDBKeyRange.upperBound(before, true), 'prev').onsuccess = (ev) => {
+      const range = after !== undefined && before !== undefined ? IDBKeyRange.bound(after, before, true, true)
+        : after !== undefined ? IDBKeyRange.lowerBound(after, true) : before !== undefined ? IDBKeyRange.upperBound(before, true) : null;
+      // newest first, or oldest first when reading forward from `after`
+      s.openCursor(range, after === undefined ? 'prev' : 'next').onsuccess = (ev) => {
         const c = cursorOf<IDBCursorWithValue>(ev);
         if (!c) return;
         const { change: _, ...e } = c.value as Stored;
-        if (since && e.at < since) return;
+        if (since && e.at < since) return void (after !== undefined && c.continue());
         const hit = (!record || (e.collection === record.collection && e.recordId === record.id))
           && (!changeId || e.changeId === changeId)
           && (!collection || e.collection === collection)
           && (!by || e.who.memberId === by)
-          && (!via || e.via.kind === via);
+          && (!via || e.via.kind === via)
+          && (!clientId || e.clientId === clientId);
         if (hit) out.push(e);
         if (out.length < limit) c.continue();
       };
