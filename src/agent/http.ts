@@ -1,31 +1,22 @@
-// The agent server's HTTP side: sign-in, loading the company's data, and handing the request to
-// the MCP server (server.ts). Runs as a Vercel function (api/mcp.ts) at /mcp.
+// The agent server's HTTP side: the tools' context on the company's data, and handing the request
+// to the MCP server (server.ts). Runs as a Vercel function (api/mcp.js) at /mcp.
 //
 // Every request carries the person's own Supabase access token (from BuildTrack's OAuth sign-in,
-// see docs/agents.md), and every read and write uses that token, so the database's access rules
-// apply exactly as in the app: one company's data only, and team changes only for owners and
-// admins. The server never holds a secret key.
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+// see docs/agents.md), checked in ./signin.ts, and every read and write uses that token, so the
+// database's access rules apply exactly as in the app: one company's data only, and team changes
+// only for owners and admins. The server never holds a secret key.
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createMcpHandler, type ServerEvent, type ServerEventBus } from '@modelcontextprotocol/server';
-import { readyDb } from '../seed';
-import { diffRecords, loadRecords, META, writeChanges, type AnyDb, type Sorts } from '../records';
+import { diffRecords, META, writeChanges, type AnyDb } from '../records';
 import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
-import { activeOf, normalizeChoices } from '../plugins/activation';
-import { PLUGIN_BASES } from '../plugins/bases';
-import { allBases } from '../plugins/installed';
 import { buildServer, toolCall, type ClientSays } from './server';
+import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from './signin';
 import type { AgentContext } from './sdk';
 
-export interface AgentEnv {
-  supabaseUrl?: string;
-  supabaseKey?: string; // the publishable key: safe anywhere, the access rules protect the data
-}
+export type { AgentEnv, SignIn } from './signin';
 
 const ORIGIN = 'agent';
-
-const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
 
 /** Where this server lives, e.g. https://app.buildtrack.run/mcp. */
 const resourceUrl = (request: Request) => `${new URL(request.url).origin}/mcp`;
@@ -53,12 +44,12 @@ const unauthorized = (request: Request, error: string, description: string) =>
  * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
  */
 export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user']): Promise<AgentContext> {
-  const sorts: Sorts = new Map();
-  let stored = await loadRecords(sb, company.id, sorts); // what the database holds
-  const db = readyDb(stored); // the same as the app: every list, and samples for a list the company has never had
+  const loaded = await loadCompany(sb, company.id);
+  const { db, plugins, sorts } = loaded;
+  let stored = loaded.stored; // what the database holds
   return {
     db,
-    plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)),
+    plugins,
     company,
     user,
     save: async (db, opts) => {
@@ -97,19 +88,6 @@ export function clientSays(headers: Headers): ClientSays {
   label = label.trim().slice(0, 80);
   return { ...(label ? { label } : {}), ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}) };
 }
-
-/** Who a bearer token signs in (its claims, or none when it isn't valid), and a database client acting as them. */
-export type SignIn = (token: string, env: Required<AgentEnv>) => Promise<{ sb: SupabaseClient; claims?: Record<string, unknown> }>;
-
-/** Production sign-in: Supabase checks the token, and every read and write carries it. */
-const supabaseSignIn: SignIn = async (token, env) => {
-  const sb = createClient(env.supabaseUrl, env.supabaseKey, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: { headers: { Authorization: `Bearer ${token}` } },
-  });
-  const { data, error } = await sb.auth.getClaims(token);
-  return { sb, claims: error ? undefined : (data?.claims as Record<string, unknown> | undefined) };
-};
 
 /** What a change to one record means for agents: their tools, or their skills, changed. */
 export function eventsFor(row: { collection?: string; id?: string }): ServerEvent[] {
@@ -177,21 +155,9 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
     });
   }
 
-  const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!token) return unauthorized(request, 'invalid_request', 'Sign in to BuildTrack to use it from an agent.');
-
-  const { sb, claims } = await signIn(token, { supabaseUrl: env.supabaseUrl, supabaseKey: env.supabaseKey });
-  if (!claims?.sub) return unauthorized(request, 'invalid_token', 'The sign-in has expired or is not valid. Sign in again.');
-  const email = String(claims.email ?? '').toLowerCase();
-  const meta = (claims.user_metadata ?? {}) as Record<string, unknown>;
-  const user = { email, name: String(meta.full_name || meta.name || email.split('@')[0] || 'Someone') };
-
-  const { data: companies, error: companyError } = await sb.from('companies').select('id,name').order('created_at');
-  if (companyError) return json(500, { error: 'server_error', error_description: companyError.message });
-  if (!companies?.length) return json(403, { error: 'insufficient_scope', error_description: 'This account is not a member of any company in BuildTrack.' });
-  // with several companies, a client can pick one; otherwise the oldest
-  const wanted = request.headers.get('x-buildtrack-company');
-  const company = (companies.find((c) => c.id === wanted) ?? companies[0]) as { id: string; name: string };
+  const signedIn = await signInRequest(request, env, signIn, (error, description) => unauthorized(request, error, description));
+  if (signedIn instanceof Response) return signedIn;
+  const { sb, token, claims, user, company } = signedIn;
 
   let ctx: AgentContext;
   try {
