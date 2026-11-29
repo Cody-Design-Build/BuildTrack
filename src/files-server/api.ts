@@ -43,7 +43,8 @@ export type FilesRequest =
   | { op: 'search'; query: string }
   | { op: 'file'; id: string }
   | { op: 'thumbnails'; ids: string[]; size: ThumbnailSize }
-  | { op: 'link'; id: string };
+  | { op: 'link'; id: string }
+  | { op: 'changes'; refs: WatchedFile[] };
 
 export type FilesOp = FilesRequest['op'];
 
@@ -104,6 +105,27 @@ export interface ThumbnailsReply { thumbnails: { id: string; jpeg: string }[] }
 /** A link to the file's bytes at Dropbox, for about 4 hours, made only for a file inside a chosen folder. */
 export interface LinkReply { url: string; entry: DropboxFile }
 
+// ---------- Fresh names: what changed in Dropbox, for the files BuildTrack keeps facts about ----------
+
+/** A tagged or linked Dropbox file, as the app asks about it: its Dropbox id and the path it was last seen at ('' when unknown). */
+export interface WatchedFile { id: string; path: string }
+/** The most files one `changes` request asks about. */
+export const WATCHED_MAX = 5000;
+
+/**
+ * What Dropbox says now about one watched file. `seen`: it is inside a chosen folder, with its
+ * current facts. `gone`: a lookup by its id found it in no chosen folder (deleted, or moved out:
+ * the two look the same, and nothing is said about where it went). `since` is when the server
+ * found that out; `candidate` is a different file inside a chosen folder at the path it was last
+ * seen at (so with its name, in its folder), which may be the same file saved anew.
+ */
+export type FileChange =
+  | { kind: 'seen'; file: DropboxFile }
+  | { kind: 'gone'; id: string; since: string; candidate?: DropboxFile };
+
+/** `more`: Dropbox had more changes, or files were left unchecked; they come with a later request. */
+export interface ChangesReply { changes: FileChange[]; more: boolean }
+
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
@@ -117,6 +139,7 @@ export interface FilesReplies {
   file: { entry: DropboxEntry };
   thumbnails: ThumbnailsReply;
   link: LinkReply;
+  changes: ChangesReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

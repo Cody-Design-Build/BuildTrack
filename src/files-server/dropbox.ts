@@ -30,7 +30,8 @@ export interface DropboxApp {
  */
 export type DropboxErrorKind = 'auth' | 'not_found' | 'busy' | 'unavailable' | 'refused';
 export class DropboxError extends Error {
-  constructor(public kind: DropboxErrorKind, message: string) {
+  /** `summary`: a refused route's error_summary (`reset/..`), for the callers that act on one. */
+  constructor(public kind: DropboxErrorKind, message: string, public summary = '') {
     super(message);
   }
 }
@@ -163,7 +164,7 @@ export async function call<T>(s: Session, route: string, args?: unknown, host = 
       throw new DropboxError('not_found', userMessage(body) || 'That folder isn\'t in this Dropbox any more, or this account can\'t see it.');
     }
     if (res.status >= 500) throw new DropboxError('unavailable', UNREACHABLE);
-    throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`);
+    throw new DropboxError('refused', userMessage(body) || `Dropbox refused BuildTrack's request (${res.status}). The details are in the server's log.`, body.error_summary ?? '');
   }
 }
 

@@ -33,7 +33,7 @@ function entryOf(m: Meta, root: RootKind, kind: 'file' | 'folder'): DropboxEntry
 }
 
 /** A tagged item from get_metadata, list_folder or search, if it is inside a chosen folder. */
-function shown(resolved: Resolved[], m: Meta): DropboxEntry | undefined {
+export function shown(resolved: Resolved[], m: Meta): DropboxEntry | undefined {
   const root = inside(resolved, m.path_lower);
   if (!root || !m.id || (m['.tag'] !== 'file' && m['.tag'] !== 'folder')) return undefined;
   return entryOf(m, root, m['.tag']);
