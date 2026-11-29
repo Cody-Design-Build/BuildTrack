@@ -23,16 +23,21 @@ function DocumentList({ job }: { job?: Job }) {
   const kinds = useMemo(() => documentKinds(plugins), [plugins]);
   const [params, setParams] = useSearchParams();
   const [limit, setLimit] = useState(PAGE);
-  const set = (key: string, value: string) =>
+  // On a job's tab the filters sit in the Jobs page's address, which reads `q`, `job` and `tab` itself.
+  const key = (name: string) => (job ? `doc-${name}` : name);
+  const kind = kinds.find((k) => k.id === params.get(key('kind')));
+  const set = (name: string, value: string) => {
+    setLimit(PAGE);
     setParams((p) => {
-      if (value) p.set(key, value);
-      else p.delete(key);
+      if (!kind) p.delete(key('kind'));
+      if (value) p.set(key(name), value);
+      else p.delete(key(name));
       return p;
     }, { replace: true });
-  const kind = kinds.find((k) => k.id === params.get('kind'));
+  };
   const jobId = job?.id ?? params.get('job') ?? '';
-  const status = params.get('status') ?? '';
-  const q = params.get('q') ?? '';
+  const status = params.get(key('status')) ?? '';
+  const q = params.get(key('q')) ?? '';
 
   const all = useMemo(() => documentRefs(db, kinds, { kind: kind?.id, jobId: jobId || undefined }), [db, kinds, kind, jobId]);
   const statuses = [...new Set(all.map((d) => d.status))].sort();
