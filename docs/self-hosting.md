@@ -110,6 +110,12 @@ To let owners and admins connect your company's Dropbox in **Settings → Files*
 
 A new Dropbox app connects only its owner's account until you click *Enable additional users*, and links at most 50 accounts until Dropbox approves it for production. One company is one account, so a self-hosted install never gets near that. How the connection works: [Files and Dropbox](files.md).
 
+The scopes in step 2 are the ones BuildTrack's own app is registered with today. [Dropbox production review](dropbox-review.md) says which routes use each, and recommends dropping `files.metadata.write` and `sharing.read`, which nothing calls.
+
+### Privacy policy and terms
+
+Your install is yours to run: BuildTrack's privacy policy and terms cover only app.buildtrack.run, not your copy. If you need your own, for your staff or for a Dropbox production review, the drafts in [privacy.md](privacy.md) and [terms.md](terms.md) describe what the code stores and can be a starting point. [legal.md](legal.md) lists what they leave for whoever publishes them to decide.
+
 ## Keeping it up to date
 
 Pull changes from the main BuildTrack repo into your fork when you want them. If a change adds a file under `supabase/migrations/`, run `supabase db push` **before** you deploy the newer BuildTrack. Migrations are written so the version you're running keeps working on the updated database, but a newer version can rely on what a migration adds (the change history's `save_records`, for example) and fails to save on a database without it. New kinds of records need no database change at all.
