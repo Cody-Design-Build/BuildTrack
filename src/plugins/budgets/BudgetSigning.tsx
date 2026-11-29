@@ -1,5 +1,7 @@
 // Recording a customer's signature on a budget: the approve dialog, the signed copy, and the
 // budget's history.
+// A signed copy is always an upload BuildTrack holds, never a file linked from Dropbox, which
+// anyone with access there could change or delete: it is the record of what was agreed.
 import { useRef, useState } from 'react';
 import { Download, ExternalLink, Eye, FileCheck2, Paperclip, RefreshCw, Trash2 } from 'lucide-react';
 import { Modal } from '../../components/Layout';
@@ -13,7 +15,7 @@ import { approveBudget, budgetLabel, openAlternates, setSignedCopy } from '../..
 import { scheduleProblem } from '../../core/money-in/schedule';
 import { MISSING_FILE, fileSize, filesShared } from '../../files';
 import { History } from '../../components/History';
-import { AttachFrom, openFile, storeUpload, useFileUrl, useLinkedSource } from '../../components/Attachments';
+import { openFile, storeUpload, useFileUrl, useLinkedSource } from '../../components/Attachments';
 
 const ACCEPT = 'application/pdf,image/*';
 
@@ -24,9 +26,6 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
   const [signedBy, setSignedBy] = useState(L.party.get(budget.partyId)?.name ?? '');
   const [date, setDate] = useState(todayYmd());
   const [file, setFile] = useState<File | null>(null);
-  const [linked, setLinked] = useState<StoredFile>();
-  const linkedFrom = useLinkedSource(linked?.fileId);
-  const chosen = file ?? linked;
   const [decline, setDecline] = useState<Set<string>>(() => new Set(alternates.map((a) => a.id)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -35,7 +34,7 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
     setBusy(true);
     setError('');
     try {
-      const signedCopy = file ? await storeUpload(file) : linked;
+      const signedCopy = file ? await storeUpload(file) : undefined;
       update((d) => approveBudget(d, budget.id, { signedBy, date, signedCopy, declineIds: [...decline] }));
       onClose();
     } catch (e) {
@@ -56,12 +55,9 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
         </Field>
       </div>
       <Field label="Signed copy (optional)">
-        <input type="file" accept={ACCEPT} onChange={(e) => (setFile(e.target.files?.[0] ?? null), setLinked(undefined))} />
+        <input type="file" accept={ACCEPT} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </Field>
-      <div className="-mt-2 flex flex-wrap items-center gap-2">
-        <AttachFrom multiple={false} onPick={([f]) => (setLinked(f), setFile(null))} />
-        {chosen && <span className="text-xs text-muted-foreground">{chosen.name} · {fileSize(chosen.size)}{linked ? ` · In ${linkedFrom}` : ''}</span>}
-      </div>
+      {file && <p className="-mt-2 text-xs text-muted-foreground">{file.name} · {fileSize(file.size)}</p>}
       {alternates.length > 0 && (
         <fieldset className="rounded-lg border p-3">
           <legend className="px-1 text-sm font-medium">Other proposals still out on this job</legend>
@@ -120,12 +116,9 @@ export function SignedCopyCard({ budget, onView }: { budget: Budget; onView: () 
       <div className="card-head">
         <h2>Signed copy</h2>
         {canChange && (
-          <span className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}>
-              {f ? <RefreshCw size={14} /> : <Paperclip size={14} />} {busy ? 'Saving…' : f ? 'Replace' : 'Attach'}
-            </button>
-            <AttachFrom multiple={false} onPick={([picked]) => update((d) => setSignedCopy(d, budget.id, picked))} />
-          </span>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}>
+            {f ? <RefreshCw size={14} /> : <Paperclip size={14} />} {busy ? 'Saving…' : f ? 'Replace' : 'Attach'}
+          </button>
         )}
         <input
           ref={input}

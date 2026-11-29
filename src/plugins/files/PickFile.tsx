@@ -33,7 +33,7 @@ function dropboxUsable(): Promise<boolean> {
 }
 
 /** Link from Files. On the live app it shows only while Dropbox is connected; where there is no Files service it says where Dropbox works. */
-function LinkFromFiles({ multiple, onPick }: { multiple: boolean; onPick: (files: StoredFile[]) => void }) {
+function LinkFromFiles({ onPick }: { onPick: (files: StoredFile[]) => void }) {
   const [usable, setUsable] = useState(!hasFilesService);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -45,16 +45,15 @@ function LinkFromFiles({ multiple, onPick }: { multiple: boolean; onPick: (files
     };
   }, []);
   if (!usable) return null;
-  const title = multiple ? 'Link files from Dropbox' : 'Link a file from Dropbox';
   return (
     <>
       <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}><FolderOpen size={14} /> Link from Files</button>
       {open && (
-        <Modal title={title} wide onClose={() => setOpen(false)}>
+        <Modal title="Link files from Dropbox" wide onClose={() => setOpen(false)}>
           {hasFilesService ? (
-            <Picker multiple={multiple} onPick={(files) => (onPick(files.map(linkedFile)), setOpen(false))} />
+            <Picker onPick={(files) => (onPick(files.map(linkedFile)), setOpen(false))} />
           ) : (
-            <p className="text-sm text-muted-foreground">Connect Dropbox on the live app. Files linked from it stay in Dropbox, and BuildTrack keeps no copy.</p>
+            <p className="text-sm text-muted-foreground">Connect Dropbox on the live app. A linked file stays in Dropbox, and BuildTrack keeps no copy.</p>
           )}
         </Modal>
       )}
@@ -63,7 +62,7 @@ function LinkFromFiles({ multiple, onPick }: { multiple: boolean; onPick: (files
 }
 
 /** The chosen folders, a breadcrumb, folders and files, and search; files chosen here (from any folder) are linked together. */
-function Picker({ multiple, onPick }: { multiple: boolean; onPick: (files: DropboxFile[]) => void }) {
+function Picker({ onPick }: { onPick: (files: DropboxFile[]) => void }) {
   const [trail, setTrail] = useState<Folder[]>([]);
   const at = trail[trail.length - 1];
   const [q, setQ] = useState('');
@@ -79,12 +78,12 @@ function Picker({ multiple, onPick }: { multiple: boolean; onPick: (files: Dropb
   const files = items.filter(isFile);
   const thumb = useThumbnails(files.filter((f) => f.thumbnail).map((f) => f.id), 'small');
   const go = (to: Folder[]) => (setQ(''), setTrail(to));
-  const choose = (f: DropboxFile, on: boolean) => setChosen((c) => (!on ? c.filter((x) => x.id !== f.id) : multiple ? [...c, f] : [f]));
+  const choose = (f: DropboxFile, on: boolean) => setChosen((c) => (on ? [...c, f] : c.filter((x) => x.id !== f.id)));
   const roots = !searching && !at ? (listing?.reply?.roots ?? []) : [];
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">Linked files stay in Dropbox, and BuildTrack keeps no copy. They open from Dropbox while they are in the chosen folders.</p>
+      <p className="text-sm text-muted-foreground">A linked file stays in Dropbox and BuildTrack keeps no copy, so anyone with access to it in Dropbox can change or remove it.</p>
       <SearchInput compact value={q} onChange={setQ} placeholder="Search Dropbox" className="[&_input]:w-full" />
       {!searching && (
         <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-sm">
@@ -135,7 +134,7 @@ function Picker({ multiple, onPick }: { multiple: boolean; onPick: (files: Dropb
           {files.map((f) => (
             <li key={f.id}>
               <label className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
-                <input type={multiple ? 'checkbox' : 'radio'} name="dropbox-file" checked={chosen.some((x) => x.id === f.id)} onChange={(e) => choose(f, e.target.checked)} aria-label={`Choose ${f.name}`} />
+                <input type="checkbox" checked={chosen.some((x) => x.id === f.id)} onChange={(e) => choose(f, e.target.checked)} aria-label={`Choose ${f.name}`} />
                 <Thumb kind="file" type={linkedFile(f).type} src={thumb(f.id)} />
                 <span className="min-w-0 grow">
                   <span className="block truncate font-medium">{f.name}</span>
@@ -148,7 +147,7 @@ function Picker({ multiple, onPick }: { multiple: boolean; onPick: (files: Dropb
         </ul>
       )}
       <div className="row-end items-center gap-3">
-        {chosen.length > 0 && <span className="min-w-0 truncate text-sm text-muted-foreground">{multiple ? plural(chosen.length, 'file') + ' chosen' : chosen[0].name}</span>}
+        {chosen.length > 0 && <span className="min-w-0 truncate text-sm text-muted-foreground">{plural(chosen.length, 'file')} chosen</span>}
         <button type="button" className="btn primary" disabled={!chosen.length} onClick={() => onPick(chosen)}>
           {chosen.length > 1 ? `Link ${chosen.length} files` : 'Link file'}
         </button>

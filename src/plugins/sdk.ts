@@ -87,8 +87,8 @@ export interface AttachmentSource {
   order: number;
   prefix: string; // 'dropbox:'
   label: string; // 'Dropbox': a file from it reads "In Dropbox"
-  /** Its button. `multiple`: whether more than one file may be picked. */
-  component: ComponentType<{ multiple: boolean; onPick: (files: StoredFile[]) => void }>;
+  /** Its button, which gives the files picked. */
+  component: ComponentType<{ onPick: (files: StoredFile[]) => void }>;
   /** A short-lived address for one of its files' bytes; throws with a sentence saying why not. */
   url(file: StoredFile): Promise<string>;
 }
