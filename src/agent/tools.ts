@@ -4,7 +4,10 @@ import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
-import { defineTool, type AgentContext, type AgentTool } from './sdk';
+import { documentRefs } from '../core/documents/kinds';
+import { dataAt, dataSources } from '../core/documents/data';
+import { mergeFields } from '../core/documents/merge';
+import { defineTool, findJob, type AgentContext, type AgentTool } from './sdk';
 
 /** Lists every company has, whatever plugins are on. */
 const KERNEL_COLLECTIONS = ['team', 'costCodes'];
@@ -23,6 +26,8 @@ const listOf = (db: Db, collection: string) => ((db as unknown as Record<string,
 export function kernelTools(ctx: AgentContext): AgentTool[] {
   const collections = readableCollections(ctx);
   const collection = z.enum(collections as [string, ...string[]]).describe('Which kind of record');
+  const kinds = ctx.plugins.flatMap((p) => p.documentKinds ?? []);
+  const sources = dataSources(ctx.plugins);
 
   return [
     defineTool({
@@ -87,6 +92,41 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         }
         hits.sort((a, b) => b.score - a.score);
         return { total: hits.length, results: hits.slice(0, limit).map(({ score: _, ...h }) => h) };
+      },
+    }),
+
+    defineTool({
+      name: 'document_data',
+      title: 'Data for a document',
+      description: `What a company's own document pages can show for a job, every value already formatted by BuildTrack's rules: the merge fields (company, customer, party, job, document, today, sender) and named data sources (${sources.map((s) => s.id).join(', ')}). Without \`source\`, returns the merge fields and each source with what it holds, its fields and whether it has data here; with \`source\`, that source's data. Some sources need \`document\`: one of the job's documents, by its name ("Proposal 12-3"), number or id.`,
+      input: z.object({
+        jobId: z.string(),
+        document: z.string().optional().describe('One of the job\'s documents: its name ("Proposal 12-3"), number ("12-3") or id'),
+        source: z.enum(sources.map((s) => s.id) as [string, ...string[]]).optional().describe('One source to read'),
+      }),
+      run: ({ db }, { jobId, document, source }) => {
+        const job = findJob(db, jobId);
+        const refs = document ? documentRefs(db, kinds, { jobId }) : [];
+        const said = document?.trim().toLowerCase();
+        const matches = refs.filter((r) => r.id === document || r.name.toLowerCase() === said || r.number === document);
+        if (document && matches.length !== 1) {
+          throw new Error(matches.length
+            ? `More than one document on ${job.name} is numbered ${document}: ${matches.map((r) => r.name).join(', ')}. Give its name.`
+            : `No document "${document}" on ${job.name}. Its documents: ${refs.map((r) => r.name).join(', ') || 'none'}.`);
+        }
+        const at = dataAt(db, kinds, jobId, matches[0]);
+        if (source) {
+          const s = sources.find((x) => x.id === source)!;
+          const data = s.build(db, at);
+          if (!data) throw new Error(`${s.label} has nothing to show here. ${s.about}`);
+          return { job: job.name, document: matches[0]?.name, source, data };
+        }
+        return {
+          job: job.name,
+          document: matches[0]?.name,
+          mergeFields: mergeFields(db, at),
+          sources: sources.map((s) => ({ id: s.id, label: s.label, about: s.about, hasData: !!s.build(db, at), fields: s.fields })),
+        };
       },
     }),
 

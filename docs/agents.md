@@ -69,7 +69,7 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 
 | From | Reads | Changes |
 |---|---|---|
-| BuildTrack | `company_overview` (start here), `list_records`, `get_record`, `search_records`, `list_skills`, `read_skill` | `save_skill`, `reset_skill` |
+| BuildTrack | `company_overview` (start here), `list_records`, `get_record`, `search_records`, `document_data`, `list_skills`, `read_skill` | `save_skill`, `reset_skill` |
 | Settings | `get_settings`, `list_members` | `propose_plugin`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `create_person` |
