@@ -3,7 +3,9 @@
 // (select with eq, in, is null, not null, not in, gte, lt and gt filters, order, range and limit), and rpc().
 // Also the signed-in person's `companies`, and storage: upload to and signed links from a bucket,
 // only inside a folder named after one of their companies, as the storage rules allow
-// (supabase/migrations/20261127200000_companies.sql).
+// (supabase/migrations/20261127200000_companies.sql). And `file_connections` with its three
+// functions (supabase/migrations/20261129004528_file_connections.sql): members read their
+// company's row, and only owners and admins (`roles`) connect, choose folders and disconnect.
 // save_records() follows the SQL
 // (supabase/migrations/20261128223744_record_history.sql): one call is all or nothing, a row
 // without `sort` keeps its place, and each insert, update (of data) and delete adds a row to
@@ -29,6 +31,9 @@ export class FakeSupabase {
   /** Stored files by "<bucket>/<path>". Signed links point at `storageUrl`. */
   objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
   storageUrl = 'http://storage.test';
+  /** Each person's role in each company, by "<company>:<user>", for is_company_admin and the read rule. */
+  roles = new Map<string, 'owner' | 'admin' | 'member'>();
+  fileConnections: FakeFileConnection[] = [];
   /** Rows the access rules refuse (e.g. an admin-only record for a member); a refused row fails its whole call. */
   refuse: (k: Key) => boolean = () => false;
   /** Who the token signs in (auth.uid()) and the OAuth client it came from. */
@@ -42,6 +47,7 @@ export class FakeSupabase {
 
   rpc(fn: string, args?: Record<string, unknown>): Promise<Result> {
     if (fn === 'save_records') return Promise.resolve(this.saveRecords(args as never));
+    if (fn in FILE_FUNCTIONS) return Promise.resolve(FILE_FUNCTIONS[fn](this, (args ?? {}) as Record<string, unknown>));
     return Promise.resolve({ data: this.rpcs(fn, args), error: null });
   }
 
@@ -49,11 +55,17 @@ export class FakeSupabase {
     if (table === 'records') return new Query(this, () => [...this.rows.values()], ({ collection, id, data, sort }) => ({ collection, id, data: clone(data), sort }));
     if (table === 'record_history') return new Query(this, () => this.history, clone);
     if (table === 'companies') return new Query(this, () => this.companies, ({ id, name }) => ({ id, name }));
+    if (table === 'file_connections') return new Query(this, () => this.fileConnections.filter((r) => this.roleIn(r.company_id)), clone);
     throw new Error(`fake supabase: no table ${table}`);
   }
 
   get storage() {
     return { from: (bucket: string) => new Bucket(this, bucket) };
+  }
+
+  /** The signed-in person's role in a company, or undefined when they aren't a member. */
+  roleIn(company: string) {
+    return this.by ? this.roles.get(`${company}:${this.by}`) : undefined;
   }
 
   /** One company's rows, as plain objects. */
@@ -116,6 +128,49 @@ class Bucket {
     return { data: { signedUrl: `${this.db.storageUrl}/object/sign/${this.bucket}/${path}?${q}` }, error: null };
   }
 }
+
+export type FakeFileConnection = {
+  company_id: string; provider: string; refresh_token: string; key_id: string; account_id: string; account_name: string;
+  team_id: string | null; root_namespace: string | null; roots: Record<string, unknown>; connected_by: string | null; connected_at: string; updated_at: string;
+};
+
+const refused = (message: string): Result => ({ data: null, error: { message, code: 'P0001' } });
+const isAdmin = (db: FakeSupabase, company: unknown) => ['owner', 'admin'].includes(db.roleIn(String(company)) ?? '');
+let tick = 0;
+/** now() in the database: always later than the last one, as a transaction's timestamp would be. */
+const now = () => new Date(Date.UTC(2026, 10, 29) + ++tick).toISOString();
+
+/** The file connection functions, as the SQL has them. */
+const FILE_FUNCTIONS: Record<string, (db: FakeSupabase, a: Record<string, unknown>) => Result> = {
+  is_company_admin: (db, a) => ({ data: isAdmin(db, a.company), error: null }),
+  connect_files: (db, a) => {
+    if (!isAdmin(db, a.company)) return refused('Only owners and admins can connect files');
+    if (!a.sealed_token || !a.sealed_key || !a.account) return refused('A connection needs a token, its key id and the account');
+    const old = db.fileConnections.find((r) => r.company_id === a.company && r.provider === a.kind);
+    const at = now();
+    const row: FakeFileConnection = {
+      company_id: String(a.company), provider: String(a.kind), refresh_token: String(a.sealed_token), key_id: String(a.sealed_key),
+      account_id: String(a.account), account_name: String(a.account_label ?? ''), team_id: (a.team as string | null) ?? null, root_namespace: (a.team_root as string | null) ?? null,
+      roots: old && old.account_id === a.account && old.team_id === ((a.team as string | null) ?? null) ? old.roots : {},
+      connected_by: db.by, connected_at: at, updated_at: at,
+    };
+    db.fileConnections = [...db.fileConnections.filter((r) => r !== old), row];
+    return { data: null, error: null };
+  },
+  set_file_roots: (db, a) => {
+    if (!isAdmin(db, a.company)) return refused('Only owners and admins can choose the folders');
+    if (!a.new_roots || typeof a.new_roots !== 'object' || Array.isArray(a.new_roots)) return refused('Roots must be an object');
+    const row = db.fileConnections.find((r) => r.company_id === a.company && r.provider === a.kind);
+    if (!row) return refused('Not connected');
+    Object.assign(row, { roots: clone(a.new_roots), updated_at: now() });
+    return { data: null, error: null };
+  },
+  disconnect_files: (db, a) => {
+    if (!isAdmin(db, a.company)) return refused('Only owners and admins can disconnect files');
+    db.fileConnections = db.fileConnections.filter((r) => !(r.company_id === a.company && r.provider === a.kind));
+    return { data: null, error: null };
+  },
+};
 
 const key = (company: string, collection: string, id: string) => `${company}\u0000${collection}\u0000${id}`;
 const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)));

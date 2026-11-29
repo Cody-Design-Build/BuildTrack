@@ -1,7 +1,8 @@
 // Bundles the server's functions: the agent server (src/agent/http.ts and everything it uses)
-// into api/_agent.mjs for api/mcp.js, and the PDF function (src/documents/server/http.ts) into
-// api/_pdf.mjs for api/pdf.js. Packages stay in node_modules, where Vercel finds them, and each
-// function is traced on its own, so the browser in the PDF function never weighs on /mcp.
+// into api/_agent.mjs for api/mcp.js, the PDF function (src/documents/server/http.ts) into
+// api/_pdf.mjs for api/pdf.js, and the Files service (src/files-server/http.ts) into api/_files.mjs
+// for api/files.js. Packages stay in node_modules, where Vercel finds them, and each function is
+// traced on its own, so the browser in the PDF function never weighs on /mcp.
 // Part of `npm run build` and `npm run check`.
 //
 // The server can't use the browser app: .tsx files aren't resolved here, so importing one (e.g.
@@ -9,8 +10,9 @@
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { loaders } from './loaders.mjs';
+import { DROPBOX_DELETE } from './dropbox-deletes.mjs';
 
-const FUNCTIONS = { 'api/_agent.mjs': 'src/agent/http.ts', 'api/_pdf.mjs': 'src/documents/server/http.ts' };
+const FUNCTIONS = { 'api/_agent.mjs': 'src/agent/http.ts', 'api/_pdf.mjs': 'src/documents/server/http.ts', 'api/_files.mjs': 'src/files-server/http.ts' };
 for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
   try {
     await build({
@@ -31,5 +33,11 @@ for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
 // /mcp asks the PDF function over HTTP; the browser would add 75 MB to every agent request
 if (/puppeteer|sparticuz|chromium/i.test(readFileSync('api/_agent.mjs', 'utf8'))) {
   console.error('\napi/_agent.mjs uses the PDF renderer. Agent tools call the PDF function (ctx.pdf) instead of importing it.');
+  process.exit(1);
+}
+// BuildTrack never deletes in Dropbox (docs/files.md): the Files service names no delete route
+const deletes = readFileSync('api/_files.mjs', 'utf8').match(DROPBOX_DELETE);
+if (deletes) {
+  console.error(`\napi/_files.mjs names a Dropbox delete route (${deletes[0]}). BuildTrack never deletes in Dropbox; see docs/files.md.`);
   process.exit(1);
 }

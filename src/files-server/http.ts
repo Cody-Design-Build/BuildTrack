@@ -1,0 +1,257 @@
+// The Files service, served at /api/files (api/files.js): the company's Dropbox connection.
+// Settings → Files and the page Dropbox sends people back to (/files/connected) call it.
+//
+// Every request carries the person's own Supabase token and is signed in as them (src/agent/
+// signin.ts), so the database's rules decide: any member reads the connection row, and only owners
+// and admins connect, choose folders and disconnect (supabase/migrations/…_file_connections.sql).
+// The server holds no Supabase secret key. It opens the stored refresh token with FILES_TOKEN_KEY
+// (./crypto.ts), and no reply ever holds a Dropbox token, the app secret or the stored value.
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { json, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../agent/signin';
+import { ROOT_KINDS, type Connection, type FilesOp, type FilesReplies, type FilesRequest, type Folder, type RootKind, type Roots, type Space, type StatusReply } from './api';
+import { keyring, KeyProblem, open, seal, type Keyring } from './crypto';
+import { accessToken, currentAccount, DropboxError, folderById, forget, remember, sessionKey, subfolders, type Account, type DropboxApp, type Session } from './dropbox';
+import { authorizeUrl, exchange, redirectFor, revoke, whyNotState } from './oauth';
+
+export interface FilesEnv extends AgentEnv {
+  dropboxAppKey?: string;
+  dropboxAppSecret?: string;
+  tokenKey?: string;
+  tokenKeyPrevious?: string;
+}
+
+/** What tests replace: sign-in, the network (a fake Dropbox), the clock and waiting. */
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> }
+
+const PROVIDER = 'dropbox';
+
+/** The connection row as members read it. */
+interface Row {
+  refresh_token: string; key_id: string; account_id: string; account_name: string; team_id: string | null;
+  root_namespace: string | null; roots: Roots; connected_by: string | null; connected_at: string; updated_at: string;
+}
+
+class Refused extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+/** One request's world: who is asking, for which company, and the Dropbox app (when this BuildTrack has one). */
+interface Ctx {
+  sb: SupabaseClient;
+  me: SignedIn;
+  origin: string;
+  app?: DropboxApp;
+  ring?: Keyring;
+  now: () => number;
+}
+
+const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
+function needApp(c: Ctx): asserts c is Ctx & { app: DropboxApp; ring: Keyring } {
+  if (!configured(c)) throw new Refused(503, 'not_configured', 'This BuildTrack has no Dropbox app set up (DROPBOX_APP_KEY, DROPBOX_APP_SECRET and FILES_TOKEN_KEY). See docs/files.md.');
+}
+
+async function rpc<T>(c: Ctx, fn: string, args: Record<string, unknown>): Promise<T> {
+  const { data, error } = await c.sb.rpc(fn, { company: c.me.company.id, ...args });
+  if (error) throw new Refused(403, 'refused', error.message);
+  return data as T;
+}
+
+async function needAdmin(c: Ctx) {
+  if (!(await rpc<boolean>(c, 'is_company_admin', {}))) throw new Refused(403, 'insufficient_scope', 'Only owners and admins can connect Dropbox, choose its folders or disconnect it.');
+}
+
+async function readRow(c: Ctx): Promise<Row | undefined> {
+  const { data, error } = await c.sb.from('file_connections')
+    .select('refresh_token,key_id,account_id,account_name,team_id,root_namespace,roots,connected_by,connected_at,updated_at')
+    .eq('company_id', c.me.company.id).eq('provider', PROVIDER).limit(1);
+  if (error) throw new Refused(500, 'server_error', error.message);
+  return (data as Row[] | null)?.[0];
+}
+
+const sessionOf = (c: Ctx & { app: DropboxApp; ring: Keyring }, row: Row): Session => ({
+  app: c.app,
+  cacheKey: sessionKey(c.me.company.id, PROVIDER, row.refresh_token),
+  refreshToken: open(c.ring, c.me.company.id, PROVIDER, row.refresh_token, row.key_id),
+  root: row.root_namespace,
+});
+
+async function connected(c: Ctx): Promise<{ row: Row; s: Session }> {
+  needApp(c);
+  const row = await readRow(c);
+  if (!row) throw new Refused(409, 'not_connected', 'Dropbox isn\'t connected. An owner or admin can connect it in Settings → Files.');
+  return { row, s: sessionOf(c, row) };
+}
+
+/** What kind of Dropbox an account is (see Space in ./api.ts). */
+const spaceOf = (a: Account): Space =>
+  !a.team ? { kind: 'personal' } : a.root_info.root_namespace_id !== a.root_info.home_namespace_id ? { kind: 'team-space', team: a.team.name } : { kind: 'team-folders', team: a.team.name };
+
+/** The root namespace to send as Dropbox-API-Path-Root: only when it differs from the account's home. */
+const rootOf = (a: Account) => (a.root_info.root_namespace_id !== a.root_info.home_namespace_id ? a.root_info.root_namespace_id : null);
+
+async function connectedBy(c: Ctx, row: Row): Promise<string> {
+  if (!row.connected_by) return '';
+  const team = await rpc<{ user_id: string | null; email: string }[]>(c, 'company_team', {}).catch(() => []);
+  return team.find((t) => t.user_id === row.connected_by)?.email ?? '';
+}
+
+/** The connection as Settings shows it, asking Dropbox who it is (which also shows whether it still works). */
+async function status(c: Ctx, known?: Account): Promise<StatusReply> {
+  if (!configured(c)) return { configured: false, connection: null };
+  const row = await readRow(c);
+  if (!row) return { configured: true, connection: null };
+  const stored: Connection = {
+    provider: PROVIDER,
+    account: { id: row.account_id, name: row.account_name, email: '' },
+    space: row.team_id ? (row.root_namespace ? { kind: 'team-space', team: '' } : { kind: 'team-folders', team: '' }) : { kind: 'personal' },
+    connectedBy: await connectedBy(c, row),
+    connectedAt: row.connected_at,
+    roots: row.roots ?? {},
+  };
+  try {
+    const a = known ?? (await currentAccount(sessionOf(c, row)));
+    return { configured: true, connection: { ...stored, account: { id: a.account_id, name: a.name.display_name, email: a.email }, space: spaceOf(a) } };
+  } catch (e) {
+    if (e instanceof DropboxError || e instanceof KeyProblem) return { configured: true, connection: stored, problem: e.message };
+    throw e;
+  }
+}
+
+const bound = (c: Ctx, row: Row | undefined) => ({ c: c.me.company.id, u: String(c.me.claims.sub), r: redirectFor(c.origin), v: row?.updated_at ?? '' });
+
+const str = (v: unknown, name: string) => {
+  if (typeof v !== 'string' || !v || v.length > 2000) throw new Refused(400, 'invalid_request', `${name} is missing or not valid.`);
+  return v;
+};
+
+/** Each operation. Those for owners and admins check the role before they touch Dropbox. */
+const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => Promise<FilesReplies[O]> } = {
+  status: (c) => status(c),
+
+  start: async (c) => {
+    needApp(c);
+    await needAdmin(c);
+    return { url: authorizeUrl(c.app, c.ring, bound(c, await readRow(c)), c.now()) };
+  },
+
+  finish: async (c, req) => {
+    needApp(c);
+    const code = str(req.code, 'The code from Dropbox');
+    const why = whyNotState(c.ring, str(req.state, 'The state from Dropbox'), bound(c, await readRow(c)), c.now());
+    if (why) throw new Refused(400, 'invalid_state', why);
+    const got = await exchange(c.app, code, redirectFor(c.origin));
+    if (!got.refresh_token) throw new Refused(502, 'no_refresh_token', 'Dropbox didn\'t give BuildTrack a lasting connection. Start again from Settings → Files.');
+    const { sealed, keyId } = seal(c.ring, c.me.company.id, PROVIDER, got.refresh_token);
+    const fresh: Session = { app: c.app, cacheKey: sessionKey(c.me.company.id, PROVIDER, sealed), refreshToken: got.refresh_token, root: null };
+    remember(fresh.cacheKey, got.access_token, got.expires_in);
+    const account = await currentAccount(fresh);
+    const team = account.team?.id ?? null;
+    try {
+      await rpc(c, 'connect_files', { kind: PROVIDER, sealed_token: sealed, sealed_key: keyId, account: account.account_id, account_label: account.name.display_name, team, team_root: rootOf(account) });
+    } catch (e) {
+      // the database refused (the person is no longer an owner or admin): leave no live token behind
+      forget(fresh.cacheKey);
+      await revoke(c.app, got.access_token).catch(() => undefined);
+      throw e;
+    }
+    return status(c, account);
+  },
+
+  test: async (c) => {
+    const started = c.now();
+    const { row, s } = await connected(c);
+    const account = await currentAccount(s);
+    const roots = await Promise.all(ROOT_KINDS.flatMap((kind) => {
+      const root = row.roots?.[kind];
+      if (!root) return [];
+      return [folderById(s, root.id).then(
+        (f) => ({ kind, name: f.name, path: f.path, ok: true }),
+        (e: unknown) => {
+          if (e instanceof DropboxError && e.kind === 'auth') throw e;
+          const problem = e instanceof DropboxError && e.kind === 'not_found' ? `${account.name.display_name} can no longer reach this folder in Dropbox.` : e instanceof Error ? e.message : String(e);
+          return { kind, name: root.name, path: root.path, ok: false, problem };
+        },
+      )];
+    }));
+    return { account: account.name.display_name, roots, ms: c.now() - started };
+  },
+
+  folders: async (c, req) => {
+    await needAdmin(c);
+    const { s } = await connected(c);
+    const id = typeof req.folder === 'string' ? req.folder : '';
+    if (id && !/^id:[\w-]+$/.test(id)) throw new Refused(400, 'invalid_request', 'A folder is chosen by its Dropbox id.');
+    const folder: Folder = id ? await folderById(s, id) : { id: '', name: 'Dropbox', path: '' };
+    return { folder, folders: await subfolders(s, id) };
+  },
+
+  roots: async (c, req) => {
+    await needAdmin(c);
+    const { s } = await connected(c);
+    const asked = (req.roots ?? {}) as Record<string, unknown>;
+    const unknown = Object.keys(asked).filter((k) => !(ROOT_KINDS as readonly string[]).includes(k));
+    if (unknown.length) throw new Refused(400, 'invalid_request', `There's no ${unknown[0]} folder to choose.`);
+    if (typeof asked.jobs !== 'string' || !asked.jobs) throw new Refused(400, 'invalid_request', 'Choose the Jobs folder.');
+    const roots: Roots = {};
+    for (const kind of ROOT_KINDS) {
+      const id = asked[kind];
+      if (id === undefined || id === null || id === '') continue;
+      if (typeof id !== 'string' || !/^id:[\w-]+$/.test(id)) throw new Refused(400, 'invalid_request', 'A folder is chosen by its Dropbox id.');
+      roots[kind as RootKind] = await folderById(s, id);
+    }
+    await rpc(c, 'set_file_roots', { kind: PROVIDER, new_roots: roots });
+    return status(c);
+  },
+
+  disconnect: async (c) => {
+    await needAdmin(c);
+    needApp(c);
+    const row = await readRow(c);
+    if (row) {
+      let s: Session | undefined;
+      try {
+        s = sessionOf(c, row);
+        await revoke(c.app, await accessToken(s));
+      } catch (e) {
+        // a token Dropbox already refuses, or one this server can't open, can't be revoked: remove the row anyway
+        if (!(e instanceof KeyProblem) && !(e instanceof DropboxError && e.kind === 'auth')) throw e;
+      }
+      if (s) forget(s.cacheKey);
+      await rpc(c, 'disconnect_files', { kind: PROVIDER });
+    }
+    return { configured: true, connection: null };
+  },
+};
+
+/** Serves /api/files. `deps` are replaced only by tests and the development server. */
+export async function handleFilesRequest(request: Request, env: FilesEnv, deps: FilesDeps = {}): Promise<Response> {
+  if (request.method !== 'POST') return json(405, { error: 'method_not_allowed', error_description: 'Ask /api/files with a POST.' }, { allow: 'POST' });
+  const signedIn = await signInRequest(request, env, deps.signIn ?? supabaseSignIn, (error, description) => json(401, { error, error_description: description }));
+  if (signedIn instanceof Response) return signedIn;
+
+  let req: FilesRequest;
+  try {
+    req = (await request.json()) as FilesRequest;
+  } catch {
+    return json(400, { error: 'invalid_request', error_description: 'The request must be JSON.' });
+  }
+  const op = OPS[req?.op as FilesOp] as ((c: Ctx, r: FilesRequest) => Promise<unknown>) | undefined;
+  if (!op) return json(400, { error: 'invalid_request', error_description: `There's no Files operation ${JSON.stringify(req?.op)}.` });
+
+  const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now: deps.now ?? Date.now };
+  try {
+    if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
+      c.ring = keyring(env.tokenKey, env.tokenKeyPrevious);
+      c.app = { key: env.dropboxAppKey, secret: env.dropboxAppSecret, fetch: deps.fetch ?? fetch, sleep: deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))) };
+    }
+    return json(200, await op(c, req));
+  } catch (e) {
+    if (e instanceof Refused) return json(e.status, { error: e.code, error_description: e.message });
+    if (e instanceof KeyProblem) return json(500, { error: 'key_problem', error_description: e.message });
+    if (e instanceof DropboxError) return json(e.kind === 'auth' ? 409 : 502, { error: `dropbox_${e.kind}`, error_description: e.message });
+    console.error('[files]', e);
+    return json(500, { error: 'server_error', error_description: 'Something went wrong in BuildTrack\'s Files service.' });
+  }
+}

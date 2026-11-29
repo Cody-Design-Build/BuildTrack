@@ -9,4 +9,5 @@
 # built by scripts/build-agent.mjs
 api/_agent.mjs
 api/_pdf.mjs
+api/_files.mjs
 plugins/*/dist/
