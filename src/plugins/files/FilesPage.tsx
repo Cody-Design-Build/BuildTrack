@@ -18,6 +18,7 @@ import { FoldersView } from './FoldersView';
 import { askFiles, FilesFailure, hasFilesService, useFilesAdmin } from './client';
 import { DropboxPlace } from './dropbox';
 import { useFreshNames } from './useFreshNames';
+import { FolderReport, FolderReportButton } from './FolderReport';
 
 /** Rows drawn per group until Show all: about 200 rows (four groups) draw in 80 ms, 2,000 would take several times that. */
 const GROUP_ROWS = 50;
@@ -86,6 +87,7 @@ function DropboxSide({ view, setView, q, setQ, entries }: { view: View; setView:
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
+  const [checking, setChecking] = useState(false);
   useEffect(() => {
     if (!hasFilesService) return;
     let live = true;
@@ -135,7 +137,9 @@ function DropboxSide({ view, setView, q, setQ, entries }: { view: View; setView:
       <div className="toolbar mt-3 flex-wrap">
         <Segmented label="Show files by" options={[...DROPBOX_VIEWS]} value={view} onChange={(v) => (setView(v), setQ(''))} />
         <SearchInput compact value={q} onChange={setQ} placeholder={view === 'folders' ? 'Search Dropbox' : 'Search files'} />
+        {!blocked && c.roots.jobs && !checking && <FolderReportButton onOpen={() => setChecking(true)} />}
       </div>
+      {checking && !blocked && <FolderReport roots={c.roots} onClose={() => setChecking(false)} />}
       {view === 'folders' ? (
         blocked ? null : <FoldersView key={tries} q={q} account={c.account.name} clearSearch={() => setQ('')} />
       ) : entries.length === 0 ? (

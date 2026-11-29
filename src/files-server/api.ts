@@ -50,7 +50,8 @@ export type FilesRequest =
   | { op: 'commit'; folder: string; name: string; size: number; session: string; hash: string }
   | { op: 'uploaded'; folder: string; name: string; hash: string }
   | { op: 'mkdir'; folder: string; name: string }
-  | { op: 'jobFolder'; name: string; folder?: string; others?: string[]; subfolders: WantedFolder[] };
+  | { op: 'jobFolder'; name: string; folder?: string; others?: string[]; subfolders: WantedFolder[] }
+  | { op: 'check'; folders: string[] };
 
 export type FilesOp = FilesRequest['op'];
 
@@ -188,6 +189,24 @@ export const TEMPLATE_FOLDERS_MAX = 20;
  */
 export interface JobFolderReply { folder: Folder; made: boolean; subfolders: { key: string; folder: Folder; made: boolean }[] }
 
+// ---------- The company's folder check: any member, only inside the chosen folders ----------
+
+/** The most job folders one `check` request reads. */
+export const CHECK_MAX = 10;
+
+/**
+ * One job folder as the check read it: `listed`, where it is now, the chosen folder it is in and
+ * what is directly in it (one page; `more` when it holds more); `outside`, in no chosen folder
+ * (moved out, deleted, or not a folder: the same answer for each); `later`, not read because the
+ * person's allowance had no room for it this time.
+ */
+export type FolderLook =
+  | { id: string; state: 'listed'; folder: Folder; root: RootKind; entries: DropboxEntry[]; more: boolean }
+  | { id: string; state: 'outside' }
+  | { id: string; state: 'later' };
+/** `retryAfter`: seconds until the folders that came back `later` can be read. */
+export interface CheckReply { folders: FolderLook[]; retryAfter?: number }
+
 export interface FilesReplies {
   status: StatusReply;
   start: { url: string };
@@ -208,6 +227,7 @@ export interface FilesReplies {
   uploaded: UploadedReply;
   mkdir: FolderMade;
   jobFolder: JobFolderReply;
+  check: CheckReply;
 }
 
 export type FilesReply<O extends FilesOp> = FilesReplies[O];

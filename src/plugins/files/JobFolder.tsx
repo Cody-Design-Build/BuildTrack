@@ -14,6 +14,8 @@ import { sameName } from '../../files-server/names';
 import type { FilesDb, FolderTemplate, RecordFolder } from './types';
 import { FoldersView } from './FoldersView';
 import { dropboxWebUrl } from './dropbox';
+import { FolderCheck, NoFolderCheck } from './FolderCheck';
+import type { Listing } from './check';
 
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1) || path;
@@ -71,9 +73,11 @@ function useJobFolder(job: Job, template: FolderTemplate | undefined, folder?: R
       setBusy(false);
     }
   };
-  const make = (fresh = false, name?: string) => run(async () => {
+  /** `skip`: template subfolders not to make (ignored in the folder check). */
+  const make = (fresh = false, name?: string, skip: string[] = []) => run(async () => {
     if (!template) return;
-    const reply = await askFiles(jobFolderRequest(template, job, folder, fresh, { others: otherJobsFolders(db, job), ...(name ? { name } : {}) }));
+    const wanted = { ...template, subfolders: template.subfolders.filter((f) => !skip.includes(f.id)) };
+    const reply = await askFiles(jobFolderRequest(wanted, job, folder, fresh, { others: otherJobsFolders(db, job), ...(name ? { name } : {}) }));
     const why = whyNotSaveJobFolder(db, job, reply);
     if (why) return why;
     update((d) => saveJobFolder(d, job, reply));
@@ -161,6 +165,7 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
         </form>
       )}
       {failure && <p role="alert" className="text-destructive">{failure}</p>}
+      <NoFolderCheck job={job} />
     </div>
   );
 }
@@ -173,18 +178,18 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
   const { make, busy, failure, clash } = useJobFolder(job, template, folder);
   const now = home?.reply?.folder ?? { id: folder.folderId, name: baseName(folder.lastPath), path: folder.lastPath };
   const states = template && home?.reply ? subfolderStates(template, folder, home.reply.entries) : [];
-  const missing = states.filter((s) => s.state === 'missing');
   const seen = (l: { reply?: ListReply; failure?: FilesFailure }) => {
     setHome(l);
     const r = l.reply;
     if (r?.folder && seenJobFolder(db, job, template, r.folder, r.entries) !== db) update((d) => seenJobFolder(d, job, template, r.folder!, r.entries));
   };
-  const again = async (fresh = false, name?: string) => {
-    await make(fresh, name);
+  const again = async (fresh = false, name?: string, skip: string[] = []) => {
+    await make(fresh, name, skip);
     setHome(undefined);
     setTries((n) => n + 1);
   };
   const gone = home?.failure?.code === 'outside';
+  const listing: Listing | undefined = gone ? { state: 'gone' } : home?.reply?.folder && home.reply.root ? { state: 'listed', folder: home.reply.folder, root: home.reply.root, entries: home.reply.entries } : undefined;
 
   return (
     <>
@@ -202,12 +207,7 @@ function LinkedFolder({ job, folder, template }: { job: Job; folder: RecordFolde
             ))}
           </ul>
         )}
-        {missing.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 grow basis-56 text-muted-foreground">The template has {missing.map((s) => s.sub.name).join(', ')}, which this folder doesn't.</span>
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void again()}><FolderPlus size={14} /> {busy ? 'Making…' : 'Make missing folders'}</button>
-          </div>
-        )}
+        <FolderCheck job={job} folder={folder} template={template} listing={listing} busy={busy} onMake={(skip) => void again(false, undefined, skip)} />
         {gone && (
           <div role="alert" className="space-y-2 rounded-md border border-[var(--warning)] p-3">
             <p>This job's folder isn't in the chosen Dropbox folders any more: it was moved out of them or deleted in Dropbox. Move it back into the Jobs folder in Dropbox and try again, or make a new folder for the job.</p>
