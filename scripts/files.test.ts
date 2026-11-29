@@ -7,11 +7,12 @@
 // Run with `node scripts/agent-test.mjs scripts/files.test.ts` (part of `npm run test:agent`).
 import { build } from 'esbuild';
 import { randomBytes } from 'node:crypto';
+import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import { keyring, open, seal } from '../src/files-server/crypto';
 import type { FilesRequest } from '../src/files-server/api';
 import { FakeSupabase } from './fake-supabase';
-import { FakeDropbox } from './fake-dropbox';
+import { FakeDropbox, type FakeCall } from './fake-dropbox';
 import { DROPBOX_DELETE } from './dropbox-deletes.mjs';
 import { GET as callbackGET, onward } from '../api/dropbox/callback.js';
 
@@ -21,6 +22,10 @@ const check = (ok: boolean, what: string) => {
   else failed++;
   console.log(`${ok ? '✓' : '✗'} ${what}`);
 };
+
+// what the server logs, to show that no token reaches a log line either
+const logs: string[] = [];
+console.error = (...a: unknown[]) => void logs.push(format(...a));
 
 // ---------- The database: two companies ----------
 const A = 'company-a', B = 'company-b';
@@ -75,7 +80,7 @@ const waits: number[] = [];
 const replies: string[] = [];
 const ORIGIN = 'https://app.buildtrack.run';
 
-async function ask(who: string, body: FilesRequest | Record<string, unknown>, opts: { origin?: string; method?: string } = {}) {
+async function ask(who: string, body: FilesRequest | Record<string, unknown> | unknown, opts: { origin?: string; method?: string } = {}) {
   const res = await handleFilesRequest(new Request(`${opts.origin ?? ORIGIN}/api/files`, {
     method: opts.method ?? 'POST',
     headers: { authorization: `Bearer tok-${who}`, 'content-type': 'application/json' },
@@ -103,6 +108,16 @@ const sealedSeen = new Set<string>();
 const keep = () => sb.fileConnections.forEach((r) => sealedSeen.add(r.refresh_token));
 const callsSince = (n: number) => dbx.calls.slice(n).filter((c) => c.url.includes('/2/'));
 
+const textReply = (status: number, body: string) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+const jsonReply = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+/** Dropbox answers `answer` instead, for the next `times` calls to `route` ('/oauth2/token' for the token endpoint). */
+function stage(route: string, answer: (c: FakeCall) => Response, times = 1) {
+  let left = times;
+  dbx.intercept = (c) => (c.route === route && left-- > 0 ? answer(c) : undefined);
+}
+const unstage = () => (dbx.intercept = undefined);
+const linkOf = (url: string, account: string) => new URL((dbx.authorize(url, account) as { redirect: string }).redirect).searchParams;
+
 // ---------- Not set up ----------
 {
   const saved = env;
@@ -121,6 +136,22 @@ const callsSince = (n: number) => dbx.calls.slice(n).filter((c) => c.url.include
 check((await ask('nobody', { op: 'status' })).status === 401, 'a request without a valid sign-in gets 401');
 check((await ask('member', { op: 'status' }, { method: 'GET' })).status === 405, 'only POST is served');
 check((await ask('member', { op: 'drop_everything' })).status === 400, 'an operation that doesn\'t exist is refused');
+
+// ---------- Only the service's own operations run ----------
+{
+  // names every object inherits ({"op":"constructor"} once answered with the whole request context), and ops that aren't strings
+  const from = replies.length;
+  for (const op of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf', ['status'], 1, { op: 'status' }]) {
+    const r = await ask('member', { op });
+    check(r.status === 400 && r.body.error === 'invalid_request' && Object.keys(r.body).join() === 'error,error_description', `op ${JSON.stringify(op)} is refused as no operation (${r.status} ${r.body.error})`);
+  }
+  for (const body of [['status'], 1, null, 'status', { op: 'finish', code: { a: 1 }, state: 's' }, { op: 'folders', folder: 7 }, { op: 'roots', roots: ['id:jobs'] }]) {
+    const r = await ask('admin', body);
+    check(r.status === 400 && r.body.error === 'invalid_request', `the request ${JSON.stringify(body)} is refused before any operation runs (${r.status})`);
+  }
+  const said = replies.slice(from).join('\n');
+  check(!said.includes(dbx.secret) && !said.includes('tok-member') && !said.includes('tok-admin') && !said.includes('"ring"'), 'none of those replies holds the app secret, the key or the caller\'s token');
+}
 {
   const s = await ask('member', { op: 'status' });
   check(s.body.configured === true && s.body.connection === null, 'with the app set up and nothing connected, status says not connected');
@@ -255,7 +286,7 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   const row = rowOf(A)!;
   sb.fileConnections.push({ ...row, company_id: B });
   const s = await ask('other', { op: 'status' });
-  check(s.status === 200 && /does not open/.test(s.body.problem ?? ''), `a row copied to another company does not decrypt (${s.body.problem})`);
+  check(s.status === 200 && /does not open/.test(s.body.problem?.message ?? '') && s.body.problem.fix === 'reconnect', `a row copied to another company does not decrypt, and the fix is to connect again (${s.body.problem?.message})`);
   sb.fileConnections = sb.fileConnections.filter((r) => r.company_id !== B);
   let threw = false;
   try {
@@ -270,7 +301,7 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   check(rotated.status === 200 && !rotated.body.problem && rotated.body.connection.account.name === 'Dana Cole', 'with a second key in front, the old row still decrypts (FILES_TOKEN_KEY_PREVIOUS set)');
   env = { ...env, tokenKeyPrevious: undefined };
   const dropped = await ask('member', { op: 'status' });
-  check(/no longer has/.test(dropped.body.problem ?? ''), 'without FILES_TOKEN_KEY_PREVIOUS, a row sealed with the previous key says to reconnect');
+  check(/no longer has/.test(dropped.body.problem?.message ?? '') && dropped.body.problem.fix === 'reconnect', 'without FILES_TOKEN_KEY_PREVIOUS, a row sealed with the previous key says to reconnect');
   env = { ...env, tokenKeyPrevious: KEY1 };
   const ring = keyring(KEY2, KEY1);
   const s2 = seal(ring, A, 'dropbox', 'secret');
@@ -284,6 +315,7 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   keep();
   const c = t.finish!.body.connection;
   check(t.finish!.status === 200 && c.space.kind === 'team-space' && c.space.team === 'Acme Design Build' && c.account.name === 'Office Admin', 'a Business team space shows as Team space: Acme Design Build');
+  check(!dbx.linked(personal.account_id), 'connecting another account revokes the grant it replaces');
   check(JSON.stringify(c.roots) === '{}', 'connecting another account starts the folders over');
   check(rowOf(A)!.root_namespace === '2000' && rowOf(A)!.team_id === 'dbtid:T1', 'the team space\'s root namespace is stored with the connection');
   const connectCalls = callsSince(before).length; // the new token's own get_current_account, before the root is known
@@ -298,6 +330,11 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   teamSpace.rootNs = '2500'; // the team was moved to a new team space: Dropbox answers 422 with the new root
   const moved = await ask('admin', { op: 'folders', folder: 'id:teamjobs' });
   check(moved.status === 200 && moved.body.folders[0]?.name === '2243 Lincoln', 'when the team space changes, the 422 invalid_root is followed to the new root');
+  const beforeAgain = dbx.calls.length;
+  await ask('admin', { op: 'folders', folder: 'id:teamjobs' });
+  const nextCalls = callsSince(beforeAgain);
+  check(nextCalls.length > 0 && nextCalls.every((x) => x.headers['dropbox-api-path-root'] === JSON.stringify({ '.tag': 'root', root: '2500' })),
+    `the new root is kept, so the next request goes straight to it with no 422 (${nextCalls.map((x) => JSON.parse(x.headers['dropbox-api-path-root'] ?? '{}').root).join(', ')})`);
   teamSpace.rootNs = '2000';
 }
 
@@ -307,6 +344,7 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   const t = await connectAs('owner', teamFolders.account_id);
   keep();
   check(t.finish!.body.connection?.space.kind === 'team-folders' && t.finish!.body.connection.space.team === 'Older Builders', 'an older Business account (team folders in the member\'s folder) is told apart');
+  check(!dbx.linked(teamSpace.account_id), 'and the team space\'s grant, which it replaced, is revoked');
   await ask('admin', { op: 'folders' });
   check(callsSince(before).every((x) => !x.headers['dropbox-api-path-root']) && rowOf(A)!.root_namespace === null, 'its root equals its home, so no path-root header is sent');
 }
@@ -324,15 +362,103 @@ let first: Awaited<ReturnType<typeof connectAs>>;
   keep();
   dbx.unlink(personal.account_id); // removed from Dropbox's side first
   const s = await ask('member', { op: 'status' });
-  check(/no longer accepts/.test(s.body.problem ?? '') && s.body.connection?.account.name === 'Dana Cole', 'a connection unlinked in Dropbox shows as no longer accepted, still naming the account');
+  check(/no longer accepts/.test(s.body.problem?.message ?? '') && s.body.problem.fix === 'reconnect' && s.body.connection?.account.name === 'Dana Cole', 'a connection unlinked in Dropbox shows as no longer accepted, to connect again, still naming the account');
   check(again.finish!.status === 200 && (await ask('admin', { op: 'disconnect' })).status === 200 && !rowOf(A), 'a connection Dropbox already refuses is still removed');
+  check(dbx.liveGrants() === 0, `every grant BuildTrack was given is revoked: each reconnect revoked the one it replaced, and Disconnect the last (${dbx.liveGrants()} live)`);
+}
+
+// ---------- No grant is left live ----------
+{
+  await connectAs('admin', personal.account_id);
+  await connectAs('admin', personal.account_id);
+  check(dbx.liveGrants(personal.account_id) === 1, `connecting the same account again while connected revokes the grant it replaces (${dbx.liveGrants(personal.account_id)} live)`);
+
+  // the same Dropbox page allowed twice, and both finishes arrive at once with the one state
+  const start = await ask('admin', { op: 'start' });
+  const links = [linkOf(start.body.url, personal.account_id), linkOf(start.body.url, personal.account_id)];
+  const both = await Promise.all(links.map((q) => ask('admin', { op: 'finish', code: q.get('code')!, state: q.get('state')! })));
+  const after = await ask('member', { op: 'status' });
+  check(dbx.liveGrants(personal.account_id) === 1 && both.some((f) => f.status === 200) && !after.body.problem,
+    `two finishes racing with one state leave one live grant, the stored one (${both.map((f) => f.status).join(', ')}; ${dbx.liveGrants(personal.account_id)} live)`);
+
+  const live = dbx.liveGrants();
+  stage('users/get_current_account', () => textReply(503, 'Service Unavailable'));
+  const failed = (await connectAs('admin', teamFolders.account_id)).finish!;
+  unstage();
+  check(failed.status === 502 && dbx.liveGrants() === live && !dbx.linked(teamFolders.account_id), `when Dropbox fails after the code exchange, the new grant is revoked (${failed.status}, ${dbx.liveGrants() - live} left)`);
+
+  const logged = logs.length;
+  const st = await ask('admin', { op: 'start' });
+  const q = linkOf(st.body.url, teamFolders.account_id);
+  setRole('admin', 'member');
+  stage('auth/token/revoke', () => textReply(503, 'Service Unavailable'));
+  const refused = await ask('admin', { op: 'finish', code: q.get('code')!, state: q.get('state')! });
+  unstage();
+  setRole('admin', 'admin');
+  const lines = logs.slice(logged).join('\n');
+  check(refused.status === 403 && /revoke/i.test(lines) && !dbx.issued().some((t) => lines.includes(t)), `a revoke that fails is logged, without the token (${lines.split('\n')[0]})`);
+  dbx.unlink(teamFolders.account_id);
+
+  await connectAs('admin', personal.account_id);
+  dbx.expireAccessTokens(); // Dropbox expires the access token this instance still holds
+  const d = await ask('admin', { op: 'disconnect' });
+  check(d.status === 200 && !rowOf(A) && !dbx.linked(personal.account_id), 'Disconnect with an access token Dropbox has expired refreshes it and revokes the grant');
+}
+
+// ---------- Disconnect always removes the row ----------
+{
+  await connectAs('admin', personal.account_id);
+  dbx.expireAccessTokens();
+  stage('/oauth2/token', () => jsonReply(400, { error: 'invalid_client', error_description: 'Invalid client_id or client_secret' }), 5);
+  const d = await ask('admin', { op: 'disconnect' });
+  unstage();
+  check(d.status === 200 && !rowOf(A) && /connected apps/.test(d.body.warning ?? ''),
+    `when Dropbox refuses the app (invalid_client), Disconnect still removes the row and says to remove BuildTrack in Dropbox's connected apps (${d.status} ${d.body.warning ?? d.body.error_description})`);
+  dbx.unlink(personal.account_id);
+}
+
+// ---------- Passing trouble, and Dropbox's own words ----------
+{
+  await connectAs('admin', personal.account_id);
+  stage('users/get_current_account', () => textReply(503, 'Service Unavailable'));
+  const down = await ask('member', { op: 'status' });
+  check(down.body.problem?.fix === 'retry' && /can't be reached right now/.test(down.body.problem.message), `a Dropbox outage shows as "can't be reached right now", to try again, not to connect again (${JSON.stringify(down.body.problem)})`);
+  stage('users/get_current_account', () => jsonReply(429, { error_summary: 'too_many_requests/..' }, { 'retry-after': '300' }));
+  check((await ask('member', { op: 'status' })).body.problem?.fix === 'retry', 'a long rate limit is also to try again');
+
+  stage('users/get_current_account', () => jsonReply(429, { error_summary: 'too_many_requests/..' }, { 'retry-after': new Date(Date.now() + 30_000).toUTCString() }));
+  const dated = await ask('member', { op: 'status' });
+  check(/Try again in (29|30|31) seconds/.test(dated.body.problem?.message ?? ''), `a Retry-After given as a date is read as seconds from now (${dated.body.problem?.message})`);
+
+  dbx.expireAccessTokens();
+  const waited = waits.length;
+  stage('/oauth2/token', () => jsonReply(429, { error: 'too_many_requests' }, { 'retry-after': '2' }));
+  const renewed = await ask('member', { op: 'status' });
+  check(!renewed.body.problem && waits.length === waited + 1 && waits.at(-1) === 2000, `a 429 from the token endpoint is waited out once (${JSON.stringify(renewed.body.problem)})`);
+
+  const logged = logs.length;
+  stage('users/get_current_account', (c) => textReply(400, `Error in call to API function "users/get_current_account": Invalid authorization value in HTTP header "Authorization": "${c.headers.authorization}".`));
+  const echoed = await ask('member', { op: 'status' });
+  const lines = logs.slice(logged).join('\n');
+  check(!!echoed.body.problem && !/Bearer|Authorization|sl\.access/.test(replies.at(-1)!), `a plain-text error from Dropbox never reaches the browser (${echoed.body.problem?.message})`);
+  check(/Invalid authorization value/.test(lines) && !/sl\.access/.test(lines), `it is logged on the server with the token removed (${lines.split('\n').find((l) => /Invalid authorization/.test(l))})`);
+
+  stage('files/get_metadata', () => jsonReply(409, { error_summary: 'path/restricted_content/..', error: { '.tag': 'path', path: { '.tag': 'restricted_content' } }, user_message: { text: 'This folder is restricted by your team.', locale: 'en' } }));
+  const theirs = await ask('admin', { op: 'folders', folder: 'id:jobs' });
+  check(theirs.status === 502 && theirs.body.error_description === 'This folder is restricted by your team.', `Dropbox's own user_message is shown as it is (${theirs.body.error_description})`);
+  stage('files/get_metadata', () => jsonReply(409, { error_summary: 'path/restricted_content/..', error: { '.tag': 'path', path: { '.tag': 'restricted_content' } } }));
+  const ours = await ask('admin', { op: 'folders', folder: 'id:jobs' });
+  check(ours.status === 502 && !!ours.body.error_description && !/restricted/.test(ours.body.error_description), `without one, BuildTrack says it in its own words (${ours.body.error_description})`);
+  unstage();
+  await ask('admin', { op: 'disconnect' });
+  check(dbx.liveGrants() === 0, 'and no grant is left live at the end');
 }
 
 // ---------- Nothing secret leaves ----------
 {
   const secrets = [...dbx.issued(), dbx.secret, KEY1, KEY2, ...sealedSeen];
-  const leaked = secrets.filter((s) => replies.some((r) => r.includes(s)));
-  check(secrets.length > 10 && !leaked.length, `no reply from /api/files contains a Dropbox token, the app secret, a key or a stored value (${replies.length} replies, ${secrets.length} secrets)`);
+  const leaked = secrets.filter((s) => replies.some((r) => r.includes(s)) || logs.some((l) => l.includes(s)));
+  check(secrets.length > 10 && !leaked.length, `no reply from /api/files and no log line contains a Dropbox token, the app secret, a key or a stored value (${replies.length} replies, ${logs.length} log lines, ${secrets.length} secrets)`);
   check(!dbx.deleteCalls.length, 'nothing asked Dropbox to delete');
 }
 

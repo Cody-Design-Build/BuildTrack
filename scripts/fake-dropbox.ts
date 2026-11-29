@@ -67,6 +67,8 @@ export class FakeDropbox {
   /** Seconds the next calls are told to wait (429 with Retry-After), one call each. */
   rateLimits: number[] = [];
   now = () => Date.now();
+  /** Answers instead of Dropbox while it returns a Response: a failure a test stages (a 5xx, a plain-text 400, a token-endpoint error). */
+  intercept?: (call: FakeCall) => Response | undefined;
 
   private codes = new Map<string, { account: string; redirectUri: string; used: boolean }>();
   private refreshTokens = new Map<string, { account: string; revoked: boolean }>();
@@ -118,6 +120,10 @@ export class FakeDropbox {
   linked(accountId: string) {
     return [...this.refreshTokens.values()].some((r) => r.account === accountId && !r.revoked);
   }
+  /** How many grants (refresh tokens) are still live, for one account or all: Dropbox's "connected apps", counted. */
+  liveGrants(accountId?: string) {
+    return [...this.refreshTokens.values()].filter((r) => !r.revoked && (!accountId || r.account === accountId)).length;
+  }
   /** Access tokens Dropbox has handed out, to check none ever reaches a reply. */
   issued() {
     return [...this.refreshTokens.keys(), ...this.accessTokens.keys()];
@@ -130,7 +136,10 @@ export class FakeDropbox {
     new Headers(init.headers).forEach((v, k) => (headers[k] = v));
     const body = init.body == null ? '' : String(init.body);
     const route = url.startsWith(`${API}/2/`) ? url.slice(`${API}/2/`.length) : url.replace(API, '');
-    this.calls.push({ url, route, headers, body });
+    const call = { url, route, headers, body };
+    this.calls.push(call);
+    const staged = this.intercept?.(call);
+    if (staged) return staged;
     if (/delete/.test(route)) {
       this.deleteCalls.push(route);
       return text(400, `Error in call to API function "${route}": BuildTrack's fake Dropbox refuses deletes.`);
