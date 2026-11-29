@@ -255,15 +255,23 @@ let printing: HTMLIFrameElement | undefined;
  * have loaded. `title` becomes the PDF's suggested file name. If a font it needs doesn't load, it
  * doesn't print and says so: in another font its lines and pages would break differently.
  */
-export async function printDocument(model: DocumentModel, title: string, bundle: Bundle = SCREEN) {
+export const printDocument = (model: DocumentModel, title: string, bundle: Bundle = SCREEN) => printPage(renderDocument(model, bundle, FONTS), title);
+
+/**
+ * Prints a whole page drawn from a bundle (renderDocument's, or a package's: packageHtml in
+ * src/documents/assemble.ts), its fonts loading from FONTS, in the same sealed frame. The frame is
+ * named after `title` too, and stays until the next print or until printing ends.
+ */
+export async function printPage(html: string, title: string) {
   printing?.remove();
   const frame = (printing = document.createElement('iframe'));
   frame.setAttribute('sandbox', DOCUMENT_SANDBOX);
   frame.setAttribute('aria-hidden', 'true');
+  frame.title = title;
   frame.tabIndex = -1;
   Object.assign(frame.style, { position: 'fixed', left: '-10000px', top: '0', width: '816px', height: '1056px', border: '0' });
   const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
-  frame.srcdoc = renderDocument(model, bundle, FONTS);
+  frame.srcdoc = html;
   document.body.append(frame);
   await loaded;
   const doc = frame.contentDocument!;

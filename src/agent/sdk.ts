@@ -39,6 +39,8 @@ export interface PdfReply {
   bytes: number;
   sha256: string;
   name: string; // the file name, e.g. "Invoice 12-1.pdf"
+  /** A package's only (a layout or parts asked for): what was left out of it and why, and what its pages say is empty. */
+  warnings?: string[];
 }
 
 export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = Db> {

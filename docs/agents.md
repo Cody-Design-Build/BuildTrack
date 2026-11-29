@@ -130,7 +130,7 @@ Skills the company hasn't changed aren't stored. They keep improving as BuildTra
 
 ## PDFs
 
-`/api/pdf` makes a PDF of any document, the same file whoever asks: the app (**Download PDF** on a document's page, `src/plugins/documents/DownloadPdf.tsx`, through `src/documents/pdf-client.ts`), an agent (`download_pdf`) or the command line. The app saves edits still waiting first, since the function draws what the database holds. Where there is no server (local, a preview, the demo) the button is **Print / PDF** and opens the browser's print dialog.
+`/api/pdf` makes a PDF of any document, the same file whoever asks: the app (**Download PDF** on a document's page, `src/plugins/documents/DownloadPdf.tsx`, through `src/documents/pdf-client.ts`), an agent (`download_pdf`) or the command line. The app saves edits still waiting first, since the function draws what the database holds. Where there is no server (local, a preview, the demo) the button is **Print / PDF** and opens the browser's print dialog; a layout's entry there prints the package's documents and pages in one sealed frame, without job files or page numbers (`src/plugins/documents/printLayout.ts`).
 
 In development, `npm run dev:live` serves `/api/pdf` itself with a Chrome on your machine (`CHROME_PATH`, else the usual places), and `npm run dev:pdf` serves it on a fake database holding the sample data (`scripts/dev-pdf.ts`), so Download PDF can be driven without signing in (`bt start --pdf`).
 
@@ -138,6 +138,16 @@ In development, `npm run dev:live` serves `/api/pdf` itself with a Chrome on you
 POST /api/pdf  {"document": {"kind": "invoice", "id": "<its id or number>"}}   Authorization: Bearer <the person's token>
 → {"url": "<a link to the file, signed for 10 minutes>", "pages": 2, "bytes": 158222, "sha256": "…", "name": "Invoice 12-1.pdf"}
 ```
+
+A **package** is the document with pages around it, as one PDF numbered through. Ask for one from a layout of the document's kind (the company's document templates' `layouts/<name>.json`, else Standard's: `proposal-contract` for proposals, `change-order-agreement` for change orders; `src/core/documents/package.ts`), or with the parts themselves:
+
+```
+POST /api/pdf  {"document": {…}, "layout": "proposal-contract"}
+POST /api/pdf  {"document": {…}, "parts": [{"page": "cover-letter"}, {"document": "this"}, {"file": <a StoredFile>}], "numbering": true}
+→ {"url": …, "pages": 5, "bytes": …, "sha256": …, "name": "Proposal 6-1 - Proposal + contract.pdf", "warnings": []}
+```
+
+A part is `{"document": "this"}` (the document asked for) or `{"document": {"kind", "id"}}` (another of the same job's), `{"page": "<name>"}` (a written page), `{"data": "<source>"}` (a data page), `{"text": "<Markdown>", "title": "…"}` (one-off words, drawn as a page) or `{"file": <StoredFile>}` (a PDF, JPEG or PNG of the company's, read as the person from its folder of the `files` bucket, never by a path). Each document and page is drawn on its own, exactly as it is alone, then everything is merged with `@cantoo/pdf-lib` (`src/documents/server/assemble.ts`: a PDF's pages as they are, owner-password PDFs included; an image on a Letter page of its own) and stamped "Page N of M" on every page unless `numbering` (or the layout's) is false. What can't go in is left out and named in `warnings`: a part from another job, a page or data page that isn't there or has nothing to show, a missing or unreadable file, a file that needs a password, one kept in Dropbox. The single-document request above is unchanged, with no stamp and no `warnings`.
 
 It signs in as the person (`src/agent/signin.ts`, shared with `/mcp`), loads the company's data, builds the document with its kind's own builder (`documents/v1`, `src/core/documents/kinds.ts`) and draws it from the Standard bundle (`src/documents/`) in headless Chromium. It stores the file in the company's folder of the `files` bucket as `pdf-<sha256>`, as the person, so asking twice for the same content stores it once, and answers with a link rather than the file (a package with photos would pass Vercel's 4.5 MB response limit). Kinds whose plugin is off aren't offered; another company's document is not found. `X-BuildTrack-Company` picks the company, as for `/mcp`.
 

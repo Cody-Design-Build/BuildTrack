@@ -1,10 +1,10 @@
 // Money in as data sources (sources/v1, src/core/documents/data.ts), each from core's own rules:
-// Budgets offers a document's scope by area, allowances and payment schedule and the job's contract, Invoices the job's billing.
+// Budgets offers a document's scope by area, allowances, payment schedule and agreement price and the job's contract, Invoices the job's billing.
 import type { Db } from '../../data';
 import { amount, defineSource, list, text, type DataAt } from '../documents/data';
 import { budgetDocument, showsQuantities } from '../documents/budget';
 import { longDate } from '../documents/model';
-import { budgetLabel, budgetTotals, linesByBudget } from './budgets';
+import { approvedBefore, budgetLabel, budgetTotals, linesByBudget } from './budgets';
 import { billableBudgets, jobBilling } from './invoices';
 import { moneyRule } from './rules';
 import { scheduleOf } from './schedule';
@@ -99,6 +99,15 @@ export const paymentSchedule = defineSource({
 
 const signed = { name: text('e.g. Proposal 12-1'), title: text('What it is about'), signed_by: text('Who signed it'), date: text('When it was approved, e.g. March 3, 2027'), amount: text('Its price, e.g. $64,713.00') };
 
+/** An approved proposal or change order as a row of a summary. */
+const signedRow = (byBudget: ReturnType<typeof linesByBudget>, b: Budget) => ({
+  name: budgetLabel(b),
+  title: b.title,
+  signed_by: b.approval?.signedBy ?? '',
+  date: longDate(b.approval?.date ?? b.statusDates?.Approved ?? b.updated),
+  amount: amount(budgetTotals(byBudget, b).price),
+});
+
 export const contractSummary = defineSource({
   id: 'contract_summary',
   label: 'Contract summary',
@@ -110,18 +119,44 @@ export const contractSummary = defineSource({
   },
   build(db, at) {
     const byBudget = linesByBudget(db);
-    const row = (b: Budget) => ({
-      name: budgetLabel(b),
-      title: b.title,
-      signed_by: b.approval?.signedBy ?? '',
-      date: longDate(b.approval?.date ?? b.statusDates?.Approved ?? b.updated),
-      amount: amount(budgetTotals(byBudget, b).price),
-    });
+    const row = (b: Budget) => signedRow(byBudget, b);
     const approved = billableBudgets(db, at.jobId);
     return {
       proposals: approved.filter((b) => b.kind === 'Proposal').map(row),
       change_orders: approved.filter((b) => b.kind === 'Change Order').map(row),
       total: amount(jobBilling(db, at.jobId).contract),
+    };
+  },
+});
+
+export const agreementPrice = defineSource({
+  id: 'agreement_price',
+  label: 'Agreement price',
+  about: "What signing a proposal or change order agrees to, whether or not it is approved yet: its own price as it prints it and, for a change order, what was approved on the job before it and the new contract total, the figures the change order itself prints. For a proposal the total is its price. Needs a proposal or change order.",
+  fields: {
+    document: text('e.g. Proposal 12-1'),
+    title: text('What it is about'),
+    amount: text('Its own price, e.g. $64,713.00'),
+    earlier: list('For a change order, each proposal and change order approved on the job before it, oldest first; none for a proposal', signed),
+    previously_approved: text("For a change order, what was approved before it, e.g. $64,713.00; empty for a proposal"),
+    total: text("The contract price once this is signed: a proposal's price, or a change order's new approved total"),
+  },
+  build(db, at) {
+    const budget = budgetAt(db, at);
+    if (!budget) return undefined;
+    const byBudget = linesByBudget(db);
+    const own = budgetTotals(byBudget, budget).price;
+    const isCO = budget.kind === 'Change Order';
+    // as the change order's own document adds them up (src/core/documents/budget.ts)
+    const before = isCO ? approvedBefore(db, budget) : 0;
+    const earlier = isCO ? billableBudgets(db, at.jobId).filter((b) => b.id !== budget.id && b.created < budget.created) : [];
+    return {
+      document: budgetLabel(budget),
+      title: budget.title,
+      amount: amount(own),
+      earlier: earlier.map((b) => signedRow(byBudget, b)),
+      previously_approved: isCO ? amount(before) : '',
+      total: amount(before + own),
     };
   },
 });

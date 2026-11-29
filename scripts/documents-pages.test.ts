@@ -14,6 +14,7 @@ import { dataAt, dataSources, type DataSource } from '../src/core/documents/data
 import { mergeFields } from '../src/core/documents/merge';
 import { documentRefs } from '../src/core/documents/kinds';
 import { jobBilling } from '../src/core/money-in/invoices';
+import { budgetDocument } from '../src/core/documents/budget';
 import { amount } from '../src/core/documents/data';
 import { checkBundle } from '../src/core/documents/check';
 import { addBundleVersion, activateBundle, activeBundle, activeBundleState, bundleOf, type BundleProblem } from '../src/core/documents/bundle';
@@ -138,6 +139,7 @@ function standardKit(): BundleInput {
   const agreement = STANDARD_PAGES.written['construction-agreement'];
   const wrong: string[] = [];
   let withSchedule = 0;
+  let unsigned = 0;
   let withAllowances = 0;
   for (const j of db.jobs) {
     const refs = documentRefs(db, kinds, { jobId: j.id }).filter((r) => r.kind === 'proposal');
@@ -146,8 +148,14 @@ function standardKit(): BundleInput {
       const { body } = renderPage(agreement, fields, data);
       const summary = data.contract_summary as { total: string };
       const said = /The contract price is ([^ ]+)\. /.exec(body)?.[1];
-      const row = /<tr class="bd-grand"><th>Contract total<\/th><td>([^<]+)<\/td>/.exec(body)?.[1];
-      if (said !== summary.total || row !== summary.total || summary.total !== amount(jobBilling(db, j.id).contract)) wrong.push(`${j.name}${docId ? ` with ${docId}` : ''}: says ${said}, row ${row}, source ${summary.total}`);
+      const row = /<tr class="bd-grand"><th>Contract (?:total|price)<\/th><td>([^<]+)<\/td>/.exec(body)?.[1];
+      if ((body.match(/The contract price is/g) ?? []).length !== 1 || (body.match(/<tr class="bd-grand"><th>Contract (?:total|price)</g) ?? []).length !== 1) wrong.push(`${j.name}${docId ? ` with ${docId}` : ''}: says the price more than once, or not at all`);
+      // with a proposal, signed or not: the total its own document prints; with none: the job's signed contract
+      const proposal = docId ? db.budgets.find((b) => b.id === docId)! : undefined;
+      const expected = proposal ? amount(budgetDocument(db, proposal).totals.find((t) => t.grand)!.amount) : amount(jobBilling(db, j.id).contract);
+      if (proposal && proposal.status !== 'Approved') unsigned++;
+      if (!proposal && summary.total !== expected) wrong.push(`${j.name}: says contract_summary is ${summary.total}, the job's contract is ${expected}`);
+      if (said !== expected || row !== expected) wrong.push(`${j.name}${docId ? ` with ${docId}` : ''}: says ${said}, row ${row}, should be ${expected}`);
       const schedule = data.payment_schedule as { total: string } | undefined;
       if (schedule) withSchedule++;
       if (!!schedule !== body.includes('<h2>Payments</h2>') || (schedule && !body.includes(`<th>Total</th><td>${schedule.total}</td>`))) wrong.push(`${j.name} ${docId}: payment schedule shown ${body.includes('<h2>Payments</h2>')}, has one ${!!schedule}`);
@@ -157,7 +165,7 @@ function standardKit(): BundleInput {
       if (!!docId !== body.includes('bd-sign-grid') || !!docId === body.includes('Owner: ')) wrong.push(`${j.name} ${docId}: signature lines`);
     }
   }
-  check(`the agreement's total on every sample job (${db.jobs.length}, with each proposal and with none) equals contract_summary's, and the job's contract`, !wrong.some((w) => w.includes('says')), wrong.filter((w) => w.includes('says')).slice(0, 3).join(' | '));
+  check(`the agreement's price on every sample job (${db.jobs.length}): with a proposal it is the total that proposal prints, signed or not (${unsigned} unsigned); with none it is contract_summary's, the job's contract; said once`, unsigned > 0 && !wrong.some((w) => w.includes('says')), wrong.filter((w) => w.includes('says')).slice(0, 3).join(' | '));
   check(`the payment schedule (${withSchedule} times) and allowances (${withAllowances} times) show only when the proposal has them, and signature lines come from the proposal, else blank ones`, withSchedule > 0 && withAllowances > 0 && !wrong.length, wrong.slice(0, 3).join(' | '));
   const { fields, sources: data } = at(job.id, approved.id);
   for (let i = 0; i < 50; i++) renderPage(agreement, fields, data);
@@ -187,7 +195,7 @@ function standardKit(): BundleInput {
 {
   const own = { ...kitText({ ...STANDARD, pages: STANDARD_PAGES }), ...Object.fromEntries(fontFiles(STANDARD).map((f) => [`${KIT.assets}${f}`, new Uint8Array(fs.readFileSync(path.join(process.cwd(), 'node_modules/@fontsource-variable/inter/files', f)))])) } as Record<string, string | Uint8Array>;
   own['pages/terms.md'] = (own['pages/terms.md'] as string).replace('## Changes', 'Work is done between 8 am and 5 pm on weekdays.\n\n## Changes');
-  delete own['blocks/contract_summary.mustache'];
+  delete own['blocks/agreement_price.mustache'];
   own['pages/page.mustache'] = (own['pages/page.mustache'] as string).replace('<div class="bd-company">', '<img class="logo" alt="" src="../theme/assets/logo.png"><div class="bd-company">');
   own['theme/assets/logo.png'] = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   const input = Object.fromEntries(Object.entries(own).map(([p, c]) => [p, typeof c === 'string' ? c : { size: c.length }]));
@@ -196,13 +204,13 @@ function standardKit(): BundleInput {
   const { files } = bundleFilesOf(own, new Set(), '2026-11-29T00:00:00Z');
   const made = addBundleVersion(db, files, { note: 'terms', createdBy: 'u1', created: '2026-11-29T00:00:00Z', problems });
   const state = bundleOf(made.db, made.version);
-  check('its version draws, holding its own pages', !state.problems.length && state.bundle.pages?.written?.terms?.includes('8 am') && !state.bundle.pages?.blocks?.contract_summary, show(state.problems));
+  check('its version draws, holding its own pages', !state.problems.length && state.bundle.pages?.written?.terms?.includes('8 am') && !state.bundle.pages?.blocks?.agreement_price, show(state.problems));
   const { fields, sources: data } = at(job.id, approved.id);
   const drawnBundle = withFiles(state.bundle, { ...Object.fromEntries(fontFiles(STANDARD).map((f) => [`fonts/${f}`, 'data:font/woff2;base64,AA'])), ...Object.fromEntries(Object.keys(state.bundle.stored ?? {}).map((k) => [k, 'data:image/png;base64,iVBO'])) }).bundle;
   const terms = renderPage(pageFiles(drawnBundle).written.terms, fields, data, drawnBundle);
   check('its terms page shows the added sentence, its frame its logo (written in as data:)', terms.body.includes('<p>Work is done between 8 am and 5 pm on weekdays.</p>') && terms.body.includes('<img class="logo" alt="" src="data:image/png;base64,iVBO">'), terms.body.slice(0, 400));
   const agreement = renderPage(pageFiles(drawnBundle).written['construction-agreement'], fields, data, drawnBundle);
-  check("the block it left out is Standard's", agreement.body.includes('<th>Contract total</th>'));
+  check("the block it left out is Standard's", agreement.body.includes('<th>Contract price</th>'));
   const html = pageHtml(terms.body, 'Terms', drawnBundle);
   check("a page's HTML has the company bundle's policy first in <head>, then both stylesheets", html.startsWith(`<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${documentPolicy('data:', true)}">`) && html.includes(`<style>${STANDARD_PAGES.css}</style>`));
   const changed = addBundleVersion(db, { ...files, 'pages/terms.md': { id: files['pages/terms.md'].id, text: 'changed' } }, { note: 'x', createdBy: 'u1', created: '2026-11-29T00:00:00Z', problems: [] });

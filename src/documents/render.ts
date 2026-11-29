@@ -4,6 +4,7 @@
 import Mustache from 'mustache';
 import type { DocumentModel } from '../core/documents/model';
 import type { StoredFile } from '../data';
+import type { Layout } from '../core/documents/package';
 import { documentView } from './view';
 import { STANDARD } from './standard';
 
@@ -28,6 +29,11 @@ export interface Bundle {
    * pages are drawn), and a version uploaded before pages existed draws Standard's.
    */
   pages?: Partial<PageFiles>;
+  /**
+   * Its package layouts by name (layouts/<name>.json, src/core/documents/package.ts): a company's
+   * own, where its version has any. Without, Standard's are used (bundleLayouts).
+   */
+  layouts?: Record<string, Layout>;
 }
 
 /** What draws pages: written pages (Markdown), a data page and a block for each data source, the frame they're all drawn in, and its stylesheet. */

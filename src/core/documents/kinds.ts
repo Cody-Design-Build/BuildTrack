@@ -83,11 +83,15 @@ export function documentOf(db: Db, kinds: DocumentKind[], collection: string, id
   return undefined;
 }
 
-/** One way to get a document as a PDF, as Download PDF's menu lists it. */
+/** One way to get a document as a PDF, as Download PDF's menu lists it: the document alone, or a package from a layout (its name). */
 export interface PdfChoice {
   id: string;
   label: string;
+  layout?: string;
 }
 
-/** The ways to download a document of this kind: the document alone, for now. */
-export const pdfChoices = (kind: Pick<DocumentKind, 'label'>): PdfChoice[] => [{ id: 'document', label: `${kind.label} only` }];
+/** The ways to download a document of this kind: the document alone, then a package from each of the kind's layouts (layoutsFor in ./package.ts). */
+export const pdfChoices = (kind: Pick<DocumentKind, 'label'>, layouts: { name: string; label: string }[] = []): PdfChoice[] => [
+  { id: 'document', label: `${kind.label} only` },
+  ...layouts.map((l) => ({ id: `layout:${l.name}`, label: l.label, layout: l.name })),
+];

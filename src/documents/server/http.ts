@@ -4,6 +4,17 @@
 //   POST /api/pdf  { document: { kind, id } }   (id: the record's id or its number)
 //   → { url, pages, bytes, sha256, name }
 //
+//   POST /api/pdf  { document, layout: "proposal-contract" }          a package from a layout
+//   POST /api/pdf  { document, parts: [PartSpec…], numbering?: true }  a package of these parts
+//   → { url, pages, bytes, sha256, name, warnings }
+//
+// A package (src/core/documents/package.ts) is the document with pages around it, and files from
+// the company's folder of the `files` bucket, read as the person: each document and page drawn on
+// its own (so the document's pages are the pages it has alone), merged with the files, and stamped
+// "Page N of M" through the whole PDF unless its layout says not to (./assemble.ts). What can't go
+// in (a page the templates don't have, a file that's missing or can't be read, one kept in Dropbox)
+// is left out, and `warnings` say so. The single-document request is unchanged: same file, no stamp.
+//
 // It signs in as the person (their bearer token, src/agent/signin.ts), loads the company's data,
 // builds the document with its kind's own builder, draws it with the company's active document
 // templates (activeBundle: Standard when none is active or the active one can't be drawn) in a locked
@@ -19,8 +30,12 @@
 // included, it's refused.
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { findDocument } from '../../core/documents/kinds';
-import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from '../../agent/signin';
+import { documentRefs, findDocument, type DocumentKind } from '../../core/documents/kinds';
+import { dataAt, dataSources } from '../../core/documents/data';
+import { mergeFields } from '../../core/documents/merge';
+import { layoutsFor, MAX_PARTS, resolveParts, LAYOUT_NAME, type PartSpec } from '../../core/documents/package';
+import { partProblem } from '../../core/documents/layout-check';
+import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from '../../agent/signin';
 import type { PdfReply } from '../../agent/sdk';
 import { renderDocument, type Bundle } from '../render';
 import { STANDARD } from '../standard';
@@ -29,6 +44,8 @@ import { activeBundleState, problemText } from '../../core/documents/bundle';
 import { STANDARD_FONTS } from './fonts';
 import { browser } from './chromium';
 import { pdfPages, renderPdf, stampDate } from './guard';
+import { drawParts } from '../assemble';
+import { mergeParts, type PdfPart } from './assemble';
 
 export interface PdfEnv extends AgentEnv {
   vercelEnv?: string; // VERCEL_ENV: 'production', 'preview' or 'development'
@@ -79,11 +96,36 @@ async function probe(env: PdfEnv) {
   }
 }
 
-/** Reads `{ document: { kind, id } }`, or says what's wrong with it. */
-function documentAsked(body: unknown): { kind: string; id: string } | string {
-  const d = (body as { document?: { kind?: unknown; id?: unknown } } | null)?.document;
+/** What a request asks for: one document, or a package of it from a layout or from parts. */
+interface Asked {
+  document: { kind: string; id: string };
+  layout?: string;
+  parts?: PartSpec[];
+  numbering?: boolean;
+}
+
+/** Reads `{ document: { kind, id }, layout? | parts? }`, or says what's wrong with it. */
+function asked(body: unknown): Asked | string {
+  const b = (body ?? {}) as { document?: { kind?: unknown; id?: unknown }; layout?: unknown; parts?: unknown; numbering?: unknown };
+  const d = b.document;
   if (!d || typeof d.kind !== 'string' || !d.kind || typeof d.id !== 'string' || !d.id) return 'Send {"document": {"kind": "invoice", "id": "<its id or number>"}}.';
-  return { kind: d.kind, id: d.id };
+  const out: Asked = { document: { kind: d.kind, id: d.id } };
+  if (b.layout !== undefined && b.parts !== undefined) return 'Send a layout or parts, not both.';
+  if (b.layout !== undefined) {
+    if (typeof b.layout !== 'string' || !LAYOUT_NAME.test(b.layout)) return 'A layout is named as its file is, e.g. "proposal-contract".';
+    out.layout = b.layout;
+  }
+  if (b.parts !== undefined) {
+    if (!Array.isArray(b.parts) || !b.parts.length || b.parts.length > MAX_PARTS) return `Send "parts" as a list of 1 to ${MAX_PARTS} parts.`;
+    const why = b.parts.map((p) => partProblem(p, false)).find(Boolean);
+    if (why) return why;
+    out.parts = b.parts as PartSpec[];
+  }
+  if (b.numbering !== undefined) {
+    if (typeof b.numbering !== 'boolean' || !out.parts) return '"numbering" (true or false) goes with "parts"; a layout says its own.';
+    out.numbering = b.numbering;
+  }
+  return out;
 }
 
 /** Serves /api/pdf. `signIn` is replaced only by tests. */
@@ -95,13 +137,31 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
   const signedIn = await signInRequest(request, env, signIn, unauthorized);
   if (signedIn instanceof Response) return signedIn;
   const { sb, company } = signedIn;
-  const asked = documentAsked(await request.json().catch(() => null));
-  if (typeof asked === 'string') return json(400, { error: 'invalid_request', error_description: asked });
+  const ask = asked(await request.json().catch(() => null));
+  if (typeof ask === 'string') return json(400, { error: 'invalid_request', error_description: ask });
   try {
-    return await makePdf(sb, company, asked);
+    return ask.layout || ask.parts ? await makePackage(signedIn, ask) : await makePdf(sb, company, ask.document);
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }
+}
+
+/** The reply when there's no such document. */
+function notFound(kinds: DocumentKind[], asked: { kind: string; id: string }, company: { name: string }) {
+  const kind = kinds.find((k) => k.id === asked.kind);
+  return json(404, { error: 'not_found', error_description: kind ? `No ${kind.label.toLowerCase()} "${asked.id}" in ${company.name}.` : `No kind of document called "${asked.kind}". Kinds: ${kinds.map((k) => k.id).join(', ')}.` });
+}
+
+/** Stores a PDF in the company's folder as pdf-<sha256> and signs a link to it, or says why it couldn't. */
+async function store(sb: SupabaseClient, companyId: string, pdf: Uint8Array, name: string): Promise<{ url: string; sha256: string } | Response> {
+  const sha256 = createHash('sha256').update(pdf).digest('hex');
+  const path = `${companyId}/pdf-${sha256}`;
+  const files = sb.storage.from(BUCKET);
+  const uploaded = await files.upload(path, pdf, { contentType: 'application/pdf', upsert: true });
+  if (uploaded.error) return json(500, { error: 'server_error', error_description: `The PDF couldn't be stored: ${uploaded.error.message}` });
+  const signed = await files.createSignedUrl(path, LINK_SECONDS, { download: name });
+  if (signed.error || !signed.data) return json(500, { error: 'server_error', error_description: `The PDF was stored but no link could be made: ${signed.error?.message}` });
+  return { url: signed.data.signedUrl, sha256 };
 }
 
 async function makePdf(sb: SupabaseClient, company: { id: string; name: string }, asked: { kind: string; id: string }): Promise<Response> {
@@ -109,10 +169,7 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
   const { db, plugins } = await loadCompany(sb, company.id);
   const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
   const found = findDocument(db, kinds, asked.kind, asked.id);
-  if (!found) {
-    const kind = kinds.find((k) => k.id === asked.kind);
-    return json(404, { error: 'not_found', error_description: kind ? `No ${kind.label.toLowerCase()} "${asked.id}" in ${company.name}.` : `No kind of document called "${asked.kind}". Kinds: ${kinds.map((k) => k.id).join(', ')}.` });
-  }
+  if (!found) return notFound(kinds, asked, company);
   const model = found.kind.build(db, found.record);
   const date = found.kind.refs(db, [found.record])[0]?.date ?? '';
   const t1 = performance.now();
@@ -123,18 +180,85 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
   const pdf = stampDate(await renderPdf(b, html), date);
   const t2 = performance.now();
 
-  const sha256 = createHash('sha256').update(pdf).digest('hex');
-  const path = `${company.id}/pdf-${sha256}`;
   const name = `${model.name}.pdf`;
-  const files = sb.storage.from(BUCKET);
-  const uploaded = await files.upload(path, pdf, { contentType: 'application/pdf', upsert: true });
-  if (uploaded.error) return json(500, { error: 'server_error', error_description: `The PDF couldn't be stored: ${uploaded.error.message}` });
-  const signed = await files.createSignedUrl(path, LINK_SECONDS, { download: name });
-  if (signed.error || !signed.data) return json(500, { error: 'server_error', error_description: `The PDF was stored but no link could be made: ${signed.error?.message}` });
+  const kept = await store(sb, company.id, pdf, name);
+  if (kept instanceof Response) return kept;
   const t3 = performance.now();
 
-  const reply: PdfReply = { url: signed.data.signedUrl, pages: pdfPages(pdf), bytes: pdf.length, sha256, name };
+  const reply: PdfReply = { url: kept.url, pages: pdfPages(pdf), bytes: pdf.length, sha256: kept.sha256, name };
   const ms = (a: number, b: number) => Math.round(b - a);
   console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
+  return json(200, reply);
+}
+
+/** A file of the job, from the company's folder of the bucket as the person: its bytes, or why it can't go in. */
+async function jobFile(sb: SupabaseClient, companyId: string, file: { fileId: string; name: string }): Promise<Uint8Array | string> {
+  const { data, error } = await sb.storage.from(BUCKET).download(`${companyId}/${file.fileId}`);
+  if (error || !data) return `${file.name} isn't in the company's files${error ? ` (${error.message})` : ''}, so it's left out.`;
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+/**
+ * A package of the document: from one of its kind's layouts (the company's active document
+ * templates', else Standard's) or from the parts asked for. Each document and page is drawn on its
+ * own, files are read from the company's folder, and everything is merged in order.
+ */
+async function makePackage({ sb, company, user }: SignedIn, ask: Asked): Promise<Response> {
+  const t0 = performance.now();
+  const { db, plugins } = await loadCompany(sb, company.id);
+  const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
+  const found = findDocument(db, kinds, ask.document.kind, ask.document.id);
+  if (!found) return notFound(kinds, ask.document, company);
+  const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === found.record.id)!;
+  const { bundle, bytes: fontBytes, look } = await companyBundle(sb, company.id, db);
+  let parts = ask.parts ?? [];
+  let numbering = ask.numbering ?? true;
+  let label = 'Package';
+  if (ask.layout) {
+    const layouts = layoutsFor(bundle, found.kind.id);
+    const layout = layouts.find((l) => l.name === ask.layout);
+    if (!layout) return json(404, { error: 'not_found', error_description: `No layout "${ask.layout}" for ${found.kind.plural.toLowerCase()}. ${layouts.length ? `Layouts: ${layouts.map((l) => l.name).join(', ')}.` : 'There are none.'}` });
+    ({ parts, numbering, label } = layout);
+  }
+  const at = dataAt(db, kinds, ref.jobId, ref);
+  const sources = dataSources(plugins);
+  const resolved = resolveParts(db, kinds, sources, at, parts);
+  // who sends it: the person asking, as the team knows them (the server has no signed-in session of its own)
+  const me = db.team.find((t) => t.email?.toLowerCase() === user.email);
+  const fields = { ...mergeFields(db, at), sender: { name: me?.name ?? user.name, email: me?.email ?? user.email } };
+  const drawn = drawParts(resolved.pages, fields, Object.fromEntries(sources.map((s) => [s.id, s.build(db, at)])), bundle);
+  const warnings = [...resolved.warnings, ...drawn.warnings];
+  const t1 = performance.now();
+
+  const { browser: b } = await browser();
+  const pdfs: PdfPart[] = [];
+  let htmlBytes = 0;
+  let fileMs = 0;
+  for (const part of drawn.parts) {
+    if ('html' in part) {
+      htmlBytes += part.html.length;
+      pdfs.push({ pdf: await renderPdf(b, part.html), name: part.title });
+    } else {
+      const started = performance.now();
+      const bytes = await jobFile(sb, company.id, part.file);
+      fileMs += performance.now() - started;
+      if (typeof bytes === 'string') warnings.push(bytes);
+      else pdfs.push({ pdf: bytes, name: part.file.name });
+    }
+  }
+  const t2 = performance.now();
+  const merged = await mergeParts(pdfs, { numbering, date: ref.date });
+  warnings.push(...merged.warnings);
+  if (!merged.pages) return json(422, { error: 'empty_package', error_description: `Nothing could go in the package: ${warnings.join(' ')}` });
+  const t3 = performance.now();
+
+  const name = `${ref.name} - ${label}.pdf`;
+  const kept = await store(sb, company.id, merged.bytes, name);
+  if (kept instanceof Response) return kept;
+  const t4 = performance.now();
+
+  const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name, warnings };
+  const ms = (a: number, b: number) => Math.round(b - a);
+  console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
   return json(200, reply);
 }

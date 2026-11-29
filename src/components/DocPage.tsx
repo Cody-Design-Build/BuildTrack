@@ -2,7 +2,7 @@
 // with the way back, its status and the view switcher, the views, and the copy the browser's own
 // Print prints. Its Download PDF button is the Documents plugin's (`recordActions`), which prints
 // through usePrintDocument().
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { Page, type PageRecord } from './Layout';
@@ -11,6 +11,7 @@ import { useStore } from '../store';
 import type { DocumentModel } from '../core/documents/model';
 // Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
 import { DocumentFrame, PrintCopy, printDocument, SCREEN } from './DocumentFrame';
+import type { Bundle } from '../documents/render';
 import { useDocumentBundle } from './useDocumentBundle';
 import { problemText } from '../core/documents/problem';
 
@@ -20,6 +21,16 @@ const PrintContext = createContext<(() => void) | undefined>(undefined);
  * If it can't print, the page says why.
  */
 export const usePrintDocument = () => useContext(PrintContext);
+
+/** The document a page shows, the title it prints under, and the bundle it's drawn with (undefined while the company's images and fonts load). */
+export interface DocumentOnPage {
+  model: DocumentModel;
+  title: string;
+  bundle?: Bundle;
+}
+const DocumentContext = createContext<DocumentOnPage | undefined>(undefined);
+/** The document of the page this is drawn on; undefined anywhere else. */
+export const useDocumentOnPage = () => useContext(DocumentContext);
 
 export interface DocView<V extends string> {
   id: V;
@@ -76,8 +87,10 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     return () => window.removeEventListener('keydown', printKey);
   }, []);
   const [printNow] = useState(() => () => print.current());
+  const onPage = useMemo<DocumentOnPage>(() => ({ model: doc, title: tabTitle, bundle: look.bundle }), [doc, tabTitle, look.bundle]);
   return (
     <PrintContext.Provider value={printNow}>
+    <DocumentContext.Provider value={onPage}>
     <Page
       className="job-page"
       plain
@@ -116,6 +129,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
         </div>
       )}
     </Page>
+    </DocumentContext.Provider>
     </PrintContext.Provider>
   );
 }

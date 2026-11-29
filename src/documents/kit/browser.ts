@@ -13,6 +13,7 @@ import type { DataSource } from '../../core/documents/data';
 import { seed } from '../../seed';
 import { STANDARD } from '../standard';
 import { STANDARD_PAGES } from '../standard/pages';
+import { standardLayouts } from '../../core/documents/package';
 import { kitZip } from '.';
 import { allSamples } from './samples';
 
@@ -42,7 +43,7 @@ async function fonts(): Promise<Record<string, Uint8Array>> {
 export async function downloadKit(company: string, kinds: DocumentKind[], every: DocumentKind[], sources: DataSource[]): Promise<{ name: string; bytes: number; ms: number }> {
   const font = await fonts();
   const started = performance.now();
-  const { name, bytes } = kitZip({ company, kinds, sources, samples: allSamples(seed(), every), bundle: { ...STANDARD, pages: STANDARD_PAGES }, fonts: font });
+  const { name, bytes } = kitZip({ company, kinds, sources, samples: allSamples(seed(), every), bundle: { ...STANDARD, pages: STANDARD_PAGES, layouts: standardLayouts() }, fonts: font });
   const ms = performance.now() - started;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));

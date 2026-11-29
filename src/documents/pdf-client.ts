@@ -1,7 +1,8 @@
-// Asks the PDF function (/api/pdf, ./server/http.ts) for a PDF of one document, as the signed-in
-// person: the same file an agent's download_pdf and the command line get. No browser APIs but
-// fetch, so the tests run it against the real function (scripts/pdf.test.ts); the Download PDF
-// button (src/plugins/documents/DownloadPdf.tsx) gives it the session's token.
+// Asks the PDF function (/api/pdf, ./server/http.ts) for a PDF of one document, or of a package
+// from one of its kind's layouts, as the signed-in person: the same file an agent's download_pdf
+// and the command line get. No browser APIs but fetch, so the tests run it against the real
+// function (scripts/pdf.test.ts); the Download PDF button (src/plugins/documents/DownloadPdf.tsx)
+// gives it the session's token.
 import type { PdfReply } from '../agent/sdk';
 
 /** Why no PDF came, in a sentence to show the person. `status` is the HTTP status, 0 when no answer came. */
@@ -23,11 +24,17 @@ export function pdfAnswer(status: number, text: string): PdfReply {
   throw new PdfFailure(body?.error_description || `The PDF service answered ${status}.`, status);
 }
 
-/** A PDF of one document: a link to the stored file, good for 10 minutes. `headers` say who asks, for which company. */
-export async function askPdf(document: { kind: string; id: string }, headers: Record<string, string>, fetcher: typeof fetch = fetch): Promise<PdfReply> {
+/** What to make: one document, or a package of it from one of its kind's layouts (by name). */
+export interface PdfAsk {
+  document: { kind: string; id: string };
+  layout?: string;
+}
+
+/** A PDF of one document, or of a package: a link to the stored file, good for 10 minutes. `headers` say who asks, for which company. */
+export async function askPdf(ask: PdfAsk, headers: Record<string, string>, fetcher: typeof fetch = fetch): Promise<PdfReply> {
   let res: Response;
   try {
-    res = await fetcher('/api/pdf', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ document }) });
+    res = await fetcher('/api/pdf', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(ask) });
   } catch {
     throw new PdfFailure("The PDF service couldn't be reached. Check your connection and try again.");
   }

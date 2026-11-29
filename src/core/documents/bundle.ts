@@ -19,7 +19,9 @@ import { STANDARD_FONT_FILES } from './fonts';
 import { problemText } from './problem';
 import { sha256 } from './sha256';
 import { bundleVersionId, storedFileId } from './ids';
-import { analyseBundle, pageFileOf, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
+import { analyseBundle, layoutNameOf, pageFileOf, partOf, templateName, type BundleInput, type BundleProblem } from './bundle-check';
+import type { Layout } from './package';
+import { parseLayout } from './layout-check';
 
 export { assetType, type BundleProblem } from './bundle-check';
 export { problemText } from './problem';
@@ -124,8 +126,15 @@ function compile(records: BundleFile[], version: BundleVersion): BundleState {
     else (pages[file.kind === 'data' ? 'data' : 'blocks'] ??= {})[file.name] = template(path);
   }
   if (typeof input[KIT.pageCss] === 'string') pages.css = named(KIT.pageCss, input[KIT.pageCss] as string);
+  // Its package layouts, when it has any: without, Standard's are used (bundleLayouts in ./package.ts).
+  const layouts: Record<string, Layout> = {};
+  for (const path of Object.keys(input)) {
+    const name = layoutNameOf(path);
+    const layout = name && parseLayout(name, input[path] as string).layout;
+    if (layout) layouts[layout.name] = layout;
+  }
   return {
-    bundle: { document: template(`${KIT.templates}${KIT.layout}.mustache`), partials, css: named(KIT.css, input[KIT.css] as string), version: { id: version.id, number: version.number }, stored, ...(Object.keys(pages).length ? { pages } : {}) },
+    bundle: { document: template(`${KIT.templates}${KIT.layout}.mustache`), partials, css: named(KIT.css, input[KIT.css] as string), version: { id: version.id, number: version.number }, stored, ...(Object.keys(pages).length ? { pages } : {}), ...(Object.keys(layouts).length ? { layouts } : {}) },
     version,
     problems: [],
   };

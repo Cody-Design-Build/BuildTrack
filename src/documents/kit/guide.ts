@@ -8,7 +8,7 @@ import { MERGE_FIELDS } from '../../core/documents/merge';
 import { renderDocument } from '../render';
 import { documentView, VIEW_SCHEMA, type DocumentViewData } from '../view';
 import { VIEW_ABOUT } from './about';
-import { blockPath, dataPagePath, KIT, samplePath, templatePath } from './layout';
+import { blockPath, dataPagePath, KIT, layoutPath, samplePath, templatePath } from './layout';
 import type { SampleDocument } from './samples';
 
 export interface GuideInput {
@@ -21,8 +21,6 @@ export interface GuideInput {
   files: string[];
 }
 
-/** Where later versions of BuildTrack add layouts to the guide. */
-export const LATER = '<!-- BuildTrack: layouts are described here once they exist -->';
 
 /** One row per field of a source or of the merge fields, at every depth: its path (dots between names, [] for each row of a list), its kind and what it holds. */
 export function fieldRows(fields: FieldSchema, at = ''): { path: string; type: string; about: string }[] {
@@ -81,6 +79,42 @@ ${src.about}
 
 ${fieldTable(src.fields)}
 `).join('\n')}`;
+}
+
+function layoutsSection(files: string[]): string {
+  const layouts = files.filter((f) => f.startsWith(KIT.packageLayouts) && f.endsWith('.json'));
+  return `## Package layouts
+
+A **package layout** sends a document with pages around it as one PDF: a cover letter, the proposal, the construction agreement. Download PDF on a document's page offers one entry per layout for its kind (\`Proposal + contract\`), under \`Proposal only\`. The PDF numbers its pages through, "Page 3 of 9" at the bottom right of each, unless the layout says not to.
+
+| Path | What it is |
+|---|---|
+${layouts.map((f) => `| \`${f}\` | A package layout. |`).join('\n')}
+
+Each is \`${layoutPath('<name>')}\` (its name in lowercase words joined by hyphens), a JSON object:
+
+\`\`\`json
+{
+  "label": "Proposal + contract",
+  "for": ["proposal"],
+  "numbering": true,
+  "parts": [
+    { "page": "cover-letter" },
+    { "document": "this" },
+    { "page": "construction-agreement" }
+  ]
+}
+\`\`\`
+
+- \`label\` is how Download PDF names it (at most 60 characters).
+- \`for\` lists the kinds of document it is for, by the ids under Kinds of document above.
+- \`numbering\` stamps "Page N of M" on every page when true (the default); false leaves pages unnumbered.
+- \`parts\` are its parts in order: \`{"document": "this"}\` is the document it's downloaded from, drawn exactly as on its own; \`{"page": "<name>"}\` a written page from \`${KIT.pages}\`; \`{"data": "<source>"}\` a source's data page from \`${KIT.dataPages}\`. Each part starts on a new sheet.
+
+Pages and data pages are drawn for the document's job and with the document, so \`{{document.name}}\` in a cover letter names it. A data page with nothing to show (a payment schedule on a proposal without one) is left out, and Download PDF says so.
+
+A kit with no \`${KIT.packageLayouts}\` folder uses Standard's layouts; one with any uses only its own, so deleting a layout's file takes it out of the menu. Upload refuses a layout that isn't JSON of this shape, names a kind BuildTrack doesn't have, a page that isn't in \`${KIT.pages}\` (yours or Standard's) or a source BuildTrack doesn't have. A source whose feature is off is only noted: its page is left out until that feature is on. \`${KIT.preview}\` doesn't show packages; Download PDF does.
+`;
 }
 
 type Entry = { [k: string]: unknown; empty?: string; each?: Entry; keys?: Record<string, Entry> };
@@ -307,12 +341,7 @@ ${wrapper ?? ''}
 - Use only the keys below, where the list says they are. Inside a list's section only that list's item's keys can be used (and those of groups opened inside it): \`{{#meta}}{{name}}{{/meta}}\` is refused, because Mustache would quietly print the document's name on every row.
 
 ${pagesSection(files, sources)}
-## Layouts
-
-${LATER}
-
-Not in this version. Later versions of BuildTrack add layouts that put a document and pages into one package, and describe them here.
-
+${layoutsSection(files)}
 ## Every key
 
 Paths join keys with dots; \`[]\` is each item of a list. Every key is present in every view.
