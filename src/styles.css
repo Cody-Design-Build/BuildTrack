@@ -144,7 +144,7 @@ svg {
   gap: 2px;
 }
 
-.btn-split > .btn.icon-only {
+.ph-actions-wide .btn-split > .btn.icon-only {
   width: 28px;
 }
 

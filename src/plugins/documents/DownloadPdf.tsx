@@ -41,7 +41,10 @@ async function download(document: { kind: string; id: string }) {
   const link = window.document.createElement('a');
   link.href = reply.url;
   link.rel = 'noopener';
+  link.hidden = true;
+  window.document.body.append(link); // some browsers follow only a link that is on the page
   link.click();
+  link.remove();
 }
 
 export function DownloadPdf({ collection, id }: { collection: string; id: string }) {
