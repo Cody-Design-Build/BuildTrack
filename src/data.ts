@@ -91,8 +91,9 @@ export interface Job {
 
 
 /**
- * Documents other than budgets, invoices and bills (which are records of their own): bid
- * requests, subcontractor agreements, purchase orders.
+ * Placeholder documents from before every kind of document had records of its own. Nothing reads
+ * them any more and readyDb() (src/seed.ts) empties the list; it goes once that has reached the
+ * live data. Documents are registered as kinds instead (src/core/documents/kinds.ts).
  */
 export type DocKind = 'Bid Request' | 'Subcontractor Agreement' | 'Purchase Order';
 
@@ -419,12 +420,6 @@ export function coreSample(): Partial<Db> {
     { id: 'j11', name: '1448 Elm - Full Remodel', address: '1448 Elm Street', status: 'In Progress', total: 696419, projectedCost: 522600, start: '2026-06-01', end: '2027-04-30', progress: 70 },
     { id: 'j12', name: '2243 Lincoln - Remodel', address: '2243 Lincoln Way', status: 'In Progress', total: 908963, projectedCost: 702000, start: '2026-10-10', end: '2027-05-14', progress: 25 },
     ],
-    docs: [
-      { id: 'd4', jobId: 'j12', partyId: 'v2', kind: 'Subcontractor Agreement', number: '133-69', amount: 42900, status: 'Pending' },
-      { id: 'd5', jobId: 'j12', partyId: 'v2', kind: 'Subcontractor Agreement', number: '133-68', amount: 22100, status: 'Pending' },
-      { id: 'd6', jobId: 'j11', partyId: 'v2', kind: 'Subcontractor Agreement', number: '133-67', amount: 2600, status: 'Pending' },
-      { id: 'd7', jobId: 'j12', partyId: 'v1', kind: 'Bid Request', number: '133-60', amount: 0, status: 'Pending' },
-      { id: 'd8', jobId: 'j12', partyId: 'v1', kind: 'Bid Request', number: '133-80', amount: 0, status: 'Pending' },
-    ],
+    docs: [],
   };
 }
