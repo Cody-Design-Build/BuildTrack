@@ -7,7 +7,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fileSize } from '../../files';
 import { fmtDate, plural } from '../../model';
-import { fileUses } from '../registry';
+import { fileUses, usePlugins } from '../registry';
 import type { FileUse } from '../sdk';
 import { fileGroups, usesOf } from './files';
 import { FilePanel } from './FilePanel';
@@ -22,7 +22,8 @@ export function FilesPage() {
   const [shown, setShown] = useState('');
   const [open, setOpen] = useState(false);
   const [whole, setWhole] = useState<string[]>([]);
-  const uses = useMemo(() => fileUses(db), [db]);
+  const plugins = usePlugins();
+  const uses = useMemo(() => fileUses(db), [db, plugins]);
   const groups = useMemo(() => fileGroups(db, uses, q), [db, uses, q]);
   const count = new Set(groups.flatMap((g) => g.uses.map((u) => u.file.fileId))).size;
   const panelUses = usesOf(uses, shown);
