@@ -1,12 +1,12 @@
 // Money in as data sources (sources/v1, src/core/documents/data.ts), each from core's own rules:
 // Budgets offers a document's scope by area and allowances and the job's contract, Invoices the job's billing.
 import type { Db } from '../../data';
-import { linePrice } from '../../model';
 import { amount, defineSource, list, text, type DataAt } from '../documents/data';
 import { budgetDocument, showsQuantities } from '../documents/budget';
 import { longDate } from '../documents/model';
-import { budgetLabel, linesByBudget, totals } from './budgets';
+import { budgetLabel, budgetTotals, linesByBudget } from './budgets';
 import { billableBudgets, jobBilling } from './invoices';
+import { moneyRule } from './rules';
 import { DEFAULT_DISPLAY, type Budget } from './types';
 
 /** The proposal or change order a page is drawn with, when it's drawn with one. */
@@ -60,10 +60,11 @@ export const allowances = defineSource({
     const own = db.budgetLines.filter((l) => l.budgetId === budget.id);
     // in the document's order: group by group, each group where its first line is
     const lines = [...new Set(own.map((l) => l.group))].flatMap((g) => own.filter((l) => l.group === g && l.allowance));
+    const rule = moneyRule(budget);
     return {
       document: budgetLabel(budget),
-      items: lines.map((l) => ({ area: l.group, name: l.name, description: l.description, amount: amount(linePrice(l)) })),
-      total: amount(totals(lines).price),
+      items: lines.map((l) => ({ area: l.group, name: l.name, description: l.description, amount: amount(rule.linePrice(l)) })),
+      total: amount(rule.totals(lines).price),
     };
   },
 });
@@ -86,7 +87,7 @@ export const contractSummary = defineSource({
       title: b.title,
       signed_by: b.approval?.signedBy ?? '',
       date: longDate(b.approval?.date ?? b.statusDates?.Approved ?? b.updated),
-      amount: amount(totals(byBudget.get(b.id) ?? []).price),
+      amount: amount(budgetTotals(byBudget, b).price),
     });
     const approved = billableBudgets(db, at.jobId);
     return {

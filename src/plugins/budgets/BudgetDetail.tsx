@@ -13,9 +13,10 @@ import { NumCell, TextCell } from '../../components/Cells';
 import { downloadCsv } from '../../lib/downloads';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, uid, lineCost, linePrice, pct } from '../../model';
+import { money, uid, pct } from '../../model';
 import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
-import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, totals } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus } from '../../core/money-in/budgets';
+import { moneyRule } from '../../core/money-in/rules';
 import { useCloneBudget } from './Budgets';
 
 const CONFIRM: Partial<Record<BudgetStatus, string>> = {
@@ -58,7 +59,8 @@ export default function BudgetDetail() {
   const lines = db.budgetLines.filter((l) => l.budgetId === id);
   const editable = isEditable(budget);
   const groups = [...new Set(lines.map((l) => l.group))];
-  const t = totals(lines);
+  const rule = moneyRule(budget);
+  const t = rule.totals(lines);
   const display = budget.display ?? DEFAULT_DISPLAY;
   const view: View = chosenView === 'signed' && !budget.signedCopy ? 'lines' : chosenView;
   const codeName = (cid: string) => {
@@ -181,7 +183,7 @@ export default function BudgetDetail() {
               onClick={() =>
                 downloadCsv(`${job?.name ?? 'Job'} ${budgetLabel(budget)}.csv`, [
                   ['Group', 'Cost code', 'Item', 'Description', 'Type', 'Vendor', 'Qty', 'Unit', 'Unit cost', 'Markup %', 'Cost', 'Price'],
-                  ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), lineCost(l).toFixed(2), linePrice(l).toFixed(2)]),
+                  ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), rule.lineCost(l).toFixed(2), rule.linePrice(l).toFixed(2)]),
                 ])
               }
             >
@@ -215,7 +217,7 @@ export default function BudgetDetail() {
               </thead>
               {groups.map((g) => {
                 const gl = lines.filter((l) => l.group === g);
-                const gt = totals(gl);
+                const gt = rule.totals(gl);
                 return (
                   <tbody key={g}>
                     <tr className="b-group">
@@ -259,8 +261,8 @@ export default function BudgetDetail() {
                           <td><TextCell value={l.unit} label="Unit" className="b-unit" onSave={(v) => patch(l.id, { unit: v })} /></td>
                           <td className="num"><NumCell value={l.unitCost} label="Unit cost" onSave={(n) => patch(l.id, { unitCost: n })} /></td>
                           <td className="num"><NumCell value={l.markup} label="Markup percent" width={56} onSave={(n) => patch(l.id, { markup: n })} /></td>
-                          <td className="num">{money(lineCost(l))}</td>
-                          <td className="num bold">{money(linePrice(l))}</td>
+                          <td className="num">{money(rule.lineCost(l))}</td>
+                          <td className="num bold">{money(rule.linePrice(l))}</td>
                           <td className="center"><input type="checkbox" aria-label="Allowance" title={ALLOWANCE_HINT} checked={l.allowance ?? false} onChange={(e) => patch(l.id, { allowance: e.target.checked })} /></td>
                           <td className="center">
                             <button type="button" className="icon-btn" title="Remove item" aria-label="Remove item" onClick={() => remove(l.id)}><Trash2 size={14} /></button>
@@ -276,8 +278,8 @@ export default function BudgetDetail() {
                           <td>{l.unit}</td>
                           <td className="num">{money(l.unitCost, true)}</td>
                           <td className="num">{l.markup}%</td>
-                          <td className="num">{money(lineCost(l))}</td>
-                          <td className="num bold">{money(linePrice(l))}</td>
+                          <td className="num">{money(rule.lineCost(l))}</td>
+                          <td className="num bold">{money(rule.linePrice(l))}</td>
                           <td className="center"><input type="checkbox" aria-label="Allowance" title={ALLOWANCE_HINT} checked={l.allowance ?? false} disabled /></td>
                         </tr>
                       ),

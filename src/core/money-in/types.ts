@@ -42,6 +42,12 @@ export interface Budget {
   statusDates?: Partial<Record<BudgetStatus, string>>; // when it was sent, approved, …
   approval?: { signedBy: string; date: string }; // who signed and when (yyyy-mm-dd)
   signedCopy?: StoredFile; // the signed document, once uploaded
+  /**
+   * The money rule it is priced and billed under (rules.ts), set when it is made and never changed:
+   * 2 is exact cents, for every budget made since exact money (new or cloned); missing is the legacy
+   * rule every budget made before then keeps, so nothing a customer was sent prints differently.
+   */
+  moneyRule?: 2;
 }
 
 /** One line of a budget. Lines may be negative, e.g. a credit for a fee already paid. */
@@ -94,6 +100,12 @@ export const DEFAULT_COST_CODES: CostCode[] = [
 
 // Invoices: progress bills to the customer.
 
+/** An invoice's billing for one line, in cents: what earlier invoices had billed for it, and what this one bills. */
+export interface LineBilling {
+  before: number;
+  now: number;
+}
+
 export const INVOICE_STATUSES = ['Draft', 'Sent', 'Paid', 'Void'] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
@@ -115,6 +127,14 @@ export interface Invoice {
   budgetIds: string[]; // approved budgets this invoice bills against, in order
   progress: Record<string, number>; // budget line id → percent complete to date (0–100)
   billedFrom?: Record<string, number>; // percent billed before this invoice, frozen when it was sent
+  /**
+   * What it billed for the lines of exact-rule budgets (rules.ts), frozen when it was sent: budget
+   * line id → cents, only lines with any. Written by sending an invoice that bills an exact-rule
+   * budget, even when empty. A sent, paid or void invoice without it was sent under the legacy rule
+   * (all invoices before exact money, and any sent by a browser still on an older version), and
+   * every line on it prints as the legacy rule bills it.
+   */
+  billedCents?: Record<string, LineBilling>;
   detail: 'lines' | 'groups'; // how much the customer sees on the document
   created: string; // ISO datetime
   updated: string; // ISO datetime

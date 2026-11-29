@@ -1,7 +1,8 @@
 // Budget rules, core's: the Budgets screens and tools, Invoices, Bids and job costing all use them.
-import { meOf, lineCost, linePrice, localIso, uid, nextDocNumber } from '../../model';
+import { meOf, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus } from './types';
+import { addUp, LEGACY, moneyRule, NEW_BUDGET_RULE, type Totals } from './rules';
 import type { CostEntry, ScopeGroup, WaitingItem } from '../../plugins/sdk';
 import { STATUS_TONE } from '../../colors';
 
@@ -25,12 +26,6 @@ export const NEXT_STATUSES: Record<BudgetStatus, BudgetStatus[]> = {
   Void: [],
 };
 
-export function totals(lines: Pick<BudgetLine, 'quantity' | 'unitCost' | 'markup'>[]) {
-  const cost = lines.reduce((s, l) => s + lineCost(l), 0);
-  const price = lines.reduce((s, l) => s + linePrice(l), 0);
-  return { cost, price, profit: price - cost, margin: price ? ((price - cost) / price) * 100 : NaN };
-}
-
 export const budgetLabel = (b: Pick<Budget, 'kind' | 'number'>) => `${b.kind} ${b.number}`;
 
 /** Lines for every budget, looked up once. */
@@ -40,13 +35,32 @@ export function linesByBudget(db: Db) {
   return m;
 }
 
+type LinesByBudget = ReturnType<typeof linesByBudget>;
+
+/** A budget's cost, price, profit and margin, under its own money rule. */
+export const budgetTotals = (byBudget: LinesByBudget, b: Budget): Totals => moneyRule(b).totals(byBudget.get(b.id) ?? []);
+
+/** Budgets' prices (or costs) added up, in the order given (addUp in rules.ts). */
+export const addBudgets = (byBudget: LinesByBudget, budgets: Budget[], pick: 'cost' | 'price', exact = false) =>
+  addUp(budgets.map((b) => ({ rule: moneyRule(b), amount: budgetTotals(byBudget, b)[pick] })), exact);
+
+/**
+ * Cost, price, profit and margin of several budgets together, e.g. a section of the Budgets list:
+ * the legacy budgets' lines all summed as one (as main summed them), then the exact budgets added (addUp).
+ */
+export function combinedTotals(byBudget: LinesByBudget, budgets: Budget[]): Totals {
+  const legacy = LEGACY.totals(budgets.filter((b) => !moneyRule(b).exact).flatMap((b) => byBudget.get(b.id) ?? []));
+  const exact = budgets.filter((b) => moneyRule(b).exact);
+  if (!exact.length) return legacy;
+  const add = (k: 'cost' | 'price') => addUp([{ rule: LEGACY, amount: legacy[k] }, ...exact.map((b) => ({ rule: moneyRule(b), amount: budgetTotals(byBudget, b)[k] }))]);
+  const cost = add('cost'), price = add('price');
+  return { cost, price, profit: (Math.round(price * 100) - Math.round(cost * 100)) / 100, margin: price ? ((price - cost) / price) * 100 : NaN };
+}
+
 /** The job's money picture: everything approved (every signed proposal and change order), awaiting signature, and spent. */
 export function jobRollup(db: Db, jobId: string) {
   const byBudget = linesByBudget(db);
-  const sum = (bs: Budget[]) => bs.reduce((s, b) => {
-    const t = totals(byBudget.get(b.id) ?? []);
-    return { cost: s.cost + t.cost, price: s.price + t.price };
-  }, { cost: 0, price: 0 });
+  const sum = (bs: Budget[]) => ({ cost: addBudgets(byBudget, bs, 'cost'), price: addBudgets(byBudget, bs, 'price') });
   const budgets = db.budgets.filter((b) => b.jobId === jobId);
   const approved = budgets.filter((b) => b.status === 'Approved');
   const pending = sum(budgets.filter((b) => b.status === 'Sent'));
@@ -79,7 +93,7 @@ export function logBudget(d: Db, b: Budget, what: string): Activity {
     jobId: b.jobId,
     title: who,
     doc: budgetLabel(b),
-    amount: Math.round(totals(d.budgetLines.filter((l) => l.budgetId === b.id)).price),
+    amount: Math.round(moneyRule(b).totals(d.budgetLines.filter((l) => l.budgetId === b.id)).price),
     text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
     color: what === 'Created' || what.startsWith('Cloned') ? STATUS_TONE.draft : BUDGET_STATUS_COLOR[b.status],
     budgetId: b.id,
@@ -96,12 +110,12 @@ export function syncJobTotal(d: Db, jobId: string): Db {
 /** Adds a new draft budget to a job. Pass the id in so callers can open it straight away. */
 export function createBudget(d: Db, jobId: string, kind: BudgetKind, partyId: string, id = uid('bud')): Db {
   const t = nowIso();
-  const b: Budget = { id, jobId, kind, number: nextBudgetNumber(d, jobId), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t };
+  const b: Budget = { id, jobId, kind, number: nextBudgetNumber(d, jobId), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t, ...NEW_BUDGET_RULE };
   const next = { ...d, budgets: [...d.budgets, b] };
   return { ...next, activity: [...next.activity, logBudget(next, b, 'Created')] };
 }
 
-/** Copies a budget and its lines as a new draft, e.g. to make an alternate or revise a sent one. */
+/** Copies a budget and its lines as a new draft, e.g. to make an alternate or revise a sent one. Like any new budget, the copy is priced under the exact money rule. */
 export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
   const src = d.budgets.find((b) => b.id === id);
   if (!src) return d;
@@ -118,6 +132,7 @@ export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
     statusDates: {},
     approval: undefined,
     signedCopy: undefined,
+    ...NEW_BUDGET_RULE,
   };
   const lines = d.budgetLines.filter((l) => l.budgetId === id).map((l) => ({ ...l, id: uid('bl'), budgetId: b.id }));
   const next = { ...d, budgets: [...d.budgets, b], budgetLines: [...d.budgetLines, ...lines] };
@@ -201,10 +216,8 @@ export function deleteBudget(d: Db, id: string): Db {
  * created before it. Gives a change-order document its "previously approved / this / new" summary.
  */
 export function approvedBefore(db: Db, b: Budget) {
-  const byBudget = linesByBudget(db);
-  return db.budgets
-    .filter((x) => x.jobId === b.jobId && x.id !== b.id && x.status === 'Approved' && x.created < b.created)
-    .reduce((s, x) => s + totals(byBudget.get(x.id) ?? []).price, 0);
+  const earlier = db.budgets.filter((x) => x.jobId === b.jobId && x.id !== b.id && x.status === 'Approved' && x.created < b.created);
+  return addBudgets(linesByBudget(db), earlier, 'price', moneyRule(b).exact);
 }
 
 /** Why a budget can't be edited ('' when it can): only drafts change. */
@@ -214,8 +227,8 @@ export function whyNotEditBudget(d: Db, id: string): string {
   return isEditable(b) ? '' : `${budgetLabel(b)} is ${b.status} and locked. Clone it to make an editable copy.`;
 }
 
-/** Edits a draft budget's own fields or lines; refuses anything locked. */
-export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[]) => { budget?: Partial<Budget>; lines?: BudgetLine[] }): Db {
+/** Edits a draft budget's own fields or lines; refuses anything locked. Its money rule never changes. */
+export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[]) => { budget?: Partial<Omit<Budget, 'moneyRule'>>; lines?: BudgetLine[] }): Db {
   if (whyNotEditBudget(d, id)) return d;
   const b = d.budgets.find((x) => x.id === id)!;
   const own = d.budgetLines.filter((l) => l.budgetId === id);
@@ -235,9 +248,9 @@ export function budgetCostEntries(db: Db, jobId?: string): CostEntry[] {
   return db.budgetLines.flatMap((l) => {
     const b = approved.get(l.budgetId);
     if (!b) return [];
-    const cost = lineCost(l);
+    const rule = moneyRule(b);
     return [{
-      jobId: b.jobId, costCodeId: l.costCodeId, kind: 'budget' as const, amount: cost, price: cost * (1 + l.markup / 100),
+      jobId: b.jobId, costCodeId: l.costCodeId, kind: 'budget' as const, amount: rule.lineCost(l), price: rule.linePrice(l),
       vendorId: l.vendorId || undefined, label: `${budgetLabel(b)} · ${l.name}`,
       source: { plugin: 'buildtrack.budgets', id: l.id, href: `/budgets/${b.id}` },
     }];
@@ -249,7 +262,7 @@ export function unsignedBudgets(db: Db): WaitingItem[] {
   const byBudget = linesByBudget(db);
   return db.budgets
     .filter((b) => b.status === 'Sent')
-    .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), amount: totals(byBudget.get(b.id) ?? []).price, href: `/budgets/${b.id}` }));
+    .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), amount: budgetTotals(byBudget, b).price, href: `/budgets/${b.id}` }));
 }
 
 /** scope/v1: the lines of a job's live budgets (not void or declined), budget by budget. */
@@ -260,6 +273,6 @@ export function budgetScopeGroups(db: Db, jobId: string): ScopeGroup[] {
     .map((b) => ({
       id: b.id,
       label: `${budgetLabel(b)}${b.title ? ` · ${b.title}` : ''} · ${b.status}`,
-      lines: (byBudget.get(b.id) ?? []).map((l) => ({ id: l.id, name: l.name, group: l.group, description: l.description, costCodeId: l.costCodeId, quantity: l.quantity, unit: l.unit, cost: lineCost(l) })),
+      lines: (byBudget.get(b.id) ?? []).map((l) => ({ id: l.id, name: l.name, group: l.group, description: l.description, costCodeId: l.costCodeId, quantity: l.quantity, unit: l.unit, cost: moneyRule(b).lineCost(l) })),
     }));
 }

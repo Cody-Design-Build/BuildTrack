@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { BUDGET_STATUS_COLOR, budgetCostEntries, budgetLabel, budgetScopeGroups, linesByBudget, totals, unsignedBudgets } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, budgetCostEntries, budgetLabel, budgetScopeGroups, budgetTotals, linesByBudget, unsignedBudgets } from '../../core/money-in/budgets';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import { budgetDocument } from '../../core/documents/budget';
 import { localYmd } from '../../core/documents/model';
@@ -25,7 +25,7 @@ const budgetKind = (kind: BudgetKind, id: string, label: string, plural: string)
       status: b.status,
       color: BUDGET_STATUS_COLOR[b.status],
       date: localYmd(b.statusDates?.Sent ?? b.updated),
-      amount: totals(byBudget.get(b.id) ?? []).price,
+      amount: budgetTotals(byBudget, b).price,
       href: `/budgets/${b.id}`,
     }));
   },
@@ -58,7 +58,8 @@ In BuildTrack each proposal or change order is a **budget**: its own record (\`b
 - **Declined** and **Void**: no longer count.
 
 ## Money
-- Each line has a quantity, unit cost and markup (percent). Cost = quantity × unit cost. Price = cost × (1 + markup / 100).
+- Each line has a quantity, unit cost and markup (percent). Cost = quantity × unit cost. Price = quantity × unit cost × (1 + markup / 100).
+- A budget made since exact money (\`moneyRule: 2\`) works each out exactly from the figures as typed and rounds it to the cent once (half a cent rounds away from zero); its totals are the sums of its lines' rounded amounts, so the lines always add up. Older budgets (no \`moneyRule\`) keep the arithmetic they were made with, so nothing a customer signed changes: they add the lines unrounded, and their totals can be a few cents off the sum of their printed lines. Nothing changes a budget's rule; a clone is always exact. Use the tools' figures rather than working them out.
 - The customer only ever sees **price**, never cost or markup. Never put cost or markup in anything meant for a customer.
 - Lines can be negative (credits).
 - A line marked \`allowance\` is a budget the customer may spend (tile or fixtures still to choose), not a fixed price. It counts in the total like any other line. The \`allowances\` data source lists a proposal's allowances with their prices.

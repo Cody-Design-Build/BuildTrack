@@ -42,12 +42,12 @@ Invoices (\`invoices\`) bill the customer for work done, as a **percent complete
 
 ## How an invoice's amount is worked out
 - For each budget line the invoice records the percent complete **to date**.
-- This invoice bills the difference between that and what earlier invoices already billed.
+- This invoice bills the difference between that and what earlier invoices already billed, under the line's budget's money rule. For a budget made since exact money (\`moneyRule: 2\`) that is the line's price × percent to date, exactly to the cent (half a cent rounds away from zero), less what the sent and paid invoices actually billed for it, so invoices that take a line to 100% bill exactly its price between them, even when one was voided on the way; a line left where it was bills nothing unless it's at 100%, when it bills what is left of its price. For older budgets it is the percent billed now × the line's price, rounded to the cent on each invoice, as it always was.
 - The invoice shows the contract, previously billed, this invoice and the balance to finish.
 
 ## Statuses
 - **Draft**: editable.
-- **Sent**: locked; what was billed before is frozen so its numbers never change.
+- **Sent**: locked; what was billed before is frozen (and, for exact budgets' lines, what it bills, in cents), so its numbers never change.
 - **Paid**: set automatically when payments cover it.
 - **Void**: its amounts become billable again on the next draft.
 - An unpaid sent invoice past its due date is **Overdue**; one with some payments is **Partially paid**.

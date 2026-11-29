@@ -10,7 +10,7 @@ import { fmtDate, money, uid, pct } from '../../model';
 import type { Job } from '../../data';
 import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from '../../core/money-in/types';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { BUDGET_STATUS_COLOR, budgetLabel, cloneBudget, createBudget, linesByBudget, totals } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, addBudgets, budgetLabel, budgetTotals, cloneBudget, combinedTotals, createBudget, linesByBudget } from '../../core/money-in/budgets';
 import { Pill } from '../../components/Status';
 
 export const StatusPill = ({ status }: { status: BudgetStatus }) => <Pill label={status} color={BUDGET_STATUS_COLOR[status]} />;
@@ -90,7 +90,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
   const [groupBy, setGroupBy] = useRememberedChoice<GroupBy>(storageKey, groups, groups[0]);
   const [sort, setSort] = useState(defaultSort);
   const byBudget = useMemo(() => linesByBudget(db), [db]);
-  const t = (b: Budget) => totals(byBudget.get(b.id) ?? []);
+  const t = (b: Budget) => budgetTotals(byBudget, b);
 
   const keyOf: Record<SortKey, (b: Budget) => string | number> = {
     number: (b) => b.number.split('-').map((x) => x.padStart(6, '0')).join('-'),
@@ -172,9 +172,9 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
             </tr>
           </thead>
           {sections.filter((sec) => sec.rows.length > 0).map((sec) => {
-            const sum = totals(sec.rows.flatMap((b) => byBudget.get(b.id) ?? []));
+            const sum = combinedTotals(byBudget, sec.rows);
             const approved = sec.rows.filter((b) => b.status === 'Approved');
-            const approvedPrice = approved.reduce((x, b) => x + t(b).price, 0);
+            const approvedPrice = addBudgets(byBudget, approved, 'price');
             return (
               <tbody key={sec.key}>
                 {sec.label && (
@@ -242,7 +242,7 @@ export function JobBudgets({ job }: { job: Job }) {
       </div>
     );
   }
-  const approved = budgets.filter((b) => b.status === 'Approved').reduce((s, b) => s + totals(byBudget.get(b.id) ?? []).price, 0);
+  const approved = addBudgets(byBudget, budgets.filter((b) => b.status === 'Approved'), 'price');
   return (
     <div className="b-wrap">
       <BudgetList
@@ -275,7 +275,7 @@ export default function Budgets() {
     if (!q) return true;
     return [budgetLabel(b), b.title, L.job.get(b.jobId)?.name, L.party.get(b.partyId)?.name].join(' ').toLowerCase().includes(q.toLowerCase());
   });
-  const approvedTotal = rows.filter((b) => b.status === 'Approved').reduce((s, b) => s + totals(byBudget.get(b.id) ?? []).price, 0);
+  const approvedTotal = addBudgets(byBudget, rows.filter((b) => b.status === 'Approved'), 'price');
   const jobsWithBudgets = db.jobs.filter((j) => db.budgets.some((b) => b.jobId === j.id));
 
   return (

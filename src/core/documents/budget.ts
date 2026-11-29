@@ -1,9 +1,9 @@
 // A proposal or change order as the customer's document. It shows prices only (never cost or
 // markup), as much detail as the budget's display setting allows, and lines to sign.
-import { linePrice } from '../../model';
 import type { Db } from '../../data';
 import { DEFAULT_DISPLAY, type Budget, type BudgetDisplay, type BudgetLine } from '../money-in/types';
-import { approvedBefore, budgetLabel, totals } from '../money-in/budgets';
+import { approvedBefore, budgetLabel } from '../money-in/budgets';
+import { moneyRule } from '../money-in/rules';
 import { companyOf, localYmd, partyOf, projectOf, type DocBody, type DocRow, type DocumentModel } from './model';
 
 const qty = (l: BudgetLine) => `${Number.isInteger(l.quantity) ? l.quantity : l.quantity.toFixed(2)} ${l.unit}`.trim();
@@ -17,7 +17,8 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const party = partyOf(db, budget.partyId);
   const groups = [...new Set(lines.map((l) => l.group))];
   const inGroup = (g: string) => lines.filter((l) => l.group === g);
-  const total = totals(lines).price;
+  const rule = moneyRule(budget);
+  const total = rule.totals(lines).price;
   const isCO = budget.kind === 'Change Order';
   const approvedOn = budget.approval?.date ? `${budget.approval.date}T12:00:00` : budget.statusDates?.Approved ?? (budget.status === 'Approved' ? budget.updated : undefined);
   const approved = approvedOn && budget.status === 'Approved' ? localYmd(approvedOn) : undefined;
@@ -30,11 +31,11 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
       columns: [{ label: 'Description', type: 'text' }, ...(showQty ? [{ label: 'Qty', type: 'quantity' as const }] : []), { label: 'Amount', type: 'money' }],
       sections: groups.map((g): DocRow[] => {
         const gl = inGroup(g);
-        const gt = totals(gl).price;
+        const gt = rule.totals(gl).price;
         if (display.detail === 'groups') return [{ kind: 'group', name: g, items: gl.map((l) => l.name), cells: [gt] }];
         return [
           { kind: 'heading', text: g },
-          ...gl.map((l): DocRow => ({ kind: 'line', cells: [l.name, ...(showQty ? [qty(l)] : []), linePrice(l)], sub: l.description || undefined })),
+          ...gl.map((l): DocRow => ({ kind: 'line', cells: [l.name, ...(showQty ? [qty(l)] : []), rule.linePrice(l)], sub: l.description || undefined })),
           ...(groups.length > 1 ? [{ kind: 'subtotal' as const, of: g, cells: [gt] }] : []),
         ];
       }),

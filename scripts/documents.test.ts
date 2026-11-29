@@ -5,7 +5,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { readyDb, seed } from '../src/seed';
 import { billAmount, billMoney, billPayments, billStage } from '../src/core/money-out/bills';
 import { invoiceMoney, invoicePayments, invoiceStage, invoiceTotals } from '../src/core/money-in/invoices';
-import { approvedBefore, BUDGET_STATUS_COLOR, totals } from '../src/core/money-in/budgets';
+import { approvedBefore, BUDGET_STATUS_COLOR } from '../src/core/money-in/budgets';
+import { moneyRule } from '../src/core/money-in/rules';
 import { billDocument } from '../src/core/documents/bill';
 import { invoiceDocument } from '../src/core/documents/invoice';
 import { budgetDocument } from '../src/core/documents/budget';
@@ -22,7 +23,7 @@ import { jobBilling } from '../src/core/money-in/invoices';
 import { approveBudget, createBudget, editBudget, jobRollup, setBudgetStatus } from '../src/core/money-in/budgets';
 import type { BudgetDisplay, BudgetLine } from '../src/core/money-in/types';
 import { buildJob, putJob, putJobLink } from '../src/jobs';
-import { lineCost, money } from '../src/model';
+import { money } from '../src/model';
 import type { Db } from '../src/data';
 
 let failed = 0;
@@ -79,7 +80,7 @@ for (const inv of db.invoices) {
 check('the sample data has proposals and change orders', db.budgets.some((b) => b.kind === 'Proposal') && db.budgets.some((b) => b.kind === 'Change Order'));
 for (const budget of db.budgets) {
   const lines = db.budgetLines.filter((l) => l.budgetId === budget.id);
-  const price = totals(lines).price;
+  const price = moneyRule(budget).totals(lines).price;
   // every way the customer can be shown it: each line priced (with or without quantities), group totals, one total
   for (const display of [budget.display, { detail: 'lines', quantities: false }, { detail: 'groups', quantities: true }, { detail: 'total', quantities: true }] as const) {
     const doc = budgetDocument(db, { ...budget, display });
@@ -134,7 +135,7 @@ function listedOnce<R extends { id: string }>(kind: string, records: R[], rules:
   ].filter(Boolean);
   check(`every ${kind} appears once in documentRefs, with the status and amount its rules give (${records.length})`, records.length > 0 && !problems.length, problems.join('; '));
 }
-const budgetRules = (b: (typeof db.budgets)[number]) => ({ status: b.status, amount: totals(db.budgetLines.filter((l) => l.budgetId === b.id)).price });
+const budgetRules = (b: (typeof db.budgets)[number]) => ({ status: b.status, amount: moneyRule(b).totals(db.budgetLines.filter((l) => l.budgetId === b.id)).price });
 listedOnce('proposal', db.budgets.filter((b) => b.kind === 'Proposal'), budgetRules);
 listedOnce('change-order', db.budgets.filter((b) => b.kind === 'Change Order'), budgetRules);
 listedOnce('invoice', db.invoices, (i) => ({ status: invoiceStage(db, i), amount: invoiceTotals(db, i).amount }));
@@ -240,7 +241,7 @@ function allowanceProblems(d: Db) {
     const hidden = marked.flatMap((l) => {
       const code = d.costCodes.find((c) => c.id === l.costCodeId);
       return [
-        l.markup !== 0 && money(lineCost(l), true),
+        l.markup !== 0 && money(moneyRule(b).lineCost(l), true),
         l.markup !== 0 && money(l.unitCost, true),
         l.markup !== 0 && `${l.markup}%`,
         d.accounts.find((a) => a.id === l.vendorId)?.name,
