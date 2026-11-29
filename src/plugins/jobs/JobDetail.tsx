@@ -7,36 +7,15 @@ import { PartyLink, RoleBadge } from '../../components/Party';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { meOf, money, uid, localIso } from '../../model';
-import { JOB_STATUSES, type JobLink, type Activity, type Db, type Doc, type Job, type JobStatus } from '../../data';
-import { tint, STATUS_TONE } from '../../colors';
+import { money } from '../../model';
+import { JOB_STATUSES, type JobLink, type Job, type JobStatus } from '../../data';
+import { tint } from '../../colors';
 import { jobProgress, usePlugins, useSlot } from '../registry';
 
 /** The Overview tab is built in; every other tab comes from a plugin. */
 function useJobTabs() {
   const plugins = usePlugins();
   return [{ id: 'overview', label: 'Overview', order: 0, component: null }, ...plugins.flatMap((p) => p.jobTabs ?? []).sort((x, y) => x.order - y.order)];
-}
-
-const STATUS_COLOR: Record<Doc['status'], string> = { Draft: STATUS_TONE.draft, Pending: STATUS_TONE.pending, Approved: STATUS_TONE.done, Open: STATUS_TONE.open, Paid: STATUS_TONE.done };
-
-/** An activity-feed entry for a document change. */
-function logDoc(d: Db, doc: Doc, what: string): Activity {
-  const p = d.people.find((x) => x.id === doc.partyId);
-  const who = p ? `${p.firstName} ${p.lastName}`.trim() : d.accounts.find((a) => a.id === doc.partyId)?.name ?? '';
-  const job = d.jobs.find((j) => j.id === doc.jobId);
-  const me = meOf(d)?.name ?? 'You';
-  return {
-    id: uid('a'),
-    date: localIso(),
-    partyId: doc.partyId,
-    jobId: doc.jobId,
-    title: who,
-    doc: `${doc.kind} ${doc.number}`,
-    amount: doc.amount,
-    text: `${what} by ${me}${job ? ` on ${job.name}` : ''}`,
-    color: what === 'Created' ? STATUS_TONE.draft : STATUS_COLOR[doc.status],
-  };
 }
 
 function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
@@ -106,45 +85,6 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
       )}
 
       {cards.map(({ id, component: C }) => <C key={id} job={job} go={go} />)}
-    </div>
-  );
-}
-
-export function DocumentsTab({ job }: { job: Job }) {
-  const { db, update } = useStore();
-  const L = useLookups();
-  const docs = db.docs.filter((d) => d.jobId === job.id);
-  const setStatus = (id: string, status: Doc['status']) =>
-    update((d) => {
-      const doc = d.docs.find((x) => x.id === id);
-      return {
-        ...d,
-        docs: d.docs.map((x) => (x.id === id ? { ...x, status } : x)),
-        activity: doc ? [...d.activity, logDoc(d, { ...doc, status }, `Marked as ${status.toLowerCase()}`)] : d.activity,
-      };
-    });
-  return (
-    <div className="table-wrap">
-      <table className="grid-table j-table">
-        <thead><tr><th>Document</th><th>With</th><th>Status</th><th className="num">Amount</th></tr></thead>
-        <tbody>
-          {docs.map((d) => {
-            return (
-              <tr key={d.id}>
-                <td>{d.kind} {d.number}</td>
-                <td>{d.partyId && <PartyLink id={d.partyId} size={20} />}</td>
-                <td>
-                  <select className="b-input" value={d.status} aria-label="Status" onChange={(e) => setStatus(d.id, e.target.value as Doc['status'])}>
-                    {['Draft', 'Pending', 'Approved', 'Open', 'Paid'].map((s) => <option key={s}>{s}</option>)}
-                  </select>
-                </td>
-                <td className="num">{d.amount ? money(d.amount) : ''}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {docs.length === 0 && <div className="wt-empty">No documents yet. Proposals and change orders live on the Budgets tab.</div>}
     </div>
   );
 }

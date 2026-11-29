@@ -686,7 +686,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
   // deleting a contact: everything tidied in that change comes back
   const vendor = db0.accounts.find((a) => db0.bids.some((b) => b.vendorId === a.id && b.status !== 'Awarded') && db0.jobLinks.some((l) => l.partyId === a.id))!;
-  const kernel: Db = { ...db0, accounts: db0.accounts.filter((a) => a.id !== vendor.id), memberships: db0.memberships.filter((m) => m.accountId !== vendor.id), jobLinks: db0.jobLinks.filter((l) => l.partyId !== vendor.id), docs: db0.docs.map((x) => (x.partyId === vendor.id ? { ...x, partyId: '' } : x)) };
+  const kernel: Db = { ...db0, accounts: db0.accounts.filter((a) => a.id !== vendor.id), memberships: db0.memberships.filter((m) => m.accountId !== vendor.id), jobLinks: db0.jobLinks.filter((l) => l.partyId !== vendor.id) };
   const deleted = [...CORE_AREAS, ...PLUGIN_BASES].reduce((d, p) => (p.removeParty ? p.removeParty(d, vendor.id) : d), kernel);
   const delVendor = changeOf(db0, deleted);
   check(delVendor.records.length > 3, `(deleting ${vendor.name} touched ${delVendor.records.length} records)`);
