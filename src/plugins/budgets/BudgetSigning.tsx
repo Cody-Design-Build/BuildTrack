@@ -10,6 +10,7 @@ import { todayYmd } from '../../model';
 import type { StoredFile } from '../../data';
 import type { Budget } from '../../core/money-in/types';
 import { approveBudget, budgetLabel, openAlternates, setSignedCopy } from '../../core/money-in/budgets';
+import { scheduleProblem } from '../../core/money-in/schedule';
 import { MISSING_FILE, fileSize, filesShared } from '../../files';
 import { History } from '../../components/History';
 import { storeUpload, useFileUrl } from '../../components/Attachments';
@@ -71,6 +72,7 @@ export function ApproveDialog({ budget, onClose }: { budget: Budget; onClose: ()
           ))}
         </fieldset>
       )}
+      {scheduleProblem(db, budget) && <p className="text-sm text-destructive">Its payment schedule has a problem: {scheduleProblem(db, budget)} Its document leaves the payments out. You can still record the signature; to correct the schedule, clone this proposal and send the copy.</p>}
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="row-end">
         <button type="button" className="btn" onClick={onClose}>Cancel</button>

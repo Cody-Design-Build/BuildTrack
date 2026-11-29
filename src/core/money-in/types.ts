@@ -48,7 +48,15 @@ export interface Budget {
    * rule every budget made before then keeps, so nothing a customer was sent prints differently.
    */
   moneyRule?: 2;
+  /** A proposal's payments, in order (schedule.ts). Missing or empty means it has none; a change order never has one. */
+  paymentSchedule?: PaymentStep[];
 }
+
+/**
+ * One payment a proposal asks the customer for: when it is due, and how much as a percent of the
+ * proposal's whole total, a fixed amount in dollars, or the balance (whatever the other steps leave).
+ */
+export type PaymentStep = { id: string; label: string; when: string } & ({ percent: number } | { amount: number } | { balance: true });
 
 /** One line of a budget. Lines may be negative, e.g. a credit for a fee already paid. */
 export interface BudgetLine {

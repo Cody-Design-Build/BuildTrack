@@ -7,7 +7,7 @@ import { addDays, round2 } from '../../model';
 import type { Db } from '../../data';
 import { samplePayments, type SamplePay } from '../samples';
 import { LEGACY } from './rules';
-import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type CostType, type Invoice } from './types';
+import { DEFAULT_COST_CODES, type Budget, type BudgetLine, type CostCode, type CostType, type Invoice, type PaymentStep } from './types';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
@@ -20,20 +20,33 @@ const on = (budgetId: string, rows: Row[]): BudgetLine[] =>
     ...(more.allowance && { allowance: true }),
   }));
 
+/** The usual schedule: a tenth at signing, four tenths at rough-in and at drywall, the last tenth at the walkthrough. */
+const TENTHS = (p: string): PaymentStep[] => [
+  { id: `${p}-1`, label: 'Deposit', when: 'At signing', percent: 10 },
+  { id: `${p}-2`, label: 'Rough-in', when: 'When rough-in inspections pass', percent: 40 },
+  { id: `${p}-3`, label: 'Drywall', when: 'When drywall is finished', percent: 40 },
+  { id: `${p}-4`, label: 'Completion', when: 'At the final walkthrough', percent: 10 },
+];
+
 const BUDGETS: Budget[] = [
   { id: 'bud-j2', jobId: 'j2', kind: 'Proposal', number: '2-1', title: '697 Ridge - Remodel — Option A (stock cabinets)', status: 'Draft', partyId: 'c6', notes: '', created: '2026-11-22T10:00:00', updated: '2026-11-22T10:00:00' },
   { id: 'bud-j3', jobId: 'j3', kind: 'Proposal', number: '3-1', title: '235 Cedar - Pocket Door', status: 'Draft', partyId: 'c8', notes: '', created: '2026-12-14T00:00:00', updated: '2026-11-20T10:00:00' },
-  { id: 'bud-j6', jobId: 'j6', kind: 'Proposal', number: '6-1', title: 'Oak Avenue Bathrooms', status: 'Approved', partyId: 'c2', notes: '', created: '2026-12-01T00:00:00', updated: '2026-11-20T10:00:00' },
+  { id: 'bud-j6', jobId: 'j6', kind: 'Proposal', number: '6-1', title: 'Oak Avenue Bathrooms', status: 'Approved', partyId: 'c2', notes: '', created: '2026-12-01T00:00:00', updated: '2026-11-20T10:00:00',
+    paymentSchedule: [
+      { id: 'ps-j6-1', label: 'Deposit', when: 'At signing', amount: 5000 },
+      { id: 'ps-j6-2', label: 'Rough-in', when: 'When rough plumbing and electrical pass inspection', percent: 45 },
+      { id: 'ps-j6-3', label: 'Completion', when: 'At the final walkthrough', balance: true },
+    ] },
   { id: 'bud-j7', jobId: 'j7', kind: 'Proposal', number: '7-1', title: '87th St. ADU', status: 'Approved', partyId: 'c4', notes: '', created: '2026-11-02T00:00:00', updated: '2026-11-20T10:00:00' },
   { id: 'd9', jobId: 'j8', kind: 'Proposal', number: '135-4', title: '538 Market - Bathroom', status: 'Approved', partyId: 'c6', notes: '', created: '2026-10-19T00:00:00', updated: '2026-11-20T10:00:00' },
   { id: 'bud-j9', jobId: 'j9', kind: 'Proposal', number: '9-1', title: '2200 Mesa - Northgate ADU', status: 'Approved', partyId: 'c3', notes: '', created: '2026-09-14T00:00:00', updated: '2026-11-20T10:00:00' },
   { id: 'bud-j11', jobId: 'j11', kind: 'Proposal', number: '11-1', title: '1448 Elm - Full Remodel', status: 'Approved', partyId: 'c5', notes: '', created: '2026-06-01T00:00:00', updated: '2026-11-20T10:00:00' },
-  { id: 'bud-j12', jobId: 'j12', kind: 'Proposal', number: '12-1', title: '2243 Lincoln - Remodel', status: 'Approved', partyId: 'c1', notes: '', created: '2026-10-10T00:00:00', updated: '2026-11-20T10:00:00' },
+  { id: 'bud-j12', jobId: 'j12', kind: 'Proposal', number: '12-1', title: '2243 Lincoln - Remodel', status: 'Approved', partyId: 'c1', notes: '', created: '2026-10-10T00:00:00', updated: '2026-11-20T10:00:00', paymentSchedule: TENTHS('ps-j12') },
   { id: 'd3', jobId: 'j5', kind: 'Proposal', number: '144-1', title: '', status: 'Sent', partyId: 'c10', notes: '', created: '2027-01-04T00:00:00', updated: '2026-11-20T10:00:00' },
   { id: 'co-j12-1', jobId: 'j12', kind: 'Change Order', number: '12-2', title: 'Pantry cabinets', status: 'Approved', partyId: 'c1', notes: 'Adds a full-height pantry wall next to the refrigerator.', created: '2026-11-06T10:00:00', updated: '2026-11-06T10:00:00' },
   { id: 'co-j12-2', jobId: 'j12', kind: 'Change Order', number: '12-3', title: 'Heated bathroom floor and shower niches', status: 'Sent', partyId: 'c1', notes: '', created: '2026-11-18T10:00:00', updated: '2026-11-18T10:00:00' },
   { id: 'co-j12-3', jobId: 'j12', kind: 'Change Order', number: '12-4', title: 'Garage outlet relocation', status: 'Draft', partyId: 'c1', notes: '', created: '2026-11-25T10:00:00', updated: '2026-11-25T10:00:00' },
-  { id: 'alt-j2-b', jobId: 'j2', kind: 'Proposal', number: '2-2', title: '697 Ridge - Remodel — Option B (custom cabinets)', status: 'Draft', partyId: 'c6', notes: 'Same scope as Option A with custom cabinetry and quartz counters.', clonedFromId: 'bud-j2', created: '2026-11-24T10:00:00', updated: '2026-11-24T10:00:00' },
+  { id: 'alt-j2-b', jobId: 'j2', kind: 'Proposal', number: '2-2', title: '697 Ridge - Remodel — Option B (custom cabinets)', status: 'Draft', partyId: 'c6', notes: 'Same scope as Option A with custom cabinetry and quartz counters.', clonedFromId: 'bud-j2', created: '2026-11-24T10:00:00', updated: '2026-11-24T10:00:00', paymentSchedule: TENTHS('ps-j2b') },
 ];
 
 const LINES: BudgetLine[] = [
