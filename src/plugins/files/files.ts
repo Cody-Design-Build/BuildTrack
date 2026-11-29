@@ -439,8 +439,8 @@ export interface FileGroup {
   rows: FileRow[];
 }
 
-/** The entries whose name, records, kinds, jobs, parties or tags contain the search (any case). */
-function search(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entries: FileEntry[], q: string): FileEntry[] {
+/** The entries whose name, path, records, kinds, jobs, parties or tags contain the search (any case): the Files page's search, and agents'. */
+export function searchEntries(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entries: FileEntry[], q: string): FileEntry[] {
   const s = q.trim().toLowerCase();
   if (!s) return entries;
   const jobName = new Map(db.jobs.map((j) => [j.id, j.name]));
@@ -453,7 +453,7 @@ const newestFirst = (a: FileRow, b: FileRow) => b.entry.file.uploaded.localeComp
 /** Linked to: each file under each kind of record it's on or linked to, kinds in alphabetical order, newest file first. */
 export function linkedGroups(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entries: FileEntry[], q = ''): FileGroup[] {
   const groups = new Map<string, FileRow[]>();
-  for (const e of search(db, entries, q)) {
+  for (const e of searchEntries(db, entries, q)) {
     for (const p of e.places) {
       if (!groups.has(p.kind)) groups.set(p.kind, []);
       groups.get(p.kind)!.push({ key: `${p.record.collection}:${p.record.id}:${e.ref}`, entry: e, places: [p] });
@@ -464,7 +464,7 @@ export function linkedGroups(db: Pick<Db, 'jobs' | 'people' | 'accounts'>, entri
 
 /** Tags: each file under each of its tags, in the company's order of tags, then the files with none. */
 export function tagGroups(db: Pick<FilesDb, 'jobs' | 'people' | 'accounts' | 'fileTags'>, entries: FileEntry[], q = ''): FileGroup[] {
-  const found = search(db, entries, q);
+  const found = searchEntries(db, entries, q);
   const row = (e: FileEntry): FileRow => ({ key: e.ref, entry: e, places: e.places });
   const groups: FileGroup[] = db.fileTags.map((t) => ({ id: t.id, label: t.name, tag: t, rows: found.filter((e) => e.tags.some((x) => x.id === t.id)).map(row).sort(newestFirst) }));
   groups.push({ id: '', label: 'No tags', rows: found.filter((e) => !e.tags.length).map(row).sort(newestFirst) });

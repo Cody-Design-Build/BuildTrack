@@ -11,8 +11,9 @@ import { diffRecords, META, writeChanges, type AnyDb } from '../records';
 import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
 import { buildServer, toolCall, type ClientSays } from './server';
-import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from './signin';
-import type { AgentContext, PdfReply } from './sdk';
+import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from './signin';
+import { AGENT_FILES_OPS, FilesRefused, type AgentContext, type PdfReply } from './sdk';
+import { filesAs, type FilesDeps, type FilesEnv } from '../files-server/http';
 
 export type { AgentEnv, SignIn } from './signin';
 
@@ -43,7 +44,7 @@ const unauthorized = (request: Request, error: string, description: string) =>
  * as the signed-in person. Saving uses the same record sync as the app (src/records.ts), so lists,
  * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
  */
-export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask: AskPdf = noPdf): Promise<AgentContext> {
+export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask: AskPdf = noPdf, files: AgentContext['files'] = noFiles): Promise<AgentContext> {
   const loaded = await loadCompany(sb, company.id);
   const { db, plugins, sorts } = loaded;
   let stored = loaded.stored; // what the database holds
@@ -67,8 +68,29 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
     history: (filter) => readHistory(sb, company.id, db.team, filter),
     pdf: async (document, opts) => (await ask({ document, ...(opts?.layout ? { layout: opts.layout } : {}) })) as unknown as PdfReply,
     templates: ask,
+    files,
   };
 }
+
+const noFiles: AgentContext['files'] = async () => {
+  throw new FilesRefused('not_configured', 'This BuildTrack has no Files service, so agents can\'t reach Dropbox here.');
+};
+
+/**
+ * The Files service for agents' tools, as the person `signedIn` signs in: in this process, through
+ * the same function /api/files runs after its sign-in (filesAs), so the person's own database
+ * client reads the connection, their company and user id key the allowances, and every Dropbox id
+ * is confined to the chosen folders. No token is sent anywhere and nothing is privileged. Only the
+ * operations in AGENT_FILES_OPS.
+ */
+export const filesFor = (signedIn: SignedIn, env: FilesEnv, deps: FilesDeps = {}): AgentContext['files'] => async (req) => {
+  const { op } = req as { op: string };
+  if (!(AGENT_FILES_OPS as readonly string[]).includes(op)) throw new FilesRefused('invalid_request', `Agents can't ask the Files service for ${JSON.stringify(op)}.`);
+  const res = await filesAs(signedIn, req, '', env, deps);
+  const body = (await res.json().catch(() => ({}))) as { error?: string; error_description?: string };
+  if (!res.ok) throw new FilesRefused(body.error ?? 'server_error', body.error_description || `The Files service answered ${res.status}.`, Number(res.headers.get('retry-after')) || undefined);
+  return body as never;
+};
 
 /** Asks this BuildTrack's PDF function (/api/pdf) as the signed-in person: a document's PDF, or work on the templates. */
 export type AskPdf = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -176,8 +198,12 @@ function realtimeBus(sb: SupabaseClient, companyId: string, token: string): Serv
   };
 }
 
-/** Serves /mcp and its sign-in metadata. `signIn` is replaced only by tests and scripts/agent-dev.mjs. */
-export async function handleAgentRequest(request: Request, env: AgentEnv, signIn: SignIn = supabaseSignIn): Promise<Response> {
+/**
+ * Serves /mcp and its sign-in metadata. `signIn` and `filesDeps` (a fake Dropbox, the clock) are
+ * replaced only by tests and scripts/agent-dev.mjs. `env` carries the Files service's settings
+ * (FilesEnv), which its tools use in this process.
+ */
+export async function handleAgentRequest(request: Request, env: FilesEnv, signIn: SignIn = supabaseSignIn, filesDeps: FilesDeps = {}): Promise<Response> {
   const url = new URL(request.url);
   if (!env.supabaseUrl || !env.supabaseKey) return json(503, { error: 'not_configured', error_description: 'This BuildTrack has no Supabase project, so there is no shared data for agents to use.' });
 
@@ -202,7 +228,7 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
 
   let ctx: AgentContext;
   try {
-    ctx = await agentContext(sb, company, user, env.appUrl ? pdfFrom(env.appUrl, token, company.id) : undefined);
+    ctx = await agentContext(sb, company, user, env.appUrl ? pdfFrom(env.appUrl, token, company.id) : undefined, filesFor(signedIn, env, filesDeps));
   } catch (e) {
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }

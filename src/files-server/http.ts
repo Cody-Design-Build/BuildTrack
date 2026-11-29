@@ -480,12 +480,22 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
       return json(400, { error: 'invalid_request', error_description: 'The request must be JSON.' });
     }
   }
+  return filesAs(signedIn, raw, new URL(request.url).origin, env, deps, bytes);
+}
 
+/**
+ * One Files operation for a person already signed in: what /api/files does after sign-in, so the
+ * agent server's tools (src/agent/http.ts: filesFor) run the same parsing, the same per-person
+ * allowances (keyed by company and user id), the same confinement and the same replies, with the
+ * person's own database client. `origin` is where Dropbox sends people back, used only by `start`
+ * and `finish`.
+ */
+export async function filesAs(signedIn: SignedIn, raw: unknown, origin: string, env: FilesEnv, deps: FilesDeps = {}, bytes?: Uint8Array): Promise<Response> {
   try {
     const req = parseRequest(raw, bytes);
     const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
     const now = deps.now ?? Date.now;
-    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.folders ?? folders).take(who, now(), n), checks: (wanted) => (deps.checks ?? checks).grant(who, now(), wanted) };
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.folders ?? folders).take(who, now(), n), checks: (wanted) => (deps.checks ?? checks).grant(who, now(), wanted) };
     const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {
