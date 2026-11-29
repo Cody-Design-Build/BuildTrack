@@ -206,7 +206,8 @@ function LinkFileButton({ on, entries, here }: { on: RecordRef; entries: FileEnt
           ) : (
             <div className="flex flex-col gap-1.5">
               <Input value={query} autoFocus aria-label="Find a file" placeholder="File name…" onChange={(e) => setQuery(e.target.value)} />
-              <ul aria-label="Files to link" className="flex flex-col rounded-md border p-1">
+              {/* contain: a long file name truncates instead of widening the dialog past a phone's screen */}
+              <ul aria-label="Files to link" className="flex flex-col rounded-md border p-1 [contain:inline-size]">
                 {found.length === 0 && <li className="px-2 py-1.5 text-sm text-muted-foreground">No file matches.</li>}
                 {found.map((e) => {
                   const Icon = iconOf(e.file);
