@@ -15,6 +15,11 @@ import { documentRefs, findDocument } from '../src/core/documents/kinds';
 import { documentKinds } from '../src/plugins/registry';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import { dataAt, dataSources, type DataAt, type FieldSchema } from '../src/core/documents/data';
+import { MERGE_FIELDS, mergeFields } from '../src/core/documents/merge';
+import { jobBilling } from '../src/core/money-in/invoices';
+import { jobRollup } from '../src/core/money-in/budgets';
+import { money } from '../src/model';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -148,6 +153,109 @@ check('findDocument finds a proposal by number', findDocument(db, kinds, 'propos
 check('findDocument finds a proposal by id', findDocument(db, kinds, 'proposal', proposal.id)?.record === proposal);
 const co = db.budgets.find((b) => b.kind === 'Change Order')!;
 check('findDocument keeps to its kind: a change order is not a proposal', !findDocument(db, kinds, 'proposal', co.id) && findDocument(db, kinds, 'change-order', co.id)?.record === co);
+
+// ── Data sources and merge fields (sources/v1, src/core/documents/data.ts and merge.ts) ─────────
+/** Where `value` doesn't hold exactly the fields `schema` describes, each one a string, list or group. */
+function unlike(schema: FieldSchema, value: unknown, at = ''): string[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [`${at || 'the output'} is not a group of fields`];
+  const v = value as Record<string, unknown>;
+  return [
+    ...Object.keys(v).filter((k) => !(k in schema)).map((k) => `${at}${k} is not in its fields`),
+    ...Object.entries(schema).flatMap(([k, f]) => {
+      const x = v[k];
+      if (f.type === 'text') return typeof x === 'string' ? [] : [`${at}${k} is ${typeof x}, not text`];
+      if (f.type === 'group') return unlike(f.fields, x, `${at}${k}.`);
+      return Array.isArray(x) ? x.flatMap((row, i) => unlike(f.fields, row, `${at}${k}[${i}].`)) : [`${at}${k} is not a list`];
+    }),
+  ];
+}
+
+const sources = dataSources(PLUGIN_BASES);
+const source = (id: string) => sources.find((s) => s.id === id)!;
+check('the sources are signatures, scope by area, contract and billing summaries, job summary and schedule milestones', JSON.stringify(sources.map((s) => s.id).sort()) === JSON.stringify(['billing_summary', 'contract_summary', 'job_summary', 'schedule_milestones', 'scope_by_area', 'signatures']));
+check('source ids are unique, lowercase words joined by underscores', new Set(sources.map((s) => s.id)).size === sources.length && sources.every((s) => /^[a-z]+(_[a-z]+)*$/.test(s.id)));
+
+/** Every place a page can be drawn on the sample data: each job alone, and with each of its documents. */
+const places: DataAt[] = db.jobs.flatMap((j) => [dataAt(db, kinds, j.id), ...documentRefs(db, kinds, { jobId: j.id }).map((r) => dataAt(db, kinds, j.id, r))]);
+const misshapen = places.flatMap((at) => [
+  ...sources.flatMap((s) => {
+    const out = s.build(db, at);
+    return out === undefined ? [] : unlike(s.fields, out).map((p) => `${s.id} on ${at.jobId} ${at.document?.ref.name ?? ''}: ${p}`);
+  }),
+  ...unlike(MERGE_FIELDS, mergeFields(db, at)).map((p) => `merge fields on ${at.jobId}: ${p}`),
+]);
+check(`every source's output and the merge fields match their own fields (${places.length} places)`, !misshapen.length, misshapen.slice(0, 5).join('; '));
+
+const wrongContract = db.jobs.filter((j) => source('contract_summary').build(db, dataAt(db, kinds, j.id))?.total !== money(jobRollup(db, j.id).contract.price, true)).map((j) => j.name);
+check(`contract_summary's total equals the job's contract by core's rule on every sample job (${db.jobs.length})`, !wrongContract.length, wrongContract.join(', '));
+const approvedCounts = db.jobs.every((j) => {
+  const out = source('contract_summary').build(db, dataAt(db, kinds, j.id))!;
+  return out.proposals.length + out.change_orders.length === jobRollup(db, j.id).approvedCount;
+});
+check('contract_summary lists each approved proposal and change order once', approvedCounts);
+
+const wrongBilling = db.jobs.flatMap((j) => {
+  const b = jobBilling(db, j.id);
+  const out = source('billing_summary').build(db, dataAt(db, kinds, j.id))!;
+  const want = { contract: b.contract, billed: b.billed, paid: b.received, owed: b.outstanding, overdue: b.overdue, left_to_bill: b.left };
+  return Object.entries(want).filter(([k, n]) => out[k as keyof typeof out] !== money(n, true)).map(([k]) => `${j.name} ${k} ${out[k as keyof typeof out]} ≠ ${money(want[k as keyof typeof want], true)}`);
+});
+check(`billing_summary equals jobBilling on every sample job (${db.jobs.length})`, !wrongBilling.length, wrongBilling.join('; '));
+
+const scopeProblems = db.budgets.flatMap((b) => {
+  const ref = documentRefs(db, kinds, { jobId: b.jobId }).find((r) => r.id === b.id)!;
+  const out = source('scope_by_area').build(db, dataAt(db, kinds, b.jobId, ref));
+  if (!out) return [`${b.number}: nothing`];
+  const lines = db.budgetLines.filter((l) => l.budgetId === b.id);
+  const items = out.areas.reduce((n, a) => n + a.items.length, 0);
+  return [
+    JSON.stringify(out).includes('$') && `${b.number}: shows an amount`,
+    unlike(source('scope_by_area').fields, out).length > 0 && `${b.number}: has fields beyond its own (which hold no money)`,
+    items !== lines.length && `${b.number}: ${items} items for ${lines.length} lines`,
+  ].filter(Boolean);
+});
+check(`scope_by_area contains no cost, markup or price, and every line (${db.budgets.length} budgets)`, !scopeProblems.length, scopeProblems.join('; '));
+const anInvoice = documentRefs(db, kinds, { kind: 'invoice' })[0];
+check('scope_by_area has nothing for an invoice, or without a document', !source('scope_by_area').build(db, dataAt(db, kinds, anInvoice.jobId, anInvoice)) && !source('scope_by_area').build(db, dataAt(db, kinds, anInvoice.jobId)));
+
+const signatureProblems = places.filter((at) => at.document).filter((at) => {
+  const out = source('signatures').build(db, at)!;
+  const want = at.document!.model.signatures ?? [];
+  return out.lines.length !== want.length || out.lines.some((l, i) => l.caption !== want[i].caption);
+});
+check('signatures are the document\'s own signature lines, and need a document', !signatureProblems.length && !source('signatures').build(db, dataAt(db, kinds, db.jobs[0].id)));
+
+const scheduleOff = dataSources(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.schedule'], roles: {} })));
+check('with Schedule off, schedule_milestones is not offered; the rest are', !scheduleOff.some((s) => s.id === 'schedule_milestones') && scheduleOff.length === sources.length - 1);
+const milestones = source('schedule_milestones').build(db, dataAt(db, kinds, 'j12'))!;
+check('schedule_milestones lists the job\'s entries earliest first, with dates and progress', milestones.entries.length === (db as unknown as { scheduleEntries: { jobId: string }[] }).scheduleEntries.filter((e) => e.jobId === 'j12').length && milestones.entries[0].start === 'October 12, 2026' && milestones.entries[0].progress === '100%');
+
+const harper = mergeFields(db, dataAt(db, kinds, 'j12'));
+check('job.about is the job\'s About', harper.job.about === db.abouts.find((a) => a.id === 'jobs:j12')?.body && harper.job.about.length > 0);
+const noAbout = db.jobs.find((j) => !db.abouts.some((a) => a.id === `jobs:${j.id}`))!;
+check('job.about is empty when the job has no About', mergeFields(db, dataAt(db, kinds, noAbout.id)).job.about === '');
+check('the customer is the account linked as Customer, and with no document the party is too', harper.customer.name === 'Harper Household' && harper.party.name === 'Harper Household' && harper.document.name === '');
+const aBill = documentRefs(db, kinds, { kind: 'bill' })[0];
+const billFields = mergeFields(db, dataAt(db, kinds, aBill.jobId, aBill));
+check('with a bill, the party is its vendor and the document fields are the bill\'s', billFields.party.name === db.accounts.find((a) => a.id === aBill.partyId)?.name && billFields.document.name === aBill.name && billFields.document.amount === money(aBill.amount!, true));
+check('a party named for the copy wins', mergeFields(db, dataAt(db, kinds, aBill.jobId, aBill, 'c1')).party.name === 'Harper Household');
+check('job_summary names the job and its customer', source('job_summary').build(db, dataAt(db, kinds, 'j12'))?.customer === 'Harper Household');
+
+// Perf: every source and the merge fields for one job, warm. Fails over 5 ms.
+const timings = db.jobs.map((j) => {
+  const ref = documentRefs(db, kinds, { jobId: j.id, kind: 'proposal' })[0];
+  const run = () => {
+    const at = dataAt(db, kinds, j.id, ref);
+    mergeFields(db, at);
+    for (const s of sources) s.build(db, at);
+  };
+  run();
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) run();
+  return (performance.now() - t0) / 20;
+}).sort((a, b) => a - b);
+const slowest = timings[timings.length - 1];
+check(`every source for one job takes at most 5 ms (median ${timings[timings.length >> 1].toFixed(3)} ms, slowest ${slowest.toFixed(3)} ms over ${timings.length} jobs)`, slowest <= 5);
 
 if (failed) {
   console.log(`\n${failed} document check(s) failed`);

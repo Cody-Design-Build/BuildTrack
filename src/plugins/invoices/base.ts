@@ -4,6 +4,7 @@ import { linesByBudget } from '../../core/money-in/budgets';
 import { invoiceLabel, invoicePayable, invoiceStage, invoiceTotals, STAGE_COLOR, unpaidInvoices } from '../../core/money-in/invoices';
 import { jobRef, partyRef } from '../../core/notes/notes';
 import { invoiceDocument } from '../../core/documents/invoice';
+import { billingSummary } from '../../core/money-in/sources';
 import type { Invoice } from '../../core/money-in/types';
 
 export default definePluginBase({
@@ -30,6 +31,7 @@ export default definePluginBase({
       });
     },
   }],
+  dataSources: [billingSummary],
   skills: [
     {
       name: 'progress-billing',
