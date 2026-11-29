@@ -416,20 +416,22 @@ async function openTabs(w) {
 }
 phase('browser launch');
 
-// The faster screenshot draws exactly what Playwright's does, and pngTop decodes it exactly.
+// The faster screenshot draws exactly what Playwright's does, the same pixels always encode to the
+// same bytes (so captures whose bytes differ differ in pixels), and pngTop decodes them exactly.
 {
   const tabs = await openTabs(0);
   const off = [];
   for (const { reference: tab } of tabs.filter((t) => !t.reference.mode.pdf)) {
     const { bytes, state } = await captureReference(tab, docs[0].model);
+    const again = (await captureReference(tab, docs[0].model)).bytes;
     const theirs = await tab.page.screenshot({ fullPage: true });
     const top = pngTop(bytes, 200), full = PNG.sync.read(bytes);
     const fullTop = Buffer.alloc(top.data.length);
     for (let i = 0, j = 0; i < fullTop.length; i += top.bpp, j += 4) full.data.copy(fullTop, i, j, j + top.bpp);
-    if (differingPixels(bytes, theirs) || !fullTop.equals(top.data) || !state.name) off.push(tab.mode.id);
+    if (differingPixels(bytes, theirs) || !again.equals(bytes) || !fullTop.equals(top.data) || !state.name) off.push(tab.mode.id);
   }
   await Promise.all(tabs.flatMap((t) => [t.reference.page.close(), t.standard.page.close()]));
-  check('the captures are full-page screenshots pixel for pixel as Playwright takes them, and decode exactly', !off.length, off.join(', '));
+  check('the captures are full-page screenshots pixel for pixel as Playwright takes them, encode the same pixels to the same bytes, and decode exactly', !off.length, off.join(', '));
 }
 phase('capture check');
 
@@ -446,6 +448,14 @@ async function differs(tab, ref, url) {
   if (tab.mode.pdf) return samePdf(ref, bytes) ? null : { bytes };
   const px = differingPixels(ref, bytes);
   return px ? { bytes, px } : null;
+}
+/**
+ * Whether a control's page draws differently from the reference capture. Different bytes are
+ * different pixels (checked above), so a control needs no decoding to show the run would fail.
+ */
+async function controlDiffers(tab, ref, url) {
+  const { bytes } = await captureStandard(tab, url);
+  return tab.mode.pdf ? !samePdf(ref, bytes) : !bytes.equals(ref);
 }
 /** Saves a capture that differs, to look at, and says how much it differs. */
 function saved(diff, tab, ref, name, tmp) {
@@ -471,12 +481,12 @@ await Promise.all(Array.from({ length: WORKERS }, async (_, w) => {
       const diff = await step(`standard ${id}`, () => differs(tab, ref, main));
       if (diff) results[id].push(`${doc.id} (${saved(diff, tab, ref, doc.id, tmp)})`);
       // keep only matters where a page breaks, so its control is the PDF.
-      if (pdf && (await step('control keep', () => differs(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
+      if (pdf && (await step('control keep', () => controlDiffers(tab, ref, serve(`${doc.id}.keep`, keepControl, doc.model))))) keepFailed.push(doc.id);
       // The controls need one capture to fail, so they use the phone's, the smallest image. A
       // document the glyph control draws identically needs no capture: its HTML is the passing one's.
       if (id !== 'phone 390') continue;
-      if (glyph && (await step('control glyph', () => differs(tab, ref, glyph)))) glyphFailed.add(doc.id);
-      if (await step('control colour', () => differs(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
+      if (glyph && (await step('control glyph', () => controlDiffers(tab, ref, glyph)))) glyphFailed.add(doc.id);
+      if (await step('control colour', () => controlDiffers(tab, ref, serve(`${doc.id}.colour`, colourControl, doc.model)))) colourFailed.push(doc.id);
     }
   }
 }));

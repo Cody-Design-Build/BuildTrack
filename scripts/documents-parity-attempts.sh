@@ -24,7 +24,7 @@ attempt() {
   local rc=$?
   cp "$logs/file.bak" "$file"; cp "$logs/style.bak" "$style"
   if [ $rc -eq 0 ]; then echo "$name: FOOLED, the guard passed"; fooled=1
-  else echo "$name: caught (exit $rc): $(grep -m1 '^✗' "$logs/$name.log" | cut -c1-160)"; fi
+  else echo "$name: caught (exit $rc): $( (grep -m1 '^✗' "$logs/$name.log" || grep -m1 -E 'Error|error' "$logs/$name.log") | cut -c1-160)"; fi
 }
 only=("$@")
 
@@ -54,7 +54,7 @@ attempt quantity-null-dash $V "s/quantity: \{ value: value == null \? '' : Strin
 attempt style-direct $style 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/'
 attempt app-css-regenerated src/styles.css 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/' 'node scripts/make-standard-css.mjs'
 attempt app-css-not-regenerated src/styles.css 's/bd-title \{ font-size: 16px/bd-title { font-size: 17px/'
-attempt preflight-regenerated node_modules/tailwindcss/preflight.css 's/line-height: 1\.5;/line-height: 1.6;/' 'node scripts/make-standard-css.mjs'
+attempt preflight-regenerated node_modules/tailwindcss/preflight.css 's/border-collapse: collapse;/border-collapse: separate;/' 'node scripts/make-standard-css.mjs'
 # The app's formatting helpers, which the reference used to import too.
 attempt app-money-no-cents src/model.ts 's/minimumFractionDigits: cents \? 2 : 0, maximumFractionDigits: cents \? 2 : 0/minimumFractionDigits: 0, maximumFractionDigits: 0/'
 attempt app-longdate-short src/core/documents/model.ts "s/month: 'long'/month: 'short'/"
