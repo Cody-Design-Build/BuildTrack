@@ -11,8 +11,8 @@ import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { loaders } from './loaders.mjs';
 import { DROPBOX_DELETE } from './dropbox-deletes.mjs';
+import { FUNCTIONS } from './server-functions.mjs';
 
-const FUNCTIONS = { 'api/_agent.mjs': 'src/agent/http.ts', 'api/_pdf.mjs': 'src/documents/server/http.ts', 'api/_files.mjs': 'src/files-server/http.ts' };
 for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
   try {
     await build({

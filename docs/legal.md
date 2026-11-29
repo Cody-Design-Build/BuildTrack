@@ -24,14 +24,17 @@ Each placeholder appears in square brackets in the drafts.
 | `[REVIEWER ACCESS]` | dropbox-review | How Dropbox's reviewer can try the app, such as an invite to a test company |
 | `[needs #94]` | all three | The sentence describes uploading and making folders in Dropbox (pull request #94). Remove the marker once it has merged, or the sentence if it doesn't |
 
+`dropbox-review.md` ships to everyone who runs BuildTrack, so it names no company or person: "the operator" is whoever runs the install and owns its Dropbox app.
+
 ## Decide
 
 - **Who "we" is.** The operator named above publishes both pages.
-- **Drop `files.metadata.write` and `sharing.read`** before applying, as `dropbox-review.md` recommends, then connect Cody Design Build's Dropbox again. Or keep them and say why in the application.
+- **Drop `files.metadata.write` and `sharing.read`** before applying, as `dropbox-review.md` recommends. Every company already connected keeps the old scopes until an owner or admin connects again, so ask them to. Or keep the two scopes and say why in the application.
 - **Who may upload to Dropbox.** #94 lets any member upload and make folders. The terms say so.
 - **When to apply.** Dropbox says it won't review an app until it has linked 50 accounts, though some apps may be eligible sooner.
 - **Promises the code can't enforce.** The drafts commit to telling owners about a breach and about significant changes by email, and to acting on requests within a set time. These are done by hand: nothing in BuildTrack sends such email. Keep, reword or cut them.
 - **Anything to add.** For example a statement that you don't sell personal information, or rights under a particular state's law. None is in the drafts.
+- **Dropbox files in sent packages.** Privacy says "We do not keep copies of your Dropbox files", and `dropbox-review.md` says BuildTrack "keeps no copies of files". Both must change when a Dropbox file can go inside a sent package, which keeps a frozen copy (plan F15).
 - **Where the pages go.** buildtrack.run's pages aren't in this repository. Once published, the app's sign-in screen could link to them. Nothing links to them yet.
 
 ## Acting on a deletion request

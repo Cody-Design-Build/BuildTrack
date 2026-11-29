@@ -19,11 +19,15 @@ It does not cover:
 ## What we store
 
 - **Your account.** Your email address, your name (from Google, or the first part of your email), your company and your role (owner, admin or member). Before you join, the invite for your email address, which works once and expires after 7 days. We keep the invite after that, with who sent it and who used it.
-- **Sign-in.** You sign in with a 6-digit code we email you, or with a Google account where your company has set that up. There are no passwords. Our sign-in provider keeps a log of each sign-in request.
+- **Sign-in.** You sign in with a 6-digit code we email you. Where the operator has turned on Google sign-in for one email domain, people with an account in that domain can use Google instead. There are no passwords. If you sign in with Google, our sign-in provider keeps the profile Google sends (such as your name, email address and picture), not only your name.
+- **Sessions and logs.** Our sign-in provider records each sign-in session and keeps an audit log of sign-ins, both with the IP address and device (browser) details. Our host's request logs can hold IP addresses too.
+- **Agents and the command line.** When you approve an AI agent or a command-line login, our sign-in provider's OAuth server stores that approval. Every saved change records which agent or login made it and in which sign-in session. The command line keeps its sign-in on your own computer, readable only by your user.
 - **Your company's records.** Jobs, budgets, proposals, invoices, bills, bids, tasks, notes, and the people and companies you work with, with their contact details.
 - **The history of every change.** Each change to a record is kept: what it was before and after, who made it, when, and which AI agent or command-line login made it for them, if one did. A record deleted in BuildTrack keeps its earlier versions in this history.
-- **Files you upload.** Signed proposals, attachments on bills and bids, and PDFs that BuildTrack makes of your documents. They are kept in your company's private file store.
+- **Files you upload.** Signed proposals, attachments on bills, bid packages and bids, and PDFs that BuildTrack makes of your documents. They are kept in your company's private file store.
+- **Plugins your company installs.** An installed plugin's code is stored as one of your company's records.
 - **Your Dropbox connection, if your company makes one.** See Dropbox below.
+- **Server logs.** BuildTrack's server logs can hold some of your company's data: the name of each document it makes a PDF of, error messages from the agent server, and the error text Dropbox sends, with tokens removed.
 
 We do not run analytics or advertising scripts in the app.
 
@@ -33,8 +37,10 @@ The app keeps a copy of your company's data and files in your browser, so it wor
 
 ## Who can see it
 
-- **Members of your company.** The database lets each person read and change only their own company's data. Owners and admins also invite and remove people, change roles, connect Dropbox and install plugins.
-- **Agents you connect.** If you connect an AI agent (such as Claude) to BuildTrack, it acts as you, with exactly your access. What it reads goes to that agent's provider under your agreement with them. You can disconnect it in Settings → Agents.
+- **Members of your company.** The database gives each signed-in person access only to their own company's data. Owners and admins also invite and remove people, change roles, connect Dropbox and install plugins.
+- **Anyone holding a PDF link.** When an agent or the command line asks for a PDF of a document, it gets a signed link to the file. Anyone holding that link can open that one file for 10 minutes.
+- **Plugins your company installs.** Owners and admins choose how a plugin runs. A sandboxed plugin sees only the records it lists and cannot reach the internet. A plugin installed to run inside the app has the signed-in person's access, and can send your company's data wherever its code sends it. Install that kind only from someone you trust.
+- **Agents you connect.** If you connect an AI agent (such as Claude) to BuildTrack, it acts as you, with exactly your access. What it reads goes to that agent's provider under your agreement with them. You can disconnect it, or a command-line login, in Settings → Agents.
 - **The services BuildTrack runs on.** Supabase (database, sign-in and file storage), Vercel (hosting the app and its server), Resend (sending sign-in codes), Google (only if you sign in with Google) and Dropbox (only if your company connects it). Your data is stored in [DATA REGION].
 - **People who run BuildTrack**, when they need to: to keep it working, to fix a problem you report, or to act on a request from you.
 
@@ -48,18 +54,20 @@ What BuildTrack does in Dropbox:
 - It lists the chosen folders and reads file names, sizes and dates, so members can browse and search them.
 - It asks Dropbox for a short-lived link when someone opens a file, and for small preview images (thumbnails).
 - When someone uploads a file or makes a folder from BuildTrack, it puts it in a chosen folder. [needs #94]
-- It shows members only what is inside the chosen folders.
+- When browsing, searching, previewing or opening, it shows members only what is inside the chosen folders.
 - It does not delete anything in your Dropbox. Its server has no call that could, and a check stops any version that adds one from being built.
 
 What we store about it:
 
 - **A token** that lets BuildTrack reach the Dropbox account. It is encrypted, with a key that only BuildTrack's server holds.
 - **The Dropbox account's id and name**, the team's id if it has one, and the chosen folders (their Dropbox id, name and path). The account's email address is read from Dropbox when Settings shows it, and is not stored.
-- **Files someone tagged or linked to a record.** For those, BuildTrack keeps the file's name, path, size and date as last seen, and your company's tags and links.
+- **Files someone tagged or linked to a record.** For those, BuildTrack keeps the file's name, path, size and date as last seen, whether it has gone missing from the chosen folders, and your company's tags and links.
+
+Every member can see, in Settings → Files: the connected Dropbox account's name and email address, the team's name if it has one, the email address of whoever connected it, and the chosen folders' full paths, which include the names of the folders above them.
 
 We do not keep copies of your Dropbox files. Opening a file goes straight from Dropbox to your browser by a short-lived link. Thumbnails pass through BuildTrack's server on their way to you, and are not saved there. Uploads go from your browser straight to Dropbox, or for large files in pieces through BuildTrack's server, which does not keep them. [needs #94]
 
-**To disconnect,** an owner or admin opens Settings → Files and chooses **Disconnect**. BuildTrack tells Dropbox to cancel its access, then deletes the stored token. Your files in Dropbox are not touched. Tags, links and the last-seen file details stay with your company's records until you delete them or ask us to. You can also remove BuildTrack under connected apps in your Dropbox account's settings, which cancels its access from Dropbox's side.
+**To disconnect,** an owner or admin opens Settings → Files and chooses **Disconnect**. BuildTrack asks Dropbox to cancel its access, then deletes the whole connection: the token, the account's id and name, the team, the chosen folders and who connected it. If Dropbox can't be reached, or refuses, the connection is deleted anyway, and Settings tells the admin to remove BuildTrack under connected apps in the Dropbox account's settings. Your files in Dropbox are not touched. Tags, links and the last-seen file details stay with your company's records until you delete them or ask us to. You can also remove BuildTrack under connected apps in your Dropbox account's settings, which cancels its access from Dropbox's side.
 
 ## How long we keep it
 
