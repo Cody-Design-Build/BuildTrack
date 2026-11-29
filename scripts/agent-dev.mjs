@@ -7,6 +7,8 @@
 // It serves, on one address:
 //   /mcp and /.well-known/oauth-protected-resource/mcp   the real agent server (src/agent/http.ts,
 //       handleAgentRequest) on a FakeSupabase holding the sample data, signed in as Dana Cole, owner
+//   /api/pdf and /object/sign/...   the real PDF function (src/documents/server/http.ts) and the
+//       signed links to what it stores, so download_pdf works; it needs a Chrome (CHROME_PATH)
 //   /auth/v1/...   a stand-in for Supabase's OAuth 2.1 server with its rules: dynamic registration of
 //       public clients (rate-limited), exact redirect match (http only for loopback), PKCE (S256)
 //       required, rotating refresh tokens, and consent approved at once. Stricter than Supabase in one
@@ -25,6 +27,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { loaders } from './loaders.mjs';
 
 const { values: opts } = parseArgs({ options: { port: { type: 'string', default: '8787' }, 'access-token-seconds': { type: 'string', default: '3600' } } });
 const ACCESS_SECONDS = Number(opts['access-token-seconds']);
@@ -36,6 +39,7 @@ const bundled = await build({
   stdin: {
     contents: [
       "export { handleAgentRequest } from './src/agent/http';",
+      "export { handlePdfRequest } from './src/documents/server/http';",
       "export { FakeSupabase } from './scripts/fake-supabase';",
       "export { seed } from './src/seed';",
       "export { diffRecords, writeChanges } from './src/records';",
@@ -43,13 +47,13 @@ const bundled = await build({
     resolveDir: root, loader: 'ts', sourcefile: 'agent-dev-lib.ts',
   },
   bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'external', write: false,
-  resolveExtensions: ['.ts', '.mjs', '.js', '.json'], logLevel: 'warning',
+  resolveExtensions: ['.ts', '.mjs', '.js', '.json'], logLevel: 'warning', plugins: loaders,
 });
 mkdirSync(dirname(lib), { recursive: true });
 const tmp = `${lib}.${process.pid}.tmp`;
 writeFileSync(tmp, bundled.outputFiles[0].contents);
 renameSync(tmp, lib); // several servers may start at once: each sees a whole file
-const { handleAgentRequest, FakeSupabase, seed, diffRecords, writeChanges } = await import(pathToFileURL(lib).href);
+const { handleAgentRequest, handlePdfRequest, FakeSupabase, seed, diffRecords, writeChanges } = await import(pathToFileURL(lib).href);
 
 // ---------- The company's data ----------
 const USER = { id: 'u-dana', email: 'dana@example.com', name: 'Dana Cole' };
@@ -61,6 +65,7 @@ const team = [{ user_id: USER.id, email: USER.email, role: 'owner', since: '2026
 // history_clients as the database answers it: the registered clients that appear in the history
 const historyClients = () => [...clients].filter(([id]) => fake.history.some((h) => h.client_id === id)).map(([id, c]) => ({ client_id: id, name: c.name, uri: c.uri }));
 const fake = new FakeSupabase((fn) => (fn === 'company_team' ? team : fn === 'history_clients' ? historyClients() : null));
+fake.companies = [{ ...COMPANY, created_at: '2026-11-01' }]; // storage lets Dana write in this company's folder
 await writeChanges(fake.client, COMPANY.id, diffRecords({}, db, new Map(), 'seed'), { id: 'seed', description: 'Sample data' });
 
 /**
@@ -74,6 +79,7 @@ const sbFor = (clientId) => ({
     if (fn === 'save_records') [fake.by, fake.clientId] = [USER.id, clientId];
     return fake.rpc(fn, args);
   },
+  storage: fake.storage,
   realtime: { setAuth() {} },
   channel: () => ({ on() { return this; }, subscribe() { return this; } }),
   removeChannel: async () => {},
@@ -193,7 +199,12 @@ async function route(request) {
   const url = new URL(request.url);
   const p = url.pathname;
   const origin = url.origin;
-  if (p === '/mcp' || p.startsWith('/.well-known/oauth-protected-resource')) return handleAgentRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev' }, signIn);
+  if (p === '/mcp' || p.startsWith('/.well-known/oauth-protected-resource')) return handleAgentRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev', appUrl: SELF }, signIn);
+  if (p === '/api/pdf') return handlePdfRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev', vercelEnv: 'preview' }, signIn);
+  if (p.startsWith('/object/sign/')) {
+    const file = fake.objects.get(decodeURIComponent(p.slice('/object/sign/'.length)));
+    return file ? new Response(file.bytes, { headers: { 'content-type': file.contentType } }) : json(404, { error: 'not_found' });
+  }
   if (p === '/auth/v1/.well-known/oauth-authorization-server') {
     const as = `${origin}/auth/v1`;
     return json(200, {
@@ -215,6 +226,7 @@ async function route(request) {
 }
 
 // ---------- HTTP ----------
+let SELF; // this server's own address, set once it listens: where /mcp sends the token for PDFs
 const server = createServer(async (req, res) => {
   try {
     const chunks = [];
@@ -234,6 +246,7 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(Number(opts.port), '127.0.0.1', () => {
+  SELF = fake.storageUrl = `http://127.0.0.1:${server.address().port}`;
   console.log(`ready http://127.0.0.1:${server.address().port}`);
   console.error(`BuildTrack agent dev server on the sample data, signed in as ${USER.name} (owner of ${COMPANY.name}).\nTry: node cli/dist/buildtrack.js login --url http://127.0.0.1:${server.address().port}`);
 });

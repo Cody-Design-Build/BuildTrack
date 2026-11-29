@@ -27,11 +27,21 @@ async function launch(): Promise<Launched> {
   return { browser, launchMs: Math.round(performance.now() - started) };
 }
 
-/** This instance's browser, launched once; launched again if it has closed or crashed. */
-export async function browser(): Promise<Launched> {
-  const current = launched && (await launched.catch(() => undefined));
-  if (current?.browser.connected) return current;
-  launched = launch();
-  launched.catch(() => (launched = undefined));
-  return launched;
+/**
+ * This instance's browser, launched once and launched again after it closes or crashes. The
+ * launch is stored before anything awaits, so requests arriving together share one browser, and
+ * one that has disconnected is closed (its process killed) as it's replaced.
+ */
+export function browser(): Promise<Launched> {
+  if (launched) return launched;
+  const current = launch();
+  launched = current;
+  const forget = () => {
+    if (launched === current) launched = undefined;
+  };
+  current.then(
+    ({ browser }) => browser.once('disconnected', () => (forget(), void browser.close().catch(() => {}))),
+    forget,
+  );
+  return current;
 }

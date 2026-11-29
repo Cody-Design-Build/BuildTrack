@@ -85,7 +85,11 @@ To let your team connect Claude and other AI agents (see [AI agents and skills](
 
 ### PDFs
 
-Documents download as PDFs made by the function at `/api/pdf` ([PDFs](agents.md#pdfs)), which runs headless Chromium (`@sparticuz/chromium`) on Vercel. It needs no settings beyond the two Supabase ones above: `vercel.json` gives it up to 60 seconds, and Vercel's default memory (2 GB) is far above the 440 MB it was measured to use. It stores each PDF in your `files` bucket under the company's folder, which the migrations already allow. On other hosts, run it on Linux x64 or set `CHROME_PATH` to a Chrome or Chromium on the machine. After deploying, `curl https://<a preview deployment>/api/pdf?probe=1` should answer with a Chromium version (production refuses the probe).
+The function at `/api/pdf` ([PDFs](agents.md#pdfs)) makes a PDF of any document, with headless Chromium (`@sparticuz/chromium`) on Vercel. Today agents fetch them with `download_pdf`; the app has no download button yet. On Vercel it needs no settings beyond the two Supabase ones above: `vercel.json` gives it up to 60 seconds, and Vercel's default memory (2 GB) is far above the 440 MB it was measured to use. It stores each PDF in your `files` bucket under the company's folder, which the migrations already allow. On other hosts, run it on Linux x64 or set `CHROME_PATH` to a Chrome or Chromium on the machine.
+
+The agent server asks this function for PDFs with the person's sign-in, so it sends it only to its own address, never to one taken from the request. On Vercel's production that's your project's production domain, which Vercel provides. Anywhere else (another host, or behind your own proxy), set `APP_URL` to your app's address, e.g. `https://app.yourcompany.com`; without it, `download_pdf` refuses rather than guess.
+
+After deploying, `curl https://<a preview deployment>/api/pdf?probe=1` should answer with a Chromium version. The probe starts a browser for anyone who asks, so it answers only on a Vercel preview deployment (`VERCEL_ENV=preview`) and refuses everywhere else, production and other hosts included.
 
 How sign-in, invites and email fit together, and what to check when a code doesn't arrive, is in [Accounts, sign-in and email](accounts-and-email.md).
 

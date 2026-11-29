@@ -2,11 +2,19 @@
 // one), so nothing it says may run or reach the network. Each render gets a fresh browser
 // context (no cookies, cache or storage shared between renders or companies), JavaScript off, the
 // browser offline, every request that isn't data: aborted, a policy <meta> first in <head> so
-// the browser itself refuses anything that slips past, and navigations (a <meta refresh>)
-// answered 204 so the page stays put instead of turning into an error page. Measured in the
-// prototype: a hostile template made 0 requests, and real documents come out byte for byte the
-// same as without the guard.
+// the browser itself refuses anything that slips past, and navigations answered 204 so the page
+// stays put instead of turning into an error page. The page's own <meta http-equiv> pragmas are
+// renamed away first: a refresh to about: never reaches the network to be answered, and would
+// take the page away mid-render. Measured in the prototype: a hostile template made 0 requests,
+// and real documents come out byte for byte the same as without the guard.
 import type { Browser } from 'puppeteer-core';
+
+/**
+ * Renames every `http-equiv` attribute so no pragma (a refresh, a policy, a cookie) applies. An
+ * attribute's name can't be written with entities, so this finds every spelling the browser reads:
+ * after whitespace, `/` or a closing quote, before `=`.
+ */
+const withoutPragmas = (html: string) => html.replace(/(?<=[\s/"'])http-equiv(?=\s*=)/gi, 'data-http-equiv');
 
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
 
@@ -25,7 +33,7 @@ export async function renderPdf(browser: Browser, html: string): Promise<Uint8Ar
       else if (r.isNavigationRequest()) void r.respond({ status: 204, body: '' });
       else void r.abort('blockedbyclient');
     });
-    await page.setContent(html.replace(/<head[^>]*>/i, (head) => head + CSP), { waitUntil: 'load' });
+    await page.setContent(withoutPragmas(html).replace(/<head[^>]*>/i, (head) => head + CSP), { waitUntil: 'load' });
     return await page.pdf(PDF_OPTIONS);
   } finally {
     await context.close();

@@ -13,7 +13,9 @@
 //   GET /api/pdf?probe=1  → { chromium, launchMs }
 //
 // launches the browser and says which it is, so a preview deployment proves Chromium starts on
-// Vercel. It takes no input and is refused on production.
+// Vercel. It takes no input and answers only on a preview deployment (VERCEL_ENV=preview): it
+// starts a browser for anyone who asks, so everywhere else, production and self-hosts off Vercel
+// included, it's refused.
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { findDocument } from '../../core/documents/kinds';
@@ -41,7 +43,7 @@ const unauthorized = (error: string, description: string) =>
   json(401, { error, error_description: description }, { 'www-authenticate': `Bearer error="${error}", error_description="${description}"` });
 
 async function probe(env: PdfEnv) {
-  if (env.vercelEnv === 'production') return json(404, { error: 'not_found', error_description: 'The probe is for preview deployments only.' });
+  if (env.vercelEnv !== 'preview') return json(404, { error: 'not_found', error_description: 'The probe is for preview deployments only.' });
   try {
     const { browser: b, launchMs } = await browser();
     return json(200, { chromium: await b.version(), launchMs });
