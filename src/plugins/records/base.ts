@@ -5,5 +5,5 @@ export default definePluginBase({
   name: 'Records',
   description: 'Documents, the catalog, files and reports.',
   core: true,
-  collections: ['docs', 'activity'],
+  collections: ['activity'],
 });

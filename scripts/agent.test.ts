@@ -473,6 +473,36 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check((await call(later, 'recent_changes', { collection: 'bids' })).error.includes('off'), "with Bids off, its records' history is hidden");
 }
 
+// ── A retired list (RETIRED_LISTS in src/seed.ts): `docs` rows an older version left in the database ──
+{
+  // the database still holds one placeholder `docs` row, and a change that deleted another (as D3's loading did)
+  const placeholder = (id: string, number: string) => ({ id, jobId: store.db.jobs[0].id, partyId: store.db.people[0].id, kind: 'Bid Request', number, amount: 0, status: 'Draft' });
+  const left = placeholder('d1', '133-85');
+  const st = await cloudStore({ ...store.db, plugins: undefined, docs: [left, placeholder('d2', '133-86')] } as unknown as Db);
+  const fake = st.cloud!;
+  fake.by = 'u-dana';
+  await writeChanges(fake.client, 'c1', { upserts: [], deletes: [{ collection: 'docs', id: 'd2' }] }, { id: 'drop-d2', description: 'Removed a placeholder document' });
+  const c = await connect(st);
+  const refused = await Promise.all([
+    call(c, 'list_records', { collection: 'docs' }),
+    call(c, 'get_record', { collection: 'docs', id: 'd1' }),
+    call(c, 'search_records', { text: '133-85', collection: 'docs' }),
+  ]);
+  check(refused.every((r) => r.error.includes('Invalid option') && r.error.includes('"jobs"') && !r.error.includes('"docs"')), `list_records, get_record and search_records refuse docs and list the kinds they take ("${refused[0].error.slice(0, 110)}…")`);
+  const overview = await call(c, 'company_overview');
+  const hits = await call(c, 'search_records', { text: '133-85' });
+  check(overview.data && !('docs' in overview.data.records) && !hits.data.results.some((h: { collection: string }) => h.collection === 'docs'), 'company_overview and search_records offer no docs');
+  const history = await call(c, 'record_history', { collection: 'docs', id: 'd2' });
+  const recent = await call(c, 'recent_changes', { limit: 100 });
+  check(history.data?.changes.map((x: { id: string }) => x.id).join() === 'drop-d2,upload' && recent.data?.changes.some((x: { id: string }) => x.id === 'drop-d2'), 'record_history and recent_changes show the old changes to docs records');
+  const undo = await call(c, 'undo_change', { changeId: 'drop-d2', confirmed: true });
+  check(undo.error.startsWith('Nothing to undo') && !fake.row('c1', 'docs', 'd2'), 'undo_change never puts a docs record back');
+  const rowsBefore = fake.history.length;
+  await call(c, 'create_task', { name: 'Call the glazier', jobId: store.db.jobs[0].id });
+  const saved = fake.history.slice(rowsBefore);
+  check(saved.length > 0 && !saved.some((h) => h.collection === 'docs') && JSON.stringify(fake.row('c1', 'docs', 'd1')?.data) === JSON.stringify(left), 'a save leaves the docs row in the database as it was: not written, not deleted');
+}
+
 // ── Saving through save_records(): batches, admin-only records, an out-of-date database ──────
 {
   const tasks = Array.from({ length: 1200 }, (_, i) => ({ id: `t${i}`, name: `Task ${i}` }));

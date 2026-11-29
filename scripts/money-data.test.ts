@@ -32,11 +32,11 @@ const differences = (got: Record<string, string>, want: Record<string, string>) 
   [...new Set([...Object.keys(want), ...Object.keys(got)])].filter((k) => got[k] !== want[k]);
 const exactRecords = (db: Db) => db.budgets.filter((b) => b.moneyRule !== undefined).length + db.invoices.filter((i) => i.billedCents !== undefined).length;
 
-async function samePrinted(name: string, saved: AnyDb, pinned: Pinned, emptied: string[] = []) {
+async function samePrinted(name: string, saved: AnyDb, pinned: Pinned) {
   const db = readyDb(structuredClone(saved));
   const writes = diffRecords(saved, db as unknown as AnyDb, new Map(), 'test');
   // what any version's loading writes: lists added since it was saved, with their samples
-  const rewritten = [...writes.upserts, ...writes.deletes].filter((r) => Array.isArray(saved[r.collection]) && !emptied.includes(r.collection));
+  const rewritten = [...writes.upserts, ...writes.deletes].filter((r) => Array.isArray(saved[r.collection]));
   check(`${name}: loads without writing any of its records`, !rewritten.length, rewritten.slice(0, 5).map((r) => `${r.collection}/${r.id}`).join(', '));
   const moved = differences(await fingerprints(db), pinned.figures);
   check(`${name}: every figure prints as main printed it (${Object.keys(pinned.figures).length} documents, screens and tool results)`, !moved.length, moved.slice(0, 6).join(', '));
@@ -46,8 +46,8 @@ async function samePrinted(name: string, saved: AnyDb, pinned: Pinned, emptied: 
   check(`${name}: no budget or invoice in it moves to the exact rule, then or afterwards`, !exactRecords(db) && !exactRecords(next));
 }
 
-// main's sample data, as main saved it; main's own loading empties the placeholder `docs` list
-await samePrinted("main's saved sample data", JSON.parse(readFileSync('scripts/fixtures/db-5d0192d.json', 'utf8')), main.sample, ['docs']);
+// main's sample data, as main saved it (its 5 placeholder `docs` rows are kept as saved, see RETIRED_LISTS in src/seed.ts)
+await samePrinted("main's saved sample data", JSON.parse(readFileSync('scripts/fixtures/db-5d0192d.json', 'utf8')), main.sample);
 
 const empty = { ...seed(), jobs: [], budgets: [], budgetLines: [], invoices: [], payments: [], activity: [] } as unknown as AnyDb;
 for (const c of main.cases) await samePrinted(c.name, { ...structuredClone(empty), ...structuredClone(c.records) }, c);

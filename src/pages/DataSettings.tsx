@@ -23,7 +23,6 @@ const TABLES: (Table & { key: keyof Db })[] = [
   { key: 'invoices', label: 'invoices', what: 'Progress invoices per job: which approved budgets they bill, percent complete to date per line, status and dates' },
   { key: 'bills', label: 'bills', what: 'Bills from vendors and subcontractors per job: their invoice number, dates, charges by cost code, status and attachments' },
   { key: 'payments', label: 'payments', what: 'Money received against invoices and paid out against bills (date, amount, method, check or reference number, notes)' },
-  { key: 'docs', label: 'documents', what: 'Invoices, bids, subcontractor agreements, purchase orders and bills' },
 ];
 const LAST: (Table & { key: keyof Db })[] = [
   { key: 'notes', label: 'notes', what: 'The log on jobs, people, companies and documents: calls, emails, meetings, site visits, decisions and notes, each linked to the records it is about' },
