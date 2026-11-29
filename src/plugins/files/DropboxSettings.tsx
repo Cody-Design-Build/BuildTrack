@@ -8,7 +8,7 @@ import { Modal } from '../../components/Page';
 import { useStore } from '../../store';
 import { fmtDate } from '../../model';
 import { ROOT_KINDS, type Folder, type FoldersReply, type RootKind, type Space, type StatusReply, type TestReply } from '../../files-server/api';
-import { askFiles, hasFilesService, useFilesAdmin } from './client';
+import { askFiles, askListed, hasFilesService, rememberedListing, stopWarming, useFilesAdmin, warmListing } from './client';
 
 const ROOT_LABELS: Record<RootKind, { label: string; note: string }> = {
   jobs: { label: 'Jobs', note: 'Required: the folder that holds a folder for each job' },
@@ -153,26 +153,35 @@ function Connection() {
   );
 }
 
-/** Browse the connected Dropbox's folders, by id, and choose one. */
+/**
+ * Browse the connected Dropbox's folders, by id, and choose one: Use on its row, or open it and
+ * Use it from inside. Folders already seen, and the one the pointer rests on, show at once.
+ */
 function FolderPicker({ kind, onChoose, onClose }: { kind: RootKind; onChoose: (f: Folder) => void; onClose: () => void }) {
   const [trail, setTrail] = useState<Folder[]>([]);
-  const [here, setHere] = useState<FoldersReply>();
-  const [problem, setProblem] = useState('');
   const at = trail[trail.length - 1];
+  const folder = at?.id ?? '';
+  const [here, setHere] = useState<FoldersReply | undefined>(() => rememberedListing({ op: 'folders', folder: '' }));
+  const [problem, setProblem] = useState('');
+  const [filter, setFilter] = useState('');
 
   useEffect(() => {
     let live = true;
-    setHere(undefined);
+    setHere(rememberedListing({ op: 'folders', folder }));
     setProblem('');
-    askFiles({ op: 'folders', folder: at?.id ?? '' })
+    setFilter('');
+    askListed({ op: 'folders', folder })
       .then((r) => live && setHere(r))
       .catch((e: Error) => live && setProblem(e.message));
     return () => {
       live = false;
     };
-  }, [at?.id]);
+  }, [folder]);
 
   const label = ROOT_LABELS[kind].label;
+  const words = filter.trim().toLowerCase();
+  const shown = here ? (words ? here.folders.filter((f) => f.name.toLowerCase().includes(words)) : here.folders) : [];
+  const open = (f: Folder) => setTrail([...trail, f]);
   return (
     <Modal title={`Choose the ${label} folder`} onClose={onClose}>
       <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-sm">
@@ -184,23 +193,37 @@ function FolderPicker({ kind, onChoose, onClose }: { kind: RootKind; onChoose: (
           </span>
         ))}
       </nav>
+      {here && here.folders.length > 8 && (
+        <input type="search" className="input" placeholder={`Filter ${here.folders.length} folders`} aria-label="Filter folders" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus />
+      )}
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
       {!here && !problem && <p role="status" className="text-sm text-muted-foreground">Loading folders…</p>}
       {here && (
         <ul className="flex max-h-80 flex-col overflow-y-auto" aria-label="Folders">
-          {here.folders.map((f) => (
-            <li key={f.id}>
-              <button type="button" className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted" onClick={() => setTrail([...trail, f])}>
+          {shown.map((f) => (
+            <li key={f.id} className="group flex items-center gap-1 rounded-md hover:bg-muted">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-sm"
+                title={`Open ${f.name}`}
+                onPointerEnter={() => warmListing({ op: 'folders', folder: f.id })}
+                onPointerLeave={stopWarming}
+                onFocus={() => warmListing({ op: 'folders', folder: f.id })}
+                onClick={() => open(f)}
+              >
                 <FolderIcon size={14} className="shrink-0 text-muted-foreground" /> <span className="truncate">{f.name}</span>
+                <ChevronRight size={14} className="ml-auto shrink-0 text-muted-foreground" />
               </button>
+              <button type="button" className="btn btn-sm mr-1 opacity-70 group-hover:opacity-100 focus:opacity-100" aria-label={`Use ${f.name}`} onClick={() => onChoose(f)}>Use</button>
             </li>
           ))}
           {!here.folders.length && <li className="px-2 py-1.5 text-sm text-muted-foreground">No folders inside.</li>}
+          {here.folders.length > 0 && !shown.length && <li className="px-2 py-1.5 text-sm text-muted-foreground">No folder here matches “{filter.trim()}”.</li>}
         </ul>
       )}
       <div className="row-end">
         <button type="button" className="btn primary" disabled={!at || !here} onClick={() => here && at && onChoose(here.folder)}>
-          {at ? `Use ${at.name}` : 'Open a folder to use it'}
+          {at ? `Use ${at.name}` : 'Use a folder from the list'}
         </button>
       </div>
     </Modal>
