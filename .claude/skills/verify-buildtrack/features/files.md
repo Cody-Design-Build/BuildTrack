@@ -37,5 +37,6 @@ Preconditions:
 - The sample data has no files, so attach one before expecting rows; a fresh `bt start` is empty again.
 - Files stay in the browser they were uploaded from in a browser-only run: the panel's preview works in the same run, never across runs.
 - A file used on two records appears once per record, and the toolbar counts it once.
+- Each kind draws 50 rows, then a `Show all <N>` button; count rows only after clicking it, or search.
 - The Attachments file input is hidden; reach it with `--css "input[type=file]"`, not by label.
 - Turning Bids or Bills off hides their files from the page; the files are kept.
