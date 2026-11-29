@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { format } from 'node:util';
 import { handleFilesRequest, type FilesEnv } from '../src/files-server/http';
 import type { JobFolderReply } from '../src/files-server/api';
-import { Throttle } from '../src/files-server/throttle';
+import { LOOKUP_BURST, LOOKUPS_PER_SECOND, Throttle } from '../src/files-server/throttle';
 import { FakeSupabase } from './fake-supabase';
 import { FakeDropbox } from './fake-dropbox';
 import { onward } from '../api/dropbox/callback.js';
@@ -62,7 +62,8 @@ const env: FilesEnv = { supabaseUrl: 'https://db.test', supabaseKey: 'publishabl
 let clock = Date.parse('2026-11-29T12:00:00Z');
 dbx.now = () => clock;
 let throttle = new Throttle();
-const deps = () => ({ signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle });
+let lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+const deps = () => ({ signIn, fetch: dbx.fetch, now: () => clock, sleep: async () => {}, throttle, lookups });
 const replies: string[] = [];
 
 async function ask(who: string, body: Record<string, unknown>) {
@@ -209,6 +210,33 @@ let lincoln: JobFolderReply;
   const second = await ask('member', { op: 'jobFolder', name: '40 Oak Avenue', subfolders: wanted() });
   check(first.status === 200 && second.status === 429 && second.body.error === 'too_many_requests', 'making a job\'s folder counts against the person\'s allowance');
   throttle = new Throttle();
+}
+
+// ---------- The folders it makes come out of the person's allowance for extra Dropbox calls ----------
+{
+  lookups = new Throttle(3, 0.0001);
+  const before = dbx.calls.length;
+  const short = await ask('member', { op: 'jobFolder', name: '739 Bay Road', subfolders: wanted() });
+  check(short.status === 429 && short.body.error === 'too_many_requests' && /Try again in/.test(short.body.error_description), `six folders to make with three left in the allowance: refused, saying when to try again (${short.status})`);
+  check(!routesSince(before).includes('files/create_folder_v2') && !at('/Jobs/739 Bay Road').length, 'and nothing is made');
+  const done = await ask('member', { op: 'jobFolder', name: '40 Oak Avenue', subfolders: wanted() });
+  check(done.status === 200, 'a folder with nothing left to make costs none of it');
+  lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
+
+  // a member looping new job names with twenty subfolders each, a request every two seconds for three minutes
+  const subs = Array.from({ length: 20 }, (_, i) => ({ key: `s${i}`, name: `Sub ${i}` }));
+  const minute: number[] = [];
+  let made = 0, refused = 0;
+  for (let i = 0; i < 90; i++) {
+    const n = dbx.calls.length;
+    const r = await ask('member', { op: 'jobFolder', name: `Loop ${i}`, subfolders: subs });
+    if (r.status === 200) made++;
+    else if (r.status === 429) refused++;
+    if (i >= 60) minute.push(dbx.calls.length - n);
+  }
+  const calls = minute.reduce((a, b) => a + b, 0);
+  check(made > 0 && refused > 0 && calls <= 800, `a loop making folders stays within about 800 Dropbox calls a minute: ${calls} in its third minute (${made} made, ${refused} refused)`);
+  check(office.items.filter((i) => /^\/Jobs\/Loop \d+$/.test(i.path)).length === made && office.items.filter((i) => /^\/Jobs\/Loop \d+\/Sub \d+$/.test(i.path)).length === made * 20, 'a refused request made nothing: every folder made has all twenty subfolders');
 }
 
 check(!dbx.deleteCalls.length && !dbx.calls.some((c) => /move|delete|copy/.test(c.route)), 'nothing asked Dropbox to move, copy or delete');

@@ -208,7 +208,8 @@ async function toolResults(db: Db, plugins: Plugin[]): Promise<Figures[]> {
         continue;
       }
       const figures: Figure[] = [];
-      numbersIn(result, '', figures);
+      // how many records of each kind company_overview counts: not money, and new whenever a plugin adds a list
+      numbersIn(tool.name === 'company_overview' ? { ...(result as object), records: undefined } : result, '', figures);
       if (figures.length) out.push({ key: `tools/${tool.name} ${JSON.stringify(args)}`, name: `Agent tool ${tool.name} ${JSON.stringify(args)}`, audience: 'internal', figures });
     }
   }

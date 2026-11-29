@@ -69,10 +69,10 @@ function NoFolder({ job, template }: { job: Job; template?: FolderTemplate }) {
 
   const listed = inJobs?.folder === jobs.folder.id ? inJobs : undefined;
   const folders: Folder[] = (listed?.reply?.entries ?? []).filter((e) => e.kind === 'folder').map((e) => ({ id: e.id, name: e.name, path: e.path }));
-  const free = template ? suggestFolders(db, template, folders) : [];
+  const suggestions = template ? suggestFolders(db, template, folders) : [];
   const linked = new Set(db.recordFolders.map((f) => f.folderId));
   const others = folders.filter((f) => !linked.has(f.id));
-  const suggested = free.find((s) => s.job.id === job.id)?.folder;
+  const suggested = suggestions.find((s) => s.job.id === job.id)?.folder;
   const link = (f: Folder) => update((d) => linkJobFolders(d, [{ job, folder: f }]));
 
   return (

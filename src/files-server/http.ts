@@ -36,7 +36,7 @@ export interface FilesEnv extends AgentEnv {
 }
 
 /** What tests replace: sign-in, the network (a fake Dropbox), the clock, waiting, the throttles and the allowance for lookups. */
-export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant'> }
+export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; throttle?: Pick<Throttle, 'take'>; chunkThrottle?: Pick<Throttle, 'take'>; lookups?: Pick<Throttle, 'grant' | 'take'> }
 
 /**
  * Operations any member runs against Dropbox are limited per person (./throttle.ts); owners' and
@@ -46,7 +46,7 @@ export interface FilesDeps { signIn?: SignIn; fetch?: typeof fetch; now?: () => 
 const THROTTLED = new Set<FilesOp>(['test', 'list', 'search', 'file', 'thumbnails', 'link', 'changes', 'upload', 'commit', 'uploaded', 'mkdir', 'jobFolder']);
 const throttle = new Throttle();
 const chunkThrottle = new Throttle(CHUNK_BURST, CHUNK_PER_SECOND);
-/** Files one person's `changes` may look up by id (./throttle.ts); nothing else draws on it. */
+/** Files one person's `changes` may look up by id, and folders their `jobFolder` may make (./throttle.ts). */
 const lookups = new Throttle(LOOKUP_BURST, LOOKUPS_PER_SECOND);
 
 const PROVIDER = 'dropbox';
@@ -75,6 +75,8 @@ interface Ctx {
   now: () => number;
   /** How many of `wanted` lookups by id this person may make now. */
   lookups: (wanted: number) => number;
+  /** Takes `n` folders to make from the same allowance, all or none: 0 when they may be made now, else the seconds until they may. */
+  writes: (n: number) => number;
 }
 
 const configured = (c: Ctx): c is Ctx & { app: DropboxApp; ring: Keyring } => !!c.app && !!c.ring;
@@ -431,7 +433,7 @@ const OPS: { [O in FilesOp]: (c: Ctx, req: Extract<FilesRequest, { op: O }>) => 
   // a job's folder from the template: any member, only inside the chosen folders (./folders.ts)
   jobFolder: async (c, req) => {
     const { row, s } = await connected(c);
-    return ensureJobFolder(s, row.roots ?? {}, req);
+    return ensureJobFolder(s, row.roots ?? {}, req, c.writes);
   },
 };
 
@@ -463,7 +465,7 @@ export async function handleFilesRequest(request: Request, env: FilesEnv, deps: 
     const req = parseRequest(raw, bytes);
     const who = `${signedIn.company.id}:${String(signedIn.claims.sub)}`;
     const now = deps.now ?? Date.now;
-    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted) };
+    const c: Ctx = { sb: signedIn.sb, me: signedIn, origin: new URL(request.url).origin, now, lookups: (wanted) => (deps.lookups ?? lookups).grant(who, now(), wanted), writes: (n) => (deps.lookups ?? lookups).take(who, now(), n) };
     const wait = req.op === 'chunk' ? (deps.chunkThrottle ?? chunkThrottle).take(who, c.now()) : THROTTLED.has(req.op) ? (deps.throttle ?? throttle).take(who, c.now()) : 0;
     if (wait) return json(429, { error: 'too_many_requests', error_description: slowDown(wait) }, { 'retry-after': String(wait) });
     if (env.dropboxAppKey && env.dropboxAppSecret && env.tokenKey) {

@@ -15,7 +15,8 @@
 // looks up what it may and leaves the rest for a later one (`more`), so it is never refused. 300
 // at once is three cold requests' worth, and 300 a minute three times what one open browser asks
 // for (one request a minute). It holds a loop of made-up ids to about 600 lookup calls a minute,
-// plus each request's few for the chosen folders: under the 800 above.
+// plus each request's few for the chosen folders: under the 800 above. Each folder `jobFolder`
+// makes comes out of the same second allowance, all of a request's or none (./folders.ts).
 export const BURST = 60;
 export const PER_SECOND = 0.5;
 export const LOOKUP_BURST = 300;
@@ -28,9 +29,11 @@ export class Throttle {
 
   constructor(private burst = BURST, private perSecond = PER_SECOND) {}
 
-  /** Counts one request for `who`: 0 when it may go ahead, else the whole seconds until one may. */
-  take(who: string, now: number): number {
-    return this.grant(who, now, 1) ? 0 : Math.ceil((1 - this.buckets.get(who)!.tokens) / this.perSecond);
+  /** Counts `n` (one request, or all of a request's work) for `who`, all or none: 0 when it may go ahead, else the whole seconds until it may. */
+  take(who: string, now: number, n = 1): number {
+    const held = this.buckets.get(who);
+    const tokens = held ? this.refilled(held, now) : this.burst;
+    return tokens >= n ? (this.grant(who, now, n), 0) : Math.ceil((n - tokens) / this.perSecond);
   }
 
   /** Takes up to `wanted` of what `who` has left: how much of the work may go ahead now (0 when none). */
