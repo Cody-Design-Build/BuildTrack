@@ -41,6 +41,7 @@ const REFERENCE = path.join(ROOT, 'scripts/reference');
 /** The sha256 of every file in the reference, as `sha256sum` writes them (so `sha256sum -c` checks it too). */
 const PINS = path.join(ROOT, 'scripts/reference.sha256');
 /** The app's stylesheets as built, in the order its index.html linked them. */
+const LIST = path.join(ROOT, 'scripts/documents.sha256');
 const REFERENCE_CSS = ['index-Bij7tYVi.css', 'main-TaRo05JQ.css'];
 const CACHE = path.join(ROOT, 'node_modules/.cache/documents-parity');
 const DIFFS = path.join(CACHE, 'diffs');
@@ -67,6 +68,27 @@ const routes = new Map(documentRefs(sampleDb, kinds).flatMap((r) => [[`${r.kind}
 const samples = sampleDocuments(sampleDb, kinds).map((d) => ({ ...d, route: routes.get(d.id) }));
 const docs = [...samples, ...madeUpDocuments(samples)];
 console.log(`${docs.length} documents: ${samples.length} samples and ${docs.length - samples.length} made up`);
+
+// The documents are pinned too: their ids, and a sha256 of each one's model. The list lives in
+// src/documents/kit/samples.ts, shared with the kit, so an edit there (or to the sample data) could
+// quietly shrink what this proves. `--pin` rewrites the list after a change meant to make.
+{
+  const lines = docs.map((d) => `${createHash('sha256').update(JSON.stringify(d.model)).digest('hex')}  ${d.id}`);
+  if (process.argv.includes('--pin')) {
+    fs.writeFileSync(LIST, `${lines.join('\n')}\n`);
+    console.log(`Pinned ${docs.length} documents in ${path.relative(ROOT, LIST)}`);
+    process.exit(0);
+  }
+  const pinned = new Map(fs.readFileSync(LIST, 'utf8').trim().split('\n').map((l) => l.split(/\s+/).reverse()));
+  const actual = new Map(lines.map((l) => l.split(/\s+/).reverse()));
+  const off = [
+    ...[...pinned.keys()].filter((id) => !actual.has(id)).map((id) => `${id} is gone`),
+    ...[...actual.keys()].filter((id) => !pinned.has(id)).map((id) => `${id} is new`),
+    ...[...actual].filter(([id, hash]) => pinned.has(id) && pinned.get(id) !== hash).map(([id]) => `${id} changed`),
+  ];
+  check(`the ${docs.length} documents drawn are the ${pinned.size} pinned in scripts/documents.sha256`, !off.length,
+    `${off.slice(0, 8).join('; ')}${off.length > 8 ? ` and ${off.length - 8} more` : ''}. This guard proves the documents in that list and no others, so one removed or changed (in src/documents/kit/samples.ts or the sample data) shrinks what it proves without a word. If the change is meant, run node scripts/agent-test.mjs scripts/documents-parity.mjs --pin and commit the list, where a reviewer sees it`);
+}
 
 // ---- Checks that need no browser ----
 
