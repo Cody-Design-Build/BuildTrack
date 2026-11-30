@@ -44,10 +44,11 @@ const unauthorized = (request: Request, error: string, description: string) =>
  * as the signed-in person. Saving uses the same record sync as the app (src/records.ts), so lists,
  * single values ($meta: plugins, company details, theme) and cleared values all reach the database.
  */
-export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask: AskPdf = noPdf, files: AgentContext['files'] = noFiles): Promise<AgentContext> {
+export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask?: AskPdf, files: AgentContext['files'] = noFiles): Promise<AgentContext> {
   const loaded = await loadCompany(sb, company.id);
   const { db, plugins, sorts } = loaded;
   let stored = loaded.stored; // what the database holds
+  const callPdf = ask ?? noPdf;
   return {
     db,
     plugins,
@@ -66,8 +67,9 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       return data as T;
     },
     history: (filter) => readHistory(sb, company.id, db.team, filter),
-    pdf: async (document, opts) => (await ask({ document, ...(opts?.layout ? { layout: opts.layout } : {}) })) as unknown as PdfReply,
-    templates: ask,
+    hasPdf: !!ask,
+    pdf: async (req, opts) => (await callPdf('document' in req ? { ...req } : { document: req, ...(opts?.layout ? { layout: opts.layout } : {}) })) as unknown as PdfReply,
+    templates: callPdf,
     files,
   };
 }

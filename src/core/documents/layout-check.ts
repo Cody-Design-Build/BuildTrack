@@ -2,8 +2,8 @@
 // and what each part may be. Which pages, data pages and kinds a layout names are checked where
 // those are known (checkBundle in ./check.ts, and the kinds in ./bundle-check.ts). Its own module,
 // so the app's first load, which only lists layouts (./package.ts), doesn't carry it.
-import type { StoredFile } from '../../data';
-import { LAYOUT_NAME, MAX_PARTS, nameAsWords, type Layout, type PartSpec } from './package';
+import type { Db, StoredFile } from '../../data';
+import { LAYOUT_NAME, MAX_PARTS, nameAsWords, standardLayouts, type Layout, type PartSpec } from './package';
 
 const SOURCE_ID = /^[a-z0-9][a-z0-9_]*$/;
 /** A file the app stored (src/files.ts names them by uid), or a Dropbox file by its id ('dropbox:id:…'): never a path. */
@@ -72,5 +72,27 @@ export function parseLayout(name: string, text: string): { layout?: Layout; prob
   else for (const p of raw.parts) { const why = partProblem(p, true); if (why) problems.push(`"parts": ${why}`); }
   if (problems.length) return { problems };
   return { layout: { name, label: (raw.label as string | undefined)?.trim() || nameAsWords(name), for: raw.for as string[], numbering: raw.numbering !== false, parts: raw.parts as PartSpec[] }, problems };
+}
+
+const LAYOUT_PATH = /^layouts\/([a-z0-9][a-z0-9-]*)\.json$/;
+
+/**
+ * The package layouts the active document templates offer, or Standard's when none is active, the
+ * active one has a problem that stops it, or it defines no layouts of its own. Reads only the
+ * layout JSON files, without loading Standard's templates or stylesheet.
+ */
+export function activeLayouts(db: Pick<Db, 'documentBundles' | 'bundleFiles' | 'documentBundle'>): Record<string, Layout> {
+  if (!db.documentBundle) return standardLayouts();
+  const version = (db.documentBundles ?? []).find((v) => v.id === db.documentBundle);
+  if (!version || (version.problems ?? []).some((p) => p.stops)) return standardLayouts();
+  const byId = new Map((db.bundleFiles ?? []).map((f) => [f.id, f]));
+  const layouts: Record<string, Layout> = {};
+  for (const [path, id] of Object.entries(version.files)) {
+    const m = LAYOUT_PATH.exec(path);
+    const text = m ? byId.get(id)?.text : undefined;
+    const parsed = m && text !== undefined ? parseLayout(m[1], text).layout : undefined;
+    if (parsed) layouts[parsed.name] = parsed;
+  }
+  return Object.keys(layouts).length ? layouts : standardLayouts();
 }
 

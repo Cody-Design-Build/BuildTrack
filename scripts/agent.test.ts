@@ -92,6 +92,8 @@ async function cloudStore(db: Db): Promise<Store> {
 async function connect(store: Store, o: ConnectOptions = {}) {
   const ctx = async (): Promise<AgentContext> => {
     if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, o.user ?? USER, o.ask, o.files);
+    const noPdf = async () => { throw new Error('No PDF server in this test.'); };
+    const callPdf = o.ask ?? noPdf;
     return {
       db: store.db,
       plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
@@ -100,8 +102,9 @@ async function connect(store: Store, o: ConnectOptions = {}) {
       save: async (next) => void (store.db = next),
       rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(store)(fn, args) as T,
       history: async () => [], // history is the database's
-      pdf: async () => { throw new Error('no PDF function in this test'); },
-      templates: o.ask ?? (async () => { throw new Error('no PDF function in this test'); }),
+      hasPdf: !!o.ask,
+      pdf: async (req, opts) => (await callPdf('document' in req ? { ...req } : { document: req, ...(opts?.layout ? { layout: opts.layout } : {}) })) as never,
+      templates: callPdf,
       files: o.files ?? (async () => { throw new FilesRefused('not_configured', 'This BuildTrack has no Files service, so agents can\'t reach Dropbox here.'); }),
     };
   };
@@ -1847,6 +1850,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const ctxFor = (user: AgentContext['user'], off: string[]): AgentContext => ({
     db: store.db, plugins: activeOf(PLUGIN_BASES, normalizeChoices({ off, roles: {} })), company: { id: 'c1', name: 'x' }, user,
     save: async () => {}, rpc: async <T,>() => null as T, history: async () => [],
+    pdf: async () => { throw new Error('no pdf'); }, templates: async () => { throw new Error('no templates'); },
   });
   // a tool that reads the shared rules' answers after waiting, while the other request runs
   const probe = defineTool({
@@ -1997,6 +2001,122 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const reset = await call(c, 'reset_bundle', {});
   check(reset.data?.needsConfirmation && (await call(c, 'reset_bundle', { confirmed: true })).data?.active === 'Standard' && !st.db.documentBundle, 'reset_bundle asks first, then documents use Standard');
   check(pdfCalls.every((k) => k === 'templates' || k === 'preview,as'), 'every piece of template work went to the PDF function as { templates } or { preview }');
+}
+
+// ── Agents assemble, edit and mark packages as sent (src/plugins/documents/tools.ts) ───────
+{
+  type PkgDb = Db & { packages: { id: string; jobId: string; name: string; status: string; sent?: { bundle: string; copies: { to: string; pdf?: StoredFile }[]; snapshot: StoredFile } }[]; packageParts: { id: string; packageId: string; part: Record<string, unknown> }[] };
+  // attach one file to the proposal's job so { fileId } can be tested, and one to another job for cross-job refusal
+  const proposal = store.db.budgets.find((b) => b.status === 'Draft' && b.kind === 'Proposal')!;
+  const otherProposal = store.db.budgets.find((b) => b.jobId !== proposal.jobId && b.kind === 'Proposal')!;
+  const otherBill = store.db.bills.find((b) => b.jobId !== proposal.jobId)!;
+  const jobFile: StoredFile = { fileId: 'f-spec', name: 'Finish schedule.pdf', type: 'application/pdf', size: 12000, uploaded: '2026-11-25T10:00:00Z' };
+  const otherJobFile: StoredFile = { fileId: 'f-other-job', name: 'Other plans.pdf', type: 'application/pdf', size: 9000, uploaded: '2026-11-25T10:00:00Z' };
+  const baseWithBill = createBill({ ...store.db, plugins: undefined }, proposal.jobId, otherBill.vendorId, 'bill-pkg-file');
+  const withFiles = editBill(editBill(baseWithBill, 'bill-pkg-file', () => ({ attachments: [jobFile] })), otherBill.id, () => ({ attachments: [otherJobFile] }));
+  const st = await cloudStore(withFiles);
+  const fake = st.cloud!;
+  const pdfRequests: Record<string, unknown>[] = [];
+  const c = await connect(st);
+  const offered = (await c.listTools()).tools;
+  const PKG_TOOLS = ['list_layouts', 'list_packages', 'compose', 'add_part', 'move_part', 'remove_part', 'write_page', 'mark_sent'];
+  check(PKG_TOOLS.every((n) => offered.some((t) => t.name === n)), 'agents are offered all package tools');
+  check(
+    offered.filter((t) => ['list_layouts', 'list_packages'].includes(t.name)).every((t) => t.annotations?.readOnlyHint)
+    && offered.find((t) => t.name === 'mark_sent')?.annotations?.destructiveHint === true,
+    'list_layouts and list_packages are read-only; mark_sent asks first',
+  );
+  const skill = await call(c, 'read_skill', { name: 'assembling-packages' });
+  check(/list_layouts/.test(skill.data?.markdown) && /write_page/.test(skill.data.markdown) && /mark_sent/.test(skill.data.markdown), 'the assembling-packages skill guides choosing parts, writing a cover letter and asking before mark_sent');
+
+  // list_layouts & list_packages
+  const layouts = await call(c, 'list_layouts');
+  check(layouts.data?.layouts.some((l: { name: string }) => l.name === 'proposal-contract') && layouts.data.layouts.some((l: { name: string }) => l.name === 'change-order-agreement'), 'list_layouts lists Standard package layouts');
+  const propLayouts = await call(c, 'list_layouts', { kind: 'proposal' });
+  check(propLayouts.data?.layouts.length === 1 && propLayouts.data.layouts[0].name === 'proposal-contract', 'list_layouts filters by document kind');
+  check((await call(c, 'list_layouts', { kind: 'letter' })).error.includes('No feature'), 'list_layouts refuses an unknown kind');
+  const initialPkgs = await call(c, 'list_packages', { status: 'Draft' });
+  check(initialPkgs.data?.packages.some((p: { id: string; link: string }) => p.id === 'pk-j12' && p.link === '/packages/pk-j12'), 'list_packages lists the sample draft package with its preview link');
+
+  // compose: valid package with layout + job file, saved in one change
+  const composed = await call(c, 'compose', {
+    for: { kind: 'proposal', id: proposal.number },
+    layout: 'proposal-contract',
+    parts: [{ fileId: jobFile.fileId }],
+  });
+  const pkgId = composed.data?.id as string;
+  check(
+    !composed.error && pkgId && composed.data.link === `/packages/${pkgId}` && composed.data.parts.length === 4
+    && composed.data.parts[3].part.file?.fileId === jobFile.fileId && Array.isArray(composed.data.warnings),
+    `compose creates a draft package from a layout plus a job file (${composed.data?.parts?.length} parts, link ${composed.data?.link}${composed.error ? `, err: ${composed.error}` : ''})`,
+  );
+  check(fake.history.some((h) => h.record_id === pkgId && h.context?.tool === 'compose' && h.description.startsWith('Created package')), 'compose saves as one history change');
+
+  // compose refuses parts from another job (document or file) without saving anything
+  const pkgsBefore = (st.db as PkgDb).packages.length;
+  const wrongDoc = await call(c, 'compose', { jobId: proposal.jobId, parts: [{ document: { kind: 'proposal', id: otherProposal.id } }] });
+  check(wrongDoc.error.includes('another job') && (st.db as PkgDb).packages.length === pkgsBefore, `compose refuses a document from another job ("${wrongDoc.error}")`);
+  const wrongFile = await call(c, 'compose', { jobId: proposal.jobId, parts: [{ fileId: otherJobFile.fileId }] });
+  check(wrongFile.error.includes('another job') || wrongFile.error.includes("isn't a file of this job"), `compose refuses a file from another job ("${wrongFile.error}")`);
+  check((st.db as PkgDb).packages.length === pkgsBefore, 'refused compose saves nothing');
+
+  // add_part, write_page, move_part, remove_part
+  const added = await call(c, 'add_part', { packageId: pkgId, part: { data: 'job_summary' } });
+  check(!added.error && added.data?.partId && added.data.position === 5, 'add_part appends a data page and returns its partId');
+  check((await call(c, 'add_part', { packageId: pkgId, part: { document: { kind: 'proposal', id: otherProposal.id } } })).error.includes('another job'), 'add_part refuses a document from another job');
+
+  const note = await call(c, 'write_page', { packageId: pkgId, title: 'Personal note', text: '# Hello {{customer.name}}\n\nExcited to build this.', position: 1 });
+  check(!note.error && note.data?.partId && note.data.position === 1, 'write_page adds a one-off Markdown page at position 1');
+
+  const moved = await call(c, 'move_part', { partId: added.data.partId, position: 2 });
+  check(!moved.error && moved.data?.parts[1]?.id === added.data.partId && moved.data.parts[0]?.id === note.data.partId, 'move_part moves a part to its 1-based position');
+
+  const removed = await call(c, 'remove_part', { partId: added.data.partId });
+  check(!removed.error && removed.data?.removed === added.data.partId && !removed.data.parts.some((p: { id: string }) => p.id === added.data.partId), 'remove_part removes the part from the draft');
+
+  // download_pdf forwards layout and packageId cleanly to /api/pdf
+  const mockAsk: AskPdf = async (body) => {
+    pdfRequests.push(body);
+    return { url: 'http://app.test/object/sign/mock', pages: 3, bytes: 1234, sha256: 'abc', name: 'mock.pdf', fileId: 'pdf-abc', warnings: [] };
+  };
+  const cPdf = await connect(st, { ask: mockAsk });
+  const dlLayout = await call(cPdf, 'download_pdf', { kind: 'proposal', document: proposal.number, layout: 'proposal-contract' });
+  const dlPkg = await call(cPdf, 'download_pdf', { packageId: pkgId });
+  check(!dlLayout.error && pdfRequests[0]?.layout === 'proposal-contract' && (pdfRequests[0]?.document as { id: string })?.id === proposal.id, 'download_pdf with layout forwards { document, layout } to /api/pdf');
+  check(!dlPkg.error && Array.isArray(pdfRequests[1]?.parts) && (pdfRequests[1]?.parts as unknown[]).length === 5 && pdfRequests[1]?.name === composed.data.name, 'download_pdf with packageId forwards the draft package parts and name to /api/pdf');
+
+  // mark_sent: refuses invalid package before asking; asks first without changing anything; confirmed marks sent and moves proposal to Sent
+  const emptyPkg = await call(c, 'compose', { jobId: proposal.jobId, name: 'Empty draft', parts: [] });
+  check((await call(c, 'mark_sent', { packageId: emptyPkg.data.id })).error.includes('no parts'), 'mark_sent refuses an empty package before asking');
+  const askSend = await call(c, 'mark_sent', { packageId: pkgId });
+  check(
+    askSend.data?.needsConfirmation && askSend.data.change.includes(composed.data.name) && askSend.data.change.includes(`Proposal ${proposal.number}`)
+    && st.db.budgets.find((b) => b.id === proposal.id)?.status === 'Draft'
+    && (st.db as PkgDb).packages.find((p) => p.id === pkgId)?.status === 'Draft',
+    `mark_sent without confirmation asks first (naming the package, recipient and proposal status change) and changes nothing ("${askSend.data?.change}")`,
+  );
+  const sentRes = await call(c, 'mark_sent', { packageId: pkgId, confirmed: true });
+  check(
+    !sentRes.error && sentRes.data?.status === 'Sent'
+    && st.db.budgets.find((b) => b.id === proposal.id)?.status === 'Sent'
+    && (st.db as PkgDb).packages.find((p) => p.id === pkgId)?.status === 'Sent',
+    'mark_sent with confirmed: true locks the package and moves the draft proposal to Sent',
+  );
+  check(fake.history.some((h) => h.record_id === pkgId && h.context?.tool === 'mark_sent' && h.description.startsWith('Sent ')), 'mark_sent records one history change with tool mark_sent');
+  check((await call(c, 'add_part', { packageId: pkgId, part: { page: 'terms' } })).error.includes('was sent'), 'a sent package refuses add_part');
+  check((await call(c, 'mark_sent', { packageId: pkgId, confirmed: true })).error.includes('was sent'), 'a sent package cannot be marked sent again');
+  check((await call(cPdf, 'download_pdf', { packageId: pkgId })).error.includes('already sent'), 'download_pdf refuses a sent package by packageId, pointing to its page');
+  const sentList = await call(c, 'list_packages', { jobId: proposal.jobId, status: 'Sent' });
+  check(sentList.data?.packages.some((p: { id: string; sent?: { at: string } }) => p.id === pkgId && !!p.sent?.at), 'list_packages filters Sent packages with sent details');
+
+  // With Documents on and Bids off, composing a bid package is refused
+  const bidPkg = (st.db as unknown as BidsDb).bidPackages[0];
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true });
+  const noBidsClient = await connect(st);
+  const refusedBidAbout = await call(noBidsClient, 'compose', { for: { kind: 'bid-package', id: bidPkg.id } });
+  const refusedBidPart = await call(noBidsClient, 'compose', { jobId: bidPkg.jobId, parts: [{ document: { kind: 'bid-package', id: bidPkg.id } }] });
+  check(refusedBidAbout.error.includes('No feature') && refusedBidPart.error.includes('No feature'), 'with Documents on and Bids off, composing a bid package is refused');
+  await call(noBidsClient, 'set_plugin', { pluginId: 'buildtrack.bids', on: true, confirmed: true });
 }
 
 // ── The current protocol (2026-07-28) as well as the older one used above ─────────────────

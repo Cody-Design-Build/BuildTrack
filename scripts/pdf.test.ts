@@ -889,6 +889,62 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   await run('delete_bundle_version', { version: draft, confirmed: true });
   const left = await run('list_bundle_files', {});
   check(left.data?.active === 'Standard' && !left.data.versions.some((v: { note: string }) => v.note === 'Pink headings' || v.note === 'Changed pages/terms.md'), 'the drafts are deleted, and documents still use Standard');
+
+  // ---- Agents compose, download_pdf (layout and draft package) and mark_sent (freezing snapshot + per-recipient PDFs) ----
+  {
+    const { readSnapshot } = await import('../src/plugins/documents/snapshot');
+    const draftProp = db.budgets.find((b) => b.status === 'Draft' && b.kind === 'Proposal')!;
+
+    // download_pdf with a layout
+    const layoutDl = await run('download_pdf', { kind: 'proposal', document: draftProp.number, layout: 'proposal-contract' });
+    const layoutBytes = layoutDl.data?.url ? new Uint8Array(await (await fetch(layoutDl.data.url)).arrayBuffer()) : undefined;
+    check(!layoutDl.error && layoutBytes && Buffer.from(layoutBytes.subarray(0, 5)).toString() === '%PDF-' && layoutDl.data.pages >= 3 && (pdfText(layoutBytes) ?? '').includes(draftProp.number),
+      `download_pdf with layout "proposal-contract" returns a ${layoutDl.data?.pages}-page PDF`, layoutDl.error);
+
+    // compose a draft package, add a one-off note first, download_pdf({ packageId })
+    const composed = await run('compose', { for: { kind: 'proposal', id: draftProp.number }, parts: [{ document: 'this' }] });
+    const pkgId = composed.data?.id as string;
+    const noteText = 'Special skylight timing confirmed on walkthrough.';
+    const note = await run('write_page', { packageId: pkgId, title: 'Cover note', text: `# Cover note\n\n${noteText}`, position: 1 });
+    const pkgDl = await run('download_pdf', { packageId: pkgId });
+    const pkgBytes = pkgDl.data?.url ? new Uint8Array(await (await fetch(pkgDl.data.url)).arrayBuffer()) : undefined;
+    const pkgTxt = pkgBytes ? pdfText(pkgBytes) ?? '' : '';
+    check(!composed.error && !note.error && !pkgDl.error && pkgBytes && Buffer.from(pkgBytes.subarray(0, 5)).toString() === '%PDF-' && pkgTxt.includes(noteText) && pkgTxt.includes(draftProp.number) && /Page 1 of/.test(pkgTxt),
+      `download_pdf({ packageId }) downloads the draft package (${pkgDl.data?.pages} pages) with the one-off note and page numbers`, composed.error || note.error || pkgDl.error || pkgTxt.slice(0, 200));
+
+    // mark_sent freezes the snapshot JSON and recipient PDF into storage, locks the package and moves the proposal to Sent
+    const sent = await run('mark_sent', { packageId: pkgId, confirmed: true });
+    const pkgRow = fake.of(A.id).find((r) => r.collection === 'packages' && r.id === pkgId)?.data as { status?: string; sent?: { bundle: string; snapshot: { fileId: string }; copies: { to: string; pdf?: { fileId: string } }[] } } | undefined;
+    const propRow = fake.of(A.id).find((r) => r.collection === 'budgets' && r.id === draftProp.id)?.data as { status?: string } | undefined;
+    const snapObj = pkgRow?.sent ? fake.objects.get(`files/${A.id}/${pkgRow.sent.snapshot.fileId}`) : undefined;
+    const snapParsed = snapObj ? readSnapshot(new TextDecoder().decode(snapObj.bytes)) : 'missing';
+    const copyPdfId = pkgRow?.sent?.copies[0]?.pdf?.fileId;
+    const copyObj = copyPdfId ? fake.objects.get(`files/${A.id}/${copyPdfId}`) : undefined;
+    const copyTxt = copyObj ? pdfText(copyObj.bytes) ?? '' : '';
+    check(
+      !sent.error && pkgRow?.status === 'Sent' && propRow?.status === 'Sent'
+      && typeof snapParsed !== 'string' && snapParsed.parts.length === 2 && snapParsed.copies.length === 1
+      && 'text' in snapParsed.parts[0] && snapParsed.parts[0].text.includes(noteText)
+      && copyObj && copyPdfId?.startsWith('pdf-') && copyTxt.includes(noteText) && copyTxt.includes(draftProp.number),
+      `mark_sent freezes the snapshot (${pkgRow?.sent?.snapshot.fileId}) and recipient PDF (${copyPdfId?.slice(0, 14)}…) in storage and moves Proposal ${draftProp.number} to Sent`,
+      sent.error || (typeof snapParsed === 'string' ? snapParsed : copyTxt.slice(0, 200)),
+    );
+
+    // bid package to two vendors: mark_sent freezes two distinct per-vendor PDFs
+    const [v1, v2] = ['v3', 'v8'].map((id) => db.accounts.find((a) => a.id === id)!);
+    const bidDraft = await run('compose', { for: { kind: 'bid-package', id: 'bp-j7-3' }, to: [v1.id, v2.id], parts: [{ page: 'cover-letter' }, { document: 'this' }] });
+    const bidSent = await run('mark_sent', { packageId: bidDraft.data?.id, confirmed: true });
+    const bidPkgRow = fake.of(A.id).find((r) => r.collection === 'packages' && r.id === bidDraft.data?.id)?.data as { sent?: { copies: { to: string; pdf?: { fileId: string } }[] } } | undefined;
+    const [c1, c2] = bidPkgRow?.sent?.copies ?? [];
+    const t1 = c1?.pdf ? pdfText(fake.objects.get(`files/${A.id}/${c1.pdf.fileId}`)!.bytes) ?? '' : '';
+    const t2 = c2?.pdf ? pdfText(fake.objects.get(`files/${A.id}/${c2.pdf.fileId}`)!.bytes) ?? '' : '';
+    check(
+      !bidDraft.error && !bidSent.error && c1?.pdf && c2?.pdf && c1.pdf.fileId !== c2.pdf.fileId
+      && t1.includes(v1.name) && !t1.includes(v2.name) && t2.includes(v2.name) && !t2.includes(v1.name),
+      `mark_sent for a bid package to two vendors freezes two distinct PDFs (${v1.name} vs ${v2.name})`,
+      bidDraft.error || bidSent.error,
+    );
+  }
   await client.close();
   server.close();
 }
