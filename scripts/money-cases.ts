@@ -126,8 +126,23 @@ export function continueJobs(db: Db): Db {
   return d;
 }
 
-/** A fingerprint of every figure shown for `db` (scripts/printed-figures.ts), by where it's shown. */
+/** A fingerprint of every figure shown for `db` (scripts/printed-figures.ts), by where it's shown, with the clock pinned to TODAY. */
 export async function fingerprints(db: Db): Promise<Record<string, string>> {
-  const all = [...(await everyDocument(db, TODAY)), ...(await everyToolResult(db))];
-  return Object.fromEntries(all.map((f) => [f.key, createHash('sha256').update(JSON.stringify(f.figures)).digest('hex').slice(0, 16)]));
+  const RealDate = globalThis.Date;
+  const fixed = new RealDate(`${TODAY}T12:00:00Z`).getTime();
+  class PinnedDate extends RealDate {
+    constructor(...args: unknown[]) {
+      super(...(args.length ? (args as [string | number]) : [fixed]));
+    }
+    static override now() {
+      return fixed;
+    }
+  }
+  globalThis.Date = PinnedDate as DateConstructor;
+  try {
+    const all = [...(await everyDocument(db, TODAY)), ...(await everyToolResult(db))];
+    return Object.fromEntries(all.map((f) => [f.key, createHash('sha256').update(JSON.stringify(f.figures)).digest('hex').slice(0, 16)]));
+  } finally {
+    globalThis.Date = RealDate;
+  }
 }
