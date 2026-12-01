@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -177,6 +177,24 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.beginAuthHandoff, () => handlers.beginAuthHandoff());
   ipcMain.handle(DESKTOP_CHANNELS.finishAuthHandoff, (_event, input) =>
     handlers.finishAuthHandoff(input),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
+  ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
+  ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
+    handlers.removeLocalRoot(rootId),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.listLocalDir, (_event, input) => handlers.listLocalDir(input));
+  ipcMain.handle(DESKTOP_CHANNELS.readLocalFilePreview, (_event, filePath) =>
+    handlers.readLocalFilePreview(filePath),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.readLocalFileBytes, (_event, filePath) =>
+    handlers.readLocalFileBytes(filePath),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.openLocalPath, (_event, targetPath) =>
+    handlers.openLocalPath(targetPath),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.revealLocalPath, (_event, targetPath) =>
+    handlers.revealLocalPath(targetPath),
   );
 }
 
@@ -911,6 +929,30 @@ app.whenReady().then(async () => {
           activeAuthHandoff = null;
         }
       }
+    },
+
+    async onPickLocalFolder() {
+      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const res = parent
+        ? await dialog.showOpenDialog(parent, {
+            title: 'Choose a folder to watch in BuildTrack Local Files',
+            properties: ['openDirectory'],
+          })
+        : await dialog.showOpenDialog({
+            title: 'Choose a folder to watch in BuildTrack Local Files',
+            properties: ['openDirectory'],
+          });
+      if (res.canceled || res.filePaths.length === 0) return null;
+      return res.filePaths[0];
+    },
+
+    async onOpenLocalPath(resolvedPath) {
+      const err = await shell.openPath(resolvedPath);
+      if (err) throw new Error(err);
+    },
+
+    async onRevealLocalPath(resolvedPath) {
+      shell.showItemInFolder(resolvedPath);
     },
   };
 

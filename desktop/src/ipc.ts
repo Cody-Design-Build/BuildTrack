@@ -20,8 +20,13 @@ import {
   type LinkThreadRecordInput,
   type ListCandidateThreadsInput,
   type ListLinkedThreadsInput,
+  type ListLocalDirInput,
   type ListThreadsOptions,
   type ListTriageOptions,
+  type LocalDirListing,
+  type LocalFileBytesResult,
+  type LocalFilePreview,
+  type LocalFileRoot,
   type LocalMailMessage,
   type LocalMailRule,
   type LocalMailThread,
@@ -34,6 +39,8 @@ import {
   type MailSyncNowResult,
   type MailSyncProgress,
   type MirrorSyncNowResult,
+  type PickLocalRootResult,
+  type RemoveLocalRootResult,
   type SendReplyInput,
   type SendReplyResult,
   type SetGmailConfigInput,
@@ -43,6 +50,16 @@ import {
   type TriageStatus,
 } from '../../src/desktop';
 import type { LocalDb } from './db';
+import {
+  buildLocalRoots,
+  listLocalDirectory,
+  LOCAL_FILE_ROOTS_KEY,
+  LOCAL_MIRROR_HIDDEN_KEY,
+  parseWatchedRoots,
+  readLocalFileBytes,
+  readLocalFilePreview,
+  resolveAllowedPath,
+} from './local-files';
 import { applyRuleRetroactively } from './mail/rules';
 
 export { DESKTOP_CHANNELS };
@@ -101,6 +118,9 @@ export interface CreateIpcOptions {
   onPushDbSnapshot?: (snapshot: DbSnapshotInput) => Promise<{ ok: true }>;
   onBeginAuthHandoff?: () => Promise<DesktopAuthHandoffStart> | DesktopAuthHandoffStart;
   onFinishAuthHandoff?: (input: DesktopAuthHandoffInput) => Promise<DesktopAuthHandoffResult>;
+  onPickLocalFolder?: () => Promise<string | null>;
+  onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
+  onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
 }
 
 export function isAllowedExternalUrl(rawUrl: string): boolean {
@@ -703,6 +723,138 @@ export function createIpcHandlers(
         throw new Error('Desktop auth handoff is not configured in this desktop runtime.');
       }
       return await hooks.onFinishAuthHandoff(input);
+    },
+
+    async listLocalRoots(): Promise<LocalFileRoot[]> {
+      const watched = parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY));
+      const mirrorHidden = db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1';
+      return buildLocalRoots(db.getSetting(WORKSPACE_PATH_KEY), watched, mirrorHidden);
+    },
+
+    async pickAndAddLocalRoot(): Promise<PickLocalRootResult> {
+      const getRoots = () =>
+        buildLocalRoots(
+          db.getSetting(WORKSPACE_PATH_KEY),
+          parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+          db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+        );
+      if (!hooks?.onPickLocalFolder) {
+        throw new Error('Folder picker is not available in this desktop runtime.');
+      }
+      const picked = await hooks.onPickLocalFolder();
+      if (!picked) {
+        return { canceled: true, roots: await getRoots() };
+      }
+      const normalized = normalize(picked.trim());
+      if (!isAbsolute(normalized) || normalized.includes('\0')) {
+        throw new IpcValidationError('Selected folder must be an absolute path');
+      }
+      const ws = db.getSetting(WORKSPACE_PATH_KEY);
+      if (ws && normalize(ws) === normalized) {
+        db.setSetting(LOCAL_MIRROR_HIDDEN_KEY, '0');
+        const roots = await getRoots();
+        return { canceled: false, root: roots.find((r) => r.id === 'mirror'), roots };
+      }
+      const existing = parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY));
+      const already = existing.find((r) => normalize(r.path) === normalized);
+      if (!already) {
+        const { basename, resolve: resolvePath } = await import('node:path');
+        const { watchedRootId } = await import('./local-files');
+        const abs = resolvePath(normalized);
+        existing.push({
+          id: watchedRootId(abs),
+          label: basename(abs) || abs,
+          path: abs,
+        });
+        db.setSetting(LOCAL_FILE_ROOTS_KEY, JSON.stringify(existing));
+      }
+      const roots = await getRoots();
+      const root = roots.find((r) => normalize(r.path) === normalized);
+      return { canceled: false, root, roots };
+    },
+
+    async removeLocalRoot(rawRootId: unknown): Promise<RemoveLocalRootResult> {
+      const rootId = assertNonEmptyString(rawRootId, 'rootId');
+      if (rootId === 'mirror') {
+        db.setSetting(LOCAL_MIRROR_HIDDEN_KEY, '1');
+      } else {
+        const existing = parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY));
+        const next = existing.filter((r) => r.id !== rootId);
+        db.setSetting(LOCAL_FILE_ROOTS_KEY, JSON.stringify(next));
+      }
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      return { ok: true, roots };
+    },
+
+    async listLocalDir(rawInput: unknown): Promise<LocalDirListing> {
+      if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+        throw new IpcValidationError('listLocalDir input must be an object');
+      }
+      const obj = rawInput as Record<string, unknown>;
+      const dirPath = assertNonEmptyString(obj.dirPath, 'dirPath');
+      if (obj.showHidden !== undefined && typeof obj.showHidden !== 'boolean') {
+        throw new IpcValidationError('showHidden must be a boolean');
+      }
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      return listLocalDirectory(dirPath, roots, { showHidden: obj.showHidden === true });
+    },
+
+    async readLocalFilePreview(rawFilePath: unknown): Promise<LocalFilePreview> {
+      const filePath = assertNonEmptyString(rawFilePath, 'filePath');
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      return readLocalFilePreview(filePath, roots);
+    },
+
+    async readLocalFileBytes(rawFilePath: unknown): Promise<LocalFileBytesResult> {
+      const filePath = assertNonEmptyString(rawFilePath, 'filePath');
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      return readLocalFileBytes(filePath, roots);
+    },
+
+    async openLocalPath(rawTargetPath: unknown): Promise<{ ok: true }> {
+      const targetPath = assertNonEmptyString(rawTargetPath, 'targetPath');
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      const resolved = await resolveAllowedPath(targetPath, roots);
+      if (!hooks?.onOpenLocalPath) {
+        throw new Error('Open local path is not available in this desktop runtime.');
+      }
+      await hooks.onOpenLocalPath(resolved.realPath);
+      return { ok: true };
+    },
+
+    async revealLocalPath(rawTargetPath: unknown): Promise<{ ok: true }> {
+      const targetPath = assertNonEmptyString(rawTargetPath, 'targetPath');
+      const roots = await buildLocalRoots(
+        db.getSetting(WORKSPACE_PATH_KEY),
+        parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY)),
+        db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
+      );
+      const resolved = await resolveAllowedPath(targetPath, roots);
+      if (!hooks?.onRevealLocalPath) {
+        throw new Error('Reveal local path is not available in this desktop runtime.');
+      }
+      await hooks.onRevealLocalPath(resolved.realPath);
+      return { ok: true };
     },
   };
 }

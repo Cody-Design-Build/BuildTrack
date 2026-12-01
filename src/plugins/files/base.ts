@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { unlinkParty } from './files';
+import { standaloneStoredFileIds, unlinkParty } from './files';
 import { sampleFiles } from './sample';
 import type { FilesDb } from './types';
 
@@ -23,6 +23,7 @@ export default definePluginBase<FilesDb>({
     { key: 'folderIgnores', label: 'ignored folder check findings', one: 'ignored folder check finding', what: "What the job folder check was told to leave as it is, such as a loose file or a job that doesn't need a folder", after: 'recordFolders' },
   ],
   removeParty: (d, id) => unlinkParty(d, id),
+  filesInUse: (d) => standaloneStoredFileIds(d),
   skills: [
     {
       name: 'files-and-tags',
