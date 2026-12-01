@@ -15,8 +15,32 @@ permissions:
   contents: write
 
 jobs:
+  bundles:
+    name: Build web & desktop JS bundles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies & build bundles
+        run: |
+          npm ci
+          npm run build
+          node desktop/build.mjs
+      - name: Upload JS bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-bundles
+          path: |
+            dist/**
+            desktop/dist/**
+          if-no-files-found: error
+
   build:
-    name: Build (${{ matrix.label }})
+    name: Package (${{ matrix.label }})
+    needs: bundles
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -39,19 +63,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - name: Install root dependencies & build web bundle
-        run: |
-          npm ci
-          npm run build
-      - name: Install desktop dependencies & build Electron app
+      - name: Download JS bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-bundles
+          path: .
+      - name: Install desktop packager & build installers
         working-directory: desktop
         run: |
           npm install
-          npm run build
-      - name: Package installers
-        working-directory: desktop
-        run: npx electron-builder ${{ matrix.builder_args }} --publish never
+          npx electron-builder ${{ matrix.builder_args }} --publish never
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
