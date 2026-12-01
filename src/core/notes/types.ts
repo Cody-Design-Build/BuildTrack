@@ -9,7 +9,7 @@ export interface RecordRef {
   id: string;
 }
 
-export const NOTE_KINDS = ['note', 'call', 'email', 'meeting', 'site visit', 'decision'] as const;
+export const NOTE_KINDS = ['note', 'call', 'email', 'sms', 'meeting', 'site visit', 'decision'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 /**
@@ -25,7 +25,7 @@ export interface Note {
   author: string; // team member id
   byAgent?: boolean; // written by an agent on the author's behalf
   body: string; // markdown
-  source?: { kind: 'email' | 'file' | 'link'; ref: string; label?: string }; // a link back, never a copy of an email
+  source?: { kind: 'email' | 'sms' | 'file' | 'link'; ref: string; label?: string }; // a link back, never a copy of an email
   decision?: { status: 'proposed' | 'decided' | 'reversed'; decidedBy?: string };
   created: string;
   updated: string;

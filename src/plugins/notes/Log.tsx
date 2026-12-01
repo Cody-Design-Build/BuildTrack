@@ -3,7 +3,7 @@
 // job and as a section on a person's or company's page; a document's page gets a small one (DocLog).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, FileText, Gavel, HardHat, Mail, Pencil, Phone, StickyNote, Trash2, Users, type LucideIcon } from 'lucide-react';
+import { Bot, FileText, Gavel, HardHat, Mail, MessageSquare, Pencil, Phone, StickyNote, Trash2, Users, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
@@ -22,13 +22,13 @@ import { kindLabel, NoteForm } from './NoteForm';
 import { linkOf, useNotable } from '../../notable';
 import { AboutCard } from './About';
 
-const KIND_ICON: Record<NoteKind, LucideIcon> = { note: StickyNote, call: Phone, email: Mail, meeting: Users, 'site visit': HardHat, decision: Gavel };
+const KIND_ICON: Record<NoteKind, LucideIcon> = { note: StickyNote, call: Phone, email: Mail, sms: MessageSquare, meeting: Users, 'site visit': HardHat, decision: Gavel };
 const DECISION_TONE = { proposed: STATUS_TONE.pending, decided: STATUS_TONE.done, reversed: STATUS_TONE.void };
 const SHOW: LogShow[] = ['all', ...NOTE_KINDS, 'activity'];
 /** Entries drawn at first, and added by each "Show older": on a record's Log, and on a document's page. */
 const PAGE = 50;
 const DOC_PAGE = 5;
-const showLabel = (s: LogShow) => (s === 'all' ? 'Everything' : s === 'activity' ? 'Activity' : `${kindLabel(s)}s`);
+const showLabel = (s: LogShow) => (s === 'all' ? 'Everything' : s === 'activity' ? 'Activity' : s === 'sms' ? 'SMS' : `${kindLabel(s)}s`);
 
 /** The Log of one record (a job, person or company): entry box, filters and timeline. */
 export function Log({ about }: { about: RecordRef }) {
@@ -134,7 +134,7 @@ function Source({ source }: { source: NonNullable<Note['source']> }) {
   const web = /^https?:\/\//i.test(source.ref);
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-      {source.kind === 'email' ? <Mail className="size-3" aria-hidden /> : <FileText className="size-3" aria-hidden />}
+      {source.kind === 'email' ? <Mail className="size-3" aria-hidden /> : source.kind === 'sms' ? <MessageSquare className="size-3" aria-hidden /> : <FileText className="size-3" aria-hidden />}
       <span>Source:</span>
       {web ? <a href={source.ref} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2">{label}</a> : <span className="text-foreground">{label}</span>}
     </p>

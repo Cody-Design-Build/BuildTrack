@@ -9,7 +9,7 @@ import type { Activity, Db } from '../../data';
 import { addDays, meOf, round2, todayYmd, uid } from '../../model';
 import { notableOf } from '../../seed';
 import { labelOf } from '../../core/history/describe';
-import { aboutId, aboutWriter, liveLinks, notesAbout, putAbout, putNote, recordOf, sameRef, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../../core/notes/notes';
+import { aboutId, aboutWriter, liveLinks, notesAbout, putAbout, putNote, recordOf, sameRef, whyNotAbout, whyNotDecide, whyNotDuplicateSource, whyNotNote, type NoteInput } from '../../core/notes/notes';
 import { NOTE_KINDS, type About, type Notable, type Note, type RecordRef } from '../../core/notes/types';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobRollup } from '../../core/money-in/budgets';
@@ -220,8 +220,8 @@ export default {
         date: DAY.optional().describe('When it happened (default today)'),
         body: z.string().describe('One fact, in plain words (markdown)'),
         source: z.object({
-          kind: z.enum(['email', 'file', 'link']),
-          ref: z.string().min(1).describe("The email's id or link, the file, or the web address"),
+          kind: z.enum(['email', 'sms', 'file', 'link']),
+          ref: z.string().min(1).describe("The email's or message's id or link, the file, or the web address"),
           label: z.string().optional().describe('e.g. "Email from Ana Mendes, Nov 25"'),
         }).optional().describe('Where this came from'),
         toldBy: z.string().min(1).optional().describe('The person who told you this, when there is no source; added to the text as "Told to me by …"'),
@@ -248,6 +248,7 @@ export default {
         };
         refuseIf(whyNotNote(db, notable, input));
         refuseIf(whyNotDecide(input, true));
+        refuseIf(whyNotDuplicateSource(db, input, input.id));
         const next = putNote(db, notable, input);
         const note = next.notes.find((n) => n.id === input.id)!;
         await ctx.save(next, { description: `Logged ${aKind(note.kind)} on ${namesFor(db, notable, input.about)}` });

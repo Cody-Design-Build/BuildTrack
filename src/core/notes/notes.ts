@@ -89,15 +89,34 @@ export function whyNotDecide(note: Pick<Note, 'decision' | 'source'>, byAgent: b
   return '';
 }
 
+export function findBySourceRef(db: Db, ref: string): Note | undefined {
+  const key = ref.trim();
+  if (!key) return undefined;
+  return db.notes.find((n) => (n.source?.ref ?? '').trim() === key);
+}
+
+/**
+ * Why this note's source.ref can't be saved ('' when allowed): refuses when another note already
+ * has the same trimmed non-empty source.ref. Pass the note's id as `ignoreId` when editing it.
+ */
+export function whyNotDuplicateSource(db: Db, note: Pick<Note, 'source'>, ignoreId?: string): string {
+  const key = note.source?.ref?.trim() ?? '';
+  if (!key) return '';
+  const existing = db.notes.find((n) => n.id !== ignoreId && (n.source?.ref ?? '').trim() === key);
+  if (!existing) return '';
+  return `A note with source "${key}" already exists (${existing.id}, ${existing.date}).`;
+}
+
 /** A note to add: everything but what putNote fills in. */
 export type NoteInput = Omit<Note, 'id' | 'created' | 'updated'> & { id?: string };
 
 /**
  * Adds a note, also linked to the job and party of each record it's on (rollUp). Saving it again
- * with the same id replaces it. Leaves the data unchanged when whyNotNote or whyNotDecide refuses.
+ * with the same id replaces it. Leaves the data unchanged when whyNotNote, whyNotDecide or
+ * whyNotDuplicateSource refuses.
  */
 export function putNote(db: Db, notable: Notable[], input: NoteInput): Db {
-  if (whyNotNote(db, notable, input) || whyNotDecide(input, !!input.byAgent)) return db;
+  if (whyNotNote(db, notable, input) || whyNotDecide(input, !!input.byAgent) || whyNotDuplicateSource(db, input, input.id)) return db;
   const t = localIso();
   const old = input.id ? db.notes.find((n) => n.id === input.id) : undefined;
   const note: Note = { ...input, id: input.id ?? uid('n'), about: rollUp(db, notable, input.about), created: old?.created ?? t, updated: t };
@@ -111,7 +130,7 @@ export function editNote(db: Db, notable: Notable[], id: string, changes: NoteCh
   const old = db.notes.find((n) => n.id === id);
   if (!old) return db;
   const next: Note = { ...old, ...changes, updated: localIso() };
-  if (whyNotNote(db, notable, next, old) || whyNotDecide(next, byAgent, old)) return db;
+  if (whyNotNote(db, notable, next, old) || whyNotDecide(next, byAgent, old) || whyNotDuplicateSource(db, next, id)) return db;
   if (changes.about) next.about = rollUp(db, notable, changes.about);
   return { ...db, notes: db.notes.map((n) => (n === old ? next : n)) };
 }
