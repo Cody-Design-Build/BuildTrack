@@ -1,0 +1,123 @@
+export type TriageResolution = 'approved' | 'dismissed';
+export type TriageStatus = 'pending' | TriageResolution;
+
+export type TriageActionKind =
+  | 'create_task'
+  | 'update_task'
+  | 'link_thread'
+  | 'log_note'
+  | 'create_bill'
+  | 'flag_change_order'
+  | 'attach_file'
+  | 'other';
+
+export type MailDirection = 'inbound' | 'outbound';
+
+export interface LocalMailAttachment {
+  name: string;
+  contentType?: string;
+  size?: number;
+  sha256?: string;
+  localPath?: string;
+}
+
+export interface LocalMailAccount {
+  id: string;
+  provider: string;
+  email: string;
+  syncCursor: string | null;
+  updatedAt: string;
+}
+
+export interface LocalMailThread {
+  threadId: string;
+  accountId: string;
+  subject: string;
+  lastDate: string;
+  linkedProjectId: string | null;
+  linkedJobId: string | null;
+  ignored: boolean;
+}
+
+export interface LocalMailMessage {
+  messageId: string;
+  sourceRef: string;
+  threadId: string;
+  accountId: string;
+  fromAddr: string;
+  toAddrs: string[];
+  ccAddrs: string[];
+  date: string;
+  direction: MailDirection;
+  snippet: string;
+  bodyText: string;
+  attachments: LocalMailAttachment[];
+}
+
+export interface LocalTriageItem {
+  id: string;
+  status: TriageStatus;
+  proposedBy: string;
+  messageId: string;
+  sourceRef: string;
+  kind: TriageActionKind;
+  target: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  rationale: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ListTriageOptions {
+  status?: TriageStatus;
+  limit?: number;
+}
+
+export interface ListThreadsOptions {
+  accountId?: string;
+  linkedJobId?: string;
+  linkedProjectId?: string;
+  includeIgnored?: boolean;
+  limit?: number;
+}
+
+export interface DesktopStatus {
+  desktop: true;
+  version: string;
+  platform: string;
+  dbPath: string;
+  workspacePath: string | null;
+  pendingTriageCount: number;
+}
+
+export interface DesktopBridge {
+  ping(): Promise<{ ok: true; version: string }>;
+  getStatus(): Promise<DesktopStatus>;
+  getWorkspacePath(): Promise<string | null>;
+  setWorkspacePath(path: string): Promise<{ workspacePath: string }>;
+  listTriage(options?: ListTriageOptions): Promise<LocalTriageItem[]>;
+  resolveTriage(id: string, resolution: TriageResolution): Promise<LocalTriageItem>;
+  listThreads(options?: ListThreadsOptions): Promise<LocalMailThread[]>;
+  getThreadMessages(threadId: string): Promise<LocalMailMessage[]>;
+}
+
+export const DESKTOP_CHANNELS = {
+  ping: 'buildtrack:ping',
+  getStatus: 'buildtrack:get-status',
+  getWorkspacePath: 'buildtrack:get-workspace-path',
+  setWorkspacePath: 'buildtrack:set-workspace-path',
+  listTriage: 'buildtrack:list-triage',
+  resolveTriage: 'buildtrack:resolve-triage',
+  listThreads: 'buildtrack:list-threads',
+  getThreadMessages: 'buildtrack:get-thread-messages',
+} as const;
+
+export function desktop(): DesktopBridge | undefined {
+  const bridge = (globalThis as { buildtrackDesktop?: unknown }).buildtrackDesktop;
+  if (!bridge || typeof bridge !== 'object') return undefined;
+  return bridge as DesktopBridge;
+}
+
+export function isDesktop(): boolean {
+  return desktop() !== undefined;
+}

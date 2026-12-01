@@ -1,0 +1,27 @@
+appId: run.buildtrack.desktop
+productName: BuildTrack
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+  - from: ../dist
+    to: web
+    filter:
+      - "**/*"
+mac:
+  category: public.app-category.business
+  target:
+    - dmg
+    - zip
+linux:
+  category: Office
+  target:
+    - AppImage
+    - deb
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
