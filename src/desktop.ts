@@ -69,6 +69,18 @@ export interface ListLinkedThreadsInput {
   limit?: number;
 }
 
+export interface ListCandidateThreadsInput {
+  collection: MailLinkCollection;
+  recordId: string;
+  limit?: number;
+}
+
+export interface CandidateThreadMatch {
+  thread: LocalMailThread;
+  matchedEmails: string[];
+  candidate: true;
+}
+
 export interface LocalMailAttachment {
   name: string;
   contentType?: string;
@@ -273,6 +285,7 @@ export interface DesktopBridge {
   unlinkThreadRecord(input: LinkThreadRecordInput): Promise<{ ok: true }>;
   listThreadLinks(threadId: string): Promise<LocalThreadLink[]>;
   listLinkedThreadsForRecord(input: ListLinkedThreadsInput): Promise<LocalMailThread[]>;
+  listCandidateThreadsForRecord(input: ListCandidateThreadsInput): Promise<CandidateThreadMatch[]>;
   markThreadTriaged(threadId: string): Promise<LocalMailThread>;
   getMcpInfo(): Promise<DesktopMcpInfo>;
   getImapConfig(): Promise<DesktopImapConfig>;
@@ -306,6 +319,7 @@ export const DESKTOP_CHANNELS = {
   unlinkThreadRecord: 'buildtrack:unlink-thread-record',
   listThreadLinks: 'buildtrack:list-thread-links',
   listLinkedThreadsForRecord: 'buildtrack:list-linked-threads-for-record',
+  listCandidateThreadsForRecord: 'buildtrack:list-candidate-threads-for-record',
   markThreadTriaged: 'buildtrack:mark-thread-triaged',
   getMcpInfo: 'buildtrack:get-mcp-info',
   getImapConfig: 'buildtrack:get-imap-config',

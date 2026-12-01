@@ -3,6 +3,7 @@ import {
   DESKTOP_CHANNELS,
   type AddMailRuleInput,
   type AddMailRuleResult,
+  type CandidateThreadMatch,
   type ConnectImapInput,
   type ConnectImapResult,
   type DbSnapshotInput,
@@ -14,6 +15,7 @@ import {
   type GmailSyncResult,
   type LinkThreadInput,
   type LinkThreadRecordInput,
+  type ListCandidateThreadsInput,
   type ListLinkedThreadsInput,
   type ListThreadsOptions,
   type ListTriageOptions,
@@ -77,6 +79,9 @@ export interface DesktopRuntimeInfo {
 
 export interface CreateIpcOptions {
   onSendReply?: SendReplyHandler;
+  onListCandidateThreadsForRecord?: (
+    input: ListCandidateThreadsInput,
+  ) => Promise<CandidateThreadMatch[]> | CandidateThreadMatch[];
   onGetMcpInfo?: () => Promise<DesktopMcpInfo> | DesktopMcpInfo;
   onGetImapConfig?: () => Promise<DesktopImapConfig> | DesktopImapConfig;
   onTestAndConnectImap?: (input: ConnectImapInput) => Promise<ConnectImapResult>;
@@ -395,6 +400,7 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   unlinkThreadRecord(input: unknown): Promise<{ ok: true }>;
   listThreadLinks(threadId: unknown): Promise<LocalThreadLink[]>;
   listLinkedThreadsForRecord(input: unknown): Promise<LocalMailThread[]>;
+  listCandidateThreadsForRecord(input: unknown): Promise<CandidateThreadMatch[]>;
   markThreadTriaged(threadId: unknown): Promise<LocalMailThread>;
   testAndConnectImap(input: unknown): Promise<ConnectImapResult>;
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
@@ -509,6 +515,14 @@ export function createIpcHandlers(
     async listLinkedThreadsForRecord(rawInput: unknown): Promise<LocalMailThread[]> {
       const input = parseListLinkedThreadsInput(rawInput);
       return db.listLinkedThreadsForRecord(input.collection, input.recordId, input.limit);
+    },
+
+    async listCandidateThreadsForRecord(rawInput: unknown): Promise<CandidateThreadMatch[]> {
+      const input = parseListLinkedThreadsInput(rawInput);
+      if (hooks?.onListCandidateThreadsForRecord) {
+        return await hooks.onListCandidateThreadsForRecord(input);
+      }
+      return [];
     },
 
     async markThreadTriaged(rawThreadId: unknown): Promise<LocalMailThread> {
