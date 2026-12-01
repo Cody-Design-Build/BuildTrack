@@ -1,11 +1,15 @@
 // Settings → Desktop: web visitors get 1-click Desktop installers + teammate share tools;
-// BuildTrack Desktop users manage their local Gmail OAuth connection, ~/BuildTrack/ Markdown
-// mirror folder, and local 127.0.0.1 MCP server for Hermes / Claude Code / Codex.
+// BuildTrack Desktop users connect email privately (IMAP + SMTP default, or optional BYO
+// Google Workspace OAuth), manage their ~/BuildTrack/ Markdown mirror folder, and copy
+// their local 127.0.0.1 MCP server config for Hermes / Claude Code / Codex.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderSync,
@@ -13,13 +17,16 @@ import {
   Mail,
   RefreshCw,
   Server,
+  ShieldCheck,
   Unlink,
 } from 'lucide-react';
 import {
   desktop,
   isDesktop,
   type DesktopGmailConfig,
+  type DesktopImapConfig,
   type DesktopMcpInfo,
+  type MailProviderPreset,
   type MirrorSyncNowResult,
 } from '../desktop';
 import { useStore } from '../store';
@@ -34,6 +41,69 @@ import {
 import { cn } from '@/lib/utils';
 
 type Notice = { kind: 'ok' | 'error'; text: string };
+
+interface ImapPresetSpec {
+  id: MailProviderPreset;
+  label: string;
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+}
+
+const IMAP_PRESETS: readonly ImapPresetSpec[] = [
+  {
+    id: 'gmail',
+    label: 'Gmail / Google Workspace',
+    imapHost: 'imap.gmail.com',
+    imapPort: 993,
+    imapSecure: true,
+    smtpHost: 'smtp.gmail.com',
+    smtpPort: 465,
+    smtpSecure: true,
+  },
+  {
+    id: 'fastmail',
+    label: 'Fastmail',
+    imapHost: 'imap.fastmail.com',
+    imapPort: 993,
+    imapSecure: true,
+    smtpHost: 'smtp.fastmail.com',
+    smtpPort: 465,
+    smtpSecure: true,
+  },
+  {
+    id: 'icloud',
+    label: 'iCloud',
+    imapHost: 'imap.mail.me.com',
+    imapPort: 993,
+    imapSecure: true,
+    smtpHost: 'smtp.mail.me.com',
+    smtpPort: 587,
+    smtpSecure: false,
+  },
+  {
+    id: 'custom',
+    label: 'Custom',
+    imapHost: '',
+    imapPort: 993,
+    imapSecure: true,
+    smtpHost: '',
+    smtpPort: 465,
+    smtpSecure: true,
+  },
+] as const;
+
+const PRESET_BY_ID: Record<MailProviderPreset, ImapPresetSpec> = {
+  gmail: IMAP_PRESETS[0],
+  fastmail: IMAP_PRESETS[1],
+  icloud: IMAP_PRESETS[2],
+  custom: IMAP_PRESETS[3],
+};
+
+const GOOGLE_APP_PASSWORDS_URL = 'https://myaccount.google.com/apppasswords';
 
 function useCopyState() {
   const [copiedKey, setCopiedKey] = useState('');
@@ -59,7 +129,7 @@ function WebDesktopInstall() {
   return (
     <SettingsCard
       title="Install BuildTrack Desktop"
-      note="Run BuildTrack on your computer to sync Gmail privately in local SQLite, keep an up-to-date Markdown mirror of every job and project in ~/BuildTrack/, and expose a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
+      note="Run BuildTrack on your computer to sync email privately in local SQLite, keep an up-to-date Markdown mirror of every job and project in ~/BuildTrack/, and expose a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
     >
       <div className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-2">
@@ -125,7 +195,24 @@ function DesktopRuntimeSettings() {
   const { db } = useStore();
   const { copiedKey, copyText } = useCopyState();
 
-  // Gmail state
+  // Primary IMAP + SMTP state
+  const [imap, setImap] = useState<DesktopImapConfig | null>(null);
+  const [preset, setPreset] = useState<MailProviderPreset>('gmail');
+  const [imapEmail, setImapEmail] = useState('');
+  const [imapUsername, setImapUsername] = useState('');
+  const [imapPassword, setImapPassword] = useState('');
+  const [imapHost, setImapHost] = useState(PRESET_BY_ID.gmail.imapHost);
+  const [imapPort, setImapPort] = useState(String(PRESET_BY_ID.gmail.imapPort));
+  const [imapSecure, setImapSecure] = useState(PRESET_BY_ID.gmail.imapSecure);
+  const [smtpHost, setSmtpHost] = useState(PRESET_BY_ID.gmail.smtpHost);
+  const [smtpPort, setSmtpPort] = useState(String(PRESET_BY_ID.gmail.smtpPort));
+  const [smtpSecure, setSmtpSecure] = useState(PRESET_BY_ID.gmail.smtpSecure);
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
+  const [imapBusy, setImapBusy] = useState(false);
+  const [imapNotice, setImapNotice] = useState<Notice | null>(null);
+
+  // Secondary Gmail OAuth state (collapsed by default unless already connected)
+  const [oauthOpen, setOauthOpen] = useState(false);
   const [gmail, setGmail] = useState<DesktopGmailConfig | null>(null);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
@@ -143,15 +230,32 @@ function DesktopRuntimeSettings() {
   const [showToken, setShowToken] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [mcpInfo, gmailInfo, wsPath] = await Promise.all([
+    const [mcpInfo, imapInfo, gmailInfo, wsPath] = await Promise.all([
       bridge.getMcpInfo().catch(() => ({ running: false, url: null, token: null, port: null })),
+      bridge.getImapConfig().catch(() => null),
       bridge.getGmailConfig().catch(() => null),
       bridge.getWorkspacePath().catch(() => null),
     ]);
     setMcp(mcpInfo);
+    if (imapInfo) {
+      setImap(imapInfo);
+      setPreset(imapInfo.preset);
+      setImapHost(imapInfo.imapHost);
+      setImapPort(String(imapInfo.imapPort));
+      setImapSecure(imapInfo.imapSecure);
+      setSmtpHost(imapInfo.smtpHost);
+      setSmtpPort(String(imapInfo.smtpPort));
+      setSmtpSecure(imapInfo.smtpSecure);
+      if (imapInfo.connectedEmail) setImapEmail(imapInfo.connectedEmail);
+      if (imapInfo.username && imapInfo.username !== imapInfo.connectedEmail) {
+        setImapUsername(imapInfo.username);
+      }
+      if (imapInfo.preset === 'custom') setServerSettingsOpen(true);
+    }
     if (gmailInfo) {
       setGmail(gmailInfo);
       setClientId(gmailInfo.clientId);
+      if (gmailInfo.connectedEmail) setOauthOpen(true);
     }
     if (wsPath) setWorkspacePath(wsPath);
   }, [bridge]);
@@ -159,6 +263,122 @@ function DesktopRuntimeSettings() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const applyPreset = (nextPreset: MailProviderPreset) => {
+    setPreset(nextPreset);
+    if (nextPreset === 'custom') {
+      setServerSettingsOpen(true);
+      return;
+    }
+    const spec = PRESET_BY_ID[nextPreset];
+    setImapHost(spec.imapHost);
+    setImapPort(String(spec.imapPort));
+    setImapSecure(spec.imapSecure);
+    setSmtpHost(spec.smtpHost);
+    setSmtpPort(String(spec.smtpPort));
+    setSmtpSecure(spec.smtpSecure);
+    setServerSettingsOpen(false);
+  };
+
+  const handleImapEmailChange = (value: string) => {
+    setImapEmail(value);
+    const lower = value.trim().toLowerCase();
+    if (
+      (lower.endsWith('@gmail.com') || lower.endsWith('@googlemail.com')) &&
+      (preset === 'gmail' || (!imapHost.trim() && !smtpHost.trim()))
+    ) {
+      const spec = PRESET_BY_ID.gmail;
+      setPreset('gmail');
+      setImapHost(spec.imapHost);
+      setImapPort(String(spec.imapPort));
+      setImapSecure(spec.imapSecure);
+      setSmtpHost(spec.smtpHost);
+      setSmtpPort(String(spec.smtpPort));
+      setSmtpSecure(spec.smtpSecure);
+    }
+  };
+
+  const handleTestAndConnectImap = async () => {
+    const parsedImapPort = Number(imapPort);
+    const parsedSmtpPort = Number(smtpPort);
+    if (!Number.isInteger(parsedImapPort) || parsedImapPort < 1 || parsedImapPort > 65535) {
+      setImapNotice({ kind: 'error', text: 'IMAP port must be a valid number between 1 and 65535.' });
+      return;
+    }
+    if (!Number.isInteger(parsedSmtpPort) || parsedSmtpPort < 1 || parsedSmtpPort > 65535) {
+      setImapNotice({ kind: 'error', text: 'SMTP port must be a valid number between 1 and 65535.' });
+      return;
+    }
+
+    setImapBusy(true);
+    setImapNotice(null);
+    try {
+      const res = await bridge.testAndConnectImap({
+        email: imapEmail.trim(),
+        imapHost: imapHost.trim(),
+        imapPort: parsedImapPort,
+        imapSecure,
+        smtpHost: smtpHost.trim(),
+        smtpPort: parsedSmtpPort,
+        smtpSecure,
+        ...(imapUsername.trim() ? { username: imapUsername.trim() } : {}),
+        password: imapPassword,
+        preset,
+      });
+      setImapPassword('');
+      const refreshed = await bridge.getImapConfig();
+      setImap(refreshed);
+      setImapNotice({
+        kind: 'ok',
+        text: `Connected ${res.email} via IMAP + SMTP${res.sentFolder ? ` (Sent folder: ${res.sentFolder})` : ''} and ran initial sync.`,
+      });
+    } catch (err) {
+      setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setImapBusy(false);
+    }
+  };
+
+  const handleSyncImap = async () => {
+    setImapBusy(true);
+    setImapNotice(null);
+    try {
+      const res = await bridge.syncMailNow();
+      const refreshed = await bridge.getImapConfig();
+      setImap(refreshed);
+      setImapNotice({
+        kind: 'ok',
+        text: `Synced ${res.messagesSynced} message${res.messagesSynced === 1 ? '' : 's'} across ${res.threadsSynced} thread${res.threadsSynced === 1 ? '' : 's'}.`,
+      });
+    } catch (err) {
+      setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setImapBusy(false);
+    }
+  };
+
+  const handleDisconnectImap = async () => {
+    if (
+      !window.confirm(
+        'Disconnect this IMAP + SMTP email account from BuildTrack Desktop? Encrypted credentials will be removed from this computer.',
+      )
+    ) {
+      return;
+    }
+    setImapBusy(true);
+    setImapNotice(null);
+    try {
+      await bridge.disconnectImap();
+      const refreshed = await bridge.getImapConfig();
+      setImap(refreshed);
+      setImapPassword('');
+      setImapNotice({ kind: 'ok', text: 'Disconnected email and cleared local credentials.' });
+    } catch (err) {
+      setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setImapBusy(false);
+    }
+  };
 
   const handleSaveGmailConfig = async () => {
     setGmailBusy(true);
@@ -229,7 +449,7 @@ function DesktopRuntimeSettings() {
   };
 
   const handleDisconnectGmail = async () => {
-    if (!window.confirm('Disconnect Gmail from BuildTrack Desktop? Local tokens will be removed from this computer.')) {
+    if (!window.confirm('Disconnect Gmail OAuth from BuildTrack Desktop? Local tokens will be removed from this computer.')) {
       return;
     }
     setGmailBusy(true);
@@ -238,7 +458,7 @@ function DesktopRuntimeSettings() {
       await bridge.disconnectGmail();
       const refreshed = await bridge.getGmailConfig();
       setGmail(refreshed);
-      setGmailNotice({ kind: 'ok', text: 'Disconnected Gmail and cleared local tokens.' });
+      setGmailNotice({ kind: 'ok', text: 'Disconnected Gmail OAuth and cleared local tokens.' });
     } catch (err) {
       setGmailNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -306,43 +526,53 @@ function DesktopRuntimeSettings() {
       : `${'•'.repeat(24)}${mcp.token.slice(-6)}`
     : '';
 
+  const canConnectImap =
+    !imapBusy &&
+    imapEmail.trim().includes('@') &&
+    imapPassword.trim().length > 0 &&
+    imapHost.trim().length > 0 &&
+    smtpHost.trim().length > 0;
+
   return (
     <>
       <SettingsCard
-        title="Gmail Connection"
-        note="Your Gmail OAuth tokens and synced emails stay strictly on this computer (never synced to Supabase). Create an Internal Desktop App OAuth client in Google Cloud Console with the Gmail API enabled."
+        title="Connect Email (IMAP + SMTP)"
+        note="Connect Gmail, Google Workspace, Fastmail, iCloud, or any IMAP/SMTP mailbox in under 2 minutes — no Google Cloud Console needed. Credentials are encrypted with your OS keychain and synced emails stay strictly on this computer."
       >
         <div className="space-y-4">
-          {gmail?.connectedEmail && (
+          {imap?.connectedEmail && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-2.5">
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
                   <Mail className="size-4 shrink-0 text-primary" />
-                  <span className="truncate">{gmail.connectedEmail}</span>
+                  <span className="truncate">{imap.connectedEmail}</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    IMAP + SMTP
+                  </span>
                   <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--success-strong)]">
                     Connected
                   </span>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  Last synced: {formatTimestamp(gmail.lastSyncedAt)}
-                  {gmail.syncing ? ' · Syncing…' : ''}
+                  Last synced: {formatTimestamp(imap.lastSyncedAt)}
+                  {imap.syncing ? ' · Syncing…' : ''}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={gmailBusy}
-                  onClick={handleSyncGmail}
+                  disabled={imapBusy}
+                  onClick={handleSyncImap}
                 >
-                  <RefreshCw className={cn('size-3.5', gmailBusy && 'animate-spin')} />
+                  <RefreshCw className={cn('size-3.5', imapBusy && 'animate-spin')} />
                   Sync now
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={gmailBusy}
-                  onClick={handleDisconnectGmail}
+                  disabled={imapBusy}
+                  onClick={handleDisconnectImap}
                 >
                   <Unlink className="size-3.5" />
                   Disconnect
@@ -351,71 +581,374 @@ function DesktopRuntimeSettings() {
             </div>
           )}
 
-          <div className="rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
-            <div className="mb-1 font-medium text-foreground">Quick Google Cloud setup (once per company):</div>
-            <ol className="list-decimal space-y-0.5 pl-4">
-              <li>Enable the <span className="text-foreground">Gmail API</span> in Google Cloud Console and set OAuth consent screen to <span className="text-foreground">Internal</span>.</li>
-              <li>Go to <span className="text-foreground">APIs &amp; Services → Credentials → Create Credentials → OAuth client ID</span> and choose <span className="text-foreground">Desktop app</span>.</li>
-              <li>Paste the Client ID (and optional Client Secret) below, then click <span className="text-foreground">Connect Gmail</span>.</li>
-            </ol>
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-muted-foreground">Email provider</div>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Email provider preset">
+              {IMAP_PRESETS.map((item) => {
+                const active = preset === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => applyPreset(item.id)}
+                    className={cn(
+                      'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                      active
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <Field label="Google Desktop OAuth Client ID">
-            <input
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              placeholder="1234567890-abcdef.apps.googleusercontent.com"
-              spellCheck={false}
-            />
-          </Field>
+          {preset === 'gmail' && (
+            <div className="rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-foreground">Quick Gmail / Google Workspace App Password setup:</span>
+                <a
+                  href={GOOGLE_APP_PASSWORDS_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4 hover:opacity-80"
+                >
+                  Open Google App Passwords
+                  <ExternalLink className="size-3" />
+                </a>
+              </div>
+              <ol className="list-decimal space-y-0.5 pl-4">
+                <li>
+                  Ensure <span className="text-foreground">2-Step Verification</span> is enabled on your Google account.
+                </li>
+                <li>
+                  Open{' '}
+                  <a
+                    href={GOOGLE_APP_PASSWORDS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-foreground underline underline-offset-2"
+                  >
+                    myaccount.google.com/apppasswords
+                  </a>{' '}
+                  and generate a 16-character App Password named <span className="text-foreground">BuildTrack</span>.
+                </li>
+                <li>
+                  Paste your email and App Password below, then click <span className="text-foreground">Test &amp; Connect</span>.
+                </li>
+              </ol>
+            </div>
+          )}
 
-          <Field label="Client Secret (optional)">
-            <input
-              type="password"
-              value={clientSecret}
-              onChange={(e) => setClientSecret(e.target.value)}
-              placeholder={
-                gmail?.hasClientSecret
-                  ? 'Stored locally on this computer (leave blank to keep)'
-                  : 'Optional for Google Desktop OAuth clients'
-              }
-              autoComplete="off"
-            />
-          </Field>
+          {preset === 'fastmail' && (
+            <p className="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+              In Fastmail, create an app password under <span className="text-foreground">Settings → Privacy &amp; Security → Integrations → App Passwords</span> with IMAP &amp; SMTP access.
+            </p>
+          )}
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          {preset === 'icloud' && (
+            <p className="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+              In Apple Account, create an app-specific password under <span className="text-foreground">Sign-In and Security → App-Specific Passwords</span>.
+            </p>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Email address">
+              <input
+                type="email"
+                value={imapEmail}
+                onChange={(e) => handleImapEmailChange(e.target.value)}
+                placeholder="you@company.com"
+                spellCheck={false}
+                autoComplete="email"
+              />
+            </Field>
+
+            <Field label={preset === 'gmail' ? 'App Password' : 'App Password / Password'}>
+              <input
+                type="password"
+                value={imapPassword}
+                onChange={(e) => setImapPassword(e.target.value)}
+                placeholder={
+                  imap?.hasPassword
+                    ? 'Encrypted on this computer (enter to update or reconnect)'
+                    : preset === 'gmail'
+                      ? '16-character Google App Password'
+                      : 'App-specific password'
+                }
+                autoComplete="off"
+              />
+            </Field>
+          </div>
+
+          <div className="rounded-lg border bg-muted/15">
             <button
               type="button"
-              className="btn"
-              disabled={gmailBusy || !clientId.trim()}
-              onClick={handleSaveGmailConfig}
+              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+              aria-expanded={serverSettingsOpen}
+              onClick={() => setServerSettingsOpen((v) => !v)}
             >
-              Save credentials
+              <span className="flex items-center gap-1.5">
+                {serverSettingsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                Server settings
+              </span>
+              <span className="truncate font-mono text-[11px] font-normal">
+                {imapHost || 'IMAP host'}:{imapPort} · {smtpHost || 'SMTP host'}:{smtpPort}
+              </span>
             </button>
+
+            {serverSettingsOpen && (
+              <div className="space-y-3 border-t px-3 py-3">
+                <Field label="Username (optional, defaults to email)">
+                  <input
+                    value={imapUsername}
+                    onChange={(e) => setImapUsername(e.target.value)}
+                    placeholder={imapEmail || 'you@company.com'}
+                    spellCheck={false}
+                  />
+                </Field>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <Field label="IMAP host">
+                      <input
+                        value={imapHost}
+                        onChange={(e) => setImapHost(e.target.value)}
+                        placeholder="imap.gmail.com"
+                        spellCheck={false}
+                        className="font-mono text-xs"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="IMAP port">
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={imapPort}
+                      onChange={(e) => setImapPort(e.target.value)}
+                      className="font-mono text-xs"
+                    />
+                  </Field>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={imapSecure}
+                    onChange={(e) => setImapSecure(e.target.checked)}
+                  />
+                  Use implicit SSL/TLS for IMAP (port 993)
+                </label>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <Field label="SMTP host">
+                      <input
+                        value={smtpHost}
+                        onChange={(e) => setSmtpHost(e.target.value)}
+                        placeholder="smtp.gmail.com"
+                        spellCheck={false}
+                        className="font-mono text-xs"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="SMTP port">
+                    <input
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={smtpPort}
+                      onChange={(e) => setSmtpPort(e.target.value)}
+                      className="font-mono text-xs"
+                    />
+                  </Field>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={smtpSecure}
+                    onChange={(e) => setSmtpSecure(e.target.checked)}
+                  />
+                  Use implicit SSL/TLS for SMTP (port 465; uncheck for STARTTLS on 587)
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <ShieldCheck className="size-3.5 shrink-0" />
+              Verifies both IMAP login and SMTP auth before saving.
+            </span>
             <button
               type="button"
               className="btn primary"
-              disabled={gmailBusy || !clientId.trim()}
-              onClick={handleConnectGmail}
+              disabled={!canConnectImap}
+              onClick={handleTestAndConnectImap}
             >
               <Mail className="size-4" />
-              {gmail?.connectedEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
+              {imapBusy
+                ? 'Testing & connecting…'
+                : imap?.connectedEmail
+                  ? 'Test & Reconnect'
+                  : 'Test & Connect'}
             </button>
           </div>
 
-          {gmailNotice && (
+          {imapNotice && (
             <p
               role="status"
               className={cn(
                 'text-sm',
-                gmailNotice.kind === 'error' ? 'text-destructive' : 'text-[var(--success-strong)]',
+                imapNotice.kind === 'error' ? 'text-destructive' : 'text-[var(--success-strong)]',
               )}
             >
-              {gmailNotice.text}
+              {imapNotice.text}
             </p>
           )}
         </div>
       </SettingsCard>
+
+      <section className="card">
+        <button
+          type="button"
+          className="card-head flex w-full items-center justify-between gap-2 text-left"
+          aria-expanded={oauthOpen}
+          onClick={() => setOauthOpen((v) => !v)}
+        >
+          <div className="flex items-center gap-2">
+            {oauthOpen ? (
+              <ChevronDown className="size-4 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="size-4 text-muted-foreground" />
+            )}
+            <h2>Advanced: Google Workspace OAuth (BYO Desktop Client)</h2>
+          </div>
+          {gmail?.connectedEmail && (
+            <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--success-strong)]">
+              Connected: {gmail.connectedEmail}
+            </span>
+          )}
+        </button>
+
+        {oauthOpen && (
+          <div className="card-body">
+            <p className="form-note mb-4 text-muted-foreground">
+              Optional alternative for Google Workspace organizations with App Passwords disabled. Create an Internal Desktop App OAuth client in a{' '}
+              <span className="font-medium text-foreground">separate Google Cloud project from Supabase sign-in</span>{' '}
+              with the Gmail API enabled. Tokens stay strictly on this computer.
+            </p>
+
+            <div className="space-y-4">
+              {gmail?.connectedEmail && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <Mail className="size-4 shrink-0 text-primary" />
+                      <span className="truncate">{gmail.connectedEmail}</span>
+                      <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--success-strong)]">
+                        Connected
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      Last synced: {formatTimestamp(gmail.lastSyncedAt)}
+                      {gmail.syncing ? ' · Syncing…' : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={gmailBusy}
+                      onClick={handleSyncGmail}
+                    >
+                      <RefreshCw className={cn('size-3.5', gmailBusy && 'animate-spin')} />
+                      Sync now
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={gmailBusy}
+                      onClick={handleDisconnectGmail}
+                    >
+                      <Unlink className="size-3.5" />
+                      Disconnect
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
+                <div className="mb-1 font-medium text-foreground">Google Cloud setup (once per company, separate project from Supabase login):</div>
+                <ol className="list-decimal space-y-0.5 pl-4">
+                  <li>Enable the <span className="text-foreground">Gmail API</span> in Google Cloud Console and set OAuth consent screen to <span className="text-foreground">Internal</span>.</li>
+                  <li>Go to <span className="text-foreground">APIs &amp; Services → Credentials → Create Credentials → OAuth client ID</span> and choose <span className="text-foreground">Desktop app</span>.</li>
+                  <li>Paste the Client ID (and optional Client Secret) below, then click <span className="text-foreground">Connect Gmail</span>.</li>
+                </ol>
+              </div>
+
+              <Field label="Google Desktop OAuth Client ID">
+                <input
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="1234567890-abcdef.apps.googleusercontent.com"
+                  spellCheck={false}
+                />
+              </Field>
+
+              <Field label="Client Secret (optional)">
+                <input
+                  type="password"
+                  value={clientSecret}
+                  onChange={(e) => setClientSecret(e.target.value)}
+                  placeholder={
+                    gmail?.hasClientSecret
+                      ? 'Stored locally on this computer (leave blank to keep)'
+                      : 'Optional for Google Desktop OAuth clients'
+                  }
+                  autoComplete="off"
+                />
+              </Field>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={gmailBusy || !clientId.trim()}
+                  onClick={handleSaveGmailConfig}
+                >
+                  Save credentials
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={gmailBusy || !clientId.trim()}
+                  onClick={handleConnectGmail}
+                >
+                  <Mail className="size-4" />
+                  {gmail?.connectedEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
+                </button>
+              </div>
+
+              {gmailNotice && (
+                <p
+                  role="status"
+                  className={cn(
+                    'text-sm',
+                    gmailNotice.kind === 'error' ? 'text-destructive' : 'text-[var(--success-strong)]',
+                  )}
+                >
+                  {gmailNotice.text}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
 
       <SettingsCard
         title="Local Mirror (~/BuildTrack/)"

@@ -293,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 26, 'DESKTOP_CHANNELS exposes all 26 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 30, 'DESKTOP_CHANNELS exposes all 30 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');

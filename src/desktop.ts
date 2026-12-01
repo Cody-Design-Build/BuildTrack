@@ -179,6 +179,47 @@ export interface DesktopMcpInfo {
   port: number | null;
 }
 
+export type MailProviderPreset = 'gmail' | 'fastmail' | 'icloud' | 'custom';
+
+export interface DesktopImapConfig {
+  connectedEmail: string | null;
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  username: string;
+  preset: MailProviderPreset;
+  hasPassword: boolean;
+  lastSyncedAt: string | null;
+  syncing: boolean;
+}
+
+export interface ConnectImapInput {
+  email: string;
+  imapHost: string;
+  imapPort: number;
+  imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  username?: string;
+  password: string;
+  preset?: MailProviderPreset;
+}
+
+export interface ConnectImapResult {
+  email: string;
+  sentFolder: string | null;
+}
+
+export interface MailSyncNowResult {
+  messagesSynced: number;
+  threadsSynced: number;
+  cursor: string;
+}
+
 export interface DesktopGmailConfig {
   clientId: string;
   hasClientSecret: boolean;
@@ -234,6 +275,10 @@ export interface DesktopBridge {
   listLinkedThreadsForRecord(input: ListLinkedThreadsInput): Promise<LocalMailThread[]>;
   markThreadTriaged(threadId: string): Promise<LocalMailThread>;
   getMcpInfo(): Promise<DesktopMcpInfo>;
+  getImapConfig(): Promise<DesktopImapConfig>;
+  testAndConnectImap(input: ConnectImapInput): Promise<ConnectImapResult>;
+  disconnectImap(): Promise<{ ok: true }>;
+  syncMailNow(): Promise<MailSyncNowResult>;
   getGmailConfig(): Promise<DesktopGmailConfig>;
   setGmailConfig(input: SetGmailConfigInput): Promise<SetGmailConfigResult>;
   connectGmail(): Promise<{ email: string }>;
@@ -263,6 +308,10 @@ export const DESKTOP_CHANNELS = {
   listLinkedThreadsForRecord: 'buildtrack:list-linked-threads-for-record',
   markThreadTriaged: 'buildtrack:mark-thread-triaged',
   getMcpInfo: 'buildtrack:get-mcp-info',
+  getImapConfig: 'buildtrack:get-imap-config',
+  testAndConnectImap: 'buildtrack:test-and-connect-imap',
+  disconnectImap: 'buildtrack:disconnect-imap',
+  syncMailNow: 'buildtrack:sync-mail-now',
   getGmailConfig: 'buildtrack:get-gmail-config',
   setGmailConfig: 'buildtrack:set-gmail-config',
   connectGmail: 'buildtrack:connect-gmail',

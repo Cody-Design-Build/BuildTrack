@@ -49,6 +49,7 @@ export async function syncMailAccount(
     } else {
       if (!current.subject && thread.subject) current.subject = thread.subject;
       if (thread.lastDate > current.lastDate) current.lastDate = thread.lastDate;
+      if (thread.ignored) current.ignored = true;
     }
   }
   for (const msg of synced.messages) {
@@ -114,7 +115,7 @@ export async function syncMailAccount(
       }
     }
 
-    const ignored = Boolean(prev?.ignored || matchedIgnore);
+    const ignored = Boolean(prev?.ignored || thread.ignored || matchedIgnore);
     let triageStatus: ThreadTriageStatus;
     const lastTriagedDate = prev?.lastTriagedDate ?? null;
 
