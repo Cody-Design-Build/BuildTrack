@@ -26,6 +26,8 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
     target: {},
     payload: {},
     rationale: 'Extracted from incoming email',
+    bucket: 'action',
+    summary: '',
     createdAt: '2026-12-01T09:15:00.000Z',
     resolvedAt: null,
     ...overrides,
@@ -320,6 +322,165 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
   check(
     'flag_change_order with blank body override returns applied=false with reason and leaves db unchanged',
     emptyOverrideCo.applied === false && Boolean(emptyOverrideCo.reason) && emptyOverrideCo.db === db,
+  );
+}
+
+// ── update_waiting_on: set (native + partyName/what shorthand), clear, and validation ───────
+{
+  const db = seedDb();
+  const targetProject = db.projects.find((p) => p.id === 'p1')!;
+  const stoneworks = db.accounts.find((a) => a.id === 'v1')!;
+
+  const setByName = applyTriageItem(
+    db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-wait-1',
+      kind: 'update_waiting_on',
+      target: { projectId: 'p1' },
+      payload: {
+        waitingOn: {
+          partyName: stoneworks.name,
+          what: 'Revised flashing quote',
+          since: '2026-12-01',
+        },
+      },
+      bucket: 'action',
+      summary: 'Waiting on Stoneworks quote',
+    }),
+    { authorId: 'u1' },
+  );
+  const afterSet = setByName.db.projects.find((p) => p.id === 'p1')!;
+  check(
+    'update_waiting_on sets project.waitingOn via partyName/what shorthand and updates timestamp',
+    setByName.applied === true &&
+      afterSet.waitingOn?.side === 'party' &&
+      afterSet.waitingOn?.partyId === 'v1' &&
+      afterSet.waitingOn?.note === 'Revised flashing quote' &&
+      afterSet.waitingOn?.since === '2026-12-01' &&
+      afterSet.updated >= targetProject.updated,
+  );
+
+  const clearedByFlag = applyTriageItem(
+    setByName.db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-wait-2',
+      kind: 'update_waiting_on',
+      target: { projectId: 'p1' },
+      payload: { clear: true },
+    }),
+    { authorId: 'u1' },
+  );
+  const afterClearFlag = clearedByFlag.db.projects.find((p) => p.id === 'p1')!;
+  check(
+    'update_waiting_on clears project.waitingOn when payload.clear === true',
+    clearedByFlag.applied === true && afterClearFlag.waitingOn === undefined,
+  );
+
+  const setUs = applyTriageItem(
+    clearedByFlag.db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-wait-3',
+      kind: 'update_waiting_on',
+      payload: {
+        projectId: 'p1',
+        waitingOn: { side: 'us', since: '2026-12-02', note: 'Send signed sub agreement' },
+      },
+    }),
+    { authorId: 'u1' },
+  );
+  const clearedByNull = applyTriageItem(
+    setUs.db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-wait-4',
+      kind: 'update_waiting_on',
+      target: { projectId: 'p1' },
+      payload: { waitingOn: null },
+    }),
+    { authorId: 'u1' },
+  );
+  check(
+    'update_waiting_on sets side=us and clears when payload.waitingOn === null',
+    setUs.applied === true &&
+      setUs.db.projects.find((p) => p.id === 'p1')?.waitingOn?.side === 'us' &&
+      clearedByNull.applied === true &&
+      clearedByNull.db.projects.find((p) => p.id === 'p1')?.waitingOn === undefined,
+  );
+
+  const missingProj = applyTriageItem(
+    db,
+    NOTABLE,
+    makeItem({
+      kind: 'update_waiting_on',
+      target: { projectId: 'no-such-project' },
+      payload: { clear: true },
+    }),
+    { authorId: 'u1' },
+  );
+  check(
+    'update_waiting_on with unknown projectId returns applied=false and leaves db unchanged',
+    missingProj.applied === false && Boolean(missingProj.reason) && missingProj.db === db,
+  );
+}
+
+// ── taskId support in log_note and update_task ──────────────────────────────────────────────
+{
+  const db = seedDb();
+  const task = db.tasks.find((t) => t.id === 't1')!;
+  const noteOnTask = applyTriageItem(
+    db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-task-note-1',
+      kind: 'log_note',
+      sourceRef: 'gmail:acct-1:msg-task-note-1',
+      target: { taskId: task.id },
+      payload: { body: 'Confirmed site access for task follow-up.' },
+    }),
+    { authorId: 'u1' },
+  );
+  const savedTaskNote = noteOnTask.db.notes.find((n) => n.source?.ref === 'gmail:acct-1:msg-task-note-1');
+  check(
+    'log_note with target.taskId attaches to the task project/job/party cleanly',
+    noteOnTask.applied === true &&
+      savedTaskNote !== undefined &&
+      (task.projectId
+        ? hasRef(savedTaskNote.about, 'projects', task.projectId)
+        : task.jobId
+          ? hasRef(savedTaskNote.about, 'jobs', task.jobId)
+          : savedTaskNote.about.length > 0),
+  );
+
+  const taskUpdate = applyTriageItem(
+    db,
+    NOTABLE,
+    makeItem({
+      id: 'tri-task-upd-2',
+      kind: 'update_task',
+      target: { taskId: task.id },
+      payload: {
+        name: 'Updated task name via triage',
+        projectId: 'p1',
+        due: '2026-12-20',
+        done: true,
+        partyId: 'v1',
+        waitingOnParty: true,
+      },
+    }),
+    { authorId: 'u1' },
+  );
+  const updatedTask = taskUpdate.db.tasks.find((t) => t.id === task.id)!;
+  check(
+    'update_task with target.taskId updates name, done, due, projectId, and waitingOnParty',
+    taskUpdate.applied === true &&
+      updatedTask.name === 'Updated task name via triage' &&
+      updatedTask.projectId === 'p1' &&
+      updatedTask.due === '2026-12-20' &&
+      updatedTask.done === true &&
+      updatedTask.waitingOnParty === true,
   );
 }
 

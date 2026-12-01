@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { findBySourceRef } from '../../../src/core/notes/notes';
 import type { Db } from '../../../src/data';
-import type { LocalTriageItem, TriageActionKind } from '../../../src/desktop';
+import type { LocalTriageItem, TriageActionKind, TriageBucket } from '../../../src/desktop';
 import type { LocalDb } from '../db';
 
 export const MAX_NOTE_SUMMARY_CHARS = 1500;
+export const MAX_TRIAGE_SUMMARY_CHARS = 400;
 
 export const TRIAGE_ACTION_KINDS: readonly TriageActionKind[] = [
   'create_task',
   'update_task',
+  'update_waiting_on',
   'link_thread',
   'log_note',
   'create_bill',
@@ -17,15 +19,24 @@ export const TRIAGE_ACTION_KINDS: readonly TriageActionKind[] = [
   'other',
 ];
 
+export const TRIAGE_BUCKETS: readonly TriageBucket[] = [
+  'decision',
+  'action',
+  'fyi',
+  'unmatched',
+];
+
 export interface TriageProposalCheckInput {
   messageId: string;
   kind: TriageActionKind;
+  target?: Record<string, unknown>;
   payload: Record<string, unknown>;
+  bucket?: TriageBucket;
+  summary?: string;
 }
 
 export interface ProposeTriageInput extends TriageProposalCheckInput {
   proposedBy: string;
-  target?: Record<string, unknown>;
   rationale: string;
 }
 
@@ -33,7 +44,8 @@ export interface ProposeTriageInput extends TriageProposalCheckInput {
  * Pure validation rule for local triage proposals (`''` when allowed, otherwise an actionable
  * refusal). Enforces grounded local message existence, cloud `source.ref` deduplication for
  * `log_note` (preventing CC-teammate duplicates), concise summary limits (no raw email dumps),
- * required payload fields, and no duplicate pending `(messageId, kind)` proposals.
+ * required payload/target fields, bucket/summary bounds, and no duplicate pending
+ * `(messageId, kind)` proposals.
  */
 export function whyNotTriageProposal(
   localDb: LocalDb,
@@ -51,6 +63,19 @@ export function whyNotTriageProposal(
 
   if (!TRIAGE_ACTION_KINDS.includes(input.kind)) {
     return `Invalid triage action kind "${String(input.kind)}". Expected one of: ${TRIAGE_ACTION_KINDS.join(', ')}.`;
+  }
+
+  if (input.bucket !== undefined && !TRIAGE_BUCKETS.includes(input.bucket)) {
+    return `Invalid triage bucket "${String(input.bucket)}". Expected one of: ${TRIAGE_BUCKETS.join(', ')}.`;
+  }
+
+  if (input.summary !== undefined) {
+    if (typeof input.summary !== 'string') {
+      return 'Triage proposal summary must be a string.';
+    }
+    if (input.summary.trim().length > MAX_TRIAGE_SUMMARY_CHARS) {
+      return `Triage proposal summary is ${input.summary.trim().length} characters (max ${MAX_TRIAGE_SUMMARY_CHARS}).`;
+    }
   }
 
   if (!input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) {
@@ -75,6 +100,14 @@ export function whyNotTriageProposal(
     const name = input.payload.name;
     if (typeof name !== 'string' || name.trim().length === 0) {
       return 'A create_task triage proposal requires a non-empty string in payload.name.';
+    }
+  }
+
+  if (input.kind === 'update_waiting_on') {
+    const projectId =
+      typeof input.target?.projectId === 'string' ? input.target.projectId.trim() : '';
+    if (!projectId) {
+      return 'An update_waiting_on triage proposal requires a non-empty target.projectId.';
     }
   }
 
@@ -122,5 +155,7 @@ export function proposeTriageItem(
     target: input.target ?? {},
     payload: input.payload,
     rationale,
+    bucket: input.bucket ?? 'action',
+    summary: input.summary?.trim() ?? '',
   });
 }

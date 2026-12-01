@@ -14,6 +14,7 @@ export interface LocalMailToolsOptions {
 const TRIAGE_KIND_SCHEMA = z.enum([
   'create_task',
   'update_task',
+  'update_waiting_on',
   'link_thread',
   'log_note',
   'create_bill',
@@ -136,6 +137,8 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
           linkedProjectId: null,
           linkedJobId: null,
           ignored: false,
+          triageStatus: 'new' as const,
+          lastTriagedDate: null,
         },
         messages,
         count: messages.length,

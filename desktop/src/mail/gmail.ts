@@ -409,7 +409,9 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
     subject: string;
   } {
     const headers = raw.payload?.headers;
-    const rfcMessageId = headerLookup(headers, 'message-id') || `${raw.id}@gmail.local`;
+    const rawRfcMessageId = headerLookup(headers, 'message-id');
+    const rfcMessageId = rawRfcMessageId || `${raw.id}@gmail.local`;
+    const listUnsubscribe = headerLookup(headers, 'list-unsubscribe') || null;
     const fromAddr = headerLookup(headers, 'from');
     const toAddrs = splitAddressList(headerLookup(headers, 'to'));
     const ccAddrs = splitAddressList(headerLookup(headers, 'cc'));
@@ -442,6 +444,8 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
         snippet,
         bodyText,
         attachments,
+        rfcMessageId: rawRfcMessageId || null,
+        listUnsubscribe,
       },
     };
   }

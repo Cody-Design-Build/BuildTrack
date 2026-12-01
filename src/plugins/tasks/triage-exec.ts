@@ -12,8 +12,9 @@ import {
 import { NOTE_KINDS, type Notable, type Note, type NoteKind, type RecordRef } from '../../core/notes/types';
 import type { LocalTriageItem } from '../../desktop';
 import { todayYmd } from '../../model';
+import { buildProject, putProject, whyNotProject } from './projects';
 import { buildTask, putTask, whyNotTask, type TaskFields } from './tasks';
-import type { TasksDb } from './types';
+import type { TasksDb, WaitingOn } from './types';
 
 export interface ApplyTriageOptions {
   authorId: string;
@@ -42,10 +43,28 @@ function pickStr(key: string, ...sources: (Record<string, unknown> | undefined)[
 
 function parseStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim());
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map((item) => item.trim());
 }
 
-function resolveAbout(db: TasksDb, item: LocalTriageItem, overrides?: Record<string, unknown>): RecordRef[] {
+function resolvePartyIdByName(db: TasksDb, partyName: string): string {
+  const needle = partyName.trim().toLowerCase();
+  if (!needle) return '';
+  const person = db.people.find(
+    (p) => `${p.firstName} ${p.lastName}`.trim().toLowerCase() === needle,
+  );
+  if (person) return person.id;
+  const account = db.accounts.find((a) => a.name.trim().toLowerCase() === needle);
+  return account ? account.id : '';
+}
+
+function resolveAbout(
+  db: TasksDb,
+  notable: Notable[],
+  item: LocalTriageItem,
+  overrides?: Record<string, unknown>,
+): RecordRef[] {
   const refs: RecordRef[] = [];
   const add = (ref: RecordRef) => {
     if (!refs.some((r) => r.collection === ref.collection && r.id === ref.id)) {
@@ -56,11 +75,25 @@ function resolveAbout(db: TasksDb, item: LocalTriageItem, overrides?: Record<str
   const projectId = pickStr('projectId', overrides, item.payload, item.target);
   const jobId = pickStr('jobId', overrides, item.payload, item.target);
   const partyId = pickStr('partyId', overrides, item.payload, item.target);
+  const taskId = pickStr('taskId', overrides, item.payload, item.target);
 
   if (projectId) add({ collection: 'projects', id: projectId });
   if (jobId) add({ collection: 'jobs', id: jobId });
   if (partyId) {
     for (const ref of partyRef(db, partyId)) add(ref);
+  }
+  if (taskId) {
+    const task = db.tasks.find((t) => t.id === taskId);
+    if (task) {
+      if (notable.some((n) => n.collection === 'tasks')) {
+        add({ collection: 'tasks', id: task.id });
+      }
+      if (task.projectId) add({ collection: 'projects', id: task.projectId });
+      if (task.jobId) add({ collection: 'jobs', id: task.jobId });
+      if (task.partyId) {
+        for (const ref of partyRef(db, task.partyId)) add(ref);
+      }
+    }
   }
 
   const rawAbout = overrides?.about ?? item.payload.about ?? item.target.about;
@@ -148,7 +181,7 @@ function applyNoteAction(
   const source = resolveSource(item, merged);
   const decision = resolveDecision(merged, defaults.decision);
   const input: NoteInput = {
-    about: resolveAbout(db, item, opts.overrides),
+    about: resolveAbout(db, notable, item, opts.overrides),
     kind,
     date: resolveDate(merged, item),
     author: opts.authorId.trim(),
@@ -237,6 +270,62 @@ export function applyTriageItem(
       const reason = whyNotTask(db, updated);
       if (reason) return { db, applied: false, reason };
       return { db: putTask(db, updated), applied: true };
+    }
+
+    case 'update_waiting_on': {
+      const projectId = pickStr('projectId', opts.overrides, item.payload, item.target);
+      if (!projectId) return { db, applied: false, reason: 'Missing projectId to update waitingOn.' };
+      const existing = db.projects.find((p) => p.id === projectId);
+      if (!existing) return { db, applied: false, reason: `There's no project ${projectId}.` };
+
+      if (merged.clear === true || merged.waitingOn === null) {
+        const updated = buildProject({ name: existing.name, waitingOn: undefined }, existing);
+        const reason = whyNotProject(db, updated);
+        if (reason) return { db, applied: false, reason };
+        return { db: putProject(db, updated), applied: true };
+      }
+
+      const raw =
+        merged.waitingOn && typeof merged.waitingOn === 'object' && !Array.isArray(merged.waitingOn)
+          ? (merged.waitingOn as Record<string, unknown>)
+          : merged;
+
+      const explicitPartyId =
+        trimStr(raw.partyId) || pickStr('partyId', opts.overrides, item.payload, item.target);
+      const partyName = trimStr(raw.partyName);
+      const partyId = explicitPartyId || (partyName ? resolvePartyIdByName(db, partyName) : '');
+      const note = trimStr(raw.note) || trimStr(raw.what);
+
+      let side: WaitingOn['side'] | undefined;
+      if (raw.side === 'us' || raw.side === 'party') {
+        side = raw.side;
+      } else if (partyId || partyName) {
+        side = 'party';
+      } else if (note) {
+        side = 'us';
+      }
+
+      if (!side) {
+        return {
+          db,
+          applied: false,
+          reason: 'Missing waitingOn details (provide waitingOn or clear: true).',
+        };
+      }
+
+      const rawSince = trimStr(raw.since);
+      const since = /^\d{4}-\d{2}-\d{2}/.test(rawSince) ? rawSince.slice(0, 10) : resolveDate(merged, item);
+      const waitingOn: WaitingOn = {
+        side,
+        ...(partyId ? { partyId } : {}),
+        since,
+        ...(note ? { note } : {}),
+      };
+
+      const updated = buildProject({ name: existing.name, waitingOn }, existing);
+      const reason = whyNotProject(db, { ...updated, waitingOn });
+      if (reason) return { db, applied: false, reason };
+      return { db: putProject(db, updated), applied: true };
     }
 
     case 'link_thread':

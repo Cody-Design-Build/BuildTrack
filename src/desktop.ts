@@ -4,6 +4,7 @@ export type TriageStatus = 'pending' | TriageResolution;
 export type TriageActionKind =
   | 'create_task'
   | 'update_task'
+  | 'update_waiting_on'
   | 'link_thread'
   | 'log_note'
   | 'create_bill'
@@ -12,6 +13,61 @@ export type TriageActionKind =
   | 'other';
 
 export type MailDirection = 'inbound' | 'outbound';
+
+export type MailRuleMatchType =
+  | 'sender_email'
+  | 'sender_domain'
+  | 'subject_contains'
+  | 'list_unsubscribe';
+
+export type MailRuleAction = 'ignore' | 'auto_link';
+
+export interface LocalMailRule {
+  id: string;
+  matchType: MailRuleMatchType;
+  matchValue: string;
+  action: MailRuleAction;
+  target: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AddMailRuleInput {
+  matchType: MailRuleMatchType;
+  matchValue: string;
+  action: MailRuleAction;
+  target?: Record<string, unknown>;
+}
+
+export interface AddMailRuleResult {
+  rule: LocalMailRule;
+  threadsIgnored: number;
+  proposalsDismissed: number;
+}
+
+export type ThreadTriageStatus = 'new' | 'queued' | 'triaged' | 'ignored';
+
+export type TriageBucket = 'decision' | 'action' | 'fyi' | 'unmatched';
+
+export type MailLinkCollection = 'jobs' | 'projects' | 'tasks' | 'people' | 'accounts';
+
+export interface LocalThreadLink {
+  threadId: string;
+  collection: MailLinkCollection;
+  recordId: string;
+  linkedAt: string;
+}
+
+export interface LinkThreadRecordInput {
+  threadId: string;
+  collection: MailLinkCollection;
+  recordId: string;
+}
+
+export interface ListLinkedThreadsInput {
+  collection: MailLinkCollection;
+  recordId: string;
+  limit?: number;
+}
 
 export interface LocalMailAttachment {
   name: string;
@@ -37,6 +93,8 @@ export interface LocalMailThread {
   linkedProjectId: string | null;
   linkedJobId: string | null;
   ignored: boolean;
+  triageStatus: ThreadTriageStatus;
+  lastTriagedDate: string | null;
 }
 
 export interface LocalMailMessage {
@@ -52,6 +110,8 @@ export interface LocalMailMessage {
   snippet: string;
   bodyText: string;
   attachments: LocalMailAttachment[];
+  rfcMessageId?: string | null;
+  listUnsubscribe?: string | null;
 }
 
 export interface LocalTriageItem {
@@ -64,6 +124,8 @@ export interface LocalTriageItem {
   target: Record<string, unknown>;
   payload: Record<string, unknown>;
   rationale: string;
+  bucket: TriageBucket;
+  summary: string;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -77,6 +139,9 @@ export interface ListThreadsOptions {
   accountId?: string;
   linkedJobId?: string;
   linkedProjectId?: string;
+  linkedCollection?: MailLinkCollection;
+  linkedRecordId?: string;
+  triageStatus?: ThreadTriageStatus;
   includeIgnored?: boolean;
   limit?: number;
 }
@@ -160,6 +225,14 @@ export interface DesktopBridge {
   getThreadMessages(threadId: string): Promise<LocalMailMessage[]>;
   sendReply(input: SendReplyInput): Promise<SendReplyResult>;
   linkThread(threadId: string, link: LinkThreadInput): Promise<LocalMailThread>;
+  listMailRules(): Promise<LocalMailRule[]>;
+  addMailRule(input: AddMailRuleInput): Promise<AddMailRuleResult>;
+  deleteMailRule(id: string): Promise<{ ok: true }>;
+  linkThreadRecord(input: LinkThreadRecordInput): Promise<LocalThreadLink>;
+  unlinkThreadRecord(input: LinkThreadRecordInput): Promise<{ ok: true }>;
+  listThreadLinks(threadId: string): Promise<LocalThreadLink[]>;
+  listLinkedThreadsForRecord(input: ListLinkedThreadsInput): Promise<LocalMailThread[]>;
+  markThreadTriaged(threadId: string): Promise<LocalMailThread>;
   getMcpInfo(): Promise<DesktopMcpInfo>;
   getGmailConfig(): Promise<DesktopGmailConfig>;
   setGmailConfig(input: SetGmailConfigInput): Promise<SetGmailConfigResult>;
@@ -181,6 +254,14 @@ export const DESKTOP_CHANNELS = {
   getThreadMessages: 'buildtrack:get-thread-messages',
   sendReply: 'buildtrack:send-reply',
   linkThread: 'buildtrack:link-thread',
+  listMailRules: 'buildtrack:list-mail-rules',
+  addMailRule: 'buildtrack:add-mail-rule',
+  deleteMailRule: 'buildtrack:delete-mail-rule',
+  linkThreadRecord: 'buildtrack:link-thread-record',
+  unlinkThreadRecord: 'buildtrack:unlink-thread-record',
+  listThreadLinks: 'buildtrack:list-thread-links',
+  listLinkedThreadsForRecord: 'buildtrack:list-linked-threads-for-record',
+  markThreadTriaged: 'buildtrack:mark-thread-triaged',
   getMcpInfo: 'buildtrack:get-mcp-info',
   getGmailConfig: 'buildtrack:get-gmail-config',
   setGmailConfig: 'buildtrack:set-gmail-config',

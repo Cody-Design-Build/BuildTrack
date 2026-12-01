@@ -126,6 +126,22 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.linkThread, (_event, threadId, link) =>
     handlers.linkThread(threadId, link),
   );
+  ipcMain.handle(DESKTOP_CHANNELS.listMailRules, () => handlers.listMailRules());
+  ipcMain.handle(DESKTOP_CHANNELS.addMailRule, (_event, input) => handlers.addMailRule(input));
+  ipcMain.handle(DESKTOP_CHANNELS.deleteMailRule, (_event, id) => handlers.deleteMailRule(id));
+  ipcMain.handle(DESKTOP_CHANNELS.linkThreadRecord, (_event, input) => handlers.linkThreadRecord(input));
+  ipcMain.handle(DESKTOP_CHANNELS.unlinkThreadRecord, (_event, input) =>
+    handlers.unlinkThreadRecord(input),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.listThreadLinks, (_event, threadId) =>
+    handlers.listThreadLinks(threadId),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.listLinkedThreadsForRecord, (_event, input) =>
+    handlers.listLinkedThreadsForRecord(input),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.markThreadTriaged, (_event, threadId) =>
+    handlers.markThreadTriaged(threadId),
+  );
   ipcMain.handle(DESKTOP_CHANNELS.getMcpInfo, () => handlers.getMcpInfo());
   ipcMain.handle(DESKTOP_CHANNELS.getGmailConfig, () => handlers.getGmailConfig());
   ipcMain.handle(DESKTOP_CHANNELS.setGmailConfig, (_event, input) => handlers.setGmailConfig(input));
@@ -445,7 +461,9 @@ app.whenReady().then(async () => {
       const thread = db.getThread(input.threadId);
       const messages = db.listThreadMessages(input.threadId);
       const anchor =
-        (input.inReplyTo ? messages.find((m) => m.messageId === input.inReplyTo) : undefined) ??
+        (input.inReplyTo
+          ? messages.find((m) => m.messageId === input.inReplyTo || m.rfcMessageId === input.inReplyTo)
+          : undefined) ??
         [...messages].reverse().find((m) => m.direction === 'inbound') ??
         messages[messages.length - 1];
 
@@ -467,7 +485,7 @@ app.whenReady().then(async () => {
         threadId: input.threadId,
         to: recipients,
         subject,
-        inReplyTo: input.inReplyTo,
+        inReplyTo: anchor?.rfcMessageId ?? input.inReplyTo,
         bodyText: input.bodyText,
       });
 

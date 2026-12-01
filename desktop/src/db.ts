@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -9,10 +10,17 @@ import type {
   LocalMailAccount,
   LocalMailAttachment,
   LocalMailMessage,
+  LocalMailRule,
   LocalMailThread,
+  LocalThreadLink,
   LocalTriageItem,
   MailDirection,
+  MailLinkCollection,
+  MailRuleAction,
+  MailRuleMatchType,
+  ThreadTriageStatus,
   TriageActionKind,
+  TriageBucket,
   TriageResolution,
   TriageStatus,
 } from '../../src/desktop';
@@ -29,6 +37,20 @@ export class LocalDbError extends Error {
   }
 }
 
+export type UpsertThreadInput = Omit<LocalMailThread, 'triageStatus' | 'lastTriagedDate'> & {
+  triageStatus?: ThreadTriageStatus;
+  lastTriagedDate?: string | null;
+};
+
+export interface NewMailRule {
+  id?: string;
+  matchType: MailRuleMatchType;
+  matchValue: string;
+  action: MailRuleAction;
+  target?: Record<string, unknown>;
+  createdAt?: string;
+}
+
 export interface NewTriageItem {
   id: string;
   status?: TriageStatus;
@@ -39,6 +61,8 @@ export interface NewTriageItem {
   target: Record<string, unknown>;
   payload: Record<string, unknown>;
   rationale: string;
+  bucket?: TriageBucket;
+  summary?: string;
   createdAt?: string;
   resolvedAt?: string | null;
 }
@@ -50,10 +74,22 @@ export interface LocalDb {
   upsertAccount(account: LocalMailAccount): void;
   deleteAccount(id: string): void;
   listAccounts(): LocalMailAccount[];
-  upsertThread(thread: LocalMailThread): void;
+  upsertThread(thread: UpsertThreadInput): void;
   getThread(threadId: string): LocalMailThread | null;
   linkThread(threadId: string, link: LinkThreadInput): LocalMailThread;
+  linkThreadRecord(threadId: string, collection: MailLinkCollection, recordId: string): LocalThreadLink;
+  unlinkThreadRecord(threadId: string, collection: MailLinkCollection, recordId: string): void;
+  listThreadLinks(threadId: string): LocalThreadLink[];
+  listLinkedThreadsForRecord(
+    collection: MailLinkCollection,
+    recordId: string,
+    limit?: number,
+  ): LocalMailThread[];
+  markThreadTriaged(threadId: string): LocalMailThread;
   listThreads(options?: ListThreadsOptions): LocalMailThread[];
+  listMailRules(): LocalMailRule[];
+  addMailRule(rule: NewMailRule): LocalMailRule;
+  deleteMailRule(id: string): void;
   upsertMessage(message: LocalMailMessage): void;
   getMessage(messageId: string): LocalMailMessage | null;
   listThreadMessages(threadId: string): LocalMailMessage[];
@@ -69,6 +105,17 @@ interface Migration {
   name: string;
   sql: string;
 }
+
+const VALID_THREAD_TRIAGE_STATUSES = new Set<string>(['new', 'queued', 'triaged', 'ignored']);
+const VALID_TRIAGE_BUCKETS = new Set<string>(['decision', 'action', 'fyi', 'unmatched']);
+const VALID_MAIL_LINK_COLLECTIONS = new Set<string>(['jobs', 'projects', 'tasks', 'people', 'accounts']);
+const VALID_MAIL_RULE_MATCH_TYPES = new Set<string>([
+  'sender_email',
+  'sender_domain',
+  'subject_contains',
+  'list_unsubscribe',
+]);
+const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'auto_link']);
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -136,6 +183,63 @@ const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'triage_v2_rules_links_watermarks',
+    sql: `
+      CREATE TABLE IF NOT EXISTS mail_rules (
+        id TEXT PRIMARY KEY,
+        match_type TEXT NOT NULL CHECK (match_type IN ('sender_email', 'sender_domain', 'subject_contains', 'list_unsubscribe')),
+        match_value TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('ignore', 'auto_link')),
+        target_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
+
+      ALTER TABLE mail_threads ADD COLUMN triage_status TEXT NOT NULL DEFAULT 'new'
+        CHECK (triage_status IN ('new', 'queued', 'triaged', 'ignored'));
+      ALTER TABLE mail_threads ADD COLUMN last_triaged_date TEXT;
+
+      CREATE TABLE IF NOT EXISTS mail_thread_links (
+        thread_id TEXT NOT NULL REFERENCES mail_threads(thread_id) ON DELETE CASCADE,
+        collection TEXT NOT NULL CHECK (collection IN ('jobs', 'projects', 'tasks', 'people', 'accounts')),
+        record_id TEXT NOT NULL,
+        linked_at TEXT NOT NULL,
+        PRIMARY KEY (thread_id, collection, record_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_mail_thread_links_record
+        ON mail_thread_links (collection, record_id);
+
+      ALTER TABLE mail_messages ADD COLUMN rfc_message_id TEXT;
+      ALTER TABLE mail_messages ADD COLUMN list_unsubscribe TEXT;
+
+      ALTER TABLE triage_items ADD COLUMN bucket TEXT NOT NULL DEFAULT 'action'
+        CHECK (bucket IN ('decision', 'action', 'fyi', 'unmatched'));
+      ALTER TABLE triage_items ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+
+      UPDATE mail_threads SET triage_status = 'ignored' WHERE ignored = 1;
+      UPDATE mail_threads
+        SET triage_status = 'queued'
+        WHERE triage_status = 'new'
+          AND EXISTS (
+            SELECT 1
+            FROM triage_items ti
+            JOIN mail_messages mm ON mm.message_id = ti.message_id
+            WHERE mm.thread_id = mail_threads.thread_id
+              AND ti.status = 'pending'
+          );
+
+      INSERT OR IGNORE INTO mail_thread_links (thread_id, collection, record_id, linked_at)
+        SELECT thread_id, 'projects', linked_project_id, last_date
+        FROM mail_threads
+        WHERE linked_project_id IS NOT NULL AND linked_project_id != '';
+
+      INSERT OR IGNORE INTO mail_thread_links (thread_id, collection, record_id, linked_at)
+        SELECT thread_id, 'jobs', linked_job_id, last_date
+        FROM mail_threads
+        WHERE linked_job_id IS NOT NULL AND linked_job_id != '';
+    `,
+  },
 ];
 
 type SqlRow = Record<string, SQLOutputValue>;
@@ -148,7 +252,7 @@ function asString(value: SQLOutputValue, field: string): string {
 }
 
 function asNullableString(value: SQLOutputValue, field: string): string | null {
-  if (value === null) return null;
+  if (value === null || value === undefined) return null;
   return asString(value, field);
 }
 
@@ -172,6 +276,10 @@ function parseAccountRow(row: SqlRow): LocalMailAccount {
 }
 
 function parseThreadRow(row: SqlRow): LocalMailThread {
+  const triageStatus = asString(row.triage_status, 'mail_threads.triage_status');
+  if (!VALID_THREAD_TRIAGE_STATUSES.has(triageStatus)) {
+    throw new LocalDbError('CORRUPT_ROW', `Invalid thread triage_status: ${triageStatus}`);
+  }
   return {
     threadId: asString(row.thread_id, 'mail_threads.thread_id'),
     accountId: asString(row.account_id, 'mail_threads.account_id'),
@@ -180,6 +288,8 @@ function parseThreadRow(row: SqlRow): LocalMailThread {
     linkedProjectId: asNullableString(row.linked_project_id, 'mail_threads.linked_project_id'),
     linkedJobId: asNullableString(row.linked_job_id, 'mail_threads.linked_job_id'),
     ignored: Number(row.ignored) !== 0,
+    triageStatus: triageStatus as ThreadTriageStatus,
+    lastTriagedDate: asNullableString(row.last_triaged_date, 'mail_threads.last_triaged_date'),
   };
 }
 
@@ -201,6 +311,8 @@ function parseMessageRow(row: SqlRow): LocalMailMessage {
     snippet: asString(row.snippet, 'mail_messages.snippet'),
     bodyText: asString(row.body_text, 'mail_messages.body_text'),
     attachments: asJson<LocalMailAttachment[]>(row.attachments_json, 'mail_messages.attachments_json'),
+    rfcMessageId: asNullableString(row.rfc_message_id, 'mail_messages.rfc_message_id'),
+    listUnsubscribe: asNullableString(row.list_unsubscribe, 'mail_messages.list_unsubscribe'),
   };
 }
 
@@ -208,6 +320,10 @@ function parseTriageRow(row: SqlRow): LocalTriageItem {
   const status = asString(row.status, 'triage_items.status');
   if (status !== 'pending' && status !== 'approved' && status !== 'dismissed') {
     throw new LocalDbError('CORRUPT_ROW', `Invalid triage status: ${status}`);
+  }
+  const bucket = asString(row.bucket, 'triage_items.bucket');
+  if (!VALID_TRIAGE_BUCKETS.has(bucket)) {
+    throw new LocalDbError('CORRUPT_ROW', `Invalid triage bucket: ${bucket}`);
   }
   return {
     id: asString(row.id, 'triage_items.id'),
@@ -219,8 +335,42 @@ function parseTriageRow(row: SqlRow): LocalTriageItem {
     target: asJson<Record<string, unknown>>(row.target_json, 'triage_items.target_json'),
     payload: asJson<Record<string, unknown>>(row.payload_json, 'triage_items.payload_json'),
     rationale: asString(row.rationale, 'triage_items.rationale'),
+    bucket: bucket as TriageBucket,
+    summary: asString(row.summary, 'triage_items.summary'),
     createdAt: asString(row.created_at, 'triage_items.created_at'),
     resolvedAt: asNullableString(row.resolved_at, 'triage_items.resolved_at'),
+  };
+}
+
+function parseMailRuleRow(row: SqlRow): LocalMailRule {
+  const matchType = asString(row.match_type, 'mail_rules.match_type');
+  if (!VALID_MAIL_RULE_MATCH_TYPES.has(matchType)) {
+    throw new LocalDbError('CORRUPT_ROW', `Invalid mail rule match_type: ${matchType}`);
+  }
+  const action = asString(row.action, 'mail_rules.action');
+  if (!VALID_MAIL_RULE_ACTIONS.has(action)) {
+    throw new LocalDbError('CORRUPT_ROW', `Invalid mail rule action: ${action}`);
+  }
+  return {
+    id: asString(row.id, 'mail_rules.id'),
+    matchType: matchType as MailRuleMatchType,
+    matchValue: asString(row.match_value, 'mail_rules.match_value'),
+    action: action as MailRuleAction,
+    target: asJson<Record<string, unknown>>(row.target_json, 'mail_rules.target_json'),
+    createdAt: asString(row.created_at, 'mail_rules.created_at'),
+  };
+}
+
+function parseThreadLinkRow(row: SqlRow): LocalThreadLink {
+  const collection = asString(row.collection, 'mail_thread_links.collection');
+  if (!VALID_MAIL_LINK_COLLECTIONS.has(collection)) {
+    throw new LocalDbError('CORRUPT_ROW', `Invalid mail_thread_links.collection: ${collection}`);
+  }
+  return {
+    threadId: asString(row.thread_id, 'mail_thread_links.thread_id'),
+    collection: collection as MailLinkCollection,
+    recordId: asString(row.record_id, 'mail_thread_links.record_id'),
+    linkedAt: asString(row.linked_at, 'mail_thread_links.linked_at'),
   };
 }
 
@@ -291,6 +441,10 @@ export function openLocalDb(dbPath: string): LocalDb {
     throw err;
   }
 
+  const THREAD_COLS = `thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored, triage_status, last_triaged_date`;
+  const MESSAGE_COLS = `message_id, source_ref, thread_id, account_id, from_addr, to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json, rfc_message_id, list_unsubscribe`;
+  const TRIAGE_COLS = `id, status, proposed_by, message_id, source_ref, kind, target_json, payload_json, rationale, bucket, summary, created_at, resolved_at`;
+
   const stmts = {
     getSetting: sqlite.prepare('SELECT value FROM kv WHERE key = ?'),
     setSetting: sqlite.prepare(
@@ -314,29 +468,99 @@ export function openLocalDb(dbPath: string): LocalDb {
 
     upsertThread: sqlite.prepare(`
       INSERT INTO mail_threads (
-        thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored
+        thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored,
+        triage_status, last_triaged_date
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(thread_id) DO UPDATE SET
         account_id = excluded.account_id,
         subject = excluded.subject,
         last_date = excluded.last_date,
         linked_project_id = excluded.linked_project_id,
         linked_job_id = excluded.linked_job_id,
-        ignored = excluded.ignored
+        ignored = excluded.ignored,
+        triage_status = excluded.triage_status,
+        last_triaged_date = excluded.last_triaged_date
     `),
     getThread: sqlite.prepare(`
-      SELECT thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored
+      SELECT ${THREAD_COLS}
       FROM mail_threads
       WHERE thread_id = ?
     `),
+    setThreadLinkedProject: sqlite.prepare(
+      'UPDATE mail_threads SET linked_project_id = ? WHERE thread_id = ?',
+    ),
+    setThreadLinkedJob: sqlite.prepare(
+      'UPDATE mail_threads SET linked_job_id = ? WHERE thread_id = ?',
+    ),
+    markThreadTriaged: sqlite.prepare(
+      "UPDATE mail_threads SET triage_status = 'triaged', last_triaged_date = ?, ignored = 0 WHERE thread_id = ?",
+    ),
+    markThreadQueued: sqlite.prepare(
+      "UPDATE mail_threads SET triage_status = 'queued' WHERE thread_id = ? AND triage_status != 'ignored'",
+    ),
+    markQueuedThreadTriaged: sqlite.prepare(
+      "UPDATE mail_threads SET triage_status = 'triaged', last_triaged_date = last_date WHERE thread_id = ? AND triage_status = 'queued'",
+    ),
+
+    insertThreadLink: sqlite.prepare(`
+      INSERT INTO mail_thread_links (thread_id, collection, record_id, linked_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(thread_id, collection, record_id) DO NOTHING
+    `),
+    getThreadLink: sqlite.prepare(`
+      SELECT thread_id, collection, record_id, linked_at
+      FROM mail_thread_links
+      WHERE thread_id = ? AND collection = ? AND record_id = ?
+    `),
+    deleteThreadLink: sqlite.prepare(
+      'DELETE FROM mail_thread_links WHERE thread_id = ? AND collection = ? AND record_id = ?',
+    ),
+    deleteThreadLinksByCollection: sqlite.prepare(
+      'DELETE FROM mail_thread_links WHERE thread_id = ? AND collection = ?',
+    ),
+    firstThreadLinkByCollection: sqlite.prepare(`
+      SELECT record_id
+      FROM mail_thread_links
+      WHERE thread_id = ? AND collection = ?
+      ORDER BY linked_at ASC, record_id ASC
+      LIMIT 1
+    `),
+    listThreadLinks: sqlite.prepare(`
+      SELECT thread_id, collection, record_id, linked_at
+      FROM mail_thread_links
+      WHERE thread_id = ?
+      ORDER BY linked_at ASC, collection ASC, record_id ASC
+    `),
+    listLinkedThreadsForRecord: sqlite.prepare(`
+      SELECT t.thread_id, t.account_id, t.subject, t.last_date,
+             t.linked_project_id, t.linked_job_id, t.ignored,
+             t.triage_status, t.last_triaged_date
+      FROM mail_threads t
+      JOIN mail_thread_links l ON l.thread_id = t.thread_id
+      WHERE l.collection = ? AND l.record_id = ? AND t.ignored = 0
+      ORDER BY t.last_date DESC, t.thread_id ASC
+      LIMIT ?
+    `),
+
+    listMailRules: sqlite.prepare(`
+      SELECT id, match_type, match_value, action, target_json, created_at
+      FROM mail_rules
+      ORDER BY created_at DESC, id ASC
+    `),
+    insertMailRule: sqlite.prepare(`
+      INSERT INTO mail_rules (id, match_type, match_value, action, target_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `),
+    deleteMailRule: sqlite.prepare('DELETE FROM mail_rules WHERE id = ?'),
 
     upsertMessage: sqlite.prepare(`
       INSERT INTO mail_messages (
         message_id, source_ref, thread_id, account_id, from_addr,
-        to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json
+        to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json,
+        rfc_message_id, list_unsubscribe
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(message_id) DO UPDATE SET
         source_ref = excluded.source_ref,
         thread_id = excluded.thread_id,
@@ -348,17 +572,18 @@ export function openLocalDb(dbPath: string): LocalDb {
         direction = excluded.direction,
         snippet = excluded.snippet,
         body_text = excluded.body_text,
-        attachments_json = excluded.attachments_json
+        attachments_json = excluded.attachments_json,
+        rfc_message_id = excluded.rfc_message_id,
+        list_unsubscribe = excluded.list_unsubscribe
     `),
     getMessage: sqlite.prepare(`
-      SELECT message_id, source_ref, thread_id, account_id, from_addr,
-             to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json
+      SELECT ${MESSAGE_COLS}
       FROM mail_messages
       WHERE message_id = ?
     `),
+    getMessageThreadId: sqlite.prepare('SELECT thread_id FROM mail_messages WHERE message_id = ?'),
     listThreadMessages: sqlite.prepare(`
-      SELECT message_id, source_ref, thread_id, account_id, from_addr,
-             to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json
+      SELECT ${MESSAGE_COLS}
       FROM mail_messages
       WHERE thread_id = ?
       ORDER BY date ASC, message_id ASC
@@ -367,13 +592,12 @@ export function openLocalDb(dbPath: string): LocalDb {
     insertTriageItem: sqlite.prepare(`
       INSERT INTO triage_items (
         id, status, proposed_by, message_id, source_ref, kind,
-        target_json, payload_json, rationale, created_at, resolved_at
+        target_json, payload_json, rationale, bucket, summary, created_at, resolved_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     getTriageItem: sqlite.prepare(`
-      SELECT id, status, proposed_by, message_id, source_ref, kind,
-             target_json, payload_json, rationale, created_at, resolved_at
+      SELECT ${TRIAGE_COLS}
       FROM triage_items
       WHERE id = ?
     `),
@@ -383,6 +607,12 @@ export function openLocalDb(dbPath: string): LocalDb {
     pendingTriageCount: sqlite.prepare(
       "SELECT COUNT(*) AS count FROM triage_items WHERE status = 'pending'",
     ),
+    pendingThreadTriageCount: sqlite.prepare(`
+      SELECT COUNT(*) AS count
+      FROM triage_items ti
+      JOIN mail_messages mm ON mm.message_id = ti.message_id
+      WHERE mm.thread_id = ? AND ti.status = 'pending'
+    `),
   };
 
   return {
@@ -419,7 +649,25 @@ export function openLocalDb(dbPath: string): LocalDb {
       return (stmts.listAccounts.all() as SqlRow[]).map(parseAccountRow);
     },
 
-    upsertThread(thread: LocalMailThread): void {
+    upsertThread(thread: UpsertThreadInput): void {
+      const existingRow = stmts.getThread.get(thread.threadId) as SqlRow | undefined;
+      const prev = existingRow ? parseThreadRow(existingRow) : null;
+
+      let ignored = thread.ignored;
+      let triageStatus: ThreadTriageStatus =
+        thread.triageStatus ?? (ignored ? 'ignored' : 'new');
+
+      if (prev && prev.ignored && !ignored && thread.triageStatus === 'ignored') {
+        triageStatus = 'new';
+      } else if (ignored) {
+        triageStatus = 'ignored';
+      } else if (triageStatus === 'ignored') {
+        ignored = true;
+      }
+
+      const lastTriagedDate =
+        thread.lastTriagedDate !== undefined ? thread.lastTriagedDate : null;
+
       stmts.upsertThread.run(
         thread.threadId,
         thread.accountId,
@@ -427,8 +675,17 @@ export function openLocalDb(dbPath: string): LocalDb {
         thread.lastDate,
         thread.linkedProjectId,
         thread.linkedJobId,
-        thread.ignored ? 1 : 0,
+        ignored ? 1 : 0,
+        triageStatus,
+        lastTriagedDate,
       );
+
+      if (thread.linkedProjectId) {
+        stmts.insertThreadLink.run(thread.threadId, 'projects', thread.linkedProjectId, thread.lastDate);
+      }
+      if (thread.linkedJobId) {
+        stmts.insertThreadLink.run(thread.threadId, 'jobs', thread.linkedJobId, thread.lastDate);
+      }
     },
 
     getThread(threadId: string): LocalMailThread | null {
@@ -442,11 +699,20 @@ export function openLocalDb(dbPath: string): LocalDb {
         throw new LocalDbError('NOT_FOUND', `Mail thread "${threadId}" does not exist`);
       }
       const prev = parseThreadRow(existing);
+      const nextIgnored = link.ignored !== undefined ? link.ignored : prev.ignored;
+      let nextTriageStatus = prev.triageStatus;
+      if (link.ignored === true) {
+        nextTriageStatus = 'ignored';
+      } else if (link.ignored === false && prev.triageStatus === 'ignored') {
+        nextTriageStatus = 'new';
+      }
+
       const next: LocalMailThread = {
         ...prev,
         linkedProjectId: link.projectId !== undefined ? link.projectId : prev.linkedProjectId,
         linkedJobId: link.jobId !== undefined ? link.jobId : prev.linkedJobId,
-        ignored: link.ignored !== undefined ? link.ignored : prev.ignored,
+        ignored: nextIgnored,
+        triageStatus: nextTriageStatus,
       };
       stmts.upsertThread.run(
         next.threadId,
@@ -456,32 +722,151 @@ export function openLocalDb(dbPath: string): LocalDb {
         next.linkedProjectId,
         next.linkedJobId,
         next.ignored ? 1 : 0,
+        next.triageStatus,
+        next.lastTriagedDate,
       );
+
+      const now = new Date().toISOString();
+      if (link.projectId !== undefined) {
+        if (link.projectId === null) {
+          stmts.deleteThreadLinksByCollection.run(threadId, 'projects');
+        } else {
+          if (prev.linkedProjectId && prev.linkedProjectId !== link.projectId) {
+            stmts.deleteThreadLink.run(threadId, 'projects', prev.linkedProjectId);
+          }
+          stmts.insertThreadLink.run(threadId, 'projects', link.projectId, now);
+        }
+      }
+      if (link.jobId !== undefined) {
+        if (link.jobId === null) {
+          stmts.deleteThreadLinksByCollection.run(threadId, 'jobs');
+        } else {
+          if (prev.linkedJobId && prev.linkedJobId !== link.jobId) {
+            stmts.deleteThreadLink.run(threadId, 'jobs', prev.linkedJobId);
+          }
+          stmts.insertThreadLink.run(threadId, 'jobs', link.jobId, now);
+        }
+      }
+
       return next;
+    },
+
+    linkThreadRecord(
+      threadId: string,
+      collection: MailLinkCollection,
+      recordId: string,
+    ): LocalThreadLink {
+      const existing = stmts.getThread.get(threadId) as SqlRow | undefined;
+      if (!existing) {
+        throw new LocalDbError('NOT_FOUND', `Mail thread "${threadId}" does not exist`);
+      }
+      const prev = parseThreadRow(existing);
+      const now = new Date().toISOString();
+      stmts.insertThreadLink.run(threadId, collection, recordId, now);
+      if (collection === 'projects' && prev.linkedProjectId === null) {
+        stmts.setThreadLinkedProject.run(recordId, threadId);
+      } else if (collection === 'jobs' && prev.linkedJobId === null) {
+        stmts.setThreadLinkedJob.run(recordId, threadId);
+      }
+      const row = stmts.getThreadLink.get(threadId, collection, recordId) as SqlRow | undefined;
+      if (!row) {
+        throw new LocalDbError('CORRUPT_ROW', `Failed to read inserted thread link for "${threadId}"`);
+      }
+      return parseThreadLinkRow(row);
+    },
+
+    unlinkThreadRecord(
+      threadId: string,
+      collection: MailLinkCollection,
+      recordId: string,
+    ): void {
+      stmts.deleteThreadLink.run(threadId, collection, recordId);
+      if (collection === 'projects') {
+        const remaining = stmts.firstThreadLinkByCollection.get(threadId, 'projects') as SqlRow | undefined;
+        const nextProjectId = remaining ? asString(remaining.record_id, 'mail_thread_links.record_id') : null;
+        stmts.setThreadLinkedProject.run(nextProjectId, threadId);
+      } else if (collection === 'jobs') {
+        const remaining = stmts.firstThreadLinkByCollection.get(threadId, 'jobs') as SqlRow | undefined;
+        const nextJobId = remaining ? asString(remaining.record_id, 'mail_thread_links.record_id') : null;
+        stmts.setThreadLinkedJob.run(nextJobId, threadId);
+      }
+    },
+
+    listThreadLinks(threadId: string): LocalThreadLink[] {
+      return (stmts.listThreadLinks.all(threadId) as SqlRow[]).map(parseThreadLinkRow);
+    },
+
+    listLinkedThreadsForRecord(
+      collection: MailLinkCollection,
+      recordId: string,
+      limit = 100,
+    ): LocalMailThread[] {
+      return (stmts.listLinkedThreadsForRecord.all(collection, recordId, limit) as SqlRow[]).map(
+        parseThreadRow,
+      );
+    },
+
+    markThreadTriaged(threadId: string): LocalMailThread {
+      const existing = stmts.getThread.get(threadId) as SqlRow | undefined;
+      if (!existing) {
+        throw new LocalDbError('NOT_FOUND', `Mail thread "${threadId}" does not exist`);
+      }
+      const prev = parseThreadRow(existing);
+      stmts.markThreadTriaged.run(prev.lastDate, threadId);
+      return {
+        ...prev,
+        ignored: false,
+        triageStatus: 'triaged',
+        lastTriagedDate: prev.lastDate,
+      };
     },
 
     listThreads(options: ListThreadsOptions = {}): LocalMailThread[] {
       const clauses: string[] = [];
       const params: SQLInputValue[] = [];
-      if (!options.includeIgnored) {
+      if (!options.includeIgnored && options.triageStatus !== 'ignored') {
         clauses.push('ignored = 0');
       }
       if (options.accountId !== undefined) {
         clauses.push('account_id = ?');
         params.push(options.accountId);
       }
+      if (options.triageStatus !== undefined) {
+        clauses.push('triage_status = ?');
+        params.push(options.triageStatus);
+      }
       if (options.linkedJobId !== undefined) {
-        clauses.push('linked_job_id = ?');
-        params.push(options.linkedJobId);
+        clauses.push(
+          "(linked_job_id = ? OR EXISTS (SELECT 1 FROM mail_thread_links l WHERE l.thread_id = mail_threads.thread_id AND l.collection = 'jobs' AND l.record_id = ?))",
+        );
+        params.push(options.linkedJobId, options.linkedJobId);
       }
       if (options.linkedProjectId !== undefined) {
-        clauses.push('linked_project_id = ?');
-        params.push(options.linkedProjectId);
+        clauses.push(
+          "(linked_project_id = ? OR EXISTS (SELECT 1 FROM mail_thread_links l WHERE l.thread_id = mail_threads.thread_id AND l.collection = 'projects' AND l.record_id = ?))",
+        );
+        params.push(options.linkedProjectId, options.linkedProjectId);
+      }
+      if (options.linkedCollection !== undefined && options.linkedRecordId !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM mail_thread_links l WHERE l.thread_id = mail_threads.thread_id AND l.collection = ? AND l.record_id = ?)',
+        );
+        params.push(options.linkedCollection, options.linkedRecordId);
+      } else if (options.linkedCollection !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM mail_thread_links l WHERE l.thread_id = mail_threads.thread_id AND l.collection = ?)',
+        );
+        params.push(options.linkedCollection);
+      } else if (options.linkedRecordId !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM mail_thread_links l WHERE l.thread_id = mail_threads.thread_id AND l.record_id = ?)',
+        );
+        params.push(options.linkedRecordId);
       }
       const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
       const limit = options.limit ?? 100;
       const sql = `
-        SELECT thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored
+        SELECT ${THREAD_COLS}
         FROM mail_threads
         ${where}
         ORDER BY last_date DESC, thread_id ASC
@@ -489,6 +874,34 @@ export function openLocalDb(dbPath: string): LocalDb {
       `;
       params.push(limit);
       return (sqlite.prepare(sql).all(...params) as SqlRow[]).map(parseThreadRow);
+    },
+
+    listMailRules(): LocalMailRule[] {
+      return (stmts.listMailRules.all() as SqlRow[]).map(parseMailRuleRow);
+    },
+
+    addMailRule(rule: NewMailRule): LocalMailRule {
+      const full: LocalMailRule = {
+        id: rule.id ?? `rule_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        matchType: rule.matchType,
+        matchValue: rule.matchValue,
+        action: rule.action,
+        target: rule.target ?? {},
+        createdAt: rule.createdAt ?? new Date().toISOString(),
+      };
+      stmts.insertMailRule.run(
+        full.id,
+        full.matchType,
+        full.matchValue,
+        full.action,
+        JSON.stringify(full.target),
+        full.createdAt,
+      );
+      return full;
+    },
+
+    deleteMailRule(id: string): void {
+      stmts.deleteMailRule.run(id);
     },
 
     upsertMessage(message: LocalMailMessage): void {
@@ -505,6 +918,8 @@ export function openLocalDb(dbPath: string): LocalDb {
         message.snippet,
         message.bodyText,
         JSON.stringify(message.attachments),
+        message.rfcMessageId ?? null,
+        message.listUnsubscribe ?? null,
       );
     },
 
@@ -528,6 +943,8 @@ export function openLocalDb(dbPath: string): LocalDb {
         target: item.target,
         payload: item.payload,
         rationale: item.rationale,
+        bucket: item.bucket ?? 'action',
+        summary: item.summary ?? '',
         createdAt: item.createdAt ?? new Date().toISOString(),
         resolvedAt: item.resolvedAt ?? null,
       };
@@ -542,6 +959,8 @@ export function openLocalDb(dbPath: string): LocalDb {
           JSON.stringify(full.target),
           JSON.stringify(full.payload),
           full.rationale,
+          full.bucket,
+          full.summary,
           full.createdAt,
           full.resolvedAt,
         );
@@ -555,6 +974,15 @@ export function openLocalDb(dbPath: string): LocalDb {
         }
         throw err;
       }
+
+      if (full.status === 'pending') {
+        const msgRow = stmts.getMessageThreadId.get(full.messageId) as SqlRow | undefined;
+        if (msgRow) {
+          const threadId = asString(msgRow.thread_id, 'mail_messages.thread_id');
+          stmts.markThreadQueued.run(threadId);
+        }
+      }
+
       return full;
     },
 
@@ -568,8 +996,7 @@ export function openLocalDb(dbPath: string): LocalDb {
       const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
       const limit = options.limit ?? 100;
       const sql = `
-        SELECT id, status, proposed_by, message_id, source_ref, kind,
-               target_json, payload_json, rationale, created_at, resolved_at
+        SELECT ${TRIAGE_COLS}
         FROM triage_items
         ${where}
         ORDER BY created_at DESC, id ASC
@@ -592,7 +1019,19 @@ export function openLocalDb(dbPath: string): LocalDb {
       if (!row) {
         throw new LocalDbError('NOT_FOUND', `Triage item "${id}" disappeared after update`);
       }
-      return parseTriageRow(row);
+      const resolved = parseTriageRow(row);
+
+      const msgRow = stmts.getMessageThreadId.get(resolved.messageId) as SqlRow | undefined;
+      if (msgRow) {
+        const threadId = asString(msgRow.thread_id, 'mail_messages.thread_id');
+        const countRow = stmts.pendingThreadTriageCount.get(threadId) as SqlRow | undefined;
+        const remaining = countRow ? Number(countRow.count) : 0;
+        if (remaining === 0) {
+          stmts.markQueuedThreadTriaged.run(threadId);
+        }
+      }
+
+      return resolved;
     },
 
     pendingTriageCount(): number {

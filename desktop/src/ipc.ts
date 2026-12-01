@@ -1,6 +1,8 @@
 import { isAbsolute, normalize } from 'node:path';
 import {
   DESKTOP_CHANNELS,
+  type AddMailRuleInput,
+  type AddMailRuleResult,
   type DbSnapshotInput,
   type DesktopBridge,
   type DesktopGmailConfig,
@@ -8,20 +10,29 @@ import {
   type DesktopStatus,
   type GmailSyncResult,
   type LinkThreadInput,
+  type LinkThreadRecordInput,
+  type ListLinkedThreadsInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type LocalMailMessage,
+  type LocalMailRule,
   type LocalMailThread,
+  type LocalThreadLink,
   type LocalTriageItem,
+  type MailLinkCollection,
+  type MailRuleAction,
+  type MailRuleMatchType,
   type MirrorSyncNowResult,
   type SendReplyInput,
   type SendReplyResult,
   type SetGmailConfigInput,
   type SetGmailConfigResult,
+  type ThreadTriageStatus,
   type TriageResolution,
   type TriageStatus,
 } from '../../src/desktop';
 import type { LocalDb } from './db';
+import { applyRuleRetroactively } from './mail/rules';
 
 export { DESKTOP_CHANNELS };
 
@@ -30,6 +41,15 @@ const WORKSPACE_PATH_KEY = 'workspacePath';
 const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const VALID_TRIAGE_STATUSES = new Set<string>(['pending', 'approved', 'dismissed']);
 const VALID_TRIAGE_RESOLUTIONS = new Set<string>(['approved', 'dismissed']);
+const VALID_THREAD_TRIAGE_STATUSES = new Set<string>(['new', 'queued', 'triaged', 'ignored']);
+const VALID_MAIL_LINK_COLLECTIONS = new Set<string>(['jobs', 'projects', 'tasks', 'people', 'accounts']);
+const VALID_MAIL_RULE_MATCH_TYPES = new Set<string>([
+  'sender_email',
+  'sender_domain',
+  'subject_contains',
+  'list_unsubscribe',
+]);
+const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'auto_link']);
 
 export class IpcValidationError extends Error {
   readonly code = 'IPC_VALIDATION_ERROR';
@@ -92,6 +112,13 @@ function assertPlainObject(value: unknown, label: string): Record<string, unknow
   return value as Record<string, unknown>;
 }
 
+function assertMailLinkCollection(value: unknown, label = 'collection'): MailLinkCollection {
+  if (typeof value !== 'string' || !VALID_MAIL_LINK_COLLECTIONS.has(value)) {
+    throw new IpcValidationError(`${label} must be jobs, projects, tasks, people, or accounts`);
+  }
+  return value as MailLinkCollection;
+}
+
 function parseOptionalLimit(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_LIST_LIMIT) {
@@ -127,6 +154,18 @@ function parseListThreadsOptions(raw: unknown): ListThreadsOptions {
   }
   if (obj.linkedProjectId !== undefined) {
     options.linkedProjectId = assertNonEmptyString(obj.linkedProjectId, 'linkedProjectId');
+  }
+  if (obj.linkedCollection !== undefined) {
+    options.linkedCollection = assertMailLinkCollection(obj.linkedCollection, 'linkedCollection');
+  }
+  if (obj.linkedRecordId !== undefined) {
+    options.linkedRecordId = assertNonEmptyString(obj.linkedRecordId, 'linkedRecordId');
+  }
+  if (obj.triageStatus !== undefined) {
+    if (typeof obj.triageStatus !== 'string' || !VALID_THREAD_TRIAGE_STATUSES.has(obj.triageStatus)) {
+      throw new IpcValidationError('triageStatus must be new, queued, triaged, or ignored');
+    }
+    options.triageStatus = obj.triageStatus as ThreadTriageStatus;
   }
   if (obj.includeIgnored !== undefined) {
     if (typeof obj.includeIgnored !== 'boolean') {
@@ -176,6 +215,69 @@ function parseLinkThreadInput(raw: unknown): LinkThreadInput {
   return link;
 }
 
+function parseAddMailRuleInput(raw: unknown): AddMailRuleInput {
+  const obj = assertPlainObject(raw, 'input');
+  if (typeof obj.matchType !== 'string' || !VALID_MAIL_RULE_MATCH_TYPES.has(obj.matchType)) {
+    throw new IpcValidationError(
+      'matchType must be sender_email, sender_domain, subject_contains, or list_unsubscribe',
+    );
+  }
+  const matchType = obj.matchType as MailRuleMatchType;
+
+  let matchValue: string;
+  if (matchType === 'list_unsubscribe') {
+    if (obj.matchValue === undefined || obj.matchValue === '') {
+      matchValue = '*';
+    } else if (typeof obj.matchValue === 'string') {
+      if (obj.matchValue.includes('\0')) {
+        throw new IpcValidationError('matchValue must not contain NUL bytes');
+      }
+      matchValue = obj.matchValue.trim() || '*';
+    } else {
+      throw new IpcValidationError('matchValue must be a string');
+    }
+  } else {
+    matchValue = assertNonEmptyString(obj.matchValue, 'matchValue');
+  }
+
+  if (typeof obj.action !== 'string' || !VALID_MAIL_RULE_ACTIONS.has(obj.action)) {
+    throw new IpcValidationError('action must be ignore or auto_link');
+  }
+  const action = obj.action as MailRuleAction;
+
+  let target: Record<string, unknown> = {};
+  if (obj.target !== undefined) {
+    target = assertPlainObject(obj.target, 'target');
+  }
+
+  if (action === 'auto_link') {
+    const collection = assertMailLinkCollection(target.collection, 'target.collection');
+    const recordId = assertNonEmptyString(target.recordId, 'target.recordId');
+    target = { ...target, collection, recordId };
+  }
+
+  return { matchType, matchValue, action, target };
+}
+
+function parseLinkThreadRecordInput(raw: unknown): LinkThreadRecordInput {
+  const obj = assertPlainObject(raw, 'input');
+  return {
+    threadId: assertNonEmptyString(obj.threadId, 'threadId'),
+    collection: assertMailLinkCollection(obj.collection),
+    recordId: assertNonEmptyString(obj.recordId, 'recordId'),
+  };
+}
+
+function parseListLinkedThreadsInput(raw: unknown): ListLinkedThreadsInput {
+  const obj = assertPlainObject(raw, 'input');
+  const limit = parseOptionalLimit(obj.limit);
+  return {
+    collection: assertMailLinkCollection(obj.collection),
+    recordId: assertNonEmptyString(obj.recordId, 'recordId'),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+}
+
 function parseSetGmailConfigInput(raw: unknown): SetGmailConfigInput {
   const obj = assertPlainObject(raw, 'input');
   const clientId = assertNonEmptyString(obj.clientId, 'clientId');
@@ -209,6 +311,13 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   getThreadMessages(threadId: unknown): Promise<LocalMailMessage[]>;
   sendReply(input: unknown): Promise<SendReplyResult>;
   linkThread(threadId: unknown, link: unknown): Promise<LocalMailThread>;
+  addMailRule(input: unknown): Promise<AddMailRuleResult>;
+  deleteMailRule(id: unknown): Promise<{ ok: true }>;
+  linkThreadRecord(input: unknown): Promise<LocalThreadLink>;
+  unlinkThreadRecord(input: unknown): Promise<{ ok: true }>;
+  listThreadLinks(threadId: unknown): Promise<LocalThreadLink[]>;
+  listLinkedThreadsForRecord(input: unknown): Promise<LocalMailThread[]>;
+  markThreadTriaged(threadId: unknown): Promise<LocalMailThread>;
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
@@ -283,6 +392,49 @@ export function createIpcHandlers(
       const threadId = assertNonEmptyString(rawThreadId, 'threadId');
       const link = parseLinkThreadInput(rawLink);
       return db.linkThread(threadId, link);
+    },
+
+    async listMailRules(): Promise<LocalMailRule[]> {
+      return db.listMailRules();
+    },
+
+    async addMailRule(rawInput: unknown): Promise<AddMailRuleResult> {
+      const input = parseAddMailRuleInput(rawInput);
+      const rule = db.addMailRule(input);
+      const { threadsIgnored, proposalsDismissed } = applyRuleRetroactively(db, rule);
+      return { rule, threadsIgnored, proposalsDismissed };
+    },
+
+    async deleteMailRule(rawId: unknown): Promise<{ ok: true }> {
+      const id = assertNonEmptyString(rawId, 'id');
+      db.deleteMailRule(id);
+      return { ok: true };
+    },
+
+    async linkThreadRecord(rawInput: unknown): Promise<LocalThreadLink> {
+      const input = parseLinkThreadRecordInput(rawInput);
+      return db.linkThreadRecord(input.threadId, input.collection, input.recordId);
+    },
+
+    async unlinkThreadRecord(rawInput: unknown): Promise<{ ok: true }> {
+      const input = parseLinkThreadRecordInput(rawInput);
+      db.unlinkThreadRecord(input.threadId, input.collection, input.recordId);
+      return { ok: true };
+    },
+
+    async listThreadLinks(rawThreadId: unknown): Promise<LocalThreadLink[]> {
+      const threadId = assertNonEmptyString(rawThreadId, 'threadId');
+      return db.listThreadLinks(threadId);
+    },
+
+    async listLinkedThreadsForRecord(rawInput: unknown): Promise<LocalMailThread[]> {
+      const input = parseListLinkedThreadsInput(rawInput);
+      return db.listLinkedThreadsForRecord(input.collection, input.recordId, input.limit);
+    },
+
+    async markThreadTriaged(rawThreadId: unknown): Promise<LocalMailThread> {
+      const threadId = assertNonEmptyString(rawThreadId, 'threadId');
+      return db.markThreadTriaged(threadId);
     },
 
     async getMcpInfo(): Promise<DesktopMcpInfo> {
