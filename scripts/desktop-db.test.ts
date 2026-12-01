@@ -1,10 +1,11 @@
 // Tests BuildTrack Desktop's private SQLite store (desktop/src/db.ts), typed IPC handlers
 // (desktop/src/ipc.ts), and browser feature-detection helper (src/desktop.ts).
 // Part of `npm run test:agent`.
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { DatabaseSync } from 'node:sqlite';
 import { desktop, isDesktop, type DesktopBridge } from '../src/desktop';
 import { LocalDbError, openLocalDb } from '../desktop/src/db';
 import {
@@ -13,6 +14,13 @@ import {
   IpcValidationError,
   isAllowedExternalUrl,
 } from '../desktop/src/ipc';
+import {
+  applyRuleRetroactively,
+  evaluateMailRules,
+  extractSenderDomain,
+  extractSenderEmail,
+  matchesMailRule,
+} from '../desktop/src/mail/rules';
 
 let failures = 0;
 const check = (ok: unknown, what: string) => {
@@ -285,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 18, 'DESKTOP_CHANNELS exposes all 18 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 26, 'DESKTOP_CHANNELS exposes all 26 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -340,7 +348,14 @@ try {
     'IPC resolveTriage rejects invalid id or non-terminal resolution',
   );
   const ipcResolved = await handlers.resolveTriage('tri-3', 'approved');
-  check(ipcResolved.status === 'approved' && (await handlers.getStatus()).pendingTriageCount === 0, 'IPC resolveTriage resolves pending item');
+  const thrAfterResolve = reopened.getThread('thr-1')!;
+  check(
+    ipcResolved.status === 'approved' &&
+      (await handlers.getStatus()).pendingTriageCount === 0 &&
+      thrAfterResolve.triageStatus === 'triaged' &&
+      thrAfterResolve.lastTriagedDate === thrAfterResolve.lastDate,
+    'IPC resolveTriage resolves pending item and transitions queued thread to triaged with lastTriagedDate = lastDate',
+  );
 
   check(
     (await handlers.listThreads({ linkedProjectId: 'proj-1' })).length === 1 &&
@@ -546,6 +561,318 @@ try {
     discRes.ok === true && reopened.listAccounts().filter((a) => a.provider === 'gmail').length === 0,
     'IPC disconnectGmail removes gmail accounts from LocalDb when unhooked',
   );
+
+  // ---------- v2: Triage status lifecycle, multi-record links, rules & new IPC handlers ----------
+  {
+    // After linkThread toggled ignored: true -> false earlier, thr-1 restored from ignored -> new
+    const thrState = reopened.getThread('thr-1')!;
+    check(
+      thrState.triageStatus === 'new' && thrState.ignored === false,
+      'linkThread(ignored: false) restores an ignored thread back to triageStatus=new',
+    );
+
+    // Multi-record links across all 5 collections + legacy column mirroring
+    const linkTask = await handlers.linkThreadRecord({
+      threadId: 'thr-1',
+      collection: 'tasks',
+      recordId: 't-100',
+    });
+    const linkPerson = await handlers.linkThreadRecord({
+      threadId: 'thr-1',
+      collection: 'people',
+      recordId: 'person-7',
+    });
+    const linkAccount = await handlers.linkThreadRecord({
+      threadId: 'thr-1',
+      collection: 'accounts',
+      recordId: 'acct-v1',
+    });
+    const linkProj2 = await handlers.linkThreadRecord({
+      threadId: 'thr-1',
+      collection: 'projects',
+      recordId: 'proj-2',
+    });
+    // Idempotent duplicate link
+    const linkProj2Dup = await handlers.linkThreadRecord({
+      threadId: 'thr-1',
+      collection: 'projects',
+      recordId: 'proj-2',
+    });
+    const allLinks = await handlers.listThreadLinks('thr-1');
+    check(
+      linkTask.collection === 'tasks' &&
+        linkPerson.collection === 'people' &&
+        linkAccount.collection === 'accounts' &&
+        linkProj2.linkedAt === linkProj2Dup.linkedAt &&
+        allLinks.some((l) => l.collection === 'projects' && l.recordId === 'proj-1') &&
+        allLinks.some((l) => l.collection === 'projects' && l.recordId === 'proj-2') &&
+        allLinks.some((l) => l.collection === 'jobs' && l.recordId === 'job-2243') &&
+        allLinks.some((l) => l.collection === 'tasks' && l.recordId === 't-100') &&
+        allLinks.some((l) => l.collection === 'people' && l.recordId === 'person-7') &&
+        allLinks.some((l) => l.collection === 'accounts' && l.recordId === 'acct-v1'),
+      'IPC linkThreadRecord supports all 5 collections idempotently and listThreadLinks returns all links',
+    );
+
+    check(
+      (await handlers.listThreads({ linkedProjectId: 'proj-2' })).length === 1 &&
+        (await handlers.listThreads({ linkedCollection: 'tasks', linkedRecordId: 't-100' })).length === 1 &&
+        (await handlers.listLinkedThreadsForRecord({ collection: 'people', recordId: 'person-7' })).length === 1 &&
+        (await handlers.listLinkedThreadsForRecord({ collection: 'accounts', recordId: 'acct-v1', limit: 10 })).length === 1,
+      'listThreads and listLinkedThreadsForRecord find threads via mail_thread_links including secondary projects',
+    );
+
+    // Unlinking primary project falls back linkedProjectId to remaining project link, then null
+    await handlers.unlinkThreadRecord({ threadId: 'thr-1', collection: 'projects', recordId: 'proj-1' });
+    const afterFirstUnlink = reopened.getThread('thr-1')!;
+    await handlers.unlinkThreadRecord({ threadId: 'thr-1', collection: 'projects', recordId: 'proj-2' });
+    const afterSecondUnlink = reopened.getThread('thr-1')!;
+    check(
+      afterFirstUnlink.linkedProjectId === 'proj-2' && afterSecondUnlink.linkedProjectId === null,
+      'unlinkThreadRecord mirrors remaining project link onto linked_project_id and clears to null when none remain',
+    );
+
+    // markThreadTriaged & triageStatus filter
+    reopened.upsertThread({
+      threadId: 'thr-new-1',
+      accountId: 'acct-1',
+      subject: 'Permit update',
+      lastDate: '2026-12-01T15:00:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    check(
+      (await handlers.listThreads({ triageStatus: 'new' })).some((t) => t.threadId === 'thr-new-1') &&
+        (await handlers.listThreads({ triageStatus: 'ignored' })).some((t) => t.threadId === 'thr-2'),
+      'listThreads filters by triageStatus including new and ignored',
+    );
+    const triaged = await handlers.markThreadTriaged('thr-new-1');
+    check(
+      triaged.triageStatus === 'triaged' && triaged.lastTriagedDate === '2026-12-01T15:00:00.000Z',
+      'IPC markThreadTriaged sets triageStatus=triaged and lastTriagedDate=lastDate',
+    );
+    check(
+      await rejectsWith(() => handlers.markThreadTriaged('thr-missing'), isDbError('NOT_FOUND')),
+      'IPC markThreadTriaged throws NOT_FOUND for unknown threadId',
+    );
+
+    // Mail rules: pure matching + priority + retroactive ignore + IPC CRUD
+    check(
+      extractSenderEmail('Promo Team <Deals@Promo.Example>') === 'deals@promo.example' &&
+        extractSenderDomain('Promo Team <Deals@Promo.Example>') === 'promo.example',
+      'extractSenderEmail and extractSenderDomain parse display-name and bare addresses cleanly',
+    );
+    const rIgnoreDomain = {
+      id: 'r-ign',
+      matchType: 'sender_domain' as const,
+      matchValue: '@promo.example',
+      action: 'ignore' as const,
+      target: {},
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rAutoLink = {
+      id: 'r-link',
+      matchType: 'sender_email' as const,
+      matchValue: 'deals@promo.example',
+      action: 'auto_link' as const,
+      target: { collection: 'projects', recordId: 'proj-1' },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rSubject = {
+      id: 'r-sub',
+      matchType: 'subject_contains' as const,
+      matchValue: 'FLASHING',
+      action: 'ignore' as const,
+      target: {},
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rUnsub = {
+      id: 'r-unsub',
+      matchType: 'list_unsubscribe' as const,
+      matchValue: '*',
+      action: 'ignore' as const,
+      target: {},
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    check(
+      matchesMailRule(rIgnoreDomain, { fromAddr: 'Deals <deals@promo.example>', subject: 'Hi' }) &&
+        matchesMailRule(rSubject, { fromAddr: 'a@b.com', subject: 'Window flashing spec' }) &&
+        matchesMailRule(rUnsub, {
+          fromAddr: 'news@x.com',
+          subject: 'Digest',
+          listUnsubscribe: '<mailto:unsub@x.com>',
+        }) &&
+        !matchesMailRule(rUnsub, { fromAddr: 'news@x.com', subject: 'Digest', listUnsubscribe: null }) &&
+        evaluateMailRules([rAutoLink, rIgnoreDomain], {
+          fromAddr: 'Deals <deals@promo.example>',
+          subject: 'Sale',
+        })?.id === 'r-ign',
+      'matchesMailRule covers all 4 match types and evaluateMailRules prioritizes ignore over auto_link',
+    );
+
+    // Retroactive ignore rule via IPC addMailRule ignores matching thread & dismisses its pending proposal
+    reopened.upsertThread({
+      threadId: 'thr-spam-1',
+      accountId: 'acct-1',
+      subject: 'Black Friday Tool Blowout',
+      lastDate: '2026-12-01T16:00:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-spam-1',
+      sourceRef: 'msg:spam00000000000000000001',
+      threadId: 'thr-spam-1',
+      accountId: 'acct-1',
+      fromAddr: 'Marketing <offers@spamtools.example>',
+      toAddrs: ['dana@example.com'],
+      ccAddrs: [],
+      date: '2026-12-01T16:00:00.000Z',
+      direction: 'inbound',
+      snippet: 'Save 50% today',
+      bodyText: 'Save 50% today',
+      attachments: [],
+      rfcMessageId: '<spam-1@spamtools.example>',
+      listUnsubscribe: '<https://spamtools.example/unsub>',
+    });
+    reopened.insertTriageItem({
+      id: 'tri-spam-1',
+      proposedBy: 'agent',
+      messageId: 'msg-spam-1',
+      sourceRef: 'msg:spam00000000000000000001',
+      kind: 'other',
+      target: {},
+      payload: {},
+      rationale: 'Promo email',
+      bucket: 'unmatched',
+      summary: 'Tool promo',
+    });
+    check(
+      reopened.getThread('thr-spam-1')?.triageStatus === 'queued' &&
+        reopened.listTriageItems({ status: 'pending' })[0]?.bucket === 'unmatched' &&
+        reopened.listTriageItems({ status: 'pending' })[0]?.summary === 'Tool promo',
+      'insertTriageItem stores bucket/summary and transitions thread triageStatus to queued',
+    );
+
+    const addedRule = await handlers.addMailRule({
+      matchType: 'sender_domain',
+      matchValue: 'spamtools.example',
+      action: 'ignore',
+    });
+    check(
+      addedRule.threadsIgnored === 1 &&
+        addedRule.proposalsDismissed === 1 &&
+        reopened.getThread('thr-spam-1')?.ignored === true &&
+        reopened.getThread('thr-spam-1')?.triageStatus === 'ignored' &&
+        reopened.pendingTriageCount() === 0 &&
+        (await handlers.listMailRules()).some((r) => r.id === addedRule.rule.id),
+      'IPC addMailRule persists rule and retroactively ignores matching threads + dismisses pending proposals',
+    );
+
+    // applyRuleRetroactively is idempotent on already-ignored threads
+    const secondRetro = applyRuleRetroactively(reopened, addedRule.rule);
+    check(
+      secondRetro.threadsIgnored === 0 && secondRetro.proposalsDismissed === 0,
+      'applyRuleRetroactively does not re-ignore already ignored threads',
+    );
+
+    await handlers.deleteMailRule(addedRule.rule.id);
+    check(
+      (await handlers.listMailRules()).every((r) => r.id !== addedRule.rule.id),
+      'IPC deleteMailRule removes persisted rule',
+    );
+
+    // IPC validation checks for all new handlers
+    check(
+      await rejectsWith(
+        () => handlers.addMailRule({ matchType: 'bogus', matchValue: 'x', action: 'ignore' }),
+        isValidationError,
+      ) &&
+        await rejectsWith(
+          () => handlers.addMailRule({ matchType: 'sender_email', matchValue: '', action: 'ignore' }),
+          isValidationError,
+        ) &&
+        await rejectsWith(
+          () =>
+            handlers.addMailRule({
+              matchType: 'sender_email',
+              matchValue: 'a@b.com',
+              action: 'auto_link',
+              target: { collection: 'invalid', recordId: '1' },
+            }),
+          isValidationError,
+        ) &&
+        await rejectsWith(() => handlers.deleteMailRule(''), isValidationError) &&
+        await rejectsWith(
+          () => handlers.linkThreadRecord({ threadId: 'thr-1', collection: 'bogus', recordId: '1' }),
+          isValidationError,
+        ) &&
+        await rejectsWith(
+          () => handlers.unlinkThreadRecord({ threadId: '', collection: 'jobs', recordId: 'j1' }),
+          isValidationError,
+        ) &&
+        await rejectsWith(() => handlers.listThreadLinks(''), isValidationError) &&
+        await rejectsWith(
+          () => handlers.listLinkedThreadsForRecord({ collection: 'jobs', recordId: '', limit: 10 }),
+          isValidationError,
+        ) &&
+        await rejectsWith(() => handlers.markThreadTriaged(''), isValidationError) &&
+        await rejectsWith(() => handlers.listThreads({ triageStatus: 'bogus' }), isValidationError) &&
+        await rejectsWith(() => handlers.listThreads({ linkedCollection: 'bogus' }), isValidationError),
+      'IPC validation rejects malformed inputs across all new mail rules, thread links, and triageStatus channels',
+    );
+  }
+
+  // ---------- v1 -> v2 SQLite migration test on a real v1-schema database ----------
+  {
+    const v1Dir = join(root, 'v1-upgrade');
+    const v1Path = join(v1Dir, 'local.db');
+    mkdirSync(v1Dir, { recursive: true, mode: 0o700 });
+    const legacy = new DatabaseSync(v1Path);
+    legacy.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'initial_schema', '2026-11-01T00:00:00.000Z');
+      CREATE TABLE mail_accounts (id TEXT PRIMARY KEY, provider TEXT NOT NULL, email TEXT NOT NULL, sync_cursor TEXT, updated_at TEXT NOT NULL);
+      CREATE TABLE mail_threads (thread_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, subject TEXT NOT NULL, last_date TEXT NOT NULL, linked_project_id TEXT, linked_job_id TEXT, ignored INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE mail_messages (message_id TEXT PRIMARY KEY, source_ref TEXT NOT NULL, thread_id TEXT NOT NULL, account_id TEXT NOT NULL, from_addr TEXT NOT NULL, to_addrs_json TEXT NOT NULL, cc_addrs_json TEXT NOT NULL, date TEXT NOT NULL, direction TEXT NOT NULL, snippet TEXT NOT NULL, body_text TEXT NOT NULL, attachments_json TEXT NOT NULL);
+      CREATE TABLE triage_items (id TEXT PRIMARY KEY, status TEXT NOT NULL, proposed_by TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES mail_messages(message_id) ON DELETE CASCADE, source_ref TEXT NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL, payload_json TEXT NOT NULL, rationale TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT);
+      CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+      INSERT INTO mail_threads VALUES ('v1-linked', 'acct-1', 'Linked thread', '2026-11-10T10:00:00.000Z', 'p1', 'j6', 0);
+      INSERT INTO mail_threads VALUES ('v1-ignored', 'acct-1', 'Spam thread', '2026-11-10T11:00:00.000Z', NULL, NULL, 1);
+      INSERT INTO mail_threads VALUES ('v1-queued', 'acct-1', 'Queued thread', '2026-11-10T12:00:00.000Z', NULL, NULL, 0);
+      INSERT INTO mail_messages VALUES ('v1-msg-q', 'msg:000000000000000000000001', 'v1-queued', 'acct-1', 'sub@example.com', '["dana@example.com"]', '[]', '2026-11-10T12:00:00.000Z', 'inbound', 'Need review', 'Need review body', '[]');
+      INSERT INTO triage_items VALUES ('v1-tri-1', 'pending', 'agent', 'v1-msg-q', 'msg:000000000000000000000001', 'log_note', '{}', '{"body":"Need review"}', 'Pending item', '2026-11-10T12:05:00.000Z', NULL);
+    `);
+    legacy.close();
+
+    const migrated = openLocalDb(v1Path);
+    try {
+      const tLinked = migrated.getThread('v1-linked');
+      const tIgnored = migrated.getThread('v1-ignored');
+      const tQueued = migrated.getThread('v1-queued');
+      const links = migrated.listThreadLinks('v1-linked');
+      const v1Tri = migrated.listTriageItems({ status: 'pending' })[0];
+      const v1Msg = migrated.getMessage('v1-msg-q');
+      check(
+        tLinked?.triageStatus === 'new' &&
+          tLinked.lastTriagedDate === null &&
+          tIgnored?.triageStatus === 'ignored' &&
+          tIgnored.ignored === true &&
+          tQueued?.triageStatus === 'queued' &&
+          links.some((l) => l.collection === 'projects' && l.recordId === 'p1') &&
+          links.some((l) => l.collection === 'jobs' && l.recordId === 'j6') &&
+          v1Tri?.bucket === 'action' &&
+          v1Tri?.summary === '' &&
+          v1Msg?.rfcMessageId === null &&
+          v1Msg?.listUnsubscribe === null,
+        'v1 -> v2 migration backfills mail_thread_links, triage_status (ignored/queued/new), bucket, summary, and message headers',
+      );
+    } finally {
+      migrated.close();
+    }
+  }
 
   // ---------- External URL protocol guard ----------
   check(isAllowedExternalUrl('https://buildtrack.run/docs'), 'isAllowedExternalUrl allows https:// URLs');

@@ -30,7 +30,7 @@ import {
   refreshGmailToken,
 } from '../desktop/src/mail/gmail';
 import { syncMailAccount } from '../desktop/src/mail/sync';
-import { whyNotTriageProposal } from '../desktop/src/mail/triage';
+import { proposeTriageItem, whyNotTriageProposal } from '../desktop/src/mail/triage';
 import { localMailTools } from '../desktop/src/mail/tools';
 
 let failures = 0;
@@ -134,6 +134,7 @@ function makeFakeGmailMessage(opts: {
   snippet?: string;
   labelIds?: string[];
   historyId: string;
+  listUnsubscribe?: string;
   attachments?: Array<{ name: string; contentType: string; size: number }>;
 }): FakeGmailMessage {
   const headers = [
@@ -141,6 +142,7 @@ function makeFakeGmailMessage(opts: {
     { name: 'From', value: opts.from },
     { name: 'To', value: opts.to },
     ...(opts.cc ? [{ name: 'Cc', value: opts.cc }] : []),
+    ...(opts.listUnsubscribe ? [{ name: 'List-Unsubscribe', value: opts.listUnsubscribe }] : []),
     { name: 'Subject', value: opts.subject },
     { name: 'Date', value: opts.date },
   ];
@@ -881,6 +883,142 @@ try {
           offlineDraftRes.item.messageId === 'gm-3' &&
           store.db.notes.length === initialCloudNotesCount + 1,
         'draft_reply without provider queues a grounded local triage proposal without sending or touching cloud db',
+      );
+
+      // v2: rfcMessageId + listUnsubscribe extraction, ingest-time mail_rules (ignore & auto_link),
+      // wake-up rule on triaged threads, and bucket/summary/update_waiting_on validation
+      check(
+        localDb.getMessage('gm-1')?.rfcMessageId === '<FLASHING-001@Supplier.Example>',
+        'Gmail sync persists raw RFC Message-ID header on synced messages',
+      );
+
+      // Wake-up rule: mark thr-flashing triaged -> newer reply wakes it back up to triageStatus='new'
+      const triagedFlashing = localDb.markThreadTriaged('thr-flashing');
+      check(
+        triagedFlashing.triageStatus === 'triaged' &&
+          triagedFlashing.lastTriagedDate === '2026-11-29T09:15:00.000Z',
+        'markThreadTriaged sets triageStatus=triaged and lastTriagedDate=lastDate on linked thread',
+      );
+
+      // Add an ingest-time ignore rule (list_unsubscribe) and an auto_link rule (sender_email)
+      localDb.addMailRule({
+        matchType: 'list_unsubscribe',
+        matchValue: '*',
+        action: 'ignore',
+      });
+      localDb.addMailRule({
+        matchType: 'sender_email',
+        matchValue: 'inspector@county.gov',
+        action: 'auto_link',
+        target: { collection: 'projects', recordId: 'p2' },
+      });
+
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-7',
+          threadId: 'thr-flashing',
+          rfcMessageId: '<FLASHING-007@Supplier.Example>',
+          from: 'Ana Mendes <ana@supplier.example>',
+          to: 'Dana Cole <dana@example.com>',
+          subject: 'Re: 2243 Lincoln Way window flashing',
+          date: '2026-11-30T08:00:00.000Z',
+          bodyText: 'Truck will arrive at 8:15 AM Tuesday.',
+          historyId: '210',
+        }),
+      );
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-8',
+          threadId: 'thr-unsub-spam',
+          rfcMessageId: '<SPAM-008@Digest.Example>',
+          from: 'Digest <hello@digest.example>',
+          to: 'dana@example.com',
+          subject: 'Weekly construction digest',
+          date: '2026-11-30T08:10:00.000Z',
+          bodyText: 'Top stories this week...',
+          listUnsubscribe: '<https://digest.example/unsubscribe>',
+          historyId: '211',
+        }),
+      );
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-9',
+          threadId: 'thr-autolink',
+          rfcMessageId: '<INSP-009@County.Gov>',
+          from: 'County Inspector <inspector@county.gov>',
+          to: 'dana@example.com',
+          subject: 'Electrical rough-in passed',
+          date: '2026-11-30T08:20:00.000Z',
+          bodyText: 'Electrical rough-in inspection signed off.',
+          historyId: '212',
+        }),
+      );
+
+      await syncMailAccount(localDb, provider, account);
+      const wokeFlashing = localDb.getThread('thr-flashing')!;
+      const spamThread = localDb.getThread('thr-unsub-spam')!;
+      const autoLinkedThread = localDb.getThread('thr-autolink')!;
+      const autoLinks = localDb.listThreadLinks('thr-autolink');
+      check(
+        wokeFlashing.triageStatus === 'new' &&
+          wokeFlashing.linkedProjectId === 'p1' &&
+          wokeFlashing.linkedJobId === 'j6' &&
+          wokeFlashing.lastTriagedDate === '2026-11-29T09:15:00.000Z',
+        'syncMailAccount wakes up triaged linked thread back to triageStatus=new when a newer reply arrives',
+      );
+      check(
+        spamThread.ignored === true &&
+          spamThread.triageStatus === 'ignored' &&
+          localDb.getMessage('gm-8')?.listUnsubscribe === '<https://digest.example/unsubscribe>',
+        'syncMailAccount applies list_unsubscribe ignore rule on ingest and persists listUnsubscribe header',
+      );
+      check(
+        autoLinkedThread.ignored === false &&
+          autoLinkedThread.linkedProjectId === 'p2' &&
+          autoLinks.some((l) => l.collection === 'projects' && l.recordId === 'p2'),
+        'syncMailAccount applies auto_link rule on ingest via mail_thread_links and mirrors linkedProjectId',
+      );
+
+      // Re-syncing without newer messages keeps a triaged thread in triaged state
+      localDb.markThreadTriaged('thr-autolink');
+      await syncMailAccount(localDb, provider, account);
+      check(
+        localDb.getThread('thr-autolink')?.triageStatus === 'triaged',
+        'syncMailAccount preserves triageStatus=triaged when no newer message arrives',
+      );
+
+      // proposeTriageItem validates bucket, summary (max 400 chars), and update_waiting_on target.projectId
+      const badWaiting = whyNotTriageProposal(localDb, store.db, {
+        messageId: 'gm-7',
+        kind: 'update_waiting_on',
+        target: {},
+        payload: { waitingOn: { side: 'us', since: '2026-11-30', note: 'Confirm drop' } },
+      });
+      const badSummary = whyNotTriageProposal(localDb, store.db, {
+        messageId: 'gm-7',
+        kind: 'update_waiting_on',
+        target: { projectId: 'p1' },
+        payload: { clear: true },
+        summary: 'S'.repeat(401),
+      });
+      const goodWaiting = proposeTriageItem(localDb, store.db, {
+        proposedBy: USER.email,
+        messageId: 'gm-7',
+        kind: 'update_waiting_on',
+        target: { projectId: 'p1' },
+        payload: { clear: true },
+        rationale: 'Supplier confirmed Tuesday 8:15 AM delivery, no longer waiting.',
+        bucket: 'decision',
+        summary: 'Flashing delivery confirmed for Tuesday 8:15 AM',
+      });
+      check(
+        badWaiting.includes('target.projectId') &&
+          badSummary.includes('400') &&
+          goodWaiting.kind === 'update_waiting_on' &&
+          goodWaiting.bucket === 'decision' &&
+          goodWaiting.summary === 'Flashing delivery confirmed for Tuesday 8:15 AM' &&
+          localDb.getThread('thr-flashing')?.triageStatus === 'queued',
+        'proposeTriageItem validates update_waiting_on target.projectId, bucket, and summary and transitions thread to queued',
       );
 
       await transport.terminateSession();

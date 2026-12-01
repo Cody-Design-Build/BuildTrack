@@ -31,6 +31,7 @@ const KIND_META: Record<TriageActionKind, { label: string; color: string }> = {
   log_note: { label: 'Log note', color: STATUS_TONE.info },
   create_task: { label: 'Create task', color: STATUS_TONE.open },
   update_task: { label: 'Update task', color: STATUS_TONE.progress },
+  update_waiting_on: { label: 'Waiting on', color: STATUS_TONE.pending },
   flag_change_order: { label: 'Change order', color: STATUS_TONE.alert },
   link_thread: { label: 'Link thread', color: STATUS_TONE.draft },
   attach_file: { label: 'Attach file', color: STATUS_TONE.pending },

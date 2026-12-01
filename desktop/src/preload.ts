@@ -1,9 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   DESKTOP_CHANNELS,
+  type AddMailRuleInput,
   type DbSnapshotInput,
   type DesktopBridge,
   type LinkThreadInput,
+  type LinkThreadRecordInput,
+  type ListLinkedThreadsInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type SendReplyInput,
@@ -24,6 +27,17 @@ const bridge: DesktopBridge = {
   sendReply: (input: SendReplyInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.sendReply, input),
   linkThread: (threadId: string, link: LinkThreadInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.linkThread, threadId, link),
+  listMailRules: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listMailRules),
+  addMailRule: (input: AddMailRuleInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.addMailRule, input),
+  deleteMailRule: (id: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.deleteMailRule, id),
+  linkThreadRecord: (input: LinkThreadRecordInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.linkThreadRecord, input),
+  unlinkThreadRecord: (input: LinkThreadRecordInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.unlinkThreadRecord, input),
+  listThreadLinks: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.listThreadLinks, threadId),
+  listLinkedThreadsForRecord: (input: ListLinkedThreadsInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.listLinkedThreadsForRecord, input),
+  markThreadTriaged: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.markThreadTriaged, threadId),
   getMcpInfo: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getMcpInfo),
   getGmailConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getGmailConfig),
   setGmailConfig: (input: SetGmailConfigInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.setGmailConfig, input),
