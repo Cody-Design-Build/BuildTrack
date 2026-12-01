@@ -14,6 +14,10 @@
     "dev": "npm run build && electron . --dev",
     "pack": "npm run build && electron-builder --dir"
   },
+  "dependencies": {
+    "imapflow": "^2.12.2",
+    "nodemailer": "^10.6.2"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "electron": "^35.0.0",

@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { FilesRefused, type AgentContext } from '../../src/agent/sdk';
 import { createSkillGate } from '../../src/agent/skill-gate';
 import type { Db } from '../../src/data';
-import type { DesktopGmailConfig, DesktopMcpInfo, GmailSyncResult, LocalMailAccount } from '../../src/desktop';
+import type {
+  DesktopGmailConfig,
+  DesktopImapConfig,
+  DesktopMcpInfo,
+  LocalMailAccount,
+  MailSyncNowResult,
+} from '../../src/desktop';
 import { renderMirror } from '../../src/mirror/render';
 import { activeOf, normalizeChoices } from '../../src/plugins/activation';
 import { PLUGIN_BASES } from '../../src/plugins/bases';
@@ -15,6 +21,8 @@ import { readyDb, seed } from '../../src/seed';
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
 import { createGmailProvider } from './mail/gmail';
+import { createImapProvider, testImapAndSmtpConnection } from './mail/imap';
+import { createImapSecretStore, type ImapCredentials, type ImapSecretStore } from './mail/imap-secrets';
 import {
   createLocalSecretStore,
   createRefreshingTokenGetter,
@@ -23,6 +31,7 @@ import {
   type SecretCryptoAdapter,
 } from './mail/oauth';
 import { emailSourceRef, type MailProvider } from './mail/provider';
+import { evaluateMailRules } from './mail/rules';
 import { syncMailAccount } from './mail/sync';
 import { localMailTools } from './mail/tools';
 import { ensureLocalToken, startLocalMcpServer, type LocalMcpServerHandle } from './mcp';
@@ -143,6 +152,12 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
     handlers.markThreadTriaged(threadId),
   );
   ipcMain.handle(DESKTOP_CHANNELS.getMcpInfo, () => handlers.getMcpInfo());
+  ipcMain.handle(DESKTOP_CHANNELS.getImapConfig, () => handlers.getImapConfig());
+  ipcMain.handle(DESKTOP_CHANNELS.testAndConnectImap, (_event, input) =>
+    handlers.testAndConnectImap(input),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.disconnectImap, () => handlers.disconnectImap());
+  ipcMain.handle(DESKTOP_CHANNELS.syncMailNow, () => handlers.syncMailNow());
   ipcMain.handle(DESKTOP_CHANNELS.getGmailConfig, () => handlers.getGmailConfig());
   ipcMain.handle(DESKTOP_CHANNELS.setGmailConfig, (_event, input) => handlers.setGmailConfig(input));
   ipcMain.handle(DESKTOP_CHANNELS.connectGmail, () => handlers.connectGmail());
@@ -226,45 +241,102 @@ app.whenReady().then(async () => {
     db.setSetting('workspacePath', defaultWorkspacePath());
   }
 
+  const cryptoAdapter = createSafeStorageAdapter();
   const secretStore: LocalSecretStore = createLocalSecretStore(
     join(userData, 'gmail-tokens.json'),
-    createSafeStorageAdapter(),
+    cryptoAdapter,
+  );
+  const imapSecretStore: ImapSecretStore = createImapSecretStore(
+    join(userData, 'imap-credentials.json'),
+    cryptoAdapter,
   );
 
   let latestDb: Db = seed();
   let cachedProvider: MailProvider | undefined;
   let cachedProviderKey = '';
-  let syncingGmail = false;
-  let inFlightMailSync: Promise<GmailSyncResult> | null = null;
+  let providerGeneration = 0;
+  let syncingProvider: 'imap' | 'gmail' | null = null;
+  let inFlightMailSync: Promise<MailSyncNowResult> | null = null;
   let mcpToken: string | null = null;
+
+  const getImapAccount = (): LocalMailAccount | null =>
+    db.listAccounts().find((a) => a.provider === 'imap') ?? null;
 
   const getGmailAccount = (): LocalMailAccount | null =>
     db.listAccounts().find((a) => a.provider === 'gmail') ?? null;
 
+  const getActiveMailAccount = (preferred?: 'imap' | 'gmail'): LocalMailAccount | null => {
+    if (preferred === 'imap') return getImapAccount();
+    if (preferred === 'gmail') return getGmailAccount();
+    const candidates = db
+      .listAccounts()
+      .filter((a) => a.provider === 'imap' || a.provider === 'gmail')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return candidates[0] ?? null;
+  };
+
   const resetProviderCache = (): void => {
     cachedProvider = undefined;
     cachedProviderKey = '';
+    providerGeneration++;
   };
 
-  const getMailProvider = (): MailProvider | undefined => {
-    const acct = getGmailAccount();
-    const clientId = db.getSetting(GMAIL_CLIENT_ID_KEY)?.trim() ?? '';
-    const secrets = secretStore.load();
-    if (!acct || !clientId || !secrets?.accessToken) {
+  const getMailProvider = (preferred?: 'imap' | 'gmail'): MailProvider | undefined => {
+    const acct = getActiveMailAccount(preferred);
+    if (!acct) {
       resetProviderCache();
       return undefined;
     }
-    const key = `${acct.id}:${acct.email}:${clientId}:${secrets.clientSecret ?? ''}`;
-    if (cachedProvider && cachedProviderKey === key) return cachedProvider;
 
-    const accessToken = createRefreshingTokenGetter({
-      store: secretStore,
-      clientId,
-      clientSecret: secrets.clientSecret,
-    });
-    cachedProvider = createGmailProvider({ email: acct.email, accessToken });
-    cachedProviderKey = key;
-    return cachedProvider;
+    if (acct.provider === 'imap') {
+      let creds: ImapCredentials | null = null;
+      try {
+        creds = imapSecretStore.load();
+      } catch (err) {
+        console.warn('[desktop] Could not load IMAP credentials:', err);
+        return undefined;
+      }
+      if (!creds?.password) {
+        return undefined;
+      }
+      const key = `imap:${acct.id}:${acct.email}:${providerGeneration}`;
+      if (cachedProvider && cachedProviderKey === key) return cachedProvider;
+
+      cachedProvider = createImapProvider({
+        credentials: creds,
+        shouldIgnoreHeader: (candidate) =>
+          evaluateMailRules(db.listMailRules(), candidate)?.action === 'ignore',
+      });
+      cachedProviderKey = key;
+      return cachedProvider;
+    }
+
+    if (acct.provider === 'gmail') {
+      const clientId = db.getSetting(GMAIL_CLIENT_ID_KEY)?.trim() ?? '';
+      let secrets: ReturnType<LocalSecretStore['load']> = null;
+      try {
+        secrets = secretStore.load();
+      } catch (err) {
+        console.warn('[desktop] Could not load Gmail secrets:', err);
+        return undefined;
+      }
+      if (!clientId || !secrets?.accessToken) {
+        return undefined;
+      }
+      const key = `gmail:${acct.id}:${acct.email}:${clientId}:${providerGeneration}`;
+      if (cachedProvider && cachedProviderKey === key) return cachedProvider;
+
+      const accessToken = createRefreshingTokenGetter({
+        store: secretStore,
+        clientId,
+        clientSecret: secrets.clientSecret,
+      });
+      cachedProvider = createGmailProvider({ email: acct.email, accessToken });
+      cachedProviderKey = key;
+      return cachedProvider;
+    }
+
+    return undefined;
   };
 
   const runMirrorSync = (snapshotDb: Db) => {
@@ -274,23 +346,27 @@ app.whenReady().then(async () => {
     return { ...res, workspacePath };
   };
 
-  const runGmailSync = async (): Promise<GmailSyncResult> => {
+  const runMailSync = async (preferred?: 'imap' | 'gmail'): Promise<MailSyncNowResult> => {
     if (inFlightMailSync) return inFlightMailSync;
-    const acct = getGmailAccount();
-    const provider = getMailProvider();
+    const acct = getActiveMailAccount(preferred);
+    const provider = getMailProvider(preferred);
     if (!acct || !provider) {
-      throw new Error('Gmail is not connected. Connect Gmail in Settings → Desktop first.');
+      throw new Error(
+        preferred === 'gmail'
+          ? 'Gmail is not connected. Connect Gmail in Settings → Desktop first.'
+          : 'No email account is connected. Connect Email in Settings → Desktop first.',
+      );
     }
-    syncingGmail = true;
+    syncingProvider = provider.kind;
     inFlightMailSync = syncMailAccount(db, provider, { id: acct.id, email: acct.email }).finally(() => {
-      syncingGmail = false;
+      syncingProvider = null;
       inFlightMailSync = null;
     });
     return inFlightMailSync;
   };
 
   const loadContext = async (): Promise<AgentContext> => {
-    const acct = getGmailAccount();
+    const acct = getActiveMailAccount();
     const firstTeam = latestDb.team[0];
     const user = {
       email: acct?.email ?? firstTeam?.email ?? 'desktop@local',
@@ -364,6 +440,85 @@ app.whenReady().then(async () => {
       };
     },
 
+    onGetImapConfig(): DesktopImapConfig {
+      const acct = getImapAccount();
+      let saved: ImapCredentials | null = null;
+      try {
+        saved = imapSecretStore.load();
+      } catch {
+        saved = null;
+      }
+      return {
+        connectedEmail: acct?.email ?? null,
+        imapHost: saved?.imapHost ?? 'imap.gmail.com',
+        imapPort: saved?.imapPort ?? 993,
+        imapSecure: saved?.imapSecure ?? true,
+        smtpHost: saved?.smtpHost ?? 'smtp.gmail.com',
+        smtpPort: saved?.smtpPort ?? 465,
+        smtpSecure: saved?.smtpSecure ?? true,
+        username: saved?.username ?? saved?.email ?? acct?.email ?? '',
+        preset: saved?.preset ?? 'gmail',
+        hasPassword: Boolean(saved?.password),
+        lastSyncedAt: acct?.updatedAt ?? null,
+        syncing: syncingProvider === 'imap',
+      };
+    },
+
+    async onTestAndConnectImap(input) {
+      const creds: ImapCredentials = {
+        email: input.email.trim(),
+        imapHost: input.imapHost.trim(),
+        imapPort: input.imapPort,
+        imapSecure: input.imapSecure,
+        smtpHost: input.smtpHost.trim(),
+        smtpPort: input.smtpPort,
+        smtpSecure: input.smtpSecure,
+        username: (input.username?.trim() || input.email.trim()),
+        password: input.password,
+        preset: input.preset ?? 'custom',
+      };
+
+      const { sentFolder } = await testImapAndSmtpConnection(creds);
+      imapSecretStore.save(creds);
+
+      const accountId = `imap:${creds.email.toLowerCase()}`;
+      const existingAcct = db.listAccounts().find((a) => a.id === accountId);
+      for (const acct of db.listAccounts()) {
+        if (acct.provider === 'imap' && acct.id !== accountId) {
+          db.deleteAccount(acct.id);
+        }
+      }
+      db.upsertAccount({
+        id: accountId,
+        provider: 'imap',
+        email: creds.email,
+        syncCursor: existingAcct?.syncCursor ?? null,
+        updatedAt: new Date().toISOString(),
+      });
+      resetProviderCache();
+
+      try {
+        await runMailSync('imap');
+      } catch (err) {
+        console.warn('[desktop] Initial IMAP sync after connect failed:', err);
+      }
+
+      return { email: creds.email, sentFolder };
+    },
+
+    async onDisconnectImap() {
+      for (const acct of db.listAccounts()) {
+        if (acct.provider === 'imap') db.deleteAccount(acct.id);
+      }
+      imapSecretStore.delete();
+      resetProviderCache();
+      return { ok: true };
+    },
+
+    async onSyncMailNow() {
+      return runMailSync();
+    },
+
     onGetGmailConfig(): DesktopGmailConfig {
       const acct = getGmailAccount();
       let hasClientSecret = false;
@@ -377,7 +532,7 @@ app.whenReady().then(async () => {
         hasClientSecret,
         connectedEmail: acct?.email ?? null,
         lastSyncedAt: acct?.updatedAt ?? null,
-        syncing: syncingGmail,
+        syncing: syncingProvider === 'gmail',
       };
     },
 
@@ -426,7 +581,7 @@ app.whenReady().then(async () => {
       resetProviderCache();
 
       try {
-        await runGmailSync();
+        await runMailSync('gmail');
       } catch (err) {
         console.warn('[desktop] Initial Gmail sync after OAuth failed:', err);
       }
@@ -449,14 +604,14 @@ app.whenReady().then(async () => {
     },
 
     async onSyncGmailNow() {
-      return runGmailSync();
+      return runMailSync('gmail');
     },
 
     async onSendReply(input) {
-      const acct = getGmailAccount();
+      const acct = getActiveMailAccount();
       const provider = getMailProvider();
       if (!acct || !provider) {
-        throw new Error('Gmail is not connected. Connect Gmail in Settings → Desktop to send replies.');
+        throw new Error('No email account is connected. Connect Email in Settings → Desktop to send replies.');
       }
       const thread = db.getThread(input.threadId);
       const messages = db.listThreadMessages(input.threadId);
@@ -490,9 +645,10 @@ app.whenReady().then(async () => {
       });
 
       const now = new Date().toISOString();
+      const rfcId = sent.messageId.includes('@') ? sent.messageId : null;
       db.upsertMessage({
         messageId: sent.messageId,
-        sourceRef: emailSourceRef(`${sent.messageId}@gmail.local`),
+        sourceRef: emailSourceRef(rfcId ?? `${sent.messageId}@local`),
         threadId: sent.threadId,
         accountId: acct.id,
         fromAddr: acct.email,
@@ -503,6 +659,8 @@ app.whenReady().then(async () => {
         snippet: input.bodyText.replace(/\s+/g, ' ').trim().slice(0, 160),
         bodyText: input.bodyText,
         attachments: [],
+        rfcMessageId: rfcId,
+        listUnsubscribe: null,
       });
       if (thread) {
         db.upsertThread({ ...thread, lastDate: now });
@@ -529,11 +687,11 @@ app.whenReady().then(async () => {
 
   registerIpc(db, dbPath, hooks);
 
-  // Background Gmail sync every 2 minutes when a Gmail account is connected
+  // Background mail sync every 2 minutes when an IMAP or Gmail account is connected
   mailSyncTimer = setInterval(() => {
-    if (!getGmailAccount() || syncingGmail) return;
-    void runGmailSync().catch((err) => {
-      console.warn('[desktop] Periodic Gmail sync failed:', err);
+    if (!getActiveMailAccount() || syncingProvider !== null) return;
+    void runMailSync().catch((err) => {
+      console.warn('[desktop] Periodic mail sync failed:', err);
     });
   }, BACKGROUND_MAIL_SYNC_MS);
   mailSyncTimer.unref?.();

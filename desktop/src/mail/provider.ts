@@ -6,7 +6,9 @@ export type MailProviderKind = 'gmail' | 'imap';
 export type SyncedMailThread = Omit<
   LocalMailThread,
   'accountId' | 'linkedProjectId' | 'linkedJobId' | 'ignored' | 'triageStatus' | 'lastTriagedDate'
->;
+> & {
+  ignored?: boolean;
+};
 
 export type SyncedMailMessage = Omit<LocalMailMessage, 'accountId'>;
 

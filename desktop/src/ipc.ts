@@ -3,9 +3,12 @@ import {
   DESKTOP_CHANNELS,
   type AddMailRuleInput,
   type AddMailRuleResult,
+  type ConnectImapInput,
+  type ConnectImapResult,
   type DbSnapshotInput,
   type DesktopBridge,
   type DesktopGmailConfig,
+  type DesktopImapConfig,
   type DesktopMcpInfo,
   type DesktopStatus,
   type GmailSyncResult,
@@ -20,8 +23,10 @@ import {
   type LocalThreadLink,
   type LocalTriageItem,
   type MailLinkCollection,
+  type MailProviderPreset,
   type MailRuleAction,
   type MailRuleMatchType,
+  type MailSyncNowResult,
   type MirrorSyncNowResult,
   type SendReplyInput,
   type SendReplyResult,
@@ -50,6 +55,7 @@ const VALID_MAIL_RULE_MATCH_TYPES = new Set<string>([
   'list_unsubscribe',
 ]);
 const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'auto_link']);
+const VALID_MAIL_PROVIDER_PRESETS = new Set<string>(['gmail', 'fastmail', 'icloud', 'custom']);
 
 export class IpcValidationError extends Error {
   readonly code = 'IPC_VALIDATION_ERROR';
@@ -72,6 +78,10 @@ export interface DesktopRuntimeInfo {
 export interface CreateIpcOptions {
   onSendReply?: SendReplyHandler;
   onGetMcpInfo?: () => Promise<DesktopMcpInfo> | DesktopMcpInfo;
+  onGetImapConfig?: () => Promise<DesktopImapConfig> | DesktopImapConfig;
+  onTestAndConnectImap?: (input: ConnectImapInput) => Promise<ConnectImapResult>;
+  onDisconnectImap?: () => Promise<{ ok: true }>;
+  onSyncMailNow?: () => Promise<MailSyncNowResult>;
   onGetGmailConfig?: () => Promise<DesktopGmailConfig> | DesktopGmailConfig;
   onSetGmailConfig?: (input: SetGmailConfigInput) => Promise<SetGmailConfigResult> | SetGmailConfigResult;
   onConnectGmail?: () => Promise<{ email: string }>;
@@ -278,6 +288,74 @@ function parseListLinkedThreadsInput(raw: unknown): ListLinkedThreadsInput {
   };
 }
 
+function parsePort(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new IpcValidationError(`${label} must be an integer between 1 and 65535`);
+  }
+  return value;
+}
+
+function parseBoolean(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new IpcValidationError(`${label} must be a boolean`);
+  }
+  return value;
+}
+
+function parseConnectImapInput(raw: unknown): ConnectImapInput {
+  const obj = assertPlainObject(raw, 'input');
+  const email = assertNonEmptyString(obj.email, 'email');
+  if (!email.includes('@')) {
+    throw new IpcValidationError('email must be a valid email address');
+  }
+  const imapHost = assertNonEmptyString(obj.imapHost, 'imapHost');
+  const imapPort = parsePort(obj.imapPort, 'imapPort');
+  const imapSecure = parseBoolean(obj.imapSecure, 'imapSecure');
+  const smtpHost = assertNonEmptyString(obj.smtpHost, 'smtpHost');
+  const smtpPort = parsePort(obj.smtpPort, 'smtpPort');
+  const smtpSecure = parseBoolean(obj.smtpSecure, 'smtpSecure');
+
+  if (typeof obj.password !== 'string' || obj.password.trim().length === 0) {
+    throw new IpcValidationError('password must be a non-empty string');
+  }
+  if (obj.password.includes('\0')) {
+    throw new IpcValidationError('password must not contain NUL bytes');
+  }
+
+  let username: string | undefined;
+  if (obj.username !== undefined) {
+    if (typeof obj.username !== 'string') {
+      throw new IpcValidationError('username must be a string');
+    }
+    if (obj.username.includes('\0')) {
+      throw new IpcValidationError('username must not contain NUL bytes');
+    }
+    const trimmed = obj.username.trim();
+    if (trimmed.length > 0) username = trimmed;
+  }
+
+  let preset: MailProviderPreset | undefined;
+  if (obj.preset !== undefined) {
+    if (typeof obj.preset !== 'string' || !VALID_MAIL_PROVIDER_PRESETS.has(obj.preset)) {
+      throw new IpcValidationError('preset must be gmail, fastmail, icloud, or custom');
+    }
+    preset = obj.preset as MailProviderPreset;
+  }
+
+  return {
+    email,
+    imapHost,
+    imapPort,
+    imapSecure,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    ...(username ? { username } : {}),
+    password: obj.password,
+    ...(preset ? { preset } : {}),
+  };
+}
+
 function parseSetGmailConfigInput(raw: unknown): SetGmailConfigInput {
   const obj = assertPlainObject(raw, 'input');
   const clientId = assertNonEmptyString(obj.clientId, 'clientId');
@@ -318,6 +396,7 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   listThreadLinks(threadId: unknown): Promise<LocalThreadLink[]>;
   listLinkedThreadsForRecord(input: unknown): Promise<LocalMailThread[]>;
   markThreadTriaged(threadId: unknown): Promise<LocalMailThread>;
+  testAndConnectImap(input: unknown): Promise<ConnectImapResult>;
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
@@ -442,6 +521,55 @@ export function createIpcHandlers(
         return await hooks.onGetMcpInfo();
       }
       return { running: false, url: null, token: null, port: null };
+    },
+
+    async getImapConfig(): Promise<DesktopImapConfig> {
+      if (hooks?.onGetImapConfig) {
+        return await hooks.onGetImapConfig();
+      }
+      const acct = db.listAccounts().find((a) => a.provider === 'imap') ?? null;
+      return {
+        connectedEmail: acct?.email ?? null,
+        imapHost: 'imap.gmail.com',
+        imapPort: 993,
+        imapSecure: true,
+        smtpHost: 'smtp.gmail.com',
+        smtpPort: 465,
+        smtpSecure: true,
+        username: acct?.email ?? '',
+        preset: 'gmail',
+        hasPassword: false,
+        lastSyncedAt: acct?.updatedAt ?? null,
+        syncing: false,
+      };
+    },
+
+    async testAndConnectImap(rawInput: unknown): Promise<ConnectImapResult> {
+      const input = parseConnectImapInput(rawInput);
+      if (!hooks?.onTestAndConnectImap) {
+        throw new Error('IMAP connection is not configured in this desktop runtime.');
+      }
+      return await hooks.onTestAndConnectImap(input);
+    },
+
+    async disconnectImap(): Promise<{ ok: true }> {
+      if (hooks?.onDisconnectImap) {
+        return await hooks.onDisconnectImap();
+      }
+      for (const acct of db.listAccounts()) {
+        if (acct.provider === 'imap') db.deleteAccount(acct.id);
+      }
+      return { ok: true };
+    },
+
+    async syncMailNow(): Promise<MailSyncNowResult> {
+      if (hooks?.onSyncMailNow) {
+        return await hooks.onSyncMailNow();
+      }
+      if (hooks?.onSyncGmailNow) {
+        return await hooks.onSyncGmailNow();
+      }
+      throw new Error('Mail sync is not configured in this desktop runtime.');
     },
 
     async getGmailConfig(): Promise<DesktopGmailConfig> {

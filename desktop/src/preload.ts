@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   DESKTOP_CHANNELS,
   type AddMailRuleInput,
+  type ConnectImapInput,
   type DbSnapshotInput,
   type DesktopBridge,
   type LinkThreadInput,
@@ -39,6 +40,11 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(DESKTOP_CHANNELS.listLinkedThreadsForRecord, input),
   markThreadTriaged: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.markThreadTriaged, threadId),
   getMcpInfo: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getMcpInfo),
+  getImapConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getImapConfig),
+  testAndConnectImap: (input: ConnectImapInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.testAndConnectImap, input),
+  disconnectImap: () => ipcRenderer.invoke(DESKTOP_CHANNELS.disconnectImap),
+  syncMailNow: () => ipcRenderer.invoke(DESKTOP_CHANNELS.syncMailNow),
   getGmailConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getGmailConfig),
   setGmailConfig: (input: SetGmailConfigInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.setGmailConfig, input),
   connectGmail: () => ipcRenderer.invoke(DESKTOP_CHANNELS.connectGmail),
