@@ -11,6 +11,7 @@ import {
   normalizeMessageId,
   type CreateDraftInput,
   type MailProvider,
+  type MailSyncProgressEvent,
   type MailSyncResult,
   type SendReplyInput,
   type SyncedMailMessage,
@@ -745,14 +746,19 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
   return {
     kind: 'imap',
 
-    async syncChanges(cursor: string | null): Promise<MailSyncResult> {
+    async syncChanges(
+      cursor: string | null,
+      onProgress?: (event: MailSyncProgressEvent) => void,
+    ): Promise<MailSyncResult> {
       const prevCursor = parseSyncCursor(cursor);
       const nextCursor: ImapSyncCursor = { folders: { ...prevCursor.folders } };
 
       const client = createImap(credentials);
       const messageMap = new Map<string, SyncedMailMessage>();
       const threadMap = new Map<string, SyncedMailThread>();
+      let totalIgnoredSkipped = 0;
 
+      onProgress?.({ phase: 'connecting', folder: null, processed: 0, total: 0 });
       await client.connect();
       try {
         const mailboxes = await client.list();
@@ -766,6 +772,13 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
         }
 
         for (const folder of foldersToSync) {
+          onProgress?.({
+            phase: 'scanning',
+            folder: folder.path,
+            processed: 0,
+            total: 0,
+            ignoredSkipped: totalIgnoredSkipped,
+          });
           const lock = await client.getMailboxLock(folder.path, { readOnly: true });
           try {
             const rawUidValidity =
@@ -886,19 +899,48 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
 
             // Pass 2: Fetch full message sources ONLY for non-ignored messages.
             const nonIgnored = headerEntries.filter((h) => !h.ignored);
+            const folderIgnored = headerEntries.length - nonIgnored.length;
+            totalIgnoredSkipped += folderIgnored;
             const bodiesByUid = new Map<number, { bodyText: string; attachments: LocalMailAttachment[] }>();
 
-            for (let i = 0; i < nonIgnored.length; i += BODY_FETCH_CHUNK_SIZE) {
-              const chunk = nonIgnored.slice(i, i + BODY_FETCH_CHUNK_SIZE);
-              const uidRange = chunk.map((h) => h.uid).join(',');
-              for await (const bodyMsg of client.fetch(uidRange, { uid: true, source: true }, { uid: true })) {
-                if (typeof bodyMsg.uid !== 'number' || !bodyMsg.source) continue;
-                const parsed = parseRawEmail(bodyMsg.source);
-                bodiesByUid.set(bodyMsg.uid, {
-                  bodyText: parsed.bodyText,
-                  attachments: parsed.attachments,
-                });
+            if (nonIgnored.length > 0) {
+              let downloadedCount = 0;
+              onProgress?.({
+                phase: 'downloading',
+                folder: folder.path,
+                processed: 0,
+                total: nonIgnored.length,
+                ignoredSkipped: totalIgnoredSkipped,
+              });
+
+              for (let i = 0; i < nonIgnored.length; i += BODY_FETCH_CHUNK_SIZE) {
+                const chunk = nonIgnored.slice(i, i + BODY_FETCH_CHUNK_SIZE);
+                const uidRange = chunk.map((h) => h.uid).join(',');
+                for await (const bodyMsg of client.fetch(uidRange, { uid: true, source: true }, { uid: true })) {
+                  if (typeof bodyMsg.uid !== 'number' || !bodyMsg.source) continue;
+                  const parsed = parseRawEmail(bodyMsg.source);
+                  bodiesByUid.set(bodyMsg.uid, {
+                    bodyText: parsed.bodyText,
+                    attachments: parsed.attachments,
+                  });
+                  downloadedCount++;
+                  onProgress?.({
+                    phase: 'downloading',
+                    folder: folder.path,
+                    processed: downloadedCount,
+                    total: nonIgnored.length,
+                    ignoredSkipped: totalIgnoredSkipped,
+                  });
+                }
               }
+            } else if (folderIgnored > 0) {
+              onProgress?.({
+                phase: 'scanning',
+                folder: folder.path,
+                processed: headerEntries.length,
+                total: headerEntries.length,
+                ignoredSkipped: totalIgnoredSkipped,
+              });
             }
 
             // Assemble messages & threads (including header-only ignored stubs).

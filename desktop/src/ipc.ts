@@ -32,6 +32,7 @@ import {
   type MailRuleAction,
   type MailRuleMatchType,
   type MailSyncNowResult,
+  type MailSyncProgress,
   type MirrorSyncNowResult,
   type SendReplyInput,
   type SendReplyResult,
@@ -90,6 +91,7 @@ export interface CreateIpcOptions {
   onTestAndConnectImap?: (input: ConnectImapInput) => Promise<ConnectImapResult>;
   onDisconnectImap?: () => Promise<{ ok: true }>;
   onSyncMailNow?: () => Promise<MailSyncNowResult>;
+  onGetMailSyncProgress?: () => Promise<MailSyncProgress> | MailSyncProgress;
   onGetGmailConfig?: () => Promise<DesktopGmailConfig> | DesktopGmailConfig;
   onSetGmailConfig?: (input: SetGmailConfigInput) => Promise<SetGmailConfigResult> | SetGmailConfigResult;
   onConnectGmail?: () => Promise<{ email: string }>;
@@ -600,6 +602,26 @@ export function createIpcHandlers(
         return await hooks.onSyncGmailNow();
       }
       throw new Error('Mail sync is not configured in this desktop runtime.');
+    },
+
+    async getMailSyncProgress(): Promise<MailSyncProgress> {
+      if (hooks?.onGetMailSyncProgress) {
+        return await hooks.onGetMailSyncProgress();
+      }
+      return {
+        active: false,
+        provider: null,
+        phase: 'idle',
+        folder: null,
+        processed: 0,
+        total: 0,
+        messagesSynced: 0,
+        threadsSynced: 0,
+        ignoredSkipped: 0,
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+      };
     },
 
     async getGmailConfig(): Promise<DesktopGmailConfig> {

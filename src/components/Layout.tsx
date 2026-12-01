@@ -3,12 +3,13 @@ import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Inbox, Laptop, type LucideIcon,
+  Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Inbox, Laptop, Loader2, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
 import { desktop, isDesktop } from '../desktop';
+import { useMailSyncProgress } from './MailSyncStatus';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { signOut } from './CloudGate';
@@ -83,9 +84,22 @@ function useDesktopPendingTriage(enabled: boolean): number {
   return enabled ? count : 0;
 }
 
-function SideLink({ item, collapsed, end, badge }: { item: NavItem; collapsed: boolean; end?: boolean; badge?: number }) {
+function SideLink({
+  item,
+  collapsed,
+  end,
+  badge,
+  syncLabel,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  end?: boolean;
+  badge?: number;
+  syncLabel?: string | null;
+}) {
   const { to, label, icon: Icon } = item;
   const hasBadge = typeof badge === 'number' && badge > 0;
+  const isSyncing = Boolean(syncLabel);
   const link = (
     <NavLink
       to={to}
@@ -101,21 +115,42 @@ function SideLink({ item, collapsed, end, badge }: { item: NavItem; collapsed: b
     >
       <Icon className="size-[18px] shrink-0" strokeWidth={1.9} />
       {!collapsed && <span className="truncate">{label}</span>}
-      {!collapsed && hasBadge && (
-        <span className="ml-auto inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
-          {badge}
+      {!collapsed && isSyncing ? (
+        <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--primary)]">
+          <Loader2 className="size-3.5 animate-spin text-[var(--primary)]" />
+          <span>{syncLabel}</span>
         </span>
+      ) : (
+        !collapsed &&
+        hasBadge && (
+          <span className="ml-auto inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+            {badge}
+          </span>
+        )
       )}
-      {collapsed && hasBadge && (
-        <span className="absolute right-2 top-2 size-2 rounded-full bg-primary" aria-hidden="true" />
+      {collapsed && isSyncing ? (
+        <Loader2
+          className="absolute right-1.5 top-1.5 size-3 animate-spin text-[var(--primary)]"
+          aria-hidden="true"
+        />
+      ) : (
+        collapsed &&
+        hasBadge && (
+          <span className="absolute right-2 top-2 size-2 rounded-full bg-primary" aria-hidden="true" />
+        )
       )}
     </NavLink>
   );
   if (!collapsed) return link;
+  const tooltipText = isSyncing
+    ? `${label} · ${syncLabel}`
+    : hasBadge
+      ? `${label} (${badge})`
+      : label;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right">{hasBadge ? `${label} (${badge})` : label}</TooltipContent>
+      <TooltipContent side="right">{tooltipText}</TooltipContent>
     </Tooltip>
   );
 }
@@ -187,6 +222,12 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
   const plugins = usePlugins();
   const showLocalSection = isDesktop() && plugins.some((p) => p.id === 'buildtrack.tasks');
   const pendingTriageCount = useDesktopPendingTriage(showLocalSection);
+  const mailProgress = useMailSyncProgress();
+  const mailSyncLabel = mailProgress.active
+    ? mailProgress.total > 0
+      ? `${mailProgress.processed}/${mailProgress.total}`
+      : 'Syncing'
+    : null;
   return (
     <div className="flex h-full flex-col">
       <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border px-4', collapsed && 'justify-center px-0')}>
@@ -220,6 +261,7 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
                 item={{ to: '/triage', label: 'Email Triage', icon: Inbox }}
                 collapsed={collapsed}
                 badge={pendingTriageCount}
+                syncLabel={mailSyncLabel}
               />
             </div>
           </div>

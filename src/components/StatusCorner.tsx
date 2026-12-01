@@ -1,13 +1,14 @@
 // The status corner in the top bar: which version is running, whether the shared
 // data is connected, and whether a newer version has been deployed.
 import { useEffect, useState } from 'react';
-import { Globe, Laptop, RefreshCw } from 'lucide-react';
+import { Globe, Laptop, Loader2, RefreshCw } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
 import { isDesktop } from '../desktop';
 import { cn } from '@/lib/utils';
 import { DEMO } from '../demo';
 import { DemoLinks } from './DemoNotice';
+import { useMailSyncProgress } from './MailSyncStatus';
 
 const CHECK_EVERY = 5 * 60 * 1000;
 
@@ -64,7 +65,14 @@ export function StatusCorner() {
   const { status, error } = useCloudStatus();
   const update = useUpdateAvailable();
   const desktopApp = isDesktop();
+  const mailProgress = useMailSyncProgress();
   const modeLabel = desktopApp ? 'Desktop · Local mail' : 'Web';
+  const mailSyncPillLabel =
+    desktopApp && mailProgress.active
+      ? mailProgress.total > 0
+        ? `Syncing mail ${mailProgress.processed}/${mailProgress.total}`
+        : 'Syncing mail…'
+      : null;
   const env = DEMO ? 'Demo' : ENV[__BUILD__.env] ?? __BUILD__.env;
   return (
     <div className="ml-auto flex items-center gap-2">
@@ -82,18 +90,27 @@ export function StatusCorner() {
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={`Version ${__BUILD__.version}, ${modeLabel}, ${LABEL[status]}`}
+            aria-label={`Version ${__BUILD__.version}, ${mailSyncPillLabel ?? modeLabel}, ${LABEL[status]}`}
             className="inline-flex h-8 items-center gap-2 rounded-md border bg-card px-2.5 text-xs text-muted-foreground shadow-xs hover:text-foreground"
           >
             <span className={cn('size-2 rounded-full', DOT[status])} />
             <span
               className={cn(
-                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
                 desktopApp ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
               )}
             >
-              {desktopApp ? <Laptop className="size-3" /> : <Globe className="size-3" />}
-              <span className="hidden sm:inline">{modeLabel}</span>
+              {mailSyncPillLabel ? (
+                <>
+                  <Loader2 className="size-3 animate-spin" />
+                  <span className="hidden sm:inline">{mailSyncPillLabel}</span>
+                </>
+              ) : (
+                <>
+                  {desktopApp ? <Laptop className="size-3" /> : <Globe className="size-3" />}
+                  <span className="hidden sm:inline">{modeLabel}</span>
+                </>
+              )}
             </span>
             <span className="hidden font-mono sm:inline">v{__BUILD__.version}</span>
             {(DEMO || __BUILD__.env !== 'production') && (

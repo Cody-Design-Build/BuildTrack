@@ -20,7 +20,11 @@ import type { TasksDb } from '../src/plugins/tasks/types';
 import { seed } from '../src/seed';
 import { openLocalDb, type LocalDb } from '../desktop/src/db';
 import { ensureLocalToken, startLocalMcpServer } from '../desktop/src/mcp';
-import { emailSourceRef, normalizeMessageId } from '../desktop/src/mail/provider';
+import {
+  emailSourceRef,
+  normalizeMessageId,
+  type MailSyncProgressEvent,
+} from '../desktop/src/mail/provider';
 import {
   buildGmailAuthUrl,
   createGmailProvider,
@@ -477,7 +481,10 @@ try {
     );
 
     // Initial full sync
-    const sync1 = await syncMailAccount(localDb, provider, account);
+    const gmailProgressEvents: MailSyncProgressEvent[] = [];
+    const sync1 = await syncMailAccount(localDb, provider, account, (ev) =>
+      gmailProgressEvents.push(ev),
+    );
     const savedMsg1 = localDb.getMessage('gm-1');
     check(
       sync1.messagesSynced === 2 &&
@@ -490,6 +497,23 @@ try {
         savedMsg1.attachments[0].name === 'flashing-spec.pdf' &&
         savedMsg1.attachments[0].size === 84210,
       'initial sync pulls messages.list, decodes base64url body & attachments, computes canonical sourceRef, and saves cursor',
+    );
+    const gmailDownloads = gmailProgressEvents.filter((e) => e.phase === 'downloading');
+    const gmailSaving = gmailProgressEvents[gmailProgressEvents.length - 1];
+    check(
+      gmailProgressEvents[0]?.phase === 'connecting' &&
+        gmailProgressEvents[0].folder === 'Gmail' &&
+        gmailProgressEvents.some((e) => e.phase === 'scanning' && e.folder === 'Gmail') &&
+        gmailDownloads.length === 3 &&
+        gmailDownloads[0].processed === 0 &&
+        gmailDownloads[0].total === 2 &&
+        gmailDownloads[1].processed === 1 &&
+        gmailDownloads[2].processed === 2 &&
+        gmailDownloads[2].total === 2 &&
+        gmailSaving?.phase === 'saving' &&
+        gmailSaving.processed === 2 &&
+        gmailSaving.total === 2,
+      'Gmail syncChanges + syncMailAccount emit connecting -> scanning -> downloading (0..N/N) -> saving progress events',
     );
 
     // Link one thread and ignore another to verify re-sync preserves user links/flags

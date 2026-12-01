@@ -232,6 +232,31 @@ export interface MailSyncNowResult {
   cursor: string;
 }
 
+export type MailSyncPhase =
+  | 'idle'
+  | 'testing'
+  | 'connecting'
+  | 'scanning'
+  | 'downloading'
+  | 'saving'
+  | 'done'
+  | 'error';
+
+export interface MailSyncProgress {
+  active: boolean;
+  provider: 'imap' | 'gmail' | null;
+  phase: MailSyncPhase;
+  folder: string | null;
+  processed: number;
+  total: number;
+  messagesSynced: number;
+  threadsSynced: number;
+  ignoredSkipped: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: string | null;
+}
+
 export interface DesktopGmailConfig {
   clientId: string;
   hasClientSecret: boolean;
@@ -307,6 +332,8 @@ export interface DesktopBridge {
   testAndConnectImap(input: ConnectImapInput): Promise<ConnectImapResult>;
   disconnectImap(): Promise<{ ok: true }>;
   syncMailNow(): Promise<MailSyncNowResult>;
+  getMailSyncProgress(): Promise<MailSyncProgress>;
+  onMailSyncProgress?: (listener: (progress: MailSyncProgress) => void) => () => void;
   getGmailConfig(): Promise<DesktopGmailConfig>;
   setGmailConfig(input: SetGmailConfigInput): Promise<SetGmailConfigResult>;
   connectGmail(): Promise<{ email: string }>;
@@ -343,6 +370,7 @@ export const DESKTOP_CHANNELS = {
   testAndConnectImap: 'buildtrack:test-and-connect-imap',
   disconnectImap: 'buildtrack:disconnect-imap',
   syncMailNow: 'buildtrack:sync-mail-now',
+  getMailSyncProgress: 'buildtrack:get-mail-sync-progress',
   getGmailConfig: 'buildtrack:get-gmail-config',
   setGmailConfig: 'buildtrack:set-gmail-config',
   connectGmail: 'buildtrack:connect-gmail',

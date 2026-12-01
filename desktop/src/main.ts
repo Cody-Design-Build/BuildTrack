@@ -12,6 +12,7 @@ import type {
   DesktopMcpInfo,
   LocalMailAccount,
   MailSyncNowResult,
+  MailSyncProgress,
 } from '../../src/desktop';
 import { renderMirror } from '../../src/mirror/render';
 import { activeOf, normalizeChoices } from '../../src/plugins/activation';
@@ -165,6 +166,7 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   );
   ipcMain.handle(DESKTOP_CHANNELS.disconnectImap, () => handlers.disconnectImap());
   ipcMain.handle(DESKTOP_CHANNELS.syncMailNow, () => handlers.syncMailNow());
+  ipcMain.handle(DESKTOP_CHANNELS.getMailSyncProgress, () => handlers.getMailSyncProgress());
   ipcMain.handle(DESKTOP_CHANNELS.getGmailConfig, () => handlers.getGmailConfig());
   ipcMain.handle(DESKTOP_CHANNELS.setGmailConfig, (_event, input) => handlers.setGmailConfig(input));
   ipcMain.handle(DESKTOP_CHANNELS.connectGmail, () => handlers.connectGmail());
@@ -241,6 +243,23 @@ function defaultWorkspacePath(): string {
   return join(homedir(), 'BuildTrack');
 }
 
+function createIdleMailSyncProgress(): MailSyncProgress {
+  return {
+    active: false,
+    provider: null,
+    phase: 'idle',
+    folder: null,
+    processed: 0,
+    total: 0,
+    messagesSynced: 0,
+    threadsSynced: 0,
+    ignoredSkipped: 0,
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+  };
+}
+
 app.whenReady().then(async () => {
   try {
     app.setAsDefaultProtocolClient('buildtrack');
@@ -273,7 +292,46 @@ app.whenReady().then(async () => {
   let providerGeneration = 0;
   let syncingProvider: 'imap' | 'gmail' | null = null;
   let inFlightMailSync: Promise<MailSyncNowResult> | null = null;
+  let mailSyncProgress: MailSyncProgress = createIdleMailSyncProgress();
+  let lastProgressBroadcastAt = 0;
   let mcpToken: string | null = null;
+
+  const updateMailSyncProgress = (
+    patch: Partial<MailSyncProgress>,
+    opts?: { force?: boolean },
+  ): void => {
+    const prevPhase = mailSyncProgress.phase;
+    const prevActive = mailSyncProgress.active;
+    const prevFolder = mailSyncProgress.folder;
+    mailSyncProgress = { ...mailSyncProgress, ...patch };
+
+    const phaseChanged = patch.phase !== undefined && patch.phase !== prevPhase;
+    const activeChanged = patch.active !== undefined && patch.active !== prevActive;
+    const folderChanged = patch.folder !== undefined && patch.folder !== prevFolder;
+    const isEdgeItem =
+      mailSyncProgress.phase === 'downloading' &&
+      (mailSyncProgress.processed === 0 ||
+        mailSyncProgress.processed === 1 ||
+        (mailSyncProgress.total > 0 && mailSyncProgress.processed >= mailSyncProgress.total));
+
+    const nowMs = Date.now();
+    if (
+      opts?.force ||
+      phaseChanged ||
+      activeChanged ||
+      folderChanged ||
+      isEdgeItem ||
+      nowMs - lastProgressBroadcastAt >= 100
+    ) {
+      lastProgressBroadcastAt = nowMs;
+      const snapshot: MailSyncProgress = { ...mailSyncProgress };
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send('desktop:mailSyncProgress', snapshot);
+        }
+      }
+    }
+  };
 
   const getImapAccount = (): LocalMailAccount | null =>
     db.listAccounts().find((a) => a.provider === 'imap') ?? null;
@@ -374,10 +432,69 @@ app.whenReady().then(async () => {
       );
     }
     syncingProvider = provider.kind;
-    inFlightMailSync = syncMailAccount(db, provider, { id: acct.id, email: acct.email }).finally(() => {
-      syncingProvider = null;
-      inFlightMailSync = null;
-    });
+    updateMailSyncProgress(
+      {
+        active: true,
+        provider: provider.kind,
+        phase: 'connecting',
+        folder: null,
+        processed: 0,
+        total: 0,
+        messagesSynced: 0,
+        threadsSynced: 0,
+        ignoredSkipped: 0,
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        error: null,
+      },
+      { force: true },
+    );
+
+    inFlightMailSync = syncMailAccount(db, provider, { id: acct.id, email: acct.email }, (event) => {
+      updateMailSyncProgress({
+        active: true,
+        provider: provider.kind,
+        phase: event.phase,
+        ...(event.folder !== undefined ? { folder: event.folder } : {}),
+        ...(event.processed !== undefined ? { processed: event.processed } : {}),
+        ...(event.total !== undefined ? { total: event.total } : {}),
+        ...(event.ignoredSkipped !== undefined ? { ignoredSkipped: event.ignoredSkipped } : {}),
+        error: null,
+      });
+    })
+      .then((res) => {
+        updateMailSyncProgress(
+          {
+            active: false,
+            provider: provider.kind,
+            phase: 'done',
+            messagesSynced: res.messagesSynced,
+            threadsSynced: res.threadsSynced,
+            finishedAt: new Date().toISOString(),
+            error: null,
+          },
+          { force: true },
+        );
+        return res;
+      })
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        updateMailSyncProgress(
+          {
+            active: false,
+            provider: provider.kind,
+            phase: 'error',
+            finishedAt: new Date().toISOString(),
+            error: message,
+          },
+          { force: true },
+        );
+        throw err;
+      })
+      .finally(() => {
+        syncingProvider = null;
+        inFlightMailSync = null;
+      });
     return inFlightMailSync;
   };
 
@@ -506,7 +623,43 @@ app.whenReady().then(async () => {
         preset: input.preset ?? 'custom',
       };
 
-      const { sentFolder } = await testImapAndSmtpConnection(creds);
+      updateMailSyncProgress(
+        {
+          active: true,
+          provider: 'imap',
+          phase: 'testing',
+          folder: null,
+          processed: 0,
+          total: 0,
+          messagesSynced: 0,
+          threadsSynced: 0,
+          ignoredSkipped: 0,
+          startedAt: new Date().toISOString(),
+          finishedAt: null,
+          error: null,
+        },
+        { force: true },
+      );
+
+      let sentFolder: string | null = null;
+      try {
+        const tested = await testImapAndSmtpConnection(creds);
+        sentFolder = tested.sentFolder;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        updateMailSyncProgress(
+          {
+            active: false,
+            provider: 'imap',
+            phase: 'error',
+            finishedAt: new Date().toISOString(),
+            error: message,
+          },
+          { force: true },
+        );
+        throw err;
+      }
+
       imapSecretStore.save(creds);
 
       const accountId = `imap:${creds.email.toLowerCase()}`;
@@ -525,11 +678,10 @@ app.whenReady().then(async () => {
       });
       resetProviderCache();
 
-      try {
-        await runMailSync('imap');
-      } catch (err) {
+      // Run initial sync in the background so the UI switches to Connected + live progress right away.
+      void runMailSync('imap').catch((err) => {
         console.warn('[desktop] Initial IMAP sync after connect failed:', err);
-      }
+      });
 
       return { email: creds.email, sentFolder };
     },
@@ -540,11 +692,18 @@ app.whenReady().then(async () => {
       }
       imapSecretStore.delete();
       resetProviderCache();
+      if (!mailSyncProgress.active && mailSyncProgress.provider === 'imap') {
+        updateMailSyncProgress(createIdleMailSyncProgress(), { force: true });
+      }
       return { ok: true };
     },
 
     async onSyncMailNow() {
       return runMailSync();
+    },
+
+    onGetMailSyncProgress(): MailSyncProgress {
+      return { ...mailSyncProgress };
     },
 
     onGetGmailConfig(): DesktopGmailConfig {
@@ -608,11 +767,10 @@ app.whenReady().then(async () => {
       });
       resetProviderCache();
 
-      try {
-        await runMailSync('gmail');
-      } catch (err) {
+      // Run initial sync in the background so the UI switches to Connected + live progress right away.
+      void runMailSync('gmail').catch((err) => {
         console.warn('[desktop] Initial Gmail sync after OAuth failed:', err);
-      }
+      });
 
       return { email: oauthResult.email };
     },
@@ -628,6 +786,9 @@ app.whenReady().then(async () => {
         secretStore.delete();
       }
       resetProviderCache();
+      if (!mailSyncProgress.active && mailSyncProgress.provider === 'gmail') {
+        updateMailSyncProgress(createIdleMailSyncProgress(), { force: true });
+      }
       return { ok: true };
     },
 
