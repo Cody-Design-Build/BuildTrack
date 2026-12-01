@@ -13,6 +13,7 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import type { PluginBase } from '../src/plugins/sdk';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { FilesDb } from '../src/plugins/files/types';
+import type { TasksDb } from '../src/plugins/tasks/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
@@ -2117,6 +2118,143 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const refusedBidPart = await call(noBidsClient, 'compose', { jobId: bidPkg.jobId, parts: [{ document: { kind: 'bid-package', id: bidPkg.id } }] });
   check(refusedBidAbout.error.includes('No feature') && refusedBidPart.error.includes('No feature'), 'with Documents on and Bids off, composing a bid package is refused');
   await call(noBidsClient, 'set_plugin', { pluginId: 'buildtrack.bids', on: true, confirmed: true });
+}
+
+// ── Projects & tasks tools, skills, brief/dedupe on projects, and undo_run (src/plugins/tasks/tools.ts) ──
+{
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  fake.by = 'u-dana';
+  const db = () => st.db as unknown as TasksDb;
+  const c = await connect(st);
+  const jobA = st.db.jobs[0];
+  const jobB = st.db.jobs[1];
+  const owner = st.db.team[0];
+  const partyA = st.db.people[0];
+  const partyB = st.db.accounts[0];
+
+  // Skills: managing-projects and triaging-email are listed and readable
+  const listedSkills = await call(c, 'list_skills');
+  const skillNames = (listedSkills.data?.items ?? []).map((s: { name: string }) => s.name);
+  check(skillNames.includes('managing-projects') && skillNames.includes('triaging-email'), 'list_skills includes managing-projects and triaging-email');
+  const mpSkill = await call(c, 'read_skill', { name: 'managing-projects' });
+  const teSkill = await call(c, 'read_skill', { name: 'triaging-email' });
+  check(!mpSkill.error && /project_overview/.test(mpSkill.data?.markdown ?? '') && /brief/.test(mpSkill.data?.markdown ?? ''), 'read_skill returns managing-projects playbook');
+  check(!teSkill.error && /untrusted/i.test(teSkill.data?.markdown ?? '') && /source\.ref/.test(teSkill.data?.markdown ?? ''), 'read_skill returns triaging-email playbook');
+
+  // create_project: job-linked and standalone
+  const linkedProj = await call(c, 'create_project', {
+    name: 'Exterior Flashing Closeout',
+    jobId: jobA.id,
+    status: 'Active',
+    ownerId: owner.id,
+    targetDate: '2026-12-20',
+    waitingOn: { side: 'party', partyId: partyB.id, since: '2026-11-28', note: 'Flashing shop drawings' },
+  });
+  check(
+    !linkedProj.error && linkedProj.data?.id && linkedProj.data.jobId === jobA.id && linkedProj.data.status === 'Active'
+    && db().projects.some((p) => p.id === linkedProj.data.id && p.waitingOn?.partyId === partyB.id),
+    `create_project adds a job-linked project (${linkedProj.error || linkedProj.data?.id})`,
+  );
+  const standaloneProj = await call(c, 'create_project', { name: 'Annual Insurance Renewal', status: 'Planned', ownerId: owner.id });
+  check(
+    !standaloneProj.error && standaloneProj.data?.id && standaloneProj.data.jobId === ''
+    && db().projects.some((p) => p.id === standaloneProj.data.id && p.jobId === ''),
+    'create_project adds a standalone project with no jobId',
+  );
+  check((await call(c, 'create_project', { name: 'Bad waiting', waitingOn: { side: 'us', partyId: partyA.id, since: '2026-11-28' } })).error.includes('cannot also name a party'), 'create_project refuses waitingOn side "us" with a partyId');
+
+  // link_to_project, duplicate refusal, and unlink_from_project
+  const link1 = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyA.id, role: 'Customer' });
+  const link2 = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyB.id, role: 'Supplier' });
+  check(!link1.error && !link2.error && db().projectLinks.some((l) => l.id === link1.data.id && l.role === 'Customer'), 'link_to_project links contacts with roles');
+  const dupLink = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyA.id, role: 'customer' });
+  check(dupLink.error.includes('already linked'), `link_to_project refuses duplicate (projectId, partyId, role) ("${dupLink.error}")`);
+  const unlinked = await call(c, 'unlink_from_project', { linkId: link2.data.id });
+  check(!unlinked.error && unlinked.data?.removed === link2.data.id && !db().projectLinks.some((l) => l.id === link2.data.id), 'unlink_from_project removes a contact link');
+
+  // create_task with projectId inherits jobId; waitingOnParty validated; update_task works
+  const projTask = await call(c, 'create_task', {
+    name: 'Confirm flashing gauge',
+    projectId: linkedProj.data.id,
+    partyId: partyB.id,
+    waitingOnParty: true,
+    due: '2026-12-05',
+    assigneeIds: [owner.id],
+  });
+  check(
+    !projTask.error && projTask.data?.projectId === linkedProj.data.id && projTask.data.jobId === jobA.id && projTask.data.waitingOnParty === true
+    && db().tasks.find((t) => t.id === projTask.data.id)?.jobId === jobA.id,
+    'create_task with projectId inherits the project jobId and stores waitingOnParty',
+  );
+  check((await call(c, 'create_task', { name: 'Needs party', projectId: linkedProj.data.id, waitingOnParty: true })).error.includes('needs a person or company'), 'create_task refuses waitingOnParty without partyId');
+  const projTaskDone = await call(c, 'create_task', { name: 'Measure window sills', projectId: linkedProj.data.id });
+  const updatedTask = await call(c, 'update_task', { taskId: projTaskDone.data.id, done: true, type: 'Site Visit' });
+  check(!updatedTask.error && updatedTask.data?.done === true && updatedTask.data.type === 'Site Visit', 'update_task edits fields and marks a task done');
+
+  // update_project: cascades jobId to project tasks and clears waitingOn with null
+  const updatedProj = await call(c, 'update_project', { projectId: linkedProj.data.id, jobId: jobB.id, waitingOn: null, status: 'Waiting' });
+  check(
+    !updatedProj.error && updatedProj.data?.jobId === jobB.id && updatedProj.data.waitingOn === undefined && updatedProj.data.cascadedTasks === 2
+    && db().tasks.find((t) => t.id === projTask.data.id)?.jobId === jobB.id
+    && db().projects.find((p) => p.id === linkedProj.data.id)?.waitingOn === undefined,
+    'update_project cascades jobId to project tasks and clears waitingOn when passed null',
+  );
+
+  // add_note on a project + duplicate source.ref refusal + update_about + brief + project_overview
+  const note1 = await call(c, 'add_note', {
+    about: [{ collection: 'projects', id: linkedProj.data.id }],
+    kind: 'email',
+    date: '2026-11-29',
+    body: 'Supplier confirmed 16ga copper flashing ships Dec 3.',
+    source: { kind: 'email', ref: 'msg-flashing-001', label: 'Email from supplier, Nov 29' },
+  });
+  check(!note1.error && note1.data?.note?.id, 'add_note logs an email summary on a project');
+  const dupNote = await call(c, 'add_note', {
+    about: [{ collection: 'projects', id: linkedProj.data.id }],
+    kind: 'email',
+    date: '2026-11-29',
+    body: 'Duplicate email log attempt.',
+    source: { kind: 'email', ref: '  msg-flashing-001  ', label: 'Email from supplier, Nov 29' },
+  });
+  check(dupNote.error.includes('already exists'), `add_note refuses duplicate source.ref ("${dupNote.error}")`);
+  const projBrief = await call(c, 'brief', { about: { collection: 'projects', id: linkedProj.data.id } });
+  check(
+    !projBrief.error && projBrief.data?.record?.id === linkedProj.data.id && projBrief.data.about?.version === 0
+    && projBrief.data.log?.some((e: { id?: string }) => e.id === note1.data.note.id),
+    'brief on a project returns its record, About version, and logged notes',
+  );
+  await call(c, 'update_about', {
+    about: { collection: 'projects', id: linkedProj.data.id },
+    body: 'Copper flashing ships Dec 3. Confirm gauge on arrival.',
+    version: 0,
+    from: [note1.data.note.id],
+  });
+  const ov = await call(c, 'project_overview', { projectId: linkedProj.data.id });
+  check(
+    !ov.error && ov.data?.project?.id === linkedProj.data.id && ov.data.job?.id === jobB.id
+    && ov.data.links?.length === 1 && ov.data.links[0].email === partyA.email && ov.data.links[0].role === 'Customer'
+    && ov.data.openTasks?.length === 1 && ov.data.openTasks[0].id === projTask.data.id
+    && ov.data.completedTasks?.length === 1 && ov.data.completedTasks[0].id === projTaskDone.data.id
+    && ov.data.about?.version === 1 && ov.data.notesCount === 1,
+    'project_overview returns project, linked job, contacts with emails/roles, open & completed tasks, About, and notesCount',
+  );
+
+  // undo_run rolls back a project + task created in one agent run cleanly
+  fake.clientId = 'claude';
+  const runProj = await call(c, 'create_project', { name: 'Temporary Rollback Project', jobId: jobA.id });
+  const runTask = await call(c, 'create_task', { name: 'Temporary Rollback Task', projectId: runProj.data.id });
+  const agentRecent = await call(c, 'recent_changes', { via: 'agent', limit: 10 });
+  const runChange = (agentRecent.data?.changes ?? []).find((ch: { tool?: string; run?: string }) => ch.tool === 'create_task');
+  check(!!runChange?.run, 'project + task created by an agent share a run id');
+  const rolled = await call(c, 'undo_run', { runId: runChange.run, confirmed: true });
+  check(
+    !rolled.error
+    && !db().projects.some((p) => p.id === runProj.data.id)
+    && !db().tasks.some((t) => t.id === runTask.data.id),
+    `undo_run rolls back both the project and its task cleanly (${rolled.error || rolled.data?.description})`,
+  );
+  fake.clientId = null;
 }
 
 // ── The current protocol (2026-07-28) as well as the older one used above ─────────────────

@@ -371,6 +371,36 @@ const checkData = checked.code === 0 ? (JSON.parse(checked.stdout) as { job?: st
 check(checkData.job?.startsWith('2243 Lincoln') && checkData.findings?.some((f) => f.kind === 'loose-file' && f.says.includes('A101 Floor plan.pdf')), 'files check 2243 reports the loose file finding');
 check((await cli(['files', 'fly'])).code === 2 && (await cli(['files', 'link', 'dropbox:id:permit', 'not-a-record'])).code === 2, 'files with an unknown subcommand or bad record exits 2');
 
+// ---------- projects ----------
+const projHelp = await cli(['projects', '--help']);
+check(projHelp.code === 0 && projHelp.stdout.includes('buildtrack projects'), 'projects --help explains the command');
+const projList = await cli(['projects', 'ls', '--json']);
+const allProjects = projList.code === 0 ? (JSON.parse(projList.stdout) as { id: string; name: string; jobId: string; status: string }[]) : [];
+check(projList.code === 0 && allProjects.some((p) => p.name === 'Replace Siding and Windows') && allProjects.some((p) => p.name === 'Workers Comp Audit'), 'projects ls --json returns the sample projects');
+const standaloneList = await cli(['projects', 'ls', '--standalone', '--json']);
+const standaloneProjects = standaloneList.code === 0 ? (JSON.parse(standaloneList.stdout) as { id: string; jobId: string }[]) : [];
+check(standaloneList.code === 0 && standaloneProjects.length >= 1 && standaloneProjects.every((p) => !p.jobId), 'projects ls --standalone returns only standalone projects');
+const createdProj = await cli(['projects', 'create', 'Permit Closeout', '--job', lincolnJob.id, '--status', 'Active', '--owner', 'Dana Cole', '--target', '2026-12-22', '--json']);
+const createdProjData = createdProj.code === 0 ? (JSON.parse(createdProj.stdout) as { id: string; name: string; jobId: string; status: string; targetDate: string }) : null;
+check(
+  createdProj.code === 0 && !!createdProjData?.id && createdProjData.name === 'Permit Closeout' && createdProjData.jobId === lincolnJob.id && createdProjData.status === 'Active' && createdProjData.targetDate === '2026-12-22',
+  'projects create creates a job-linked project with status, owner and target date',
+);
+const firstPerson = (JSON.parse((await cli(['get', 'people', '--json'])).stdout) as { id: string; firstName: string; lastName: string }[])[0];
+const linkedProjContact = await cli(['projects', 'link', createdProjData!.id, `${firstPerson.firstName} ${firstPerson.lastName}`, 'Customer', '--json']);
+check(linkedProjContact.code === 0 && JSON.parse(linkedProjContact.stdout).role === 'Customer', 'projects link links a contact to the project by name');
+const shownProj = await cli(['projects', 'show', 'Permit Closeout', '--json']);
+const shownProjData = shownProj.code === 0 ? (JSON.parse(shownProj.stdout) as { project?: { id: string }; job?: { id: string }; links?: { partyId: string; role: string }[]; brief?: { record?: { id: string } } }) : null;
+check(
+  shownProj.code === 0 && shownProjData?.project?.id === createdProjData?.id && shownProjData?.job?.id === lincolnJob.id
+  && shownProjData?.links?.some((l) => l.partyId === firstPerson.id && l.role === 'Customer')
+  && shownProjData?.brief?.record?.id === createdProjData?.id,
+  'projects show returns project_overview and brief for a project found by name',
+);
+const shownHuman = await cli(['projects', 'show', createdProjData!.id]);
+check(shownHuman.code === 0 && shownHuman.stdout.includes('Permit Closeout') && shownHuman.stdout.includes(lincolnJob.name), 'projects show prints human-readable summary');
+check((await cli(['projects', 'ls', '--job', lincolnJob.id, '--standalone'])).code === 2 && (await cli(['projects', 'fly'])).code === 2, 'projects refuses conflicting flags or an unknown subcommand (exit 2)');
+
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');
 const asks = ['call', 'set_company_details', '--json', '{"licenceNumber":"CSLB 1234"}'];
