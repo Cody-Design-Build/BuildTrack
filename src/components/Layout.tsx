@@ -3,11 +3,12 @@ import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
+  Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Inbox, Laptop, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
+import { desktop, isDesktop } from '../desktop';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { signOut } from './CloudGate';
@@ -55,15 +56,43 @@ export function Logo({ markOnly }: { markOnly?: boolean }) {
   );
 }
 
-function SideLink({ item, collapsed, end }: { item: NavItem; collapsed: boolean; end?: boolean }) {
+const TRIAGE_CHANGED_EVENT = 'buildtrack:triage-changed';
+
+function useDesktopPendingTriage(enabled: boolean): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    const refresh = () => {
+      desktop()
+        ?.getStatus()
+        .then((s) => {
+          if (active) setCount(s.pendingTriageCount);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener(TRIAGE_CHANGED_EVENT, refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(TRIAGE_CHANGED_EVENT, refresh);
+    };
+  }, [enabled]);
+  return enabled ? count : 0;
+}
+
+function SideLink({ item, collapsed, end, badge }: { item: NavItem; collapsed: boolean; end?: boolean; badge?: number }) {
   const { to, label, icon: Icon } = item;
+  const hasBadge = typeof badge === 'number' && badge > 0;
   const link = (
     <NavLink
       to={to}
       end={end}
       className={({ isActive }) =>
         cn(
-          'group flex h-9 items-center gap-3 rounded-md px-2.5 text-sm font-medium text-sidebar-foreground outline-none transition-colors',
+          'group relative flex h-9 items-center gap-3 rounded-md px-2.5 text-sm font-medium text-sidebar-foreground outline-none transition-colors',
           'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
           isActive && 'bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary',
           collapsed && 'justify-center px-0',
@@ -72,13 +101,21 @@ function SideLink({ item, collapsed, end }: { item: NavItem; collapsed: boolean;
     >
       <Icon className="size-[18px] shrink-0" strokeWidth={1.9} />
       {!collapsed && <span className="truncate">{label}</span>}
+      {!collapsed && hasBadge && (
+        <span className="ml-auto inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+          {badge}
+        </span>
+      )}
+      {collapsed && hasBadge && (
+        <span className="absolute right-2 top-2 size-2 rounded-full bg-primary" aria-hidden="true" />
+      )}
     </NavLink>
   );
   if (!collapsed) return link;
   return (
     <Tooltip>
       <TooltipTrigger asChild>{link}</TooltipTrigger>
-      <TooltipContent side="right">{label}</TooltipContent>
+      <TooltipContent side="right">{hasBadge ? `${label} (${badge})` : label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -147,6 +184,9 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
 
 function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse?: () => void }) {
   const groups = useNavGroups();
+  const plugins = usePlugins();
+  const showLocalSection = isDesktop() && plugins.some((p) => p.id === 'buildtrack.tasks');
+  const pendingTriageCount = useDesktopPendingTriage(showLocalSection);
   return (
     <div className="flex h-full flex-col">
       <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border px-4', collapsed && 'justify-center px-0')}>
@@ -167,6 +207,23 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
             </div>
           </div>
         ))}
+        {showLocalSection && (
+          <div className="mb-4 border-t border-sidebar-border pt-3">
+            {!collapsed && (
+              <div className="mb-1 flex items-center gap-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                <Laptop className="size-3 shrink-0" />
+                <span>On this computer</span>
+              </div>
+            )}
+            <div className="flex flex-col gap-0.5">
+              <SideLink
+                item={{ to: '/triage', label: 'Email Triage', icon: Inbox }}
+                collapsed={collapsed}
+                badge={pendingTriageCount}
+              />
+            </div>
+          </div>
+        )}
       </nav>
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-sidebar-border px-3 py-3">
         {LOWER.map((item) => (

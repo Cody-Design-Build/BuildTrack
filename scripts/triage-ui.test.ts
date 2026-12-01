@@ -1,9 +1,24 @@
 // Tests the pure, idempotent Desktop triage execution reducer (src/plugins/tasks/triage-exec.ts).
 // Run with `node scripts/agent-test.mjs scripts/triage-ui.test.ts`.
 import { NOTABLE, seed } from '../src/seed';
-import type { LocalTriageItem } from '../src/desktop';
+import { putNote } from '../src/core/notes/notes';
+import type { LocalMailMessage, LocalMailThread, LocalTriageItem } from '../src/desktop';
 import type { RecordRef } from '../src/core/notes/types';
 import { applyTriageItem } from '../src/plugins/tasks/triage-exec';
+import {
+  MAX_HUMAN_NOTE_CHARS,
+  buildApprovalOverrides,
+  buildDefaultNoteSummary,
+  buildHumanNoteInput,
+  buildHumanTaskPreset,
+  extractEmailAddress,
+  extractEmailDomain,
+  extractProposalLinks,
+  gmailThreadUrl,
+  groupThreadsForQueue,
+  initialDraftFor,
+  resolveSenderParty,
+} from '../src/plugins/tasks/triage-helpers';
 import type { TasksDb } from '../src/plugins/tasks/types';
 
 let failed = 0;
@@ -481,6 +496,233 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
       updatedTask.due === '2026-12-20' &&
       updatedTask.done === true &&
       updatedTask.waitingOnParty === true,
+  );
+}
+
+// ── groupThreadsForQueue: bucket priority, bundling, messageThreadMap & ignored exclusion ──
+{
+  const mkThread = (overrides: Partial<LocalMailThread> & Pick<LocalMailThread, 'threadId'>): LocalMailThread => ({
+    accountId: 'acct-1',
+    subject: 'Default subject',
+    lastDate: '2026-12-01T10:00:00.000Z',
+    linkedProjectId: null,
+    linkedJobId: null,
+    ignored: false,
+    triageStatus: 'new',
+    lastTriagedDate: null,
+    ...overrides,
+  });
+
+  const threads: LocalMailThread[] = [
+    mkThread({ threadId: 'th-dec', subject: 'Cedar siding change order', triageStatus: 'queued', lastDate: '2026-12-01T12:00:00.000Z' }),
+    mkThread({ threadId: 'th-act', subject: 'Flashing quote follow-up', triageStatus: 'queued', lastDate: '2026-12-01T11:00:00.000Z' }),
+    mkThread({ threadId: 'th-fyi', subject: 'Delivery confirmation', triageStatus: 'queued', lastDate: '2026-12-01T10:30:00.000Z' }),
+    mkThread({ threadId: 'th-unm', subject: 'Unknown sender inquiry', triageStatus: 'queued', lastDate: '2026-12-01T09:00:00.000Z' }),
+    mkThread({ threadId: 'th-new', subject: 'Fresh untriaged reply', triageStatus: 'new', lastDate: '2026-12-01T08:00:00.000Z' }),
+    mkThread({ threadId: 'th-done', subject: 'Already triaged thread', triageStatus: 'triaged', lastDate: '2026-12-01T07:00:00.000Z' }),
+    mkThread({ threadId: 'th-ign', subject: 'Newsletter spam', triageStatus: 'ignored', ignored: true, lastDate: '2026-12-01T13:00:00.000Z' }),
+  ];
+
+  const pending: LocalTriageItem[] = [
+    // Two proposals on th-dec (fyi + decision) -> must bundle into decision bucket
+    makeItem({ id: 'p-1', kind: 'log_note', bucket: 'fyi', messageId: 'm-dec-1', target: { threadId: 'th-dec' }, summary: 'Client asks about cedar upgrade' }),
+    makeItem({ id: 'p-2', kind: 'flag_change_order', bucket: 'decision', messageId: 'm-dec-1', target: { threadId: 'th-dec' }, summary: 'Cedar siding CO (+$4,200)' }),
+    // Proposal without explicit threadId -> resolved via messageThreadMap
+    makeItem({ id: 'p-3', kind: 'create_task', bucket: 'action', messageId: 'm-act-1', target: {}, summary: 'Call Stoneworks' }),
+    makeItem({ id: 'p-4', kind: 'log_note', bucket: 'fyi', messageId: 'm-fyi-1', target: { threadId: 'th-fyi' }, summary: 'Delivered Tuesday' }),
+    makeItem({ id: 'p-5', kind: 'other', bucket: 'unmatched', messageId: 'm-unm-1', target: { threadId: 'th-unm' }, summary: 'No matching job' }),
+    // Proposal on ignored thread -> excluded
+    makeItem({ id: 'p-6', kind: 'log_note', bucket: 'decision', messageId: 'm-ign-1', target: { threadId: 'th-ign' }, summary: 'Ignored promo' }),
+  ];
+
+  const groups = groupThreadsForQueue(threads, pending, { 'm-act-1': 'th-act' });
+  check(
+    'groupThreadsForQueue orders buckets decision > action > fyi > unmatched > untriaged',
+    groups.map((g) => g.key).join(',') === 'decision,action,fyi,unmatched,untriaged',
+  );
+  check(
+    'groupThreadsForQueue bundles multiple proposals per thread and promotes to highest-priority bucket',
+    groups[0]?.entries.length === 1 &&
+      groups[0].entries[0].threadId === 'th-dec' &&
+      groups[0].entries[0].proposals.length === 2,
+  );
+  check(
+    'groupThreadsForQueue resolves missing target.threadId via messageThreadMap and excludes triaged/ignored threads',
+    groups[1]?.entries[0]?.threadId === 'th-act' &&
+      groups[4]?.entries.length === 1 &&
+      groups[4].entries[0].threadId === 'th-new' &&
+      !groups.some((g) => g.entries.some((e) => e.threadId === 'th-ign' || e.threadId === 'th-done')),
+  );
+}
+
+// ── Human quick-connect note/task builders & privacy invariants (zero raw body leakage) ────
+{
+  const db = seedDb();
+  const thread: LocalMailThread = {
+    threadId: 'th-priv-1',
+    accountId: 'acct-1',
+    subject: 'Re: Window flashing schedule',
+    lastDate: '2026-12-01T14:20:00.000Z',
+    linkedProjectId: 'p1',
+    linkedJobId: 'j6',
+    ignored: false,
+    triageStatus: 'new',
+    lastTriagedDate: null,
+  };
+  const secretRawBody = 'RAW_BODY_SECRET_TOKEN_DO_NOT_LEAK '.repeat(80);
+  const msg: LocalMailMessage = {
+    messageId: 'm-priv-1',
+    sourceRef: 'msg:abcdef1234567890abcdef12',
+    threadId: 'th-priv-1',
+    accountId: 'acct-1',
+    fromAddr: 'Ana Mendes <ana@stoneworkstile.example>',
+    toAddrs: ['david@cdb.example'],
+    ccAddrs: [],
+    date: '2026-12-01T14:20:00.000Z',
+    direction: 'inbound',
+    snippet: 'Flashing ships Tuesday morning.',
+    bodyText: secretRawBody,
+    attachments: [],
+  };
+
+  const defaultSummary = buildDefaultNoteSummary(thread, [msg]);
+  check(
+    'buildDefaultNoteSummary stays concise (<= 240 chars) and never leaks raw bodyText',
+    defaultSummary.length > 0 &&
+      defaultSummary.length <= 240 &&
+      !defaultSummary.includes('RAW_BODY_SECRET_TOKEN_DO_NOT_LEAK'),
+  );
+
+  const tooLong = buildHumanNoteInput(db, NOTABLE, {
+    thread,
+    anchorMessage: msg,
+    body: 'x'.repeat(MAX_HUMAN_NOTE_CHARS + 1),
+    targets: [{ collection: 'projects', recordId: 'p1' }],
+    authorId: 'u1',
+  });
+  check(
+    'buildHumanNoteInput rejects raw body dumps exceeding MAX_HUMAN_NOTE_CHARS',
+    !tooLong.input && Boolean(tooLong.error),
+  );
+
+  const built = buildHumanNoteInput(db, NOTABLE, {
+    thread,
+    anchorMessage: msg,
+    body: 'Ana confirmed flashing ships Tuesday morning.',
+    targets: [{ collection: 'projects', recordId: 'p1' }],
+    authorId: 'u1',
+  });
+  const savedDb = built.input ? (putNote(db, NOTABLE, built.input) as TasksDb) : db;
+  const savedNote = savedDb.notes.find((n) => n.source?.ref === msg.sourceRef);
+  check(
+    'buildHumanNoteInput saves human-authored note with deterministic source.ref and byAgent=false',
+    Boolean(built.input) &&
+      savedNote !== undefined &&
+      savedNote.byAgent === false &&
+      savedNote.source?.kind === 'email' &&
+      savedNote.source?.ref === msg.sourceRef &&
+      hasRef(savedNote.about, 'projects', 'p1'),
+  );
+
+  const dup = buildHumanNoteInput(savedDb, NOTABLE, {
+    thread,
+    anchorMessage: msg,
+    body: 'Duplicate attempt',
+    targets: [{ collection: 'projects', recordId: 'p1' }],
+    authorId: 'u1',
+  });
+  check(
+    'buildHumanNoteInput prevents duplicate logging of the same email source.ref',
+    !dup.input && Boolean(dup.duplicateNoteId),
+  );
+
+  const preset = buildHumanTaskPreset(
+    thread,
+    [
+      { threadId: 'th-priv-1', collection: 'projects', recordId: 'p1', linkedAt: '2026-12-01T14:20:00.000Z' },
+      { threadId: 'th-priv-1', collection: 'accounts', recordId: 'v1', linkedAt: '2026-12-01T14:20:00.000Z' },
+    ],
+    db,
+  );
+  check(
+    'buildHumanTaskPreset strips Re: prefix and fills linked projectId, jobId, and partyId',
+    preset.presetName === 'Window flashing schedule' &&
+      preset.presetProjectId === 'p1' &&
+      preset.presetJobId === 'j6' &&
+      preset.presetPartyId === 'v1',
+  );
+}
+
+// ── Multi-record link_thread extraction & update_waiting_on inline draft override ───────────
+{
+  const db = seedDb();
+  const linkProposal = makeItem({
+    id: 'tri-link-multi',
+    kind: 'link_thread',
+    target: {
+      threadId: 'th-multi-1',
+      links: [
+        { collection: 'jobs', recordId: 'j6' },
+        { collection: 'tasks', recordId: 't1' },
+      ],
+    },
+    payload: {
+      projectId: 'p1',
+      partyId: 'v1',
+    },
+  });
+  const extracted = extractProposalLinks(linkProposal, db);
+  check(
+    'extractProposalLinks collects multi-record target.links plus link_thread projectId/partyId',
+    extracted.threadId === 'th-multi-1' &&
+      extracted.recordLinks.some((l) => l.collection === 'jobs' && l.recordId === 'j6') &&
+      extracted.recordLinks.some((l) => l.collection === 'tasks' && l.recordId === 't1') &&
+      extracted.recordLinks.some((l) => l.collection === 'projects' && l.recordId === 'p1') &&
+      extracted.recordLinks.some((l) => l.collection === 'accounts' && l.recordId === 'v1'),
+  );
+
+  const waitProposal = makeItem({
+    id: 'tri-wait-edit',
+    kind: 'update_waiting_on',
+    target: { projectId: 'p1' },
+    payload: {
+      waitingOn: {
+        partyId: 'v1',
+        what: 'Original quote note',
+        since: '2026-12-01',
+      },
+    },
+  });
+  const initDraft = initialDraftFor(waitProposal, db);
+  const overrides = buildApprovalOverrides(waitProposal, 'Edited quote note by human');
+  const applied = applyTriageItem(db, NOTABLE, waitProposal, { authorId: 'u1', overrides });
+  const updatedProj = applied.db.projects.find((p) => p.id === 'p1');
+  check(
+    'update_waiting_on inline draft edit overrides nested payload.waitingOn note cleanly',
+    initDraft === 'Original quote note' &&
+      applied.applied === true &&
+      updatedProj?.waitingOn?.partyId === 'v1' &&
+      updatedProj?.waitingOn?.note === 'Edited quote note by human',
+  );
+}
+
+// ── Sender parsing, CRM party matching & Gmail deep link builder ───────────────────────────
+{
+  const db = seedDb();
+  const samplePerson = db.people.find((p) => Boolean(p.email))!;
+  const matched = resolveSenderParty(db, `Display Name <${samplePerson.email.toUpperCase()}>`);
+  check(
+    'extractEmailAddress, extractEmailDomain, and resolveSenderParty match CRM people case-insensitively',
+    extractEmailAddress('Jane <Jane.Doe@Example.COM>') === 'jane.doe@example.com' &&
+      extractEmailDomain('Jane <Jane.Doe@Example.COM>') === 'example.com' &&
+      matched?.kind === 'person' &&
+      matched.id === samplePerson.id,
+  );
+  check(
+    'gmailThreadUrl builds deep link only for Gmail providers with connectedEmail',
+    gmailThreadUrl('david@cdb.com', true, '18c9a') === 'https://mail.google.com/mail/u/david%40cdb.com/#all/18c9a' &&
+      gmailThreadUrl('david@cdb.com', false, '18c9a') === null &&
+      gmailThreadUrl(null, true, '18c9a') === null,
   );
 }
 

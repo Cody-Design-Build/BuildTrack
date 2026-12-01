@@ -1,11 +1,17 @@
-// Desktop-only contextual Mail slide-over drawer for a Project or Job.
-import { useCallback, useEffect, useState } from 'react';
-import { Mail, Paperclip, RefreshCw, Send } from 'lucide-react';
+// Desktop-only contextual Mail slide-over drawer for Jobs, Projects, Tasks, People, and Accounts.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link2, Mail, RefreshCw, Sparkles, X } from 'lucide-react';
 import { Empty } from '../../components/Detail';
-import { Pill } from '../../components/Status';
-import { STATUS_TONE } from '../../colors';
-import { desktop, type LocalMailMessage, type LocalMailThread } from '../../desktop';
-import { fmtDate, plural, timeLabel } from '../../model';
+import {
+  desktop,
+  type CandidateThreadMatch,
+  type LocalMailMessage,
+  type LocalMailThread,
+  type LocalThreadLink,
+  type MailLinkCollection,
+} from '../../desktop';
+import { fmtDate, plural } from '../../model';
+import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -15,66 +21,161 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
-import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
+import { PrivacyBanner } from './PrivacyBanner';
+import { ThreadMessagesView } from './ThreadMessagesView';
+import { ThreadQuickConnectBar } from './ThreadQuickConnectBar';
+import { dispatchTriageChanged, formatRecordKindSingular } from './triage-helpers';
+import type { TasksDb } from './types';
 
 export interface MailDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  collection?: MailLinkCollection;
+  recordId?: string;
   projectId?: string;
   jobId?: string;
+  taskId?: string;
+  partyId?: string;
+  partyCollection?: 'people' | 'accounts';
   title: string;
 }
 
-function fmtBytes(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+export function MailDrawer({
+  open,
+  onOpenChange,
+  collection,
+  recordId,
+  projectId,
+  jobId,
+  taskId,
+  partyId,
+  partyCollection,
+  title,
+}: MailDrawerProps) {
+  const { db } = useStoreOf<TasksDb>();
 
-export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: MailDrawerProps) {
-  const [threads, setThreads] = useState<LocalMailThread[]>([]);
+  const target = useMemo((): { collection: MailLinkCollection; recordId: string } | null => {
+    if (collection && recordId) return { collection, recordId };
+    if (projectId) return { collection: 'projects', recordId: projectId };
+    if (jobId) return { collection: 'jobs', recordId: jobId };
+    if (taskId) return { collection: 'tasks', recordId: taskId };
+    if (partyId) {
+      const col =
+        partyCollection ??
+        (db.people.some((p) => p.id === partyId) ? 'people' : 'accounts');
+      return { collection: col, recordId: partyId };
+    }
+    return null;
+  }, [collection, recordId, projectId, jobId, taskId, partyId, partyCollection, db.people]);
+
+  const [linkedThreads, setLinkedThreads] = useState<LocalMailThread[]>([]);
+  const [candidates, setCandidates] = useState<CandidateThreadMatch[]>([]);
+  const [dismissedKeys, setDismissedKeys] = useState<Set<string>>(() => new Set());
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<LocalMailMessage[]>([]);
+  const [links, setLinks] = useState<LocalThreadLink[]>([]);
+  const [replyOpen, setReplyOpen] = useState(false);
+
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [linkingId, setLinkingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
-  const [sending, setSending] = useState(false);
-  const [replyError, setReplyError] = useState<string | null>(null);
-  const [replySent, setReplySent] = useState(false);
+
+  const [connectedGmailEmail, setConnectedGmailEmail] = useState<string | null>(null);
+  const [isGmailProvider, setIsGmailProvider] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const bridge = desktop();
+    if (!bridge) return;
+    let active = true;
+    Promise.all([
+      bridge.getGmailConfig().catch(() => null),
+      bridge.getImapConfig().catch(() => null),
+    ]).then(([gmailCfg, imapCfg]) => {
+      if (!active) return;
+      if (gmailCfg?.connectedEmail) {
+        setConnectedGmailEmail(gmailCfg.connectedEmail);
+        setIsGmailProvider(true);
+      } else if (
+        imapCfg?.connectedEmail &&
+        (imapCfg.preset === 'gmail' || imapCfg.imapHost.toLowerCase().includes('gmail.com'))
+      ) {
+        setConnectedGmailEmail(imapCfg.connectedEmail);
+        setIsGmailProvider(true);
+      } else {
+        setConnectedGmailEmail(null);
+        setIsGmailProvider(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [open]);
+
+  const visibleCandidates = useMemo(() => {
+    if (!target) return [];
+    const linkedIds = new Set(linkedThreads.map((t) => t.threadId));
+    return candidates.filter((c) => {
+      if (linkedIds.has(c.thread.threadId)) return false;
+      const key = `${target.collection}:${target.recordId}:${c.thread.threadId}`;
+      return !dismissedKeys.has(key);
+    });
+  }, [candidates, linkedThreads, dismissedKeys, target]);
 
   const loadThreads = useCallback(async () => {
     const bridge = desktop();
-    if (!bridge) return;
+    if (!bridge || !target) return;
     setLoadingThreads(true);
     setLoadError(null);
     try {
-      const list = await bridge.listThreads({
-        ...(projectId ? { linkedProjectId: projectId } : {}),
-        ...(jobId ? { linkedJobId: jobId } : {}),
-        limit: 100,
-      });
-      setThreads(list);
+      const [linked, suggested] = await Promise.all([
+        bridge.listLinkedThreadsForRecord({
+          collection: target.collection,
+          recordId: target.recordId,
+          limit: 100,
+        }),
+        bridge
+          .listCandidateThreadsForRecord({
+            collection: target.collection,
+            recordId: target.recordId,
+            limit: 50,
+          })
+          .catch(() => [] as CandidateThreadMatch[]),
+      ]);
+      setLinkedThreads(linked);
+      setCandidates(suggested);
       setSelectedId((prev) => {
-        if (prev && list.some((t) => t.threadId === prev)) return prev;
-        return list[0]?.threadId ?? null;
+        if (
+          prev &&
+          (linked.some((t) => t.threadId === prev) ||
+            suggested.some((c) => c.thread.threadId === prev))
+        ) {
+          return prev;
+        }
+        return linked[0]?.threadId ?? suggested[0]?.thread.threadId ?? null;
       });
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load mail threads.');
     } finally {
       setLoadingThreads(false);
     }
-  }, [projectId, jobId]);
+  }, [target]);
 
-  const loadMessages = useCallback(async (threadId: string) => {
+  const loadSelectedDetails = useCallback(async (threadId: string) => {
     const bridge = desktop();
     if (!bridge) return;
     setLoadingMessages(true);
     setLoadError(null);
     try {
-      const list = await bridge.getThreadMessages(threadId);
-      setMessages(list);
+      const [msgs, threadLinks] = await Promise.all([
+        bridge.getThreadMessages(threadId),
+        bridge.listThreadLinks(threadId).catch(() => [] as LocalThreadLink[]),
+      ]);
+      setMessages(msgs);
+      setLinks(threadLinks);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load messages.');
     } finally {
@@ -84,56 +185,71 @@ export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: Mail
 
   useEffect(() => {
     if (!open) return;
-    setReplyError(null);
-    setReplySent(false);
+    setReplyOpen(false);
     void loadThreads();
   }, [open, loadThreads]);
 
   useEffect(() => {
     if (!open || !selectedId) {
       setMessages([]);
+      setLinks([]);
       return;
     }
-    setReplyError(null);
-    setReplySent(false);
-    void loadMessages(selectedId);
-  }, [open, selectedId, loadMessages]);
+    setReplyOpen(false);
+    void loadSelectedDetails(selectedId);
+  }, [open, selectedId, loadSelectedDetails]);
 
-  const selectedThread = threads.find((t) => t.threadId === selectedId) ?? null;
-  const lastMessage = messages[messages.length - 1];
+  const selectedThread = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      linkedThreads.find((t) => t.threadId === selectedId) ??
+      visibleCandidates.find((c) => c.thread.threadId === selectedId)?.thread ??
+      null
+    );
+  }, [selectedId, linkedThreads, visibleCandidates]);
 
-  const handleSendReply = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const selectedCandidate = useMemo(
+    () => (selectedId ? visibleCandidates.find((c) => c.thread.threadId === selectedId) ?? null : null),
+    [selectedId, visibleCandidates],
+  );
+
+  const singularKind = target ? formatRecordKindSingular(target.collection) : 'record';
+
+  const handleLinkCandidate = async (threadId: string) => {
     const bridge = desktop();
-    const body = replyText.trim();
-    if (!bridge || !selectedThread || !body || sending) return;
-    setSending(true);
-    setReplyError(null);
-    setReplySent(false);
+    if (!bridge || !target || linkingId) return;
+    setLinkingId(threadId);
+    setLoadError(null);
     try {
-      await bridge.sendReply({
-        threadId: selectedThread.threadId,
-        bodyText: body,
-        ...(lastMessage?.messageId ? { inReplyTo: lastMessage.messageId } : {}),
+      await bridge.linkThreadRecord({
+        threadId,
+        collection: target.collection,
+        recordId: target.recordId,
       });
-      setReplyText('');
-      setReplySent(true);
-      await loadMessages(selectedThread.threadId);
+      dispatchTriageChanged();
       await loadThreads();
+      if (selectedId === threadId) {
+        await loadSelectedDetails(threadId);
+      }
     } catch (err) {
-      setReplyError(
-        err instanceof Error
-          ? err.message
-          : 'Could not send reply. Configure a mail provider in Desktop settings.',
-      );
+      setLoadError(err instanceof Error ? err.message : 'Failed to link thread.');
     } finally {
-      setSending(false);
+      setLinkingId(null);
+    }
+  };
+
+  const handleDismissCandidate = (threadId: string) => {
+    if (!target) return;
+    const key = `${target.collection}:${target.recordId}:${threadId}`;
+    setDismissedKeys((prev) => new Set(prev).add(key));
+    if (selectedId === threadId) {
+      setSelectedId(linkedThreads[0]?.threadId ?? null);
     }
   };
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">
+      <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-3xl">
         <SheetHeader className="border-b pr-12">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -142,7 +258,10 @@ export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: Mail
                 <span className="truncate">Mail · {title}</span>
               </SheetTitle>
               <SheetDescription>
-                {plural(threads.length, 'linked thread')} in local mail cache
+                {plural(linkedThreads.length, 'linked thread')}
+                {visibleCandidates.length > 0
+                  ? ` · ${plural(visibleCandidates.length, 'suggestion')} from contacts`
+                  : ''}
               </SheetDescription>
             </div>
             <Button
@@ -152,14 +271,20 @@ export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: Mail
               disabled={loadingThreads || loadingMessages}
               onClick={() => {
                 void loadThreads();
-                if (selectedId) void loadMessages(selectedId);
+                if (selectedId) void loadSelectedDetails(selectedId);
               }}
             >
-              <RefreshCw className={loadingThreads || loadingMessages ? 'size-3.5 animate-spin' : 'size-3.5'} />
+              <RefreshCw
+                className={loadingThreads || loadingMessages ? 'size-3.5 animate-spin' : 'size-3.5'}
+              />
               Refresh
             </Button>
           </div>
         </SheetHeader>
+
+        <div className="border-b border-border px-4 py-2.5">
+          <PrivacyBanner compact />
+        </div>
 
         {loadError && (
           <div className="mx-4 mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -168,21 +293,28 @@ export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: Mail
         )}
 
         <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <div className="max-h-56 shrink-0 overflow-y-auto border-b sm:max-h-none sm:w-64 sm:border-r sm:border-b-0">
-            {threads.length === 0 && !loadingThreads && (
-              <Empty>No email threads linked here yet.</Empty>
+          <div className="max-h-64 shrink-0 overflow-y-auto border-b border-border sm:max-h-none sm:w-72 sm:border-r sm:border-b-0">
+            {/* Section 1: Linked threads */}
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-muted/60 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <span>Linked threads</span>
+              <span className="tabular-nums">{linkedThreads.length}</span>
+            </div>
+            {linkedThreads.length === 0 && !loadingThreads && (
+              <div className="border-b border-border px-3.5 py-3 text-xs text-muted-foreground">
+                No email threads linked to this {singularKind} yet.
+              </div>
             )}
-            {threads.map((thread) => {
+            {linkedThreads.map((thread) => {
               const active = thread.threadId === selectedId;
               return (
                 <button
                   key={thread.threadId}
                   type="button"
                   onClick={() => setSelectedId(thread.threadId)}
-                  className={
-                    'flex w-full flex-col gap-1 border-b px-4 py-3 text-left transition-colors ' +
-                    (active ? 'bg-muted text-foreground' : 'hover:bg-muted/50 text-foreground')
-                  }
+                  className={cn(
+                    'flex w-full flex-col gap-1 border-b border-border px-3.5 py-2.5 text-left transition-colors',
+                    active ? 'bg-primary/10 text-foreground' : 'hover:bg-muted/50 text-foreground',
+                  )}
                 >
                   <span className="line-clamp-2 text-sm font-medium leading-snug">
                     {thread.subject || '(No subject)'}
@@ -191,111 +323,147 @@ export function MailDrawer({ open, onOpenChange, projectId, jobId, title }: Mail
                 </button>
               );
             })}
-          </div>
 
-          <div className="flex min-h-0 flex-1 flex-col">
-            {!selectedThread ? (
-              <div className="flex flex-1 items-center justify-center p-6">
-                <Empty>Select a thread to read messages.</Empty>
+            {/* Section 2: Suggested from contacts */}
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-muted/60 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Sparkles className="size-3" />
+                Suggested from contacts
+              </span>
+              <span className="tabular-nums">{visibleCandidates.length}</span>
+            </div>
+            {visibleCandidates.length === 0 && !loadingThreads && (
+              <div className="px-3.5 py-3 text-xs text-muted-foreground">
+                No unlinked threads matched contacts on this {singularKind}.
               </div>
-            ) : (
-              <>
-                <div className="border-b bg-muted/30 px-4 py-3">
-                  <div className="text-sm font-semibold text-foreground">
-                    {selectedThread.subject || '(No subject)'}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {plural(messages.length, 'message')} · Last activity {fmtDate(selectedThread.lastDate)}
-                  </div>
-                </div>
-
-                <div className="flex-1 space-y-3 overflow-y-auto p-4">
-                  {messages.length === 0 && !loadingMessages && (
-                    <Empty>No messages cached for this thread yet.</Empty>
+            )}
+            {visibleCandidates.map((cand) => {
+              const active = cand.thread.threadId === selectedId;
+              const isLinking = linkingId === cand.thread.threadId;
+              return (
+                <div
+                  key={cand.thread.threadId}
+                  className={cn(
+                    'flex flex-col gap-1.5 border-b border-border px-3.5 py-2.5 transition-colors',
+                    active ? 'bg-primary/10' : 'hover:bg-muted/40',
                   )}
-                  {messages.map((msg) => (
-                    <div
-                      key={msg.messageId}
-                      className="rounded-lg border bg-card p-3 text-sm"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-foreground break-all">{msg.fromAddr}</span>
-                        <Pill
-                          label={msg.direction === 'outbound' ? 'Outbound' : 'Inbound'}
-                          color={msg.direction === 'outbound' ? STATUS_TONE.info : STATUS_TONE.open}
-                        />
-                        <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                          {fmtDate(msg.date)}
-                          {msg.date.includes('T') && !Number.isNaN(Date.parse(msg.date)) ? ` ${timeLabel(msg.date)}` : ''}
-                        </span>
-                      </div>
-
-                      {msg.toAddrs.length > 0 && (
-                        <div className="mt-1 text-xs text-muted-foreground break-all">
-                          To: {msg.toAddrs.join(', ')}
-                          {msg.ccAddrs.length > 0 ? ` · Cc: ${msg.ccAddrs.join(', ')}` : ''}
-                        </div>
-                      )}
-
-                      <div className="mt-2 whitespace-pre-wrap break-words text-sm text-foreground">
-                        {msg.bodyText || msg.snippet}
-                      </div>
-
-                      {msg.attachments.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5 border-t pt-2">
-                          {msg.attachments.map((att, idx) => (
-                            <Badge
-                              key={`${att.name}-${idx}`}
-                              variant="secondary"
-                              className="gap-1 font-normal"
-                            >
-                              <Paperclip className="size-3" />
-                              <span>{att.name}</span>
-                              {att.size ? (
-                                <span className="text-muted-foreground">({fmtBytes(att.size)})</span>
-                              ) : null}
-                            </Badge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <form onSubmit={handleSendReply} className="border-t bg-muted/20 p-4">
-                  {replyError && (
-                    <div className="mb-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                      {replyError}
-                    </div>
-                  )}
-                  {replySent && !replyError && (
-                    <div className="mb-2 rounded-md border bg-muted px-3 py-2 text-xs text-foreground">
-                      Reply sent.
-                    </div>
-                  )}
-                  <Textarea
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    rows={3}
-                    placeholder="Write a reply…"
-                    aria-label="Reply body"
-                    disabled={sending || !desktop()}
-                  />
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                      {lastMessage?.fromAddr ? `Replying in thread (${lastMessage.fromAddr})` : 'Replying in thread'}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(cand.thread.threadId)}
+                    className="flex flex-col gap-0.5 text-left"
+                  >
+                    <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+                      {cand.thread.subject || '(No subject)'}
                     </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {fmtDate(cand.thread.lastDate)}
+                    </span>
+                    {cand.matchedEmails.length > 0 && (
+                      <span className="truncate text-[11px] text-muted-foreground">
+                        Matched: {cand.matchedEmails.join(', ')}
+                      </span>
+                    )}
+                  </button>
+                  <div className="flex items-center gap-1.5 pt-0.5">
                     <Button
-                      type="submit"
+                      type="button"
                       size="sm"
-                      disabled={sending || !replyText.trim() || !desktop()}
+                      variant="outline"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      disabled={isLinking}
+                      onClick={() => void handleLinkCandidate(cand.thread.threadId)}
                     >
-                      <Send className="size-3.5" />
-                      {sending ? 'Sending…' : 'Send reply'}
+                      <Link2 className="size-3" />
+                      {isLinking ? 'Linking…' : `Link to this ${singularKind}`}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-1.5 text-[11px] text-muted-foreground"
+                      onClick={() => handleDismissCandidate(cand.thread.threadId)}
+                    >
+                      <X className="size-3" />
+                      Dismiss
                     </Button>
                   </div>
-                </form>
-              </>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {!selectedThread ? (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <Empty>Select a linked or suggested thread to view messages.</Empty>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4 p-4">
+                <div className="flex flex-col gap-3 border-b border-border pb-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-foreground break-words">
+                        {selectedThread.subject || '(No subject)'}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        <span>{plural(messages.length, 'message')}</span>
+                        <span>·</span>
+                        <span>Last activity {fmtDate(selectedThread.lastDate)}</span>
+                        {selectedCandidate && (
+                          <Badge variant="outline" className="text-[10px] font-normal">
+                            Suggested match
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+
+                    {selectedCandidate && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={linkingId === selectedThread.threadId}
+                        onClick={() => void handleLinkCandidate(selectedThread.threadId)}
+                      >
+                        <Link2 className="size-3.5" />
+                        Link to this {singularKind}
+                      </Button>
+                    )}
+                  </div>
+
+                  <ThreadQuickConnectBar
+                    thread={selectedThread}
+                    messages={messages}
+                    links={links}
+                    connectedGmailEmail={connectedGmailEmail}
+                    isGmailProvider={isGmailProvider}
+                    replyOpen={replyOpen}
+                    onReplyOpenChange={setReplyOpen}
+                    showMarkTriaged={false}
+                    showMute={false}
+                    onLinksChanged={async () => {
+                      await loadThreads();
+                      await loadSelectedDetails(selectedThread.threadId);
+                    }}
+                    onThreadUpdated={async () => {
+                      await loadThreads();
+                      await loadSelectedDetails(selectedThread.threadId);
+                    }}
+                  />
+                </div>
+
+                <ThreadMessagesView
+                  thread={selectedThread}
+                  messages={messages}
+                  loading={loadingMessages}
+                  replyOpen={replyOpen}
+                  onReplyOpenChange={setReplyOpen}
+                  onReplySent={async () => {
+                    await loadSelectedDetails(selectedThread.threadId);
+                    await loadThreads();
+                  }}
+                />
+              </div>
             )}
           </div>
         </div>

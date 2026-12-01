@@ -1,9 +1,10 @@
 // The status corner in the top bar: which version is running, whether the shared
 // data is connected, and whether a newer version has been deployed.
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { Globe, Laptop, RefreshCw } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
+import { isDesktop } from '../desktop';
 import { cn } from '@/lib/utils';
 import { DEMO } from '../demo';
 import { DemoLinks } from './DemoNotice';
@@ -62,6 +63,8 @@ function useUpdateAvailable() {
 export function StatusCorner() {
   const { status, error } = useCloudStatus();
   const update = useUpdateAvailable();
+  const desktopApp = isDesktop();
+  const modeLabel = desktopApp ? 'Desktop · Local mail' : 'Web';
   const env = DEMO ? 'Demo' : ENV[__BUILD__.env] ?? __BUILD__.env;
   return (
     <div className="ml-auto flex items-center gap-2">
@@ -79,10 +82,19 @@ export function StatusCorner() {
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={`Version ${__BUILD__.version}, ${LABEL[status]}`}
+            aria-label={`Version ${__BUILD__.version}, ${modeLabel}, ${LABEL[status]}`}
             className="inline-flex h-8 items-center gap-2 rounded-md border bg-card px-2.5 text-xs text-muted-foreground shadow-xs hover:text-foreground"
           >
             <span className={cn('size-2 rounded-full', DOT[status])} />
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium',
+                desktopApp ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+              )}
+            >
+              {desktopApp ? <Laptop className="size-3" /> : <Globe className="size-3" />}
+              <span className="hidden sm:inline">{modeLabel}</span>
+            </span>
             <span className="hidden font-mono sm:inline">v{__BUILD__.version}</span>
             {(DEMO || __BUILD__.env !== 'production') && (
               <span className="rounded bg-muted px-1 font-medium uppercase tracking-wide text-[10px]">{env}</span>
@@ -91,6 +103,11 @@ export function StatusCorner() {
         </PopoverTrigger>
         <PopoverContent align="end" className="w-72 text-sm">
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+            <dt className="text-muted-foreground">Mode</dt>
+            <dd className="flex items-center gap-1.5 font-medium text-foreground">
+              {desktopApp ? <Laptop className="size-3.5 text-primary" /> : <Globe className="size-3.5 text-muted-foreground" />}
+              {modeLabel}
+            </dd>
             <dt className="text-muted-foreground">Version</dt>
             <dd className="font-mono">{__BUILD__.version}</dd>
             <dt className="text-muted-foreground">Build</dt>

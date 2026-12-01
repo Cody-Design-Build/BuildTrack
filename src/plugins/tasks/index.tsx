@@ -7,7 +7,18 @@ import { ProjectPage } from './ProjectPage';
 import { ProjectForm } from './ProjectForm';
 import { JobTasks } from './JobTasks';
 import { TaskForm } from './TaskForm';
-import { JobMailButton, JobOpenTasks, JobTaskButton, MyOpenTasks, MyTasksStat, PartyOpenTasks, PartyProjects, PartyTaskButton } from './Slots';
+import TriagePage from './TriagePage';
+import {
+  JobMailButton,
+  JobOpenTasks,
+  JobTaskButton,
+  MyOpenTasks,
+  MyTasksStat,
+  PartyMailButton,
+  PartyOpenTasks,
+  PartyProjects,
+  PartyTaskButton,
+} from './Slots';
 
 function LegacyTasksRedirect() {
   const { search, hash } = useLocation();
@@ -26,6 +37,7 @@ export default definePlugin({
   routes: [
     { path: '/projects', component: ProjectsPage },
     { path: '/projects/:id', component: ProjectPage },
+    { path: '/triage', component: TriagePage },
     { path: '/tasks', component: LegacyTasksRedirect },
     { path: '/to-dos', component: LegacyTasksRedirect },
   ],
@@ -35,7 +47,10 @@ export default definePlugin({
     { id: 'mail', order: 15, component: JobMailButton },
   ],
   jobOverview: [{ id: 'open-tasks', order: 10, component: JobOpenTasks }],
-  partyActions: [{ id: 'task', order: 10, component: PartyTaskButton }],
+  partyActions: [
+    { id: 'task', order: 10, component: PartyTaskButton },
+    { id: 'mail', order: 15, component: PartyMailButton },
+  ],
   partySections: [
     { id: 'projects', order: 8, component: PartyProjects },
     { id: 'open-tasks', order: 10, component: PartyOpenTasks },
