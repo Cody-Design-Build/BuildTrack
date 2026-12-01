@@ -56,6 +56,10 @@ The sign-in is kept in `~/.config/buildtrack/credentials.json` (under `$XDG_CONF
 | `buildtrack files tag` | Adds tags to a file (`dropbox:id:…` or `stored:…`), or removes them with `--remove` | `buildtrack files tag dropbox:id:a101 Plans` |
 | `buildtrack files link` | Links a file to a record (`<collection>/<id>`), or unlinks it with `--remove` | `buildtrack files link dropbox:id:a101 jobs/j1` |
 | `buildtrack files check` | Runs the folder check on a job (by id, name or address) and lists every finding and fix | `buildtrack files check 2243` |
+| `buildtrack projects ls` | Lists projects, optionally filtered by job (`--job`), status (`--status`) or standalone only (`--standalone`) | `buildtrack projects ls --status Active` |
+| `buildtrack projects show` | Shows a project's overview (job, contacts, tasks, About) and recent log entries from `brief` | `buildtrack projects show "Workers Comp"` |
+| `buildtrack projects create` | Creates a job-linked (`--job`) or standalone project, with optional status (`--status`), owner (`--owner`) and target date (`--target`) | `buildtrack projects create "Permit closeout" --job 2243` |
+| `buildtrack projects link` | Links a person or company to a project with a role | `buildtrack projects link p1 "Ana Mendes" Supplier` |
 | `buildtrack logout` | Deletes the sign-in from this machine | `buildtrack logout` |
 
 Exit codes: `0` done, `1` the tool or server refused or failed (the message says why), `2` the command was mistyped, `3` not signed in (or the sign-in was disconnected or has ended: run `buildtrack login` again).
@@ -82,7 +86,7 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 | Settings | `get_settings`, `list_members` | `propose_plugin`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `create_person` |
-| Tasks | | `create_task`, `complete_task` |
+| Tasks | `project_overview` | `create_project`, `update_project`, `link_to_project`, `unlink_from_project`, `create_task`, `update_task`, `complete_task` |
 | Budgets | `job_budgets` | `create_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
 | Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
 | Bills | `bills_owed` | `create_bill`, `set_bill_status`\*, `record_bill_payment`\* |
