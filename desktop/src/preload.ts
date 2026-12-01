@@ -7,6 +7,7 @@ import {
   type DesktopBridge,
   type LinkThreadInput,
   type LinkThreadRecordInput,
+  type ListCandidateThreadsInput,
   type ListLinkedThreadsInput,
   type ListThreadsOptions,
   type ListTriageOptions,
@@ -38,6 +39,8 @@ const bridge: DesktopBridge = {
   listThreadLinks: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.listThreadLinks, threadId),
   listLinkedThreadsForRecord: (input: ListLinkedThreadsInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.listLinkedThreadsForRecord, input),
+  listCandidateThreadsForRecord: (input: ListCandidateThreadsInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.listCandidateThreadsForRecord, input),
   markThreadTriaged: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.markThreadTriaged, threadId),
   getMcpInfo: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getMcpInfo),
   getImapConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getImapConfig),

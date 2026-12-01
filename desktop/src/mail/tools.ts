@@ -1,15 +1,44 @@
 import { z } from 'zod';
 import { defineTool, type AgentTool } from '../../../src/agent/sdk';
-import type { LocalMailAttachment, LocalMailThread, TriageActionKind } from '../../../src/desktop';
+import type {
+  LocalMailAttachment,
+  LocalMailMessage,
+  LocalMailThread,
+  MailLinkCollection,
+  MailRuleAction,
+  MailRuleMatchType,
+  TriageActionKind,
+  TriageBucket,
+} from '../../../src/desktop';
 import type { LocalDb } from '../db';
+import { findCandidateThreadsForRecord, matchThreadParticipants } from './candidates';
 import type { MailProvider } from './provider';
-import { proposeTriageItem } from './triage';
+import { applyRuleRetroactively } from './rules';
+import { MAX_TRIAGE_SUMMARY_CHARS, proposeTriageItem } from './triage';
 
 export interface LocalMailToolsOptions {
   localDb: LocalDb;
   provider?: MailProvider;
   proposedBy?: string;
+  ownEmail?: string | null;
 }
+
+const MAIL_LINK_COLLECTION_SCHEMA = z.enum([
+  'jobs',
+  'projects',
+  'tasks',
+  'people',
+  'accounts',
+]);
+
+const MAIL_RULE_MATCH_TYPE_SCHEMA = z.enum([
+  'sender_email',
+  'sender_domain',
+  'subject_contains',
+  'list_unsubscribe',
+]);
+
+const MAIL_RULE_ACTION_SCHEMA = z.enum(['ignore', 'auto_link']);
 
 const TRIAGE_KIND_SCHEMA = z.enum([
   'create_task',
@@ -23,7 +52,20 @@ const TRIAGE_KIND_SCHEMA = z.enum([
   'other',
 ]);
 
+const TRIAGE_BUCKET_SCHEMA = z.enum(['decision', 'action', 'fyi', 'unmatched']);
+
+const VALID_LINK_COLLECTIONS = new Set<string>([
+  'jobs',
+  'projects',
+  'tasks',
+  'people',
+  'accounts',
+]);
+
 const DEFAULT_MAX_BODY_CHARS = 4000;
+
+const CANDIDATE_HINT =
+  'Candidate threads matched via contact email addresses are hints only — shared vendors and subcontractors often work across multiple jobs. Read the thread with mail_thread to verify attribution before linking or logging.';
 
 function clipBody(bodyText: string, maxChars: number): { bodyText: string; truncated: boolean } {
   if (bodyText.length <= maxChars) {
@@ -35,10 +77,29 @@ function clipBody(bodyText: string, maxChars: number): { bodyText: string; trunc
   };
 }
 
-function findThread(localDb: LocalDb, threadId: string): LocalMailThread | undefined {
-  return localDb
-    .listThreads({ includeIgnored: true, limit: 1_000_000 })
-    .find((t) => t.threadId === threadId);
+function summarizeLatestMessage(latest: LocalMailMessage | null) {
+  if (!latest) return null;
+  return {
+    messageId: latest.messageId,
+    sourceRef: latest.sourceRef,
+    fromAddr: latest.fromAddr,
+    toAddrs: latest.toAddrs,
+    ccAddrs: latest.ccAddrs,
+    date: latest.date,
+    direction: latest.direction,
+    snippet: latest.snippet,
+    attachments: latest.attachments,
+  };
+}
+
+function collectThreadParticipants(messages: readonly LocalMailMessage[]): string[] {
+  const participants: string[] = [];
+  for (const msg of messages) {
+    if (msg.fromAddr) participants.push(msg.fromAddr);
+    for (const addr of msg.toAddrs) participants.push(addr);
+    for (const addr of msg.ccAddrs) participants.push(addr);
+  }
+  return participants;
 }
 
 /**
@@ -49,41 +110,52 @@ function findThread(localDb: LocalDb, threadId: string): LocalMailThread | undef
 export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
   const { localDb, provider } = opts;
 
+  const resolveOwnEmail = (fallbackEmail: string, accountId?: string): string | null => {
+    const accounts = localDb.listAccounts();
+    if (accountId) {
+      const acct = accounts.find((a) => a.id === accountId);
+      if (acct?.email) return acct.email;
+    }
+    if (opts.ownEmail?.trim()) return opts.ownEmail.trim();
+    if (accounts[0]?.email) return accounts[0].email;
+    return fallbackEmail?.trim() || null;
+  };
+
   const mailUnfiled = defineTool({
     name: 'mail_unfiled',
-    title: 'List unfiled mail threads',
+    title: 'List untriaged mail threads',
     description:
-      'Lists local email threads that are not yet linked to a project or job and not ignored, with latest message metadata and snippet.',
+      'Lists untriaged local email threads (triageStatus = "new", excluding ignored/triaged/queued, and including already-linked threads woken up by a newer reply) with existing links, CRM candidate matches, and latest message metadata.',
     input: z.object({
-      limit: z.number().int().min(1).max(200).optional().describe('Maximum unfiled threads to return (default 25)'),
+      limit: z.number().int().min(1).max(200).optional().describe('Maximum untriaged threads to return (default 25)'),
     }),
-    run: (_ctx, { limit = 25 }) => {
+    run: (ctx, { limit = 25 }) => {
       const threads = localDb
-        .listThreads({ includeIgnored: false, limit: 100_000 })
-        .filter((t) => t.linkedProjectId === null && t.linkedJobId === null)
-        .slice(0, limit)
+        .listThreads({ triageStatus: 'new', includeIgnored: false, limit })
         .map((thread) => {
           const messages = localDb.listThreadMessages(thread.threadId);
           const latest = messages[messages.length - 1] ?? null;
+          const existingLinks = localDb.listThreadLinks(thread.threadId);
+          const ownEmail = resolveOwnEmail(ctx.user.email, thread.accountId);
+          const matches = matchThreadParticipants(
+            ctx.db,
+            collectThreadParticipants(messages),
+            ownEmail,
+          );
           return {
             threadId: thread.threadId,
             accountId: thread.accountId,
             subject: thread.subject,
             lastDate: thread.lastDate,
+            triageStatus: thread.triageStatus,
+            lastTriagedDate: thread.lastTriagedDate,
+            existingLinks,
             messageCount: messages.length,
-            latestMessage: latest
-              ? {
-                  messageId: latest.messageId,
-                  sourceRef: latest.sourceRef,
-                  fromAddr: latest.fromAddr,
-                  toAddrs: latest.toAddrs,
-                  ccAddrs: latest.ccAddrs,
-                  date: latest.date,
-                  direction: latest.direction,
-                  snippet: latest.snippet,
-                  attachments: latest.attachments,
-                }
-              : null,
+            matchedPeople: matches.matchedPeople,
+            matchedAccounts: matches.matchedAccounts,
+            candidateJobs: matches.candidateJobs,
+            candidateProjects: matches.candidateProjects,
+            latestMessage: summarizeLatestMessage(latest),
           };
         });
       return { threads, count: threads.length };
@@ -106,7 +178,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
         .describe('Maximum characters per message body (default 4000)'),
     }),
     run: (_ctx, { threadId, maxBodyChars = DEFAULT_MAX_BODY_CHARS }) => {
-      const thread = findThread(localDb, threadId);
+      const thread = localDb.getThread(threadId);
       const rawMessages = localDb.listThreadMessages(threadId);
       if (!thread && rawMessages.length === 0) {
         throw new Error(`No mail thread with id "${threadId}". Use mail_unfiled or mail_search to find threads.`);
@@ -140,6 +212,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
           triageStatus: 'new' as const,
           lastTriagedDate: null,
         },
+        links: localDb.listThreadLinks(threadId),
         messages,
         count: messages.length,
       };
@@ -214,6 +287,195 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     },
   });
 
+  const mailForRecord = defineTool({
+    name: 'mail_for_record',
+    title: 'List mail threads for a BuildTrack record',
+    description:
+      'Lists local mail threads explicitly linked to a BuildTrack job, project, task, person, or account, plus optional unlinked candidate threads involving associated contacts (tagged candidate: true as hints, not proof of attribution).',
+    input: z.object({
+      collection: MAIL_LINK_COLLECTION_SCHEMA.describe(
+        'BuildTrack collection: jobs, projects, tasks, people, or accounts',
+      ),
+      recordId: z.string().min(1).describe('BuildTrack record id'),
+      includeCandidates: z
+        .boolean()
+        .optional()
+        .describe('Include unlinked candidate threads involving associated contacts (default true)'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('Maximum linked (and candidate) threads to return (default 25)'),
+    }),
+    run: (ctx, { collection, recordId, includeCandidates = true, limit = 25 }) => {
+      const enrichThread = (thread: LocalMailThread) => {
+        const messages = localDb.listThreadMessages(thread.threadId);
+        const latest = messages[messages.length - 1] ?? null;
+        return {
+          threadId: thread.threadId,
+          accountId: thread.accountId,
+          subject: thread.subject,
+          lastDate: thread.lastDate,
+          triageStatus: thread.triageStatus,
+          lastTriagedDate: thread.lastTriagedDate,
+          links: localDb.listThreadLinks(thread.threadId),
+          messageCount: messages.length,
+          latestMessage: summarizeLatestMessage(latest),
+        };
+      };
+
+      const linked = localDb
+        .listLinkedThreadsForRecord(collection as MailLinkCollection, recordId, limit)
+        .map(enrichThread);
+
+      const candidates = includeCandidates
+        ? findCandidateThreadsForRecord(
+            localDb,
+            ctx.db,
+            collection as MailLinkCollection,
+            recordId,
+            {
+              ownEmail: resolveOwnEmail(ctx.user.email),
+              limit,
+            },
+          ).map((match) => ({
+            ...enrichThread(match.thread),
+            matchedEmails: match.matchedEmails,
+            candidate: true as const,
+          }))
+        : [];
+
+      return {
+        collection,
+        recordId,
+        linked,
+        linkedCount: linked.length,
+        candidates,
+        candidateCount: candidates.length,
+        ...(includeCandidates ? { hint: CANDIDATE_HINT } : {}),
+      };
+    },
+  });
+
+  const mailLinkThread = defineTool({
+    name: 'mail_link_thread',
+    title: 'Link or unlink a local mail thread to a record',
+    description:
+      'Connects or disconnects a local mail thread to/from a BuildTrack job, project, task, person, or account in private local.db. Local-only write; never mutates cloud BuildTrack.',
+    input: z.object({
+      threadId: z.string().min(1).describe('Local mail thread id'),
+      collection: MAIL_LINK_COLLECTION_SCHEMA.describe(
+        'BuildTrack collection: jobs, projects, tasks, people, or accounts',
+      ),
+      recordId: z.string().min(1).describe('BuildTrack record id'),
+      action: z
+        .enum(['link', 'unlink'])
+        .optional()
+        .describe('Whether to link or unlink the thread (default "link")'),
+    }),
+    writes: true,
+    run: (_ctx, { threadId, collection, recordId, action = 'link' }) => {
+      const existing = localDb.getThread(threadId);
+      if (!existing) {
+        throw new Error(`No mail thread with id "${threadId}".`);
+      }
+      if (action === 'unlink') {
+        localDb.unlinkThreadRecord(threadId, collection as MailLinkCollection, recordId);
+      } else {
+        localDb.linkThreadRecord(threadId, collection as MailLinkCollection, recordId);
+      }
+      return {
+        threadId,
+        action,
+        collection,
+        recordId,
+        links: localDb.listThreadLinks(threadId),
+        thread: localDb.getThread(threadId),
+      };
+    },
+  });
+
+  const mailMarkTriaged = defineTool({
+    name: 'mail_mark_triaged',
+    title: 'Mark a local mail thread as triaged',
+    description:
+      'Marks a local mail thread as triaged (triageStatus = "triaged", lastTriagedDate = thread.lastDate) in private local.db when no BuildTrack update is needed. Local-only write.',
+    input: z.object({
+      threadId: z.string().min(1).describe('Local mail thread id'),
+    }),
+    writes: true,
+    run: (_ctx, { threadId }) => {
+      const thread = localDb.markThreadTriaged(threadId);
+      return { thread };
+    },
+  });
+
+  const mailRulesList = defineTool({
+    name: 'mail_rules_list',
+    title: 'List local mail rules',
+    description: 'Returns all active local mail rules (ignore and auto_link) stored in private local.db.',
+    input: z.object({}),
+    run: () => {
+      const rules = localDb.listMailRules();
+      return { rules, count: rules.length };
+    },
+  });
+
+  const mailRuleAdd = defineTool({
+    name: 'mail_rule_add',
+    title: 'Add a local mail rule',
+    description:
+      'Adds a deterministic local mail rule (ignore or auto_link) to private local.db and retroactively applies ignore rules to existing matching threads and pending proposals. Local-only write.',
+    input: z.object({
+      matchType: MAIL_RULE_MATCH_TYPE_SCHEMA.describe(
+        'How to match messages: sender_email, sender_domain, subject_contains, or list_unsubscribe',
+      ),
+      matchValue: z
+        .string()
+        .describe('Value to match (email, domain, subject substring, or "*" for list_unsubscribe)'),
+      action: MAIL_RULE_ACTION_SCHEMA.optional().describe('Rule action: "ignore" (default) or "auto_link"'),
+      target: z
+        .record(z.string(), z.unknown())
+        .optional()
+        .describe('Required for auto_link rules: { collection, recordId }'),
+    }),
+    writes: true,
+    run: (_ctx, { matchType, matchValue, action = 'ignore', target }) => {
+      let normalizedValue: string;
+      if (matchType === 'list_unsubscribe') {
+        normalizedValue = matchValue.trim() || '*';
+      } else {
+        normalizedValue = matchValue.trim();
+        if (!normalizedValue) {
+          throw new Error(`matchValue must not be empty for matchType "${matchType}".`);
+        }
+      }
+
+      let normalizedTarget: Record<string, unknown> = target ? { ...target } : {};
+      if (action === 'auto_link') {
+        const col = typeof normalizedTarget.collection === 'string' ? normalizedTarget.collection.trim() : '';
+        const recId = typeof normalizedTarget.recordId === 'string' ? normalizedTarget.recordId.trim() : '';
+        if (!VALID_LINK_COLLECTIONS.has(col) || !recId) {
+          throw new Error(
+            'An auto_link mail rule requires target: { collection: "jobs" | "projects" | "tasks" | "people" | "accounts", recordId }.',
+          );
+        }
+        normalizedTarget = { ...normalizedTarget, collection: col, recordId: recId };
+      }
+
+      const rule = localDb.addMailRule({
+        matchType: matchType as MailRuleMatchType,
+        matchValue: normalizedValue,
+        action: action as MailRuleAction,
+        target: normalizedTarget,
+      });
+      const { threadsIgnored, proposalsDismissed } = applyRuleRetroactively(localDb, rule);
+      return { rule, threadsIgnored, proposalsDismissed };
+    },
+  });
+
   const listTriage = defineTool({
     name: 'list_triage',
     title: 'List local triage proposals',
@@ -238,22 +500,38 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
       'Queues a grounded triage proposal in private local.db for human review. Never writes raw email bodies or mutates cloud BuildTrack directly. Requires reading the triaging-email skill first.',
     input: z.object({
       messageId: z.string().min(1).describe('Local mail messageId grounding this proposal'),
-      kind: TRIAGE_KIND_SCHEMA.describe('Proposed BuildTrack action kind'),
+      kind: TRIAGE_KIND_SCHEMA.describe(
+        'Proposed BuildTrack action kind (including update_waiting_on to set/clear project.waitingOn)',
+      ),
+      bucket: TRIAGE_BUCKET_SCHEMA.optional().describe(
+        "Triage priority bucket: 'decision' | 'action' | 'fyi' | 'unmatched' (default 'action')",
+      ),
+      summary: z
+        .string()
+        .max(MAX_TRIAGE_SUMMARY_CHARS)
+        .optional()
+        .describe('Crisp 1-line plain-English takeaway for this thread (max 400 chars)'),
       target: z
         .record(z.string(), z.unknown())
         .optional()
-        .describe('Target BuildTrack record reference (e.g. { projectId, jobId, threadId })'),
+        .describe(
+          'Target BuildTrack record reference (e.g. { projectId, jobId, taskId, partyId, threadId, links: [{ collection, recordId }] })',
+        ),
       payload: z
         .record(z.string(), z.unknown())
-        .describe('Concise structured payload for the proposed action (never raw email bodies)'),
+        .describe(
+          'Concise structured payload for the proposed action (supports taskId, waitingOn/clear, links; never raw email bodies)',
+        ),
       rationale: z.string().min(1).max(1000).describe('Why this proposal is grounded in the message'),
     }),
     writes: true,
-    run: (ctx, { messageId, kind, target, payload, rationale }) => {
+    run: (ctx, { messageId, kind, bucket, summary, target, payload, rationale }) => {
       const item = proposeTriageItem(localDb, ctx.db, {
         proposedBy: opts.proposedBy ?? ctx.user.email,
         messageId,
         kind: kind as TriageActionKind,
+        bucket: bucket as TriageBucket | undefined,
+        summary,
         target,
         payload,
         rationale,
@@ -266,7 +544,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     name: 'draft_reply',
     title: 'Draft a reply to a local thread',
     description:
-      'Creates a Gmail draft reply (or queues a local triage draft proposal when no mail provider is connected) for an existing local mail thread. Never sends email automatically.',
+      'Creates a mail draft reply (or queues a local triage draft proposal when no mail provider is connected) for an existing local mail thread. Never sends email automatically.',
     input: z.object({
       threadId: z.string().min(1).describe('Existing local mail thread id'),
       to: z.array(z.string().min(1)).min(1).describe('Recipient email addresses'),
@@ -278,7 +556,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     }),
     writes: true,
     run: async (ctx, { threadId, to, cc, subject, inReplyTo, bodyText, rationale }) => {
-      const thread = findThread(localDb, threadId);
+      const thread = localDb.getThread(threadId);
       const messages = localDb.listThreadMessages(threadId);
       if (!thread && messages.length === 0) {
         throw new Error(`No mail thread with id "${threadId}". Cannot draft a reply to an unknown thread.`);
@@ -329,5 +607,17 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     },
   });
 
-  return [mailUnfiled, mailThread, mailSearch, listTriage, proposeTriage, draftReply];
+  return [
+    mailUnfiled,
+    mailThread,
+    mailSearch,
+    mailForRecord,
+    mailLinkThread,
+    mailMarkTriaged,
+    mailRulesList,
+    mailRuleAdd,
+    listTriage,
+    proposeTriage,
+    draftReply,
+  ];
 }

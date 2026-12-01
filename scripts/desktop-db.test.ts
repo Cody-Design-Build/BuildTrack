@@ -293,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 30, 'DESKTOP_CHANNELS exposes all 30 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 31, 'DESKTOP_CHANNELS exposes all 31 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -613,12 +613,39 @@ try {
       'IPC linkThreadRecord supports all 5 collections idempotently and listThreadLinks returns all links',
     );
 
+    const linkedByPeople = await handlers.listLinkedThreadsForRecord({ collection: 'people', recordId: 'person-7' });
+    const unhookedCandidates = await handlers.listCandidateThreadsForRecord({
+      collection: 'jobs',
+      recordId: 'job-2243',
+    });
+    const candidateHookHandlers = createIpcHandlers(
+      reopened,
+      { version: '1.0.0-test', dbPath },
+      {
+        onListCandidateThreadsForRecord: (input) => [
+          {
+            thread: reopened.getThread('thr-1')!,
+            matchedEmails: [`matched-${input.collection}@example.com`],
+            candidate: true,
+          },
+        ],
+      },
+    );
+    const hookedCandidates = await candidateHookHandlers.listCandidateThreadsForRecord({
+      collection: 'jobs',
+      recordId: 'job-2243',
+      limit: 5,
+    });
     check(
       (await handlers.listThreads({ linkedProjectId: 'proj-2' })).length === 1 &&
         (await handlers.listThreads({ linkedCollection: 'tasks', linkedRecordId: 't-100' })).length === 1 &&
-        (await handlers.listLinkedThreadsForRecord({ collection: 'people', recordId: 'person-7' })).length === 1 &&
-        (await handlers.listLinkedThreadsForRecord({ collection: 'accounts', recordId: 'acct-v1', limit: 10 })).length === 1,
-      'listThreads and listLinkedThreadsForRecord find threads via mail_thread_links including secondary projects',
+        linkedByPeople.length === 1 &&
+        (await handlers.listLinkedThreadsForRecord({ collection: 'accounts', recordId: 'acct-v1', limit: 10 })).length === 1 &&
+        unhookedCandidates.length === 0 &&
+        hookedCandidates.length === 1 &&
+        hookedCandidates[0].candidate === true &&
+        hookedCandidates[0].matchedEmails[0] === 'matched-jobs@example.com',
+      'listThreads, listLinkedThreadsForRecord, and listCandidateThreadsForRecord work across collections and delegate cleanly',
     );
 
     // Unlinking primary project falls back linkedProjectId to remaining project link, then null
@@ -815,6 +842,18 @@ try {
         await rejectsWith(() => handlers.listThreadLinks(''), isValidationError) &&
         await rejectsWith(
           () => handlers.listLinkedThreadsForRecord({ collection: 'jobs', recordId: '', limit: 10 }),
+          isValidationError,
+        ) &&
+        await rejectsWith(
+          () => handlers.listCandidateThreadsForRecord({ collection: 'bogus', recordId: 'j1' }),
+          isValidationError,
+        ) &&
+        await rejectsWith(
+          () => handlers.listCandidateThreadsForRecord({ collection: 'jobs', recordId: '', limit: 10 }),
+          isValidationError,
+        ) &&
+        await rejectsWith(
+          () => handlers.listCandidateThreadsForRecord({ collection: 'jobs', recordId: 'j1', limit: 0 }),
           isValidationError,
         ) &&
         await rejectsWith(() => handlers.markThreadTriaged(''), isValidationError) &&

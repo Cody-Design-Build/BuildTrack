@@ -335,13 +335,26 @@ try {
     });
     check(!loggedNote.isError && typeof loggedNote.data?.note?.id === 'string', 'add_note succeeds after ack_skill unlocks keeping-context');
 
-    // extraTools gating: propose_triage requires triaging-email
+    // extraTools gating: propose_triage requires triaging-email (and triaging-email documents v2 loop)
     const refusedTriage = await callTool(client1, 'propose_triage', { messageId: 'm1', summary: 'Check invoice' });
     check(refusedTriage.isError && refusedTriage.error.includes('triaging-email') && triageCalls === 0, 'extraTool propose_triage is gated on triaging-email');
     const liveTriageHash = liveHashOf(store.db, 'triaging-email');
+    const triageSkillRead = await callTool(client1, 'read_skill', { name: 'triaging-email' });
+    const triageMd = String(triageSkillRead.data?.markdown ?? '');
+    check(
+      !triageSkillRead.isError &&
+        triageMd.includes('mail_unfiled') &&
+        triageMd.includes('mail_for_record') &&
+        triageMd.includes('mail_mark_triaged') &&
+        triageMd.includes('mail_rule_add') &&
+        triageMd.includes('/triage') &&
+        triageMd.includes('bucket') &&
+        triageMd.includes('summary'),
+      'triaging-email skill documents the visual two-pane triage loop, candidate hints, buckets, and /triage',
+    );
     await callTool(client1, 'ack_skill', { name: 'triaging-email', hash: liveTriageHash });
     const okTriage = await callTool(client1, 'propose_triage', { messageId: 'm1', summary: 'Check invoice' });
-    check(!okTriage.isError && okTriage.data?.proposed === true && triageCalls === 1, 'extraTool propose_triage succeeds once triaging-email is acknowledged');
+    check(!okTriage.isError && okTriage.data?.proposed === true && triageCalls === 1, 'extraTool propose_triage succeeds once triaging-email is read/acknowledged');
 
     // ── 4. Performance check: 20 warm calls each to company_overview, read_skill, brief over 127.0.0.1 ──
     const benchTools: Array<{ label: string; name: string; args: Record<string, unknown> }> = [

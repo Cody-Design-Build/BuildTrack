@@ -30,6 +30,12 @@ import {
   refreshGmailToken,
 } from '../desktop/src/mail/gmail';
 import { syncMailAccount } from '../desktop/src/mail/sync';
+import {
+  collectRecordContactEmails,
+  extractEmailAddresses,
+  findCandidateThreadsForRecord,
+  matchThreadParticipants,
+} from '../desktop/src/mail/candidates';
 import { proposeTriageItem, whyNotTriageProposal } from '../desktop/src/mail/triage';
 import { localMailTools } from '../desktop/src/mail/tools';
 
@@ -679,16 +685,35 @@ try {
     try {
       const { client, transport } = await connectHttp(mcpServer.url, mcpToken);
 
-      // Read-only mail tools succeed BEFORE reading any skills
+      // Read-only mail tools succeed BEFORE reading any skills.
+      // v2: mail_unfiled returns all non-ignored triageStatus='new' threads (including linked threads
+      // that have not yet been marked triaged) with existingLinks and CRM candidate hints.
       const unfiled = await callTool(client, 'mail_unfiled', { limit: 10 });
-      const unfiledIds = (unfiled.data?.threads ?? []).map((t: { threadId: string }) => t.threadId);
+      const unfiledThreads = (unfiled.data?.threads ?? []) as Array<{
+        threadId: string;
+        triageStatus: string;
+        lastTriagedDate: string | null;
+        existingLinks: Array<{ collection: string; recordId: string }>;
+        matchedPeople: Array<{ id: string; name: string; email: string }>;
+        matchedAccounts: Array<{ id: string; name: string }>;
+        candidateJobs: Array<{ id: string; name: string; reason: string }>;
+        candidateProjects: Array<{ id: string; name: string; reason: string }>;
+      }>;
+      const unfiledIds = unfiledThreads.map((t) => t.threadId);
+      const unfiledFlashing = unfiledThreads.find((t) => t.threadId === 'thr-flashing');
       check(
         !unfiled.isError &&
           unfiledIds.includes('thr-permit') &&
           unfiledIds.includes('thr-cabinet') &&
-          !unfiledIds.includes('thr-flashing') && // linked
-          !unfiledIds.includes('thr-newsletter'), // ignored
-        'mail_unfiled succeeds before reading skills and returns only unlinked, non-ignored threads',
+          unfiledIds.includes('thr-flashing') &&
+          !unfiledIds.includes('thr-newsletter') && // ignored
+          unfiledFlashing?.triageStatus === 'new' &&
+          unfiledFlashing.lastTriagedDate === null &&
+          unfiledFlashing.existingLinks.some((l) => l.collection === 'projects' && l.recordId === 'p1') &&
+          unfiledFlashing.existingLinks.some((l) => l.collection === 'jobs' && l.recordId === 'j6') &&
+          Array.isArray(unfiledFlashing.matchedPeople) &&
+          Array.isArray(unfiledFlashing.candidateJobs),
+        'mail_unfiled succeeds before reading skills, returns triageStatus=new threads (including untriaged linked threads) with existingLinks and excludes ignored',
       );
 
       const threadView = await callTool(client, 'mail_thread', {
@@ -876,7 +901,7 @@ try {
         to: ['ana@supplier.example'],
         subject: 'Re: 2243 Lincoln Way window flashing',
         bodyText: 'Confirmed for Tuesday 8am.',
-      } as never)) as { mode: string; sent: boolean; item: { messageId: string } };
+      } as never)) as { mode: string; sent: boolean; item: { id: string; messageId: string } };
       check(
         offlineDraftRes.mode === 'triage_proposal' &&
           offlineDraftRes.sent === false &&
@@ -1020,6 +1045,480 @@ try {
           localDb.getThread('thr-flashing')?.triageStatus === 'queued',
         'proposeTriageItem validates update_waiting_on target.projectId, bucket, and summary and transitions thread to queued',
       );
+
+      // ── 3b. PM-12: Pure CRM candidate matcher & new/upgraded local MCP tools ────────────────
+      {
+        // Pure helper: extractEmailAddresses
+        const extracted = extractEmailAddresses([
+          '"Mendes, Ana" <Sales@Example.Com>, dana@example.com',
+          'Maya Harper <maya.harper@example.com>',
+          'SALES@example.com',
+          'not-an-email',
+          '',
+        ]);
+        check(
+          extracted.join(',') === 'sales@example.com,dana@example.com,maya.harper@example.com',
+          'extractEmailAddresses parses quoted display names, comma lists, lowercases, and deduplicates',
+        );
+
+        // Pure helper: matchThreadParticipants excludes ownEmail even if ownEmail exists in people/accounts
+        const dbWithOwnContact: TasksDb = {
+          ...store.db,
+          people: [
+            ...store.db.people,
+            {
+              id: 'p-self',
+              firstName: 'Dana',
+              lastName: 'Cole',
+              email: USER.email,
+              phone: '',
+              address: '',
+              notes: '',
+            },
+          ],
+        };
+        const selfOnlyMatch = matchThreadParticipants(
+          dbWithOwnContact,
+          [`Dana Cole <${USER.email}>`],
+          USER.email,
+        );
+        check(
+          selfOnlyMatch.matchedPeople.length === 0 &&
+            selfOnlyMatch.matchedAccounts.length === 0 &&
+            selfOnlyMatch.candidateJobs.length === 0 &&
+            selfOnlyMatch.candidateProjects.length === 0,
+          'matchThreadParticipants excludes ownEmail so user never matches their own company/records',
+        );
+
+        // Matches Person -> Membership -> Account -> candidateJobs & candidateProjects
+        const anaMatch = matchThreadParticipants(
+          store.db,
+          ['Ana Mendes <sales@example.com>', USER.email],
+          USER.email,
+        );
+        const irisMatch = matchThreadParticipants(
+          store.db,
+          ['Iris Okafor <iris@example.com>', USER.email],
+          USER.email,
+        );
+        check(
+          anaMatch.matchedPeople.some((p) => p.id === 'p20' && p.accountId === 'v1') &&
+            anaMatch.matchedAccounts.some((a) => a.id === 'v1' && a.name === 'Stoneworks Tile Co.') &&
+            anaMatch.candidateJobs.some((j) => j.id === 'j12') &&
+            anaMatch.candidateJobs.some((j) => j.id === 'j6') &&
+            anaMatch.candidateProjects.some((p) => p.id === 'p1' && p.jobId === 'j6') &&
+            irisMatch.matchedPeople.some((p) => p.id === 'p30' && p.accountId === 'a1') &&
+            irisMatch.matchedAccounts.some((a) => a.id === 'a1' && a.name === 'Lumen Architecture') &&
+            irisMatch.candidateJobs.some((j) => j.id === 'j12'),
+          'matchThreadParticipants resolves people -> memberships -> accounts -> candidate jobs and projects',
+        );
+
+        // collectRecordContactEmails across all 5 collections
+        const job12Emails = collectRecordContactEmails(store.db, 'jobs', 'j12');
+        const proj1Emails = collectRecordContactEmails(store.db, 'projects', 'p1');
+        const task5Emails = collectRecordContactEmails(store.db, 'tasks', 't5');
+        const person1Emails = collectRecordContactEmails(store.db, 'people', 'p1');
+        const acctA1Emails = collectRecordContactEmails(store.db, 'accounts', 'a1');
+        check(
+          job12Emails.includes('maya.harper@example.com') &&
+            job12Emails.includes('iris@example.com') &&
+            job12Emails.includes('sales@example.com') &&
+            proj1Emails.includes('sales@example.com') &&
+            task5Emails.includes('sales@example.com') &&
+            person1Emails.join(',') === 'maya.harper@example.com' &&
+            acctA1Emails.includes('studio@example.com') &&
+            acctA1Emails.includes('iris@example.com'),
+          'collectRecordContactEmails collects contact emails across jobs, projects, tasks, people, and accounts',
+        );
+
+        // Seed CRM-matching threads in localDb to test mail_unfiled hints, mail_for_record, link/unlink, triaged & rules
+        localDb.upsertThread({
+          threadId: 'thr-stoneworks-quote',
+          accountId: account.id,
+          subject: '2243 Lincoln Way bathroom tile quote',
+          lastDate: '2026-11-30T11:00:00.000Z',
+          linkedProjectId: null,
+          linkedJobId: null,
+          ignored: false,
+        });
+        localDb.upsertMessage({
+          messageId: 'gm-sw-1',
+          sourceRef: emailSourceRef('stoneworks-quote-1@example.com'),
+          threadId: 'thr-stoneworks-quote',
+          accountId: account.id,
+          fromAddr: 'Ana Mendes <sales@example.com>',
+          toAddrs: [USER.email],
+          ccAddrs: [],
+          date: '2026-11-30T11:00:00.000Z',
+          direction: 'inbound',
+          snippet: 'Updated bathroom tile quote attached for 2243 Lincoln Way.',
+          bodyText: 'Hi Dana, here is the updated tile quote for 2243 Lincoln Way.',
+          attachments: [],
+          rfcMessageId: '<stoneworks-quote-1@example.com>',
+          listUnsubscribe: null,
+        });
+
+        localDb.upsertThread({
+          threadId: 'thr-harper-walk',
+          accountId: account.id,
+          subject: 'Site walk time for Lincoln Way',
+          lastDate: '2026-11-30T11:30:00.000Z',
+          linkedProjectId: null,
+          linkedJobId: null,
+          ignored: false,
+        });
+        localDb.upsertMessage({
+          messageId: 'gm-hp-1',
+          sourceRef: emailSourceRef('harper-walk-1@example.com'),
+          threadId: 'thr-harper-walk',
+          accountId: account.id,
+          fromAddr: 'Maya Harper <maya.harper@example.com>',
+          toAddrs: [USER.email],
+          ccAddrs: ['Iris Okafor <iris@example.com>'],
+          date: '2026-11-30T11:30:00.000Z',
+          direction: 'inbound',
+          snippet: 'Can we meet Thursday at 2pm to review fixtures?',
+          bodyText: 'Can we meet Thursday at 2pm to review fixtures with Iris?',
+          attachments: [],
+          rfcMessageId: '<harper-walk-1@example.com>',
+          listUnsubscribe: null,
+        });
+
+        localDb.upsertThread({
+          threadId: 'thr-stoneworks-ignored',
+          accountId: account.id,
+          subject: 'Old ignored Stoneworks promo',
+          lastDate: '2026-11-30T11:45:00.000Z',
+          linkedProjectId: null,
+          linkedJobId: null,
+          ignored: true,
+        });
+        localDb.upsertMessage({
+          messageId: 'gm-sw-ign',
+          sourceRef: emailSourceRef('stoneworks-ign-1@example.com'),
+          threadId: 'thr-stoneworks-ignored',
+          accountId: account.id,
+          fromAddr: 'Ana Mendes <sales@example.com>',
+          toAddrs: [USER.email],
+          ccAddrs: [],
+          date: '2026-11-30T11:45:00.000Z',
+          direction: 'inbound',
+          snippet: 'Showroom holiday hours',
+          bodyText: 'Showroom holiday hours',
+          attachments: [],
+          rfcMessageId: '<stoneworks-ign-1@example.com>',
+          listUnsubscribe: null,
+        });
+
+        // Direct pure helper check: findCandidateThreadsForRecord excludes ignored & already-linked
+        const pureJob12Candidates = findCandidateThreadsForRecord(localDb, store.db, 'jobs', 'j12', {
+          ownEmail: USER.email,
+        });
+        const pureJob12Ids = pureJob12Candidates.map((c) => c.thread.threadId);
+        check(
+          pureJob12Ids.includes('thr-stoneworks-quote') &&
+            pureJob12Ids.includes('thr-harper-walk') &&
+            !pureJob12Ids.includes('thr-stoneworks-ignored') &&
+            pureJob12Candidates.every((c) => c.candidate === true && c.matchedEmails.length > 0),
+          'findCandidateThreadsForRecord returns unlinked non-ignored contact matches with candidate: true',
+        );
+
+        // Upgraded mail_unfiled includes CRM candidate hints + woken-up linked thread, excludes triaged/ignored/queued
+        // Resolve all pending proposals on thr-flashing so it transitions queued -> triaged with lastTriagedDate = 2026-11-30T08:00:00.000Z
+        localDb.resolveTriageItem(offlineDraftRes.item.id, 'dismissed');
+        localDb.resolveTriageItem(goodWaiting.id, 'approved');
+        const unfiledWhileTriaged = await callTool(client, 'mail_unfiled', { limit: 50 });
+        const unfiledWhileTriagedIds = (unfiledWhileTriaged.data?.threads ?? []).map(
+          (t: { threadId: string }) => t.threadId,
+        );
+        const swHintRow = (unfiledWhileTriaged.data?.threads ?? []).find(
+          (t: { threadId: string }) => t.threadId === 'thr-stoneworks-quote',
+        );
+        check(
+          !unfiledWhileTriaged.isError &&
+            !unfiledWhileTriagedIds.includes('thr-flashing') && // triaged
+            !unfiledWhileTriagedIds.includes('thr-autolink') && // triaged
+            !unfiledWhileTriagedIds.includes('thr-unsub-spam') && // ignored
+            !unfiledWhileTriagedIds.includes('thr-stoneworks-ignored') && // ignored
+            unfiledWhileTriagedIds.includes('thr-stoneworks-quote') &&
+            swHintRow?.matchedPeople?.some((p: { id: string }) => p.id === 'p20') &&
+            swHintRow?.matchedAccounts?.some((a: { id: string }) => a.id === 'v1') &&
+            swHintRow?.candidateJobs?.some((j: { id: string }) => j.id === 'j12') &&
+            swHintRow?.candidateProjects?.some((p: { id: string }) => p.id === 'p1'),
+          'upgraded mail_unfiled excludes triaged/ignored threads and attaches CRM candidate hints',
+        );
+
+        // New reply wakes up linked thr-flashing -> appears in mail_unfiled with existingLinks & lastTriagedDate
+        fakeGmail.addMessage(
+          makeFakeGmailMessage({
+            id: 'gm-10',
+            threadId: 'thr-flashing',
+            rfcMessageId: '<FLASHING-010@Supplier.Example>',
+            from: 'Ana Mendes <sales@example.com>',
+            to: 'Dana Cole <dana@example.com>',
+            subject: 'Re: 2243 Lincoln Way window flashing',
+            date: '2026-11-30T12:00:00.000Z',
+            bodyText: 'Driver confirmed side gate access code works.',
+            historyId: '220',
+          }),
+        );
+        await syncMailAccount(localDb, provider, account);
+        const unfiledAfterWakeup = await callTool(client, 'mail_unfiled', { limit: 50 });
+        const wokenRow = (unfiledAfterWakeup.data?.threads ?? []).find(
+          (t: { threadId: string }) => t.threadId === 'thr-flashing',
+        );
+        check(
+          !unfiledAfterWakeup.isError &&
+            wokenRow !== undefined &&
+            wokenRow.triageStatus === 'new' &&
+            wokenRow.lastTriagedDate === '2026-11-30T08:00:00.000Z' &&
+            wokenRow.existingLinks?.some((l: { collection: string; recordId: string }) => l.collection === 'projects' && l.recordId === 'p1') &&
+            wokenRow.matchedPeople?.some((p: { id: string }) => p.id === 'p20'),
+          'upgraded mail_unfiled surfaces woken-up linked thread with existingLinks, lastTriagedDate, and CRM hints',
+        );
+
+        // mail_link_thread: link & unlink across collections (local-only, never touches cloud db)
+        const cloudSnapshotBeforeLocalTools = JSON.stringify(store.db);
+        const linkJobRes = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-harper-walk',
+          collection: 'jobs',
+          recordId: 'j12',
+        });
+        const linkTaskRes = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-stoneworks-quote',
+          collection: 'tasks',
+          recordId: 't5',
+        });
+        const linkPersonRes = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-harper-walk',
+          collection: 'people',
+          recordId: 'p1',
+        });
+        const linkAcctRes = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-harper-walk',
+          collection: 'accounts',
+          recordId: 'a1',
+        });
+        check(
+          !linkJobRes.isError &&
+            !linkTaskRes.isError &&
+            !linkPersonRes.isError &&
+            !linkAcctRes.isError &&
+            linkAcctRes.data?.links?.length === 3 &&
+            JSON.stringify(store.db) === cloudSnapshotBeforeLocalTools,
+          'mail_link_thread links threads across jobs, tasks, people, and accounts without mutating cloud db',
+        );
+
+        // mail_for_record across all 5 collections: jobs, projects, tasks, people, accounts
+        const forJob12 = await callTool(client, 'mail_for_record', {
+          collection: 'jobs',
+          recordId: 'j12',
+        });
+        const forJob12NoCand = await callTool(client, 'mail_for_record', {
+          collection: 'jobs',
+          recordId: 'j12',
+          includeCandidates: false,
+        });
+        const forProj1 = await callTool(client, 'mail_for_record', {
+          collection: 'projects',
+          recordId: 'p1',
+        });
+        const forTask5 = await callTool(client, 'mail_for_record', {
+          collection: 'tasks',
+          recordId: 't5',
+        });
+        const forPerson1 = await callTool(client, 'mail_for_record', {
+          collection: 'people',
+          recordId: 'p1',
+        });
+        const forAcctV1 = await callTool(client, 'mail_for_record', {
+          collection: 'accounts',
+          recordId: 'v1',
+        });
+        check(
+          !forJob12.isError &&
+            forJob12.data?.linked?.some((t: { threadId: string }) => t.threadId === 'thr-harper-walk') &&
+            forJob12.data?.candidates?.some(
+              (c: { threadId: string; candidate: boolean; matchedEmails: string[] }) =>
+                c.threadId === 'thr-stoneworks-quote' &&
+                c.candidate === true &&
+                c.matchedEmails.includes('sales@example.com'),
+            ) &&
+            !forJob12.data?.candidates?.some((c: { threadId: string }) => c.threadId === 'thr-harper-walk') &&
+            typeof forJob12.data?.hint === 'string' &&
+            forJob12.data.hint.toLowerCase().includes('hint') &&
+            !forJob12NoCand.isError &&
+            forJob12NoCand.data?.candidates?.length === 0 &&
+            !forProj1.isError &&
+            forProj1.data?.linked?.some((t: { threadId: string }) => t.threadId === 'thr-flashing') &&
+            forProj1.data?.candidates?.some((c: { threadId: string; candidate: boolean }) => c.threadId === 'thr-stoneworks-quote' && c.candidate === true) &&
+            !forTask5.isError &&
+            forTask5.data?.linked?.some((t: { threadId: string }) => t.threadId === 'thr-stoneworks-quote') &&
+            forTask5.data?.candidates?.some((c: { threadId: string; candidate: boolean }) => c.threadId === 'thr-flashing' && c.candidate === true) &&
+            !forPerson1.isError &&
+            forPerson1.data?.linked?.some((t: { threadId: string }) => t.threadId === 'thr-harper-walk') &&
+            !forAcctV1.isError &&
+            forAcctV1.data?.candidates?.some((c: { threadId: string; candidate: boolean }) => c.threadId === 'thr-stoneworks-quote' && c.candidate === true),
+          'mail_for_record returns linked threads and candidate: true hints across jobs, projects, tasks, people, and accounts',
+        );
+
+        // mail_link_thread unlink action
+        const unlinkAcctRes = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-harper-walk',
+          collection: 'accounts',
+          recordId: 'a1',
+          action: 'unlink',
+        });
+        const badLinkThread = await callTool(client, 'mail_link_thread', {
+          threadId: 'thr-missing-999',
+          collection: 'jobs',
+          recordId: 'j12',
+        });
+        check(
+          !unlinkAcctRes.isError &&
+            unlinkAcctRes.data?.links?.every((l: { collection: string; recordId: string }) => !(l.collection === 'accounts' && l.recordId === 'a1')) &&
+            badLinkThread.isError,
+          'mail_link_thread unlinks records and rejects unknown threadId',
+        );
+
+        // mail_mark_triaged marks thread triaged and removes it from mail_unfiled
+        const markTriagedRes = await callTool(client, 'mail_mark_triaged', {
+          threadId: 'thr-harper-walk',
+        });
+        const unfiledAfterMark = await callTool(client, 'mail_unfiled', { limit: 50 });
+        check(
+          !markTriagedRes.isError &&
+            markTriagedRes.data?.thread?.triageStatus === 'triaged' &&
+            markTriagedRes.data?.thread?.lastTriagedDate === '2026-11-30T11:30:00.000Z' &&
+            !(unfiledAfterMark.data?.threads ?? []).some(
+              (t: { threadId: string }) => t.threadId === 'thr-harper-walk',
+            ),
+          'mail_mark_triaged transitions thread to triaged with lastTriagedDate and removes it from mail_unfiled',
+        );
+
+        // Upgraded propose_triage over live MCP: bucket, summary, update_waiting_on, taskId & multi-record links
+        const mcpWaitingProposal = await callTool(client, 'propose_triage', {
+          messageId: 'gm-10',
+          kind: 'update_waiting_on',
+          bucket: 'fyi',
+          summary: 'Driver confirmed side gate access for flashing drop-off',
+          target: {
+            projectId: 'p1',
+            taskId: 't5',
+            links: [
+              { collection: 'projects', recordId: 'p1' },
+              { collection: 'jobs', recordId: 'j6' },
+              { collection: 'tasks', recordId: 't5' },
+            ],
+          },
+          payload: {
+            clear: true,
+            taskId: 't5',
+            links: [
+              { collection: 'projects', recordId: 'p1' },
+              { collection: 'tasks', recordId: 't5' },
+            ],
+          },
+          rationale: 'Access confirmed, no longer waiting on Stoneworks.',
+        });
+        const mcpDecisionProposal = await callTool(client, 'propose_triage', {
+          messageId: 'gm-sw-1',
+          kind: 'flag_change_order',
+          bucket: 'decision',
+          summary: 'Updated bathroom tile quote ready for 2243 Lincoln Way review',
+          target: {
+            jobId: 'j12',
+            taskId: 't5',
+            links: [
+              { collection: 'jobs', recordId: 'j12' },
+              { collection: 'accounts', recordId: 'v1' },
+            ],
+          },
+          payload: {
+            body: 'Stoneworks sent an updated bathroom tile quote for 2243 Lincoln Way.',
+            taskId: 't5',
+          },
+          rationale: 'Pricing quote requires human decision.',
+        });
+        check(
+          !mcpWaitingProposal.isError &&
+            mcpWaitingProposal.data?.item?.bucket === 'fyi' &&
+            mcpWaitingProposal.data?.item?.summary === 'Driver confirmed side gate access for flashing drop-off' &&
+            mcpWaitingProposal.data?.item?.target?.taskId === 't5' &&
+            Array.isArray(mcpWaitingProposal.data?.item?.target?.links) &&
+            !mcpDecisionProposal.isError &&
+            mcpDecisionProposal.data?.item?.bucket === 'decision' &&
+            mcpDecisionProposal.data?.item?.summary === 'Updated bathroom tile quote ready for 2243 Lincoln Way review' &&
+            JSON.stringify(store.db) === cloudSnapshotBeforeLocalTools,
+          'upgraded propose_triage persists bucket, summary, update_waiting_on, taskId, and multi-record links in local.db only',
+        );
+
+        // mail_rules_list & mail_rule_add (retroactive ignore + proposal dismissal + validation)
+        localDb.upsertThread({
+          threadId: 'thr-blast-1',
+          accountId: account.id,
+          subject: 'Quarterly supplier blast',
+          lastDate: '2026-11-30T13:00:00.000Z',
+          linkedProjectId: null,
+          linkedJobId: null,
+          ignored: false,
+        });
+        localDb.upsertMessage({
+          messageId: 'gm-blast-1',
+          sourceRef: emailSourceRef('blast-1@bulkpromo.example'),
+          threadId: 'thr-blast-1',
+          accountId: account.id,
+          fromAddr: 'Bulk Promo <marketing@bulkpromo.example>',
+          toAddrs: [USER.email],
+          ccAddrs: [],
+          date: '2026-11-30T13:00:00.000Z',
+          direction: 'inbound',
+          snippet: 'Huge discounts this quarter',
+          bodyText: 'Huge discounts this quarter',
+          attachments: [],
+          rfcMessageId: '<blast-1@bulkpromo.example>',
+          listUnsubscribe: null,
+        });
+        await callTool(client, 'propose_triage', {
+          messageId: 'gm-blast-1',
+          kind: 'other',
+          bucket: 'unmatched',
+          summary: 'Bulk marketing blast',
+          payload: { body: 'Bulk marketing blast' },
+          rationale: 'Unmatched bulk promo.',
+        });
+
+        const addRuleRes = await callTool(client, 'mail_rule_add', {
+          matchType: 'sender_domain',
+          matchValue: 'bulkpromo.example',
+          action: 'ignore',
+        });
+        const rulesListRes = await callTool(client, 'mail_rules_list', {});
+        const badRuleEmpty = await callTool(client, 'mail_rule_add', {
+          matchType: 'sender_email',
+          matchValue: '   ',
+          action: 'ignore',
+        });
+        const badRuleTarget = await callTool(client, 'mail_rule_add', {
+          matchType: 'sender_email',
+          matchValue: 'a@b.example',
+          action: 'auto_link',
+          target: { collection: 'bogus', recordId: '1' },
+        });
+        check(
+          !addRuleRes.isError &&
+            addRuleRes.data?.threadsIgnored === 1 &&
+            addRuleRes.data?.proposalsDismissed === 1 &&
+            localDb.getThread('thr-blast-1')?.ignored === true &&
+            localDb.getThread('thr-blast-1')?.triageStatus === 'ignored' &&
+            !rulesListRes.isError &&
+            rulesListRes.data?.rules?.some((r: { id: string }) => r.id === addRuleRes.data.rule.id) &&
+            badRuleEmpty.isError &&
+            badRuleTarget.isError &&
+            JSON.stringify(store.db) === cloudSnapshotBeforeLocalTools,
+          'mail_rule_add validates input, persists rule, retroactively ignores matching threads and dismisses pending proposals, and mail_rules_list returns it',
+        );
+      }
 
       await transport.terminateSession();
       await client.close();

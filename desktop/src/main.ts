@@ -20,6 +20,7 @@ import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
+import { findCandidateThreadsForRecord } from './mail/candidates';
 import { createGmailProvider } from './mail/gmail';
 import { createImapProvider, testImapAndSmtpConnection } from './mail/imap';
 import { createImapSecretStore, type ImapCredentials, type ImapSecretStore } from './mail/imap-secrets';
@@ -147,6 +148,9 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   );
   ipcMain.handle(DESKTOP_CHANNELS.listLinkedThreadsForRecord, (_event, input) =>
     handlers.listLinkedThreadsForRecord(input),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.listCandidateThreadsForRecord, (_event, input) =>
+    handlers.listCandidateThreadsForRecord(input),
   );
   ipcMain.handle(DESKTOP_CHANNELS.markThreadTriaged, (_event, threadId) =>
     handlers.markThreadTriaged(threadId),
@@ -411,7 +415,12 @@ app.whenReady().then(async () => {
         token: mcpToken!,
         gate: createSkillGate(),
         loadContext,
-        extraTools: () => localMailTools({ localDb: db, provider: getMailProvider() }),
+        extraTools: () =>
+          localMailTools({
+            localDb: db,
+            provider: getMailProvider(),
+            ownEmail: getActiveMailAccount()?.email,
+          }),
       });
 
     try {
@@ -431,6 +440,13 @@ app.whenReady().then(async () => {
   }
 
   const hooks: CreateIpcOptions = {
+    onListCandidateThreadsForRecord(input) {
+      return findCandidateThreadsForRecord(db, latestDb, input.collection, input.recordId, {
+        ownEmail: getActiveMailAccount()?.email,
+        limit: input.limit,
+      });
+    },
+
     onGetMcpInfo(): DesktopMcpInfo {
       return {
         running: mcpServer !== null,
