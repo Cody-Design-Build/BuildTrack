@@ -267,6 +267,21 @@ export interface MirrorSyncNowResult {
   workspacePath: string;
 }
 
+export interface DesktopAuthHandoffStart {
+  port: number;
+  nonce: string;
+}
+
+export interface DesktopAuthHandoffInput {
+  authUrl: string;
+  nonce: string;
+}
+
+export interface DesktopAuthHandoffResult {
+  accessToken: string;
+  refreshToken: string;
+}
+
 export interface DesktopBridge {
   ping(): Promise<{ ok: true; version: string }>;
   getStatus(): Promise<DesktopStatus>;
@@ -299,6 +314,8 @@ export interface DesktopBridge {
   syncGmailNow(): Promise<GmailSyncResult>;
   syncMirrorNow(snapshot: DbSnapshotInput): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: DbSnapshotInput): Promise<{ ok: true }>;
+  beginAuthHandoff(): Promise<DesktopAuthHandoffStart>;
+  finishAuthHandoff(input: DesktopAuthHandoffInput): Promise<DesktopAuthHandoffResult>;
 }
 
 export const DESKTOP_CHANNELS = {
@@ -333,6 +350,8 @@ export const DESKTOP_CHANNELS = {
   syncGmailNow: 'buildtrack:sync-gmail-now',
   syncMirrorNow: 'buildtrack:sync-mirror-now',
   pushDbSnapshot: 'buildtrack:push-db-snapshot',
+  beginAuthHandoff: 'buildtrack:begin-auth-handoff',
+  finishAuthHandoff: 'buildtrack:finish-auth-handoff',
 } as const;
 
 export function desktop(): DesktopBridge | undefined {

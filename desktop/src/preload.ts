@@ -4,6 +4,7 @@ import {
   type AddMailRuleInput,
   type ConnectImapInput,
   type DbSnapshotInput,
+  type DesktopAuthHandoffInput,
   type DesktopBridge,
   type LinkThreadInput,
   type LinkThreadRecordInput,
@@ -55,6 +56,9 @@ const bridge: DesktopBridge = {
   syncGmailNow: () => ipcRenderer.invoke(DESKTOP_CHANNELS.syncGmailNow),
   syncMirrorNow: (snapshot: DbSnapshotInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.syncMirrorNow, snapshot),
   pushDbSnapshot: (snapshot: DbSnapshotInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.pushDbSnapshot, snapshot),
+  beginAuthHandoff: () => ipcRenderer.invoke(DESKTOP_CHANNELS.beginAuthHandoff),
+  finishAuthHandoff: (input: DesktopAuthHandoffInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.finishAuthHandoff, input),
 };
 
 contextBridge.exposeInMainWorld('buildtrackDesktop', bridge);

@@ -293,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 31, 'DESKTOP_CHANNELS exposes all 31 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 33, 'DESKTOP_CHANNELS exposes all 33 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -911,6 +911,88 @@ try {
     } finally {
       migrated.close();
     }
+  }
+
+  // ---------- Desktop auth handoff IPC validation & delegation ----------
+  check(
+    await rejectsWith(
+      () => handlers.beginAuthHandoff(),
+      (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+    ) &&
+      await rejectsWith(
+        () =>
+          handlers.finishAuthHandoff({
+            authUrl: 'https://auth.example.com/authorize',
+            nonce: 'abcdef0123456789',
+          }),
+        (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+      ),
+    'IPC beginAuthHandoff and finishAuthHandoff fail clearly when hooks are not wired',
+  );
+  check(
+    await rejectsWith(() => handlers.finishAuthHandoff('not-an-object'), isValidationError) &&
+      await rejectsWith(
+        () => handlers.finishAuthHandoff({ authUrl: '', nonce: 'abcdef0123456789' }),
+        isValidationError,
+      ) &&
+      await rejectsWith(
+        () =>
+          handlers.finishAuthHandoff({
+            authUrl: 'http://insecure.example.com/auth',
+            nonce: 'abcdef0123456789',
+          }),
+        isValidationError,
+      ) &&
+      await rejectsWith(
+        () =>
+          handlers.finishAuthHandoff({
+            authUrl: 'javascript:alert(1)',
+            nonce: 'abcdef0123456789',
+          }),
+        isValidationError,
+      ) &&
+      await rejectsWith(
+        () =>
+          handlers.finishAuthHandoff({
+            authUrl: 'https://auth.example.com/authorize',
+            nonce: '   ',
+          }),
+        isValidationError,
+      ) &&
+      await rejectsWith(
+        () =>
+          handlers.finishAuthHandoff({
+            authUrl: 'https://auth.example.com/authorize',
+            nonce: 123,
+          }),
+        isValidationError,
+      ),
+    'IPC finishAuthHandoff validates https authUrl and non-empty string nonce',
+  );
+  {
+    const authHooks = createIpcHandlers(
+      reopened,
+      { version: '1.0.0-test', dbPath },
+      {
+        onBeginAuthHandoff: async () => ({ port: 45123, nonce: 'deadbeef01234567' }),
+        onFinishAuthHandoff: async (input) => ({
+          accessToken: `acc:${input.nonce}`,
+          refreshToken: `ref:${input.authUrl}`,
+        }),
+      },
+    );
+    const started = await authHooks.beginAuthHandoff();
+    const finished = await authHooks.finishAuthHandoff({
+      authUrl: 'https://supabase.example.com/auth/v1/authorize?provider=google',
+      nonce: started.nonce,
+    });
+    check(
+      started.port === 45123 &&
+        started.nonce === 'deadbeef01234567' &&
+        finished.accessToken === 'acc:deadbeef01234567' &&
+        finished.refreshToken === 'ref:https://supabase.example.com/auth/v1/authorize?provider=google',
+      'IPC beginAuthHandoff and finishAuthHandoff delegate validated inputs to hooks',
+    );
   }
 
   // ---------- External URL protocol guard ----------
