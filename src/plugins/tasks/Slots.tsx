@@ -46,7 +46,7 @@ export function JobMailButton({ job }: { job: Job }) {
       <button type="button" className="btn" onClick={() => setOpen(true)}>
         <Mail size={14} /> Mail
       </button>
-      <MailDrawer open={open} onOpenChange={setOpen} jobId={job.id} title={job.name} />
+      <MailDrawer open={open} onOpenChange={setOpen} collection="jobs" recordId={job.id} title={job.name} />
     </>
   );
 }
@@ -76,6 +76,29 @@ export function PartyTaskButton({ partyId }: { partyId: string }) {
     <>
       <Button variant="outline" onClick={() => setAdding(true)}><Plus /> Task</Button>
       {adding && <TaskForm presetPartyId={partyId} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+export function PartyMailButton({ partyId }: { partyId: string }) {
+  const { db } = useStoreOf<TasksDb>();
+  const L = useLookups();
+  const [open, setOpen] = useState(false);
+  if (!isDesktop()) return null;
+  const collection = db.people.some((p) => p.id === partyId) ? 'people' : 'accounts';
+  const title = L.party.get(partyId)?.name ?? 'Contact';
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Mail /> Mail
+      </Button>
+      <MailDrawer
+        open={open}
+        onOpenChange={setOpen}
+        collection={collection}
+        recordId={partyId}
+        title={title}
+      />
     </>
   );
 }

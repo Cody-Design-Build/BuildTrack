@@ -1,6 +1,6 @@
 // Company-level unified Projects & Tasks page (/projects): Projects list, Tasks view, and
 // ball-in-court Waiting on queue, switched via ?tab=.
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Circle, CircleCheck, FolderKanban, Plus } from 'lucide-react';
 import { Avatar, PageHeader } from '../../components/Layout';
@@ -8,7 +8,6 @@ import { Empty, Row, SearchInput, Section } from '../../components/Detail';
 import { PartyLink } from '../../components/Party';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
-import { desktop, isDesktop } from '../../desktop';
 import { useLookups } from '../../lookups';
 import { fmtDate, plural } from '../../model';
 import { useStoreOf } from '../../store';
@@ -22,11 +21,10 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PROJECT_STATUS_COLOR, ProjectForm, ProjectStatusDot, isClosedProject } from './ProjectForm';
 import { TaskForm } from './TaskForm';
 import { TasksView } from './Tasks';
-import { TriageTab } from './TriageTab';
 import { setTaskDone } from './tasks';
 import { PROJECT_STATUSES, type Project, type ProjectStatus, type Task, type TasksDb } from './types';
 
-type ProjectsTab = 'projects' | 'tasks' | 'waiting' | 'triage';
+type ProjectsTab = 'projects' | 'tasks' | 'waiting';
 type ScopeFilter = 'all' | 'job' | 'standalone';
 
 function waitingLabel(waitingOn: NonNullable<Project['waitingOn']>, partyName?: string) {
@@ -371,34 +369,16 @@ export default function ProjectsPage() {
   const [params, setParams] = useSearchParams();
   const [creatingProject, setCreatingProject] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
-  const desktopApp = isDesktop();
-  const [pendingTriage, setPendingTriage] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!desktopApp) return;
-    let active = true;
-    desktop()
-      ?.getStatus()
-      .then((s) => {
-        if (active) setPendingTriage(s.pendingTriageCount);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [desktopApp]);
 
   const rawTab = params.get('tab');
   const tab: ProjectsTab =
-    rawTab === 'triage' && desktopApp
-      ? 'triage'
-      : rawTab === 'tasks' || rawTab === 'waiting'
-        ? rawTab
-        : rawTab === 'projects'
-          ? 'projects'
-          : params.has('id') || params.has('types')
-            ? 'tasks'
-            : 'projects';
+    rawTab === 'tasks' || rawTab === 'waiting'
+      ? rawTab
+      : rawTab === 'projects'
+        ? 'projects'
+        : params.has('id') || params.has('types')
+          ? 'tasks'
+          : 'projects';
 
   const goTab = (next: ProjectsTab) => {
     setParams(
@@ -444,27 +424,13 @@ export default function ProjectsPage() {
         <button type="button" className={'j-tab' + (tab === 'waiting' ? ' active' : '')} onClick={() => goTab('waiting')}>
           Waiting on <span className="ml-1 text-xs text-muted-foreground tabular-nums">{waitingCount}</span>
         </button>
-        {desktopApp && (
-          <button type="button" className={'j-tab' + (tab === 'triage' ? ' active' : '')} onClick={() => goTab('triage')}>
-            Triage{' '}
-            {pendingTriage !== null && (
-              <span className="ml-1 text-xs text-muted-foreground tabular-nums">{pendingTriage}</span>
-            )}
-          </button>
-        )}
       </nav>
 
       {tab === 'tasks' ? (
         <TasksView />
       ) : (
         <div className="detail">
-          {tab === 'projects' ? (
-            <ProjectsListTab />
-          ) : tab === 'triage' && desktopApp ? (
-            <TriageTab onPendingChange={setPendingTriage} />
-          ) : (
-            <WaitingOnTab />
-          )}
+          {tab === 'projects' ? <ProjectsListTab /> : <WaitingOnTab />}
         </div>
       )}
 
