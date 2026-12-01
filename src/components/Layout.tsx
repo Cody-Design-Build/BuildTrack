@@ -3,7 +3,7 @@ import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Download, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Mail, Laptop, Loader2, type LucideIcon,
+  Building2, Download, HardDrive, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Mail, Laptop, Loader2, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
@@ -220,8 +220,10 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
 function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse?: () => void }) {
   const groups = useNavGroups();
   const plugins = usePlugins();
-  const showLocalSection = isDesktop() && plugins.some((p) => p.id === 'buildtrack.tasks');
-  const pendingTriageCount = useDesktopPendingTriage(showLocalSection);
+  const hasLocalEmail = isDesktop() && plugins.some((p) => p.id === 'buildtrack.tasks');
+  const hasLocalFiles = isDesktop() && plugins.some((p) => p.id === 'buildtrack.files');
+  const showLocalSection = hasLocalEmail || hasLocalFiles;
+  const pendingTriageCount = useDesktopPendingTriage(hasLocalEmail);
   const mailProgress = useMailSyncProgress();
   const mailSyncLabel = mailProgress.active
     ? mailProgress.total > 0
@@ -257,12 +259,20 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
               </div>
             )}
             <div className="flex flex-col gap-0.5">
-              <SideLink
-                item={{ to: '/email', label: 'Email', icon: Mail }}
-                collapsed={collapsed}
-                badge={pendingTriageCount}
-                syncLabel={mailSyncLabel}
-              />
+              {hasLocalEmail && (
+                <SideLink
+                  item={{ to: '/email', label: 'Email', icon: Mail }}
+                  collapsed={collapsed}
+                  badge={pendingTriageCount}
+                  syncLabel={mailSyncLabel}
+                />
+              )}
+              {hasLocalFiles && (
+                <SideLink
+                  item={{ to: '/local-files', label: 'Local Files', icon: HardDrive }}
+                  collapsed={collapsed}
+                />
+              )}
             </div>
           </div>
         )}
