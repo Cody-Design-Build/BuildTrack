@@ -307,6 +307,75 @@ export interface DesktopAuthHandoffResult {
   refreshToken: string;
 }
 
+export type LocalFileKind = 'dir' | 'markdown' | 'image' | 'pdf' | 'text' | 'binary';
+
+export interface LocalFileRoot {
+  id: string;
+  label: string;
+  path: string;
+  kind: 'mirror' | 'watched';
+  exists: boolean;
+}
+
+export interface LocalFileEntry {
+  name: string;
+  path: string;
+  relativePath: string;
+  isDir: boolean;
+  size: number;
+  modifiedAt: string;
+  ext: string;
+  kind: LocalFileKind;
+}
+
+export interface LocalDirListing {
+  rootPath: string;
+  dirPath: string;
+  relativePath: string;
+  entries: LocalFileEntry[];
+}
+
+export interface LocalMirrorRecordRef {
+  collection: 'jobs' | 'projects';
+  id: string;
+}
+
+export interface LocalFilePreview {
+  kind: Exclude<LocalFileKind, 'dir'>;
+  name: string;
+  path: string;
+  size: number;
+  modifiedAt: string;
+  mimeType: string;
+  text?: string;
+  dataUrl?: string;
+  truncated?: boolean;
+  mirrorRecord?: LocalMirrorRecordRef | null;
+}
+
+export interface LocalFileBytesResult {
+  name: string;
+  mimeType: string;
+  size: number;
+  base64: string;
+}
+
+export interface ListLocalDirInput {
+  dirPath: string;
+  showHidden?: boolean;
+}
+
+export interface PickLocalRootResult {
+  canceled: boolean;
+  root?: LocalFileRoot;
+  roots: LocalFileRoot[];
+}
+
+export interface RemoveLocalRootResult {
+  ok: true;
+  roots: LocalFileRoot[];
+}
+
 export interface DesktopBridge {
   ping(): Promise<{ ok: true; version: string }>;
   getStatus(): Promise<DesktopStatus>;
@@ -343,6 +412,14 @@ export interface DesktopBridge {
   pushDbSnapshot(snapshot: DbSnapshotInput): Promise<{ ok: true }>;
   beginAuthHandoff(): Promise<DesktopAuthHandoffStart>;
   finishAuthHandoff(input: DesktopAuthHandoffInput): Promise<DesktopAuthHandoffResult>;
+  listLocalRoots(): Promise<LocalFileRoot[]>;
+  pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
+  removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
+  listLocalDir(input: ListLocalDirInput): Promise<LocalDirListing>;
+  readLocalFilePreview(filePath: string): Promise<LocalFilePreview>;
+  readLocalFileBytes(filePath: string): Promise<LocalFileBytesResult>;
+  openLocalPath(targetPath: string): Promise<{ ok: true }>;
+  revealLocalPath(targetPath: string): Promise<{ ok: true }>;
 }
 
 export const DESKTOP_CHANNELS = {
@@ -380,6 +457,14 @@ export const DESKTOP_CHANNELS = {
   pushDbSnapshot: 'buildtrack:push-db-snapshot',
   beginAuthHandoff: 'buildtrack:begin-auth-handoff',
   finishAuthHandoff: 'buildtrack:finish-auth-handoff',
+  listLocalRoots: 'buildtrack:list-local-roots',
+  pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
+  removeLocalRoot: 'buildtrack:remove-local-root',
+  listLocalDir: 'buildtrack:list-local-dir',
+  readLocalFilePreview: 'buildtrack:read-local-file-preview',
+  readLocalFileBytes: 'buildtrack:read-local-file-bytes',
+  openLocalPath: 'buildtrack:open-local-path',
+  revealLocalPath: 'buildtrack:reveal-local-path',
 } as const;
 
 export function desktop(): DesktopBridge | undefined {

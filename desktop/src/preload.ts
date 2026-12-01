@@ -10,6 +10,7 @@ import {
   type LinkThreadRecordInput,
   type ListCandidateThreadsInput,
   type ListLinkedThreadsInput,
+  type ListLocalDirInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type MailSyncProgress,
@@ -70,6 +71,15 @@ const bridge: DesktopBridge = {
   beginAuthHandoff: () => ipcRenderer.invoke(DESKTOP_CHANNELS.beginAuthHandoff),
   finishAuthHandoff: (input: DesktopAuthHandoffInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.finishAuthHandoff, input),
+  listLocalRoots: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalRoots),
+  pickAndAddLocalRoot: () => ipcRenderer.invoke(DESKTOP_CHANNELS.pickAndAddLocalRoot),
+  removeLocalRoot: (rootId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.removeLocalRoot, rootId),
+  listLocalDir: (input: ListLocalDirInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalDir, input),
+  readLocalFilePreview: (filePath: string) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.readLocalFilePreview, filePath),
+  readLocalFileBytes: (filePath: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.readLocalFileBytes, filePath),
+  openLocalPath: (targetPath: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.openLocalPath, targetPath),
+  revealLocalPath: (targetPath: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.revealLocalPath, targetPath),
 };
 
 contextBridge.exposeInMainWorld('buildtrackDesktop', bridge);

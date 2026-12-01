@@ -17,6 +17,7 @@ import type { FileLink, FileRef, FileTag, FileTagging, FilesDb } from './types';
 
 /** A stored file's id in this plugin's records. */
 export const storedRefId = (fileId: string) => `stored:${fileId}`;
+export const isStored = (ref: string) => ref.startsWith('stored:');
 /** A Dropbox file's id in this plugin's records: 'dropbox:' and Dropbox's own id ('id:…'). */
 export const dropboxRefId = (dropboxId: string) => `dropbox:${dropboxId}`;
 export const isDropbox = (ref: string) => ref.startsWith('dropbox:');
@@ -133,6 +134,40 @@ export function linkFiles(db: FilesDb, notable: Notable[], files: FileSubject[],
   if (!fresh.length) return db;
   const links = fresh.map((f): FileLink => ({ id: linkId(f.id, to), file: f.id, to: { collection: to.collection, id: to.id } }));
   return describedAs(withRefs({ ...db, fileLinks: [...db.fileLinks, ...links] }, fresh), `Linked ${filesWords(fresh)} to ${targetOf(db, notable, to)?.label ?? to.id}`);
+}
+
+/** Attaches a standalone BuildTrack-stored file directly to a notable record (Job, Project, Person, Account, etc.). */
+export function attachStoredFile(db: FilesDb, notable: Notable[], file: StoredFile, to: RecordRef): FilesDb {
+  const ref = storedRefId(file.fileId);
+  const subject: FileSubject = { id: ref, name: file.name };
+  if (whyNotLinkFiles(db, notable, [subject], to)) return db;
+  const haveRef = db.fileRefs.some((r) => r.id === ref);
+  const nextRefs = haveRef
+    ? db.fileRefs
+    : [...db.fileRefs, { id: ref, name: file.name, path: '', size: file.size, modified: file.uploaded }];
+  const id = linkId(ref, to);
+  const haveLink = db.fileLinks.some((l) => l.id === id);
+  const nextLinks = haveLink
+    ? db.fileLinks
+    : [...db.fileLinks, { id, file: ref, to: { collection: to.collection, id: to.id } }];
+  if (nextRefs === db.fileRefs && nextLinks === db.fileLinks) return db;
+  return describedAs(
+    { ...db, fileRefs: nextRefs, fileLinks: nextLinks },
+    `Attached ${file.name} to ${targetOf(db, notable, to)?.label ?? to.id}`,
+  );
+}
+
+/** Raw fileIds of standalone stored files kept in fileRefs and referenced by a link or tag (for filesInUse). */
+export function standaloneStoredFileIds(db: FilesDb): string[] {
+  const ids = new Set<string>();
+  const refs = new Set(db.fileRefs.map((r) => r.id));
+  for (const l of db.fileLinks) {
+    if (isStored(l.file) && refs.has(l.file)) ids.add(l.file.slice('stored:'.length));
+  }
+  for (const t of db.fileTaggings) {
+    if (isStored(t.file) && refs.has(t.file)) ids.add(t.file.slice('stored:'.length));
+  }
+  return [...ids];
 }
 
 /** Unlinks each file from the record. */
@@ -369,9 +404,21 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
     } else entries.set(ref, { file: u.file, ref, tags: sortedTags(ref), places: [u] });
   }
   for (const id of new Set([...tagsOf.keys(), ...links.keys()])) {
-    if (!isDropbox(id) || entries.has(id)) continue;
-    const facts = refs.get(id) ?? { id, name: id.slice('dropbox:'.length), path: '', size: 0, modified: '' };
-    entries.set(id, { file: asStored(facts), ref: id, tags: sortedTags(id), places: [], dropbox: facts });
+    if (entries.has(id)) continue;
+    if (isDropbox(id)) {
+      const facts = refs.get(id) ?? { id, name: id.slice('dropbox:'.length), path: '', size: 0, modified: '' };
+      entries.set(id, { file: asStored(facts), ref: id, tags: sortedTags(id), places: [], dropbox: facts });
+    } else if (isStored(id)) {
+      const facts = refs.get(id);
+      if (!facts) continue;
+      const rawId = id.slice('stored:'.length);
+      entries.set(id, {
+        file: { fileId: rawId, name: facts.name, type: typeOf(facts.name), size: facts.size, uploaded: facts.modified },
+        ref: id,
+        tags: sortedTags(id),
+        places: [],
+      });
+    }
   }
   for (const e of entries.values()) {
     for (const l of links.get(e.ref) ?? []) {
@@ -391,8 +438,8 @@ export function fileEntries(db: FilesDb, notable: Notable[], uses: FileUse[]): F
       });
     }
   }
-  // a Dropbox file whose only links point at records that are gone has nothing left to list it by
-  return [...entries.values()].filter((e) => !e.dropbox || e.tags.length || e.places.length);
+  // a Dropbox or standalone stored file whose only links point at records that are gone has nothing left to list it by
+  return [...entries.values()].filter((e) => (!e.dropbox && !refs.has(e.ref)) || e.tags.length || e.places.length);
 }
 
 // ── What a record's page lists ─────────────────────────────────────────────────────────────
