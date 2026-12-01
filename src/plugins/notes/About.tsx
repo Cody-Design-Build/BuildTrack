@@ -129,6 +129,13 @@ export function AboutCard({ about }: { about: RecordRef }) {
 
 export const JobAbout = ({ job }: { job: Job }) => <AboutCard about={{ collection: 'jobs', id: job.id }} />;
 
+/** The About section on a notable record's page (`recordSections`, e.g. Projects). */
+export function RecordAbout({ collection, id }: RecordRef) {
+  const notable = useNotable();
+  if (!notable.some((n) => n.collection === collection && n.about)) return null;
+  return <AboutCard about={{ collection, id }} />;
+}
+
 /** The About section on a person's or company's page, before its Log. */
 export function PartyAbout({ partyId }: { partyId: string }) {
   const { db } = useStore();

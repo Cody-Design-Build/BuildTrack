@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Calendar, SquarePen, Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, EllipsisVertical, Settings, List } from 'lucide-react';
+import { Plus, Calendar, SquarePen, Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, EllipsisVertical, Settings, List, FolderKanban } from 'lucide-react';
 import { EditTools } from '../../components/EditTools';
 import { PageHeader, Modal, Avatar } from '../../components/Layout';
 import { Field } from '../../components/Forms';
+import { Pill } from '../../components/Status';
 import { TaskForm } from './TaskForm';
+import { setTaskDone } from './tasks';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
-import { jobHref } from '../../urls';
+import { jobHref, projectHref } from '../../urls';
 import type { Task, TasksDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
-import { tint, tone } from '../../colors';
+import { STATUS_TONE, tint, tone } from '../../colors';
 
 const VIEWS = {
   mine: 'My Incomplete Tasks',
@@ -61,7 +63,8 @@ function TypesModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export default function Tasks() {
+/** Embeddable tasks toolbar, table and modals (used by ProjectsPage's Tasks tab and standalone Tasks). */
+export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModal?: boolean; onCloseTypesModal?: () => void } = {}) {
   const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [params, setParams] = useSearchParams();
@@ -71,7 +74,6 @@ export default function Tasks() {
   const [sort, setSort] = useState<'list' | 'due'>('list');
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Task | null>(null);
-  const [creating, setCreating] = useState(false);
   const [types, setTypes] = useState(false);
   const me = meOf(db)?.id;
 
@@ -90,6 +92,7 @@ export default function Tasks() {
     setParams(next, { replace: true });
   }, [params, setParams, db.tasks]);
 
+  const projectById = new Map(db.projects.map((p) => [p.id, p]));
   const allTypes = [...new Set(db.tasks.map((t) => t.type).filter(Boolean))];
   const needle = q.trim().toLowerCase();
   const rows = db.tasks.filter((t) => {
@@ -97,31 +100,21 @@ export default function Tasks() {
     if (view === 'open' && t.done) return false;
     if (view === 'done' && !t.done) return false;
     if (!needle) return true;
-    return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, t.type].join(' ').toLowerCase().includes(needle);
+    const project = t.projectId ? projectById.get(t.projectId) : undefined;
+    return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type].join(' ').toLowerCase().includes(needle);
   });
   if (sort === 'due') rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const icsDownload = () => downloadIcs('tasks.ics', db.tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
 
   const setField = (id: string, patch: Partial<Task>) => update((d) => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+  const typesOpen = types || !!showTypesModal;
+  const closeTypes = () => {
+    setTypes(false);
+    onCloseTypesModal?.();
+  };
 
   return (
-    <div className="page fill">
-      <PageHeader
-        title="Tasks"
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => setCreating(true)}><Plus size={14} /> Task</button>
-            <button
-              type="button"
-              className="btn"
-              onClick={icsDownload}
-            >
-              <Calendar size={14} /> Calendar URL
-            </button>
-            <button type="button" className="btn" onClick={() => setTypes(true)}><SquarePen size={14} /> Edit Task Types</button>
-          </>
-        }
-      />
+    <>
       <div className="toolbar task-toolbar">
         <div className="menu-wrap">
           <button type="button" className="btn view-btn" onClick={() => setMenu((m) => !m)}>
@@ -135,7 +128,7 @@ export default function Tasks() {
             </div>
           )}
         </div>
-        <button type="button" className="btn icon-only" title="Edit task types" aria-label="Settings" onClick={() => setTypes(true)}>
+        <button type="button" className="btn icon-only" title="Edit task types" aria-label="Edit task types" onClick={() => setTypes(true)}>
           <Settings size={14} />
         </button>
         <div className="menu-wrap tb-mid">
@@ -161,7 +154,7 @@ export default function Tasks() {
           className="btn icon-only tb-wide"
           title="Export to spreadsheet"
           aria-label="Export"
-          onClick={() => downloadCsv('tasks.csv', [['Name', 'With', 'Job', 'Due', 'Type', 'Done'], ...rows.map((t) => [t.name, L.party.get(t.partyId)?.name ?? '', L.job.get(t.jobId)?.name ?? '', t.due, t.type, t.done ? 'yes' : 'no'])])}
+          onClick={() => downloadCsv('tasks.csv', [['Name', 'With', 'Job', 'Project', 'Due', 'Type', 'Done'], ...rows.map((t) => [t.name, L.party.get(t.partyId)?.name ?? '', L.job.get(t.jobId)?.name ?? '', (t.projectId ? projectById.get(t.projectId)?.name : '') ?? '', t.due, t.type, t.done ? 'yes' : 'no'])])}
         >
           <Upload size={14} />
         </button>
@@ -195,18 +188,33 @@ export default function Tasks() {
             {rows.map((t) => {
               const who = L.party.get(t.partyId);
               const job = L.job.get(t.jobId);
+              const project = t.projectId ? projectById.get(t.projectId) : undefined;
               return (
                 <tr key={t.id} className={t.done ? 'done' : ''}>
                   <td className="center">
-                    <button type="button" className="check-btn" aria-label={t.done ? 'Mark not done' : 'Mark done'} onClick={() => setField(t.id, { done: !t.done })}>
+                    <button type="button" className="check-btn" aria-label={t.done ? 'Mark not done' : 'Mark done'} onClick={() => update((d) => setTaskDone(d, t.id, !t.done))}>
                       {t.done ? <CircleCheck size={14} /> : <Circle size={14} />}
                     </button>
                   </td>
                   <td className="name-cell">
                     <div className="task-meta">
-                      {[who?.name, job?.name].filter(Boolean).join(' / ') || t.type || 'Task'}
+                      {[who?.name, job?.name, project?.name].filter(Boolean).join(' / ') || t.type || 'Task'}
                     </div>
                     <input className="cell-input" value={t.name} onChange={(e) => setField(t.id, { name: e.target.value })} aria-label="Name" />
+                    {(project || t.waitingOnParty) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {project && (
+                          <Link
+                            to={projectHref(project.id)}
+                            className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-foreground hover:bg-primary/10 hover:text-primary"
+                          >
+                            <FolderKanban className="size-3 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{project.name}</span>
+                          </Link>
+                        )}
+                        {t.waitingOnParty && <Pill label={who ? `Waiting · ${who.name}` : 'Waiting'} color={STATUS_TONE.pending} />}
+                      </div>
+                    )}
                     <button type="button" className="row-more" aria-label="Edit task" onClick={() => setEditing(t)}>
                       <EllipsisVertical size={14} />
                     </button>
@@ -236,9 +244,32 @@ export default function Tasks() {
         </table>
         {rows.length === 0 && <div className="wt-empty">No tasks here. Use “+ Task” to add one.</div>}
       </div>
-      {creating && <TaskForm onClose={() => setCreating(false)} />}
       {editing && <TaskForm task={editing} onClose={() => setEditing(null)} />}
-      {types && <TypesModal onClose={() => setTypes(false)} />}
+      {typesOpen && <TypesModal onClose={closeTypes} />}
+    </>
+  );
+}
+
+export default function Tasks() {
+  const { db } = useStoreOf<TasksDb>();
+  const [creating, setCreating] = useState(false);
+  const [types, setTypes] = useState(false);
+  const icsDownload = () => downloadIcs('tasks.ics', db.tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
+
+  return (
+    <div className="page fill">
+      <PageHeader
+        title="Tasks"
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => setCreating(true)}><Plus size={14} /> Task</button>
+            <button type="button" className="btn" onClick={icsDownload}><Calendar size={14} /> Calendar URL</button>
+            <button type="button" className="btn" onClick={() => setTypes(true)}><SquarePen size={14} /> Edit Task Types</button>
+          </>
+        }
+      />
+      <TasksView showTypesModal={types} onCloseTypesModal={() => setTypes(false)} />
+      {creating && <TaskForm onClose={() => setCreating(false)} />}
     </div>
   );
 }

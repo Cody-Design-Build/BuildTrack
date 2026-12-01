@@ -100,6 +100,7 @@ function labelForLocation(
   lookup: {
     jobName: (id: string) => string | undefined;
     partyName: (id: string) => string | undefined;
+    projectName: (id: string) => string | undefined;
     budgetName: (id: string) => string | undefined;
     invoiceName: (id: string) => string | undefined;
     billName: (id: string) => string | undefined;
@@ -128,6 +129,12 @@ function labelForLocation(
   if (personMatch) return lookup.partyName(decodeURIComponent(personMatch[1])) ?? 'Person';
   const companyMatch = p.match(/^\/contacts\/companies\/([^/]+)$/);
   if (companyMatch) return lookup.partyName(decodeURIComponent(companyMatch[1])) ?? 'Company';
+  if (p === '/projects') {
+    const tab = sp.get('tab');
+    return tab === 'tasks' ? 'Projects · Tasks' : tab === 'waiting' ? 'Projects · Waiting on' : 'Projects';
+  }
+  const projectMatch = p.match(/^\/projects\/([^/]+)$/);
+  if (projectMatch) return lookup.projectName(decodeURIComponent(projectMatch[1])) ?? 'Project';
   if (p.startsWith('/budgets/')) return lookup.budgetName(decodeURIComponent(p.slice('/budgets/'.length))) ?? 'Budget';
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';
@@ -169,6 +176,7 @@ export function useBack(fallback: { to: string; label: string }) {
     const label = labelForLocation(prev, {
       jobName: (id) => L.job.get(id)?.name,
       partyName: (id) => L.party.get(id)?.name,
+      projectName: (id) => (db as { projects?: { id: string; name: string }[] }).projects?.find((x) => x.id === id)?.name,
       budgetName: (id) => {
         const b = db.budgets.find((x) => x.id === id);
         return b ? `${b.kind} ${b.number}` : undefined;

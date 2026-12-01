@@ -117,7 +117,8 @@ export function JobPackages({ job }: { job: Job }) {
 /** Packages built around a specific document, shown on that document's page (`recordSections`). */
 export function RecordPackages({ collection, id }: { collection: string; id: string }) {
   const { db } = useStoreOf<DocumentsDb>();
-  const kinds = useMemo(() => documentKinds(usePlugins()), []);
+  const plugins = usePlugins();
+  const kinds = useMemo(() => documentKinds(plugins), [plugins]);
   const matchingKinds = new Set(kinds.filter((k) => k.collection === collection).map((k) => k.id));
   const pkgs = db.packages
     .filter((p) => p.about && p.about.id === id && matchingKinds.has(p.about.kind))
