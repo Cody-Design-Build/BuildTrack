@@ -12,7 +12,8 @@ import { agentSkills, skillMarkdown } from '../skills';
 import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
 import { settingsTools } from './settings';
-import type { AgentContext, AgentTool } from './sdk';
+import { defineTool, type AgentContext, type AgentTool } from './sdk';
+import { skillContentHash, type SkillGate } from './skill-gate';
 
 // Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
 // compared with the budget). Each tool call runs in its own scope with the request's answers, so
@@ -80,21 +81,78 @@ async function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<str
   }) };
 }
 
+export interface BuildServerOptions {
+  gate?: SkillGate;
+  sessionId?: string;
+  extraTools?: AgentTool[];
+}
+
+export type GateSession = { gate: SkillGate; sessionId: string };
+
+/** Content hash of an active company skill, or undefined when inactive/missing. */
+function liveSkillHash(ctx: AgentContext, name: string): string | undefined {
+  const skill = agentSkills(ctx.db, ctx.plugins).find((s) => s.name === name);
+  return skill ? skillContentHash(skillMarkdown(skill)) : undefined;
+}
+
+/** Tool registered when a SkillGate is attached so clients with synced SKILL.md files can unlock without re-fetching. */
+function ackSkillTool(gate: SkillGate, sessionId: string): AgentTool {
+  return defineTool({
+    name: 'ack_skill',
+    title: 'Acknowledge a synced skill',
+    description: 'Unlocks gated tools for a skill you already read from a synced SKILL.md on disk by passing its name and 16-character content hash. Refuses if the live company skill changed since sync.',
+    input: z.object({
+      name: z.string().min(1).describe('Skill name, e.g. "managing-projects"'),
+      hash: z.string().min(1).describe('16-character SHA-256 content hash from the synced SKILL.md front matter'),
+    }),
+    run: (ctx, { name, hash }) => {
+      const liveHash = liveSkillHash(ctx, name);
+      if (!liveHash) throw new Error(`No active skill called "${name}". list_skills shows them all.`);
+      const problem = gate.acknowledge(sessionId, name, hash, liveHash);
+      if (problem) throw new Error(problem);
+      return { acknowledged: name, hash: liveHash };
+    },
+  });
+}
+
 /**
  * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
  * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
  */
-export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string, unknown>, sctx?: ServerContext, says: ClientSays = {}): Promise<CallToolResult | InputRequiredResult> {
+export function runTool(
+  ctx: AgentContext,
+  tool: AgentTool,
+  args: Record<string, unknown>,
+  sctx?: ServerContext,
+  says: ClientSays = {},
+  gate?: GateSession,
+): Promise<CallToolResult | InputRequiredResult> {
   const { confirmed: _, ...rest } = args;
   const { reason, ...own } = rest;
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
+      if (gate && tool.writes) {
+        const refusal = gate.gate.whyNotCall(gate.sessionId, tool.name, (name) => liveSkillHash(ctx, name));
+        if (refusal) return failure(refusal);
+      }
       const asked = await confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;
       // the flag only says how a yes that was in fact given came about
       if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;
-      return result(await tool.run(ctx, (tool.writes ? own : rest) as never));
+      const out = await tool.run(ctx, (tool.writes ? own : rest) as never);
+      if (
+        gate &&
+        tool.name === 'read_skill' &&
+        typeof args.name === 'string' &&
+        out &&
+        typeof out === 'object' &&
+        'markdown' in out &&
+        typeof (out as { markdown?: unknown }).markdown === 'string'
+      ) {
+        gate.gate.markRead(gate.sessionId, args.name, skillContentHash((out as { markdown: string }).markdown));
+      }
+      return result(out);
     } catch (e) {
       return failure(e);
     }
@@ -102,7 +160,7 @@ export function runTool(ctx: AgentContext, tool: AgentTool, args: Record<string,
 }
 
 /** The company's skills as an MCP skills source (skill://<name>/SKILL.md). */
-function skillSource(ctx: AgentContext): SkillSource {
+function skillSource(ctx: AgentContext, gate?: GateSession): SkillSource {
   const files = () => new Map<string, { name: string; md: string }>(agentSkills(ctx.db, ctx.plugins).map((s) => [`skill://${s.name}/SKILL.md`, { name: s.name, md: skillMarkdown(s) }] as const));
   const entry = async (f: { name: string; md: string }) => skillEntry(f.name, { 'SKILL.md': f.md });
   return {
@@ -113,7 +171,9 @@ function skillSource(ctx: AgentContext): SkillSource {
     },
     read: async (uri) => {
       const f = files().get(uri);
-      return f ? { text: f.md, mimeType: 'text/markdown' } : undefined;
+      if (!f) return undefined;
+      if (gate) gate.gate.markRead(gate.sessionId, f.name, skillContentHash(f.md));
+      return { text: f.md, mimeType: 'text/markdown' };
     },
   };
 }
@@ -129,9 +189,15 @@ function inputOf(tool: AgentTool) {
   return input;
 }
 
-export function buildServer(ctx: AgentContext, says: ClientSays = {}): McpServer {
+export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: BuildServerOptions): McpServer {
   const server = new McpServer({ name: 'buildtrack', title: 'BuildTrack', version: SERVER_VERSION }, { instructions: INSTRUCTIONS });
-  for (const tool of toolsFor(ctx)) {
+  const gate: GateSession | undefined = opts?.gate ? { gate: opts.gate, sessionId: opts.sessionId ?? 'default' } : undefined;
+  const tools: AgentTool[] = [
+    ...toolsFor(ctx),
+    ...(gate ? [ackSkillTool(gate.gate, gate.sessionId)] : []),
+    ...(opts?.extraTools ?? []),
+  ];
+  for (const tool of tools) {
     server.registerTool(
       tool.name,
       {
@@ -140,9 +206,9 @@ export function buildServer(ctx: AgentContext, says: ClientSays = {}): McpServer
         inputSchema: inputOf(tool),
         annotations: { title: tool.title, readOnlyHint: !tool.writes, destructiveHint: !!tool.confirm, idempotentHint: !tool.writes, openWorldHint: false },
       },
-      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx, says),
+      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx, says, gate),
     );
   }
-  new SkillsExtension({ source: skillSource(ctx) }).attach(server);
+  new SkillsExtension({ source: skillSource(ctx, gate) }).attach(server);
   return server;
 }
