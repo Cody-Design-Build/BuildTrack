@@ -16,7 +16,7 @@ import { partsOf } from './timeline';
 
 type Decision = NonNullable<Note['decision']>['status'];
 const DECISIONS: Decision[] = ['proposed', 'decided', 'reversed'];
-export const kindLabel = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
+export const kindLabel = (k: string) => (k === 'sms' ? 'SMS' : k.charAt(0).toUpperCase() + k.slice(1));
 
 /** Records to offer first: a job's people and companies, customers first; a person's or company's jobs and companies or people; a document's parts (a bid package's bids). */
 function suggested(db: Db, notable: Notable[], about: RecordRef): RecordRef[] {
