@@ -1,11 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   DESKTOP_CHANNELS,
+  type DbSnapshotInput,
   type DesktopBridge,
   type LinkThreadInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type SendReplyInput,
+  type SetGmailConfigInput,
   type TriageResolution,
 } from '../../src/desktop';
 
@@ -22,6 +24,14 @@ const bridge: DesktopBridge = {
   sendReply: (input: SendReplyInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.sendReply, input),
   linkThread: (threadId: string, link: LinkThreadInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.linkThread, threadId, link),
+  getMcpInfo: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getMcpInfo),
+  getGmailConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getGmailConfig),
+  setGmailConfig: (input: SetGmailConfigInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.setGmailConfig, input),
+  connectGmail: () => ipcRenderer.invoke(DESKTOP_CHANNELS.connectGmail),
+  disconnectGmail: () => ipcRenderer.invoke(DESKTOP_CHANNELS.disconnectGmail),
+  syncGmailNow: () => ipcRenderer.invoke(DESKTOP_CHANNELS.syncGmailNow),
+  syncMirrorNow: (snapshot: DbSnapshotInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.syncMirrorNow, snapshot),
+  pushDbSnapshot: (snapshot: DbSnapshotInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.pushDbSnapshot, snapshot),
 };
 
 contextBridge.exposeInMainWorld('buildtrackDesktop', bridge);

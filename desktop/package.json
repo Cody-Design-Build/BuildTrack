@@ -1,5 +1,8 @@
 {
   "name": "buildtrack-desktop",
+  "description": "BuildTrack Desktop workspace, local job mirror, Gmail triage, and local MCP server",
+  "author": "BuildTrack <no-reply@buildtrack.run>",
+  "homepage": "https://buildtrack.run",
   "private": true,
   "version": "1.0.0",
   "license": "AGPL-3.0-only",
@@ -7,7 +10,7 @@
   "main": "dist/main.js",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --external:electron --outfile=dist/main.js && esbuild src/preload.ts --bundle --platform=node --format=cjs --target=node22 --external:electron --outfile=dist/preload.js",
+    "build": "node build.mjs",
     "dev": "npm run build && electron . --dev",
     "pack": "npm run build && electron-builder --dir"
   },

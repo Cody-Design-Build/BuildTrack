@@ -1,0 +1,101 @@
+name: BuildTrack Desktop Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. desktop-v1.0.0). Leave empty for desktop-v<run_number>."
+        required: false
+        type: string
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS
+            os: macos-latest
+            builder_args: --mac dmg --arm64 --x64
+            artifact: desktop-mac
+          - label: Windows
+            os: windows-latest
+            builder_args: --win nsis --x64
+            artifact: desktop-win
+          - label: Linux
+            os: ubuntu-latest
+            builder_args: --linux AppImage deb --x64
+            artifact: desktop-linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install root dependencies & build web bundle
+        run: |
+          npm ci
+          npm run build
+      - name: Install desktop dependencies & build Electron app
+        working-directory: desktop
+        run: |
+          npm install
+          npm run build
+      - name: Package installers
+        working-directory: desktop
+        run: npx electron-builder ${{ matrix.builder_args }} --publish never
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            desktop/release/BuildTrack-mac-arm64.dmg
+            desktop/release/BuildTrack-mac-x64.dmg
+            desktop/release/BuildTrack-win-setup.exe
+            desktop/release/BuildTrack-linux.AppImage
+            desktop/release/BuildTrack-linux.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: List release assets
+        run: ls -lh release-artifacts
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=desktop-v${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: BuildTrack Desktop (${{ steps.tag.outputs.name }})
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-artifacts/BuildTrack-mac-arm64.dmg
+            release-artifacts/BuildTrack-mac-x64.dmg
+            release-artifacts/BuildTrack-win-setup.exe
+            release-artifacts/BuildTrack-linux.AppImage
+            release-artifacts/BuildTrack-linux.deb

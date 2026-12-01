@@ -107,6 +107,48 @@ export interface LinkThreadInput {
   ignored?: boolean;
 }
 
+export interface DesktopMcpInfo {
+  running: boolean;
+  url: string | null;
+  token: string | null;
+  port: number | null;
+}
+
+export interface DesktopGmailConfig {
+  clientId: string;
+  hasClientSecret: boolean;
+  connectedEmail: string | null;
+  lastSyncedAt: string | null;
+  syncing: boolean;
+}
+
+export interface SetGmailConfigInput {
+  clientId: string;
+  clientSecret?: string;
+}
+
+export interface SetGmailConfigResult {
+  clientId: string;
+  hasClientSecret: boolean;
+}
+
+export interface GmailSyncResult {
+  messagesSynced: number;
+  threadsSynced: number;
+  cursor: string;
+}
+
+export interface DbSnapshotInput {
+  db: unknown;
+}
+
+export interface MirrorSyncNowResult {
+  written: number;
+  removed: number;
+  unchanged: number;
+  workspacePath: string;
+}
+
 export interface DesktopBridge {
   ping(): Promise<{ ok: true; version: string }>;
   getStatus(): Promise<DesktopStatus>;
@@ -118,6 +160,14 @@ export interface DesktopBridge {
   getThreadMessages(threadId: string): Promise<LocalMailMessage[]>;
   sendReply(input: SendReplyInput): Promise<SendReplyResult>;
   linkThread(threadId: string, link: LinkThreadInput): Promise<LocalMailThread>;
+  getMcpInfo(): Promise<DesktopMcpInfo>;
+  getGmailConfig(): Promise<DesktopGmailConfig>;
+  setGmailConfig(input: SetGmailConfigInput): Promise<SetGmailConfigResult>;
+  connectGmail(): Promise<{ email: string }>;
+  disconnectGmail(): Promise<{ ok: true }>;
+  syncGmailNow(): Promise<GmailSyncResult>;
+  syncMirrorNow(snapshot: DbSnapshotInput): Promise<MirrorSyncNowResult>;
+  pushDbSnapshot(snapshot: DbSnapshotInput): Promise<{ ok: true }>;
 }
 
 export const DESKTOP_CHANNELS = {
@@ -131,6 +181,14 @@ export const DESKTOP_CHANNELS = {
   getThreadMessages: 'buildtrack:get-thread-messages',
   sendReply: 'buildtrack:send-reply',
   linkThread: 'buildtrack:link-thread',
+  getMcpInfo: 'buildtrack:get-mcp-info',
+  getGmailConfig: 'buildtrack:get-gmail-config',
+  setGmailConfig: 'buildtrack:set-gmail-config',
+  connectGmail: 'buildtrack:connect-gmail',
+  disconnectGmail: 'buildtrack:disconnect-gmail',
+  syncGmailNow: 'buildtrack:sync-gmail-now',
+  syncMirrorNow: 'buildtrack:sync-mirror-now',
+  pushDbSnapshot: 'buildtrack:push-db-snapshot',
 } as const;
 
 export function desktop(): DesktopBridge | undefined {

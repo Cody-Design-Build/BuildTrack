@@ -285,7 +285,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 10, 'DESKTOP_CHANNELS exposes all 10 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 18, 'DESKTOP_CHANNELS exposes all 18 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -428,6 +428,123 @@ try {
       sentReplies.length === 1 &&
       sentReplies[0].inReplyTo === 'msg-1',
     'IPC sendReply delegates validated payload to onSendReply callback',
+  );
+
+  // ---------- IPC MCP, Gmail config/sync, Mirror sync & Db snapshot ----------
+  const defaultMcp = await handlers.getMcpInfo();
+  check(
+    defaultMcp.running === false &&
+      defaultMcp.url === null &&
+      defaultMcp.token === null &&
+      defaultMcp.port === null,
+    'IPC getMcpInfo returns inactive defaults when no hook is wired',
+  );
+
+  const defaultGmail = await handlers.getGmailConfig();
+  check(
+    defaultGmail.clientId === '' &&
+      defaultGmail.hasClientSecret === false &&
+      defaultGmail.connectedEmail === 'dana@example.com' &&
+      defaultGmail.syncing === false,
+    'IPC getGmailConfig reads persisted gmailClientId and connected account from LocalDb',
+  );
+
+  const savedCfg = await handlers.setGmailConfig({
+    clientId: '  desktop-client-123.apps.googleusercontent.com  ',
+    clientSecret: '  secret-xyz  ',
+  });
+  check(
+    savedCfg.clientId === 'desktop-client-123.apps.googleusercontent.com' &&
+      savedCfg.hasClientSecret === true &&
+      reopened.getSetting('gmailClientId') === 'desktop-client-123.apps.googleusercontent.com',
+    'IPC setGmailConfig trims and persists clientId',
+  );
+  check(
+    await rejectsWith(() => handlers.setGmailConfig({ clientId: '' }), isValidationError) &&
+      await rejectsWith(() => handlers.setGmailConfig({ clientId: 'ok', clientSecret: 123 }), isValidationError) &&
+      await rejectsWith(() => handlers.setGmailConfig({ clientId: 'bad\0id' }), isValidationError) &&
+      await rejectsWith(() => handlers.setGmailConfig('not-an-object'), isValidationError),
+    'IPC setGmailConfig rejects invalid clientId, clientSecret, or payload shape',
+  );
+
+  check(
+    await rejectsWith(
+      () => handlers.connectGmail(),
+      (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+    ) &&
+      await rejectsWith(
+        () => handlers.syncGmailNow(),
+        (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+      ) &&
+      await rejectsWith(
+        () => handlers.syncMirrorNow({ db: { companyName: 'Test' } }),
+        (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+      ),
+    'IPC connectGmail, syncGmailNow, and syncMirrorNow fail clearly when hooks are not wired',
+  );
+
+  check(
+    await rejectsWith(() => handlers.syncMirrorNow('bad'), isValidationError) &&
+      await rejectsWith(() => handlers.syncMirrorNow({ db: null }), isValidationError) &&
+      await rejectsWith(() => handlers.syncMirrorNow({ db: [] }), isValidationError) &&
+      await rejectsWith(() => handlers.pushDbSnapshot({}), isValidationError) &&
+      await rejectsWith(() => handlers.pushDbSnapshot({ db: 'nope' }), isValidationError),
+    'IPC syncMirrorNow and pushDbSnapshot validate snapshot.db is a plain object',
+  );
+
+  const pushedDefault = await handlers.pushDbSnapshot({ db: { companyName: 'Test' } });
+  check(pushedDefault.ok === true, 'IPC pushDbSnapshot succeeds with default no-op when unhooked');
+
+  let pushedSnapshots = 0;
+  const hookedHandlers = createIpcHandlers(
+    reopened,
+    { version: '1.0.0-test', dbPath },
+    {
+      onGetMcpInfo: () => ({
+        running: true,
+        url: 'http://127.0.0.1:43120/mcp',
+        token: 'tok-abc',
+        port: 43120,
+      }),
+      onConnectGmail: async () => ({ email: 'dana@example.com' }),
+      onDisconnectGmail: async () => ({ ok: true }),
+      onSyncGmailNow: async () => ({ messagesSynced: 4, threadsSynced: 2, cursor: 'hist-200' }),
+      onSyncMirrorNow: async () => ({
+        written: 3,
+        removed: 1,
+        unchanged: 10,
+        workspacePath: validWorkspace,
+      }),
+      onPushDbSnapshot: async () => {
+        pushedSnapshots++;
+        return { ok: true };
+      },
+    },
+  );
+
+  const liveMcp = await hookedHandlers.getMcpInfo();
+  const connectedRes = await hookedHandlers.connectGmail();
+  const syncedRes = await hookedHandlers.syncGmailNow();
+  const mirroredRes = await hookedHandlers.syncMirrorNow({ db: { jobs: [] } });
+  const pushedRes = await hookedHandlers.pushDbSnapshot({ db: { jobs: [] } });
+  check(
+    liveMcp.running === true &&
+      liveMcp.port === 43120 &&
+      connectedRes.email === 'dana@example.com' &&
+      syncedRes.messagesSynced === 4 &&
+      syncedRes.cursor === 'hist-200' &&
+      mirroredRes.written === 3 &&
+      mirroredRes.workspacePath === validWorkspace &&
+      pushedRes.ok === true &&
+      pushedSnapshots === 1,
+    'IPC hooks delegate getMcpInfo, connectGmail, syncGmailNow, syncMirrorNow, and pushDbSnapshot',
+  );
+
+  // Default disconnectGmail removes gmail accounts from LocalDb
+  const discRes = await handlers.disconnectGmail();
+  check(
+    discRes.ok === true && reopened.listAccounts().filter((a) => a.provider === 'gmail').length === 0,
+    'IPC disconnectGmail removes gmail accounts from LocalDb when unhooked',
   );
 
   // ---------- External URL protocol guard ----------
