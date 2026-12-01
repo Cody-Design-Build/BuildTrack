@@ -19,7 +19,11 @@ import { describeChange } from './core/history/describe';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
-export const cloud = url && key ? createClient(url, key) : null;
+const isDesktopAuthRoute =
+  typeof window !== 'undefined' &&
+  (window.location.pathname === '/desktop-auth' || window.location.pathname === '/desktop-auth/');
+export const cloud =
+  url && key ? createClient(url, key, { auth: { detectSessionInUrl: !isDesktopAuthRoute } }) : null;
 
 /**
  * The company's Google Workspace domain, if set: Google then offers only that

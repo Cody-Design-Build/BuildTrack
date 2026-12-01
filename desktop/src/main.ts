@@ -18,6 +18,7 @@ import { activeOf, normalizeChoices } from '../../src/plugins/activation';
 import { PLUGIN_BASES } from '../../src/plugins/bases';
 import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
+import { startAuthHandoffServer, type AuthHandoffServerHandle } from './auth-handoff';
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
@@ -52,6 +53,8 @@ const LOCAL_MCP_PORT_KEY = 'localMcpPort';
 let localDb: LocalDb | null = null;
 let mcpServer: LocalMcpServerHandle | null = null;
 let mailSyncTimer: ReturnType<typeof setInterval> | null = null;
+let mainWindow: BrowserWindow | null = null;
+let activeAuthHandoff: AuthHandoffServerHandle | null = null;
 
 function parseHttpUrl(raw: string, envName: string): string {
   const parsed = new URL(raw);
@@ -169,6 +172,10 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.syncGmailNow, () => handlers.syncGmailNow());
   ipcMain.handle(DESKTOP_CHANNELS.syncMirrorNow, (_event, snapshot) => handlers.syncMirrorNow(snapshot));
   ipcMain.handle(DESKTOP_CHANNELS.pushDbSnapshot, (_event, snapshot) => handlers.pushDbSnapshot(snapshot));
+  ipcMain.handle(DESKTOP_CHANNELS.beginAuthHandoff, () => handlers.beginAuthHandoff());
+  ipcMain.handle(DESKTOP_CHANNELS.finishAuthHandoff, (_event, input) =>
+    handlers.finishAuthHandoff(input),
+  );
 }
 
 function createMainWindow(): BrowserWindow {
@@ -217,6 +224,11 @@ function createMainWindow(): BrowserWindow {
   } else {
     loadLocalWeb();
   }
+
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
 
   return win;
 }
@@ -699,6 +711,46 @@ app.whenReady().then(async () => {
       }
       return { ok: true };
     },
+
+    async onBeginAuthHandoff() {
+      if (activeAuthHandoff) {
+        const previous = activeAuthHandoff;
+        activeAuthHandoff = null;
+        await previous.close().catch(() => {});
+      }
+      const appUrl = resolveAppUrl();
+      const allowedOrigins = [
+        ...ALLOWED_APP_ORIGINS,
+        ...(appUrl ? [new URL(appUrl).origin] : []),
+      ];
+      const handle = await startAuthHandoffServer({ allowedOrigins });
+      activeAuthHandoff = handle;
+      return { port: handle.port, nonce: handle.nonce };
+    },
+
+    async onFinishAuthHandoff({ authUrl, nonce }) {
+      const handle = activeAuthHandoff;
+      if (!handle || handle.nonce !== nonce) {
+        throw new Error('Sign-in session expired or was superseded. Please try again.');
+      }
+      try {
+        await shell.openExternal(authUrl);
+        const tokens = await handle.waitForTokens();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        return tokens;
+      } catch (err) {
+        await handle.close().catch(() => {});
+        throw err;
+      } finally {
+        if (activeAuthHandoff === handle) {
+          activeAuthHandoff = null;
+        }
+      }
+    },
   };
 
   registerIpc(db, dbPath, hooks);
@@ -731,6 +783,13 @@ app.on('before-quit', () => {
   if (mailSyncTimer) {
     clearInterval(mailSyncTimer);
     mailSyncTimer = null;
+  }
+  if (activeAuthHandoff) {
+    const handoffToClose = activeAuthHandoff;
+    activeAuthHandoff = null;
+    void handoffToClose.close().catch((err) => {
+      console.warn('[desktop] Error closing auth handoff server:', err);
+    });
   }
   if (mcpServer) {
     const serverToClose = mcpServer;

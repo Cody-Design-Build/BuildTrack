@@ -7,6 +7,9 @@ import {
   type ConnectImapInput,
   type ConnectImapResult,
   type DbSnapshotInput,
+  type DesktopAuthHandoffInput,
+  type DesktopAuthHandoffResult,
+  type DesktopAuthHandoffStart,
   type DesktopBridge,
   type DesktopGmailConfig,
   type DesktopImapConfig,
@@ -94,6 +97,8 @@ export interface CreateIpcOptions {
   onSyncGmailNow?: () => Promise<GmailSyncResult>;
   onSyncMirrorNow?: (snapshot: DbSnapshotInput) => Promise<MirrorSyncNowResult>;
   onPushDbSnapshot?: (snapshot: DbSnapshotInput) => Promise<{ ok: true }>;
+  onBeginAuthHandoff?: () => Promise<DesktopAuthHandoffStart> | DesktopAuthHandoffStart;
+  onFinishAuthHandoff?: (input: DesktopAuthHandoffInput) => Promise<DesktopAuthHandoffResult>;
 }
 
 export function isAllowedExternalUrl(rawUrl: string): boolean {
@@ -386,6 +391,16 @@ function parseDbSnapshotInput(raw: unknown): DbSnapshotInput {
   return { db: obj.db };
 }
 
+function parseDesktopAuthHandoffInput(raw: unknown): DesktopAuthHandoffInput {
+  const obj = assertPlainObject(raw, 'input');
+  const authUrl = assertNonEmptyString(obj.authUrl, 'authUrl');
+  if (!isAllowedExternalUrl(authUrl)) {
+    throw new IpcValidationError('authUrl must be a valid https:// URL');
+  }
+  const nonce = assertNonEmptyString(obj.nonce, 'nonce');
+  return { authUrl, nonce };
+}
+
 export interface DesktopIpcHandlers extends DesktopBridge {
   setWorkspacePath(path: unknown): Promise<{ workspacePath: string }>;
   listTriage(options?: unknown): Promise<LocalTriageItem[]>;
@@ -406,6 +421,7 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
+  finishAuthHandoff(input: unknown): Promise<DesktopAuthHandoffResult>;
 }
 
 export function createIpcHandlers(
@@ -650,6 +666,21 @@ export function createIpcHandlers(
         return await hooks.onPushDbSnapshot(snapshot);
       }
       return { ok: true };
+    },
+
+    async beginAuthHandoff(): Promise<DesktopAuthHandoffStart> {
+      if (!hooks?.onBeginAuthHandoff) {
+        throw new Error('Desktop auth handoff is not configured in this desktop runtime.');
+      }
+      return await hooks.onBeginAuthHandoff();
+    },
+
+    async finishAuthHandoff(rawInput: unknown): Promise<DesktopAuthHandoffResult> {
+      const input = parseDesktopAuthHandoffInput(rawInput);
+      if (!hooks?.onFinishAuthHandoff) {
+        throw new Error('Desktop auth handoff is not configured in this desktop runtime.');
+      }
+      return await hooks.onFinishAuthHandoff(input);
     },
   };
 }
