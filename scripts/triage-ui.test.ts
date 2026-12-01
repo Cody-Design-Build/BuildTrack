@@ -720,7 +720,7 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
   );
   check(
     'gmailThreadUrl builds deep link only for Gmail providers with connectedEmail',
-    gmailThreadUrl('david@cdb.com', true, '18c9a') === 'https://mail.google.com/mail/u/david%40cdb.com/#all/18c9a' &&
+    gmailThreadUrl('david@cdb.com', true, '18c9a') === 'https://mail.google.com/mail/?authuser=david%40cdb.com#all/18c9a' &&
       gmailThreadUrl('david@cdb.com', false, '18c9a') === null &&
       gmailThreadUrl(null, true, '18c9a') === null,
   );

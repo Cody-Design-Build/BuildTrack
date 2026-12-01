@@ -490,7 +490,7 @@ export function gmailThreadUrl(
   threadId: string,
 ): string | null {
   if (!isGmailProvider || !connectedEmail || !threadId) return null;
-  return `https://mail.google.com/mail/u/${encodeURIComponent(connectedEmail)}/#all/${encodeURIComponent(threadId)}`;
+  return `https://mail.google.com/mail/?authuser=${encodeURIComponent(connectedEmail)}#all/${encodeURIComponent(threadId)}`;
 }
 
 export interface LinkDisplayMeta {

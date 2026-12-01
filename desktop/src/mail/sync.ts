@@ -1,6 +1,11 @@
 import type { LocalMailThread, MailLinkCollection, ThreadTriageStatus } from '../../../src/desktop';
 import type { LocalDb } from '../db';
-import type { MailProvider, SyncedMailMessage, SyncedMailThread } from './provider';
+import type {
+  MailProvider,
+  MailSyncProgressEvent,
+  SyncedMailMessage,
+  SyncedMailThread,
+} from './provider';
 import { evaluateMailRules, extractAutoLinkTarget } from './rules';
 
 export interface MailAccountRef {
@@ -25,11 +30,17 @@ export async function syncMailAccount(
   localDb: LocalDb,
   provider: MailProvider,
   account: MailAccountRef,
+  onProgress?: (event: MailSyncProgressEvent) => void,
 ): Promise<SyncMailAccountResult> {
   const existingAccount = localDb.listAccounts().find((a) => a.id === account.id);
   const previousCursor = existingAccount?.syncCursor ?? null;
 
-  const synced = await provider.syncChanges(previousCursor);
+  const synced = await provider.syncChanges(previousCursor, onProgress);
+  onProgress?.({
+    phase: 'saving',
+    processed: synced.messages.length,
+    total: synced.messages.length,
+  });
   const rules = localDb.listMailRules();
 
   const existingThreads = new Map<string, LocalMailThread>(

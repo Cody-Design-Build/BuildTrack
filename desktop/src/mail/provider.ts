@@ -36,9 +36,20 @@ export interface CreateDraftInput {
   bodyText: string;
 }
 
+export interface MailSyncProgressEvent {
+  phase: 'connecting' | 'scanning' | 'downloading' | 'saving';
+  folder?: string | null;
+  processed?: number;
+  total?: number;
+  ignoredSkipped?: number;
+}
+
 export interface MailProvider {
   readonly kind: MailProviderKind;
-  syncChanges(cursor: string | null): Promise<MailSyncResult>;
+  syncChanges(
+    cursor: string | null,
+    onProgress?: (event: MailSyncProgressEvent) => void,
+  ): Promise<MailSyncResult>;
   sendReply(input: SendReplyInput): Promise<{ messageId: string; threadId: string }>;
   createDraft(input: CreateDraftInput): Promise<{ draftId: string; threadId?: string }>;
 }

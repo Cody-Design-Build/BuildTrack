@@ -293,7 +293,22 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 33, 'DESKTOP_CHANNELS exposes all 33 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 34, 'DESKTOP_CHANNELS exposes all 34 desktop IPC channels');
+
+  const defaultProgress = await handlers.getMailSyncProgress();
+  check(
+    defaultProgress.active === false &&
+      defaultProgress.provider === null &&
+      defaultProgress.phase === 'idle' &&
+      defaultProgress.folder === null &&
+      defaultProgress.processed === 0 &&
+      defaultProgress.total === 0 &&
+      defaultProgress.messagesSynced === 0 &&
+      defaultProgress.threadsSynced === 0 &&
+      defaultProgress.ignoredSkipped === 0 &&
+      defaultProgress.error === null,
+    'IPC getMailSyncProgress returns idle default when unhooked',
+  );
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -521,6 +536,20 @@ try {
         token: 'tok-abc',
         port: 43120,
       }),
+      onGetMailSyncProgress: () => ({
+        active: true,
+        provider: 'imap',
+        phase: 'downloading',
+        folder: 'INBOX',
+        processed: 12,
+        total: 40,
+        messagesSynced: 0,
+        threadsSynced: 0,
+        ignoredSkipped: 3,
+        startedAt: '2026-12-01T12:00:00.000Z',
+        finishedAt: null,
+        error: null,
+      }),
       onConnectGmail: async () => ({ email: 'dana@example.com' }),
       onDisconnectGmail: async () => ({ ok: true }),
       onSyncGmailNow: async () => ({ messagesSynced: 4, threadsSynced: 2, cursor: 'hist-200' }),
@@ -538,6 +567,7 @@ try {
   );
 
   const liveMcp = await hookedHandlers.getMcpInfo();
+  const liveProgress = await hookedHandlers.getMailSyncProgress();
   const connectedRes = await hookedHandlers.connectGmail();
   const syncedRes = await hookedHandlers.syncGmailNow();
   const mirroredRes = await hookedHandlers.syncMirrorNow({ db: { jobs: [] } });
@@ -545,6 +575,13 @@ try {
   check(
     liveMcp.running === true &&
       liveMcp.port === 43120 &&
+      liveProgress.active === true &&
+      liveProgress.provider === 'imap' &&
+      liveProgress.phase === 'downloading' &&
+      liveProgress.folder === 'INBOX' &&
+      liveProgress.processed === 12 &&
+      liveProgress.total === 40 &&
+      liveProgress.ignoredSkipped === 3 &&
       connectedRes.email === 'dana@example.com' &&
       syncedRes.messagesSynced === 4 &&
       syncedRes.cursor === 'hist-200' &&
@@ -552,7 +589,7 @@ try {
       mirroredRes.workspacePath === validWorkspace &&
       pushedRes.ok === true &&
       pushedSnapshots === 1,
-    'IPC hooks delegate getMcpInfo, connectGmail, syncGmailNow, syncMirrorNow, and pushDbSnapshot',
+    'IPC hooks delegate getMcpInfo, getMailSyncProgress, connectGmail, syncGmailNow, syncMirrorNow, and pushDbSnapshot',
   );
 
   // Default disconnectGmail removes gmail accounts from LocalDb

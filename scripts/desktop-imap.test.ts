@@ -22,7 +22,7 @@ import {
 } from '../desktop/src/mail/imap';
 import { createImapSecretStore, type ImapCredentials } from '../desktop/src/mail/imap-secrets';
 import type { SecretCryptoAdapter } from '../desktop/src/mail/oauth';
-import { emailSourceRef } from '../desktop/src/mail/provider';
+import { emailSourceRef, type MailSyncProgressEvent } from '../desktop/src/mail/provider';
 import { evaluateMailRules } from '../desktop/src/mail/rules';
 import { syncMailAccount } from '../desktop/src/mail/sync';
 
@@ -372,10 +372,43 @@ try {
         createImapClient: () => createFakeImapClient({ mailboxes: [inboxBox, sentBox], fetchCalls }),
       });
 
-      const syncRes = await syncMailAccount(db, provider, {
-        id: 'imap:dana@codydesignbuild.example',
-        email: TEST_CREDS.email,
-      });
+      const progressEvents: MailSyncProgressEvent[] = [];
+      const syncRes = await syncMailAccount(
+        db,
+        provider,
+        {
+          id: 'imap:dana@codydesignbuild.example',
+          email: TEST_CREDS.email,
+        },
+        (ev) => progressEvents.push(ev),
+      );
+
+      const inboxDownloadEvents = progressEvents.filter(
+        (e) => e.phase === 'downloading' && e.folder === 'INBOX',
+      );
+      const sentDownloadEvents = progressEvents.filter(
+        (e) => e.phase === 'downloading' && e.folder === '[Gmail]/Sent Mail',
+      );
+      const savingEvent = progressEvents[progressEvents.length - 1];
+      check(
+        progressEvents[0]?.phase === 'connecting' &&
+          progressEvents.some((e) => e.phase === 'scanning' && e.folder === 'INBOX') &&
+          progressEvents.some((e) => e.phase === 'scanning' && e.folder === '[Gmail]/Sent Mail') &&
+          inboxDownloadEvents.length === 2 &&
+          inboxDownloadEvents[0].processed === 0 &&
+          inboxDownloadEvents[0].total === 1 &&
+          inboxDownloadEvents[0].ignoredSkipped === 2 &&
+          inboxDownloadEvents[1].processed === 1 &&
+          inboxDownloadEvents[1].total === 1 &&
+          inboxDownloadEvents[1].ignoredSkipped === 2 &&
+          sentDownloadEvents.length === 2 &&
+          sentDownloadEvents[1].processed === 1 &&
+          sentDownloadEvents[1].total === 1 &&
+          savingEvent?.phase === 'saving' &&
+          savingEvent.processed === 4 &&
+          savingEvent.total === 4,
+        'IMAP syncMailAccount emits connecting -> scanning -> downloading (with processed/total/ignoredSkipped) -> saving progress events',
+      );
 
       const inboxSourceFetches = fetchCalls.filter((c) => c.mailbox === 'INBOX' && c.query.source);
       const inboxSourceUids = inboxSourceFetches.flatMap((c) => c.uids);

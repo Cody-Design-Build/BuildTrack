@@ -9,7 +9,6 @@ import {
   ExternalLink,
   FileText,
   FolderKanban,
-  Link2,
   ListTodo,
   Reply,
   ShieldOff,
@@ -34,15 +33,6 @@ import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from '@/components/ui/command';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -54,6 +44,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { buildProject, putProject } from './projects';
 import { TaskFormCore } from './TaskFormCore';
+import { ThreadLinkPickers } from './ThreadLinkPickers';
 import {
   MAX_HUMAN_NOTE_CHARS,
   buildDefaultNoteSummary,
@@ -114,7 +105,6 @@ export function ThreadQuickConnectBar({
   const { db, update } = useStoreOf<TasksDb>();
   const notable = useNotable();
 
-  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [noteKind, setNoteKind] = useState<NoteKind>('email');
@@ -200,7 +190,6 @@ export function ThreadQuickConnectBar({
     setActionError(null);
     try {
       await bridge.linkThreadRecord({ threadId: thread.threadId, collection, recordId });
-      setLinkPickerOpen(false);
       dispatchTriageChanged();
       await onLinksChanged?.();
     } catch (err) {
@@ -362,9 +351,6 @@ export function ThreadQuickConnectBar({
     }
   };
 
-  const isLinked = (collection: MailLinkCollection, recordId: string) =>
-    effectiveLinks.some((l) => l.collection === collection && l.recordId === recordId);
-
   const noteTargetOptions = useMemo(() => {
     const opts: { key: string; label: string }[] = [];
     for (const l of effectiveLinks) {
@@ -425,120 +411,12 @@ export function ThreadQuickConnectBar({
           );
         })}
 
-        <Popover open={linkPickerOpen} onOpenChange={setLinkPickerOpen}>
-          <PopoverTrigger asChild>
-            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={busy}>
-              <Link2 className="size-3.5" />
-              Link to…
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-80 p-0" align="start">
-            <Command>
-              <CommandInput placeholder="Search jobs, projects, tasks, contacts…" />
-              <CommandList>
-                <CommandEmpty>No matching BuildTrack record.</CommandEmpty>
-                {db.jobs.length > 0 && (
-                  <CommandGroup heading="Jobs">
-                    {db.jobs.map((j) => (
-                      <CommandItem
-                        key={j.id}
-                        value={`job ${j.name} ${j.id}`}
-                        disabled={isLinked('jobs', j.id)}
-                        onSelect={() => void handleLinkRecord('jobs', j.id)}
-                      >
-                        <Briefcase className="size-3.5 text-muted-foreground" />
-                        <span className="truncate">{j.name}</span>
-                        {isLinked('jobs', j.id) && (
-                          <span className="ml-auto text-[11px] text-muted-foreground">Linked</span>
-                        )}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                )}
-                {db.projects.length > 0 && (
-                  <>
-                    <CommandSeparator />
-                    <CommandGroup heading="Projects">
-                      {db.projects.map((p) => (
-                        <CommandItem
-                          key={p.id}
-                          value={`project ${p.name} ${p.id}`}
-                          disabled={isLinked('projects', p.id)}
-                          onSelect={() => void handleLinkRecord('projects', p.id)}
-                        >
-                          <FolderKanban className="size-3.5 text-muted-foreground" />
-                          <span className="truncate">{p.name}</span>
-                          {isLinked('projects', p.id) && (
-                            <span className="ml-auto text-[11px] text-muted-foreground">Linked</span>
-                          )}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </>
-                )}
-                {db.tasks.length > 0 && (
-                  <>
-                    <CommandSeparator />
-                    <CommandGroup heading="Tasks">
-                      {db.tasks.slice(0, 50).map((t) => (
-                        <CommandItem
-                          key={t.id}
-                          value={`task ${t.name} ${t.id}`}
-                          disabled={isLinked('tasks', t.id)}
-                          onSelect={() => void handleLinkRecord('tasks', t.id)}
-                        >
-                          <SquareCheck className="size-3.5 text-muted-foreground" />
-                          <span className="truncate">{t.name}</span>
-                          {isLinked('tasks', t.id) && (
-                            <span className="ml-auto text-[11px] text-muted-foreground">Linked</span>
-                          )}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </>
-                )}
-                {(db.people.length > 0 || db.accounts.length > 0) && (
-                  <>
-                    <CommandSeparator />
-                    <CommandGroup heading="Contacts">
-                      {db.people.map((p) => {
-                        const name = `${p.firstName} ${p.lastName}`.trim() || p.email;
-                        return (
-                          <CommandItem
-                            key={p.id}
-                            value={`person ${name} ${p.email} ${p.id}`}
-                            disabled={isLinked('people', p.id)}
-                            onSelect={() => void handleLinkRecord('people', p.id)}
-                          >
-                            <User className="size-3.5 text-muted-foreground" />
-                            <span className="truncate">{name}</span>
-                            {isLinked('people', p.id) && (
-                              <span className="ml-auto text-[11px] text-muted-foreground">Linked</span>
-                            )}
-                          </CommandItem>
-                        );
-                      })}
-                      {db.accounts.map((a) => (
-                        <CommandItem
-                          key={a.id}
-                          value={`company ${a.name} ${a.email} ${a.id}`}
-                          disabled={isLinked('accounts', a.id)}
-                          onSelect={() => void handleLinkRecord('accounts', a.id)}
-                        >
-                          <Building2 className="size-3.5 text-muted-foreground" />
-                          <span className="truncate">{a.name}</span>
-                          {isLinked('accounts', a.id) && (
-                            <span className="ml-auto text-[11px] text-muted-foreground">Linked</span>
-                          )}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </>
-                )}
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+        <ThreadLinkPickers
+          db={db}
+          effectiveLinks={effectiveLinks}
+          busy={busy}
+          onLinkRecord={handleLinkRecord}
+        />
       </div>
 
       {/* Human quick-connect action buttons */}

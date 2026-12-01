@@ -2,7 +2,7 @@
 // BuildTrack Desktop users connect email privately (IMAP + SMTP default, or optional BYO
 // Google Workspace OAuth), manage their ~/BuildTrack/ Markdown mirror folder, and copy
 // their local 127.0.0.1 MCP server config for Hermes / Claude Code / Codex.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -14,6 +14,7 @@ import {
   EyeOff,
   FolderSync,
   Link2,
+  Loader2,
   Mail,
   RefreshCw,
   Server,
@@ -31,6 +32,7 @@ import {
 } from '../desktop';
 import { useStore } from '../store';
 import { Field } from '../components/Forms';
+import { MailSyncProgressCard, useMailSyncProgress } from '../components/MailSyncStatus';
 import { SettingsCard } from './SettingsCard';
 import {
   buildInstallEmailText,
@@ -194,6 +196,7 @@ function DesktopRuntimeSettings() {
   const bridge = desktop()!;
   const { db } = useStore();
   const { copiedKey, copyText } = useCopyState();
+  const mailProgress = useMailSyncProgress();
 
   // Primary IMAP + SMTP state
   const [imap, setImap] = useState<DesktopImapConfig | null>(null);
@@ -208,7 +211,7 @@ function DesktopRuntimeSettings() {
   const [smtpPort, setSmtpPort] = useState(String(PRESET_BY_ID.gmail.smtpPort));
   const [smtpSecure, setSmtpSecure] = useState(PRESET_BY_ID.gmail.smtpSecure);
   const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
-  const [imapBusy, setImapBusy] = useState(false);
+  const [imapAction, setImapAction] = useState<'connect' | 'sync' | 'disconnect' | null>(null);
   const [imapNotice, setImapNotice] = useState<Notice | null>(null);
 
   // Secondary Gmail OAuth state (collapsed by default unless already connected)
@@ -216,8 +219,13 @@ function DesktopRuntimeSettings() {
   const [gmail, setGmail] = useState<DesktopGmailConfig | null>(null);
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
-  const [gmailBusy, setGmailBusy] = useState(false);
+  const [gmailAction, setGmailAction] = useState<'save' | 'connect' | 'sync' | 'disconnect' | null>(null);
   const [gmailNotice, setGmailNotice] = useState<Notice | null>(null);
+
+  const imapBusy = imapAction !== null;
+  const gmailBusy = gmailAction !== null;
+  const imapSyncing = imapAction === 'sync' || mailProgress.active;
+  const gmailSyncing = gmailAction === 'sync' || mailProgress.active;
 
   // Mirror state
   const [workspacePath, setWorkspacePath] = useState('');
@@ -263,6 +271,15 @@ function DesktopRuntimeSettings() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const prevMailPhaseRef = useRef(mailProgress.phase);
+  useEffect(() => {
+    if (prevMailPhaseRef.current !== 'done' && mailProgress.phase === 'done') {
+      void bridge.getImapConfig().then(setImap).catch(() => {});
+      void bridge.getGmailConfig().then(setGmail).catch(() => {});
+    }
+    prevMailPhaseRef.current = mailProgress.phase;
+  }, [bridge, mailProgress.phase]);
 
   const applyPreset = (nextPreset: MailProviderPreset) => {
     setPreset(nextPreset);
@@ -310,7 +327,7 @@ function DesktopRuntimeSettings() {
       return;
     }
 
-    setImapBusy(true);
+    setImapAction('connect');
     setImapNotice(null);
     try {
       const res = await bridge.testAndConnectImap({
@@ -330,17 +347,17 @@ function DesktopRuntimeSettings() {
       setImap(refreshed);
       setImapNotice({
         kind: 'ok',
-        text: `Connected ${res.email} via IMAP + SMTP${res.sentFolder ? ` (Sent folder: ${res.sentFolder})` : ''} and ran initial sync.`,
+        text: `Connected ${res.email} via IMAP + SMTP${res.sentFolder ? ` (Sent folder: ${res.sentFolder})` : ''}. Initial mail sync started in the background.`,
       });
     } catch (err) {
       setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setImapBusy(false);
+      setImapAction(null);
     }
   };
 
   const handleSyncImap = async () => {
-    setImapBusy(true);
+    setImapAction('sync');
     setImapNotice(null);
     try {
       const res = await bridge.syncMailNow();
@@ -353,7 +370,7 @@ function DesktopRuntimeSettings() {
     } catch (err) {
       setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setImapBusy(false);
+      setImapAction(null);
     }
   };
 
@@ -365,7 +382,7 @@ function DesktopRuntimeSettings() {
     ) {
       return;
     }
-    setImapBusy(true);
+    setImapAction('disconnect');
     setImapNotice(null);
     try {
       await bridge.disconnectImap();
@@ -376,12 +393,12 @@ function DesktopRuntimeSettings() {
     } catch (err) {
       setImapNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setImapBusy(false);
+      setImapAction(null);
     }
   };
 
   const handleSaveGmailConfig = async () => {
-    setGmailBusy(true);
+    setGmailAction('save');
     setGmailNotice(null);
     try {
       const saved = await bridge.setGmailConfig({
@@ -404,12 +421,12 @@ function DesktopRuntimeSettings() {
     } catch (err) {
       setGmailNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setGmailBusy(false);
+      setGmailAction(null);
     }
   };
 
   const handleConnectGmail = async () => {
-    setGmailBusy(true);
+    setGmailAction('connect');
     setGmailNotice(null);
     try {
       if (clientId.trim() && (clientId.trim() !== (gmail?.clientId ?? '') || clientSecret.trim())) {
@@ -422,16 +439,19 @@ function DesktopRuntimeSettings() {
       const res = await bridge.connectGmail();
       const refreshed = await bridge.getGmailConfig();
       setGmail(refreshed);
-      setGmailNotice({ kind: 'ok', text: `Connected ${res.email} and ran initial inbox sync.` });
+      setGmailNotice({
+        kind: 'ok',
+        text: `Connected ${res.email}. Initial inbox sync started in the background.`,
+      });
     } catch (err) {
       setGmailNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setGmailBusy(false);
+      setGmailAction(null);
     }
   };
 
   const handleSyncGmail = async () => {
-    setGmailBusy(true);
+    setGmailAction('sync');
     setGmailNotice(null);
     try {
       const res = await bridge.syncGmailNow();
@@ -444,7 +464,7 @@ function DesktopRuntimeSettings() {
     } catch (err) {
       setGmailNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setGmailBusy(false);
+      setGmailAction(null);
     }
   };
 
@@ -452,7 +472,7 @@ function DesktopRuntimeSettings() {
     if (!window.confirm('Disconnect Gmail OAuth from BuildTrack Desktop? Local tokens will be removed from this computer.')) {
       return;
     }
-    setGmailBusy(true);
+    setGmailAction('disconnect');
     setGmailNotice(null);
     try {
       await bridge.disconnectGmail();
@@ -462,7 +482,7 @@ function DesktopRuntimeSettings() {
     } catch (err) {
       setGmailNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
     } finally {
-      setGmailBusy(false);
+      setGmailAction(null);
     }
   };
 
@@ -555,18 +575,22 @@ function DesktopRuntimeSettings() {
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
                   Last synced: {formatTimestamp(imap.lastSyncedAt)}
-                  {imap.syncing ? ' · Syncing…' : ''}
+                  {imap.syncing || imapSyncing ? ' · Syncing…' : ''}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={imapBusy}
+                  disabled={imapBusy || mailProgress.active}
                   onClick={handleSyncImap}
                 >
-                  <RefreshCw className={cn('size-3.5', imapBusy && 'animate-spin')} />
-                  Sync now
+                  {imapSyncing ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3.5" />
+                  )}
+                  {imapSyncing ? 'Syncing…' : 'Sync now'}
                 </button>
                 <button
                   type="button"
@@ -579,6 +603,10 @@ function DesktopRuntimeSettings() {
                 </button>
               </div>
             </div>
+          )}
+
+          {(mailProgress.active || mailProgress.phase === 'done' || mailProgress.phase === 'error') && (
+            <MailSyncProgressCard progress={mailProgress} showTriageLink />
           )}
 
           <div className="space-y-1.5">
@@ -790,14 +818,25 @@ function DesktopRuntimeSettings() {
               disabled={!canConnectImap}
               onClick={handleTestAndConnectImap}
             >
-              <Mail className="size-4" />
-              {imapBusy
-                ? 'Testing & connecting…'
+              {imapAction === 'connect' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Mail className="size-4" />
+              )}
+              {imapAction === 'connect'
+                ? 'Testing connection…'
                 : imap?.connectedEmail
                   ? 'Test & Reconnect'
                   : 'Test & Connect'}
             </button>
           </div>
+
+          {!imap?.connectedEmail && !gmail?.connectedEmail && (
+            <p className="text-xs text-muted-foreground">
+              First sync downloads recent mail in the background (~15–60 seconds) — you can leave
+              this page while it runs.
+            </p>
+          )}
 
           {imapNotice && (
             <p
@@ -856,18 +895,22 @@ function DesktopRuntimeSettings() {
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       Last synced: {formatTimestamp(gmail.lastSyncedAt)}
-                      {gmail.syncing ? ' · Syncing…' : ''}
+                      {gmail.syncing || gmailSyncing ? ' · Syncing…' : ''}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       className="btn btn-sm"
-                      disabled={gmailBusy}
+                      disabled={gmailBusy || mailProgress.active}
                       onClick={handleSyncGmail}
                     >
-                      <RefreshCw className={cn('size-3.5', gmailBusy && 'animate-spin')} />
-                      Sync now
+                      {gmailSyncing ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="size-3.5" />
+                      )}
+                      {gmailSyncing ? 'Syncing…' : 'Sync now'}
                     </button>
                     <button
                       type="button"
@@ -929,8 +972,16 @@ function DesktopRuntimeSettings() {
                   disabled={gmailBusy || !clientId.trim()}
                   onClick={handleConnectGmail}
                 >
-                  <Mail className="size-4" />
-                  {gmail?.connectedEmail ? 'Reconnect Gmail' : 'Connect Gmail'}
+                  {gmailAction === 'connect' ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Mail className="size-4" />
+                  )}
+                  {gmailAction === 'connect'
+                    ? 'Waiting for Google sign-in…'
+                    : gmail?.connectedEmail
+                      ? 'Reconnect Gmail'
+                      : 'Connect Gmail'}
                 </button>
               </div>
 

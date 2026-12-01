@@ -1,5 +1,5 @@
 // Desktop-only two-pane Email Triage workspace (/triage): Queue | Rules | All mail.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Empty, SearchInput } from '../../components/Detail';
 import { Page, PageHeader } from '../../components/Layout';
+import { MailSyncProgressCard, useMailSyncProgress } from '../../components/MailSyncStatus';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import {
@@ -137,6 +138,9 @@ function DesktopTriageWorkspace() {
   const [syncing, setSyncing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const mailProgress = useMailSyncProgress();
+  const isMailSyncing = syncing || mailProgress.active;
+  const prevMailPhaseRef = useRef(mailProgress.phase);
 
   const [includeIgnored, setIncludeIgnored] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -244,6 +248,13 @@ function DesktopTriageWorkspace() {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (prevMailPhaseRef.current !== 'done' && mailProgress.phase === 'done') {
+      void loadData();
+    }
+    prevMailPhaseRef.current = mailProgress.phase;
+  }, [mailProgress.phase, loadData]);
+
   const queueGroups = useMemo(
     () => groupThreadsForQueue(threads, pendingItems, messageThreadMap),
     [threads, pendingItems, messageThreadMap],
@@ -313,7 +324,7 @@ function DesktopTriageWorkspace() {
 
   const handleSyncMail = async () => {
     const bridge = desktop();
-    if (!bridge || syncing) return;
+    if (!bridge || isMailSyncing) return;
     setSyncing(true);
     setLoadError(null);
     setNotice(null);
@@ -567,11 +578,11 @@ function DesktopTriageWorkspace() {
               type="button"
               variant="outline"
               size="sm"
-              disabled={syncing}
+              disabled={isMailSyncing}
               onClick={() => void handleSyncMail()}
             >
-              <RefreshCw className={syncing ? 'size-3.5 animate-spin' : 'size-3.5'} />
-              {syncing ? 'Syncing…' : 'Sync mail'}
+              <RefreshCw className={isMailSyncing ? 'size-3.5 animate-spin' : 'size-3.5'} />
+              {isMailSyncing ? 'Syncing…' : 'Sync mail'}
             </Button>
             <Button
               type="button"
@@ -587,8 +598,11 @@ function DesktopTriageWorkspace() {
         }
       />
 
-      <div className="px-4 pb-3 sm:px-6">
+      <div className="space-y-2.5 px-4 pb-3 sm:px-6">
         <PrivacyBanner />
+        {(mailProgress.active || mailProgress.phase === 'error') && (
+          <MailSyncProgressCard progress={mailProgress} compact />
+        )}
       </div>
 
       <nav className="j-tabs flex-wrap items-center" aria-label="Email Triage views">

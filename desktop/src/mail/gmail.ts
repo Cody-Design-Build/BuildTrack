@@ -4,6 +4,7 @@ import {
   emailSourceRef,
   type CreateDraftInput,
   type MailProvider,
+  type MailSyncProgressEvent,
   type MailSyncResult,
   type SendReplyInput,
   type SyncedMailMessage,
@@ -453,8 +454,14 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
   async function fetchMessagesAndBuildResult(
     messageIds: string[],
     initialCursor: string,
+    onProgress?: (event: MailSyncProgressEvent) => void,
   ): Promise<MailSyncResult> {
     const uniqueIds = [...new Set(messageIds)];
+    const total = uniqueIds.length;
+    let processed = 0;
+    if (total > 0) {
+      onProgress?.({ phase: 'downloading', folder: 'Gmail', processed: 0, total });
+    }
     const fetched = await mapConcurrent(uniqueIds, 10, async (id) => {
       try {
         return await gmailJson<GmailMessageResource>(
@@ -463,6 +470,9 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
       } catch (err) {
         if (err instanceof GmailApiError && err.status === 404) return null;
         throw err;
+      } finally {
+        processed++;
+        onProgress?.({ phase: 'downloading', folder: 'Gmail', processed, total });
       }
     });
 
@@ -496,10 +506,13 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
     return { nextCursor, threads, messages };
   }
 
-  async function fullSync(): Promise<MailSyncResult> {
+  async function fullSync(
+    onProgress?: (event: MailSyncProgressEvent) => void,
+  ): Promise<MailSyncResult> {
     const profile = await gmailJson<{ historyId?: string | number }>('/gmail/v1/users/me/profile');
     const profileHistoryId = profile.historyId !== undefined ? String(profile.historyId) : '0';
 
+    onProgress?.({ phase: 'scanning', folder: 'Gmail', processed: 0, total: 0 });
     const messageIds: string[] = [];
     let pageToken: string | undefined;
     do {
@@ -517,17 +530,22 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
       pageToken = page.nextPageToken;
     } while (pageToken);
 
-    return fetchMessagesAndBuildResult(messageIds, profileHistoryId);
+    return fetchMessagesAndBuildResult(messageIds, profileHistoryId, onProgress);
   }
 
   return {
     kind: 'gmail',
 
-    async syncChanges(cursor: string | null): Promise<MailSyncResult> {
+    async syncChanges(
+      cursor: string | null,
+      onProgress?: (event: MailSyncProgressEvent) => void,
+    ): Promise<MailSyncResult> {
+      onProgress?.({ phase: 'connecting', folder: 'Gmail', processed: 0, total: 0 });
       if (!cursor) {
-        return fullSync();
+        return fullSync(onProgress);
       }
 
+      onProgress?.({ phase: 'scanning', folder: 'Gmail', processed: 0, total: 0 });
       const addedIds: string[] = [];
       let latestHistoryId = cursor;
       let pageToken: string | undefined;
@@ -564,7 +582,7 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
         } while (pageToken);
       } catch (err) {
         if (err instanceof GmailApiError && err.status === 404) {
-          return fullSync();
+          return fullSync(onProgress);
         }
         throw err;
       }
@@ -573,7 +591,7 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
         return { nextCursor: latestHistoryId, threads: [], messages: [] };
       }
 
-      return fetchMessagesAndBuildResult(addedIds, latestHistoryId);
+      return fetchMessagesAndBuildResult(addedIds, latestHistoryId, onProgress);
     },
 
     async sendReply(input: SendReplyInput): Promise<{ messageId: string; threadId: string }> {

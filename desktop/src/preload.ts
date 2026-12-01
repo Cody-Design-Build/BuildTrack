@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import {
   DESKTOP_CHANNELS,
   type AddMailRuleInput,
@@ -12,6 +12,7 @@ import {
   type ListLinkedThreadsInput,
   type ListThreadsOptions,
   type ListTriageOptions,
+  type MailSyncProgress,
   type SendReplyInput,
   type SetGmailConfigInput,
   type TriageResolution,
@@ -49,6 +50,16 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(DESKTOP_CHANNELS.testAndConnectImap, input),
   disconnectImap: () => ipcRenderer.invoke(DESKTOP_CHANNELS.disconnectImap),
   syncMailNow: () => ipcRenderer.invoke(DESKTOP_CHANNELS.syncMailNow),
+  getMailSyncProgress: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getMailSyncProgress),
+  onMailSyncProgress: (listener: (progress: MailSyncProgress) => void) => {
+    const handler = (_event: IpcRendererEvent, progress: MailSyncProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on('desktop:mailSyncProgress', handler);
+    return () => {
+      ipcRenderer.removeListener('desktop:mailSyncProgress', handler);
+    };
+  },
   getGmailConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getGmailConfig),
   setGmailConfig: (input: SetGmailConfigInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.setGmailConfig, input),
   connectGmail: () => ipcRenderer.invoke(DESKTOP_CHANNELS.connectGmail),
