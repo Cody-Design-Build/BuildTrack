@@ -3,11 +3,14 @@ import {
   DESKTOP_CHANNELS,
   type DesktopBridge,
   type DesktopStatus,
+  type LinkThreadInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type LocalMailMessage,
   type LocalMailThread,
   type LocalTriageItem,
+  type SendReplyInput,
+  type SendReplyResult,
   type TriageResolution,
   type TriageStatus,
 } from '../../src/desktop';
@@ -29,10 +32,17 @@ export class IpcValidationError extends Error {
   }
 }
 
+export type SendReplyHandler = (input: SendReplyInput) => Promise<SendReplyResult>;
+
 export interface DesktopRuntimeInfo {
   version: string;
   dbPath: string;
   platform?: string;
+  onSendReply?: SendReplyHandler;
+}
+
+export interface CreateIpcOptions {
+  onSendReply?: SendReplyHandler;
 }
 
 export function isAllowedExternalUrl(rawUrl: string): boolean {
@@ -121,16 +131,52 @@ function parseWorkspacePath(raw: unknown): string {
   return normalize(path);
 }
 
+function parseSendReplyInput(raw: unknown): SendReplyInput {
+  const obj = assertPlainObject(raw, 'input');
+  const threadId = assertNonEmptyString(obj.threadId, 'threadId');
+  const bodyText = assertNonEmptyString(obj.bodyText, 'bodyText');
+  const result: SendReplyInput = { threadId, bodyText };
+  if (obj.inReplyTo !== undefined) {
+    result.inReplyTo = assertNonEmptyString(obj.inReplyTo, 'inReplyTo');
+  }
+  return result;
+}
+
+function parseLinkThreadInput(raw: unknown): LinkThreadInput {
+  const obj = assertPlainObject(raw, 'link');
+  const link: LinkThreadInput = {};
+  if (obj.projectId !== undefined) {
+    link.projectId = obj.projectId === null ? null : assertNonEmptyString(obj.projectId, 'projectId');
+  }
+  if (obj.jobId !== undefined) {
+    link.jobId = obj.jobId === null ? null : assertNonEmptyString(obj.jobId, 'jobId');
+  }
+  if (obj.ignored !== undefined) {
+    if (typeof obj.ignored !== 'boolean') {
+      throw new IpcValidationError('ignored must be a boolean');
+    }
+    link.ignored = obj.ignored;
+  }
+  return link;
+}
+
 export interface DesktopIpcHandlers extends DesktopBridge {
   setWorkspacePath(path: unknown): Promise<{ workspacePath: string }>;
   listTriage(options?: unknown): Promise<LocalTriageItem[]>;
   resolveTriage(id: unknown, resolution: unknown): Promise<LocalTriageItem>;
   listThreads(options?: unknown): Promise<LocalMailThread[]>;
   getThreadMessages(threadId: unknown): Promise<LocalMailMessage[]>;
+  sendReply(input: unknown): Promise<SendReplyResult>;
+  linkThread(threadId: unknown, link: unknown): Promise<LocalMailThread>;
 }
 
-export function createIpcHandlers(db: LocalDb, info: DesktopRuntimeInfo): DesktopIpcHandlers {
+export function createIpcHandlers(
+  db: LocalDb,
+  info: DesktopRuntimeInfo,
+  options?: CreateIpcOptions,
+): DesktopIpcHandlers {
   const platform = info.platform ?? process.platform;
+  const onSendReply = options?.onSendReply ?? info.onSendReply;
 
   return {
     async ping(): Promise<{ ok: true; version: string }> {
@@ -179,6 +225,20 @@ export function createIpcHandlers(db: LocalDb, info: DesktopRuntimeInfo): Deskto
     async getThreadMessages(rawThreadId: unknown): Promise<LocalMailMessage[]> {
       const threadId = assertNonEmptyString(rawThreadId, 'threadId');
       return db.listThreadMessages(threadId);
+    },
+
+    async sendReply(rawInput: unknown): Promise<SendReplyResult> {
+      const input = parseSendReplyInput(rawInput);
+      if (!onSendReply) {
+        throw new Error('Mail reply is not configured yet. Connect a mail account to send replies.');
+      }
+      return onSendReply(input);
+    },
+
+    async linkThread(rawThreadId: unknown, rawLink: unknown): Promise<LocalMailThread> {
+      const threadId = assertNonEmptyString(rawThreadId, 'threadId');
+      const link = parseLinkThreadInput(rawLink);
+      return db.linkThread(threadId, link);
     },
   };
 }

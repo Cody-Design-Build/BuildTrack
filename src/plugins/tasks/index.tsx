@@ -7,7 +7,7 @@ import { ProjectPage } from './ProjectPage';
 import { ProjectForm } from './ProjectForm';
 import { JobTasks } from './JobTasks';
 import { TaskForm } from './TaskForm';
-import { JobOpenTasks, JobTaskButton, MyOpenTasks, MyTasksStat, PartyOpenTasks, PartyProjects, PartyTaskButton } from './Slots';
+import { JobMailButton, JobOpenTasks, JobTaskButton, MyOpenTasks, MyTasksStat, PartyOpenTasks, PartyProjects, PartyTaskButton } from './Slots';
 
 function LegacyTasksRedirect() {
   const { search, hash } = useLocation();
@@ -30,7 +30,10 @@ export default definePlugin({
     { path: '/to-dos', component: LegacyTasksRedirect },
   ],
   jobTabs: [{ id: 'tasks', label: 'Tasks', order: 80, component: JobTasks }],
-  jobActions: [{ id: 'task', order: 10, component: JobTaskButton }],
+  jobActions: [
+    { id: 'task', order: 10, component: JobTaskButton },
+    { id: 'mail', order: 15, component: JobMailButton },
+  ],
   jobOverview: [{ id: 'open-tasks', order: 10, component: JobOpenTasks }],
   partyActions: [{ id: 'task', order: 10, component: PartyTaskButton }],
   partySections: [

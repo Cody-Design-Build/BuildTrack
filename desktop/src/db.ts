@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
 import type {
+  LinkThreadInput,
   ListThreadsOptions,
   ListTriageOptions,
   LocalMailAccount,
@@ -49,6 +50,8 @@ export interface LocalDb {
   upsertAccount(account: LocalMailAccount): void;
   listAccounts(): LocalMailAccount[];
   upsertThread(thread: LocalMailThread): void;
+  getThread(threadId: string): LocalMailThread | null;
+  linkThread(threadId: string, link: LinkThreadInput): LocalMailThread;
   listThreads(options?: ListThreadsOptions): LocalMailThread[];
   upsertMessage(message: LocalMailMessage): void;
   getMessage(messageId: string): LocalMailMessage | null;
@@ -320,6 +323,11 @@ export function openLocalDb(dbPath: string): LocalDb {
         linked_job_id = excluded.linked_job_id,
         ignored = excluded.ignored
     `),
+    getThread: sqlite.prepare(`
+      SELECT thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored
+      FROM mail_threads
+      WHERE thread_id = ?
+    `),
 
     upsertMessage: sqlite.prepare(`
       INSERT INTO mail_messages (
@@ -415,6 +423,35 @@ export function openLocalDb(dbPath: string): LocalDb {
         thread.linkedJobId,
         thread.ignored ? 1 : 0,
       );
+    },
+
+    getThread(threadId: string): LocalMailThread | null {
+      const row = stmts.getThread.get(threadId) as SqlRow | undefined;
+      return row ? parseThreadRow(row) : null;
+    },
+
+    linkThread(threadId: string, link: LinkThreadInput): LocalMailThread {
+      const existing = stmts.getThread.get(threadId) as SqlRow | undefined;
+      if (!existing) {
+        throw new LocalDbError('NOT_FOUND', `Mail thread "${threadId}" does not exist`);
+      }
+      const prev = parseThreadRow(existing);
+      const next: LocalMailThread = {
+        ...prev,
+        linkedProjectId: link.projectId !== undefined ? link.projectId : prev.linkedProjectId,
+        linkedJobId: link.jobId !== undefined ? link.jobId : prev.linkedJobId,
+        ignored: link.ignored !== undefined ? link.ignored : prev.ignored,
+      };
+      stmts.upsertThread.run(
+        next.threadId,
+        next.accountId,
+        next.subject,
+        next.lastDate,
+        next.linkedProjectId,
+        next.linkedJobId,
+        next.ignored ? 1 : 0,
+      );
+      return next;
     },
 
     listThreads(options: ListThreadsOptions = {}): LocalMailThread[] {

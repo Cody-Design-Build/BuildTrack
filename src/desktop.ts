@@ -90,6 +90,23 @@ export interface DesktopStatus {
   pendingTriageCount: number;
 }
 
+export interface SendReplyInput {
+  threadId: string;
+  bodyText: string;
+  inReplyTo?: string;
+}
+
+export interface SendReplyResult {
+  messageId: string;
+  threadId: string;
+}
+
+export interface LinkThreadInput {
+  projectId?: string | null;
+  jobId?: string | null;
+  ignored?: boolean;
+}
+
 export interface DesktopBridge {
   ping(): Promise<{ ok: true; version: string }>;
   getStatus(): Promise<DesktopStatus>;
@@ -99,6 +116,8 @@ export interface DesktopBridge {
   resolveTriage(id: string, resolution: TriageResolution): Promise<LocalTriageItem>;
   listThreads(options?: ListThreadsOptions): Promise<LocalMailThread[]>;
   getThreadMessages(threadId: string): Promise<LocalMailMessage[]>;
+  sendReply(input: SendReplyInput): Promise<SendReplyResult>;
+  linkThread(threadId: string, link: LinkThreadInput): Promise<LocalMailThread>;
 }
 
 export const DESKTOP_CHANNELS = {
@@ -110,6 +129,8 @@ export const DESKTOP_CHANNELS = {
   resolveTriage: 'buildtrack:resolve-triage',
   listThreads: 'buildtrack:list-threads',
   getThreadMessages: 'buildtrack:get-thread-messages',
+  sendReply: 'buildtrack:send-reply',
+  linkThread: 'buildtrack:link-thread',
 } as const;
 
 export function desktop(): DesktopBridge | undefined {

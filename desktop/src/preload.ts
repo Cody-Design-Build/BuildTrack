@@ -2,8 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   DESKTOP_CHANNELS,
   type DesktopBridge,
+  type LinkThreadInput,
   type ListThreadsOptions,
   type ListTriageOptions,
+  type SendReplyInput,
   type TriageResolution,
 } from '../../src/desktop';
 
@@ -17,6 +19,9 @@ const bridge: DesktopBridge = {
     ipcRenderer.invoke(DESKTOP_CHANNELS.resolveTriage, id, resolution),
   listThreads: (options?: ListThreadsOptions) => ipcRenderer.invoke(DESKTOP_CHANNELS.listThreads, options),
   getThreadMessages: (threadId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.getThreadMessages, threadId),
+  sendReply: (input: SendReplyInput) => ipcRenderer.invoke(DESKTOP_CHANNELS.sendReply, input),
+  linkThread: (threadId: string, link: LinkThreadInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.linkThread, threadId, link),
 };
 
 contextBridge.exposeInMainWorld('buildtrackDesktop', bridge);

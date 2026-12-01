@@ -2,7 +2,7 @@
 // banner, inline tasks and contacts, plus plugin recordSections (About, Files, Log).
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Briefcase, Calendar, Clock, Pencil, Plus, User, X } from 'lucide-react';
+import { Briefcase, Calendar, Clock, Mail, Pencil, Plus, User, X } from 'lucide-react';
 import { Avatar, Page, PageHeader } from '../../components/Layout';
 import { Empty, Row, Section } from '../../components/Detail';
 import { PartyLink, PartyPicker, RoleBadge } from '../../components/Party';
@@ -10,6 +10,7 @@ import { RecordSections } from '../../components/RecordSections';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import { JOB_ROLES } from '../../data';
+import { isDesktop } from '../../desktop';
 import { useLookups } from '../../lookups';
 import { fmtDate } from '../../model';
 import { Breadcrumb, SmartBack } from '../../navigation';
@@ -17,6 +18,7 @@ import { useStoreOf } from '../../store';
 import { jobHref } from '../../urls';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { MailDrawer } from './MailDrawer';
 import { PROJECT_STATUS_COLOR, ProjectForm } from './ProjectForm';
 import { TaskForm } from './TaskForm';
 import { buildProject, linkProjectParty, projectLinksFor, putProject, unlinkProjectParty, whyNotProjectLink } from './projects';
@@ -30,8 +32,10 @@ function ProjectDetail({ project }: { project: Project }) {
   const [editing, setEditing] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [mailOpen, setMailOpen] = useState(false);
   const [linkPartyId, setLinkPartyId] = useState('');
   const [linkRole, setLinkRole] = useState('Contact');
+  const desktopApp = isDesktop();
 
   const job = project.jobId ? L.job.get(project.jobId) : undefined;
   const owner = project.ownerId ? L.team.get(project.ownerId) : undefined;
@@ -91,6 +95,11 @@ function ProjectDetail({ project }: { project: Project }) {
                 </option>
               ))}
             </select>
+            {desktopApp && (
+              <Button variant="outline" onClick={() => setMailOpen(true)}>
+                <Mail /> Mail
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setAddingTask(true)}>
               <Plus /> Task
             </Button>
@@ -275,6 +284,7 @@ function ProjectDetail({ project }: { project: Project }) {
       {editing && <ProjectForm project={project} onClose={() => setEditing(false)} onDeleted={() => nav('/projects')} />}
       {addingTask && <TaskForm presetProjectId={project.id} presetJobId={project.jobId || undefined} onClose={() => setAddingTask(false)} />}
       {editingTask && <TaskForm task={editingTask} onClose={() => setEditingTask(null)} />}
+      {desktopApp && <MailDrawer open={mailOpen} onOpenChange={setMailOpen} projectId={project.id} title={project.name} />}
     </div>
   );
 }
