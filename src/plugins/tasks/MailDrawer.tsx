@@ -22,7 +22,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
-import { PrivacyBanner } from './PrivacyBanner';
+import { LocalOnlyBadge } from './PrivacyBanner';
 import { ThreadMessagesView } from './ThreadMessagesView';
 import { ThreadQuickConnectBar } from './ThreadQuickConnectBar';
 import { dispatchTriageChanged, formatRecordKindSingular } from './triage-helpers';
@@ -264,27 +264,26 @@ export function MailDrawer({
                   : ''}
               </SheetDescription>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={loadingThreads || loadingMessages}
-              onClick={() => {
-                void loadThreads();
-                if (selectedId) void loadSelectedDetails(selectedId);
-              }}
-            >
-              <RefreshCw
-                className={loadingThreads || loadingMessages ? 'size-3.5 animate-spin' : 'size-3.5'}
-              />
-              Refresh
-            </Button>
+            <div className="flex shrink-0 items-center gap-2">
+              <LocalOnlyBadge />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingThreads || loadingMessages}
+                onClick={() => {
+                  void loadThreads();
+                  if (selectedId) void loadSelectedDetails(selectedId);
+                }}
+              >
+                <RefreshCw
+                  className={loadingThreads || loadingMessages ? 'size-3.5 animate-spin' : 'size-3.5'}
+                />
+                Refresh
+              </Button>
+            </div>
           </div>
         </SheetHeader>
-
-        <div className="border-b border-border px-4 py-2.5">
-          <PrivacyBanner compact />
-        </div>
 
         {loadError && (
           <div className="mx-4 mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">

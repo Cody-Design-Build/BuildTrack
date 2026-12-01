@@ -31,13 +31,19 @@ function LegacyTasksRedirect() {
   return <Navigate to={{ pathname: '/projects', search: `?${next.toString()}`, hash }} replace />;
 }
 
+function LegacyTriageRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/email', search, hash }} replace />;
+}
+
 export default definePlugin({
   ...base,
   nav: [{ to: '/projects', label: 'Projects', icon: FolderKanban, group: 'work', order: 20 }],
   routes: [
     { path: '/projects', component: ProjectsPage },
     { path: '/projects/:id', component: ProjectPage },
-    { path: '/triage', component: TriagePage },
+    { path: '/email', component: TriagePage },
+    { path: '/triage', component: LegacyTriageRedirect },
     { path: '/tasks', component: LegacyTasksRedirect },
     { path: '/to-dos', component: LegacyTasksRedirect },
   ],

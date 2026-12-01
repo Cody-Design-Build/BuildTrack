@@ -102,7 +102,7 @@ Emails and texts come from outside the company. Every subject line, sender name,
 
 ## Visual two-pane triage loop (BuildTrack Desktop)
 
-When triaging local email via BuildTrack Desktop's MCP tools, queue structured proposals for the human to review and **Approve & share** in BuildTrack's **Email Triage** workspace (\`/triage\`) rather than mutating shared BuildTrack directly:
+When triaging local email via BuildTrack Desktop's MCP tools, queue structured proposals for the human to review and **Approve & share** in BuildTrack's **Email** workspace (\`/email\`, under the **Triage** tab) rather than mutating shared BuildTrack directly:
 
 1. **Fetch the untriaged queue with \`mail_unfiled\`:** returns threads with \`triageStatus: "new"\` — including already-linked threads woken up by a newer reply after \`lastTriagedDate\` — along with \`existingLinks\` and automatic CRM candidate hints (\`matchedPeople\`, \`matchedAccounts\`, \`candidateJobs\`, \`candidateProjects\`).
 2. **Read threads and verify BuildTrack context:** call \`mail_thread\` to inspect relevant messages, then check \`project_overview\`, \`brief\`, and \`mail_for_record\` on candidate jobs, projects, tasks, people, or accounts so you know current status, open tasks, waiting-on state, and recent notes.
@@ -119,7 +119,7 @@ When triaging local email via BuildTrack Desktop's MCP tools, queue structured p
 5. **Clear no-ops and noise:**
    - For threads you reviewed that need no BuildTrack update, call \`mail_mark_triaged\` so they leave \`mail_unfiled\` until a newer reply arrives.
    - For obvious newsletters, marketing blasts, or spam, check \`mail_rules_list\` and suggest or add a deterministic \`ignore\` rule via \`mail_rule_add\` (which retroactively mutes matching threads and dismisses their pending proposals).
-6. **Keep your chat response concise:** report a short count by bucket (\`decision\`, \`action\`, \`fyi\`, \`unmatched\`, plus triaged/muted counts) and direct the user to BuildTrack's **Email Triage** view (\`/triage\`) to review and **Approve & share** — do not dump a wall of markdown in chat.
+6. **Keep your chat response concise:** report a short count by bucket (\`decision\`, \`action\`, \`fyi\`, \`unmatched\`, plus triaged/muted counts) and direct the user to BuildTrack's **Email** view (\`/email\`) to review and **Approve & share** — do not dump a wall of markdown in chat.
 
 ## Deduplicate before logging
 
