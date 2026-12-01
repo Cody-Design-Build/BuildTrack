@@ -1,5 +1,9 @@
 appId: run.buildtrack.desktop
 productName: BuildTrack
+protocols:
+  - name: BuildTrack
+    schemes:
+      - buildtrack
 directories:
   output: release
 files:
@@ -11,17 +15,32 @@ files:
       - "**/*"
 mac:
   category: public.app-category.business
+  artifactName: "BuildTrack-mac-${arch}.${ext}"
   target:
-    - dmg
-    - zip
+    - target: dmg
+      arch:
+        - arm64
+        - x64
 linux:
   category: Office
+  artifactName: "BuildTrack-linux.${ext}"
   target:
-    - AppImage
-    - deb
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
 win:
+  artifactName: "BuildTrack-win-setup.${ext}"
   target:
-    - nsis
+    - target: nsis
+      arch:
+        - x64
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+publish:
+  - provider: github
+    owner: Cody-Design-Build
+    repo: BuildTrack

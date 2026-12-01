@@ -1,16 +1,23 @@
 import { isAbsolute, normalize } from 'node:path';
 import {
   DESKTOP_CHANNELS,
+  type DbSnapshotInput,
   type DesktopBridge,
+  type DesktopGmailConfig,
+  type DesktopMcpInfo,
   type DesktopStatus,
+  type GmailSyncResult,
   type LinkThreadInput,
   type ListThreadsOptions,
   type ListTriageOptions,
   type LocalMailMessage,
   type LocalMailThread,
   type LocalTriageItem,
+  type MirrorSyncNowResult,
   type SendReplyInput,
   type SendReplyResult,
+  type SetGmailConfigInput,
+  type SetGmailConfigResult,
   type TriageResolution,
   type TriageStatus,
 } from '../../src/desktop';
@@ -20,6 +27,7 @@ export { DESKTOP_CHANNELS };
 
 const MAX_LIST_LIMIT = 500;
 const WORKSPACE_PATH_KEY = 'workspacePath';
+const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const VALID_TRIAGE_STATUSES = new Set<string>(['pending', 'approved', 'dismissed']);
 const VALID_TRIAGE_RESOLUTIONS = new Set<string>(['approved', 'dismissed']);
 
@@ -43,6 +51,14 @@ export interface DesktopRuntimeInfo {
 
 export interface CreateIpcOptions {
   onSendReply?: SendReplyHandler;
+  onGetMcpInfo?: () => Promise<DesktopMcpInfo> | DesktopMcpInfo;
+  onGetGmailConfig?: () => Promise<DesktopGmailConfig> | DesktopGmailConfig;
+  onSetGmailConfig?: (input: SetGmailConfigInput) => Promise<SetGmailConfigResult> | SetGmailConfigResult;
+  onConnectGmail?: () => Promise<{ email: string }>;
+  onDisconnectGmail?: () => Promise<{ ok: true }>;
+  onSyncGmailNow?: () => Promise<GmailSyncResult>;
+  onSyncMirrorNow?: (snapshot: DbSnapshotInput) => Promise<MirrorSyncNowResult>;
+  onPushDbSnapshot?: (snapshot: DbSnapshotInput) => Promise<{ ok: true }>;
 }
 
 export function isAllowedExternalUrl(rawUrl: string): boolean {
@@ -160,6 +176,31 @@ function parseLinkThreadInput(raw: unknown): LinkThreadInput {
   return link;
 }
 
+function parseSetGmailConfigInput(raw: unknown): SetGmailConfigInput {
+  const obj = assertPlainObject(raw, 'input');
+  const clientId = assertNonEmptyString(obj.clientId, 'clientId');
+  const parsed: SetGmailConfigInput = { clientId };
+  if (obj.clientSecret !== undefined) {
+    if (typeof obj.clientSecret !== 'string') {
+      throw new IpcValidationError('clientSecret must be a string');
+    }
+    if (obj.clientSecret.includes('\0')) {
+      throw new IpcValidationError('clientSecret must not contain NUL bytes');
+    }
+    const trimmed = obj.clientSecret.trim();
+    if (trimmed.length > 0) {
+      parsed.clientSecret = trimmed;
+    }
+  }
+  return parsed;
+}
+
+function parseDbSnapshotInput(raw: unknown): DbSnapshotInput {
+  const obj = assertPlainObject(raw, 'snapshot');
+  assertPlainObject(obj.db, 'snapshot.db');
+  return { db: obj.db };
+}
+
 export interface DesktopIpcHandlers extends DesktopBridge {
   setWorkspacePath(path: unknown): Promise<{ workspacePath: string }>;
   listTriage(options?: unknown): Promise<LocalTriageItem[]>;
@@ -168,15 +209,18 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   getThreadMessages(threadId: unknown): Promise<LocalMailMessage[]>;
   sendReply(input: unknown): Promise<SendReplyResult>;
   linkThread(threadId: unknown, link: unknown): Promise<LocalMailThread>;
+  setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
+  syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
+  pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
 }
 
 export function createIpcHandlers(
   db: LocalDb,
   info: DesktopRuntimeInfo,
-  options?: CreateIpcOptions,
+  hooks?: CreateIpcOptions,
 ): DesktopIpcHandlers {
   const platform = info.platform ?? process.platform;
-  const onSendReply = options?.onSendReply ?? info.onSendReply;
+  const onSendReply = hooks?.onSendReply ?? info.onSendReply;
 
   return {
     async ping(): Promise<{ ok: true; version: string }> {
@@ -239,6 +283,79 @@ export function createIpcHandlers(
       const threadId = assertNonEmptyString(rawThreadId, 'threadId');
       const link = parseLinkThreadInput(rawLink);
       return db.linkThread(threadId, link);
+    },
+
+    async getMcpInfo(): Promise<DesktopMcpInfo> {
+      if (hooks?.onGetMcpInfo) {
+        return await hooks.onGetMcpInfo();
+      }
+      return { running: false, url: null, token: null, port: null };
+    },
+
+    async getGmailConfig(): Promise<DesktopGmailConfig> {
+      if (hooks?.onGetGmailConfig) {
+        return await hooks.onGetGmailConfig();
+      }
+      const acct = db.listAccounts().find((a) => a.provider === 'gmail') ?? null;
+      return {
+        clientId: db.getSetting(GMAIL_CLIENT_ID_KEY) ?? '',
+        hasClientSecret: false,
+        connectedEmail: acct?.email ?? null,
+        lastSyncedAt: acct?.updatedAt ?? null,
+        syncing: false,
+      };
+    },
+
+    async setGmailConfig(rawInput: unknown): Promise<SetGmailConfigResult> {
+      const input = parseSetGmailConfigInput(rawInput);
+      db.setSetting(GMAIL_CLIENT_ID_KEY, input.clientId);
+      if (hooks?.onSetGmailConfig) {
+        return await hooks.onSetGmailConfig(input);
+      }
+      return {
+        clientId: input.clientId,
+        hasClientSecret: Boolean(input.clientSecret),
+      };
+    },
+
+    async connectGmail(): Promise<{ email: string }> {
+      if (!hooks?.onConnectGmail) {
+        throw new Error('Gmail OAuth is not configured in this desktop runtime.');
+      }
+      return await hooks.onConnectGmail();
+    },
+
+    async disconnectGmail(): Promise<{ ok: true }> {
+      if (hooks?.onDisconnectGmail) {
+        return await hooks.onDisconnectGmail();
+      }
+      for (const acct of db.listAccounts()) {
+        if (acct.provider === 'gmail') db.deleteAccount(acct.id);
+      }
+      return { ok: true };
+    },
+
+    async syncGmailNow(): Promise<GmailSyncResult> {
+      if (!hooks?.onSyncGmailNow) {
+        throw new Error('Gmail sync is not configured in this desktop runtime.');
+      }
+      return await hooks.onSyncGmailNow();
+    },
+
+    async syncMirrorNow(rawSnapshot: unknown): Promise<MirrorSyncNowResult> {
+      const snapshot = parseDbSnapshotInput(rawSnapshot);
+      if (!hooks?.onSyncMirrorNow) {
+        throw new Error('Mirror sync is not configured in this desktop runtime.');
+      }
+      return await hooks.onSyncMirrorNow(snapshot);
+    },
+
+    async pushDbSnapshot(rawSnapshot: unknown): Promise<{ ok: true }> {
+      const snapshot = parseDbSnapshotInput(rawSnapshot);
+      if (hooks?.onPushDbSnapshot) {
+        return await hooks.onPushDbSnapshot(snapshot);
+      }
+      return { ok: true };
     },
   };
 }

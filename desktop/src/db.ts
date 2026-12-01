@@ -48,6 +48,7 @@ export interface LocalDb {
   getSetting(key: string): string | null;
   setSetting(key: string, value: string | null): void;
   upsertAccount(account: LocalMailAccount): void;
+  deleteAccount(id: string): void;
   listAccounts(): LocalMailAccount[];
   upsertThread(thread: LocalMailThread): void;
   getThread(threadId: string): LocalMailThread | null;
@@ -309,6 +310,7 @@ export function openLocalDb(dbPath: string): LocalDb {
     listAccounts: sqlite.prepare(
       'SELECT id, provider, email, sync_cursor, updated_at FROM mail_accounts ORDER BY email ASC, id ASC',
     ),
+    deleteAccount: sqlite.prepare('DELETE FROM mail_accounts WHERE id = ?'),
 
     upsertThread: sqlite.prepare(`
       INSERT INTO mail_threads (
@@ -407,6 +409,10 @@ export function openLocalDb(dbPath: string): LocalDb {
         account.syncCursor,
         account.updatedAt,
       );
+    },
+
+    deleteAccount(id: string): void {
+      stmts.deleteAccount.run(id);
     },
 
     listAccounts(): LocalMailAccount[] {

@@ -8,6 +8,7 @@ import { Placeholder } from './components/Placeholder';
 import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import AgentCode from './pages/AgentCode';
+import DesktopDownload from './pages/DesktopDownload';
 import '@fontsource-variable/inter';
 import './index.css';
 import '@fontsource-variable/jetbrains-mono';
@@ -18,6 +19,7 @@ import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-sans/700.css';
 import { initAppearance } from './appearance';
 import { AppearanceSync } from './components/AppearanceSync';
+import { DesktopMirrorSync } from './components/DesktopSync';
 import { CloudGate } from './components/CloudGate';
 import { PLUGINS } from './plugins';
 import { installedPlugins, registerPlugins, setChoices, usePluginStatus, usePlugins } from './plugins/registry';
@@ -86,8 +88,9 @@ function AppRoutes() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {/* the CLI's sign-in code: shown signed in or not, without the company's data */}
-    {window.location.pathname === '/oauth/code' ? <AgentCode /> : (
+    {/* standalone public pages shown signed in or not, without the company's data */}
+    {window.location.pathname === '/oauth/code' ? <AgentCode /> :
+    window.location.pathname === '/desktop' || window.location.pathname === '/desktop/' ? <DesktopDownload /> : (
     <CloudGate>{(initial) => (
     <StoreProvider initial={initial}>
       <PluginChoicesSync>
@@ -97,6 +100,7 @@ createRoot(document.getElementById('root')!).render(
         <SafeModeBar />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
+        <DesktopMirrorSync />
         <Shell>
           <AppRoutes />
         </Shell>
