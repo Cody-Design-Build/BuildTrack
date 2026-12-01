@@ -1,7 +1,7 @@
 // Copies the single-page app's index.html into a folder for every page,
 // so each page works when the dist folder is served by any static web server.
 import { mkdirSync, copyFileSync } from 'node:fs';
-const pages = ['jobs', 'projects', 'triage', 'tasks', 'to-dos', 'schedule', 'money', 'budgets', 'bids', 'invoices', 'bills', 'contacts', 'people', 'accounts', 'customers', 'vendors', 'documents', 'catalog', 'files', 'reports', 'changes', 'settings', 'profile', 'desktop', 'desktop-auth', 'oauth/consent', 'oauth/code'];
+const pages = ['jobs', 'projects', 'email', 'triage', 'tasks', 'to-dos', 'schedule', 'money', 'budgets', 'bids', 'invoices', 'bills', 'contacts', 'people', 'accounts', 'customers', 'vendors', 'documents', 'catalog', 'files', 'reports', 'changes', 'settings', 'profile', 'desktop', 'desktop-auth', 'oauth/consent', 'oauth/code'];
 for (const p of pages) {
   mkdirSync(`dist/${p}`, { recursive: true });
   copyFileSync('dist/index.html', `dist/${p}/index.html`);

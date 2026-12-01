@@ -347,10 +347,10 @@ try {
         triageMd.includes('mail_for_record') &&
         triageMd.includes('mail_mark_triaged') &&
         triageMd.includes('mail_rule_add') &&
-        triageMd.includes('/triage') &&
+        triageMd.includes('/email') &&
         triageMd.includes('bucket') &&
         triageMd.includes('summary'),
-      'triaging-email skill documents the visual two-pane triage loop, candidate hints, buckets, and /triage',
+      'triaging-email skill documents the visual two-pane triage loop, candidate hints, buckets, and /email',
     );
     await callTool(client1, 'ack_skill', { name: 'triaging-email', hash: liveTriageHash });
     const okTriage = await callTool(client1, 'propose_triage', { messageId: 'm1', summary: 'Check invoice' });

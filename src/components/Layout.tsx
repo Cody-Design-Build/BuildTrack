@@ -3,7 +3,7 @@ import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Inbox, Laptop, Loader2, type LucideIcon,
+  Building2, Download, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Mail, Laptop, Loader2, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
@@ -258,7 +258,7 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
             )}
             <div className="flex flex-col gap-0.5">
               <SideLink
-                item={{ to: '/triage', label: 'Email Triage', icon: Inbox }}
+                item={{ to: '/email', label: 'Email', icon: Mail }}
                 collapsed={collapsed}
                 badge={pendingTriageCount}
                 syncLabel={mailSyncLabel}
@@ -335,7 +335,17 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
           ⌘K
         </kbd>
       </form>
-      <StatusCorner />
+      <div className="ml-auto flex items-center gap-2">
+        {!isDesktop() && (
+          <Button variant="outline" size="sm" asChild className="hidden h-8 gap-1.5 text-xs sm:inline-flex">
+            <Link to="/desktop">
+              <Download className="size-3.5" />
+              <span>Download Desktop</span>
+            </Link>
+          </Button>
+        )}
+        <StatusCorner />
+      </div>
     </header>
   );
 }

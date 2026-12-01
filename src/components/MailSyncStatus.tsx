@@ -215,10 +215,10 @@ export function MailSyncProgressCard({
         </div>
         {showTriageLink && (
           <Link
-            to="/triage"
+            to="/email"
             className="shrink-0 font-medium text-[var(--primary)] underline underline-offset-4 hover:opacity-80"
           >
-            Open Email Triage →
+            Open Email →
           </Link>
         )}
       </div>

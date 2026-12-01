@@ -32,7 +32,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import { PrivacyBanner } from './PrivacyBanner';
+import { LocalOnlyBadge, PrivacyBanner } from './PrivacyBanner';
 import { ThreadMessagesView } from './ThreadMessagesView';
 import { ThreadProposalsPanel } from './ThreadProposalsPanel';
 import { ThreadQuickConnectBar } from './ThreadQuickConnectBar';
@@ -65,7 +65,7 @@ interface ThreadMeta {
 
 function DesktopOnlyEmptyState() {
   return (
-    <Page title="Email Triage" narrow>
+    <Page title="Email" narrow>
       <PrivacyBanner />
       <Card className="items-start gap-4 p-6">
         <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
@@ -73,7 +73,7 @@ function DesktopOnlyEmptyState() {
         </div>
         <div className="space-y-1.5">
           <h2 className="text-base font-semibold text-foreground">
-            Email Triage is only available in BuildTrack Desktop
+            Email is only available in BuildTrack Desktop
           </h2>
           <p className="text-sm text-muted-foreground">
             Your email stays strictly on your own computer in BuildTrack Desktop and is never uploaded to the cloud.
@@ -571,9 +571,10 @@ function DesktopTriageWorkspace() {
     <div className="page scroll job-page">
       <PageHeader
         crumb="On this computer"
-        title="Email Triage"
+        title="Email"
         actions={
           <>
+            <LocalOnlyBadge />
             <Button
               type="button"
               variant="outline"
@@ -598,20 +599,19 @@ function DesktopTriageWorkspace() {
         }
       />
 
-      <div className="space-y-2.5 px-4 pb-3 sm:px-6">
-        <PrivacyBanner />
-        {(mailProgress.active || mailProgress.phase === 'error') && (
+      {(mailProgress.active || mailProgress.phase === 'error') && (
+        <div className="px-4 pb-3 sm:px-6">
           <MailSyncProgressCard progress={mailProgress} compact />
-        )}
-      </div>
+        </div>
+      )}
 
-      <nav className="j-tabs flex-wrap items-center" aria-label="Email Triage views">
+      <nav className="j-tabs flex-wrap items-center" aria-label="Email views">
         <button
           type="button"
           className={'j-tab' + (subTab === 'queue' ? ' active' : '')}
           onClick={() => setSubTab('queue')}
         >
-          Queue{' '}
+          Triage{' '}
           <span className="ml-1 text-xs text-muted-foreground tabular-nums">
             {flatQueueEntries.length}
           </span>
@@ -651,8 +651,8 @@ function DesktopTriageWorkspace() {
         {subTab === 'rules' ? (
           <TriageRulesTab rules={rules} loading={loading} onChanged={loadData} />
         ) : subTab === 'queue' ? (
-          <Card className="grid min-h-[540px] grid-cols-1 gap-0 overflow-hidden py-0 lg:grid-cols-[340px_1fr]">
-            <div className="max-h-[420px] overflow-y-auto border-b border-border lg:max-h-[calc(100svh-270px)] lg:border-r lg:border-b-0">
+          <Card className="grid min-h-[560px] grid-cols-1 gap-0 overflow-hidden py-0 lg:grid-cols-[340px_1fr]">
+            <div className="max-h-[420px] overflow-y-auto border-b border-border lg:max-h-[calc(100svh-210px)] lg:border-r lg:border-b-0">
               {queueGroups.length === 0 && !loading && (
                 <div className="p-6">
                   <Empty>
