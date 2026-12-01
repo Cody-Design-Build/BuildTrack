@@ -57,6 +57,10 @@ function registerIpc(db: LocalDb, dbPath: string): void {
   ipcMain.handle(DESKTOP_CHANNELS.getThreadMessages, (_event, threadId) =>
     handlers.getThreadMessages(threadId),
   );
+  ipcMain.handle(DESKTOP_CHANNELS.sendReply, (_event, input) => handlers.sendReply(input));
+  ipcMain.handle(DESKTOP_CHANNELS.linkThread, (_event, threadId, link) =>
+    handlers.linkThread(threadId, link),
+  );
 }
 
 function createMainWindow(): BrowserWindow {

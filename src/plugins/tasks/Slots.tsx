@@ -2,11 +2,12 @@
 // and open tasks on jobs, people and companies, and "My tasks" on Home.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, ChevronRight, Hammer, Plus, SquareCheck } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Hammer, Mail, Plus, SquareCheck } from 'lucide-react';
 import { Empty, Row, Section } from '../../components/Detail';
 import { RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
 import { Pill } from '../../components/Status';
+import { isDesktop } from '../../desktop';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
@@ -15,6 +16,7 @@ import type { Job } from '../../data';
 import { STATUS_TONE, tint } from '../../colors';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card';
+import { MailDrawer } from './MailDrawer';
 import { ProjectForm, ProjectStatusDot, isClosedProject } from './ProjectForm';
 import { TaskForm } from './TaskForm';
 import type { Project, TasksDb } from './types';
@@ -32,6 +34,19 @@ export function JobTaskButton({ job }: { job: Job }) {
     <>
       <button type="button" className="btn" onClick={() => setAdding(true)}><Plus size={14} /> Task</button>
       {adding && <TaskForm presetPartyId={L.customers(job.id)[0]?.id} presetJobId={job.id} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+export function JobMailButton({ job }: { job: Job }) {
+  const [open, setOpen] = useState(false);
+  if (!isDesktop()) return null;
+  return (
+    <>
+      <button type="button" className="btn" onClick={() => setOpen(true)}>
+        <Mail size={14} /> Mail
+      </button>
+      <MailDrawer open={open} onOpenChange={setOpen} jobId={job.id} title={job.name} />
     </>
   );
 }

@@ -285,7 +285,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 8, 'DESKTOP_CHANNELS exposes all 8 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 10, 'DESKTOP_CHANNELS exposes all 10 desktop IPC channels');
 
   const pong = await handlers.ping();
   check(pong.ok === true && pong.version === '1.0.0-test', 'IPC ping returns ok and version');
@@ -362,6 +362,72 @@ try {
     await rejectsWith(() => handlers.getThreadMessages(''), isValidationError) &&
       await rejectsWith(() => handlers.getThreadMessages(null), isValidationError),
     'IPC getThreadMessages rejects empty or non-string threadId',
+  );
+
+  // ---------- IPC linkThread & sendReply ----------
+  const linked = await handlers.linkThread('thr-1', { projectId: 'proj-2', jobId: 'job-9000' });
+  check(
+    linked.linkedProjectId === 'proj-2' &&
+      linked.linkedJobId === 'job-9000' &&
+      linked.ignored === false &&
+      reopened.getThread('thr-1')?.linkedProjectId === 'proj-2',
+    'IPC linkThread updates thread project/job links and persists them in LocalDb',
+  );
+  const unlinked = await handlers.linkThread('thr-1', { projectId: null, ignored: true });
+  check(
+    unlinked.linkedProjectId === null &&
+      unlinked.linkedJobId === 'job-9000' &&
+      unlinked.ignored === true,
+    'IPC linkThread clears nullable links and preserves omitted fields',
+  );
+  await handlers.linkThread('thr-1', { projectId: 'proj-1', jobId: 'job-2243', ignored: false });
+  check(
+    await rejectsWith(() => handlers.linkThread('thr-missing', { projectId: 'proj-1' }), isDbError('NOT_FOUND')),
+    'IPC linkThread throws LocalDbError(NOT_FOUND) for unknown threadId',
+  );
+  check(
+    await rejectsWith(() => handlers.linkThread('', { projectId: 'proj-1' }), isValidationError) &&
+      await rejectsWith(() => handlers.linkThread('thr-1', 'bad'), isValidationError) &&
+      await rejectsWith(() => handlers.linkThread('thr-1', { projectId: '' }), isValidationError) &&
+      await rejectsWith(() => handlers.linkThread('thr-1', { ignored: 'yes' }), isValidationError),
+    'IPC linkThread validates threadId and link fields',
+  );
+
+  check(
+    await rejectsWith(() => handlers.sendReply({ threadId: '', bodyText: 'Hi' }), isValidationError) &&
+      await rejectsWith(() => handlers.sendReply({ threadId: 'thr-1', bodyText: '   ' }), isValidationError) &&
+      await rejectsWith(() => handlers.sendReply({ threadId: 'thr-1', bodyText: 'Hi', inReplyTo: '' }), isValidationError),
+    'IPC sendReply validates threadId, bodyText, and optional inReplyTo',
+  );
+  check(
+    await rejectsWith(
+      () => handlers.sendReply({ threadId: 'thr-1', bodyText: 'Sounds good' }),
+      (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
+    ),
+    'IPC sendReply fails clearly when no onSendReply handler is configured',
+  );
+  const sentReplies: Array<{ threadId: string; bodyText: string; inReplyTo?: string }> = [];
+  const replyHandlers = createIpcHandlers(
+    reopened,
+    { version: '1.0.0-test', dbPath },
+    {
+      onSendReply: async (input) => {
+        sentReplies.push(input);
+        return { messageId: 'msg-sent-1', threadId: input.threadId };
+      },
+    },
+  );
+  const sent = await replyHandlers.sendReply({
+    threadId: 'thr-1',
+    bodyText: 'See you Thursday morning.',
+    inReplyTo: 'msg-1',
+  });
+  check(
+    sent.messageId === 'msg-sent-1' &&
+      sent.threadId === 'thr-1' &&
+      sentReplies.length === 1 &&
+      sentReplies[0].inReplyTo === 'msg-1',
+    'IPC sendReply delegates validated payload to onSendReply callback',
   );
 
   // ---------- External URL protocol guard ----------
