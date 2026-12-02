@@ -189,6 +189,17 @@ export interface SkillRecord {
 }
 
 
+/** A saved, immutable workspace backup checkpoint stored in the company's file store (src/files.ts). */
+export interface BackupCheckpoint {
+  id: string;
+  name: string;
+  note?: string;
+  createdAt: string; // ISO datetime
+  createdBy: string;
+  counts: { jobs: number; accounts: number; people: number; documents: number; total: number };
+  file: StoredFile;
+}
+
 /**
  * A company's data as every part of the app sees it: the lists core keeps, because more than one
  * module needs them. Every list is always there (src/seed.ts fills in any that saved data lacks).
@@ -229,6 +240,8 @@ export interface Db {
   documentBundles: BundleVersion[];
   /** Their files, one record per distinct file (by its hash), shared between versions. */
   bundleFiles: BundleFile[];
+  /** Named backup checkpoints saved from Settings → Data (snapshot bytes live in src/files.ts). */
+  backupCheckpoints: BackupCheckpoint[];
   companyName: string;
   /** Contractor's licence number, shown on documents when set (Settings → General). */
   companyLicense?: string;
@@ -245,7 +258,7 @@ const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, team: true,
   preferences: true, skills: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
-  documentBundles: true, bundleFiles: true,
+  documentBundles: true, bundleFiles: true, backupCheckpoints: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */
 export const LIST_NAMES = Object.keys(LISTS) as ListName[];
