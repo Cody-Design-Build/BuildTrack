@@ -307,6 +307,37 @@ export interface DesktopAuthHandoffResult {
   refreshToken: string;
 }
 
+export type DesktopUpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'installing'
+  | 'downloaded'
+  | 'error';
+
+export type DesktopUpdateInstallMode =
+  | 'self-replace'
+  | 'download-and-run'
+  | 'download-and-open';
+
+export interface DesktopUpdateState {
+  phase: DesktopUpdatePhase;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseTag: string | null;
+  releaseUrl: string | null;
+  assetName: string | null;
+  installMode: DesktopUpdateInstallMode | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number | null;
+  downloadedPath: string | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
 export type LocalFileKind = 'dir' | 'markdown' | 'image' | 'pdf' | 'text' | 'binary';
 
 export interface LocalFileRoot {
@@ -416,6 +447,10 @@ export interface DesktopBridge {
   authStorageGet?: (key: string) => Promise<string | null>;
   authStorageSet?: (key: string, value: string) => Promise<{ ok: true }>;
   authStorageRemove?: (key: string) => Promise<{ ok: true }>;
+  getDesktopUpdateState?: () => Promise<DesktopUpdateState>;
+  checkDesktopUpdate?: () => Promise<DesktopUpdateState>;
+  installDesktopUpdate?: () => Promise<DesktopUpdateState>;
+  onDesktopUpdateState?: (listener: (state: DesktopUpdateState) => void) => () => void;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
   removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
@@ -465,6 +500,9 @@ export const DESKTOP_CHANNELS = {
   authStorageGet: 'buildtrack:auth-storage-get',
   authStorageSet: 'buildtrack:auth-storage-set',
   authStorageRemove: 'buildtrack:auth-storage-remove',
+  getDesktopUpdateState: 'buildtrack:get-desktop-update-state',
+  checkDesktopUpdate: 'buildtrack:check-desktop-update',
+  installDesktopUpdate: 'buildtrack:install-desktop-update',
   listLocalRoots: 'buildtrack:list-local-roots',
   pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
   removeLocalRoot: 'buildtrack:remove-local-root',

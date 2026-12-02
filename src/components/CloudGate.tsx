@@ -174,9 +174,17 @@ function GoogleMark() {
 const input = 'w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const primary = 'w-full rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50';
 
+const LAST_EMAIL_KEY = 'bt-last-email';
+
 /** Google, or an emailed 6-digit code. New addresses get an account automatically. */
 function SignIn() {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    try {
+      return localStorage.getItem(LAST_EMAIL_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -243,6 +251,11 @@ function SignIn() {
     if (!trimmed.includes('@')) {
       setError('Enter your email address to get a sign-in code.');
       return;
+    }
+    try {
+      localStorage.setItem(LAST_EMAIL_KEY, trimmed);
+    } catch {
+      /* ignore */
     }
     setBusy(true);
     setError('');
