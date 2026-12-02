@@ -13,6 +13,7 @@ import { budgetsArea, costCodesArea, invoicesArea } from './money-in/area';
 import { billsArea, expensesArea } from './money-out/area';
 import { notesArea } from './notes/area';
 import { documentBundlesArea } from './documents/area';
+import { backupsArea } from './history/area';
 
 /**
  * One kind of core records and the hooks that keep it whole. An area folder has one for each set
@@ -22,4 +23,4 @@ import { documentBundlesArea } from './documents/area';
 export type CoreArea = Pick<PluginBase, 'id' | 'sample' | 'filesInUse' | 'removeParty' | 'notable' | 'describe' | 'whyNotUndo' | 'afterUndo'>;
 
 /** In sample order: each one's samples see the ones before it. */
-export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea, notesArea, documentBundlesArea];
+export const CORE_AREAS: CoreArea[] = [budgetsArea, invoicesArea, billsArea, expensesArea, costCodesArea, notesArea, documentBundlesArea, backupsArea];
