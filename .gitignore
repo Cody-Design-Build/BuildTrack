@@ -11,3 +11,5 @@ api/_agent.mjs
 api/_pdf.mjs
 api/_files.mjs
 plugins/*/dist/
+# local migration configs, snapshots, dry-run backups and audit reports
+.local-imports/
