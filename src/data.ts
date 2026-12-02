@@ -26,6 +26,9 @@ export interface Person {
   color?: string; // avatar colour
 }
 
+export const TAX_ID_TYPES = ['EIN', 'SSN'] as const;
+export type TaxIdType = (typeof TAX_ID_TYPES)[number];
+
 export interface Account {
   id: string;
   name: string;
@@ -36,6 +39,15 @@ export interface Account {
   notes: string;
   color: string;
   trade?: string; // e.g. "Tile"
+  // Vendor payout, tax & compliance fields (all optional for backwards compatibility)
+  licenseNumber?: string; // e.g. CSLB Lic. #
+  preferredPaymentMethod?: PaymentMethod;
+  taxIdType?: TaxIdType;
+  taxId?: string; // EIN or SSN
+  bankRoutingNumber?: string;
+  bankAccountNumber?: string;
+  w9OnFile?: boolean;
+  insuranceExpiry?: string; // yyyy-mm-dd (COI expiry)
 }
 
 /** A person's place in an account, e.g. Ana Mendes is the Estimator at Stoneworks Tile Co. */
@@ -314,14 +326,76 @@ export function coreSample(): Partial<Db> {
       acc('c9', ['Customer'], 'Morgan & Pat', '#c026d3', { address: '344 Hill Street' }),
       acc('c10', ['Customer'], 'Bright Lights Inc.', '#ca8a04', { address: '739 Bay Road' }),
       acc('c11', ['Customer'], 'Romero Household', '#0284c7', { address: '12 Vista Court' }),
-      acc('v1', ['Vendor', 'Subcontractor'], 'Stoneworks Tile Co.', '#c026d3', { phone: '(650) 555-0186', email: 'sales@example.com', trade: 'Tile' }),
-      acc('v2', ['Vendor', 'Subcontractor'], 'Fresh Coat Painting', '#ea580c', { phone: '(415) 555-0133', trade: 'Painting' }),
-      acc('v3', ['Vendor', 'Subcontractor'], 'Bayline Drywall', '#16a34a', { trade: 'Drywall' }),
-      acc('v4', ['Vendor', 'Subcontractor'], 'Summit Electric', '#0284c7', { trade: 'Electrical' }),
-      acc('v5', ['Vendor', 'Subcontractor'], 'Valley Plumbing', '#e11d48', { trade: 'Plumbing' }),
-      acc('v6', ['Vendor', 'Subcontractor'], 'Brightline Electric', '#ca8a04', { phone: '(510) 555-0164', email: 'bids@example.com', trade: 'Electrical' }),
-      acc('v7', ['Vendor', 'Subcontractor'], 'Pacific Plumbing Co.', '#0d9488', { phone: '(415) 555-0119', email: 'estimating@example.com', trade: 'Plumbing' }),
-      acc('v8', ['Vendor', 'Subcontractor'], 'Coastal Drywall', '#7c3aed', { phone: '(650) 555-0177', trade: 'Drywall' }),
+      acc('v1', ['Vendor', 'Subcontractor'], 'Stoneworks Tile Co.', '#c026d3', {
+        phone: '(650) 555-0186',
+        email: 'sales@example.com',
+        trade: 'Tile',
+        licenseNumber: 'CA-984321',
+        preferredPaymentMethod: 'ACH',
+        taxIdType: 'EIN',
+        taxId: '94-0001842',
+        bankRoutingNumber: '121000358',
+        bankAccountNumber: '0004829173',
+        w9OnFile: true,
+        insuranceExpiry: '2027-06-30',
+      }),
+      acc('v2', ['Vendor', 'Subcontractor'], 'Fresh Coat Painting', '#ea580c', {
+        phone: '(415) 555-0133',
+        trade: 'Painting',
+        licenseNumber: 'CA-1042876',
+        preferredPaymentMethod: 'Check',
+        taxIdType: 'EIN',
+        taxId: '94-0002910',
+        w9OnFile: true,
+        insuranceExpiry: '2026-12-20',
+      }),
+      acc('v3', ['Vendor', 'Subcontractor'], 'Bayline Drywall', '#16a34a', {
+        trade: 'Drywall',
+        licenseNumber: 'CA-872104',
+        preferredPaymentMethod: 'Check',
+        w9OnFile: false,
+      }),
+      acc('v4', ['Vendor', 'Subcontractor'], 'Summit Electric', '#0284c7', {
+        trade: 'Electrical',
+        licenseNumber: 'CA-915620',
+        preferredPaymentMethod: 'ACH',
+        taxIdType: 'EIN',
+        taxId: '94-0004418',
+        bankRoutingNumber: '021000021',
+        bankAccountNumber: '0009182746',
+        w9OnFile: true,
+        insuranceExpiry: '2027-03-15',
+      }),
+      acc('v5', ['Vendor', 'Subcontractor'], 'Valley Plumbing', '#e11d48', {
+        trade: 'Plumbing',
+        licenseNumber: 'CA-1102934',
+        preferredPaymentMethod: 'ACH',
+        taxIdType: 'EIN',
+        taxId: '94-0005129',
+        w9OnFile: true,
+        insuranceExpiry: '2026-11-15',
+      }),
+      acc('v6', ['Vendor', 'Subcontractor'], 'Brightline Electric', '#ca8a04', {
+        phone: '(510) 555-0164',
+        email: 'bids@example.com',
+        trade: 'Electrical',
+        preferredPaymentMethod: 'Wire',
+        w9OnFile: true,
+        insuranceExpiry: '2027-09-01',
+      }),
+      acc('v7', ['Vendor', 'Subcontractor'], 'Pacific Plumbing Co.', '#0d9488', {
+        phone: '(415) 555-0119',
+        email: 'estimating@example.com',
+        trade: 'Plumbing',
+        licenseNumber: 'CA-998120',
+        preferredPaymentMethod: 'Check',
+        w9OnFile: true,
+      }),
+      acc('v8', ['Vendor', 'Subcontractor'], 'Coastal Drywall', '#7c3aed', {
+        phone: '(650) 555-0177',
+        trade: 'Drywall',
+        preferredPaymentMethod: 'Check',
+      }),
       acc('a1', ['Architect'], 'Lumen Architecture', '#7c3aed', { phone: '(415) 555-0190', email: 'studio@example.com', address: '18 Brannan Street' }),
     ],
     people: [

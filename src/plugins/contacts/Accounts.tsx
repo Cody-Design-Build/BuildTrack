@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { Mail, MapPin, Pencil, Phone, Plus, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
+import { BadgeCheck, Building2, CreditCard, Eye, EyeOff, FileCheck2, FolderOpen, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
 import { Page, PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
@@ -10,12 +10,116 @@ import { contactHref, jobHref } from '../../urls';
 import { useSlot } from '../registry';
 import { PartyDocuments } from './PartyDocuments';
 import { useLookups, personName } from '../../lookups';
+import { hasAccountComplianceData, isVendorAccount, maskSensitiveNumber } from '../../contacts';
+import { fmtDate } from '../../model';
 import type { Account, JobLink, Membership } from '../../data';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { StatusDot } from '../../components/Status';
+
+function insuranceStatus(expiry: string | undefined): { label: string; tone: 'ok' | 'warn' | 'expired' } | null {
+  if (!expiry) return null;
+  const ms = Date.parse(`${expiry}T00:00:00`);
+  if (Number.isNaN(ms)) return null;
+  const days = Math.ceil((ms - Date.now()) / (24 * 60 * 60 * 1000));
+  if (days < 0) return { label: 'Expired', tone: 'expired' };
+  if (days <= 30) return { label: `Expiring in ${days}d`, tone: 'warn' };
+  return { label: 'Active', tone: 'ok' };
+}
+
+function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdit: () => void }) {
+  const [revealSensitive, setRevealSensitive] = useState(false);
+  const hasSensitive = Boolean(account.taxId || account.bankRoutingNumber || account.bankAccountNumber);
+  const coi = insuranceStatus(account.insuranceExpiry);
+  const localFilesHref = `/local-files?q=${encodeURIComponent(account.name)}`;
+
+  return (
+    <Section
+      title="Payment & Compliance"
+      action={
+        <div className="flex items-center gap-1">
+          {hasSensitive && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setRevealSensitive((v) => !v)}
+              title={revealSensitive ? 'Hide tax & bank numbers' : 'Reveal tax & bank numbers'}
+            >
+              {revealSensitive ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+              {revealSensitive ? 'Hide' : 'Show'}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={onEdit}>
+            <Pencil className="size-3.5" /> Edit
+          </Button>
+        </div>
+      }
+    >
+      <InfoLine icon={CreditCard} empty="Preferred payment not set">
+        {account.preferredPaymentMethod}
+      </InfoLine>
+      <InfoLine icon={BadgeCheck} empty="No license # on file">
+        {account.licenseNumber && <span className="font-mono text-xs">{account.licenseNumber}</span>}
+      </InfoLine>
+      <InfoLine icon={FileCheck2} empty="W-9 status not set">
+        {typeof account.w9OnFile === 'boolean' && (
+          <Badge variant={account.w9OnFile ? 'secondary' : 'outline'}>
+            {account.w9OnFile ? 'W-9 on file' : 'W-9 missing'}
+          </Badge>
+        )}
+      </InfoLine>
+      <InfoLine icon={ShieldCheck} empty="No COI expiry set">
+        {account.insuranceExpiry && (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>COI {fmtDate(account.insuranceExpiry)}</span>
+            {coi && (
+              <Badge
+                variant={coi.tone === 'expired' ? 'destructive' : 'secondary'}
+                className={cn(
+                  coi.tone === 'warn' && 'border-transparent bg-[var(--warning-soft)] text-[var(--warning-strong)]',
+                  coi.tone === 'ok' && 'border-transparent bg-[var(--success-soft)] text-[var(--success-strong)]',
+                )}
+              >
+                {coi.label}
+              </Badge>
+            )}
+          </span>
+        )}
+      </InfoLine>
+      {(account.taxId || account.taxIdType) && (
+        <InfoLine icon={Building2} empty="">
+          <span className="font-mono text-xs">
+            {account.taxIdType ? `${account.taxIdType}: ` : ''}
+            {account.taxId ? (revealSensitive ? account.taxId : maskSensitiveNumber(account.taxId)) : 'Not set'}
+          </span>
+        </InfoLine>
+      )}
+      {(account.bankRoutingNumber || account.bankAccountNumber) && (
+        <InfoLine icon={Landmark} empty="">
+          <div className="space-y-0.5 font-mono text-xs">
+            {account.bankRoutingNumber && (
+              <div>Routing: {revealSensitive ? account.bankRoutingNumber : maskSensitiveNumber(account.bankRoutingNumber)}</div>
+            )}
+            {account.bankAccountNumber && (
+              <div>Account: {revealSensitive ? account.bankAccountNumber : maskSensitiveNumber(account.bankAccountNumber)}</div>
+            )}
+          </div>
+        </InfoLine>
+      )}
+      <div className="border-t border-border/60 px-3 py-2.5">
+        <Link
+          to={localFilesHref}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
+        >
+          <FolderOpen className="size-3.5" />
+          Open W-9 / COI in Local Files
+        </Link>
+      </div>
+    </Section>
+  );
+}
 
 export function CompanyDetail({ account }: { account: Account }) {
   const L = useLookups();
@@ -78,6 +182,9 @@ export function CompanyDetail({ account }: { account: Account }) {
               <InfoLine icon={MapPin} empty="No address">{account.address}</InfoLine>
               {account.notes && <InfoLine icon={StickyNote} empty="">{<span className="whitespace-pre-wrap">{account.notes}</span>}</InfoLine>}
             </Section>
+            {(isVendorAccount(account) || hasAccountComplianceData(account)) && (
+              <PaymentComplianceSection account={account} onEdit={() => setEditing(true)} />
+            )}
           </div>
 
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">

@@ -1,7 +1,7 @@
 // Desktop-only watched-folders Local Files browser (/local-files).
 // Strictly confined to user-chosen watched folders and optional ~/BuildTrack/ mirror.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight,
   Eye,
@@ -149,13 +149,15 @@ export function LocalFilesPage() {
 
 function DesktopLocalFilesWorkspace() {
   const { db } = useStore();
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') ?? '';
   const [roots, setRoots] = useState<LocalFileRoot[]>([]);
   const [activeRootId, setActiveRootId] = useState<string>('');
   const [currentDir, setCurrentDir] = useState<string>('');
   const [listing, setListing] = useState<LocalDirListing | null>(null);
   const [loadingDir, setLoadingDir] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(initialQuery);
   const [showHidden, setShowHidden] = useState(false);
 
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
@@ -202,8 +204,8 @@ function DesktopLocalFilesWorkspace() {
     setCurrentDir(activeRoot.path);
     setSelectedFilePath(null);
     setPreview(null);
-    setFilter('');
-  }, [activeRoot?.id, activeRoot?.path]);
+    setFilter(initialQuery);
+  }, [activeRoot?.id, activeRoot?.path, initialQuery]);
 
   const loadDirectory = useCallback(async (dirPath: string, hidden: boolean) => {
     const bridge = desktop();

@@ -5,9 +5,9 @@ import { PartyPicker } from './Party';
 import { useStore } from '../store';
 import { useLookups, personName } from '../lookups';
 import { uid } from '../model';
-import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type Person } from '../data';
+import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type PaymentMethod, type Person, type TaxIdType } from '../data';
 import { buildJob, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../jobs';
-import { buildAccount, buildPerson, newPerson, putAccount, putPerson, whyNotAccountName } from '../contacts';
+import { buildAccount, buildPerson, hasAccountComplianceData, isVendorAccount, newPerson, putAccount, putPerson, whyNotAccountName } from '../contacts';
 import { Button } from '@/components/ui/button';
 
 export { Field };
@@ -227,13 +227,42 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
   const [email, setEmail] = useState(account?.email ?? '');
   const [address, setAddress] = useState(account?.address ?? '');
   const [notes, setNotes] = useState(account?.notes ?? '');
+  const [licenseNumber, setLicenseNumber] = useState(account?.licenseNumber ?? '');
+  const [preferredPaymentMethod, setPreferredPaymentMethod] = useState<PaymentMethod | ''>(account?.preferredPaymentMethod ?? '');
+  const [taxIdType, setTaxIdType] = useState<TaxIdType | ''>(account?.taxIdType ?? '');
+  const [taxId, setTaxId] = useState(account?.taxId ?? '');
+  const [bankRoutingNumber, setBankRoutingNumber] = useState(account?.bankRoutingNumber ?? '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(account?.bankAccountNumber ?? '');
+  const [w9OnFile, setW9OnFile] = useState<boolean>(account?.w9OnFile ?? false);
+  const [insuranceExpiry, setInsuranceExpiry] = useState(account?.insuranceExpiry ?? '');
+  const [showCompliance, setShowCompliance] = useState(() =>
+    isVendorAccount({ types: account?.types ?? presetTypes ?? [] }) || hasAccountComplianceData(account ?? {}),
+  );
   const why = whyNotAccountName(db, name, account?.id);
   const allTypes = [...new Set([...ACCOUNT_TYPES, ...db.accounts.flatMap((a) => a.types), ...types])];
-  const toggle = (t: string) => setTypes((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t]));
+  const toggle = (t: string) =>
+    setTypes((ts) => {
+      const next = ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t];
+      if (isVendorAccount({ types: next })) setShowCompliance(true);
+      return next;
+    });
+  const complianceVisible = showCompliance || isVendorAccount({ types });
 
   const save = () => {
     if (why) return;
-    const next = buildAccount(db, { name, types, phone, email, address, notes, trade }, account);
+    const complianceFields = complianceVisible
+      ? {
+          licenseNumber,
+          preferredPaymentMethod,
+          taxIdType,
+          taxId,
+          bankRoutingNumber,
+          bankAccountNumber,
+          w9OnFile: w9OnFile || account?.w9OnFile !== undefined ? w9OnFile : undefined,
+          insuranceExpiry,
+        }
+      : {};
+    const next = buildAccount(db, { name, types, phone, email, address, notes, trade, ...complianceFields }, account);
     update((d) => putAccount(d, next));
     onSaved?.(next.id);
     onClose();
@@ -282,6 +311,68 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
       <Field label="Address">
         <input value={address} onChange={(e) => setAddress(e.target.value)} />
       </Field>
+      {complianceVisible ? (
+        <div className="mt-2 space-y-3 rounded-lg border border-border bg-muted/25 p-3">
+          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Payment &amp; Compliance
+          </div>
+          <div className="field-row">
+            <Field label="License #">
+              <input value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} placeholder="e.g. CSLB #1042876" />
+            </Field>
+            <Field label="Preferred payment">
+              <select value={preferredPaymentMethod} onChange={(e) => setPreferredPaymentMethod(e.target.value as PaymentMethod | '')}>
+                <option value="">Not set</option>
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="field-row">
+            <Field label="Tax ID type">
+              <select value={taxIdType} onChange={(e) => setTaxIdType(e.target.value as TaxIdType | '')}>
+                <option value="">Not set</option>
+                {TAX_ID_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Tax ID (EIN / SSN)">
+              <input value={taxId} onChange={(e) => setTaxId(e.target.value)} placeholder="e.g. 94-1234567" autoComplete="off" />
+            </Field>
+          </div>
+          <div className="field-row">
+            <Field label="Bank routing #">
+              <input value={bankRoutingNumber} onChange={(e) => setBankRoutingNumber(e.target.value)} placeholder="9-digit routing #" autoComplete="off" />
+            </Field>
+            <Field label="Bank account #">
+              <input value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} placeholder="Account number" autoComplete="off" />
+            </Field>
+          </div>
+          <div className="field-row items-center">
+            <Field label="Insurance / COI expiry">
+              <input type="date" value={insuranceExpiry} onChange={(e) => setInsuranceExpiry(e.target.value)} />
+            </Field>
+            <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={w9OnFile}
+                onChange={(e) => setW9OnFile(e.target.checked)}
+              />
+              <span>W-9 on file</span>
+            </label>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="text-left text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          onClick={() => setShowCompliance(true)}
+        >
+          + Add payment &amp; compliance details
+        </button>
+      )}
       <Field label="Notes">
         <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>

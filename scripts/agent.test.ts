@@ -259,8 +259,42 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const code = st.db.costCodes[0].id;
 
   // jobs, contacts, tasks
-  const acct = await call(c, 'create_account', { name: 'Brightwater Glass', types: ['Subcontractor'], trade: 'Glass' });
+  const acct = await call(c, 'create_account', {
+    name: 'Brightwater Glass',
+    types: ['Subcontractor'],
+    trade: 'Glass',
+    licenseNumber: 'CA-1099112',
+    preferredPaymentMethod: 'ACH',
+    taxIdType: 'EIN',
+    taxId: '94-0007788',
+    bankRoutingNumber: '121000358',
+    bankAccountNumber: '0001234567',
+    w9OnFile: true,
+    insuranceExpiry: '2027-08-31',
+  });
   check(acct.data?.id && st.db.accounts.some((a) => a.name === 'Brightwater Glass'), 'create_account adds an account');
+  check(
+    acct.data?.licenseNumber === 'CA-1099112' &&
+      acct.data?.preferredPaymentMethod === 'ACH' &&
+      acct.data?.taxIdType === 'EIN' &&
+      acct.data?.taxId === '94-0007788' &&
+      acct.data?.w9OnFile === true &&
+      acct.data?.insuranceExpiry === '2027-08-31',
+    'create_account stores vendor payment & compliance fields',
+  );
+  const updatedAcct = await call(c, 'update_account', {
+    id: acct.data.id,
+    preferredPaymentMethod: 'Wire',
+    insuranceExpiry: '',
+  });
+  check(
+    updatedAcct.data?.preferredPaymentMethod === 'Wire' &&
+      updatedAcct.data?.licenseNumber === 'CA-1099112' &&
+      updatedAcct.data?.taxId === '94-0007788' &&
+      updatedAcct.data?.w9OnFile === true &&
+      !('insuranceExpiry' in (updatedAcct.data ?? {})),
+    'update_account updates and clears compliance fields while preserving untouched ones',
+  );
   check((await call(c, 'create_account', { name: 'brightwater glass', types: ['Vendor'] })).error.includes('already'), 'create_account refuses a duplicate');
   const person = await call(c, 'create_person', { firstName: 'Rita', lastName: 'Moss', accountId: acct.data.id, title: 'Estimator' });
   check(st.db.memberships.some((m) => m.personId === person.data?.id && m.accountId === acct.data.id), 'create_person joins them to the account');
