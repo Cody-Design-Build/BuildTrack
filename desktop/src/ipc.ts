@@ -133,6 +133,8 @@ export interface CreateIpcOptions {
   onSetLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings> | DesktopLocalSettings;
   onSyncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary> | SkillsSyncSummary;
   onQuitCompanion?: () => Promise<void> | void;
+  onOpenInBrowser?: (path?: string) => Promise<void> | void;
+  onOpenDesktopWindow?: (path?: string) => Promise<void> | void;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
   onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -868,6 +870,36 @@ export function createIpcHandlers(
     async quitCompanion(): Promise<{ ok: true }> {
       if (hooks?.onQuitCompanion) {
         await hooks.onQuitCompanion();
+      }
+      return { ok: true };
+    },
+
+    async openInBrowser(rawPath?: unknown): Promise<{ ok: true }> {
+      let path: string | undefined;
+      if (rawPath !== undefined && rawPath !== null && rawPath !== '') {
+        const s = assertNonEmptyString(rawPath, 'path');
+        if (!s.startsWith('/') || s.startsWith('//')) {
+          throw new IpcValidationError('path must be a relative app path starting with "/"');
+        }
+        path = s;
+      }
+      if (hooks?.onOpenInBrowser) {
+        await hooks.onOpenInBrowser(path);
+      }
+      return { ok: true };
+    },
+
+    async openDesktopWindow(rawPath?: unknown): Promise<{ ok: true }> {
+      let path: string | undefined;
+      if (rawPath !== undefined && rawPath !== null && rawPath !== '') {
+        const s = assertNonEmptyString(rawPath, 'path');
+        if (!s.startsWith('/') || s.startsWith('//')) {
+          throw new IpcValidationError('path must be a relative app path starting with "/"');
+        }
+        path = s;
+      }
+      if (hooks?.onOpenDesktopWindow) {
+        await hooks.onOpenDesktopWindow(path);
       }
       return { ok: true };
     },

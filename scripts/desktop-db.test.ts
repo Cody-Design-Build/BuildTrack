@@ -293,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 53, 'DESKTOP_CHANNELS exposes all 53 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 55, 'DESKTOP_CHANNELS exposes all 55 desktop IPC channels');
 
   const defaultProgress = await handlers.getMailSyncProgress();
   check(

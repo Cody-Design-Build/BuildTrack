@@ -59,6 +59,8 @@ export const COMPANION_RPC_METHODS = new Set<string>([
   'setLocalSettings',
   'syncSkillsNow',
   'quitCompanion',
+  'openInBrowser',
+  'openDesktopWindow',
   'listLocalRoots',
   'pickAndAddLocalRoot',
   'removeLocalRoot',
@@ -81,6 +83,7 @@ export interface CompanionServerOptions {
 export interface CompanionServerHandle {
   url: string;
   port: number;
+  clientCount(): number;
   broadcast(event: string, data: unknown): void;
   close(): Promise<void>;
 }
@@ -339,6 +342,7 @@ export async function startCompanionServer(
   return {
     url: `http://127.0.0.1:${addr.port}`,
     port: addr.port,
+    clientCount: () => sseClients.size,
     broadcast(event: string, data: unknown): void {
       for (const client of sseClients) {
         sendSse(client, event, data);
