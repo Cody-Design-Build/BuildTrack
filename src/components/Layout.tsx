@@ -8,7 +8,8 @@ import {
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
-import { desktop, isDesktop } from '../desktop';
+import { desktop } from '../desktop';
+import { useIsDesktop } from '../useDesktop';
 import { useMailSyncProgress } from './MailSyncStatus';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
@@ -220,8 +221,9 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
 function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse?: () => void }) {
   const groups = useNavGroups();
   const plugins = usePlugins();
-  const hasLocalEmail = isDesktop() && plugins.some((p) => p.id === 'buildtrack.tasks');
-  const hasLocalFiles = isDesktop() && plugins.some((p) => p.id === 'buildtrack.files');
+  const desktopConnected = useIsDesktop();
+  const hasLocalEmail = desktopConnected && plugins.some((p) => p.id === 'buildtrack.tasks');
+  const hasLocalFiles = desktopConnected && plugins.some((p) => p.id === 'buildtrack.files');
   const showLocalSection = hasLocalEmail || hasLocalFiles;
   const pendingTriageCount = useDesktopPendingTriage(hasLocalEmail);
   const mailProgress = useMailSyncProgress();
@@ -346,12 +348,12 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         </kbd>
       </form>
       <div className="ml-auto flex items-center gap-2">
-        {!isDesktop() && (
+        {!useIsDesktop() && (
           <Button variant="outline" size="sm" asChild className="hidden h-8 gap-1.5 text-xs sm:inline-flex">
-            <Link to="/desktop">
+            <a href="/desktop">
               <Download className="size-3.5" />
               <span>Download Desktop</span>
-            </Link>
+            </a>
           </Button>
         )}
         <StatusCorner />

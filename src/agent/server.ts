@@ -81,10 +81,16 @@ async function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<str
   }) };
 }
 
+const LOCAL_ONLY_INSTRUCTIONS = `BuildTrack Local Companion MCP — runs privately on this computer for local email, triage, and company skills.
+All live company CRM records (jobs, budgets, invoices, tasks, schedules) live on the hosted BuildTrack MCP server (https://app.buildtrack.run/mcp) so agents never act on stale local snapshots.
+Read the matching skill (e.g. triaging-email via read_skill or ack_skill) before calling local write tools.`;
+
 export interface BuildServerOptions {
   gate?: SkillGate;
   sessionId?: string;
   extraTools?: AgentTool[];
+  /** When true, exposes only local extraTools + read-only skill lookup (no CRM tools against a local snapshot). */
+  localOnly?: boolean;
 }
 
 export type GateSession = { gate: SkillGate; sessionId: string };
@@ -189,11 +195,19 @@ function inputOf(tool: AgentTool) {
   return input;
 }
 
+const LOCAL_SKILL_TOOL_NAMES = new Set(['list_skills', 'read_skill']);
+
 export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: BuildServerOptions): McpServer {
-  const server = new McpServer({ name: 'buildtrack', title: 'BuildTrack', version: SERVER_VERSION }, { instructions: INSTRUCTIONS });
+  const server = new McpServer(
+    { name: 'buildtrack', title: opts?.localOnly ? 'BuildTrack Local Companion' : 'BuildTrack', version: SERVER_VERSION },
+    { instructions: opts?.localOnly ? LOCAL_ONLY_INSTRUCTIONS : INSTRUCTIONS },
+  );
   const gate: GateSession | undefined = opts?.gate ? { gate: opts.gate, sessionId: opts.sessionId ?? 'default' } : undefined;
+  const baseTools = opts?.localOnly
+    ? kernelTools(ctx).filter((t) => LOCAL_SKILL_TOOL_NAMES.has(t.name))
+    : toolsFor(ctx);
   const tools: AgentTool[] = [
-    ...toolsFor(ctx),
+    ...baseTools,
     ...(gate ? [ackSkillTool(gate.gate, gate.sessionId)] : []),
     ...(opts?.extraTools ?? []),
   ];

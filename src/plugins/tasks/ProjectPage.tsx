@@ -10,7 +10,7 @@ import { RecordSections } from '../../components/RecordSections';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import { JOB_ROLES } from '../../data';
-import { isDesktop } from '../../desktop';
+import { useIsDesktop } from '../../useDesktop';
 import { useLookups } from '../../lookups';
 import { fmtDate } from '../../model';
 import { Breadcrumb, SmartBack } from '../../navigation';
@@ -35,7 +35,7 @@ function ProjectDetail({ project }: { project: Project }) {
   const [mailOpen, setMailOpen] = useState(false);
   const [linkPartyId, setLinkPartyId] = useState('');
   const [linkRole, setLinkRole] = useState('Contact');
-  const desktopApp = isDesktop();
+  const desktopApp = useIsDesktop();
 
   const job = project.jobId ? L.job.get(project.jobId) : undefined;
   const owner = project.ownerId ? L.team.get(project.ownerId) : undefined;

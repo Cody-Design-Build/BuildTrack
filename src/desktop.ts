@@ -338,6 +338,38 @@ export interface DesktopUpdateState {
   error: string | null;
 }
 
+export interface SyncedCompanySkill {
+  name: string;
+  dirName: string;
+  hash: string;
+  path: string;
+}
+
+export interface SkillsSyncSummary {
+  skillsDir: string;
+  written: number;
+  unchanged: number;
+  removed: number;
+  skippedConflicts: string[];
+  skills: SyncedCompanySkill[];
+  syncedAt: string;
+}
+
+export interface DesktopLocalSettings {
+  mirrorEnabled: boolean;
+  skillsSyncEnabled: boolean;
+  skillsDir: string;
+  lastSkillsSync: SkillsSyncSummary | null;
+  companionUrl: string | null;
+  runtimeMode: 'companion' | 'electron';
+}
+
+export interface UpdateLocalSettingsInput {
+  mirrorEnabled?: boolean;
+  skillsSyncEnabled?: boolean;
+  skillsDir?: string;
+}
+
 export type LocalFileKind = 'dir' | 'markdown' | 'image' | 'pdf' | 'text' | 'binary';
 
 export interface LocalFileRoot {
@@ -451,6 +483,10 @@ export interface DesktopBridge {
   checkDesktopUpdate?: () => Promise<DesktopUpdateState>;
   installDesktopUpdate?: () => Promise<DesktopUpdateState>;
   onDesktopUpdateState?: (listener: (state: DesktopUpdateState) => void) => () => void;
+  getLocalSettings?: () => Promise<DesktopLocalSettings>;
+  setLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings>;
+  syncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary>;
+  quitCompanion?: () => Promise<{ ok: true }>;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
   removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
@@ -503,6 +539,10 @@ export const DESKTOP_CHANNELS = {
   getDesktopUpdateState: 'buildtrack:get-desktop-update-state',
   checkDesktopUpdate: 'buildtrack:check-desktop-update',
   installDesktopUpdate: 'buildtrack:install-desktop-update',
+  getLocalSettings: 'buildtrack:get-local-settings',
+  setLocalSettings: 'buildtrack:set-local-settings',
+  syncSkillsNow: 'buildtrack:sync-skills-now',
+  quitCompanion: 'buildtrack:quit-companion',
   listLocalRoots: 'buildtrack:list-local-roots',
   pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
   removeLocalRoot: 'buildtrack:remove-local-root',
@@ -513,10 +553,41 @@ export const DESKTOP_CHANNELS = {
   revealLocalPath: 'buildtrack:reveal-local-path',
 } as const;
 
-export function desktop(): DesktopBridge | undefined {
+let activeCompanionBridge: DesktopBridge | undefined;
+const bridgeListeners = new Set<() => void>();
+
+export function setCompanionBridge(bridge: DesktopBridge | undefined): void {
+  if (activeCompanionBridge === bridge) return;
+  activeCompanionBridge = bridge;
+  for (const listener of bridgeListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore subscriber errors */
+    }
+  }
+}
+
+export function subscribeDesktopBridge(listener: () => void): () => void {
+  bridgeListeners.add(listener);
+  return () => {
+    bridgeListeners.delete(listener);
+  };
+}
+
+export function hasElectronPreloadBridge(): boolean {
   const bridge = (globalThis as { buildtrackDesktop?: unknown }).buildtrackDesktop;
-  if (!bridge || typeof bridge !== 'object') return undefined;
-  return bridge as DesktopBridge;
+  return Boolean(bridge && typeof bridge === 'object');
+}
+
+export function isCompanionMode(): boolean {
+  return !hasElectronPreloadBridge() && activeCompanionBridge !== undefined;
+}
+
+export function desktop(): DesktopBridge | undefined {
+  const preload = (globalThis as { buildtrackDesktop?: unknown }).buildtrackDesktop;
+  if (preload && typeof preload === 'object') return preload as DesktopBridge;
+  return activeCompanionBridge;
 }
 
 export function isDesktop(): boolean {

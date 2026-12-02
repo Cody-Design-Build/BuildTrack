@@ -26,12 +26,12 @@ import { Empty, SearchInput } from '../../components/Detail';
 import { Page, PageHeader } from '../../components/Layout';
 import {
   desktop,
-  isDesktop,
   type LocalDirListing,
   type LocalFileEntry,
   type LocalFilePreview,
   type LocalFileRoot,
 } from '../../desktop';
+import { useDesktopBridge } from '../../useDesktop';
 import { fileSize } from '../../files';
 import { fmtDate } from '../../model';
 import { useStore } from '../../store';
@@ -139,8 +139,8 @@ function DesktopUpdateRequiredState() {
 }
 
 export function LocalFilesPage() {
-  const bridge = desktop();
-  if (!isDesktop() || !bridge) return <DesktopOnlyState />;
+  const bridge = useDesktopBridge();
+  if (!bridge) return <DesktopOnlyState />;
   if (typeof bridge.listLocalRoots !== 'function' || typeof bridge.pickAndAddLocalRoot !== 'function') {
     return <DesktopUpdateRequiredState />;
   }

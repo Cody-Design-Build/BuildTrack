@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
-import { desktop, isDesktop, type MailSyncProgress } from '../desktop';
+import type { MailSyncProgress } from '../desktop';
+import { useDesktopBridge } from '../useDesktop';
 
 const TRIAGE_CHANGED_EVENT = 'buildtrack:triage-changed';
 
@@ -53,13 +54,15 @@ function activePhaseHeadline(progress: MailSyncProgress): string {
 }
 
 export function useMailSyncProgress(): MailSyncProgress {
+  const bridge = useDesktopBridge();
   const [progress, setProgress] = useState<MailSyncProgress>(IDLE_MAIL_SYNC_PROGRESS);
   const wasActiveRef = useRef(false);
 
   useEffect(() => {
-    if (!isDesktop()) return;
-    const bridge = desktop();
-    if (!bridge) return;
+    if (!bridge) {
+      setProgress(IDLE_MAIL_SYNC_PROGRESS);
+      return;
+    }
     let mounted = true;
 
     const applyProgress = (next: MailSyncProgress) => {
@@ -87,11 +90,9 @@ export function useMailSyncProgress(): MailSyncProgress {
       mounted = false;
       unsubscribe?.();
     };
-  }, []);
+  }, [bridge]);
 
   useEffect(() => {
-    if (!isDesktop()) return;
-    const bridge = desktop();
     if (
       !bridge ||
       !progress.active ||
@@ -120,7 +121,7 @@ export function useMailSyncProgress(): MailSyncProgress {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [progress.active]);
+  }, [bridge, progress.active]);
 
   return progress;
 }

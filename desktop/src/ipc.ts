@@ -13,6 +13,7 @@ import {
   type DesktopBridge,
   type DesktopGmailConfig,
   type DesktopImapConfig,
+  type DesktopLocalSettings,
   type DesktopMcpInfo,
   type DesktopStatus,
   type DesktopUpdateState,
@@ -46,9 +47,11 @@ import {
   type SendReplyResult,
   type SetGmailConfigInput,
   type SetGmailConfigResult,
+  type SkillsSyncSummary,
   type ThreadTriageStatus,
   type TriageResolution,
   type TriageStatus,
+  type UpdateLocalSettingsInput,
 } from '../../src/desktop';
 import type { LocalDb } from './db';
 import {
@@ -126,6 +129,10 @@ export interface CreateIpcOptions {
   onGetDesktopUpdateState?: () => Promise<DesktopUpdateState> | DesktopUpdateState;
   onCheckDesktopUpdate?: () => Promise<DesktopUpdateState>;
   onInstallDesktopUpdate?: () => Promise<DesktopUpdateState>;
+  onGetLocalSettings?: () => Promise<DesktopLocalSettings> | DesktopLocalSettings;
+  onSetLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings> | DesktopLocalSettings;
+  onSyncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary> | SkillsSyncSummary;
+  onQuitCompanion?: () => Promise<void> | void;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
   onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -810,6 +817,59 @@ export function createIpcHandlers(
         throw new Error('Desktop update installation is not configured in this desktop runtime.');
       }
       return await hooks.onInstallDesktopUpdate();
+    },
+
+    async getLocalSettings(): Promise<DesktopLocalSettings> {
+      if (hooks?.onGetLocalSettings) {
+        return await hooks.onGetLocalSettings();
+      }
+      return {
+        mirrorEnabled: false,
+        skillsSyncEnabled: true,
+        skillsDir: '',
+        lastSkillsSync: null,
+        companionUrl: null,
+        runtimeMode: 'electron',
+      };
+    },
+
+    async setLocalSettings(rawPatch: unknown): Promise<DesktopLocalSettings> {
+      const obj = assertPlainObject(rawPatch, 'settings');
+      const patch: UpdateLocalSettingsInput = {};
+      if (obj.mirrorEnabled !== undefined) {
+        if (typeof obj.mirrorEnabled !== 'boolean') {
+          throw new IpcValidationError('mirrorEnabled must be a boolean');
+        }
+        patch.mirrorEnabled = obj.mirrorEnabled;
+      }
+      if (obj.skillsSyncEnabled !== undefined) {
+        if (typeof obj.skillsSyncEnabled !== 'boolean') {
+          throw new IpcValidationError('skillsSyncEnabled must be a boolean');
+        }
+        patch.skillsSyncEnabled = obj.skillsSyncEnabled;
+      }
+      if (obj.skillsDir !== undefined) {
+        patch.skillsDir = parseWorkspacePath(obj.skillsDir);
+      }
+      if (!hooks?.onSetLocalSettings) {
+        throw new Error('Local settings are not configured in this desktop runtime.');
+      }
+      return await hooks.onSetLocalSettings(patch);
+    },
+
+    async syncSkillsNow(rawSnapshot: unknown): Promise<SkillsSyncSummary> {
+      const snapshot = parseDbSnapshotInput(rawSnapshot);
+      if (!hooks?.onSyncSkillsNow) {
+        throw new Error('Skills sync is not configured in this desktop runtime.');
+      }
+      return await hooks.onSyncSkillsNow(snapshot);
+    },
+
+    async quitCompanion(): Promise<{ ok: true }> {
+      if (hooks?.onQuitCompanion) {
+        await hooks.onQuitCompanion();
+      }
+      return { ok: true };
     },
 
     async listLocalRoots(): Promise<LocalFileRoot[]> {

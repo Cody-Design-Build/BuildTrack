@@ -21,6 +21,7 @@ export interface LocalMcpServerOptions {
   loadContext: () => Promise<AgentContext>;
   gate?: SkillGate;
   extraTools?: () => AgentTool[];
+  localOnly?: boolean;
 }
 
 export interface LocalMcpServerHandle {
@@ -195,7 +196,7 @@ export async function startLocalMcpServer(opts: LocalMcpServerOptions): Promise<
       const extraTools = opts.extraTools?.();
       const says = clientSaysFromHeaders(headers);
       const handler = createMcpHandler(
-        () => buildServer(ctx, says, { gate, sessionId, extraTools }),
+        () => buildServer(ctx, says, { gate, sessionId, extraTools, localOnly: opts.localOnly }),
         { onerror: (e) => console.error('[local-mcp]', e.message) },
       );
 

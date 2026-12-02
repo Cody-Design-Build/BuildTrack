@@ -18,13 +18,13 @@ import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import {
   desktop,
-  isDesktop,
   type LocalMailMessage,
   type LocalMailRule,
   type LocalMailThread,
   type LocalThreadLink,
   type LocalTriageItem,
 } from '../../desktop';
+import { useIsDesktop } from '../../useDesktop';
 import { fmtDate, plural } from '../../model';
 import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
@@ -101,7 +101,7 @@ function DesktopOnlyEmptyState() {
 }
 
 export default function TriagePage() {
-  if (!isDesktop()) return <DesktopOnlyEmptyState />;
+  if (!useIsDesktop()) return <DesktopOnlyEmptyState />;
   return <DesktopTriageWorkspace />;
 }
 

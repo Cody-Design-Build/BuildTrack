@@ -22,14 +22,16 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
-  desktop,
-  isDesktop,
+  type DesktopBridge,
   type DesktopGmailConfig,
   type DesktopImapConfig,
+  type DesktopLocalSettings,
   type DesktopMcpInfo,
   type MailProviderPreset,
   type MirrorSyncNowResult,
+  type SkillsSyncSummary,
 } from '../desktop';
+import { useDesktopBridge } from '../useDesktop';
 import { useStore } from '../store';
 import { Field } from '../components/Forms';
 import { MailSyncProgressCard, useMailSyncProgress } from '../components/MailSyncStatus';
@@ -192,8 +194,7 @@ function WebDesktopInstall() {
   );
 }
 
-function DesktopRuntimeSettings() {
-  const bridge = desktop()!;
+function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
   const { db } = useStore();
   const { copiedKey, copyText } = useCopyState();
   const mailProgress = useMailSyncProgress();
@@ -227,7 +228,13 @@ function DesktopRuntimeSettings() {
   const imapSyncing = imapAction === 'sync' || mailProgress.active;
   const gmailSyncing = gmailAction === 'sync' || mailProgress.active;
 
-  // Mirror state
+  // Company Skills Sync & Mirror state
+  const [localSettings, setLocalSettings] = useState<DesktopLocalSettings | null>(null);
+  const [skillsDir, setSkillsDir] = useState('');
+  const [skillsBusy, setSkillsBusy] = useState(false);
+  const [lastSkills, setLastSkills] = useState<SkillsSyncSummary | null>(null);
+  const [skillsNotice, setSkillsNotice] = useState<Notice | null>(null);
+
   const [workspacePath, setWorkspacePath] = useState('');
   const [mirrorBusy, setMirrorBusy] = useState(false);
   const [lastMirror, setLastMirror] = useState<MirrorSyncNowResult | null>(null);
@@ -238,11 +245,12 @@ function DesktopRuntimeSettings() {
   const [showToken, setShowToken] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [mcpInfo, imapInfo, gmailInfo, wsPath] = await Promise.all([
+    const [mcpInfo, imapInfo, gmailInfo, wsPath, settingsInfo] = await Promise.all([
       bridge.getMcpInfo().catch(() => ({ running: false, url: null, token: null, port: null })),
       bridge.getImapConfig().catch(() => null),
       bridge.getGmailConfig().catch(() => null),
       bridge.getWorkspacePath().catch(() => null),
+      bridge.getLocalSettings?.().catch(() => null) ?? Promise.resolve(null),
     ]);
     setMcp(mcpInfo);
     if (imapInfo) {
@@ -266,6 +274,11 @@ function DesktopRuntimeSettings() {
       if (gmailInfo.connectedEmail) setOauthOpen(true);
     }
     if (wsPath) setWorkspacePath(wsPath);
+    if (settingsInfo) {
+      setLocalSettings(settingsInfo);
+      setSkillsDir(settingsInfo.skillsDir);
+      if (settingsInfo.lastSkillsSync) setLastSkills(settingsInfo.lastSkillsSync);
+    }
   }, [bridge]);
 
   useEffect(() => {
@@ -1002,10 +1015,159 @@ function DesktopRuntimeSettings() {
       </section>
 
       <SettingsCard
-        title="Local Mirror (~/BuildTrack/)"
-        note="BuildTrack Desktop keeps an incremental read-only Markdown projection of jobs, projects, contacts, and active skills in this folder so local agents can search them directly."
+        title="Company Skills on This Computer (~/.agents/skills/)"
+        note="Automatically keeps your company's BuildTrack skills (from Settings → Agents) synced onto this machine so Hermes, Claude Code, and Codex follow company procedures. Only manages BuildTrack skills — never touches your personal skills."
       >
         <div className="space-y-3">
+          {bridge.setLocalSettings && (
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={localSettings?.skillsSyncEnabled ?? true}
+                disabled={skillsBusy}
+                onChange={async (e) => {
+                  const enabled = e.target.checked;
+                  setSkillsBusy(true);
+                  setSkillsNotice(null);
+                  try {
+                    const updated = await bridge.setLocalSettings!({ skillsSyncEnabled: enabled });
+                    setLocalSettings(updated);
+                    if (updated.lastSkillsSync) setLastSkills(updated.lastSkillsSync);
+                    setSkillsNotice({
+                      kind: 'ok',
+                      text: enabled
+                        ? `Automatic company skills sync turned on (${updated.skillsDir}).`
+                        : 'Automatic company skills sync paused.',
+                    });
+                  } catch (err) {
+                    setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+                  } finally {
+                    setSkillsBusy(false);
+                  }
+                }}
+              />
+              Auto-sync company skills to this computer
+            </label>
+          )}
+
+          <Field label="Local skills folder">
+            <input
+              value={skillsDir}
+              onChange={(e) => setSkillsDir(e.target.value)}
+              placeholder="/home/you/.agents/skills"
+              spellCheck={false}
+              className="font-mono text-xs"
+            />
+          </Field>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs text-muted-foreground">
+              {lastSkills
+                ? `Synced ${lastSkills.skills.length} company skills (${lastSkills.written} updated · ${lastSkills.unchanged} unchanged${lastSkills.removed ? ` · ${lastSkills.removed} removed` : ''})`
+                : 'Company skills update automatically whenever Settings → Agents changes.'}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {bridge.setLocalSettings && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={skillsBusy || !skillsDir.trim()}
+                  onClick={async () => {
+                    setSkillsBusy(true);
+                    setSkillsNotice(null);
+                    try {
+                      const updated = await bridge.setLocalSettings!({ skillsDir: skillsDir.trim() });
+                      setLocalSettings(updated);
+                      setSkillsDir(updated.skillsDir);
+                      setSkillsNotice({ kind: 'ok', text: `Saved skills folder: ${updated.skillsDir}` });
+                    } catch (err) {
+                      setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+                    } finally {
+                      setSkillsBusy(false);
+                    }
+                  }}
+                >
+                  Save
+                </button>
+              )}
+              {bridge.syncSkillsNow && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={skillsBusy}
+                  onClick={async () => {
+                    setSkillsBusy(true);
+                    setSkillsNotice(null);
+                    try {
+                      const res = await bridge.syncSkillsNow!({ db });
+                      setLastSkills(res);
+                      setSkillsNotice({
+                        kind: 'ok',
+                        text: `Synced ${res.skills.length} company skills into ${res.skillsDir}.`,
+                      });
+                    } catch (err) {
+                      setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+                    } finally {
+                      setSkillsBusy(false);
+                    }
+                  }}
+                >
+                  <FolderSync className="size-4" />
+                  Sync skills now
+                </button>
+              )}
+            </div>
+          </div>
+
+          {skillsNotice && (
+            <p
+              role="status"
+              className={cn(
+                'text-sm',
+                skillsNotice.kind === 'error' ? 'text-destructive' : 'text-[var(--success-strong)]',
+              )}
+            >
+              {skillsNotice.text}
+            </p>
+          )}
+        </div>
+      </SettingsCard>
+
+      <SettingsCard
+        title="Optional: Offline Markdown Job Mirror (~/BuildTrack/)"
+        note="Off by default so agents always read live job data from BuildTrack's hosted MCP server instead of stale local snapshots. Turn this on only if you want a local read-only Markdown copy of jobs and contacts."
+      >
+        <div className="space-y-3">
+          {bridge.setLocalSettings && (
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={localSettings?.mirrorEnabled ?? false}
+                disabled={mirrorBusy}
+                onChange={async (e) => {
+                  const enabled = e.target.checked;
+                  setMirrorBusy(true);
+                  setMirrorNotice(null);
+                  try {
+                    const updated = await bridge.setLocalSettings!({ mirrorEnabled: enabled });
+                    setLocalSettings(updated);
+                    setMirrorNotice({
+                      kind: 'ok',
+                      text: enabled
+                        ? 'Background Markdown job mirror enabled.'
+                        : 'Background Markdown job mirror turned off (agents will use live server MCP).',
+                    });
+                  } catch (err) {
+                    setMirrorNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+                  } finally {
+                    setMirrorBusy(false);
+                  }
+                }}
+              />
+              Enable automatic background Markdown job mirror
+            </label>
+          )}
+
           <Field label="Workspace folder path">
             <input
               value={workspacePath}
@@ -1020,7 +1182,9 @@ function DesktopRuntimeSettings() {
             <div className="text-xs text-muted-foreground">
               {lastMirror
                 ? `Last sync: ${lastMirror.written} written · ${lastMirror.unchanged} unchanged${lastMirror.removed ? ` · ${lastMirror.removed} removed` : ''}`
-                : 'Changes sync automatically within ~1.5 seconds.'}
+                : localSettings?.mirrorEnabled
+                  ? 'Changes mirror automatically within ~1.5 seconds.'
+                  : 'Automatic mirroring is off (manual one-off sync still works).'}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1033,7 +1197,7 @@ function DesktopRuntimeSettings() {
               </button>
               <button
                 type="button"
-                className="btn primary"
+                className="btn"
                 disabled={mirrorBusy || !workspacePath.trim()}
                 onClick={handleSyncMirror}
               >
@@ -1058,8 +1222,8 @@ function DesktopRuntimeSettings() {
       </SettingsCard>
 
       <SettingsCard
-        title="Local MCP Server (Hermes, Claude Code, Codex)"
-        note="Bound strictly to 127.0.0.1 with a local bearer token stored in mode 0600. Exposes BuildTrack tools plus private local mail triage tools gated on your skills."
+        title="Local MCP Server — Private Mail & Triage (127.0.0.1)"
+        note="Bound strictly to 127.0.0.1 with a local bearer token stored in mode 0600. Exposes private local email & triage tools only — live BuildTrack CRM reads and writes go through the hosted /mcp server so agents never act on stale snapshots."
       >
         {mcp?.running && mcp.url ? (
           <div className="space-y-3 text-sm">
@@ -1168,6 +1332,7 @@ function DesktopRuntimeSettings() {
 }
 
 export function DesktopSettings() {
-  if (!isDesktop()) return <WebDesktopInstall />;
-  return <DesktopRuntimeSettings />;
+  const bridge = useDesktopBridge();
+  if (!bridge) return <WebDesktopInstall />;
+  return <DesktopRuntimeSettings bridge={bridge} />;
 }

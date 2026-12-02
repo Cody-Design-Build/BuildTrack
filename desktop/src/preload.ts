@@ -18,6 +18,7 @@ import {
   type SendReplyInput,
   type SetGmailConfigInput,
   type TriageResolution,
+  type UpdateLocalSettingsInput,
 } from '../../src/desktop';
 
 const bridge: DesktopBridge = {
@@ -89,6 +90,12 @@ const bridge: DesktopBridge = {
       ipcRenderer.removeListener('desktop:updateState', handler);
     };
   },
+  getLocalSettings: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getLocalSettings),
+  setLocalSettings: (patch: UpdateLocalSettingsInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.setLocalSettings, patch),
+  syncSkillsNow: (snapshot: DbSnapshotInput) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.syncSkillsNow, snapshot),
+  quitCompanion: () => ipcRenderer.invoke(DESKTOP_CHANNELS.quitCompanion),
   listLocalRoots: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalRoots),
   pickAndAddLocalRoot: () => ipcRenderer.invoke(DESKTOP_CHANNELS.pickAndAddLocalRoot),
   removeLocalRoot: (rootId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.removeLocalRoot, rootId),

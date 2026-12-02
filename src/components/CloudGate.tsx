@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { LogOut } from 'lucide-react';
 import { LogoMark } from './LogoMark';
 import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, TEAM_DOMAIN } from '../cloud';
-import { desktop, isDesktop } from '../desktop';
+import { desktop, hasElectronPreloadBridge } from '../desktop';
 import { KEY, fromCloud, withTeamMember } from '../store';
 import { seed } from '../seed';
 import type { Db } from '../data';
@@ -195,13 +195,15 @@ function SignIn() {
     return p.get('error_description')?.replace(/\+/g, ' ') ?? '';
   });
 
-  const inDesktop = isDesktop();
+  // Only the standalone Electron window needs loopback browser OAuth handoff; normal browsers
+  // (including Chrome/Arc paired with Local Companion) use native web Google Sign-In directly.
+  const inElectronWindow = hasElectronPreloadBridge();
   const bridge = desktop();
   const hasDesktopAuthHandoff = Boolean(bridge?.beginAuthHandoff && bridge?.finishAuthHandoff);
-  const legacyDesktop = inDesktop && !hasDesktopAuthHandoff;
+  const legacyDesktop = inElectronWindow && !hasDesktopAuthHandoff;
 
   const signInWithGoogle = async () => {
-    if (!inDesktop) {
+    if (!inElectronWindow) {
       signInWeb();
       return;
     }
