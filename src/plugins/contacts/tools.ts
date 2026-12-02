@@ -1,9 +1,20 @@
 // Agent tools for people and accounts (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { defineTool, find, refuseIf, type PluginTools } from '../../agent/sdk';
-import { ACCOUNT_TYPES } from '../../data';
+import { ACCOUNT_TYPES, PAYMENT_METHODS, TAX_ID_TYPES } from '../../data';
 import { buildAccount, buildPerson, putAccount, putPerson, whyNotAccountName } from '../../contacts';
 import base from './base';
+
+const complianceInput = {
+  licenseNumber: z.string().optional().describe('Contractor license number (e.g. CSLB Lic. #)'),
+  preferredPaymentMethod: z.enum(PAYMENT_METHODS).optional().describe(`Preferred payout method: ${PAYMENT_METHODS.join(', ')}`),
+  taxIdType: z.enum(TAX_ID_TYPES).optional().describe('Tax ID type: EIN or SSN'),
+  taxId: z.string().optional().describe('Tax ID number (EIN or SSN)'),
+  bankRoutingNumber: z.string().optional().describe('ACH/direct-deposit routing number'),
+  bankAccountNumber: z.string().optional().describe('ACH/direct-deposit account number'),
+  w9OnFile: z.boolean().optional().describe('Whether a signed W-9 is on file'),
+  insuranceExpiry: z.string().optional().describe('COI / insurance expiry date (yyyy-mm-dd)'),
+};
 
 export default {
   plugin: base.id,
@@ -20,11 +31,52 @@ export default {
         address: z.string().optional(),
         trade: z.string().optional().describe('For subcontractors and suppliers, e.g. "Tile"'),
         notes: z.string().optional(),
+        ...complianceInput,
       }),
       writes: true,
       run: async (ctx, a) => {
         refuseIf(whyNotAccountName(ctx.db, a.name));
         const acc = buildAccount(ctx.db, a);
+        await ctx.save(putAccount(ctx.db, acc));
+        return acc;
+      },
+    }),
+    defineTool({
+      name: 'update_account',
+      title: 'Update a company or household',
+      description: 'Updates contact, trade, payment, tax, or compliance fields on an existing account. Only fields passed are changed; pass an empty string to clear an optional text field.',
+      input: z.object({
+        id: z.string().min(1).describe('Account id'),
+        name: z.string().min(1).optional(),
+        types: z.array(z.string()).min(1).optional(),
+        email: z.string().optional(),
+        phone: z.string().optional(),
+        address: z.string().optional(),
+        trade: z.string().optional(),
+        notes: z.string().optional(),
+        licenseNumber: z.string().optional(),
+        preferredPaymentMethod: z.union([z.enum(PAYMENT_METHODS), z.literal('')]).optional(),
+        taxIdType: z.union([z.enum(TAX_ID_TYPES), z.literal('')]).optional(),
+        taxId: z.string().optional(),
+        bankRoutingNumber: z.string().optional(),
+        bankAccountNumber: z.string().optional(),
+        w9OnFile: z.boolean().optional(),
+        insuranceExpiry: z.string().optional(),
+      }),
+      writes: true,
+      run: async (ctx, a) => {
+        const existing = find(ctx.db.accounts, a.id, 'account');
+        const nextName = a.name ?? existing.name;
+        refuseIf(whyNotAccountName(ctx.db, nextName, existing.id));
+        const acc = buildAccount(
+          ctx.db,
+          {
+            ...a,
+            name: nextName,
+            types: a.types ?? existing.types,
+          },
+          existing,
+        );
         await ctx.save(putAccount(ctx.db, acc));
         return acc;
       },

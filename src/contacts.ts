@@ -1,27 +1,116 @@
 // People and accounts: built, checked and saved the same way by the contact forms
 // (src/components/Forms.tsx) and agents' tools (src/plugins/contacts/tools.ts). Kernel code, like
 // the forms, because several plugins open them. Pure: no React or browser, so the agent server runs it.
-import type { Account, Db, Membership, Person } from './data';
+import { PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Membership, type PaymentMethod, type Person, type TaxIdType } from './data';
 import { colorFor, uid } from './model';
 
 /** Colours new accounts take in turn. */
 export const ACCOUNT_COLORS = ['#0284c7', '#d97706', '#16a34a', '#c026d3', '#e11d48', '#ea580c', '#7c3aed', '#0d9488'];
 
-export type AccountFields = Pick<Account, 'name' | 'types'> & Partial<Pick<Account, 'phone' | 'email' | 'address' | 'notes' | 'trade'>>;
+const VENDOR_TYPES = new Set(['vendor', 'subcontractor', 'supplier']);
+
+export const isVendorAccount = (account: Pick<Account, 'types'>): boolean =>
+  account.types.some((t) => VENDOR_TYPES.has(t.trim().toLowerCase()));
+
+export function hasAccountComplianceData(account: Partial<Account>): boolean {
+  return Boolean(
+    account.licenseNumber ||
+      account.preferredPaymentMethod ||
+      account.taxIdType ||
+      account.taxId ||
+      account.bankRoutingNumber ||
+      account.bankAccountNumber ||
+      typeof account.w9OnFile === 'boolean' ||
+      account.insuranceExpiry,
+  );
+}
+
+/** Masks sensitive numbers like EIN/SSN or bank account/routing numbers, keeping the last 4 digits visible. */
+export function maskSensitiveNumber(value: string | undefined, visibleTail = 4): string {
+  const clean = (value ?? '').trim();
+  if (!clean) return '';
+  if (clean.length <= visibleTail) return '•'.repeat(clean.length);
+  return `${'•'.repeat(Math.min(8, Math.max(4, clean.length - visibleTail)))}${clean.slice(-visibleTail)}`;
+}
+
+function cleanOptionalText(next: string | undefined, fallback: string | undefined): string | undefined {
+  if (next === undefined) return fallback;
+  const trimmed = next.trim();
+  return trimmed || undefined;
+}
+
+function cleanPaymentMethod(
+  next: PaymentMethod | '' | undefined,
+  fallback: PaymentMethod | undefined,
+): PaymentMethod | undefined {
+  if (next === undefined) return fallback;
+  if (next === '') return undefined;
+  return (PAYMENT_METHODS as readonly string[]).includes(next) ? next : fallback;
+}
+
+function cleanTaxIdType(
+  next: TaxIdType | '' | undefined,
+  fallback: TaxIdType | undefined,
+): TaxIdType | undefined {
+  if (next === undefined) return fallback;
+  if (next === '') return undefined;
+  return (TAX_ID_TYPES as readonly string[]).includes(next) ? next : fallback;
+}
+
+export type AccountFields = Pick<Account, 'name' | 'types'> &
+  Partial<
+    Pick<
+      Account,
+      | 'phone'
+      | 'email'
+      | 'address'
+      | 'notes'
+      | 'trade'
+      | 'licenseNumber'
+      | 'taxId'
+      | 'bankRoutingNumber'
+      | 'bankAccountNumber'
+      | 'w9OnFile'
+      | 'insuranceExpiry'
+    >
+  > & {
+    preferredPaymentMethod?: PaymentMethod | '';
+    taxIdType?: TaxIdType | '';
+  };
 
 /** A new account (`account` left out) or `account` with these changes. A new one takes the next colour. */
 export function buildAccount(db: Db, f: AccountFields, account?: Account): Account {
-  return {
+  const next: Account = {
     id: account?.id ?? uid('a'),
     name: f.name.trim(),
     types: f.types,
-    phone: f.phone ?? '',
-    email: f.email ?? '',
-    address: f.address ?? '',
-    notes: f.notes ?? '',
-    trade: f.trade?.trim() || undefined,
+    phone: f.phone !== undefined ? f.phone : (account?.phone ?? ''),
+    email: f.email !== undefined ? f.email : (account?.email ?? ''),
+    address: f.address !== undefined ? f.address : (account?.address ?? ''),
+    notes: f.notes !== undefined ? f.notes : (account?.notes ?? ''),
+    trade: cleanOptionalText(f.trade, account?.trade),
     color: account?.color ?? ACCOUNT_COLORS[db.accounts.length % ACCOUNT_COLORS.length],
   };
+
+  const licenseNumber = cleanOptionalText(f.licenseNumber, account?.licenseNumber);
+  const preferredPaymentMethod = cleanPaymentMethod(f.preferredPaymentMethod, account?.preferredPaymentMethod);
+  const taxIdType = cleanTaxIdType(f.taxIdType, account?.taxIdType);
+  const taxId = cleanOptionalText(f.taxId, account?.taxId);
+  const bankRoutingNumber = cleanOptionalText(f.bankRoutingNumber, account?.bankRoutingNumber);
+  const bankAccountNumber = cleanOptionalText(f.bankAccountNumber, account?.bankAccountNumber);
+  const w9OnFile = f.w9OnFile !== undefined ? f.w9OnFile : account?.w9OnFile;
+  const insuranceExpiry = cleanOptionalText(f.insuranceExpiry, account?.insuranceExpiry);
+
+  if (licenseNumber !== undefined) next.licenseNumber = licenseNumber;
+  if (preferredPaymentMethod !== undefined) next.preferredPaymentMethod = preferredPaymentMethod;
+  if (taxIdType !== undefined) next.taxIdType = taxIdType;
+  if (taxId !== undefined) next.taxId = taxId;
+  if (bankRoutingNumber !== undefined) next.bankRoutingNumber = bankRoutingNumber;
+  if (bankAccountNumber !== undefined) next.bankAccountNumber = bankAccountNumber;
+  if (w9OnFile !== undefined) next.w9OnFile = w9OnFile;
+  if (insuranceExpiry !== undefined) next.insuranceExpiry = insuranceExpiry;
+
+  return next;
 }
 
 /** Why an account can't be saved with this name ('' when it can): it needs one, and no other account may have it. */
