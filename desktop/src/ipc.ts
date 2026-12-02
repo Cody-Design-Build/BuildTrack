@@ -118,6 +118,10 @@ export interface CreateIpcOptions {
   onPushDbSnapshot?: (snapshot: DbSnapshotInput) => Promise<{ ok: true }>;
   onBeginAuthHandoff?: () => Promise<DesktopAuthHandoffStart> | DesktopAuthHandoffStart;
   onFinishAuthHandoff?: (input: DesktopAuthHandoffInput) => Promise<DesktopAuthHandoffResult>;
+  onCancelAuthHandoff?: () => Promise<void> | void;
+  onAuthStorageGet?: (key: string) => Promise<string | null> | string | null;
+  onAuthStorageSet?: (key: string, value: string) => Promise<void> | void;
+  onAuthStorageRemove?: (key: string) => Promise<void> | void;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
   onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -725,6 +729,50 @@ export function createIpcHandlers(
       return await hooks.onFinishAuthHandoff(input);
     },
 
+    async cancelAuthHandoff(): Promise<{ ok: true }> {
+      if (hooks?.onCancelAuthHandoff) {
+        await hooks.onCancelAuthHandoff();
+      }
+      return { ok: true };
+    },
+
+    async authStorageGet(rawKey: unknown): Promise<string | null> {
+      const key = assertNonEmptyString(rawKey, 'key');
+      if (key.length > 256) {
+        throw new IpcValidationError('key must be at most 256 characters');
+      }
+      if (!hooks?.onAuthStorageGet) return null;
+      return await hooks.onAuthStorageGet(key);
+    },
+
+    async authStorageSet(rawKey: unknown, rawValue: unknown): Promise<{ ok: true }> {
+      const key = assertNonEmptyString(rawKey, 'key');
+      if (key.length > 256) {
+        throw new IpcValidationError('key must be at most 256 characters');
+      }
+      if (typeof rawValue !== 'string') {
+        throw new IpcValidationError('value must be a string');
+      }
+      if (Buffer.byteLength(rawValue, 'utf8') > 64 * 1024) {
+        throw new IpcValidationError('value exceeds maximum size of 65536 bytes');
+      }
+      if (hooks?.onAuthStorageSet) {
+        await hooks.onAuthStorageSet(key, rawValue);
+      }
+      return { ok: true };
+    },
+
+    async authStorageRemove(rawKey: unknown): Promise<{ ok: true }> {
+      const key = assertNonEmptyString(rawKey, 'key');
+      if (key.length > 256) {
+        throw new IpcValidationError('key must be at most 256 characters');
+      }
+      if (hooks?.onAuthStorageRemove) {
+        await hooks.onAuthStorageRemove(key);
+      }
+      return { ok: true };
+    },
+
     async listLocalRoots(): Promise<LocalFileRoot[]> {
       const watched = parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY));
       const mirrorHidden = db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1';
@@ -745,22 +793,22 @@ export function createIpcHandlers(
       if (!picked) {
         return { canceled: true, roots: await getRoots() };
       }
-      const normalized = normalize(picked.trim());
-      if (!isAbsolute(normalized) || normalized.includes('\0')) {
+      const trimmed = picked.trim();
+      if (!isAbsolute(trimmed) || trimmed.includes('\0')) {
         throw new IpcValidationError('Selected folder must be an absolute path');
       }
+      const { basename, resolve: resolvePath } = await import('node:path');
+      const { watchedRootId } = await import('./local-files');
+      const abs = resolvePath(trimmed);
       const ws = db.getSetting(WORKSPACE_PATH_KEY);
-      if (ws && normalize(ws) === normalized) {
+      if (ws && resolvePath(ws.trim()) === abs) {
         db.setSetting(LOCAL_MIRROR_HIDDEN_KEY, '0');
         const roots = await getRoots();
         return { canceled: false, root: roots.find((r) => r.id === 'mirror'), roots };
       }
       const existing = parseWatchedRoots(db.getSetting(LOCAL_FILE_ROOTS_KEY));
-      const already = existing.find((r) => normalize(r.path) === normalized);
+      const already = existing.find((r) => resolvePath(r.path) === abs);
       if (!already) {
-        const { basename, resolve: resolvePath } = await import('node:path');
-        const { watchedRootId } = await import('./local-files');
-        const abs = resolvePath(normalized);
         existing.push({
           id: watchedRootId(abs),
           label: basename(abs) || abs,
@@ -769,7 +817,7 @@ export function createIpcHandlers(
         db.setSetting(LOCAL_FILE_ROOTS_KEY, JSON.stringify(existing));
       }
       const roots = await getRoots();
-      const root = roots.find((r) => normalize(r.path) === normalized);
+      const root = roots.find((r) => resolvePath(r.path) === abs);
       return { canceled: false, root, roots };
     },
 

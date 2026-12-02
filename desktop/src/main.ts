@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,6 +20,7 @@ import { PLUGIN_BASES } from '../../src/plugins/bases';
 import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
 import { startAuthHandoffServer, type AuthHandoffServerHandle } from './auth-handoff';
+import { createAuthSessionStore } from './auth-storage';
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
@@ -178,6 +179,14 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.finishAuthHandoff, (_event, input) =>
     handlers.finishAuthHandoff(input),
   );
+  ipcMain.handle(DESKTOP_CHANNELS.cancelAuthHandoff, () => handlers.cancelAuthHandoff());
+  ipcMain.handle(DESKTOP_CHANNELS.authStorageGet, (_event, key) => handlers.authStorageGet(key));
+  ipcMain.handle(DESKTOP_CHANNELS.authStorageSet, (_event, key, value) =>
+    handlers.authStorageSet(key, value),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.authStorageRemove, (_event, key) =>
+    handlers.authStorageRemove(key),
+  );
   ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
   ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
   ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
@@ -246,6 +255,13 @@ function createMainWindow(): BrowserWindow {
   }
 
   mainWindow = win;
+  win.on('close', () => {
+    try {
+      session.defaultSession.flushStorageData();
+    } catch {
+      /* ignore */
+    }
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -303,6 +319,14 @@ app.whenReady().then(async () => {
     join(userData, 'imap-credentials.json'),
     cryptoAdapter,
   );
+  const authSessionStore = createAuthSessionStore(join(userData, 'auth-session.json'));
+  const flushBrowserStorage = (): void => {
+    try {
+      session.defaultSession.flushStorageData();
+    } catch {
+      /* ignore */
+    }
+  };
 
   let latestDb: Db = seed();
   let cachedProvider: MailProvider | undefined;
@@ -931,16 +955,38 @@ app.whenReady().then(async () => {
       }
     },
 
+    async onCancelAuthHandoff() {
+      if (activeAuthHandoff) {
+        const handoffToClose = activeAuthHandoff;
+        activeAuthHandoff = null;
+        await handoffToClose.close().catch(() => {});
+      }
+    },
+
+    onAuthStorageGet(key) {
+      return authSessionStore.getItem(key);
+    },
+
+    onAuthStorageSet(key, value) {
+      authSessionStore.setItem(key, value);
+      flushBrowserStorage();
+    },
+
+    onAuthStorageRemove(key) {
+      authSessionStore.removeItem(key);
+      flushBrowserStorage();
+    },
+
     async onPickLocalFolder() {
       const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
       const res = parent
         ? await dialog.showOpenDialog(parent, {
             title: 'Choose a folder to watch in BuildTrack Local Files',
-            properties: ['openDirectory'],
+            properties: ['openDirectory', 'createDirectory'],
           })
         : await dialog.showOpenDialog({
             title: 'Choose a folder to watch in BuildTrack Local Files',
-            properties: ['openDirectory'],
+            properties: ['openDirectory', 'createDirectory'],
           });
       if (res.canceled || res.filePaths.length === 0) return null;
       return res.filePaths[0];
@@ -983,6 +1029,11 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  try {
+    session.defaultSession.flushStorageData();
+  } catch {
+    /* ignore */
+  }
   if (mailSyncTimer) {
     clearInterval(mailSyncTimer);
     mailSyncTimer = null;
