@@ -7,7 +7,7 @@ import { Empty, Row, Section } from '../../components/Detail';
 import { RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
 import { Pill } from '../../components/Status';
-import { isDesktop } from '../../desktop';
+import { useIsDesktop } from '../../useDesktop';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
@@ -40,7 +40,7 @@ export function JobTaskButton({ job }: { job: Job }) {
 
 export function JobMailButton({ job }: { job: Job }) {
   const [open, setOpen] = useState(false);
-  if (!isDesktop()) return null;
+  if (!useIsDesktop()) return null;
   return (
     <>
       <button type="button" className="btn" onClick={() => setOpen(true)}>
@@ -84,7 +84,7 @@ export function PartyMailButton({ partyId }: { partyId: string }) {
   const { db } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [open, setOpen] = useState(false);
-  if (!isDesktop()) return null;
+  if (!useIsDesktop()) return null;
   const collection = db.people.some((p) => p.id === partyId) ? 'people' : 'accounts';
   const title = L.party.get(partyId)?.name ?? 'Contact';
   return (

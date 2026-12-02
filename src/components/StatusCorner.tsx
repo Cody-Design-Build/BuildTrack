@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { Download, Globe, Laptop, Loader2, RefreshCw } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
-import { desktop, isDesktop, type DesktopUpdateState } from '../desktop';
+import { isCompanionMode, type DesktopBridge, type DesktopUpdateState } from '../desktop';
+import { useDesktopBridge } from '../useDesktop';
 import { cn } from '@/lib/utils';
 import { DEMO } from '../demo';
 import { DemoLinks } from './DemoNotice';
@@ -61,12 +62,14 @@ function useUpdateAvailable() {
   return available;
 }
 
-/** Tracks BuildTrack Desktop's in-app release updater when supported by the installed binary. */
-function useDesktopUpdateState(): DesktopUpdateState | null {
+/** Tracks BuildTrack Desktop/Companion's in-app release updater when supported by the installed binary. */
+function useDesktopUpdateState(bridge: DesktopBridge | undefined): DesktopUpdateState | null {
   const [state, setState] = useState<DesktopUpdateState | null>(null);
   useEffect(() => {
-    const bridge = desktop();
-    if (!bridge?.getDesktopUpdateState) return;
+    if (!bridge?.getDesktopUpdateState) {
+      setState(null);
+      return;
+    }
     let stop = false;
     void bridge
       .getDesktopUpdateState()
@@ -81,19 +84,20 @@ function useDesktopUpdateState(): DesktopUpdateState | null {
       stop = true;
       unsubscribe?.();
     };
-  }, []);
+  }, [bridge]);
   return state;
 }
 
 export function StatusCorner() {
   const { status, error } = useCloudStatus();
   const webUpdate = useUpdateAvailable();
-  const desktopApp = isDesktop();
-  const bridge = desktop();
-  const desktopUpdate = useDesktopUpdateState();
+  const bridge = useDesktopBridge();
+  const desktopApp = bridge !== undefined;
+  const companion = isCompanionMode();
+  const desktopUpdate = useDesktopUpdateState(bridge);
   const hasDesktopUpdater = Boolean(bridge?.checkDesktopUpdate && bridge?.installDesktopUpdate);
   const mailProgress = useMailSyncProgress();
-  const modeLabel = desktopApp ? 'Desktop · Local mail' : 'Web';
+  const modeLabel = desktopApp ? (companion ? 'Local companion' : 'Desktop · Local mail') : 'Web';
   const mailSyncPillLabel =
     desktopApp && mailProgress.active
       ? mailProgress.total > 0

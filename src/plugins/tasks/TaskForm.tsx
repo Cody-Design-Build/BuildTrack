@@ -2,7 +2,7 @@
 // puts on other pages (Slots.tsx). Includes a Desktop-only Mail drawer trigger when editing a task.
 import { useState } from 'react';
 import { Mail } from 'lucide-react';
-import { isDesktop } from '../../desktop';
+import { useIsDesktop } from '../../useDesktop';
 import { Button } from '@/components/ui/button';
 import { MailDrawer } from './MailDrawer';
 import { TaskFormCore, type TaskFormCoreProps } from './TaskFormCore';
@@ -11,7 +11,8 @@ export type TaskFormProps = Omit<TaskFormCoreProps, 'extraAction'>;
 
 export function TaskForm(props: TaskFormProps) {
   const [mailOpen, setMailOpen] = useState(false);
-  const showMail = Boolean(props.task && isDesktop());
+  const desktopApp = useIsDesktop();
+  const showMail = Boolean(props.task && desktopApp);
 
   return (
     <>

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -10,11 +10,13 @@ import type { Db } from '../../src/data';
 import type {
   DesktopGmailConfig,
   DesktopImapConfig,
+  DesktopLocalSettings,
   DesktopMcpInfo,
   DesktopUpdateState,
   LocalMailAccount,
   MailSyncNowResult,
   MailSyncProgress,
+  SkillsSyncSummary,
 } from '../../src/desktop';
 import { renderMirror } from '../../src/mirror/render';
 import { activeOf, normalizeChoices } from '../../src/plugins/activation';
@@ -23,6 +25,12 @@ import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
 import { startAuthHandoffServer, type AuthHandoffServerHandle } from './auth-handoff';
 import { createAuthSessionStore } from './auth-storage';
+import {
+  DEFAULT_COMPANION_PORT,
+  startCompanionServer,
+  type CompanionServerHandle,
+} from './companion-server';
+import { defaultSkillsDir, syncCompanySkillsToDir } from './skills-sync';
 import {
   checkForDesktopUpdate,
   createIdleDesktopUpdateState,
@@ -59,14 +67,97 @@ const BACKGROUND_MAIL_SYNC_MS = 2 * 60 * 1000;
 const DESKTOP_UPDATE_CHECK_MS = 30 * 60 * 1000;
 const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const LOCAL_MCP_PORT_KEY = 'localMcpPort';
+const COMPANION_PORT_KEY = 'companionPort';
+const MIRROR_ENABLED_KEY = 'mirrorEnabled';
+const SKILLS_SYNC_ENABLED_KEY = 'skillsSyncEnabled';
+const SKILLS_DIR_KEY = 'skillsDir';
+
+const USE_WINDOW_MODE =
+  process.argv.includes('--window') || process.env.BUILDTRACK_DESKTOP_WINDOW === '1';
+const START_HIDDEN =
+  process.argv.includes('--background') || process.argv.includes('--hidden');
 
 let localDb: LocalDb | null = null;
 let mcpServer: LocalMcpServerHandle | null = null;
+let companionServer: CompanionServerHandle | null = null;
+let companionToken: string | null = null;
+let tray: Tray | null = null;
 let mailSyncTimer: ReturnType<typeof setInterval> | null = null;
 let desktopUpdateInitTimer: ReturnType<typeof setTimeout> | null = null;
 let desktopUpdateTimer: ReturnType<typeof setInterval> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let activeAuthHandoff: AuthHandoffServerHandle | null = null;
+
+function buildPairedBrowserUrl(): string {
+  const base = resolveAppUrl() ?? DEFAULT_APP_URL;
+  if (!companionServer || !companionToken) return base;
+  const parsed = new URL(base);
+  parsed.searchParams.set('companion', companionServer.url);
+  parsed.searchParams.set('token', companionToken);
+  return parsed.toString();
+}
+
+function openBuildTrackInBrowser(): void {
+  const target = buildPairedBrowserUrl();
+  void shell.openExternal(target).catch((err) => {
+    console.warn('[desktop] Could not open BuildTrack in browser:', err);
+  });
+}
+
+function createTrayIcon() {
+  // 22x22 RGBA rounded indigo square with crisp white "B" mark — works identically across Linux/macOS/Windows.
+  const size = 22;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4;
+      const inCorner =
+        (x < 3 && y < 3 && (x - 3) ** 2 + (y - 3) ** 2 > 9) ||
+        (x >= size - 3 && y < 3 && (x - (size - 4)) ** 2 + (y - 3) ** 2 > 9) ||
+        (x < 3 && y >= size - 3 && (x - 3) ** 2 + (y - (size - 4)) ** 2 > 9) ||
+        (x >= size - 3 && y >= size - 3 && (x - (size - 4)) ** 2 + (y - (size - 4)) ** 2 > 9);
+      if (inCorner) {
+        buf[idx + 3] = 0;
+        continue;
+      }
+      // Simple geometric "BT" bar glyph in white inside indigo #2563eb badge
+      const isWhite =
+        (x >= 5 && x <= 7 && y >= 5 && y <= 16) ||
+        (y >= 5 && y <= 6 && x >= 5 && x <= 14) ||
+        (y >= 10 && y <= 11 && x >= 5 && x <= 14) ||
+        (y >= 15 && y <= 16 && x >= 5 && x <= 15) ||
+        (x >= 13 && x <= 15 && ((y >= 6 && y <= 10) || (y >= 11 && y <= 15)));
+      if (isWhite) {
+        buf[idx] = 255;
+        buf[idx + 1] = 255;
+        buf[idx + 2] = 255;
+        buf[idx + 3] = 255;
+      } else {
+        buf[idx] = 37;
+        buf[idx + 1] = 99;
+        buf[idx + 2] = 235;
+        buf[idx + 3] = 255;
+      }
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+}
+
+// Single-instance lock: clicking BuildTrack again opens a fresh paired browser tab instead of spawning a duplicate daemon.
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (USE_WINDOW_MODE && mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      openBuildTrackInBrowser();
+    }
+  });
+}
 
 function parseHttpUrl(raw: string, envName: string): string {
   const parsed = new URL(raw);
@@ -133,7 +224,7 @@ function parseSavedPort(raw: string | null): number {
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : 0;
 }
 
-function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void {
+function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions) {
   const handlers = createIpcHandlers(db, { version: app.getVersion(), dbPath }, hooks);
   ipcMain.handle(DESKTOP_CHANNELS.ping, () => handlers.ping());
   ipcMain.handle(DESKTOP_CHANNELS.getStatus, () => handlers.getStatus());
@@ -200,6 +291,14 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.getDesktopUpdateState, () => handlers.getDesktopUpdateState());
   ipcMain.handle(DESKTOP_CHANNELS.checkDesktopUpdate, () => handlers.checkDesktopUpdate());
   ipcMain.handle(DESKTOP_CHANNELS.installDesktopUpdate, () => handlers.installDesktopUpdate());
+  ipcMain.handle(DESKTOP_CHANNELS.getLocalSettings, () => handlers.getLocalSettings());
+  ipcMain.handle(DESKTOP_CHANNELS.setLocalSettings, (_event, patch) =>
+    handlers.setLocalSettings(patch),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.syncSkillsNow, (_event, snapshot) =>
+    handlers.syncSkillsNow(snapshot),
+  );
+  ipcMain.handle(DESKTOP_CHANNELS.quitCompanion, () => handlers.quitCompanion());
   ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
   ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
   ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
@@ -218,22 +317,41 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.revealLocalPath, (_event, targetPath) =>
     handlers.revealLocalPath(targetPath),
   );
+  return handlers;
 }
 
 function createMainWindow(): BrowserWindow {
   const appUrl = resolveAppUrl();
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null);
+  }
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 960,
     minHeight: 640,
     title: 'BuildTrack',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+  win.setMenuBarVisibility(false);
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.warn('[desktop] Renderer process gone, reloading:', details.reason);
+    if (!win.isDestroyed()) {
+      if (appUrl) void win.loadURL(appUrl);
+      else loadLocalWeb();
+    }
+  });
+
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    console.warn(`[desktop] Main frame load failed (${errorCode} ${errorDescription}) for ${validatedURL}`);
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -308,6 +426,7 @@ function createIdleMailSyncProgress(): MailSyncProgress {
 }
 
 app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return;
   try {
     app.setAsDefaultProtocolClient('buildtrack');
   } catch (err) {
@@ -353,7 +472,28 @@ app.whenReady().then(async () => {
   let pendingUpdateDownloadUrl: string | null = null;
   let inFlightUpdateInstall: Promise<DesktopUpdateState> | null = null;
   let lastUpdateBroadcastAt = 0;
+  let lastSkillsSync: SkillsSyncSummary | null = null;
   let mcpToken: string | null = null;
+  let refreshTrayMenu: () => void = () => {};
+
+  const isMirrorEnabled = (): boolean => db.getSetting(MIRROR_ENABLED_KEY) === '1';
+  const isSkillsSyncEnabled = (): boolean => db.getSetting(SKILLS_SYNC_ENABLED_KEY) !== '0';
+  const getSkillsDir = (): string => db.getSetting(SKILLS_DIR_KEY)?.trim() || defaultSkillsDir();
+
+  const runSkillsSync = (snapshotDb: Db): SkillsSyncSummary => {
+    const res = syncCompanySkillsToDir(getSkillsDir(), snapshotDb, activePluginsOf(snapshotDb));
+    lastSkillsSync = { ...res, syncedAt: new Date().toISOString() };
+    return lastSkillsSync;
+  };
+
+  const getLocalSettingsSnapshot = (): DesktopLocalSettings => ({
+    mirrorEnabled: isMirrorEnabled(),
+    skillsSyncEnabled: isSkillsSyncEnabled(),
+    skillsDir: getSkillsDir(),
+    lastSkillsSync,
+    companionUrl: companionServer?.url ?? null,
+    runtimeMode: USE_WINDOW_MODE ? 'electron' : 'companion',
+  });
 
   const updateDesktopUpdateState = (
     patch: Partial<DesktopUpdateState>,
@@ -371,6 +511,8 @@ app.whenReady().then(async () => {
           win.webContents.send('desktop:updateState', snapshot);
         }
       }
+      companionServer?.broadcast('updateState', snapshot);
+      if (phaseChanged) refreshTrayMenu();
     }
     return { ...desktopUpdateState };
   };
@@ -547,6 +689,7 @@ app.whenReady().then(async () => {
           win.webContents.send('desktop:mailSyncProgress', snapshot);
         }
       }
+      companionServer?.broadcast('mailSyncProgress', snapshot);
     }
   };
 
@@ -727,13 +870,10 @@ app.whenReady().then(async () => {
       plugins: activePluginsOf(latestDb),
       company: { id: 'local', name: latestDb.companyName || 'BuildTrack' },
       user,
-      save: async (next) => {
-        latestDb = next;
-        try {
-          runMirrorSync(next);
-        } catch (err) {
-          console.warn('[desktop] Mirror sync after MCP save failed:', err);
-        }
+      save: async () => {
+        throw new Error(
+          'Live BuildTrack CRM writes belong on the hosted BuildTrack MCP server (https://app.buildtrack.run/mcp) so local data never diverges from the server.',
+        );
       },
       rpc: async () => null as never,
       history: async () => [],
@@ -761,6 +901,7 @@ app.whenReady().then(async () => {
         token: mcpToken!,
         gate: createSkillGate(),
         loadContext,
+        localOnly: true,
         extraTools: () =>
           localMailTools({
             localDb: db,
@@ -1082,10 +1223,19 @@ app.whenReady().then(async () => {
 
     async onPushDbSnapshot(snapshot) {
       latestDb = readyDb(snapshot.db);
-      try {
-        runMirrorSync(latestDb);
-      } catch (err) {
-        console.warn('[desktop] Background mirror sync skipped:', err);
+      if (isSkillsSyncEnabled()) {
+        try {
+          runSkillsSync(latestDb);
+        } catch (err) {
+          console.warn('[desktop] Background company skills sync skipped:', err);
+        }
+      }
+      if (isMirrorEnabled()) {
+        try {
+          runMirrorSync(latestDb);
+        } catch (err) {
+          console.warn('[desktop] Background mirror sync skipped:', err);
+        }
       }
       return { ok: true };
     },
@@ -1164,6 +1314,39 @@ app.whenReady().then(async () => {
       return runInstallDesktopUpdate();
     },
 
+    onGetLocalSettings() {
+      return getLocalSettingsSnapshot();
+    },
+
+    onSetLocalSettings(patch) {
+      if (patch.mirrorEnabled !== undefined) {
+        db.setSetting(MIRROR_ENABLED_KEY, patch.mirrorEnabled ? '1' : '0');
+      }
+      if (patch.skillsSyncEnabled !== undefined) {
+        db.setSetting(SKILLS_SYNC_ENABLED_KEY, patch.skillsSyncEnabled ? '1' : '0');
+      }
+      if (patch.skillsDir !== undefined) {
+        db.setSetting(SKILLS_DIR_KEY, patch.skillsDir);
+      }
+      if (patch.skillsSyncEnabled === true || patch.skillsDir !== undefined) {
+        try {
+          runSkillsSync(latestDb);
+        } catch (err) {
+          console.warn('[desktop] Immediate skills sync after settings change failed:', err);
+        }
+      }
+      return getLocalSettingsSnapshot();
+    },
+
+    onSyncSkillsNow(snapshot) {
+      latestDb = readyDb(snapshot.db);
+      return runSkillsSync(latestDb);
+    },
+
+    onQuitCompanion() {
+      setTimeout(() => app.quit(), 150);
+    },
+
     async onPickLocalFolder() {
       const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
       const res = parent
@@ -1189,7 +1372,108 @@ app.whenReady().then(async () => {
     },
   };
 
-  registerIpc(db, dbPath, hooks);
+  const handlers = registerIpc(db, dbPath, hooks);
+
+  // Start secure loopback HTTP + SSE Companion server so Chrome/Arc/Safari can use all local features with real tabs.
+  try {
+    companionToken = ensureLocalToken(join(userData, 'companion-token'));
+    const savedCompanionPort = parseSavedPort(db.getSetting(COMPANION_PORT_KEY)) || DEFAULT_COMPANION_PORT;
+    const appUrl = resolveAppUrl();
+    const allowedOrigins = [
+      ...ALLOWED_APP_ORIGINS,
+      ...(appUrl ? [new URL(appUrl).origin] : []),
+    ];
+    const startCompanionOnPort = (port: number) =>
+      startCompanionServer({
+        port,
+        token: companionToken!,
+        version: app.getVersion(),
+        allowedOrigins,
+        invoke: async (method, args) => {
+          const fn = (handlers as Record<string, unknown>)[method];
+          if (typeof fn !== 'function') {
+            throw new Error(`Unknown companion method "${method}".`);
+          }
+          return await (fn as (...a: unknown[]) => unknown)(...args);
+        },
+        initialEvents: () => [
+          { event: 'mailSyncProgress', data: { ...mailSyncProgress } },
+          { event: 'updateState', data: { ...desktopUpdateState } },
+        ],
+      });
+
+    try {
+      companionServer = await startCompanionOnPort(savedCompanionPort);
+    } catch (err) {
+      console.warn(`[desktop] Companion port ${savedCompanionPort} unavailable, falling back to ephemeral port:`, err);
+      companionServer = await startCompanionOnPort(0);
+    }
+    db.setSetting(COMPANION_PORT_KEY, String(companionServer.port));
+  } catch (err) {
+    console.error('[desktop] Failed to start Local Companion HTTP server:', err);
+    companionServer = null;
+  }
+
+  // System tray icon & menu for Local Companion
+  try {
+    tray = new Tray(createTrayIcon());
+    tray.setToolTip(`BuildTrack Local Companion v${app.getVersion()}`);
+    refreshTrayMenu = () => {
+      if (!tray || tray.isDestroyed()) return;
+      const loginSettings = app.getLoginItemSettings?.() ?? { openAtLogin: false };
+      const updateAvailable = desktopUpdateState.phase === 'available' && desktopUpdateState.latestVersion;
+      const menu = Menu.buildFromTemplate([
+        {
+          label: 'Open BuildTrack in Browser',
+          click: () => openBuildTrackInBrowser(),
+        },
+        { type: 'separator' },
+        {
+          label: `BuildTrack Companion v${app.getVersion()}`,
+          enabled: false,
+        },
+        updateAvailable
+          ? {
+              label: `Update to v${desktopUpdateState.latestVersion}…`,
+              click: () => void runInstallDesktopUpdate(),
+            }
+          : {
+              label:
+                desktopUpdateState.phase === 'downloading'
+                  ? `Downloading update${desktopUpdateState.percent !== null ? ` (${desktopUpdateState.percent}%)` : '…'}`
+                  : 'Check for Updates',
+              enabled: desktopUpdateState.phase !== 'downloading' && desktopUpdateState.phase !== 'installing',
+              click: () => void runCheckDesktopUpdate(false),
+            },
+        {
+          label: 'Start at Login',
+          type: 'checkbox',
+          checked: Boolean(loginSettings.openAtLogin),
+          click: (item) => {
+            try {
+              app.setLoginItemSettings({
+                openAtLogin: item.checked,
+                args: ['--background'],
+              });
+            } catch (err) {
+              console.warn('[desktop] Could not update login item settings:', err);
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Quit BuildTrack Companion',
+          click: () => app.quit(),
+        },
+      ]);
+      tray.setContextMenu(menu);
+    };
+    refreshTrayMenu();
+    tray.on('click', () => openBuildTrackInBrowser());
+  } catch (err) {
+    console.warn('[desktop] Tray unavailable on this desktop environment:', err);
+    tray = null;
+  }
 
   // Background mail sync every 2 minutes when an IMAP or Gmail account is connected
   mailSyncTimer = setInterval(() => {
@@ -1210,17 +1494,30 @@ app.whenReady().then(async () => {
   }, DESKTOP_UPDATE_CHECK_MS);
   desktopUpdateTimer.unref?.();
 
-  createMainWindow();
+  if (USE_WINDOW_MODE) {
+    createMainWindow();
+  } else {
+    if (process.platform === 'darwin') {
+      app.dock?.hide();
+    }
+    if (!START_HIDDEN) {
+      openBuildTrackInBrowser();
+    }
+  }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+    if (USE_WINDOW_MODE) {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      }
+    } else {
+      openBuildTrackInBrowser();
     }
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (USE_WINDOW_MODE && process.platform !== 'darwin') {
     app.quit();
   }
 });
@@ -1230,6 +1527,10 @@ app.on('before-quit', () => {
     session.defaultSession.flushStorageData();
   } catch {
     /* ignore */
+  }
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+    tray = null;
   }
   if (mailSyncTimer) {
     clearInterval(mailSyncTimer);
@@ -1248,6 +1549,13 @@ app.on('before-quit', () => {
     activeAuthHandoff = null;
     void handoffToClose.close().catch((err) => {
       console.warn('[desktop] Error closing auth handoff server:', err);
+    });
+  }
+  if (companionServer) {
+    const compToClose = companionServer;
+    companionServer = null;
+    void compToClose.close().catch((err) => {
+      console.warn('[desktop] Error closing Local Companion server:', err);
     });
   }
   if (mcpServer) {

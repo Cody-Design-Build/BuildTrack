@@ -19,15 +19,18 @@ import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-sans/700.css';
 import { initAppearance } from './appearance';
+import { initCompanionBridge } from './companion';
 import { AppearanceSync } from './components/AppearanceSync';
 import { DesktopMirrorSync } from './components/DesktopSync';
 import { CloudGate } from './components/CloudGate';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { PLUGINS } from './plugins';
 import { installedPlugins, registerPlugins, setChoices, usePluginStatus, usePlugins } from './plugins/registry';
 import { InstalledPlugins, isSafeMode, leaveSafeMode } from './plugins/loader';
 import { NavigationTracker } from './navigation';
 
 initAppearance();
+initCompanionBridge();
 registerPlugins(PLUGINS);
 
 /** Keeps the plugin registry on the company's saved choices (they sync like any other data). */
@@ -89,6 +92,7 @@ function AppRoutes() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <AppErrorBoundary>
     {/* standalone public pages shown signed in or not, without the company's data */}
     {window.location.pathname === '/oauth/code' ? <AgentCode /> :
     window.location.pathname === '/desktop-auth' || window.location.pathname === '/desktop-auth/' ? <DesktopAuth /> :
@@ -112,5 +116,6 @@ createRoot(document.getElementById('root')!).render(
     </StoreProvider>
     )}</CloudGate>
     )}
+    </AppErrorBoundary>
   </StrictMode>,
 );
