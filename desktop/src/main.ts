@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,6 +11,7 @@ import type {
   DesktopGmailConfig,
   DesktopImapConfig,
   DesktopMcpInfo,
+  DesktopUpdateState,
   LocalMailAccount,
   MailSyncNowResult,
   MailSyncProgress,
@@ -21,6 +23,11 @@ import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
 import { startAuthHandoffServer, type AuthHandoffServerHandle } from './auth-handoff';
 import { createAuthSessionStore } from './auth-storage';
+import {
+  checkForDesktopUpdate,
+  createIdleDesktopUpdateState,
+  downloadReleaseAsset,
+} from './updater';
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
@@ -49,12 +56,15 @@ const ALLOWED_APP_ORIGINS = new Set<string>([
   'https://demo.buildtrack.run',
 ]);
 const BACKGROUND_MAIL_SYNC_MS = 2 * 60 * 1000;
+const DESKTOP_UPDATE_CHECK_MS = 30 * 60 * 1000;
 const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const LOCAL_MCP_PORT_KEY = 'localMcpPort';
 
 let localDb: LocalDb | null = null;
 let mcpServer: LocalMcpServerHandle | null = null;
 let mailSyncTimer: ReturnType<typeof setInterval> | null = null;
+let desktopUpdateInitTimer: ReturnType<typeof setTimeout> | null = null;
+let desktopUpdateTimer: ReturnType<typeof setInterval> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let activeAuthHandoff: AuthHandoffServerHandle | null = null;
 
@@ -187,6 +197,9 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions): void
   ipcMain.handle(DESKTOP_CHANNELS.authStorageRemove, (_event, key) =>
     handlers.authStorageRemove(key),
   );
+  ipcMain.handle(DESKTOP_CHANNELS.getDesktopUpdateState, () => handlers.getDesktopUpdateState());
+  ipcMain.handle(DESKTOP_CHANNELS.checkDesktopUpdate, () => handlers.checkDesktopUpdate());
+  ipcMain.handle(DESKTOP_CHANNELS.installDesktopUpdate, () => handlers.installDesktopUpdate());
   ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
   ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
   ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
@@ -336,7 +349,169 @@ app.whenReady().then(async () => {
   let inFlightMailSync: Promise<MailSyncNowResult> | null = null;
   let mailSyncProgress: MailSyncProgress = createIdleMailSyncProgress();
   let lastProgressBroadcastAt = 0;
+  let desktopUpdateState: DesktopUpdateState = createIdleDesktopUpdateState(app.getVersion());
+  let pendingUpdateDownloadUrl: string | null = null;
+  let inFlightUpdateInstall: Promise<DesktopUpdateState> | null = null;
+  let lastUpdateBroadcastAt = 0;
   let mcpToken: string | null = null;
+
+  const updateDesktopUpdateState = (
+    patch: Partial<DesktopUpdateState>,
+    opts?: { force?: boolean },
+  ): DesktopUpdateState => {
+    const prevPhase = desktopUpdateState.phase;
+    desktopUpdateState = { ...desktopUpdateState, ...patch };
+    const phaseChanged = patch.phase !== undefined && patch.phase !== prevPhase;
+    const nowMs = Date.now();
+    if (opts?.force || phaseChanged || nowMs - lastUpdateBroadcastAt >= 100) {
+      lastUpdateBroadcastAt = nowMs;
+      const snapshot: DesktopUpdateState = { ...desktopUpdateState };
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send('desktop:updateState', snapshot);
+        }
+      }
+    }
+    return { ...desktopUpdateState };
+  };
+
+  const runCheckDesktopUpdate = async (silent = false): Promise<DesktopUpdateState> => {
+    if (desktopUpdateState.phase === 'downloading' || desktopUpdateState.phase === 'installing') {
+      return { ...desktopUpdateState };
+    }
+    if (!silent) {
+      updateDesktopUpdateState({ phase: 'checking', error: null }, { force: true });
+    }
+    try {
+      const checked = await checkForDesktopUpdate({
+        currentVersion: app.getVersion(),
+        env: {
+          platform: process.platform,
+          arch: process.arch,
+          appImagePath: process.env.APPIMAGE,
+        },
+      });
+      pendingUpdateDownloadUrl = checked.downloadUrl;
+      return updateDesktopUpdateState(checked.state, { force: true });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (silent) {
+        console.warn('[desktop] Background update check failed:', message);
+        return { ...desktopUpdateState };
+      }
+      return updateDesktopUpdateState(
+        { phase: 'error', checkedAt: new Date().toISOString(), error: message },
+        { force: true },
+      );
+    }
+  };
+
+  const runInstallDesktopUpdate = async (): Promise<DesktopUpdateState> => {
+    if (inFlightUpdateInstall) return inFlightUpdateInstall;
+    inFlightUpdateInstall = (async () => {
+      if (!pendingUpdateDownloadUrl || !desktopUpdateState.assetName || !desktopUpdateState.installMode) {
+        const checked = await runCheckDesktopUpdate(false);
+        if (checked.phase !== 'available' || !pendingUpdateDownloadUrl || !checked.assetName || !checked.installMode) {
+          return checked;
+        }
+      }
+
+      const url = pendingUpdateDownloadUrl!;
+      const assetName = desktopUpdateState.assetName!;
+      const installMode = desktopUpdateState.installMode!;
+      const appImagePath = process.env.APPIMAGE?.trim() || null;
+
+      let destPath: string;
+      if (installMode === 'self-replace') {
+        if (!appImagePath) {
+          throw new Error('APPIMAGE path is not available for in-place update.');
+        }
+        destPath = appImagePath;
+      } else if (installMode === 'download-and-run') {
+        destPath = join(app.getPath('temp'), assetName);
+      } else {
+        destPath = join(app.getPath('downloads'), assetName);
+      }
+
+      updateDesktopUpdateState(
+        {
+          phase: 'downloading',
+          downloadedBytes: 0,
+          percent: 0,
+          downloadedPath: null,
+          error: null,
+        },
+        { force: true },
+      );
+
+      try {
+        const downloaded = await downloadReleaseAsset({
+          url,
+          destPath,
+          expectedBytes: desktopUpdateState.totalBytes,
+          executable: installMode === 'self-replace',
+          onProgress: (downloadedBytes, totalBytes, percent) => {
+            updateDesktopUpdateState({
+              phase: 'downloading',
+              downloadedBytes,
+              totalBytes,
+              percent,
+              error: null,
+            });
+          },
+        });
+
+        updateDesktopUpdateState(
+          {
+            phase: 'installing',
+            downloadedBytes: downloaded.bytes,
+            totalBytes: downloaded.bytes,
+            percent: 100,
+            downloadedPath: downloaded.destPath,
+            error: null,
+          },
+          { force: true },
+        );
+
+        flushBrowserStorage();
+
+        if (installMode === 'self-replace') {
+          app.relaunch({ execPath: downloaded.destPath, args: process.argv.slice(1) });
+          setTimeout(() => app.quit(), 250);
+          return { ...desktopUpdateState };
+        }
+
+        if (installMode === 'download-and-run') {
+          const child = spawn(downloaded.destPath, [], {
+            detached: true,
+            stdio: 'ignore',
+          });
+          child.unref();
+          setTimeout(() => app.quit(), 250);
+          return { ...desktopUpdateState };
+        }
+
+        const openErr = await shell.openPath(downloaded.destPath);
+        if (openErr) {
+          throw new Error(`Downloaded to ${downloaded.destPath}, but could not open it: ${openErr}`);
+        }
+        return updateDesktopUpdateState(
+          {
+            phase: 'downloaded',
+            downloadedPath: downloaded.destPath,
+            error: null,
+          },
+          { force: true },
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return updateDesktopUpdateState({ phase: 'error', error: message }, { force: true });
+      }
+    })().finally(() => {
+      inFlightUpdateInstall = null;
+    });
+    return inFlightUpdateInstall;
+  };
 
   const updateMailSyncProgress = (
     patch: Partial<MailSyncProgress>,
@@ -977,6 +1152,18 @@ app.whenReady().then(async () => {
       flushBrowserStorage();
     },
 
+    onGetDesktopUpdateState() {
+      return { ...desktopUpdateState };
+    },
+
+    async onCheckDesktopUpdate() {
+      return runCheckDesktopUpdate(false);
+    },
+
+    async onInstallDesktopUpdate() {
+      return runInstallDesktopUpdate();
+    },
+
     async onPickLocalFolder() {
       const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
       const res = parent
@@ -1013,6 +1200,16 @@ app.whenReady().then(async () => {
   }, BACKGROUND_MAIL_SYNC_MS);
   mailSyncTimer.unref?.();
 
+  // Background Desktop release check: shortly after startup, then every 30 minutes
+  desktopUpdateInitTimer = setTimeout(() => {
+    void runCheckDesktopUpdate(true);
+  }, 5_000);
+  desktopUpdateInitTimer.unref?.();
+  desktopUpdateTimer = setInterval(() => {
+    void runCheckDesktopUpdate(true);
+  }, DESKTOP_UPDATE_CHECK_MS);
+  desktopUpdateTimer.unref?.();
+
   createMainWindow();
 
   app.on('activate', () => {
@@ -1037,6 +1234,14 @@ app.on('before-quit', () => {
   if (mailSyncTimer) {
     clearInterval(mailSyncTimer);
     mailSyncTimer = null;
+  }
+  if (desktopUpdateInitTimer) {
+    clearTimeout(desktopUpdateInitTimer);
+    desktopUpdateInitTimer = null;
+  }
+  if (desktopUpdateTimer) {
+    clearInterval(desktopUpdateTimer);
+    desktopUpdateTimer = null;
   }
   if (activeAuthHandoff) {
     const handoffToClose = activeAuthHandoff;

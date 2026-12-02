@@ -6,6 +6,7 @@ import {
   type DbSnapshotInput,
   type DesktopAuthHandoffInput,
   type DesktopBridge,
+  type DesktopUpdateState,
   type LinkThreadInput,
   type LinkThreadRecordInput,
   type ListCandidateThreadsInput,
@@ -76,6 +77,18 @@ const bridge: DesktopBridge = {
   authStorageSet: (key: string, value: string) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.authStorageSet, key, value),
   authStorageRemove: (key: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.authStorageRemove, key),
+  getDesktopUpdateState: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getDesktopUpdateState),
+  checkDesktopUpdate: () => ipcRenderer.invoke(DESKTOP_CHANNELS.checkDesktopUpdate),
+  installDesktopUpdate: () => ipcRenderer.invoke(DESKTOP_CHANNELS.installDesktopUpdate),
+  onDesktopUpdateState: (listener: (state: DesktopUpdateState) => void) => {
+    const handler = (_event: IpcRendererEvent, state: DesktopUpdateState) => {
+      listener(state);
+    };
+    ipcRenderer.on('desktop:updateState', handler);
+    return () => {
+      ipcRenderer.removeListener('desktop:updateState', handler);
+    };
+  },
   listLocalRoots: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalRoots),
   pickAndAddLocalRoot: () => ipcRenderer.invoke(DESKTOP_CHANNELS.pickAndAddLocalRoot),
   removeLocalRoot: (rootId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.removeLocalRoot, rootId),

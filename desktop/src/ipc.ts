@@ -15,6 +15,7 @@ import {
   type DesktopImapConfig,
   type DesktopMcpInfo,
   type DesktopStatus,
+  type DesktopUpdateState,
   type GmailSyncResult,
   type LinkThreadInput,
   type LinkThreadRecordInput,
@@ -122,6 +123,9 @@ export interface CreateIpcOptions {
   onAuthStorageGet?: (key: string) => Promise<string | null> | string | null;
   onAuthStorageSet?: (key: string, value: string) => Promise<void> | void;
   onAuthStorageRemove?: (key: string) => Promise<void> | void;
+  onGetDesktopUpdateState?: () => Promise<DesktopUpdateState> | DesktopUpdateState;
+  onCheckDesktopUpdate?: () => Promise<DesktopUpdateState>;
+  onInstallDesktopUpdate?: () => Promise<DesktopUpdateState>;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
   onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -771,6 +775,41 @@ export function createIpcHandlers(
         await hooks.onAuthStorageRemove(key);
       }
       return { ok: true };
+    },
+
+    async getDesktopUpdateState(): Promise<DesktopUpdateState> {
+      if (hooks?.onGetDesktopUpdateState) {
+        return await hooks.onGetDesktopUpdateState();
+      }
+      return {
+        phase: 'idle',
+        currentVersion: runtime.version,
+        latestVersion: null,
+        releaseTag: null,
+        releaseUrl: null,
+        assetName: null,
+        installMode: null,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        percent: null,
+        downloadedPath: null,
+        checkedAt: null,
+        error: null,
+      };
+    },
+
+    async checkDesktopUpdate(): Promise<DesktopUpdateState> {
+      if (!hooks?.onCheckDesktopUpdate) {
+        throw new Error('Desktop update checking is not configured in this desktop runtime.');
+      }
+      return await hooks.onCheckDesktopUpdate();
+    },
+
+    async installDesktopUpdate(): Promise<DesktopUpdateState> {
+      if (!hooks?.onInstallDesktopUpdate) {
+        throw new Error('Desktop update installation is not configured in this desktop runtime.');
+      }
+      return await hooks.onInstallDesktopUpdate();
     },
 
     async listLocalRoots(): Promise<LocalFileRoot[]> {
