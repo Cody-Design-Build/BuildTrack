@@ -98,11 +98,11 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            desktop/release/BuildTrack-mac-arm64.dmg
-            desktop/release/BuildTrack-mac-x64.dmg
-            desktop/release/BuildTrack-win-setup.exe
-            desktop/release/BuildTrack-linux.AppImage
-            desktop/release/BuildTrack-linux.deb
+            desktop/release/BuildTrack-*-mac-arm64.dmg
+            desktop/release/BuildTrack-*-mac-x64.dmg
+            desktop/release/BuildTrack-*-win-setup.exe
+            desktop/release/BuildTrack-*-linux.AppImage
+            desktop/release/BuildTrack-*-linux.deb
           if-no-files-found: error
 
   release:
@@ -135,8 +135,8 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            release-artifacts/BuildTrack-mac-arm64.dmg
-            release-artifacts/BuildTrack-mac-x64.dmg
-            release-artifacts/BuildTrack-win-setup.exe
-            release-artifacts/BuildTrack-linux.AppImage
-            release-artifacts/BuildTrack-linux.deb
+            release-artifacts/BuildTrack-*-mac-arm64.dmg
+            release-artifacts/BuildTrack-*-mac-x64.dmg
+            release-artifacts/BuildTrack-*-win-setup.exe
+            release-artifacts/BuildTrack-*-linux.AppImage
+            release-artifacts/BuildTrack-*-linux.deb

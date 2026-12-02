@@ -2,73 +2,46 @@
 // Rendered outside CloudGate (like /oauth/code) so teammates can click an emailed link
 // before signing in, download the right installer for their OS in one click, and get started.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CheckCircle2, Download, Laptop, Mail, Monitor } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download, ExternalLink, Laptop, Mail, Monitor } from 'lucide-react';
 import { LogoMark } from '../components/LogoMark';
+import {
+  DESKTOP_DOWNLOAD_URL,
+  DESKTOP_RELEASES,
+  DESKTOP_RELEASES_PAGE,
+  fetchLatestDesktopReleases,
+  resolveDesktopReleases,
+  type DesktopPlatformId,
+  type DesktopReleaseItem,
+  type ResolvedDesktopReleases,
+} from '../desktop-releases';
 import { cn } from '@/lib/utils';
 
-export type DesktopPlatformId =
-  | 'mac-arm64'
-  | 'mac-x64'
-  | 'win-x64'
-  | 'linux-appimage'
-  | 'linux-deb';
+export {
+  DESKTOP_DOWNLOAD_URL,
+  DESKTOP_RELEASES,
+  DESKTOP_RELEASES_PAGE,
+  type DesktopPlatformId,
+  type DesktopReleaseItem,
+};
 
-export interface DesktopReleaseItem {
-  id: DesktopPlatformId;
-  label: string;
-  shortLabel: string;
-  detail: string;
-  filename: string;
-  url: string;
+export function useLatestDesktopReleases(): ResolvedDesktopReleases & { loading: boolean } {
+  const [state, setState] = useState<ResolvedDesktopReleases & { loading: boolean }>(() => ({
+    ...resolveDesktopReleases(null),
+    loading: true,
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchLatestDesktopReleases().then((resolved) => {
+      if (!cancelled) setState({ ...resolved, loading: false });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return state;
 }
-
-export const DESKTOP_RELEASE_BASE =
-  'https://github.com/Cody-Design-Build/BuildTrack/releases/latest/download/';
-
-export const DESKTOP_DOWNLOAD_URL = 'https://app.buildtrack.run/desktop';
-
-export const DESKTOP_RELEASES: readonly DesktopReleaseItem[] = [
-  {
-    id: 'mac-arm64',
-    label: 'macOS (Apple Silicon)',
-    shortLabel: 'Mac (Apple Silicon)',
-    detail: 'M1, M2, M3, M4 Macs · .dmg',
-    filename: 'BuildTrack-mac-arm64.dmg',
-    url: `${DESKTOP_RELEASE_BASE}BuildTrack-mac-arm64.dmg`,
-  },
-  {
-    id: 'mac-x64',
-    label: 'macOS (Intel)',
-    shortLabel: 'Mac (Intel)',
-    detail: 'Older Intel Macs · .dmg',
-    filename: 'BuildTrack-mac-x64.dmg',
-    url: `${DESKTOP_RELEASE_BASE}BuildTrack-mac-x64.dmg`,
-  },
-  {
-    id: 'win-x64',
-    label: 'Windows',
-    shortLabel: 'Windows',
-    detail: 'Windows 10 / 11 (64-bit) · .exe',
-    filename: 'BuildTrack-win-setup.exe',
-    url: `${DESKTOP_RELEASE_BASE}BuildTrack-win-setup.exe`,
-  },
-  {
-    id: 'linux-appimage',
-    label: 'Linux (AppImage)',
-    shortLabel: 'Linux (AppImage)',
-    detail: 'Universal 64-bit · .AppImage',
-    filename: 'BuildTrack-linux.AppImage',
-    url: `${DESKTOP_RELEASE_BASE}BuildTrack-linux.AppImage`,
-  },
-  {
-    id: 'linux-deb',
-    label: 'Linux (Debian / Ubuntu)',
-    shortLabel: 'Linux (.deb)',
-    detail: 'Debian, Ubuntu, Pop!_OS · .deb',
-    filename: 'BuildTrack-linux.deb',
-    url: `${DESKTOP_RELEASE_BASE}BuildTrack-linux.deb`,
-  },
-] as const;
 
 export function detectDesktopPlatform(): DesktopPlatformId {
   if (typeof navigator === 'undefined') return 'mac-arm64';
@@ -94,7 +67,7 @@ export function buildInstallEmailText(): string {
     '',
     '1. Open the link and download the installer for Mac, Windows, or Linux.',
     '2. Sign in with your BuildTrack invite or emailed 6-digit code.',
-    '3. Open Settings → Desktop to connect Gmail and turn on your local job mirror.',
+    '3. Open Settings → Desktop to connect Gmail and configure local folders or skills.',
   ].join('\n');
 }
 
@@ -112,13 +85,14 @@ const STEPS = [
   {
     icon: Mail,
     title: '3. Connect Gmail in Settings → Desktop',
-    text: 'Sync your inbox privately on this computer, mirror jobs to ~/BuildTrack/, and connect local AI agents.',
+    text: 'Sync your inbox privately on this computer, link local folders, and connect local AI tools.',
   },
 ] as const;
 
 export default function DesktopDownload() {
   const detectedId = useMemo(() => detectDesktopPlatform(), []);
-  const primary = DESKTOP_RELEASES.find((r) => r.id === detectedId) ?? DESKTOP_RELEASES[0];
+  const { releases, version, releaseUrl, loading } = useLatestDesktopReleases();
+  const primary = releases.find((r) => r.id === detectedId) ?? releases[0];
   const [fromOpen] = useState(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('from') === 'open';
@@ -127,14 +101,15 @@ export default function DesktopDownload() {
   const triggeredRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || triggeredRef.current) return;
+    if (typeof window === 'undefined' || loading || triggeredRef.current) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('download') !== '1') return;
     triggeredRef.current = true;
-    setAutoStarted(true);
     params.delete('download');
     const nextSearch = params.toString();
     window.history.replaceState(null, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+    if (!primary.direct) return;
+    setAutoStarted(true);
     const a = document.createElement('a');
     a.href = primary.url;
     a.download = primary.filename;
@@ -142,7 +117,7 @@ export default function DesktopDownload() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-  }, [primary.filename, primary.url]);
+  }, [loading, primary.direct, primary.filename, primary.url]);
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4 text-foreground md:p-8">
@@ -151,6 +126,11 @@ export default function DesktopDownload() {
           <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
             <LogoMark className="size-7" />
             <span>BuildTrack Desktop</span>
+            {version && (
+              <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
+                v{version}
+              </span>
+            )}
           </div>
           <a
             href="/"
@@ -179,7 +159,7 @@ export default function DesktopDownload() {
           </h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
             BuildTrack Desktop connects to your team’s live BuildTrack data while keeping your Gmail
-            tokens, inbox cache, and local job mirror strictly on your own computer.
+            tokens, inbox cache, and local files strictly on your own computer.
           </p>
         </div>
 
@@ -190,29 +170,47 @@ export default function DesktopDownload() {
                 <Monitor className="size-3.5" /> Recommended for this computer
               </div>
               <div className="text-base font-semibold">{primary.label}</div>
-              <div className="font-mono text-xs text-muted-foreground">{primary.filename}</div>
+              <div className="font-mono text-xs text-muted-foreground">
+                {loading ? 'Checking latest release…' : primary.filename}
+              </div>
             </div>
             <a
               href={primary.url}
+              download={primary.direct ? primary.filename : undefined}
+              target={primary.direct ? undefined : '_blank'}
+              rel={primary.direct ? 'noopener' : 'noopener noreferrer'}
               className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90"
             >
-              <Download className="size-4" />
-              Download for {primary.shortLabel}
+              {primary.direct ? <Download className="size-4" /> : <ExternalLink className="size-4" />}
+              {primary.direct ? `Download for ${primary.shortLabel}` : 'Open latest release'}
             </a>
           </div>
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            <Laptop className="size-3.5" /> All platforms
+          <div className="flex items-center justify-between gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <span className="flex items-center gap-2">
+              <Laptop className="size-3.5" /> All platforms
+            </span>
+            <a
+              href={releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-normal normal-case tracking-normal text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              GitHub Releases <ExternalLink className="size-3" />
+            </a>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            {DESKTOP_RELEASES.map((rel) => {
+            {releases.map((rel) => {
               const isPrimary = rel.id === primary.id;
               return (
                 <a
                   key={rel.id}
                   href={rel.url}
+                  download={rel.direct ? rel.filename : undefined}
+                  target={rel.direct ? undefined : '_blank'}
+                  rel={rel.direct ? 'noopener' : 'noopener noreferrer'}
                   className={cn(
                     'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors hover:bg-muted/60',
                     isPrimary && 'border-primary/40 bg-primary/5',

@@ -15,6 +15,10 @@ import {
   selectAssetForPlatform,
   type GitHubReleaseAsset,
 } from '../desktop/src/updater';
+import {
+  DESKTOP_RELEASES_PAGE,
+  resolveDesktopReleases,
+} from '../src/desktop-releases';
 
 let passed = 0;
 let failed = 0;
@@ -79,6 +83,60 @@ try {
 
   const macX64 = selectAssetForPlatform(SAMPLE_ASSETS, { platform: 'darwin', arch: 'x64' });
   check(macX64?.assetName === 'BuildTrack-mac-x64.dmg' && macX64.installMode === 'download-and-open', 'selects macOS x64 dmg');
+
+  // 3b. Versioned installer asset matching + preference over legacy unversioned names
+  const VERSIONED_ASSETS: GitHubReleaseAsset[] = [
+    { name: 'BuildTrack-1.5.0-linux.AppImage', browser_download_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/download/desktop-v1.5.0/BuildTrack-1.5.0-linux.AppImage', size: 117_000_000 },
+    { name: 'BuildTrack-1.5.0-linux.deb', browser_download_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/download/desktop-v1.5.0/BuildTrack-1.5.0-linux.deb', size: 93_000_000 },
+    { name: 'BuildTrack-1.5.0-win-setup.exe', browser_download_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/download/desktop-v1.5.0/BuildTrack-1.5.0-win-setup.exe', size: 96_000_000 },
+    { name: 'BuildTrack-1.5.0-mac-arm64.dmg', browser_download_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/download/desktop-v1.5.0/BuildTrack-1.5.0-mac-arm64.dmg', size: 112_000_000 },
+    { name: 'BuildTrack-1.5.0-mac-x64.dmg', browser_download_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/download/desktop-v1.5.0/BuildTrack-1.5.0-mac-x64.dmg', size: 116_000_000 },
+  ];
+  const vAppImage = selectAssetForPlatform(VERSIONED_ASSETS, { platform: 'linux', arch: 'x64', appImagePath: '/opt/BuildTrack.AppImage' });
+  check(vAppImage?.assetName === 'BuildTrack-1.5.0-linux.AppImage' && vAppImage.installMode === 'self-replace', 'matches versioned AppImage asset');
+  const vDeb = selectAssetForPlatform(VERSIONED_ASSETS, { platform: 'linux', arch: 'x64', appImagePath: '' });
+  check(vDeb?.assetName === 'BuildTrack-1.5.0-linux.deb', 'matches versioned .deb asset');
+  const vWin = selectAssetForPlatform(VERSIONED_ASSETS, { platform: 'win32', arch: 'x64' });
+  check(vWin?.assetName === 'BuildTrack-1.5.0-win-setup.exe', 'matches versioned Windows installer');
+  const vMacArm = selectAssetForPlatform(VERSIONED_ASSETS, { platform: 'darwin', arch: 'arm64' });
+  check(vMacArm?.assetName === 'BuildTrack-1.5.0-mac-arm64.dmg', 'matches versioned macOS arm64 dmg');
+  const mixedPreferred = selectAssetForPlatform([...SAMPLE_ASSETS, ...VERSIONED_ASSETS], { platform: 'linux', arch: 'x64', appImagePath: '/opt/BuildTrack.AppImage' });
+  check(mixedPreferred?.assetName === 'BuildTrack-1.5.0-linux.AppImage', 'prefers versioned asset when both legacy and versioned exist');
+
+  // 3c. Web download page resolver (src/desktop-releases.ts)
+  const resolvedVersioned = resolveDesktopReleases({
+    tag_name: 'desktop-v1.5.0',
+    html_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/tag/desktop-v1.5.0',
+    assets: VERSIONED_ASSETS,
+  });
+  check(resolvedVersioned.version === '1.5.0', 'resolveDesktopReleases parses version from tag_name');
+  check(
+    resolvedVersioned.releases.every((r) => r.direct && r.filename.startsWith('BuildTrack-1.5.0-')),
+    'resolveDesktopReleases resolves all 5 versioned direct asset URLs',
+  );
+  const resolvedLegacy = resolveDesktopReleases({
+    tag_name: 'desktop-v1.4.2',
+    html_url: 'https://github.com/Cody-Design-Build/BuildTrack/releases/tag/desktop-v1.4.2',
+    assets: SAMPLE_ASSETS,
+  });
+  check(
+    resolvedLegacy.version === '1.4.2' && resolvedLegacy.releases.every((r) => r.direct),
+    'resolveDesktopReleases stays backwards-compatible with legacy unversioned assets',
+  );
+  const resolvedFallback = resolveDesktopReleases(null);
+  check(
+    resolvedFallback.version === null && resolvedFallback.releases.every((r) => !r.direct && r.url === DESKTOP_RELEASES_PAGE),
+    'resolveDesktopReleases falls back cleanly to GitHub Releases page when unavailable',
+  );
+  const resolvedUntrusted = resolveDesktopReleases({
+    tag_name: 'desktop-v1.5.0',
+    html_url: 'https://evil.example.com/release',
+    assets: [{ name: 'BuildTrack-1.5.0-linux.AppImage', browser_download_url: 'https://evil.example.com/bad.AppImage' }],
+  });
+  check(
+    resolvedUntrusted.releaseUrl === DESKTOP_RELEASES_PAGE && resolvedUntrusted.releases.every((r) => !r.direct),
+    'resolveDesktopReleases rejects untrusted release and asset URLs',
+  );
 
   // 4. checkForDesktopUpdate available vs up-to-date vs draft
   const fakeReleaseFetch = (payload: unknown): typeof fetch =>

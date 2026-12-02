@@ -100,31 +100,42 @@ export function isTrustedDownloadUrl(rawUrl: string): boolean {
   }
 }
 
+function matchPlatformAsset(
+  assets: readonly GitHubReleaseAsset[],
+  suffix: string,
+): GitHubReleaseAsset | null {
+  const escapedSuffix = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const versionedRe = new RegExp(`^BuildTrack-\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?-${escapedSuffix}$`, 'i');
+  const legacyRe = new RegExp(`^BuildTrack-${escapedSuffix}$`, 'i');
+  const trusted = assets.filter((a) => isTrustedDownloadUrl(a.browser_download_url));
+  return trusted.find((a) => versionedRe.test(a.name)) ?? trusted.find((a) => legacyRe.test(a.name)) ?? null;
+}
+
 export function selectAssetForPlatform(
   assets: readonly GitHubReleaseAsset[],
   env: PlatformEnv,
 ): SelectedDesktopAsset | null {
-  let wantedName: string | null = null;
+  let wantedSuffix: string | null = null;
   let installMode: DesktopUpdateInstallMode = 'download-and-open';
 
   if (env.platform === 'linux') {
     if (env.appImagePath && env.appImagePath.trim().length > 0) {
-      wantedName = 'BuildTrack-linux.AppImage';
+      wantedSuffix = 'linux.AppImage';
       installMode = 'self-replace';
     } else {
-      wantedName = 'BuildTrack-linux.deb';
+      wantedSuffix = 'linux.deb';
       installMode = 'download-and-open';
     }
   } else if (env.platform === 'win32') {
-    wantedName = 'BuildTrack-win-setup.exe';
+    wantedSuffix = 'win-setup.exe';
     installMode = 'download-and-run';
   } else if (env.platform === 'darwin') {
-    wantedName = env.arch === 'arm64' ? 'BuildTrack-mac-arm64.dmg' : 'BuildTrack-mac-x64.dmg';
+    wantedSuffix = env.arch === 'arm64' ? 'mac-arm64.dmg' : 'mac-x64.dmg';
     installMode = 'download-and-open';
   }
 
-  if (!wantedName) return null;
-  const match = assets.find((a) => a.name === wantedName && isTrustedDownloadUrl(a.browser_download_url));
+  if (!wantedSuffix) return null;
+  const match = matchPlatformAsset(assets, wantedSuffix);
   if (!match) return null;
   return {
     assetName: match.name,
