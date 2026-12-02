@@ -222,17 +222,31 @@ function SignIn() {
       });
       if (sessionError) throw sessionError;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== 'Google sign-in was cancelled.') {
+        setError(msg);
+      }
     } finally {
       setGoogleBusy(false);
     }
   };
 
+  const cancelGoogleSignIn = () => {
+    setGoogleBusy(false);
+    setError('');
+    void bridge?.cancelAuthHandoff?.().catch(() => {});
+  };
+
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed.includes('@')) {
+      setError('Enter your email address to get a sign-in code.');
+      return;
+    }
     setBusy(true);
     setError('');
-    const { error } = await cloud!.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } });
+    const { error } = await cloud!.auth.signInWithOtp({ email: trimmed, options: { shouldCreateUser: true } });
     setBusy(false);
     if (error) setError(error.message);
     else setSent(true);
@@ -252,7 +266,7 @@ function SignIn() {
       {!sent ? (
         <form onSubmit={send} className="space-y-3">
           <input className={input} type="email" required autoComplete="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
-          <button type="submit" className={primary} disabled={busy || googleBusy || !email.includes('@')}>{busy ? 'Sending…' : 'Email me a sign-in code'}</button>
+          <button type="submit" className={primary} disabled={busy || googleBusy}>{busy ? 'Sending…' : 'Email me a sign-in code'}</button>
         </form>
       ) : (
         <form onSubmit={verify} className="space-y-3">
@@ -291,13 +305,24 @@ function SignIn() {
           >
             <GoogleMark /> {googleBusy ? 'Waiting for browser sign-in…' : 'Continue with Google'}
           </button>
+          {googleBusy && (
+            <div className="mt-2 text-center">
+              <button
+                type="button"
+                onClick={cancelGoogleSignIn}
+                className="text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                Cancel Google sign-in
+              </button>
+            </div>
+          )}
           {legacyDesktop ? (
             <p className="mt-2 text-center text-xs text-muted-foreground">
               Sign in with an emailed 6-digit code above, or update BuildTrack Desktop from{' '}
               <a href="/desktop" className="underline hover:text-foreground">/desktop</a> to use Google Sign-In.
             </p>
           ) : (
-            <p className="mt-1.5 text-center text-xs text-muted-foreground">For @{TEAM_DOMAIN} accounts</p>
+            !googleBusy && <p className="mt-1.5 text-center text-xs text-muted-foreground">For @{TEAM_DOMAIN} accounts</p>
           )}
         </>
       )}

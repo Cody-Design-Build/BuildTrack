@@ -412,6 +412,10 @@ export interface DesktopBridge {
   pushDbSnapshot(snapshot: DbSnapshotInput): Promise<{ ok: true }>;
   beginAuthHandoff(): Promise<DesktopAuthHandoffStart>;
   finishAuthHandoff(input: DesktopAuthHandoffInput): Promise<DesktopAuthHandoffResult>;
+  cancelAuthHandoff?: () => Promise<{ ok: true }>;
+  authStorageGet?: (key: string) => Promise<string | null>;
+  authStorageSet?: (key: string, value: string) => Promise<{ ok: true }>;
+  authStorageRemove?: (key: string) => Promise<{ ok: true }>;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
   removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
@@ -457,6 +461,10 @@ export const DESKTOP_CHANNELS = {
   pushDbSnapshot: 'buildtrack:push-db-snapshot',
   beginAuthHandoff: 'buildtrack:begin-auth-handoff',
   finishAuthHandoff: 'buildtrack:finish-auth-handoff',
+  cancelAuthHandoff: 'buildtrack:cancel-auth-handoff',
+  authStorageGet: 'buildtrack:auth-storage-get',
+  authStorageSet: 'buildtrack:auth-storage-set',
+  authStorageRemove: 'buildtrack:auth-storage-remove',
   listLocalRoots: 'buildtrack:list-local-roots',
   pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
   removeLocalRoot: 'buildtrack:remove-local-root',

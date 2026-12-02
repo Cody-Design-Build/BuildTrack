@@ -92,7 +92,39 @@ function DesktopOnlyState() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild>
-            <Link to="/desktop">Download BuildTrack Desktop</Link>
+            <a href="/desktop">Download BuildTrack Desktop</a>
+          </Button>
+          <Button variant="outline" asChild>
+            <Link to="/settings?section=desktop">
+              <Settings className="size-4" />
+              Desktop settings
+            </Link>
+          </Button>
+        </div>
+      </Card>
+    </Page>
+  );
+}
+
+function DesktopUpdateRequiredState() {
+  return (
+    <Page title="Local Files" narrow>
+      <Card className="items-start gap-4 p-6">
+        <div className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <Laptop className="size-5" />
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="text-base font-semibold text-foreground">
+            Update BuildTrack Desktop to use Local Files
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Your installed version of BuildTrack Desktop predates the Local Files browser and watched-folder
+            picker. Download the latest installer to enable watching local folders.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild>
+            <a href="/desktop">Download latest Desktop</a>
           </Button>
           <Button variant="outline" asChild>
             <Link to="/settings?section=desktop">
@@ -107,7 +139,11 @@ function DesktopOnlyState() {
 }
 
 export function LocalFilesPage() {
-  if (!isDesktop()) return <DesktopOnlyState />;
+  const bridge = desktop();
+  if (!isDesktop() || !bridge) return <DesktopOnlyState />;
+  if (typeof bridge.listLocalRoots !== 'function' || typeof bridge.pickAndAddLocalRoot !== 'function') {
+    return <DesktopUpdateRequiredState />;
+  }
   return <DesktopLocalFilesWorkspace />;
 }
 
@@ -127,6 +163,7 @@ function DesktopLocalFilesWorkspace() {
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [syncingMirror, setSyncingMirror] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const activeRoot = useMemo(
@@ -220,8 +257,10 @@ function DesktopLocalFilesWorkspace() {
 
   const handleAddFolder = async () => {
     const bridge = desktop();
-    if (!bridge) return;
+    if (!bridge || pickingFolder) return;
+    setPickingFolder(true);
     setNotice(null);
+    setDirError(null);
     try {
       const res = await bridge.pickAndAddLocalRoot();
       setRoots(res.roots);
@@ -231,6 +270,8 @@ function DesktopLocalFilesWorkspace() {
       }
     } catch (err) {
       setDirError(err instanceof Error ? err.message : 'Could not add watched folder.');
+    } finally {
+      setPickingFolder(false);
     }
   };
 
@@ -307,9 +348,15 @@ function DesktopLocalFilesWorkspace() {
                 {syncingMirror ? 'Syncing mirror…' : 'Sync mirror'}
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" onClick={() => void handleAddFolder()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pickingFolder}
+              onClick={() => void handleAddFolder()}
+            >
               <FolderPlus className="size-3.5" />
-              Watch folder
+              {pickingFolder ? 'Choosing folder…' : 'Watch folder'}
             </Button>
           </>
         }
@@ -365,6 +412,12 @@ function DesktopLocalFilesWorkspace() {
           </div>
         )}
 
+        {dirError && roots.length === 0 && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2 text-xs text-destructive">
+            {dirError}
+          </div>
+        )}
+
         {roots.length === 0 ? (
           <Card className="items-center gap-3 p-8 text-center">
             <HardDrive className="size-8 text-muted-foreground" />
@@ -375,9 +428,9 @@ function DesktopLocalFilesWorkspace() {
                 folder, or Downloads) so BuildTrack only sees what you allow.
               </p>
             </div>
-            <Button type="button" size="sm" onClick={() => void handleAddFolder()}>
+            <Button type="button" size="sm" disabled={pickingFolder} onClick={() => void handleAddFolder()}>
               <FolderPlus className="size-4" />
-              Watch a folder
+              {pickingFolder ? 'Choosing folder…' : 'Watch a folder'}
             </Button>
           </Card>
         ) : (

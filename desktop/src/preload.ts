@@ -71,6 +71,11 @@ const bridge: DesktopBridge = {
   beginAuthHandoff: () => ipcRenderer.invoke(DESKTOP_CHANNELS.beginAuthHandoff),
   finishAuthHandoff: (input: DesktopAuthHandoffInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.finishAuthHandoff, input),
+  cancelAuthHandoff: () => ipcRenderer.invoke(DESKTOP_CHANNELS.cancelAuthHandoff),
+  authStorageGet: (key: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.authStorageGet, key),
+  authStorageSet: (key: string, value: string) =>
+    ipcRenderer.invoke(DESKTOP_CHANNELS.authStorageSet, key, value),
+  authStorageRemove: (key: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.authStorageRemove, key),
   listLocalRoots: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalRoots),
   pickAndAddLocalRoot: () => ipcRenderer.invoke(DESKTOP_CHANNELS.pickAndAddLocalRoot),
   removeLocalRoot: (rootId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.removeLocalRoot, rootId),
