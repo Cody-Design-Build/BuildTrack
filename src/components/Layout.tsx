@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
 import { desktop, hasElectronPreloadBridge, isCompanionMode } from '../desktop';
+import { openOrDownloadDesktop } from '../companion';
 import { useDesktopBridge, useIsDesktop } from '../useDesktop';
 import { useMailSyncProgress } from './MailSyncStatus';
 import { usePlugins, useSlot } from '../plugins/registry';
@@ -313,8 +314,15 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
   const inElectronWindow = hasElectronPreloadBridge();
   const companionMode = isCompanionMode();
   const currentPath = `${loc.pathname}${loc.search}` || '/';
+  const [openingDesktop, setOpeningDesktop] = useState(false);
   const [q, setQ] = useState('');
   const input = useRef<HTMLInputElement>(null);
+
+  const handleOpenDesktop = () => {
+    if (openingDesktop) return;
+    setOpeningDesktop(true);
+    void openOrDownloadDesktop(currentPath).finally(() => setOpeningDesktop(false));
+  };
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -370,20 +378,27 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
             type="button"
             variant="outline"
             size="sm"
+            disabled={openingDesktop}
             className="hidden h-8 gap-1.5 text-xs sm:inline-flex"
             title="Switch to the BuildTrack Desktop window"
-            onClick={() => void bridge.openDesktopWindow?.(currentPath).catch(() => {})}
+            onClick={handleOpenDesktop}
           >
-            <Laptop className="size-3.5" />
-            <span>Open Desktop</span>
+            {openingDesktop ? <Loader2 className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}
+            <span>{openingDesktop ? 'Opening…' : 'Open Desktop'}</span>
           </Button>
         ) : !bridge ? (
           <>
-            <Button variant="outline" size="sm" asChild className="hidden h-8 gap-1.5 text-xs md:inline-flex">
-              <a href="buildtrack://open" title="Launch BuildTrack Desktop if installed on this computer">
-                <Laptop className="size-3.5" />
-                <span>Open Desktop</span>
-              </a>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={openingDesktop}
+              className="hidden h-8 gap-1.5 text-xs md:inline-flex"
+              title="Open BuildTrack Desktop (downloads automatically if not installed)"
+              onClick={handleOpenDesktop}
+            >
+              {openingDesktop ? <Loader2 className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}
+              <span>{openingDesktop ? 'Opening Desktop…' : 'Open Desktop'}</span>
             </Button>
             <Button variant="outline" size="sm" asChild className="hidden h-8 gap-1.5 text-xs sm:inline-flex">
               <a href="/desktop">

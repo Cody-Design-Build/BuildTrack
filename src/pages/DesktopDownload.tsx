@@ -1,7 +1,7 @@
 // /desktop: standalone public download page for BuildTrack Desktop installers.
 // Rendered outside CloudGate (like /oauth/code) so teammates can click an emailed link
 // before signing in, download the right installer for their OS in one click, and get started.
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Download, Laptop, Mail, Monitor } from 'lucide-react';
 import { LogoMark } from '../components/LogoMark';
 import { cn } from '@/lib/utils';
@@ -119,6 +119,30 @@ const STEPS = [
 export default function DesktopDownload() {
   const detectedId = useMemo(() => detectDesktopPlatform(), []);
   const primary = DESKTOP_RELEASES.find((r) => r.id === detectedId) ?? DESKTOP_RELEASES[0];
+  const [fromOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('from') === 'open';
+  });
+  const [autoStarted, setAutoStarted] = useState(false);
+  const triggeredRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || triggeredRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('download') !== '1') return;
+    triggeredRef.current = true;
+    setAutoStarted(true);
+    params.delete('download');
+    const nextSearch = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+    const a = document.createElement('a');
+    a.href = primary.url;
+    a.download = primary.filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, [primary.filename, primary.url]);
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4 text-foreground md:p-8">
@@ -132,9 +156,22 @@ export default function DesktopDownload() {
             href="/"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            Sign in on the web <ArrowRight className="size-4" />
+            Back to BuildTrack <ArrowRight className="size-4" />
           </a>
         </div>
+
+        {fromOpen && (
+          <div className="rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-foreground">
+            <div className="font-medium">
+              {autoStarted
+                ? `BuildTrack Desktop didn’t open — downloading ${primary.filename} for you now.`
+                : 'BuildTrack Desktop didn’t open on this computer.'}
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Install or update to the latest version below, then launch BuildTrack to register desktop opening and automatic updates.
+            </p>
+          </div>
+        )}
 
         <div className="space-y-2">
           <h1 className="text-2xl font-semibold tracking-tight">

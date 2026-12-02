@@ -4,6 +4,7 @@
 // DesktopBridge so Chrome / Arc / Safari gets Email, Local Files, Company Skills Sync,
 // and 1-click Companion updates with full real browser tabs.
 import {
+  desktop,
   hasElectronPreloadBridge,
   setCompanionBridge,
   type DesktopBridge,
@@ -358,4 +359,69 @@ export function initCompanionBridge(): void {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') maybeReprobe();
   });
+}
+
+/**
+ * Smart "Open Desktop" flow from a normal web browser:
+ * 1. If Local Companion is already connected (or answers on saved loopback port), focus Desktop directly.
+ * 2. Otherwise try the `buildtrack://open?path=...` protocol handler and watch for OS focus handoff (1.5s).
+ * 3. If Desktop isn't installed or didn't open, redirect to `/desktop?download=1&from=open` to download it.
+ */
+export async function openOrDownloadDesktop(relPath = '/'): Promise<'opened' | 'download'> {
+  const safePath = relPath.startsWith('/') && !relPath.startsWith('//') ? relPath : '/';
+
+  const existing = desktop();
+  if (existing?.openDesktopWindow) {
+    try {
+      await existing.openDesktopWindow(safePath);
+      return 'opened';
+    } catch {
+      /* fall through to reprobe / protocol launch */
+    }
+  }
+
+  const saved = loadSavedCompanionPairing();
+  if (saved) {
+    const connected = await probeAndConnect(saved);
+    if (connected) {
+      const reconnected = desktop();
+      if (reconnected?.openDesktopWindow) {
+        try {
+          await reconnected.openDesktopWindow(safePath);
+          return 'opened';
+        } catch {
+          /* fall through */
+        }
+      }
+    }
+  }
+
+  // Try OS custom protocol handler and detect if the OS/app took focus within 1.5s.
+  const deepLink = `buildtrack://open?path=${encodeURIComponent(safePath)}`;
+  const opened = await new Promise<boolean>((resolveOpened) => {
+    let settled = false;
+    const done = (didOpen: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearTimeout(timer);
+      resolveOpened(didOpen);
+    };
+    const onBlur = () => done(true);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') done(true);
+    };
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVis);
+    const timer = window.setTimeout(() => done(false), 1500);
+    window.location.href = deepLink;
+  });
+
+  if (opened) return 'opened';
+
+  // Desktop didn't open (not installed, or an older version without buildtrack:// registered):
+  // take the user to /desktop with auto-download triggered for their OS.
+  window.location.assign('/desktop?download=1&from=open');
+  return 'download';
 }
