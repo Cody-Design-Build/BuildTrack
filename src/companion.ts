@@ -268,6 +268,8 @@ export function createHttpCompanionBridge(
       opts?.onDisconnect?.();
       return res;
     },
+    openInBrowser: (path) => call('openInBrowser', path),
+    openDesktopWindow: (path) => call('openDesktopWindow', path),
     listLocalRoots: () => call('listLocalRoots'),
     pickAndAddLocalRoot: () => call('pickAndAddLocalRoot'),
     removeLocalRoot: (rootId) => call('removeLocalRoot', rootId),

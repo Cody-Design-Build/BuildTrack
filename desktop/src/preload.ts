@@ -96,6 +96,8 @@ const bridge: DesktopBridge = {
   syncSkillsNow: (snapshot: DbSnapshotInput) =>
     ipcRenderer.invoke(DESKTOP_CHANNELS.syncSkillsNow, snapshot),
   quitCompanion: () => ipcRenderer.invoke(DESKTOP_CHANNELS.quitCompanion),
+  openInBrowser: (path?: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.openInBrowser, path),
+  openDesktopWindow: (path?: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.openDesktopWindow, path),
   listLocalRoots: () => ipcRenderer.invoke(DESKTOP_CHANNELS.listLocalRoots),
   pickAndAddLocalRoot: () => ipcRenderer.invoke(DESKTOP_CHANNELS.pickAndAddLocalRoot),
   removeLocalRoot: (rootId: string) => ipcRenderer.invoke(DESKTOP_CHANNELS.removeLocalRoot, rootId),

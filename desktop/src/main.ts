@@ -72,8 +72,6 @@ const MIRROR_ENABLED_KEY = 'mirrorEnabled';
 const SKILLS_SYNC_ENABLED_KEY = 'skillsSyncEnabled';
 const SKILLS_DIR_KEY = 'skillsDir';
 
-const USE_WINDOW_MODE =
-  process.argv.includes('--window') || process.env.BUILDTRACK_DESKTOP_WINDOW === '1';
 const START_HIDDEN =
   process.argv.includes('--background') || process.argv.includes('--hidden');
 
@@ -88,20 +86,38 @@ let desktopUpdateTimer: ReturnType<typeof setInterval> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let activeAuthHandoff: AuthHandoffServerHandle | null = null;
 
-function buildPairedBrowserUrl(): string {
+function buildPairedBrowserUrl(relPath?: string): string {
   const base = resolveAppUrl() ?? DEFAULT_APP_URL;
-  if (!companionServer || !companionToken) return base;
-  const parsed = new URL(base);
-  parsed.searchParams.set('companion', companionServer.url);
-  parsed.searchParams.set('token', companionToken);
+  const parsed = relPath ? new URL(relPath, base) : new URL(base);
+  if (companionServer && companionToken) {
+    parsed.searchParams.set('companion', companionServer.url);
+    parsed.searchParams.set('token', companionToken);
+  }
   return parsed.toString();
 }
 
-function openBuildTrackInBrowser(): void {
-  const target = buildPairedBrowserUrl();
+function openBuildTrackInBrowser(relPath?: string): void {
+  const target = buildPairedBrowserUrl(relPath);
   void shell.openExternal(target).catch((err) => {
     console.warn('[desktop] Could not open BuildTrack in browser:', err);
   });
+}
+
+function showOrCreateMainWindow(relPath?: string): BrowserWindow {
+  const appUrl = resolveAppUrl();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (relPath && appUrl) {
+      const target = new URL(relPath, appUrl).toString();
+      if (mainWindow.webContents.getURL() !== target) {
+        void mainWindow.loadURL(target);
+      }
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return mainWindow;
+  }
+  return createMainWindow(relPath);
 }
 
 function createTrayIcon() {
@@ -143,19 +159,13 @@ function createTrayIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-// Single-instance lock: clicking BuildTrack again opens a fresh paired browser tab instead of spawning a duplicate daemon.
+// Single-instance lock: clicking BuildTrack again focuses/reopens the Desktop window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (USE_WINDOW_MODE && mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    } else {
-      openBuildTrackInBrowser();
-    }
+    showOrCreateMainWindow();
   });
 }
 
@@ -299,6 +309,10 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions) {
     handlers.syncSkillsNow(snapshot),
   );
   ipcMain.handle(DESKTOP_CHANNELS.quitCompanion, () => handlers.quitCompanion());
+  ipcMain.handle(DESKTOP_CHANNELS.openInBrowser, (_event, path) => handlers.openInBrowser(path));
+  ipcMain.handle(DESKTOP_CHANNELS.openDesktopWindow, (_event, path) =>
+    handlers.openDesktopWindow(path),
+  );
   ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
   ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
   ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
@@ -320,7 +334,7 @@ function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions) {
   return handlers;
 }
 
-function createMainWindow(): BrowserWindow {
+function createMainWindow(relPath?: string): BrowserWindow {
   const appUrl = resolveAppUrl();
   if (process.platform !== 'darwin') {
     Menu.setApplicationMenu(null);
@@ -341,10 +355,12 @@ function createMainWindow(): BrowserWindow {
   });
   win.setMenuBarVisibility(false);
 
+  const loadTargetUrl = appUrl && relPath ? new URL(relPath, appUrl).toString() : appUrl;
+
   win.webContents.on('render-process-gone', (_event, details) => {
     console.warn('[desktop] Renderer process gone, reloading:', details.reason);
     if (!win.isDestroyed()) {
-      if (appUrl) void win.loadURL(appUrl);
+      if (loadTargetUrl) void win.loadURL(loadTargetUrl);
       else loadLocalWeb();
     }
   });
@@ -376,9 +392,9 @@ function createMainWindow(): BrowserWindow {
     }
   };
 
-  if (appUrl) {
-    void win.loadURL(appUrl).catch((err) => {
-      console.warn(`[desktop] Failed to load ${appUrl}, falling back to local web bundle:`, err);
+  if (loadTargetUrl) {
+    void win.loadURL(loadTargetUrl).catch((err) => {
+      console.warn(`[desktop] Failed to load ${loadTargetUrl}, falling back to local web bundle:`, err);
       loadLocalWeb();
     });
   } else {
@@ -492,7 +508,7 @@ app.whenReady().then(async () => {
     skillsDir: getSkillsDir(),
     lastSkillsSync,
     companionUrl: companionServer?.url ?? null,
-    runtimeMode: USE_WINDOW_MODE ? 'electron' : 'companion',
+    runtimeMode: mainWindow && !mainWindow.isDestroyed() ? 'electron' : 'companion',
   });
 
   const updateDesktopUpdateState = (
@@ -1347,6 +1363,14 @@ app.whenReady().then(async () => {
       setTimeout(() => app.quit(), 150);
     },
 
+    onOpenInBrowser(relPath) {
+      openBuildTrackInBrowser(relPath);
+    },
+
+    onOpenDesktopWindow(relPath) {
+      showOrCreateMainWindow(relPath);
+    },
+
     async onPickLocalFolder() {
       const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
       const res = parent
@@ -1414,22 +1438,26 @@ app.whenReady().then(async () => {
     companionServer = null;
   }
 
-  // System tray icon & menu for Local Companion
+  // System tray icon & menu
   try {
     tray = new Tray(createTrayIcon());
-    tray.setToolTip(`BuildTrack Local Companion v${app.getVersion()}`);
+    tray.setToolTip(`BuildTrack Desktop v${app.getVersion()}`);
     refreshTrayMenu = () => {
       if (!tray || tray.isDestroyed()) return;
       const loginSettings = app.getLoginItemSettings?.() ?? { openAtLogin: false };
       const updateAvailable = desktopUpdateState.phase === 'available' && desktopUpdateState.latestVersion;
       const menu = Menu.buildFromTemplate([
         {
-          label: 'Open BuildTrack in Browser',
+          label: 'Show BuildTrack Desktop',
+          click: () => showOrCreateMainWindow(),
+        },
+        {
+          label: 'Open in Browser (with local features)',
           click: () => openBuildTrackInBrowser(),
         },
         { type: 'separator' },
         {
-          label: `BuildTrack Companion v${app.getVersion()}`,
+          label: `BuildTrack Desktop v${app.getVersion()}`,
           enabled: false,
         },
         updateAvailable
@@ -1462,14 +1490,14 @@ app.whenReady().then(async () => {
         },
         { type: 'separator' },
         {
-          label: 'Quit BuildTrack Companion',
+          label: 'Quit BuildTrack',
           click: () => app.quit(),
         },
       ]);
       tray.setContextMenu(menu);
     };
     refreshTrayMenu();
-    tray.on('click', () => openBuildTrackInBrowser());
+    tray.on('click', () => showOrCreateMainWindow());
   } catch (err) {
     console.warn('[desktop] Tray unavailable on this desktop environment:', err);
     tray = null;
@@ -1494,30 +1522,18 @@ app.whenReady().then(async () => {
   }, DESKTOP_UPDATE_CHECK_MS);
   desktopUpdateTimer.unref?.();
 
-  if (USE_WINDOW_MODE) {
+  if (!START_HIDDEN) {
     createMainWindow();
-  } else {
-    if (process.platform === 'darwin') {
-      app.dock?.hide();
-    }
-    if (!START_HIDDEN) {
-      openBuildTrackInBrowser();
-    }
   }
 
   app.on('activate', () => {
-    if (USE_WINDOW_MODE) {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        createMainWindow();
-      }
-    } else {
-      openBuildTrackInBrowser();
-    }
+    showOrCreateMainWindow();
   });
 });
 
 app.on('window-all-closed', () => {
-  if (USE_WINDOW_MODE && process.platform !== 'darwin') {
+  // Keep running quietly in the tray if a paired browser tab is active (or on macOS).
+  if (process.platform !== 'darwin' && (companionServer?.clientCount() ?? 0) === 0) {
     app.quit();
   }
 });

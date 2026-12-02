@@ -487,6 +487,8 @@ export interface DesktopBridge {
   setLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings>;
   syncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary>;
   quitCompanion?: () => Promise<{ ok: true }>;
+  openInBrowser?: (path?: string) => Promise<{ ok: true }>;
+  openDesktopWindow?: (path?: string) => Promise<{ ok: true }>;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
   removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
@@ -543,6 +545,8 @@ export const DESKTOP_CHANNELS = {
   setLocalSettings: 'buildtrack:set-local-settings',
   syncSkillsNow: 'buildtrack:sync-skills-now',
   quitCompanion: 'buildtrack:quit-companion',
+  openInBrowser: 'buildtrack:open-in-browser',
+  openDesktopWindow: 'buildtrack:open-desktop-window',
   listLocalRoots: 'buildtrack:list-local-roots',
   pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
   removeLocalRoot: 'buildtrack:remove-local-root',

@@ -104,10 +104,12 @@ try {
   const companionToken = 'test-companion-secret-token-123456';
   let mirrorEnabled = false;
   let skillsSyncEnabled = true;
+  let openedInBrowserPath: string | undefined;
+  let openedDesktopPath: string | undefined;
 
   const handlers = createIpcHandlers(
     localDb,
-    { version: '1.4.0', dbPath: localDbPath },
+    { version: '1.4.1', dbPath: localDbPath },
     {
       onGetLocalSettings: () => ({
         mirrorEnabled,
@@ -133,6 +135,8 @@ try {
         ...syncCompanySkillsToDir(skillsDir, snap.db, activePlugins),
         syncedAt: new Date().toISOString(),
       }),
+      onOpenInBrowser: (p) => { openedInBrowserPath = p; },
+      onOpenDesktopWindow: (p) => { openedDesktopPath = p; },
     },
   );
 
@@ -188,7 +192,14 @@ try {
     // Full browser HTTP bridge round-trip + SSE broadcast
     const { bridge, dispose } = createHttpCompanionBridge({ url: companion.url, token: companionToken });
     const pong = await bridge.ping();
-    check(pong.ok && pong.version === '1.4.0', 'browser HTTP bridge ping round-trips');
+    check(pong.ok && pong.version === '1.4.1', 'browser HTTP bridge ping round-trips');
+
+    await bridge.openInBrowser!('/jobs/123');
+    await bridge.openDesktopWindow!('/email');
+    check(
+      openedInBrowserPath === '/jobs/123' && openedDesktopPath === '/email',
+      'openInBrowser and openDesktopWindow delegate relative paths over HTTP RPC',
+    );
 
     const initialSettings = await bridge.getLocalSettings!();
     check(
