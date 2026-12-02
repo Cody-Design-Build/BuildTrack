@@ -85,6 +85,25 @@ let desktopUpdateInitTimer: ReturnType<typeof setTimeout> | null = null;
 let desktopUpdateTimer: ReturnType<typeof setInterval> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let activeAuthHandoff: AuthHandoffServerHandle | null = null;
+let pendingDeepLinkPath: string | undefined;
+
+function extractDeepLinkPath(args: readonly string[]): string | undefined {
+  for (const raw of args) {
+    if (typeof raw !== 'string' || !raw.toLowerCase().startsWith('buildtrack://')) continue;
+    try {
+      const parsed = new URL(raw);
+      const qPath = parsed.searchParams.get('path')?.trim();
+      if (qPath && qPath.startsWith('/') && !qPath.startsWith('//')) {
+        return qPath;
+      }
+    } catch {
+      /* ignore malformed deep link */
+    }
+  }
+  return undefined;
+}
+
+pendingDeepLinkPath = extractDeepLinkPath(process.argv);
 
 function buildPairedBrowserUrl(relPath?: string): string {
   const base = resolveAppUrl() ?? DEFAULT_APP_URL;
@@ -159,13 +178,23 @@ function createTrayIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-// Single-instance lock: clicking BuildTrack again focuses/reopens the Desktop window.
+// Single-instance lock: clicking BuildTrack again (or buildtrack:// link) focuses/reopens the Desktop window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    showOrCreateMainWindow();
+  app.on('second-instance', (_event, argv) => {
+    const deepPath = extractDeepLinkPath(argv);
+    showOrCreateMainWindow(deepPath);
+  });
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    const deepPath = extractDeepLinkPath([url]);
+    if (app.isReady()) {
+      showOrCreateMainWindow(deepPath);
+    } else {
+      pendingDeepLinkPath = deepPath;
+    }
   });
 }
 
@@ -1523,7 +1552,8 @@ app.whenReady().then(async () => {
   desktopUpdateTimer.unref?.();
 
   if (!START_HIDDEN) {
-    createMainWindow();
+    createMainWindow(pendingDeepLinkPath);
+    pendingDeepLinkPath = undefined;
   }
 
   app.on('activate', () => {
