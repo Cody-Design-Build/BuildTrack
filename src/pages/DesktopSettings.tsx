@@ -39,8 +39,8 @@ import { SettingsCard } from './SettingsCard';
 import {
   buildInstallEmailText,
   DESKTOP_DOWNLOAD_URL,
-  DESKTOP_RELEASES,
   detectDesktopPlatform,
+  useLatestDesktopReleases,
 } from './DesktopDownload';
 import { cn } from '@/lib/utils';
 
@@ -128,21 +128,25 @@ function formatTimestamp(iso: string | null): string {
 
 function WebDesktopInstall() {
   const detectedId = useMemo(() => detectDesktopPlatform(), []);
+  const { releases, version, releaseUrl } = useLatestDesktopReleases();
   const { copiedKey, copyText } = useCopyState();
 
   return (
     <SettingsCard
-      title="Install BuildTrack Desktop"
-      note="Run BuildTrack on your computer to sync email privately in local SQLite, keep an up-to-date Markdown mirror of every job and project in ~/BuildTrack/, and expose a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
+      title={version ? `Install BuildTrack Desktop (v${version})` : 'Install BuildTrack Desktop'}
+      note="Run BuildTrack on your computer to sync email privately in local SQLite, link watched folders, sync company skills, and expose a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
     >
       <div className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-2">
-          {DESKTOP_RELEASES.map((rel) => {
+          {releases.map((rel) => {
             const recommended = rel.id === detectedId;
             return (
               <a
                 key={rel.id}
                 href={rel.url}
+                download={rel.direct ? rel.filename : undefined}
+                target={rel.direct ? undefined : '_blank'}
+                rel={rel.direct ? 'noopener' : 'noopener noreferrer'}
                 className={cn(
                   'flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition-colors hover:bg-muted/60',
                   recommended && 'border-primary/40 bg-primary/5',
@@ -157,7 +161,9 @@ function WebDesktopInstall() {
                       </span>
                     )}
                   </div>
-                  <div className="truncate text-xs text-muted-foreground">{rel.detail}</div>
+                  <div className="truncate text-xs text-muted-foreground">
+                    {rel.direct ? rel.filename : rel.detail}
+                  </div>
                 </div>
                 <Download className="size-4 shrink-0 text-muted-foreground" />
               </a>
@@ -183,8 +189,16 @@ function WebDesktopInstall() {
             {copiedKey === 'link' ? 'Copied link' : 'Copy link'}
           </button>
           <a
-            href="/desktop"
+            href={releaseUrl}
+            target="_blank"
+            rel="noopener noreferrer"
             className="ml-auto text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            GitHub Releases
+          </a>
+          <a
+            href="/desktop"
+            className="text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
             Open public download page
           </a>

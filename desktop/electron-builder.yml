@@ -15,7 +15,7 @@ files:
       - "**/*"
 mac:
   category: public.app-category.business
-  artifactName: "BuildTrack-mac-${arch}.${ext}"
+  artifactName: "BuildTrack-${version}-mac-${arch}.${ext}"
   target:
     - target: dmg
       arch:
@@ -23,7 +23,7 @@ mac:
         - x64
 linux:
   category: Office
-  artifactName: "BuildTrack-linux.${ext}"
+  artifactName: "BuildTrack-${version}-linux.${ext}"
   target:
     - target: AppImage
       arch:
@@ -32,7 +32,7 @@ linux:
       arch:
         - x64
 win:
-  artifactName: "BuildTrack-win-setup.${ext}"
+  artifactName: "BuildTrack-${version}-win-setup.${ext}"
   target:
     - target: nsis
       arch:
