@@ -35,6 +35,16 @@ import {
   PRINT_SHEET_LAYOUTS,
   renderPrintSheetHtml,
 } from '../src/plugins/procurement/print-sheets';
+import {
+  buildLookups,
+  collectGroupItems,
+  collectGroupKeys,
+  groupOrders,
+  groupSelections,
+  PROCUREMENT_VIEW_PRESETS,
+  sortOrders,
+  sortSelections,
+} from '../src/plugins/procurement/grouping';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -378,9 +388,9 @@ await runMcpTests();
     DEFAULT_PRINT_SHEET_OPTIONS.hideCompleted === true &&
     DEFAULT_PRINT_SHEET_OPTIONS.orientation === 'landscape');
 
-  check('All 4 check-in sheet layouts are registered',
+  check('All 5 check-in sheet layouts are registered (Current View + 4 specialized layouts)',
     PRINT_SHEET_LAYOUTS.map((l) => l.id).join(',') ===
-      'delivery-checkin,area-walkthrough,trade-handoff,receiving-schedule');
+      'current-view,delivery-checkin,area-walkthrough,trade-handoff,receiving-schedule');
 
   // Delivery / Receiving Check-In (default: prices hidden, Received/Cancelled hidden)
   const delData = buildPrintSheetData(db, { layout: 'delivery-checkin', filters: { jobId: 'j12' } });
@@ -458,6 +468,92 @@ await runMcpTests();
   const xssHtml = renderPrintSheetHtml(xssDb, { layout: 'area-walkthrough', filters: { jobId: 'j12' } });
   check('renderPrintSheetHtml strictly escapes HTML characters',
     !xssHtml.includes('<script>') && xssHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+}
+
+// ── 5. Multi-level grouping, workflow-aware sorting & Current View print sheets ─────────────
+{
+  const db = seedDb();
+  const lookups = buildLookups(db);
+  const TODAY = '2026-12-03';
+
+  check('Built-in presets cover both Selections and Orders workflows',
+    PROCUREMENT_VIEW_PRESETS.some((p) => p.id === 'purchasing' && p.selectionGroupBy.join(',') === 'supplier,status') &&
+    PROCUREMENT_VIEW_PRESETS.some((p) => p.id === 'room-walkthrough' && p.selectionGroupBy.join(',') === 'area,trade') &&
+    PROCUREMENT_VIEW_PRESETS.some((p) => p.id === 'orders-by-supplier' && p.orderGroupBy.join(',') === 'supplier,status'));
+
+  // Workflow-aware status sorting: Blocked < Not ordered < Ordered < Partially received < Received
+  const byStatus = sortSelections(db, db.selections, [{ field: 'status', dir: 'asc' }], lookups, TODAY);
+  const statusOrder = byStatus.map((s) => s.orderStatus);
+  check('Status sort uses workflow urgency order (Blocked -> Not ordered -> Ordered -> Partially received -> Received)',
+    statusOrder.indexOf('Blocked') < statusOrder.indexOf('Not ordered') &&
+    statusOrder.indexOf('Not ordered') < statusOrder.indexOf('Ordered') &&
+    statusOrder.indexOf('Ordered') < statusOrder.indexOf('Partially received') &&
+    statusOrder.indexOf('Partially received') < statusOrder.indexOf('Received'));
+
+  // Blank dates always sort after populated dates
+  const withBlankDate = [...db.selections, buildSelection({ title: 'No date item', jobId: 'j12' })];
+  const byNeed = sortSelections(db, withBlankDate, [{ field: 'neededOnSite', dir: 'asc' }], lookups, TODAY);
+  check('Date sort places blank dates after real dates',
+    byNeed[byNeed.length - 1].title === 'No date item' && Boolean(byNeed[0].neededOnSite));
+
+  // Multi-level Selection grouping: Supplier -> Status -> Area (3 levels!)
+  const tree = groupSelections(
+    db,
+    db.selections,
+    ['supplier', 'status', 'area'],
+    [{ field: 'neededOnSite', dir: 'asc' }],
+    lookups,
+    TODAY,
+  );
+  const totalLeaves = tree.reduce((sum, n) => sum + collectGroupItems(n).length, 0);
+  const stoneworks = tree.find((n) => n.label === 'Stoneworks Tile Co.');
+  check('3-level selection grouping preserves every record, computes recursive counts/atRisk, and orders sub-groups by workflow status',
+    totalLeaves === db.selections.length &&
+    Boolean(stoneworks) &&
+    stoneworks!.count === 2 &&
+    stoneworks!.atRiskCount === 1 &&
+    stoneworks!.children.map((c) => c.label).join(',') === 'Ordered,Partially received' &&
+    collectGroupKeys(tree).length > tree.length);
+
+  // Multi-level Order grouping: Supplier -> Status with totalAmount rollup
+  const ordTree = groupOrders(db, db.orders, ['supplier', 'status'], [{ field: 'expectedDelivery', dir: 'asc' }], lookups);
+  const swOrders = ordTree.find((n) => n.label === 'Stoneworks Tile Co.');
+  check('Multi-level order grouping rolls up totalAmount across nested groups',
+    Boolean(swOrders) &&
+    swOrders!.count === 2 &&
+    Math.abs(swOrders!.totalAmount - (7298.85 + 3616.38)) < 0.01 &&
+    sortOrders(db, db.orders, [{ field: 'total', dir: 'desc' }], lookups)[0].id === 'ord_sample_1');
+
+  // Current View print sheet (Selections, multi-grouped + page breaks + prices hidden by default)
+  const cvSelHtml = renderPrintSheetHtml(db, {
+    layout: 'current-view',
+    target: 'selections',
+    selectionGroupBy: ['supplier', 'status'],
+    selectionSortBy: [{ field: 'neededOnSite', dir: 'asc' }],
+    pageBreakTopGroup: true,
+    printedDate: TODAY,
+  });
+  check('Current View print sheet renders nested headings, page breaks on top groups, and hides prices by default',
+    cvSelHtml.includes('Grouped by Supplier → Status') &&
+    cvSelHtml.includes('class="group-heading"') &&
+    cvSelHtml.includes('class="sub-group-heading"') &&
+    cvSelHtml.includes('group-break') &&
+    !cvSelHtml.includes('Ref. Price') &&
+    !cvSelHtml.includes('$4,120'));
+
+  // Current View print sheet (Orders, multi-grouped + includePrices: true)
+  const cvOrdHtml = renderPrintSheetHtml(db, {
+    layout: 'current-view',
+    target: 'orders',
+    orderGroupBy: ['supplier', 'status'],
+    orderSortBy: [{ field: 'expectedDelivery', dir: 'asc' }],
+    includePrices: true,
+    printedDate: TODAY,
+  });
+  check('Current View print sheet supports grouped Orders and shows totals only when includePrices is true',
+    cvOrdHtml.includes('Procurement Orders') &&
+    cvOrdHtml.includes('Grouped by Supplier → Status') &&
+    cvOrdHtml.includes('$7,298.85'));
 }
 
 if (failed > 0) {
