@@ -1069,21 +1069,24 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
     margin-bottom: 12px;
   }
   .group-heading {
-    margin: 12px 0 5px 0;
+    margin: 14px 0 6px 0;
     font-size: 13px;
     font-weight: 700;
-    border-bottom: 1.5px solid #000000;
-    padding-bottom: 2px;
+    background: #ededed;
+    border: 1px solid #000000;
+    border-left: 4px solid #000000;
+    padding: 5px 8px;
     break-after: avoid;
     page-break-after: avoid;
   }
   .sub-group-heading {
     margin: 8px 0 4px 0;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
-    background: #efefef;
-    border-left: 3px solid #000000;
-    padding: 3px 7px;
+    background: #f7f7f7;
+    border-left: 3px solid #444444;
+    border-bottom: 1px solid #999999;
+    padding: 3px 8px;
     break-after: avoid;
     page-break-after: avoid;
   }
