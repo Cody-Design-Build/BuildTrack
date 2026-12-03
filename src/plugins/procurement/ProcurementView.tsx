@@ -1,7 +1,7 @@
 // Shared interactive Procurement workspace used by /procurement and the Job Procurement tab.
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ExternalLink, PackagePlus, Plus, ShoppingCart, X } from 'lucide-react';
+import { AlertTriangle, ExternalLink, PackagePlus, Plus, Printer, ShoppingCart, X } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { Pill } from '../../components/Status';
 import type { Job } from '../../data';
@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { AtRiskBadge, OrderModal, SelectionModal } from './ProcurementModals';
+import { PrintSheetDialog } from './PrintSheetDialog';
 import {
   contactLabel,
   createOrderFromSelections,
@@ -83,6 +84,7 @@ export function ProcurementView({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [addingSelection, setAddingSelection] = useState(false);
   const [addingOrder, setAddingOrder] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
   const [editingSelectionId, setEditingSelectionId] = useState<string | null>(initialSelectionId ?? null);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(initialOrderId ?? null);
 
@@ -347,6 +349,9 @@ export function ProcurementView({
 
         <div className="flex flex-wrap items-center gap-2">
           {renderExtraActions?.({ filters, scopedJob })}
+          <Button size="sm" variant="outline" onClick={() => setPrintOpen(true)}>
+            <Printer className="size-4" /> Print sheet…
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setAddingOrder(true)}>
             <Plus className="size-4" /> Add Order
           </Button>
@@ -363,7 +368,7 @@ export function ProcurementView({
         {!scopedJob && (
           <select
             aria-label="Filter by job"
-            className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+            className="h-8 w-auto max-w-[180px] rounded-md border bg-card px-2.5 text-xs text-foreground"
             value={jobId}
             onChange={(e) => {
               setJobId(e.target.value);
@@ -382,7 +387,7 @@ export function ProcurementView({
         {visibleProjects.length > 0 && (
           <select
             aria-label="Filter by project"
-            className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+            className="h-8 w-auto max-w-[180px] rounded-md border bg-card px-2.5 text-xs text-foreground"
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
           >
@@ -399,7 +404,7 @@ export function ProcurementView({
           <>
             <select
               aria-label="Filter by area"
-              className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+              className="h-8 w-auto max-w-[150px] rounded-md border bg-card px-2.5 text-xs text-foreground"
               value={area}
               onChange={(e) => setArea(e.target.value)}
             >
@@ -413,7 +418,7 @@ export function ProcurementView({
 
             <select
               aria-label="Filter by trade"
-              className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+              className="h-8 w-auto max-w-[150px] rounded-md border bg-card px-2.5 text-xs text-foreground"
               value={trade}
               onChange={(e) => setTrade(e.target.value)}
             >
@@ -427,7 +432,7 @@ export function ProcurementView({
 
             <select
               aria-label="Filter by ordered by"
-              className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+              className="h-8 w-auto max-w-[150px] rounded-md border bg-card px-2.5 text-xs text-foreground"
               value={orderedBy}
               onChange={(e) => setOrderedBy(e.target.value)}
             >
@@ -443,7 +448,7 @@ export function ProcurementView({
 
         <select
           aria-label="Filter by status"
-          className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+          className="h-8 w-auto max-w-[160px] rounded-md border bg-card px-2.5 text-xs text-foreground"
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
@@ -458,7 +463,7 @@ export function ProcurementView({
         {supplierOptions.length > 0 && (
           <select
             aria-label="Filter by supplier"
-            className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+            className="h-8 w-auto max-w-[170px] rounded-md border bg-card px-2.5 text-xs text-foreground"
             value={supplier}
             onChange={(e) => setSupplier(e.target.value)}
           >
@@ -795,6 +800,21 @@ export function ProcurementView({
             setEditingOrderId(null);
             setEditingSelectionId(s.id);
           }}
+        />
+      )}
+      {printOpen && (
+        <PrintSheetDialog
+          filters={{
+            jobId: activeJobId || undefined,
+            projectId: projectId || undefined,
+            area: area || undefined,
+            trade: trade || undefined,
+            status: tab !== 'orders' && status ? status : undefined,
+            orderedBy: orderedBy || undefined,
+            supplier: supplier || undefined,
+            search: search.trim() || undefined,
+          }}
+          onClose={() => setPrintOpen(false)}
         />
       )}
     </div>
