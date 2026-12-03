@@ -1,7 +1,26 @@
 // Pure data shaping and black-on-white HTML generation for printable physical check-in sheets.
-// Zero React or browser imports so unit tests can verify all 4 layouts, defaults, and price-hiding.
+// Zero React or browser imports so unit tests can verify all 5 layouts, custom multi-grouping, defaults, and price-hiding.
 import type { Job } from '../../data';
 import { fmtDate, money, todayYmd } from '../../model';
+import {
+  buildLookups,
+  DEFAULT_ORDER_SORT,
+  DEFAULT_SELECTION_SORT,
+  groupOrders,
+  groupSelections,
+  orderGroupLabel,
+  orderSortLabel,
+  selectionGroupLabel,
+  selectionSortLabel,
+  sortOrders,
+  sortSelections,
+  type GroupNode,
+  type OrderGroupField,
+  type OrderSortField,
+  type SelectionGroupField,
+  type SelectionSortField,
+  type SortSpec,
+} from './grouping';
 import {
   contactLabel,
   orderTotal,
@@ -12,6 +31,7 @@ import {
 import type { Order, ProcurementDb, Selection } from './types';
 
 export type PrintSheetLayout =
+  | 'current-view'
   | 'delivery-checkin'
   | 'area-walkthrough'
   | 'trade-handoff'
@@ -44,6 +64,20 @@ export interface PrintSheetOptions {
   receivingSortBy?: ReceivingSortBy;
   /** Printed date stamp (yyyy-mm-dd), defaults to today. */
   printedDate?: string;
+  /** For 'current-view': whether to print Selections or Orders. */
+  target?: 'selections' | 'orders';
+  /** For 'current-view': multi-level grouping for Selections (up to 3 levels). */
+  selectionGroupBy?: SelectionGroupField[];
+  /** For 'current-view': multi-level sort for Selections. */
+  selectionSortBy?: SortSpec<SelectionSortField>[];
+  /** For 'current-view': multi-level grouping for Orders (up to 3 levels). */
+  orderGroupBy?: OrderGroupField[];
+  /** For 'current-view': multi-level sort for Orders. */
+  orderSortBy?: SortSpec<OrderSortField>[];
+  /** For 'current-view': start each top-level group on a new printed page (ideal for tear-off handouts). */
+  pageBreakTopGroup?: boolean;
+  /** Optional project name lookup for grouping by Project. */
+  projects?: readonly { id: string; name: string }[];
 }
 
 export interface ResolvedPrintSheetOptions {
@@ -54,6 +88,13 @@ export interface ResolvedPrintSheetOptions {
   orientation: PrintOrientation;
   receivingSortBy: ReceivingSortBy;
   printedDate: string;
+  target: 'selections' | 'orders';
+  selectionGroupBy: SelectionGroupField[];
+  selectionSortBy: SortSpec<SelectionSortField>[];
+  orderGroupBy: OrderGroupField[];
+  orderSortBy: SortSpec<OrderSortField>[];
+  pageBreakTopGroup: boolean;
+  projects: readonly { id: string; name: string }[];
 }
 
 export const PRINT_SHEET_LAYOUTS: {
@@ -62,6 +103,12 @@ export const PRINT_SHEET_LAYOUTS: {
   shortLabel: string;
   description: string;
 }[] = [
+  {
+    id: 'current-view',
+    label: 'Current View (Custom Groups & Sort)',
+    shortLabel: 'Current View',
+    description: 'Mirrors your multi-level grouping and sort order, with optional page breaks per top group.',
+  },
   {
     id: 'delivery-checkin',
     label: 'Delivery / Receiving Check-In',
@@ -88,11 +135,23 @@ export const PRINT_SHEET_LAYOUTS: {
   },
 ];
 
-export const DEFAULT_PRINT_SHEET_OPTIONS: Omit<ResolvedPrintSheetOptions, 'layout' | 'filters' | 'printedDate'> = {
+export const DEFAULT_PRINT_SHEET_OPTIONS: Omit<
+  ResolvedPrintSheetOptions,
+  | 'layout'
+  | 'filters'
+  | 'printedDate'
+  | 'target'
+  | 'selectionGroupBy'
+  | 'selectionSortBy'
+  | 'orderGroupBy'
+  | 'orderSortBy'
+  | 'projects'
+> = {
   includePrices: false,
   hideCompleted: true,
   orientation: 'landscape',
   receivingSortBy: 'expectedDelivery',
+  pageBreakTopGroup: false,
 };
 
 export function resolvePrintOptions(opts: PrintSheetOptions): ResolvedPrintSheetOptions {
@@ -104,6 +163,13 @@ export function resolvePrintOptions(opts: PrintSheetOptions): ResolvedPrintSheet
     orientation: opts.orientation ?? 'landscape',
     receivingSortBy: opts.receivingSortBy ?? 'expectedDelivery',
     printedDate: opts.printedDate ?? todayYmd(),
+    target: opts.target ?? 'selections',
+    selectionGroupBy: opts.selectionGroupBy ?? [],
+    selectionSortBy: opts.selectionSortBy?.length ? opts.selectionSortBy : DEFAULT_SELECTION_SORT,
+    orderGroupBy: opts.orderGroupBy ?? [],
+    orderSortBy: opts.orderSortBy?.length ? opts.orderSortBy : DEFAULT_ORDER_SORT,
+    pageBreakTopGroup: opts.pageBreakTopGroup ?? false,
+    projects: opts.projects ?? [],
   };
 }
 
@@ -137,6 +203,14 @@ export interface BuiltPrintSheetData {
   areaGroups: KeyedSelectionGroup[];
   tradeGroups: KeyedSelectionGroup[];
   receivingRows: ReceivingScheduleRow[];
+  /** Custom multi-grouped tree for 'current-view' (selections). */
+  customSelectionGroups: GroupNode<Selection>[];
+  /** Flat sorted selections for 'current-view' when selectionGroupBy is empty. */
+  customSelectionsFlat: Selection[];
+  /** Custom multi-grouped tree for 'current-view' (orders). */
+  customOrderGroups: GroupNode<Order>[];
+  /** Flat sorted orders for 'current-view' when orderGroupBy is empty. */
+  customOrdersFlat: Order[];
   itemCount: number;
   groupCount: number;
 }
@@ -162,9 +236,10 @@ function matchesSelectionFilters(db: ProcurementDb, s: Selection, f: PrintSheetF
   return true;
 }
 
-function matchesOrderFilters(db: ProcurementDb, o: Order, f: PrintSheetFilters): boolean {
+function matchesOrderFilters(db: ProcurementDb, o: Order, f: PrintSheetFilters, matchStatus = false): boolean {
   if (f.jobId && o.jobId !== f.jobId) return false;
   if (f.projectId && o.projectId !== f.projectId) return false;
+  if (matchStatus && f.status && o.status !== f.status) return false;
   if (f.supplier && supplierLabel(db, o) !== f.supplier) return false;
   const q = f.search?.trim().toLowerCase() ?? '';
   if (q) {
@@ -176,9 +251,10 @@ function matchesOrderFilters(db: ProcurementDb, o: Order, f: PrintSheetFilters):
 
 export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOptions): BuiltPrintSheetData {
   const options = resolvePrintOptions(rawOpts);
-  const { filters, hideCompleted, layout, receivingSortBy } = options;
+  const { filters, hideCompleted, layout, receivingSortBy, target, printedDate } = options;
   const jobById = new Map(db.jobs.map((j) => [j.id, j]));
   const scopedJob = filters.jobId ? jobById.get(filters.jobId) : undefined;
+  const lookups = buildLookups(db, options.projects);
 
   // Base filtered selections
   let selections = db.selections.filter((s) => matchesSelectionFilters(db, s, filters));
@@ -186,12 +262,9 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
     selections = selections.filter((s) => !CLOSED_SELECTION_STATUSES.has(s.orderStatus));
   }
 
-  // 1. Delivery / Receiving Check-In (grouped by Order, then unlinked by Supplier)
-  const deliveryGroups: DeliveryCheckinGroup[] = [];
-  const usedSelectionIds = new Set<string>();
-
+  // Base filtered orders (for Delivery Check-In and Current View Orders)
   const candidateOrders = db.orders
-    .filter((o) => matchesOrderFilters(db, o, filters))
+    .filter((o) => matchesOrderFilters(db, o, filters, layout === 'current-view' && target === 'orders'))
     .filter((o) => (!hideCompleted ? true : !CLOSED_ORDER_STATUSES.has(o.status)))
     .sort((a, b) =>
       (a.expectedDelivery || '9999').localeCompare(b.expectedDelivery || '9999') ||
@@ -199,6 +272,9 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
       a.title.localeCompare(b.title),
     );
 
+  // 1. Delivery / Receiving Check-In (grouped by Order, then unlinked by Supplier)
+  const deliveryGroups: DeliveryCheckinGroup[] = [];
+  const usedSelectionIds = new Set<string>();
   const allowedSelSet = new Set(selections.map((s) => s.id));
   for (const order of candidateOrders) {
     const linked = selectionsForOrder(db, order.id).filter((s) => allowedSelSet.has(s.id));
@@ -216,7 +292,6 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
     });
   }
 
-  // Unlinked selections grouped by Supplier (so un-ordered items still print cleanly)
   const unlinked = selections.filter((s) => !usedSelectionIds.has(s.id));
   const bySup = new Map<string, Selection[]>();
   for (const s of unlinked) {
@@ -235,7 +310,7 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
     });
   }
 
-  // 2. Jobsite Room / Area Walk-Through (grouped by Area)
+  // 2. Jobsite Room / Area Walk-Through
   const areaMap = new Map<string, Selection[]>();
   for (const s of selections) {
     const key = s.area.trim() || 'Unspecified Area';
@@ -251,7 +326,7 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
       selections: list.sort((a, b) => a.trade.localeCompare(b.trade) || a.title.localeCompare(b.title)),
     }));
 
-  // 3. Trade / Subcontractor Handoff (grouped by Trade)
+  // 3. Trade / Subcontractor Handoff
   const tradeMap = new Map<string, Selection[]>();
   for (const s of selections) {
     const key = s.trade.trim() || 'Other';
@@ -268,7 +343,6 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
     }));
 
   // 4. Incoming Receiving Schedule
-  // Defaults to Ordered, Shipped (via linked order), and Partially received when no explicit status filter is set.
   const incomingSelections = filters.status
     ? selections
     : selections.filter((s) => {
@@ -301,9 +375,34 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
       return dateOf(a).localeCompare(dateOf(b)) || a.selection.title.localeCompare(b.selection.title);
     });
 
+  // 5. Current View (custom multi-level grouping + multi-level sorting)
+  const customSelectionGroups =
+    options.selectionGroupBy.length > 0
+      ? groupSelections(db, selections, options.selectionGroupBy, options.selectionSortBy, lookups, printedDate)
+      : [];
+  const customSelectionsFlat =
+    options.selectionGroupBy.length === 0
+      ? sortSelections(db, selections, options.selectionSortBy, lookups, printedDate)
+      : [];
+
+  const customOrderGroups =
+    options.orderGroupBy.length > 0
+      ? groupOrders(db, candidateOrders, options.orderGroupBy, options.orderSortBy, lookups)
+      : [];
+  const customOrdersFlat =
+    options.orderGroupBy.length === 0 ? sortOrders(db, candidateOrders, options.orderSortBy, lookups) : [];
+
   let itemCount = 0;
   let groupCount = 0;
-  if (layout === 'delivery-checkin') {
+  if (layout === 'current-view') {
+    if (target === 'orders') {
+      itemCount = candidateOrders.length;
+      groupCount = customOrderGroups.length || (candidateOrders.length > 0 ? 1 : 0);
+    } else {
+      itemCount = selections.length;
+      groupCount = customSelectionGroups.length || (selections.length > 0 ? 1 : 0);
+    }
+  } else if (layout === 'delivery-checkin') {
     groupCount = deliveryGroups.length;
     itemCount = deliveryGroups.reduce((sum, g) => sum + g.selections.length, 0);
   } else if (layout === 'area-walkthrough') {
@@ -324,6 +423,10 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
     areaGroups,
     tradeGroups,
     receivingRows,
+    customSelectionGroups,
+    customSelectionsFlat,
+    customOrderGroups,
+    customOrdersFlat,
     itemCount,
     groupCount,
   };
@@ -360,6 +463,217 @@ function renderFilterSummary(data: BuiltPrintSheetData): string {
   if (f.orderedBy) parts.push(`Ordered by: ${f.orderedBy}`);
   if (data.options.hideCompleted) parts.push('Hiding Received & Cancelled');
   return parts.join(' · ');
+}
+
+function renderCustomSelectionTable(
+  db: ProcurementDb,
+  items: Selection[],
+  showJobCol: boolean,
+  includePrices: boolean,
+): string {
+  const jobById = new Map(db.jobs.map((j) => [j.id, j.name]));
+  const rows = items
+    .map((s) => {
+      const desc = [s.product, s.finish].filter(Boolean).join(' · ');
+      const dates = [
+        s.neededOnSite ? `Need ${fmtDate(s.neededOnSite)}` : '',
+        s.expectedDelivery ? `ETA ${fmtDate(s.expectedDelivery)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' / ');
+      const sup = supplierLabel(db, s);
+      return `<tr>
+        <td class="col-chk"><span class="chk-box"></span></td>
+        <td>
+          <div class="item-title">${esc(s.title)}</div>
+          ${desc ? `<div class="item-sub">${esc(desc)}</div>` : ''}
+        </td>
+        ${showJobCol ? `<td class="nowrap">${esc(s.jobId ? jobById.get(s.jobId) ?? '—' : '—')}</td>` : ''}
+        <td class="nowrap">${esc([s.area, s.trade].filter(Boolean).join(' / ') || '—')}</td>
+        <td class="nowrap num">${esc(fmtQty(s))}</td>
+        <td class="nowrap">${esc(sup || '—')}</td>
+        <td class="nowrap">${esc(s.orderStatus)}</td>
+        <td class="nowrap">${esc(dates || '—')}</td>
+        ${includePrices ? `<td class="nowrap num">${esc(fmtPrice(s.referencePrice))}</td>` : ''}
+        <td class="write-cell">
+          ${s.notes ? `<div class="prefill-note">${esc(s.notes)}</div>` : ''}
+          <div class="write-line"></div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<table class="check-table">
+    <thead>
+      <tr>
+        <th class="col-chk">&#9744;</th>
+        <th>Selection / Product &amp; Finish</th>
+        ${showJobCol ? '<th>Job</th>' : ''}
+        <th>Area / Trade</th>
+        <th class="num">Qty</th>
+        <th>Supplier</th>
+        <th>Status</th>
+        <th>Needed / ETA</th>
+        ${includePrices ? '<th class="num">Ref. Price</th>' : ''}
+        <th style="width:22%">Check-In / Notes</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+function renderCustomOrderTable(
+  db: ProcurementDb,
+  items: Order[],
+  showJobCol: boolean,
+  includePrices: boolean,
+): string {
+  const jobById = new Map(db.jobs.map((j) => [j.id, j.name]));
+  const rows = items
+    .map((o) => {
+      const sup = supplierLabel(db, o);
+      const rep = contactLabel(db, o);
+      const linkedCount = selectionsForOrder(db, o.id).length;
+      const tot = orderTotal(o);
+      return `<tr>
+        <td class="col-chk"><span class="chk-box"></span></td>
+        <td>
+          <div class="item-title">${esc(o.title)}</div>
+          ${o.orderNumber || o.quoteNumber ? `<div class="item-sub">${esc([o.orderNumber ? `PO ${o.orderNumber}` : '', o.quoteNumber ? `Quote ${o.quoteNumber}` : ''].filter(Boolean).join(' · '))}</div>` : ''}
+        </td>
+        ${showJobCol ? `<td class="nowrap">${esc(o.jobId ? jobById.get(o.jobId) ?? '—' : '—')}</td>` : ''}
+        <td>
+          <div>${esc(sup || '—')}</div>
+          ${rep ? `<div class="item-sub">${esc(rep)}</div>` : ''}
+        </td>
+        <td class="nowrap">${esc(o.status)}</td>
+        <td class="nowrap">${esc(o.orderDate ? fmtDate(o.orderDate) : '—')}</td>
+        <td class="nowrap">${esc(o.expectedDelivery ? fmtDate(o.expectedDelivery) : '—')}</td>
+        <td class="nowrap num">${linkedCount}</td>
+        ${includePrices ? `<td class="nowrap num">${esc(fmtPrice(tot))}</td>` : ''}
+        <td class="write-cell">
+          ${o.notes ? `<div class="prefill-note">${esc(o.notes)}</div>` : ''}
+          <div class="write-line"></div>
+        </td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<table class="check-table">
+    <thead>
+      <tr>
+        <th class="col-chk">&#9744;</th>
+        <th>Order / PO &amp; Quote #</th>
+        ${showJobCol ? '<th>Job</th>' : ''}
+        <th>Supplier / Contact</th>
+        <th>Status</th>
+        <th>Order Date</th>
+        <th>Expected Delivery</th>
+        <th class="num">Items</th>
+        ${includePrices ? '<th class="num">Total</th>' : ''}
+        <th style="width:22%">Receiving / Notes</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+}
+
+function renderCustomSelectionNode(
+  db: ProcurementDb,
+  node: GroupNode<Selection>,
+  index: number,
+  showJobCol: boolean,
+  includePrices: boolean,
+  pageBreakTopGroup: boolean,
+): string {
+  const breakCls = node.depth === 0 && pageBreakTopGroup && index > 0 ? ' group-break' : '';
+  const tag = node.depth === 0 ? 'h2' : node.depth === 1 ? 'h3' : 'h4';
+  const headingCls = node.depth === 0 ? 'group-heading' : node.depth === 1 ? 'sub-group-heading' : 'deep-group-heading';
+  const riskMeta = node.atRiskCount > 0 ? ` · ${node.atRiskCount} at risk` : '';
+  const body =
+    node.children.length > 0
+      ? node.children
+          .map((child, ci) => renderCustomSelectionNode(db, child, ci, showJobCol, includePrices, false))
+          .join('')
+      : renderCustomSelectionTable(db, node.items, showJobCol, includePrices);
+
+  return `<section class="sub-group${breakCls}">
+    <${tag} class="${headingCls}">${esc(node.label)} <span class="group-count">(${node.count}${esc(riskMeta)})</span></${tag}>
+    ${body}
+  </section>`;
+}
+
+function renderCustomOrderNode(
+  db: ProcurementDb,
+  node: GroupNode<Order>,
+  index: number,
+  showJobCol: boolean,
+  includePrices: boolean,
+  pageBreakTopGroup: boolean,
+): string {
+  const breakCls = node.depth === 0 && pageBreakTopGroup && index > 0 ? ' group-break' : '';
+  const tag = node.depth === 0 ? 'h2' : node.depth === 1 ? 'h3' : 'h4';
+  const headingCls = node.depth === 0 ? 'group-heading' : node.depth === 1 ? 'sub-group-heading' : 'deep-group-heading';
+  const totalMeta = includePrices && node.totalAmount > 0 ? ` · ${money(node.totalAmount, true)}` : '';
+  const body =
+    node.children.length > 0
+      ? node.children
+          .map((child, ci) => renderCustomOrderNode(db, child, ci, showJobCol, includePrices, false))
+          .join('')
+      : renderCustomOrderTable(db, node.items, showJobCol, includePrices);
+
+  return `<section class="sub-group${breakCls}">
+    <${tag} class="${headingCls}">${esc(node.label)} <span class="group-count">(${node.count}${esc(totalMeta)})</span></${tag}>
+    ${body}
+  </section>`;
+}
+
+function renderCurrentView(db: ProcurementDb, data: BuiltPrintSheetData, companyName: string): string {
+  const { includePrices, printedDate, target, selectionGroupBy, selectionSortBy, orderGroupBy, orderSortBy, pageBreakTopGroup } =
+    data.options;
+  const isOrders = target === 'orders';
+  const showJobCol = !data.job;
+
+  const groupDesc = isOrders
+    ? orderGroupBy.length > 0
+      ? `Grouped by ${orderGroupBy.map(orderGroupLabel).join(' → ')}`
+      : 'Ungrouped'
+    : selectionGroupBy.length > 0
+      ? `Grouped by ${selectionGroupBy.map(selectionGroupLabel).join(' → ')}`
+      : 'Ungrouped';
+
+  const sortDesc = isOrders
+    ? `Sorted by ${orderSortBy.map((s) => `${orderSortLabel(s.field)} ${s.dir === 'asc' ? '↑' : '↓'}`).join(', ')}`
+    : `Sorted by ${selectionSortBy.map((s) => `${selectionSortLabel(s.field)} ${s.dir === 'asc' ? '↑' : '↓'}`).join(', ')}`;
+
+  const titleSubject = isOrders ? 'Orders' : 'Selections';
+  const header = `<header class="sheet-header">
+    <div>
+      <div class="company-kicker">${esc(companyName)} · Procurement ${esc(titleSubject)} Sheet</div>
+      <h1 class="sheet-title">${esc(data.job ? `${data.job.name} — ${titleSubject}` : `Procurement ${titleSubject}`)}</h1>
+      <div class="sub-line">${esc(groupDesc)} · ${esc(sortDesc)}</div>
+      <div class="sub-line">${esc(data.job?.address ? `${data.job.address} · ` : '')}${esc(renderFilterSummary(data))}</div>
+    </div>
+    <div class="printed-meta">Printed ${esc(fmtDate(printedDate))}</div>
+  </header>`;
+
+  if (isOrders) {
+    if (data.itemCount === 0) return `${header}<p class="empty-msg">No orders match the selected filters.</p>`;
+    if (data.customOrderGroups.length > 0) {
+      return `${header}${data.customOrderGroups
+        .map((n, i) => renderCustomOrderNode(db, n, i, showJobCol, includePrices, pageBreakTopGroup))
+        .join('')}`;
+    }
+    return `${header}${renderCustomOrderTable(db, data.customOrdersFlat, showJobCol, includePrices)}`;
+  }
+
+  if (data.itemCount === 0) return `${header}<p class="empty-msg">No selections match the selected filters.</p>`;
+  if (data.customSelectionGroups.length > 0) {
+    return `${header}${data.customSelectionGroups
+      .map((n, i) => renderCustomSelectionNode(db, n, i, showJobCol, includePrices, pageBreakTopGroup))
+      .join('')}`;
+  }
+  return `${header}${renderCustomSelectionTable(db, data.customSelectionsFlat, showJobCol, includePrices)}`;
 }
 
 function renderDeliveryCheckin(data: BuiltPrintSheetData, companyName: string): string {
@@ -657,7 +971,8 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
   const layoutInfo = PRINT_SHEET_LAYOUTS.find((l) => l.id === layout)!;
 
   let bodyHtml = '';
-  if (layout === 'delivery-checkin') bodyHtml = renderDeliveryCheckin(data, companyName);
+  if (layout === 'current-view') bodyHtml = renderCurrentView(db, data, companyName);
+  else if (layout === 'delivery-checkin') bodyHtml = renderDeliveryCheckin(data, companyName);
   else if (layout === 'area-walkthrough') bodyHtml = renderAreaWalkthrough(data, companyName);
   else if (layout === 'trade-handoff') bodyHtml = renderTradeHandoff(data, companyName);
   else bodyHtml = renderReceivingSchedule(data, companyName);
@@ -751,7 +1066,7 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
     margin-top: 24px;
   }
   .sub-group {
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
   .group-heading {
     margin: 12px 0 5px 0;
@@ -762,14 +1077,34 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
     break-after: avoid;
     page-break-after: avoid;
   }
+  .sub-group-heading {
+    margin: 8px 0 4px 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #efefef;
+    border-left: 3px solid #000000;
+    padding: 3px 7px;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .deep-group-heading {
+    margin: 6px 0 3px 0;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #222222;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
   .group-count {
     font-weight: 400;
-    font-size: 11px;
+    font-size: 10.5px;
   }
   table.check-table {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
   table.check-table thead {
     display: table-header-group;

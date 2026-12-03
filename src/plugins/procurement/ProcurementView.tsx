@@ -1,12 +1,24 @@
 // Shared interactive Procurement workspace used by /procurement and the Job Procurement tab.
-import { useMemo, useState, type ReactNode } from 'react';
+// Supports built-in view presets, personal saved views (localStorage), multi-level grouping (up to 3 levels),
+// workflow-aware multi-sorting, group-level bulk selection, and synced printing via PrintSheetDialog.
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ExternalLink, PackagePlus, Plus, Printer, ShoppingCart, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  PackagePlus,
+  Plus,
+  Printer,
+  ShoppingCart,
+  X,
+} from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { Pill } from '../../components/Status';
 import type { Job } from '../../data';
 import { useLookups } from '../../lookups';
-import { fmtDate, money, todayYmd } from '../../model';
+import { fmtDate, money, todayYmd, uid } from '../../model';
 import { projectRefs } from '../registry';
 import { useStoreOf } from '../../store';
 import { jobHref, projectHref } from '../../urls';
@@ -14,6 +26,36 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
+import {
+  buildLookups,
+  collectGroupItems,
+  collectGroupKeys,
+  DEFAULT_ORDER_SORT,
+  DEFAULT_SELECTION_SORT,
+  groupOrders,
+  groupSelections,
+  ORDER_GROUP_FIELDS,
+  ORDER_SORT_FIELDS,
+  PROCUREMENT_VIEW_PRESETS,
+  SELECTION_GROUP_FIELDS,
+  SELECTION_SORT_FIELDS,
+  sortOrders,
+  sortSelections,
+  type GroupNode,
+  type OrderGroupField,
+  type OrderSortField,
+  type ProcurementViewPreset,
+  type SavedProcurementView,
+  type SelectionGroupField,
+  type SelectionSortField,
+  type SortSpec,
+} from './grouping';
+import {
+  GroupSortControls,
+  loadSavedProcurementViews,
+  saveProcurementViews,
+  ViewPresetStrip,
+} from './ProcurementControls';
 import { AtRiskBadge, OrderModal, SelectionModal } from './ProcurementModals';
 import { PrintSheetDialog } from './PrintSheetDialog';
 import {
@@ -51,6 +93,31 @@ export interface ProcurementFilterState {
 
 const CLOSED_ORDER_STATUSES = new Set(['Received', 'Cancelled', 'Not selected']);
 
+function GroupCheckbox({
+  checked,
+  indeterminate,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  label: string;
+  onChange: () => void;
+}) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      ref={(el) => {
+        if (el) el.indeterminate = indeterminate;
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onChange={onChange}
+    />
+  );
+}
+
 export function ProcurementView({
   scopedJob,
   initialProjectId = '',
@@ -70,6 +137,7 @@ export function ProcurementView({
   const L = useLookups();
   const projects = useMemo(() => projectRefs(db), [db]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const lookups = useMemo(() => buildLookups(db, projects), [db, projects]);
 
   const [tab, setTab] = useState<ProcurementTab>(initialTab);
   const [jobId, setJobId] = useState(scopedJob?.id ?? '');
@@ -80,6 +148,17 @@ export function ProcurementView({
   const [orderedBy, setOrderedBy] = useState('');
   const [supplier, setSupplier] = useState('');
   const [search, setSearch] = useState('');
+
+  // Multi-level grouping & sorting state
+  const [selectionGroupBy, setSelectionGroupBy] = useState<SelectionGroupField[]>([]);
+  const [selectionSortBy, setSelectionSortBy] = useState<SortSpec<SelectionSortField>[]>(DEFAULT_SELECTION_SORT);
+  const [orderGroupBy, setOrderGroupBy] = useState<OrderGroupField[]>([]);
+  const [orderSortBy, setOrderSortBy] = useState<SortSpec<OrderSortField>[]>(DEFAULT_ORDER_SORT);
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    initialTab === 'orders' ? 'orders-flat' : 'flat-all',
+  );
+  const [savedViews, setSavedViews] = useState<SavedProcurementView[]>(() => loadSavedProcurementViews());
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [addingSelection, setAddingSelection] = useState(false);
@@ -169,23 +248,142 @@ export function ProcurementView({
     [filteredSelections, today],
   );
 
-  const displayedSelections = tab === 'at-risk' ? atRiskSelections : filteredSelections;
+  const displayedSelections = useMemo(
+    () => sortSelections(db, tab === 'at-risk' ? atRiskSelections : filteredSelections, selectionSortBy, lookups, today),
+    [db, tab, atRiskSelections, filteredSelections, selectionSortBy, lookups, today],
+  );
+
+  const selectionGroupTree = useMemo(
+    () =>
+      selectionGroupBy.length > 0
+        ? groupSelections(db, displayedSelections, selectionGroupBy, selectionSortBy, lookups, today)
+        : [],
+    [db, displayedSelections, selectionGroupBy, selectionSortBy, lookups, today],
+  );
 
   const filteredOrders = useMemo(
     () =>
-      scopedOrders.filter((o) => {
-        if (activeJobId && o.jobId !== activeJobId) return false;
-        if (projectId && o.projectId !== projectId) return false;
-        if (status && tab === 'orders' && o.status !== status) return false;
-        if (supplier && supplierLabel(db, o) !== supplier) return false;
-        if (q) {
-          const hay = `${o.title} ${o.orderNumber} ${o.quoteNumber} ${supplierLabel(db, o)} ${contactLabel(db, o)} ${o.notes}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      }),
-    [scopedOrders, activeJobId, projectId, status, tab, supplier, q, db],
+      sortOrders(
+        db,
+        scopedOrders.filter((o) => {
+          if (activeJobId && o.jobId !== activeJobId) return false;
+          if (projectId && o.projectId !== projectId) return false;
+          if (status && tab === 'orders' && o.status !== status) return false;
+          if (supplier && supplierLabel(db, o) !== supplier) return false;
+          if (q) {
+            const hay = `${o.title} ${o.orderNumber} ${o.quoteNumber} ${supplierLabel(db, o)} ${contactLabel(db, o)} ${o.notes}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        }),
+        orderSortBy,
+        lookups,
+      ),
+    [scopedOrders, activeJobId, projectId, status, tab, supplier, q, db, orderSortBy, lookups],
   );
+
+  const orderGroupTree = useMemo(
+    () => (orderGroupBy.length > 0 ? groupOrders(db, filteredOrders, orderGroupBy, orderSortBy, lookups) : []),
+    [db, filteredOrders, orderGroupBy, orderSortBy, lookups],
+  );
+
+  // Active group keys for Collapse all / Expand all
+  const activeGroupKeys = useMemo(
+    () => (tab === 'orders' ? collectGroupKeys(orderGroupTree) : collectGroupKeys(selectionGroupTree)),
+    [tab, orderGroupTree, selectionGroupTree],
+  );
+  const allCollapsed = activeGroupKeys.length > 0 && activeGroupKeys.every((k) => collapsedKeys.has(k));
+
+  const toggleGroupCollapsed = (key: string) => {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleAllCollapsed = () => {
+    if (allCollapsed) setCollapsedKeys(new Set());
+    else setCollapsedKeys(new Set(activeGroupKeys));
+  };
+
+  // Presets & saved views handlers
+  const visiblePresets = useMemo(
+    () => PROCUREMENT_VIEW_PRESETS.filter((p) => (tab === 'orders' ? p.target === 'orders' : p.target === 'selections')),
+    [tab],
+  );
+  const visibleSavedViews = useMemo(
+    () => savedViews.filter((v) => (tab === 'orders' ? v.tab === 'orders' : v.tab !== 'orders')),
+    [savedViews, tab],
+  );
+
+  const applyPreset = (preset: ProcurementViewPreset) => {
+    setActivePresetId(preset.id);
+    if (preset.target === 'orders') {
+      setTab('orders');
+      setOrderGroupBy(preset.orderGroupBy);
+      setOrderSortBy(preset.orderSortBy);
+    } else {
+      if (tab === 'orders') setTab('selections');
+      setSelectionGroupBy(preset.selectionGroupBy);
+      setSelectionSortBy(preset.selectionSortBy);
+    }
+    setCollapsedKeys(new Set());
+  };
+
+  const applySavedView = (view: SavedProcurementView) => {
+    setActivePresetId(view.id);
+    setTab(view.tab);
+    setSelectionGroupBy(view.selectionGroupBy);
+    setSelectionSortBy(view.selectionSortBy.length ? view.selectionSortBy : DEFAULT_SELECTION_SORT);
+    setOrderGroupBy(view.orderGroupBy);
+    setOrderSortBy(view.orderSortBy.length ? view.orderSortBy : DEFAULT_ORDER_SORT);
+    if (view.filters) {
+      if (!scopedJob && view.filters.jobId !== undefined) setJobId(view.filters.jobId);
+      if (view.filters.projectId !== undefined) setProjectId(view.filters.projectId);
+      if (view.filters.area !== undefined) setArea(view.filters.area);
+      if (view.filters.trade !== undefined) setTrade(view.filters.trade);
+      if (view.filters.status !== undefined) setStatus(view.filters.status);
+      if (view.filters.orderedBy !== undefined) setOrderedBy(view.filters.orderedBy);
+      if (view.filters.supplier !== undefined) setSupplier(view.filters.supplier);
+      if (view.filters.search !== undefined) setSearch(view.filters.search);
+    }
+    setCollapsedKeys(new Set());
+  };
+
+  const handleSaveCurrentView = (name: string) => {
+    const view: SavedProcurementView = {
+      id: uid('pview_'),
+      name,
+      tab,
+      selectionGroupBy,
+      selectionSortBy,
+      orderGroupBy,
+      orderSortBy,
+      filters: {
+        ...(scopedJob ? {} : { jobId }),
+        projectId,
+        area,
+        trade,
+        status,
+        orderedBy,
+        supplier,
+        search,
+      },
+    };
+    const next = [...savedViews, view];
+    setSavedViews(next);
+    saveProcurementViews(next);
+    setActivePresetId(view.id);
+  };
+
+  const handleDeleteSavedView = (id: string) => {
+    const next = savedViews.filter((v) => v.id !== id);
+    setSavedViews(next);
+    saveProcurementViews(next);
+    if (activePresetId === id) setActivePresetId(null);
+  };
 
   // Summary strip figures (reflecting job/project scope)
   const summarySelections = useMemo(
@@ -227,7 +425,7 @@ export function ProcurementView({
     setSearch('');
   };
 
-  // Bulk selection helpers
+  // Bulk selection helpers (global + group-level)
   const visibleSelIds = displayedSelections.map((s) => s.id);
   const selectedVisible = selectedIds.filter((id) => visibleSelIds.includes(id));
   const allVisibleSelected = visibleSelIds.length > 0 && selectedVisible.length === visibleSelIds.length;
@@ -237,6 +435,16 @@ export function ProcurementView({
       setSelectedIds((prev) => prev.filter((id) => !visibleSelIds.includes(id)));
     } else {
       setSelectedIds((prev) => [...new Set([...prev, ...visibleSelIds])]);
+    }
+  };
+
+  const toggleGroupSelection = (groupIds: string[]) => {
+    const allIn = groupIds.length > 0 && groupIds.every((id) => selectedIds.includes(id));
+    if (allIn) {
+      const drop = new Set(groupIds);
+      setSelectedIds((prev) => prev.filter((id) => !drop.has(id)));
+    } else {
+      setSelectedIds((prev) => [...new Set([...prev, ...groupIds])]);
     }
   };
 
@@ -266,6 +474,290 @@ export function ProcurementView({
     ? db.selections.find((s) => s.id === editingSelectionId) ?? null
     : null;
   const activeOrder = editingOrderId ? db.orders.find((o) => o.id === editingOrderId) ?? null : null;
+
+  const selectionColCount = scopedJob ? 9 : 10;
+  const orderColCount = scopedJob ? 7 : 8;
+
+  // Renderers for table rows & recursive group sections
+  const renderSelectionRow = (s: Selection) => {
+    const job = s.jobId ? L.job.get(s.jobId) : undefined;
+    const proj = s.projectId ? projectById.get(s.projectId) : undefined;
+    const sup = supplierLabel(db, s);
+    const linked = ordersForSelection(db, s);
+    const late = Boolean(
+      s.neededOnSite &&
+        s.expectedDelivery &&
+        s.expectedDelivery > s.neededOnSite &&
+        s.orderStatus !== 'Received' &&
+        s.orderStatus !== 'Cancelled',
+    );
+    return (
+      <tr
+        key={s.id}
+        className="cursor-pointer transition-colors hover:bg-muted/40"
+        onClick={() => setEditingSelectionId(s.id)}
+      >
+        <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            aria-label={`Select ${s.title}`}
+            checked={selectedIds.includes(s.id)}
+            onChange={() => toggleOne(s.id)}
+          />
+        </td>
+        <td className="max-w-[260px] px-3 py-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-medium text-foreground">{s.title}</span>
+            {s.productUrl && (
+              <a
+                href={s.productUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 text-muted-foreground hover:text-primary"
+                onClick={(e) => e.stopPropagation()}
+                title="Open product link"
+              >
+                <ExternalLink className="size-3.5" />
+              </a>
+            )}
+          </div>
+          {(s.product || s.finish) && (
+            <div className="truncate text-xs text-muted-foreground">
+              {[s.product, s.finish].filter(Boolean).join(' · ')}
+            </div>
+          )}
+          <div className="mt-1 flex flex-wrap gap-1">
+            <AtRiskBadge selection={s} />
+            {proj && (
+              <Link
+                to={projectHref(proj.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="text-[11px] text-primary hover:underline"
+              >
+                {proj.name}
+              </Link>
+            )}
+          </div>
+        </td>
+        {!scopedJob && (
+          <td className="max-w-[160px] truncate px-3 py-2.5 text-xs text-muted-foreground">
+            {job ? (
+              <Link
+                to={jobHref(job.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="hover:text-primary hover:underline"
+              >
+                {job.name}
+              </Link>
+            ) : (
+              '—'
+            )}
+          </td>
+        )}
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs">
+          <div className="text-foreground">{s.area || '—'}</div>
+          {s.trade && <div className="text-muted-foreground">{s.trade}</div>}
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-foreground">
+          {s.quantity !== undefined ? `${s.quantity}${s.unit ? ` ${s.unit}` : ''}` : '—'}
+        </td>
+        <td className="max-w-[140px] truncate px-3 py-2.5 text-xs text-foreground">
+          {sup || <span className="text-muted-foreground">—</span>}
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5">
+          <Pill label={s.orderStatus} color={SELECTION_STATUS_COLOR[s.orderStatus]} />
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs text-muted-foreground">{s.orderedBy}</td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums">
+          <div>
+            <span className="text-muted-foreground">Need: </span>
+            <span className="text-foreground">{s.neededOnSite ? fmtDate(s.neededOnSite) : '—'}</span>
+          </div>
+          <div>
+            <span className="text-muted-foreground">ETA: </span>
+            <span className={late ? 'font-medium text-destructive' : 'text-foreground'}>
+              {s.expectedDelivery ? fmtDate(s.expectedDelivery) : '—'}
+            </span>
+          </div>
+        </td>
+        <td className="px-3 py-2.5 text-xs" onClick={(e) => e.stopPropagation()}>
+          {linked.length === 0 ? (
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {linked.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  className="rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary"
+                  onClick={() => setEditingOrderId(o.id)}
+                >
+                  {o.orderNumber || o.quoteNumber || o.title.slice(0, 18)}
+                </button>
+              ))}
+            </div>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  const renderSelectionGroup = (node: GroupNode<Selection>): ReactNode => {
+    const collapsed = collapsedKeys.has(node.key);
+    const leafIds = collectGroupItems(node).map((s) => s.id);
+    const selectedInGroup = leafIds.filter((id) => selectedIds.includes(id)).length;
+    const allInGroup = leafIds.length > 0 && selectedInGroup === leafIds.length;
+    const someInGroup = selectedInGroup > 0 && selectedInGroup < leafIds.length;
+    const indentClass = node.depth === 0 ? '' : node.depth === 1 ? 'pl-5' : 'pl-10';
+    const rowBg =
+      node.depth === 0 ? 'bg-muted/65 font-semibold' : node.depth === 1 ? 'bg-muted/35 font-medium' : 'bg-muted/20 text-xs font-medium';
+
+    return (
+      <Fragment key={node.key}>
+        <tr
+          className={cn('cursor-pointer select-none transition-colors hover:bg-muted/80', rowBg)}
+          onClick={() => toggleGroupCollapsed(node.key)}
+        >
+          <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+            <GroupCheckbox
+              checked={allInGroup}
+              indeterminate={someInGroup}
+              label={`Select all in ${node.label}`}
+              onChange={() => toggleGroupSelection(leafIds)}
+            />
+          </td>
+          <td colSpan={selectionColCount - 1} className="px-3 py-2">
+            <div className={cn('flex flex-wrap items-center gap-2', indentClass)}>
+              {collapsed ? (
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="text-sm text-foreground">{node.label}</span>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
+                {node.count}
+              </Badge>
+              {node.atRiskCount > 0 && (
+                <Badge variant="destructive" className="h-5 px-1.5 text-[11px] tabular-nums">
+                  {node.atRiskCount} at risk
+                </Badge>
+              )}
+            </div>
+          </td>
+        </tr>
+        {!collapsed &&
+          (node.children.length > 0
+            ? node.children.map((child) => renderSelectionGroup(child))
+            : node.items.map(renderSelectionRow))}
+      </Fragment>
+    );
+  };
+
+  const renderOrderRow = (o: Order) => {
+    const job = o.jobId ? L.job.get(o.jobId) : undefined;
+    const proj = o.projectId ? projectById.get(o.projectId) : undefined;
+    const sup = supplierLabel(db, o);
+    const rep = contactLabel(db, o);
+    const linkedCount = selectionsForOrder(db, o.id).length;
+    const tot = orderTotal(o);
+    return (
+      <tr
+        key={o.id}
+        className="cursor-pointer transition-colors hover:bg-muted/40"
+        onClick={() => setEditingOrderId(o.id)}
+      >
+        <td className="max-w-[280px] px-3 py-2.5">
+          <div className="truncate font-medium text-foreground">{o.title}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {o.orderNumber && <span>PO {o.orderNumber}</span>}
+            {o.quoteNumber && <span>Quote {o.quoteNumber}</span>}
+            {proj && (
+              <Link
+                to={projectHref(proj.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="text-primary hover:underline"
+              >
+                {proj.name}
+              </Link>
+            )}
+          </div>
+        </td>
+        {!scopedJob && (
+          <td className="max-w-[160px] truncate px-3 py-2.5 text-xs text-muted-foreground">
+            {job ? (
+              <Link
+                to={jobHref(job.id)}
+                onClick={(e) => e.stopPropagation()}
+                className="hover:text-primary hover:underline"
+              >
+                {job.name}
+              </Link>
+            ) : (
+              '—'
+            )}
+          </td>
+        )}
+        <td className="max-w-[180px] px-3 py-2.5 text-xs">
+          <div className="truncate text-foreground">{sup || '—'}</div>
+          {rep && <div className="truncate text-muted-foreground">{rep}</div>}
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5">
+          <Pill label={o.status} color={ORDER_STATUS_COLOR[o.status]} />
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-muted-foreground">
+          {o.orderDate ? fmtDate(o.orderDate) : '—'}
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-foreground">
+          {o.expectedDelivery ? fmtDate(o.expectedDelivery) : '—'}
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs tabular-nums text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <ShoppingCart className="size-3" /> {linkedCount}
+          </span>
+        </td>
+        <td className="whitespace-nowrap px-3 py-2.5 text-right text-sm font-medium tabular-nums text-foreground">
+          {tot !== undefined ? money(tot) : '—'}
+        </td>
+      </tr>
+    );
+  };
+
+  const renderOrderGroup = (node: GroupNode<Order>): ReactNode => {
+    const collapsed = collapsedKeys.has(node.key);
+    const indentClass = node.depth === 0 ? '' : node.depth === 1 ? 'pl-5' : 'pl-10';
+    const rowBg =
+      node.depth === 0 ? 'bg-muted/65 font-semibold' : node.depth === 1 ? 'bg-muted/35 font-medium' : 'bg-muted/20 text-xs font-medium';
+
+    return (
+      <Fragment key={node.key}>
+        <tr
+          className={cn('cursor-pointer select-none transition-colors hover:bg-muted/80', rowBg)}
+          onClick={() => toggleGroupCollapsed(node.key)}
+        >
+          <td colSpan={orderColCount - 1} className="px-3 py-2">
+            <div className={cn('flex flex-wrap items-center gap-2', indentClass)}>
+              {collapsed ? (
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="text-sm text-foreground">{node.label}</span>
+              <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
+                {node.count}
+              </Badge>
+            </div>
+          </td>
+          <td className="whitespace-nowrap px-3 py-2 text-right text-xs font-semibold tabular-nums text-foreground">
+            {node.totalAmount > 0 ? money(node.totalAmount) : '—'}
+          </td>
+        </tr>
+        {!collapsed &&
+          (node.children.length > 0
+            ? node.children.map((child) => renderOrderGroup(child))
+            : node.items.map(renderOrderRow))}
+      </Fragment>
+    );
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -360,6 +852,58 @@ export function ProcurementView({
           </Button>
         </div>
       </div>
+
+      {/* View Presets + Personal Saved Views */}
+      <ViewPresetStrip
+        presets={visiblePresets}
+        savedViews={visibleSavedViews}
+        activePresetId={activePresetId}
+        onSelectPreset={applyPreset}
+        onSelectSaved={applySavedView}
+        onSaveCurrent={handleSaveCurrentView}
+        onDeleteSaved={handleDeleteSavedView}
+      />
+
+      {/* Multi-level Group & Sort Bar */}
+      {tab === 'orders' ? (
+        <GroupSortControls
+          groupBy={orderGroupBy}
+          onGroupByChange={(next) => {
+            setOrderGroupBy(next);
+            setActivePresetId(null);
+            setCollapsedKeys(new Set());
+          }}
+          groupFields={ORDER_GROUP_FIELDS}
+          sortBy={orderSortBy}
+          onSortByChange={(next) => {
+            setOrderSortBy(next);
+            setActivePresetId(null);
+          }}
+          sortFields={ORDER_SORT_FIELDS}
+          hasGroups={orderGroupTree.length > 0}
+          allCollapsed={allCollapsed}
+          onToggleAllCollapsed={toggleAllCollapsed}
+        />
+      ) : (
+        <GroupSortControls
+          groupBy={selectionGroupBy}
+          onGroupByChange={(next) => {
+            setSelectionGroupBy(next);
+            setActivePresetId(null);
+            setCollapsedKeys(new Set());
+          }}
+          groupFields={SELECTION_GROUP_FIELDS}
+          sortBy={selectionSortBy}
+          onSortByChange={(next) => {
+            setSelectionSortBy(next);
+            setActivePresetId(null);
+          }}
+          sortFields={SELECTION_SORT_FIELDS}
+          hasGroups={selectionGroupTree.length > 0}
+          allCollapsed={allCollapsed}
+          onToggleAllCollapsed={toggleAllCollapsed}
+        />
+      )}
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -532,128 +1076,9 @@ export function ProcurementView({
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {displayedSelections.map((s) => {
-                    const job = s.jobId ? L.job.get(s.jobId) : undefined;
-                    const proj = s.projectId ? projectById.get(s.projectId) : undefined;
-                    const sup = supplierLabel(db, s);
-                    const linked = ordersForSelection(db, s);
-                    const late = Boolean(
-                      s.neededOnSite &&
-                        s.expectedDelivery &&
-                        s.expectedDelivery > s.neededOnSite &&
-                        s.orderStatus !== 'Received' &&
-                        s.orderStatus !== 'Cancelled',
-                    );
-                    return (
-                      <tr
-                        key={s.id}
-                        className="cursor-pointer transition-colors hover:bg-muted/40"
-                        onClick={() => setEditingSelectionId(s.id)}
-                      >
-                        <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${s.title}`}
-                            checked={selectedIds.includes(s.id)}
-                            onChange={() => toggleOne(s.id)}
-                          />
-                        </td>
-                        <td className="max-w-[260px] px-3 py-2.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-medium text-foreground">{s.title}</span>
-                            {s.productUrl && (
-                              <a
-                                href={s.productUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="shrink-0 text-muted-foreground hover:text-primary"
-                                onClick={(e) => e.stopPropagation()}
-                                title="Open product link"
-                              >
-                                <ExternalLink className="size-3.5" />
-                              </a>
-                            )}
-                          </div>
-                          {(s.product || s.finish) && (
-                            <div className="truncate text-xs text-muted-foreground">
-                              {[s.product, s.finish].filter(Boolean).join(' · ')}
-                            </div>
-                          )}
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            <AtRiskBadge selection={s} />
-                            {proj && (
-                              <Link
-                                to={projectHref(proj.id)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="text-[11px] text-primary hover:underline"
-                              >
-                                {proj.name}
-                              </Link>
-                            )}
-                          </div>
-                        </td>
-                        {!scopedJob && (
-                          <td className="max-w-[160px] truncate px-3 py-2.5 text-xs text-muted-foreground">
-                            {job ? (
-                              <Link
-                                to={jobHref(job.id)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="hover:text-primary hover:underline"
-                              >
-                                {job.name}
-                              </Link>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                        )}
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs">
-                          <div className="text-foreground">{s.area || '—'}</div>
-                          {s.trade && <div className="text-muted-foreground">{s.trade}</div>}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-foreground">
-                          {s.quantity !== undefined ? `${s.quantity}${s.unit ? ` ${s.unit}` : ''}` : '—'}
-                        </td>
-                        <td className="max-w-[140px] truncate px-3 py-2.5 text-xs text-foreground">
-                          {sup || <span className="text-muted-foreground">—</span>}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5">
-                          <Pill label={s.orderStatus} color={SELECTION_STATUS_COLOR[s.orderStatus]} />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs text-muted-foreground">{s.orderedBy}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums">
-                          <div>
-                            <span className="text-muted-foreground">Need: </span>
-                            <span className="text-foreground">{s.neededOnSite ? fmtDate(s.neededOnSite) : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">ETA: </span>
-                            <span className={late ? 'font-medium text-destructive' : 'text-foreground'}>
-                              {s.expectedDelivery ? fmtDate(s.expectedDelivery) : '—'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-xs" onClick={(e) => e.stopPropagation()}>
-                          {linked.length === 0 ? (
-                            <span className="text-muted-foreground">—</span>
-                          ) : (
-                            <div className="flex flex-wrap gap-1">
-                              {linked.map((o) => (
-                                <button
-                                  key={o.id}
-                                  type="button"
-                                  className="rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary"
-                                  onClick={() => setEditingOrderId(o.id)}
-                                >
-                                  {o.orderNumber || o.quoteNumber || o.title.slice(0, 18)}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {selectionGroupTree.length > 0
+                    ? selectionGroupTree.map((node) => renderSelectionGroup(node))
+                    : displayedSelections.map(renderSelectionRow)}
                 </tbody>
               </table>
             </div>
@@ -682,74 +1107,9 @@ export function ProcurementView({
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {filteredOrders.map((o) => {
-                    const job = o.jobId ? L.job.get(o.jobId) : undefined;
-                    const proj = o.projectId ? projectById.get(o.projectId) : undefined;
-                    const sup = supplierLabel(db, o);
-                    const rep = contactLabel(db, o);
-                    const linkedCount = selectionsForOrder(db, o.id).length;
-                    const tot = orderTotal(o);
-                    return (
-                      <tr
-                        key={o.id}
-                        className="cursor-pointer transition-colors hover:bg-muted/40"
-                        onClick={() => setEditingOrderId(o.id)}
-                      >
-                        <td className="max-w-[280px] px-3 py-2.5">
-                          <div className="truncate font-medium text-foreground">{o.title}</div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            {o.orderNumber && <span>PO {o.orderNumber}</span>}
-                            {o.quoteNumber && <span>Quote {o.quoteNumber}</span>}
-                            {proj && (
-                              <Link
-                                to={projectHref(proj.id)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="text-primary hover:underline"
-                              >
-                                {proj.name}
-                              </Link>
-                            )}
-                          </div>
-                        </td>
-                        {!scopedJob && (
-                          <td className="max-w-[160px] truncate px-3 py-2.5 text-xs text-muted-foreground">
-                            {job ? (
-                              <Link
-                                to={jobHref(job.id)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="hover:text-primary hover:underline"
-                              >
-                                {job.name}
-                              </Link>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                        )}
-                        <td className="max-w-[180px] px-3 py-2.5 text-xs">
-                          <div className="truncate text-foreground">{sup || '—'}</div>
-                          {rep && <div className="truncate text-muted-foreground">{rep}</div>}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5">
-                          <Pill label={o.status} color={ORDER_STATUS_COLOR[o.status]} />
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-muted-foreground">
-                          {o.orderDate ? fmtDate(o.orderDate) : '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-xs tabular-nums text-foreground">
-                          {o.expectedDelivery ? fmtDate(o.expectedDelivery) : '—'}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs tabular-nums text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <ShoppingCart className="size-3" /> {linkedCount}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-sm font-medium tabular-nums text-foreground">
-                          {tot !== undefined ? money(tot) : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {orderGroupTree.length > 0
+                    ? orderGroupTree.map((node) => renderOrderGroup(node))
+                    : filteredOrders.map(renderOrderRow)}
                 </tbody>
               </table>
             </div>
@@ -809,11 +1169,16 @@ export function ProcurementView({
             projectId: projectId || undefined,
             area: area || undefined,
             trade: trade || undefined,
-            status: tab !== 'orders' && status ? status : undefined,
+            status: status || undefined,
             orderedBy: orderedBy || undefined,
             supplier: supplier || undefined,
             search: search.trim() || undefined,
           }}
+          initialTarget={tab === 'orders' ? 'orders' : 'selections'}
+          initialSelectionGroupBy={selectionGroupBy}
+          initialSelectionSortBy={selectionSortBy}
+          initialOrderGroupBy={orderGroupBy}
+          initialOrderSortBy={orderSortBy}
           onClose={() => setPrintOpen(false)}
         />
       )}
