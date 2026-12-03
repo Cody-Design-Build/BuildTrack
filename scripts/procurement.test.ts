@@ -29,6 +29,12 @@ import {
   whyNotSelection,
 } from '../src/plugins/procurement/rules';
 import type { Order, ProcurementDb, Selection } from '../src/plugins/procurement/types';
+import {
+  buildPrintSheetData,
+  DEFAULT_PRINT_SHEET_OPTIONS,
+  PRINT_SHEET_LAYOUTS,
+  renderPrintSheetHtml,
+} from '../src/plugins/procurement/print-sheets';
 
 let failed = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -362,6 +368,97 @@ async function runMcpTests() {
 }
 
 await runMcpTests();
+
+// ── 4. Printable Physical Check-In Sheets (all 4 layouts & safety defaults) ─────────────────
+{
+  const db = seedDb();
+
+  check('Default print sheet options: includePrices is OFF, hideCompleted is ON, orientation is landscape',
+    DEFAULT_PRINT_SHEET_OPTIONS.includePrices === false &&
+    DEFAULT_PRINT_SHEET_OPTIONS.hideCompleted === true &&
+    DEFAULT_PRINT_SHEET_OPTIONS.orientation === 'landscape');
+
+  check('All 4 check-in sheet layouts are registered',
+    PRINT_SHEET_LAYOUTS.map((l) => l.id).join(',') ===
+      'delivery-checkin,area-walkthrough,trade-handoff,receiving-schedule');
+
+  // Delivery / Receiving Check-In (default: prices hidden, Received/Cancelled hidden)
+  const delData = buildPrintSheetData(db, { layout: 'delivery-checkin', filters: { jobId: 'j12' } });
+  const delHtml = renderPrintSheetHtml(db, { layout: 'delivery-checkin', filters: { jobId: 'j12' }, printedDate: '2026-12-03' });
+  check('Delivery Check-In groups j12 orders & unlinked selections cleanly and hides Received items',
+    delData.deliveryGroups.length >= 2 &&
+    delHtml.includes('Delivery / Receiving Check-In') &&
+    delHtml.includes('Received by (signature)') &&
+    delHtml.includes('Packing slip #') &&
+    delHtml.includes('Shortages / Damage notes') &&
+    delHtml.includes('PO-12-01'));
+  check('Delivery Check-In NEVER leaks prices when includePrices is false (default)',
+    !delHtml.includes('Ref. Price') &&
+    !delHtml.includes('Order Total') &&
+    !delHtml.includes('$7,298.85') &&
+    !delHtml.includes('$4,120'));
+
+  // Explicit opt-in includePrices: true shows prices
+  const delWithPrices = renderPrintSheetHtml(db, {
+    layout: 'delivery-checkin',
+    filters: { jobId: 'j12' },
+    includePrices: true,
+    printedDate: '2026-12-03',
+  });
+  check('Delivery Check-In includes Order Total and Ref. Price only when includePrices is explicitly true',
+    delWithPrices.includes('Ref. Price') &&
+    delWithPrices.includes('Order Total') &&
+    delWithPrices.includes('$7,298.85'));
+
+  // Jobsite Room / Area Walk-Through
+  const areaData = buildPrintSheetData(db, { layout: 'area-walkthrough', filters: { jobId: 'j12' } });
+  const areaHtml = renderPrintSheetHtml(db, { layout: 'area-walkthrough', filters: { jobId: 'j12' }, printedDate: '2026-12-03' });
+  check('Area Walk-Through groups by Area with On site checkbox and Staged Location column, prices hidden',
+    areaData.areaGroups.some((g) => g.label === 'Master Bath') &&
+    areaData.areaGroups.some((g) => g.label === 'Kitchen') &&
+    areaHtml.includes('On site') &&
+    areaHtml.includes('Staged Location / Notes') &&
+    !areaHtml.includes('Ref. Price'));
+
+  // Trade / Subcontractor Handoff
+  const tradeData = buildPrintSheetData(db, { layout: 'trade-handoff', filters: { jobId: 'j12' } });
+  const tradeHtml = renderPrintSheetHtml(db, { layout: 'trade-handoff', filters: { jobId: 'j12' }, printedDate: '2026-12-03' });
+  check('Trade Handoff groups by Trade with Verified checkbox and Spec Notes, prices hidden',
+    tradeData.tradeGroups.some((g) => g.label === 'Plumbing') &&
+    tradeData.tradeGroups.some((g) => g.label === 'Tile') &&
+    tradeHtml.includes('Verified') &&
+    tradeHtml.includes('Spec Notes') &&
+    !tradeHtml.includes('Ref. Price'));
+
+  // Incoming Receiving Schedule across all active jobs (default status filter: Ordered/Shipped/Partially received)
+  const recvData = buildPrintSheetData(db, { layout: 'receiving-schedule' });
+  const recvHtml = renderPrintSheetHtml(db, {
+    layout: 'receiving-schedule',
+    orientation: 'portrait',
+    receivingSortBy: 'neededOnSite',
+    printedDate: '2026-12-03',
+  });
+  check('Incoming Receiving Schedule spans multiple jobs, excludes Not ordered/Received/Blocked by default, respects portrait CSS',
+    recvData.receivingRows.length >= 3 &&
+    recvData.receivingRows.every((r) => r.selection.orderStatus !== 'Received' && r.selection.orderStatus !== 'Blocked' && r.selection.orderStatus !== 'Not ordered') &&
+    recvHtml.includes('size: letter portrait') &&
+    recvHtml.includes('display: table-header-group') &&
+    recvHtml.includes('break-inside: avoid') &&
+    recvHtml.includes('Sorted by Needed on Site'));
+
+  // hideCompleted: false reveals Received selections (e.g. sel_sample_7 on j8)
+  const withCompleted = buildPrintSheetData(db, { layout: 'area-walkthrough', filters: { jobId: 'j8' }, hideCompleted: false });
+  const withoutCompleted = buildPrintSheetData(db, { layout: 'area-walkthrough', filters: { jobId: 'j8' }, hideCompleted: true });
+  check('hideCompleted toggle hides Received selections when true and includes them when false',
+    withoutCompleted.itemCount === 0 && withCompleted.itemCount >= 1);
+
+  // Strict HTML escaping of user-entered fields
+  const xssSel = buildSelection({ title: '<script>alert(1)</script> Fixture', jobId: 'j12', area: 'Kitchen' });
+  const xssDb = putSelection(db, xssSel);
+  const xssHtml = renderPrintSheetHtml(xssDb, { layout: 'area-walkthrough', filters: { jobId: 'j12' } });
+  check('renderPrintSheetHtml strictly escapes HTML characters',
+    !xssHtml.includes('<script>') && xssHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+}
 
 if (failed > 0) {
   console.error(`\n${failed} procurement test(s) failed.`);
