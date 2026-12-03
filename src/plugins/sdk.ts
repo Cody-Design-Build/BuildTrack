@@ -216,6 +216,17 @@ export interface FileUse {
   href: string; // its page
 }
 
+/**
+ * Contract projectRefs/v1: a lightweight reference to a project, so other plugins can link
+ * records to a project without importing the Tasks plugin's files.
+ */
+export interface ProjectRef {
+  id: string;
+  name: string;
+  jobId?: string;
+  status: string;
+}
+
 // ── Skills ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -278,6 +289,8 @@ export interface Plugin<D extends Db = Db> {
   jobTabs?: JobTab[];
   jobSummary?: JobSummary[];
   accountSections?: AccountSection[];
+  /** Sections on a project's page (Tasks), above About / Log. */
+  projectSections?: PageSlot<{ projectId: string; projectName: string; jobId?: string }>[];
   /** Buttons at the top of a job's page, before Edit Job. */
   jobActions?: PageSlot<{ job: Job }>[];
   /** Cards on a job's Overview tab, after Money. `go` opens another of the job's tabs. */
@@ -339,6 +352,8 @@ export interface Plugin<D extends Db = Db> {
   notable?: Notable[];
   /** fileUses/v1: the stored files its records hold, one entry per file per record. */
   fileUses?(db: D): FileUse[];
+  /** projectRefs/v1: lightweight references to projects owned by this plugin. */
+  projectRefs?(db: D): ProjectRef[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.
@@ -376,7 +391,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'projectSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.

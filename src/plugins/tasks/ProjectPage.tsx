@@ -16,6 +16,7 @@ import { fmtDate } from '../../model';
 import { Breadcrumb, SmartBack } from '../../navigation';
 import { useStoreOf } from '../../store';
 import { jobHref } from '../../urls';
+import { useSlot } from '../registry';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { MailDrawer } from './MailDrawer';
@@ -36,6 +37,7 @@ function ProjectDetail({ project }: { project: Project }) {
   const [linkPartyId, setLinkPartyId] = useState('');
   const [linkRole, setLinkRole] = useState('Contact');
   const desktopApp = useIsDesktop();
+  const projectSections = useSlot('projectSections');
 
   const job = project.jobId ? L.job.get(project.jobId) : undefined;
   const owner = project.ownerId ? L.team.get(project.ownerId) : undefined;
@@ -275,6 +277,10 @@ function ProjectDetail({ project }: { project: Project }) {
             </form>
           </Section>
         </div>
+
+        {projectSections.map((s) => (
+          <s.component key={s.id} projectId={project.id} projectName={project.name} jobId={project.jobId || undefined} />
+        ))}
 
         <div>
           <RecordSections collection="projects" id={project.id} />

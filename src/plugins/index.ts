@@ -17,5 +17,6 @@ import history from './history';
 import notes from './notes';
 import files from './files';
 import documents from './documents';
+import procurement from './procurement';
 
-export const PLUGINS: Plugin[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history, notes, files, documents];
+export const PLUGINS: Plugin[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history, notes, files, documents, procurement];

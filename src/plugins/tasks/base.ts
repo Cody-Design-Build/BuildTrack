@@ -12,6 +12,7 @@ export default definePluginBase<TasksDb>({
   description: 'Projects and to-dos for the team, with status, owners, waiting-on tracking, types, due dates and assignees.',
   sample: sampleTasks,
   collections: ['projects', 'projectLinks', 'tasks'],
+  projectRefs: (db) => db.projects.map(({ id, name, jobId, status }) => ({ id, name, ...(jobId ? { jobId } : {}), status })),
   notable: [
     {
       collection: 'projects',

@@ -14,5 +14,6 @@ import notes from '../plugins/notes/tools';
 import documents from '../plugins/documents/tools';
 import documentTemplates from '../plugins/documents/bundle-tools';
 import files from '../plugins/files/tools';
+import procurement from '../plugins/procurement/tools';
 
-export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, tasks, budgets, invoices, bills, bids, costing, history, notes, documents, documentTemplates, files];
+export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, tasks, budgets, invoices, bills, bids, costing, history, notes, documents, documentTemplates, files, procurement];
