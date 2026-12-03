@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { Pill } from '../../components/Status';
+import { STATUS_TONE, tone } from '../../colors';
 import type { Job } from '../../data';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, todayYmd, uid } from '../../model';
@@ -36,9 +37,11 @@ import {
   groupSelections,
   ORDER_GROUP_FIELDS,
   ORDER_SORT_FIELDS,
+  orderGroupLabel,
   PROCUREMENT_VIEW_PRESETS,
   SELECTION_GROUP_FIELDS,
   SELECTION_SORT_FIELDS,
+  selectionGroupLabel,
   sortOrders,
   sortSelections,
   type GroupNode,
@@ -74,9 +77,69 @@ import {
   ORDERED_BY_OPTIONS,
   SELECTION_STATUSES,
   type Order,
+  type OrderStatus,
   type ProcurementDb,
   type Selection,
+  type SelectionStatus,
 } from './types';
+
+function groupAccentColor(field: string, label: string, isOrders: boolean): string {
+  if (field === 'status') {
+    const raw = isOrders
+      ? ORDER_STATUS_COLOR[label as OrderStatus]
+      : SELECTION_STATUS_COLOR[label as SelectionStatus];
+    return raw ? tone(raw) : 'var(--primary)';
+  }
+  if (field === 'atRisk') {
+    return tone(label === 'At Risk' ? STATUS_TONE.alert : STATUS_TONE.done);
+  }
+  return 'var(--primary)';
+}
+
+function GroupLabelDisplay({
+  field,
+  label,
+  depth,
+  isOrders,
+}: {
+  field: string;
+  label: string;
+  depth: number;
+  isOrders: boolean;
+}) {
+  const kicker = isOrders
+    ? orderGroupLabel(field as OrderGroupField)
+    : selectionGroupLabel(field as SelectionGroupField);
+
+  const statusColor =
+    field === 'status'
+      ? isOrders
+        ? ORDER_STATUS_COLOR[label as OrderStatus]
+        : SELECTION_STATUS_COLOR[label as SelectionStatus]
+      : field === 'atRisk'
+        ? label === 'At Risk'
+          ? STATUS_TONE.alert
+          : STATUS_TONE.done
+        : undefined;
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{kicker}</span>
+      {statusColor ? (
+        <Pill label={label} color={statusColor} />
+      ) : (
+        <span
+          className={cn(
+            'text-foreground',
+            depth === 0 ? 'text-[15px] font-semibold' : depth === 1 ? 'text-sm font-semibold' : 'text-xs font-semibold uppercase tracking-wide',
+          )}
+        >
+          {label}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export type ProcurementTab = 'selections' | 'orders' | 'at-risk';
 
@@ -602,23 +665,31 @@ export function ProcurementView({
     );
   };
 
-  const renderSelectionGroup = (node: GroupNode<Selection>): ReactNode => {
+  const renderSelectionSubGroup = (node: GroupNode<Selection>): ReactNode => {
     const collapsed = collapsedKeys.has(node.key);
     const leafIds = collectGroupItems(node).map((s) => s.id);
     const selectedInGroup = leafIds.filter((id) => selectedIds.includes(id)).length;
     const allInGroup = leafIds.length > 0 && selectedInGroup === leafIds.length;
     const someInGroup = selectedInGroup > 0 && selectedInGroup < leafIds.length;
-    const indentClass = node.depth === 0 ? '' : node.depth === 1 ? 'pl-5' : 'pl-10';
-    const rowBg =
-      node.depth === 0 ? 'bg-muted/65 font-semibold' : node.depth === 1 ? 'bg-muted/35 font-medium' : 'bg-muted/20 text-xs font-medium';
+    const accent = groupAccentColor(node.field, node.label, false);
+    const isLevel1 = node.depth === 1;
 
     return (
       <Fragment key={node.key}>
         <tr
-          className={cn('cursor-pointer select-none transition-colors hover:bg-muted/80', rowBg)}
+          className={cn(
+            'cursor-pointer select-none transition-colors',
+            isLevel1
+              ? 'border-t-2 border-border/80 bg-muted/40 hover:bg-muted/65'
+              : 'border-t border-border/60 bg-muted/20 hover:bg-muted/40',
+          )}
           onClick={() => toggleGroupCollapsed(node.key)}
         >
-          <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+          <td
+            className="px-3 py-2"
+            style={isLevel1 ? { boxShadow: `inset 3px 0 0 ${accent}` } : undefined}
+            onClick={(e) => e.stopPropagation()}
+          >
             <GroupCheckbox
               checked={allInGroup}
               indeterminate={someInGroup}
@@ -627,13 +698,13 @@ export function ProcurementView({
             />
           </td>
           <td colSpan={selectionColCount - 1} className="px-3 py-2">
-            <div className={cn('flex flex-wrap items-center gap-2', indentClass)}>
+            <div className={cn('flex flex-wrap items-center gap-2', isLevel1 ? 'pl-1' : 'pl-6')}>
               {collapsed ? (
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               ) : (
                 <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
               )}
-              <span className="text-sm text-foreground">{node.label}</span>
+              <GroupLabelDisplay field={node.field} label={node.label} depth={node.depth} isOrders={false} />
               <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
                 {node.count}
               </Badge>
@@ -647,9 +718,83 @@ export function ProcurementView({
         </tr>
         {!collapsed &&
           (node.children.length > 0
-            ? node.children.map((child) => renderSelectionGroup(child))
+            ? node.children.map((child) => renderSelectionSubGroup(child))
             : node.items.map(renderSelectionRow))}
       </Fragment>
+    );
+  };
+
+  const renderSelectionGroupCard = (node: GroupNode<Selection>): ReactNode => {
+    const collapsed = collapsedKeys.has(node.key);
+    const leafIds = collectGroupItems(node).map((s) => s.id);
+    const selectedInGroup = leafIds.filter((id) => selectedIds.includes(id)).length;
+    const allInGroup = leafIds.length > 0 && selectedInGroup === leafIds.length;
+    const someInGroup = selectedInGroup > 0 && selectedInGroup < leafIds.length;
+    const accent = groupAccentColor(node.field, node.label, false);
+
+    return (
+      <Card
+        key={node.key}
+        className="gap-0 overflow-hidden py-0"
+        style={{ borderLeftWidth: '3px', borderLeftColor: accent }}
+      >
+        <div
+          className={cn(
+            'flex cursor-pointer select-none flex-wrap items-center gap-2.5 bg-muted/55 px-3.5 py-3 transition-colors hover:bg-muted/80',
+            !collapsed && 'border-b',
+          )}
+          onClick={() => toggleGroupCollapsed(node.key)}
+        >
+          <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center">
+            <GroupCheckbox
+              checked={allInGroup}
+              indeterminate={someInGroup}
+              label={`Select all in ${node.label}`}
+              onChange={() => toggleGroupSelection(leafIds)}
+            />
+          </span>
+          {collapsed ? (
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <GroupLabelDisplay field={node.field} label={node.label} depth={0} isOrders={false} />
+          <Badge variant="secondary" className="h-5 px-2 text-[11px] tabular-nums">
+            {node.count} {node.count === 1 ? 'item' : 'items'}
+          </Badge>
+          {node.atRiskCount > 0 && (
+            <Badge variant="destructive" className="h-5 px-2 text-[11px] tabular-nums">
+              {node.atRiskCount} at risk
+            </Badge>
+          )}
+        </div>
+
+        {!collapsed && (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b bg-muted/25 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="w-9 px-3 py-2" />
+                  <th className="px-3 py-2">Selection</th>
+                  {!scopedJob && <th className="px-3 py-2">Job</th>}
+                  <th className="px-3 py-2">Area / Trade</th>
+                  <th className="px-3 py-2">Qty</th>
+                  <th className="px-3 py-2">Supplier</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Ordered by</th>
+                  <th className="px-3 py-2">Needed / ETA</th>
+                  <th className="px-3 py-2">Orders</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {node.children.length > 0
+                  ? node.children.map((child) => renderSelectionSubGroup(child))
+                  : node.items.map(renderSelectionRow)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     );
   };
 
@@ -722,26 +867,34 @@ export function ProcurementView({
     );
   };
 
-  const renderOrderGroup = (node: GroupNode<Order>): ReactNode => {
+  const renderOrderSubGroup = (node: GroupNode<Order>): ReactNode => {
     const collapsed = collapsedKeys.has(node.key);
-    const indentClass = node.depth === 0 ? '' : node.depth === 1 ? 'pl-5' : 'pl-10';
-    const rowBg =
-      node.depth === 0 ? 'bg-muted/65 font-semibold' : node.depth === 1 ? 'bg-muted/35 font-medium' : 'bg-muted/20 text-xs font-medium';
+    const accent = groupAccentColor(node.field, node.label, true);
+    const isLevel1 = node.depth === 1;
 
     return (
       <Fragment key={node.key}>
         <tr
-          className={cn('cursor-pointer select-none transition-colors hover:bg-muted/80', rowBg)}
+          className={cn(
+            'cursor-pointer select-none transition-colors',
+            isLevel1
+              ? 'border-t-2 border-border/80 bg-muted/40 hover:bg-muted/65'
+              : 'border-t border-border/60 bg-muted/20 hover:bg-muted/40',
+          )}
           onClick={() => toggleGroupCollapsed(node.key)}
         >
-          <td colSpan={orderColCount - 1} className="px-3 py-2">
-            <div className={cn('flex flex-wrap items-center gap-2', indentClass)}>
+          <td
+            colSpan={orderColCount - 1}
+            className="px-3 py-2"
+            style={isLevel1 ? { boxShadow: `inset 3px 0 0 ${accent}` } : undefined}
+          >
+            <div className={cn('flex flex-wrap items-center gap-2', isLevel1 ? 'pl-1' : 'pl-6')}>
               {collapsed ? (
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               ) : (
                 <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
               )}
-              <span className="text-sm text-foreground">{node.label}</span>
+              <GroupLabelDisplay field={node.field} label={node.label} depth={node.depth} isOrders />
               <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
                 {node.count}
               </Badge>
@@ -753,9 +906,67 @@ export function ProcurementView({
         </tr>
         {!collapsed &&
           (node.children.length > 0
-            ? node.children.map((child) => renderOrderGroup(child))
+            ? node.children.map((child) => renderOrderSubGroup(child))
             : node.items.map(renderOrderRow))}
       </Fragment>
+    );
+  };
+
+  const renderOrderGroupCard = (node: GroupNode<Order>): ReactNode => {
+    const collapsed = collapsedKeys.has(node.key);
+    const accent = groupAccentColor(node.field, node.label, true);
+
+    return (
+      <Card
+        key={node.key}
+        className="gap-0 overflow-hidden py-0"
+        style={{ borderLeftWidth: '3px', borderLeftColor: accent }}
+      >
+        <div
+          className={cn(
+            'flex cursor-pointer select-none flex-wrap items-center gap-2.5 bg-muted/55 px-4 py-3 transition-colors hover:bg-muted/80',
+            !collapsed && 'border-b',
+          )}
+          onClick={() => toggleGroupCollapsed(node.key)}
+        >
+          {collapsed ? (
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <GroupLabelDisplay field={node.field} label={node.label} depth={0} isOrders />
+          <Badge variant="secondary" className="h-5 px-2 text-[11px] tabular-nums">
+            {node.count} {node.count === 1 ? 'order' : 'orders'}
+          </Badge>
+          <span className="ml-auto text-sm font-semibold tabular-nums text-foreground">
+            {node.totalAmount > 0 ? money(node.totalAmount) : '—'}
+          </span>
+        </div>
+
+        {!collapsed && (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b bg-muted/25 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="px-3 py-2">Order</th>
+                  {!scopedJob && <th className="px-3 py-2">Job</th>}
+                  <th className="px-3 py-2">Supplier / Contact</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Order Date</th>
+                  <th className="px-3 py-2">Expected Delivery</th>
+                  <th className="px-3 py-2 text-right">Items</th>
+                  <th className="px-3 py-2 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {node.children.length > 0
+                  ? node.children.map((child) => renderOrderSubGroup(child))
+                  : node.items.map(renderOrderRow)}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     );
   };
 
@@ -1042,16 +1253,22 @@ export function ProcurementView({
         </div>
       )}
 
-      {/* Selections / At Risk Table */}
+      {/* Selections / At Risk Table (distinct cards when grouped, single table when flat) */}
       {tab !== 'orders' ? (
-        <Card className="overflow-hidden py-0">
-          {displayedSelections.length === 0 ? (
+        displayedSelections.length === 0 ? (
+          <Card className="overflow-hidden py-0">
             <div className="px-6 py-10 text-center text-sm text-muted-foreground">
               {tab === 'at-risk'
                 ? 'No at-risk selections match the current filters.'
                 : 'No selections found. Add a selection to start tracking fixtures and materials.'}
             </div>
-          ) : (
+          </Card>
+        ) : selectionGroupTree.length > 0 ? (
+          <div className="flex flex-col gap-4">
+            {selectionGroupTree.map((node) => renderSelectionGroupCard(node))}
+          </div>
+        ) : (
+          <Card className="overflow-hidden py-0">
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
@@ -1075,45 +1292,41 @@ export function ProcurementView({
                     <th className="px-3 py-2.5">Orders</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
-                  {selectionGroupTree.length > 0
-                    ? selectionGroupTree.map((node) => renderSelectionGroup(node))
-                    : displayedSelections.map(renderSelectionRow)}
-                </tbody>
+                <tbody className="divide-y">{displayedSelections.map(renderSelectionRow)}</tbody>
               </table>
             </div>
-          )}
-        </Card>
-      ) : (
+          </Card>
+        )
+      ) : filteredOrders.length === 0 ? (
         /* Orders Table */
         <Card className="overflow-hidden py-0">
-          {filteredOrders.length === 0 ? (
-            <div className="px-6 py-10 text-center text-sm text-muted-foreground">
-              No orders match the current filters.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
-                    <th className="px-3 py-2.5">Order</th>
-                    {!scopedJob && <th className="px-3 py-2.5">Job</th>}
-                    <th className="px-3 py-2.5">Supplier / Contact</th>
-                    <th className="px-3 py-2.5">Status</th>
-                    <th className="px-3 py-2.5">Order Date</th>
-                    <th className="px-3 py-2.5">Expected Delivery</th>
-                    <th className="px-3 py-2.5 text-right">Items</th>
-                    <th className="px-3 py-2.5 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {orderGroupTree.length > 0
-                    ? orderGroupTree.map((node) => renderOrderGroup(node))
-                    : filteredOrders.map(renderOrderRow)}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <div className="px-6 py-10 text-center text-sm text-muted-foreground">
+            No orders match the current filters.
+          </div>
+        </Card>
+      ) : orderGroupTree.length > 0 ? (
+        <div className="flex flex-col gap-4">
+          {orderGroupTree.map((node) => renderOrderGroupCard(node))}
+        </div>
+      ) : (
+        <Card className="overflow-hidden py-0">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b bg-muted/40 text-xs font-medium text-muted-foreground">
+                  <th className="px-3 py-2.5">Order</th>
+                  {!scopedJob && <th className="px-3 py-2.5">Job</th>}
+                  <th className="px-3 py-2.5">Supplier / Contact</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5">Order Date</th>
+                  <th className="px-3 py-2.5">Expected Delivery</th>
+                  <th className="px-3 py-2.5 text-right">Items</th>
+                  <th className="px-3 py-2.5 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">{filteredOrders.map(renderOrderRow)}</tbody>
+            </table>
+          </div>
         </Card>
       )}
 
