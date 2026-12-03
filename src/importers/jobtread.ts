@@ -8,6 +8,24 @@ import type { Account, Db, Job, JobLink, JobStatus, Membership, PaymentMethod, P
 import { ACCOUNT_COLORS, splitName } from '../contacts';
 import { colorFor } from '../model';
 import { ALL_LISTS, readyDb } from '../seed';
+import { EXACT } from '../core/money-in/rules';
+import {
+  transformJobTreadBudgets,
+  type JobTreadBudgetAudit,
+  type JobTreadBudgetImportOptions,
+  type JobTreadCostCode,
+  type JobTreadCustomerOrder,
+} from './jobtread-budgets';
+
+export type {
+  JobTreadBudgetAudit,
+  JobTreadBudgetImportOptions,
+  JobTreadBudgetStatusFilter,
+  JobTreadCostCode,
+  JobTreadCostGroup,
+  JobTreadCostItem,
+  JobTreadCustomerOrder,
+} from './jobtread-budgets';
 
 export interface JobTreadCustomFieldValue {
   value?: unknown;
@@ -85,6 +103,10 @@ export interface JobTreadSnapshot {
   accounts: JobTreadAccount[];
   contacts: JobTreadContact[];
   documents: JobTreadDocument[];
+  /** Optional Phase 2: organization cost codes for 1:1 CostCode import. */
+  costCodes?: JobTreadCostCode[];
+  /** Optional Phase 2: detailed customerOrder docs (Proposals, Change Orders, Selections). */
+  customerOrders?: JobTreadCustomerOrder[];
 }
 
 export interface TextReplacementRule {
@@ -132,7 +154,7 @@ export interface CustomFieldMappingConfig {
   phone?: string[];
 }
 
-export interface JobTreadImportConfig {
+export interface JobTreadImportConfig extends JobTreadBudgetImportOptions {
   /** Include closed won/completed jobs as lightweight `Completed` history records (default: true). */
   includeCompletedJobs?: boolean;
   /** Vendor inclusion ring: 3 includes Ring 2 + vendors with saved contacts; 2 omits contact-only vendors (default: 3). */
@@ -254,6 +276,7 @@ export interface JobTreadImportAudit {
     withW9True: number;
     withInsuranceExpiry: number;
   };
+  budgets?: JobTreadBudgetAudit;
 }
 
 export interface JobTreadImportResult {
@@ -1121,9 +1144,9 @@ export function transformJobTreadSnapshot(
     }
   }
 
-  // ── 8. Assemble final BuildTrack Db ─────────────────────────────────────────────────────
+  // ── 8. Assemble final BuildTrack Db (+ optional Phase 2 cost codes & budgets) ──────────
   const base = prepareBaseDb(baseDb, snapshot, config);
-  const db: Db = {
+  let db: Db = {
     ...base,
     jobs: importedJobs,
     accounts: btAccounts,
@@ -1132,6 +1155,50 @@ export function transformJobTreadSnapshot(
     jobLinks: btJobLinks,
   };
 
+  if (snapshot.costCodes?.length || snapshot.customerOrders?.length) {
+    const jobNumberByJtId = new Map<string, string>();
+    for (const j of snapshot.jobs) {
+      if (j.number != null) jobNumberByJtId.set(j.id, String(j.number));
+    }
+    const phase2 = transformJobTreadBudgets({
+      db,
+      extractedAt: snapshot.extractedAt,
+      costCodes: snapshot.costCodes,
+      customerOrders: snapshot.customerOrders,
+      textRules,
+      options: config,
+      jobNumberByJtId,
+    });
+    audit.budgets = phase2.audit;
+
+    // Keep each job's headline contract total in sync with its imported approved budgets
+    const linesByBud = new Map<string, typeof phase2.budgetLines>();
+    for (const l of phase2.budgetLines) {
+      const arr = linesByBud.get(l.budgetId) ?? [];
+      arr.push(l);
+      linesByBud.set(l.budgetId, arr);
+    }
+    const updatedJobs = db.jobs.map((job) => {
+      const approved = phase2.budgets.filter((b) => b.jobId === job.id && b.status === 'Approved');
+      if (!approved.length) return job;
+      const totalCents = approved.reduce((s, b) => s + Math.round(EXACT.totals(linesByBud.get(b.id) ?? []).price * 100), 0);
+      const costCents = approved.reduce((s, b) => s + Math.round(EXACT.totals(linesByBud.get(b.id) ?? []).cost * 100), 0);
+      return {
+        ...job,
+        total: totalCents / 100,
+        projectedCost: job.status === 'Completed' ? job.projectedCost : costCents / 100,
+      };
+    });
+
+    db = {
+      ...db,
+      jobs: updatedJobs,
+      costCodes: phase2.costCodes,
+      budgets: phase2.budgets,
+      budgetLines: phase2.budgetLines,
+    };
+  }
+
   return { db, audit };
 }
 
@@ -1139,7 +1206,8 @@ export function renderJobTreadAuditMarkdown(result: JobTreadImportResult): strin
   const { db, audit } = result;
   const lines: string[] = [];
 
-  lines.push(`# JobTread → BuildTrack Phase 1 Migration Audit`);
+  const phaseLabel = audit.budgets && db.budgets.length > 0 ? 'Phase 1 + 2 (Proposals & Change Orders)' : 'Phase 1';
+  lines.push(`# JobTread → BuildTrack ${phaseLabel} Migration Audit`);
   lines.push('');
   lines.push(`- **Organization:** ${audit.organization.name} (\`${audit.organization.id}\`)`);
   lines.push(`- **Snapshot extracted:** ${audit.extractedAt}`);
@@ -1160,7 +1228,10 @@ export function renderJobTreadAuditMarkdown(result: JobTreadImportResult): strin
   lines.push(`| People (total) | ${db.people.length} |`);
   lines.push(`| Memberships | ${db.memberships.length} |`);
   lines.push(`| JobLinks (total / open-job vendors) | ${db.jobLinks.length} / ${audit.openJobVendorLinks} |`);
-  lines.push(`| Budgets / Invoices / Bills / Expenses (Phase 1) | ${db.budgets.length} / ${db.invoices.length} / ${db.bills.length} / ${db.expenses.length} |`);
+  lines.push(`| Cost Codes | ${db.costCodes.length} |`);
+  lines.push(`| Budgets (Proposals / Change Orders / Selections-as-CO) | ${db.budgets.length} (${audit.budgets ? `${audit.budgets.proposalsImported} / ${audit.budgets.changeOrdersImported - audit.budgets.selectionsAsChangeOrders} / ${audit.budgets.selectionsAsChangeOrders}` : '0 / 0 / 0'}) |`);
+  lines.push(`| Budget Lines (Allowance lines) | ${db.budgetLines.length} (${audit.budgets?.allowanceLinesTagged ?? 0}) |`);
+  lines.push(`| Invoices / Bills / Expenses | ${db.invoices.length} / ${db.bills.length} / ${db.expenses.length} |`);
   lines.push('');
 
   const vcs = audit.vendorComplianceSummary;
@@ -1190,6 +1261,11 @@ export function renderJobTreadAuditMarkdown(result: JobTreadImportResult): strin
 
   writeList('Imported Open Jobs', audit.importedJobs.open);
   writeList('Imported Completed History Jobs', audit.importedJobs.completed);
+  if (audit.budgets) {
+    writeList('Imported Proposals, Change Orders & Selections', audit.budgets.importedBudgets);
+    writeList('Budget Notes & Edge Cases', audit.budgets.budgetNotes);
+    writeList('Skipped Customer Orders', audit.budgets.skippedBudgets);
+  }
   writeList('Merged Dual-Role Accounts', audit.mergedAccounts);
   writeList('Solo Homeowners (Standalone People)', audit.soloHomeowners);
   writeList('Separated Pro Contacts', audit.separatedPros);

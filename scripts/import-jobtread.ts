@@ -19,7 +19,12 @@ import {
   renderJobTreadAuditMarkdown,
   transformJobTreadSnapshot,
   type JobTreadAccount,
+  type JobTreadBudgetStatusFilter,
   type JobTreadContact,
+  type JobTreadCostCode,
+  type JobTreadCostGroup,
+  type JobTreadCostItem,
+  type JobTreadCustomerOrder,
   type JobTreadCustomFieldValue,
   type JobTreadDocument,
   type JobTreadImportConfig,
@@ -49,6 +54,11 @@ function assertReadOnlyQuery(node: unknown, path = 'root'): void {
 interface CliOpts {
   extractOnly: boolean;
   transformOnly: boolean;
+  includeBudgets: boolean;
+  budgetsScope?: 'all' | 'open';
+  budgetStatuses?: JobTreadBudgetStatusFilter[];
+  includeSelections?: boolean;
+  customerOrdersPath?: string;
   mcpUrl: string;
   tokenFile: string;
   orgId?: string;
@@ -66,6 +76,7 @@ function parseArgs(argv: string[]): CliOpts {
   const opts: CliOpts = {
     extractOnly: false,
     transformOnly: false,
+    includeBudgets: false,
     mcpUrl: process.env.JOBTREAD_MCP_URL ?? 'http://127.0.0.1:8766/mcp',
     tokenFile: process.env.JOBTREAD_TOKEN_FILE ?? resolve(homedir(), '.config/jobtread/local-access-token'),
     snapshotPath: resolve('.local-imports/jobtread-snapshot.json'),
@@ -85,6 +96,23 @@ function parseArgs(argv: string[]): CliOpts {
       process.exit(0);
     } else if (a === '--extract-only') opts.extractOnly = true;
     else if (a === '--transform-only') opts.transformOnly = true;
+    else if (a === '--include-budgets') opts.includeBudgets = true;
+    else if (a === '--budgets-scope') {
+      const v = next();
+      if (v !== 'all' && v !== 'open') throw new Error('--budgets-scope must be all or open');
+      opts.budgetsScope = v;
+    } else if (a === '--budget-statuses') {
+      const parts = next()
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      const valid = new Set(['approved', 'pending', 'draft', 'denied']);
+      if (!parts.length || parts.some((p) => !valid.has(p))) {
+        throw new Error('--budget-statuses must be a comma-separated list of approved,pending,draft,denied');
+      }
+      opts.budgetStatuses = parts as JobTreadBudgetStatusFilter[];
+    } else if (a === '--no-selections') opts.includeSelections = false;
+    else if (a === '--customer-orders') opts.customerOrdersPath = resolve(next());
     else if (a === '--mcp-url') opts.mcpUrl = next();
     else if (a === '--token-file') opts.tokenFile = resolve(next());
     else if (a === '--org') opts.orgId = next();
@@ -130,7 +158,12 @@ Options:
   --include-completed-jobs    Include Closed/Won completed jobs as lightweight Completed history (default)
   --no-include-completed-jobs Exclude completed history jobs (open jobs only)
   --vendor-ring <2|3>         Vendor inclusion ring (default: 3)
-  --page-size <n>             Pave pagination size (default: 100)
+  --include-budgets           Extract and import JobTread cost codes + customer orders (Proposals, Change Orders, Selections)
+  --budgets-scope <all|open>  Which imported jobs to include budgets for (default: all)
+  --budget-statuses <csv>     Comma-separated JT statuses to import (default: approved)
+  --no-selections             Exclude JobTread Selections (only Proposals and Change Orders)
+  --customer-orders <path>    Optional separate customerOrders JSON file to attach during --transform-only
+  --page-size <n>             Pave pagination size (default: 25)
 `);
 }
 
@@ -176,7 +209,7 @@ async function extractJobTreadSnapshot(opts: CliOpts): Promise<JobTreadSnapshot>
 
   async function paginateOrgConnection<T>(
     orgId: string,
-    field: 'jobs' | 'accounts' | 'contacts' | 'documents',
+    field: 'jobs' | 'accounts' | 'contacts' | 'documents' | 'costCodes',
     nodeSelection: Record<string, unknown>,
   ): Promise<T[]> {
     const all: T[] = [];
@@ -302,6 +335,120 @@ async function extractJobTreadSnapshot(opts: CliOpts): Promise<JobTreadSnapshot>
       job: { id: {} },
     });
 
+    let costCodes: JobTreadCostCode[] | undefined;
+    let customerOrders: JobTreadCustomerOrder[] | undefined;
+
+    if (opts.includeBudgets) {
+      costCodes = await paginateOrgConnection<JobTreadCostCode>(orgId, 'costCodes', {
+        id: {},
+        number: {},
+        name: {},
+        isActive: {},
+      });
+
+      const statusSet = new Set((opts.budgetStatuses ?? ['approved']).map((s) => s.toLowerCase()));
+      const targetOrderIds = (rawDocuments as unknown as JobTreadDocument[])
+        .filter((d) => d.type === 'customerOrder' && d.job?.id && statusSet.has((d.status ?? '').toLowerCase()))
+        .map((d) => d.id);
+
+      console.log(`  [extract] fetching ${targetOrderIds.length} detailed customerOrder documents...`);
+      const costItemSelection = {
+        id: {},
+        name: {},
+        description: {},
+        quantity: {},
+        unitCost: {},
+        unitPrice: {},
+        cost: {},
+        price: {},
+        allowanceType: {},
+        isSelected: {},
+        isTaxable: {},
+        position: {},
+        costCode: { id: {}, name: {}, number: {} },
+        costType: { id: {}, name: {} },
+        unit: { id: {}, name: {} },
+        costGroup: { id: {}, name: {}, position: {}, parentCostGroup: { id: {}, name: {} } },
+      };
+
+      const fetchOrder = async (docId: string): Promise<JobTreadCustomerOrder | null> => {
+        const resp = await pave<{ document?: Record<string, unknown> }>({
+          document: {
+            $: { id: docId },
+            id: {},
+            type: {},
+            number: {},
+            name: {},
+            fullName: {},
+            status: {},
+            createdAt: {},
+            issueDate: {},
+            signedAt: {},
+            closedAt: {},
+            includeInBudget: {},
+            price: {},
+            priceWithTax: {},
+            cost: {},
+            tax: {},
+            subject: {},
+            description: {},
+            footer: {},
+            showChildCosts: {},
+            showQuantity: {},
+            showLinesAtDepth: {},
+            job: { id: {}, number: {}, name: {} },
+            account: { id: {}, name: {}, type: {} },
+            costGroups: {
+              $: { size: 50 },
+              nodes: { id: {}, name: {}, position: {}, quantity: {}, isSelected: {}, parentCostGroup: { id: {}, name: {} } },
+            },
+            costItems: {
+              $: { size: 50 },
+              nodes: costItemSelection,
+              nextPage: {},
+            },
+          },
+        });
+        const doc = resp.document;
+        if (!doc) return null;
+        const firstItems = unpackNodes<JobTreadCostItem>(doc.costItems as { nodes?: JobTreadCostItem[]; nextPage?: string | null });
+        const allItems = [...firstItems.nodes];
+        let nextPage = firstItems.nextPage;
+        while (nextPage) {
+          const more = await pave<{ document?: { costItems?: { nodes?: JobTreadCostItem[]; nextPage?: string | null } } }>({
+            document: {
+              $: { id: docId },
+              costItems: {
+                $: { size: 50, page: nextPage },
+                nodes: costItemSelection,
+                nextPage: {},
+              },
+            },
+          });
+          const chunk = unpackNodes<JobTreadCostItem>(more.document?.costItems);
+          allItems.push(...chunk.nodes);
+          nextPage = chunk.nextPage;
+          if (!chunk.nodes.length) break;
+        }
+        const groups = unpackNodes<JobTreadCostGroup>(doc.costGroups as { nodes?: JobTreadCostGroup[] }).nodes;
+        return {
+          ...(doc as unknown as JobTreadCustomerOrder),
+          costGroups: groups,
+          costItems: allItems,
+        };
+      };
+
+      customerOrders = [];
+      for (let i = 0; i < targetOrderIds.length; i += 6) {
+        const batch = targetOrderIds.slice(i, i + 6);
+        const results = await Promise.all(batch.map(fetchOrder));
+        customerOrders.push(...results.filter((x): x is JobTreadCustomerOrder => Boolean(x)));
+        if ((i + 6) % 30 === 0 || i + 6 >= targetOrderIds.length) {
+          console.log(`  [extract] customerOrders: ${Math.min(i + 6, targetOrderIds.length)} / ${targetOrderIds.length}`);
+        }
+      }
+    }
+
     const snapshot: JobTreadSnapshot = {
       extractedAt: new Date().toISOString(),
       organization: { id: orgId, name: orgName },
@@ -318,6 +465,8 @@ async function extractJobTreadSnapshot(opts: CliOpts): Promise<JobTreadSnapshot>
         customFieldValues: normalizeCfNodes(c.customFieldValues),
       })),
       documents: rawDocuments as unknown as JobTreadDocument[],
+      ...(costCodes ? { costCodes } : {}),
+      ...(customerOrders ? { customerOrders } : {}),
     };
 
     mkdirSync(dirname(opts.snapshotPath), { recursive: true });
@@ -343,6 +492,11 @@ async function main(): Promise<void> {
     if (opts.extractOnly) return;
   }
 
+  if (opts.customerOrdersPath) {
+    snapshot.customerOrders = JSON.parse(readFileSync(opts.customerOrdersPath, 'utf8')) as JobTreadCustomerOrder[];
+    console.log(`Attached ${snapshot.customerOrders.length} customerOrders ← ${opts.customerOrdersPath}`);
+  }
+
   const fileConfig: JobTreadImportConfig = opts.configPath
     ? (JSON.parse(readFileSync(opts.configPath, 'utf8')) as JobTreadImportConfig)
     : {};
@@ -351,6 +505,9 @@ async function main(): Promise<void> {
     ...fileConfig,
     ...(opts.includeCompletedJobs !== undefined ? { includeCompletedJobs: opts.includeCompletedJobs } : {}),
     ...(opts.vendorRing !== undefined ? { vendorRing: opts.vendorRing } : {}),
+    ...(opts.budgetsScope !== undefined ? { budgetsJobScope: opts.budgetsScope } : {}),
+    ...(opts.budgetStatuses !== undefined ? { budgetStatuses: opts.budgetStatuses } : {}),
+    ...(opts.includeSelections !== undefined ? { includeSelections: opts.includeSelections } : {}),
   };
 
   let baseDb: Db | undefined;
@@ -382,7 +539,7 @@ async function main(): Promise<void> {
   console.log(`\nValidated preview backup → ${opts.outPath}`);
   console.log(`Audit report            → ${opts.reportPath}`);
   console.log(
-    `Summary: ${result.audit.importedJobs.open.length} open jobs, ${result.audit.importedJobs.completed.length} completed jobs, ${validated.accounts.length} accounts (${result.audit.customerAccounts.length} customer, ${result.audit.importedVendors.length} vendor), ${validated.people.length} people (${result.audit.soloHomeowners.length} solo homeowners), ${validated.memberships.length} memberships, ${validated.jobLinks.length} job links (${result.audit.openJobVendorLinks} open-job vendor links).`,
+    `Summary: ${result.audit.importedJobs.open.length} open jobs, ${result.audit.importedJobs.completed.length} completed jobs, ${validated.accounts.length} accounts (${result.audit.customerAccounts.length} customer, ${result.audit.importedVendors.length} vendor), ${validated.people.length} people (${result.audit.soloHomeowners.length} solo homeowners), ${validated.memberships.length} memberships, ${validated.jobLinks.length} job links (${result.audit.openJobVendorLinks} open-job vendor links), ${validated.costCodes.length} cost codes, ${validated.budgets.length} budgets (${validated.budgetLines.length} lines).`,
   );
   console.log(`Preview locally: run \`npm run dev\` and import ${opts.outPath} via Settings → Data → Restore backup.`);
 }

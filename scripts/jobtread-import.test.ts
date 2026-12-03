@@ -8,6 +8,7 @@ import {
   type JobTreadImportConfig,
   type JobTreadSnapshot,
 } from '../src/importers/jobtread';
+import { moneyRule } from '../src/core/money-in/rules';
 import { readBackup, readyDb, seed } from '../src/seed';
 
 let passed = 0;
@@ -400,6 +401,209 @@ check(
     md.includes('Merged Dual-Role Accounts (1)') &&
     md.includes('Excluded Vendors (2)'),
   'renders complete Markdown audit report',
+);
+
+// 6. Phase 2: 1:1 Cost Codes + Approved Proposals, Change Orders, and Selections-as-Change-Orders
+const PHASE2_SNAPSHOT: JobTreadSnapshot = {
+  ...SYNTHETIC_SNAPSHOT,
+  costCodes: [
+    { id: 'cc-000', number: '000', name: 'Uncategorized', isActive: true },
+    { id: 'cc-310', number: '310', name: 'Framing', isActive: true },
+    { id: 'cc-410', number: '410', name: 'Plumbing', isActive: true },
+    { id: 'cc-999', number: '999', name: 'Inactive Old', isActive: false },
+  ],
+  customerOrders: [
+    {
+      id: 'co-prop-1',
+      number: 1,
+      name: 'Proposal',
+      status: 'approved',
+      createdAt: '2026-09-12T10:00:00Z',
+      issueDate: '2026-09-12',
+      signedAt: '2026-09-15T18:00:00Z',
+      cost: 100000,
+      price: 120000,
+      subject: 'Kitchen Remodel Scope',
+      description: 'Full kitchen renovation.',
+      job: { id: 'j-open-1', number: '101', name: 'Maple Ave Kitchen' },
+      costGroups: [{ id: 'g-1', name: 'Framing', position: 'a', parentCostGroup: { id: 'g-root', name: 'Kitchen' } }],
+      costItems: [
+        {
+          id: 'it-1',
+          name: 'Rough Framing',
+          quantity: null, // lump sum
+          unitCost: 80000,
+          unitPrice: 100000,
+          cost: 80000,
+          price: 100000,
+          isSelected: true,
+          position: 'a',
+          costCode: { id: 'cc-310', number: '310', name: 'Framing' },
+          costType: { name: 'Labor' },
+          unit: { name: 'Lump Sum' },
+          costGroup: { id: 'g-1', name: 'Framing', parentCostGroup: { id: 'g-root', name: 'Kitchen' } },
+        },
+        {
+          id: 'it-2',
+          name: 'Tile Allowance',
+          quantity: 1,
+          unitCost: 20000,
+          unitPrice: 20000,
+          cost: 20000,
+          price: 20000,
+          isSelected: true,
+          position: 'b',
+          costCode: { id: 'cc-000', number: '000', name: 'Uncategorized' },
+          costType: { name: 'Allowance' },
+          unit: null,
+          costGroup: { id: 'g-1', name: 'Framing', parentCostGroup: { id: 'g-root', name: 'Kitchen' } },
+        },
+        {
+          // Unselected optional item -> filtered out because selected items match doc.price ($120,000)
+          id: 'it-unselected',
+          name: 'Optional Wine Fridge',
+          quantity: 1,
+          unitCost: 5000,
+          unitPrice: 6000,
+          cost: 5000,
+          price: 6000,
+          isSelected: false,
+          position: 'c',
+          costCode: { id: 'cc-000', number: '000', name: 'Uncategorized' },
+          costType: { name: 'Materials' },
+        },
+      ],
+    },
+    {
+      id: 'co-sel-1',
+      number: 2,
+      name: 'Selections',
+      status: 'approved',
+      createdAt: '2026-09-20T10:00:00Z',
+      signedAt: '2026-09-21T10:00:00Z',
+      cost: 1500,
+      price: 1500,
+      subject: 'Plumbing Fixtures',
+      job: { id: 'j-open-1', number: '101', name: 'Maple Ave Kitchen' },
+      costItems: [
+        {
+          id: 'it-sel-1',
+          name: 'Brass Faucet Upgrade',
+          quantity: 1,
+          unitCost: 1500,
+          unitPrice: 1500,
+          cost: 1500,
+          price: 1500,
+          isSelected: true,
+          costCode: { id: 'cc-410', number: '410', name: 'Plumbing' },
+          costType: { name: 'Materials' },
+          unit: { name: 'Each' },
+        },
+      ],
+    },
+    {
+      id: 'co-credit-1',
+      number: 3,
+      name: 'Change Order',
+      status: 'approved',
+      createdAt: '2026-10-01T10:00:00Z',
+      signedAt: '2026-10-02T10:00:00Z',
+      cost: 15000,
+      price: -21715, // credit line (-22500) + zero-cost nonzero-price line (+785)
+      subject: 'Scope Credit & Accessory',
+      job: { id: 'j-open-2', number: '102', name: 'Cedar St Bathroom' },
+      costItems: [
+        {
+          id: 'it-cred-1',
+          name: 'Drywall Credit',
+          quantity: null,
+          unitCost: 15000,
+          unitPrice: -22500,
+          cost: 15000,
+          price: -22500,
+          isSelected: true,
+          costCode: { id: 'cc-000', number: '000', name: 'Uncategorized' },
+          costType: { name: 'Materials' },
+        },
+        {
+          id: 'it-zero-cost',
+          name: 'Accessory Install',
+          quantity: 0,
+          unitCost: 0,
+          unitPrice: 785,
+          cost: 0,
+          price: 785,
+          isSelected: true,
+          costCode: { id: 'cc-410', number: '410', name: 'Plumbing' },
+          costType: { name: 'Labor' },
+        },
+      ],
+    },
+    {
+      // Pending & denied should be skipped by default (approved only)
+      id: 'co-pending-1',
+      number: 4,
+      name: 'Proposal',
+      status: 'pending',
+      createdAt: '2026-10-05T10:00:00Z',
+      cost: 10000,
+      price: 12000,
+      job: { id: 'j-open-1', number: '101', name: 'Maple Ave Kitchen' },
+      costItems: [],
+    },
+    {
+      id: 'co-denied-1',
+      number: 5,
+      name: 'Change Order',
+      status: 'denied',
+      createdAt: '2026-10-06T10:00:00Z',
+      cost: 5000,
+      price: 6000,
+      job: { id: 'j-open-1', number: '101', name: 'Maple Ave Kitchen' },
+      costItems: [],
+    },
+  ],
+};
+
+const p2 = transformJobTreadSnapshot(PHASE2_SNAPSHOT, CONFIG, liveBase);
+check(p2.db.costCodes.length === 3 && p2.db.costCodes[0].number === '000' && !p2.db.costCodes.some((c) => c.number === '999'), 'Phase 2 copies active JobTread cost codes 1:1');
+check(p2.db.budgets.length === 3 && p2.audit.budgets?.proposalsImported === 1 && p2.audit.budgets?.changeOrdersImported === 2 && p2.audit.budgets?.selectionsAsChangeOrders === 1, 'Phase 2 imports only approved Proposals, Change Orders, and Selections-as-Change-Orders');
+
+const p2Prop = p2.db.budgets.find((b) => b.id === 'jt-bud-co-prop-1')!;
+const p2PropLines = p2.db.budgetLines.filter((l) => l.budgetId === p2Prop.id);
+const p2PropTotals = moneyRule(p2Prop).totals(p2PropLines);
+check(
+  p2Prop.kind === 'Proposal' &&
+    p2Prop.number === '101-1' &&
+    p2Prop.moneyRule === 2 &&
+    p2PropLines.length === 2 &&
+    p2PropLines[0].group === 'Kitchen — Framing' &&
+    p2PropLines[1].allowance === true &&
+    p2PropTotals.cost === 100000 &&
+    p2PropTotals.price === 120000,
+  'Phase 2 Proposal maps nested groups, allowances, filters unselected options, and hits exact penny totals',
+);
+
+const p2Sel = p2.db.budgets.find((b) => b.id === 'jt-bud-co-sel-1')!;
+check(p2Sel.kind === 'Change Order' && p2Sel.title === 'Selection — Plumbing Fixtures', 'Phase 2 maps Selection as Change Order with "Selection" clearly in title');
+
+const p2Cred = p2.db.budgets.find((b) => b.id === 'jt-bud-co-credit-1')!;
+const p2CredLines = p2.db.budgetLines.filter((l) => l.budgetId === p2Cred.id);
+const p2CredTotals = moneyRule(p2Cred).totals(p2CredLines);
+check(
+  p2Cred.partyId === p2.db.people.find((p) => p.email === 'alex@solo.example.com')?.id &&
+    p2CredTotals.price === -21715 &&
+    (p2.audit.budgets?.budgetNotes.length ?? 0) === 1,
+  'Phase 2 handles solo homeowner partyId, credit line, and zero-cost fallback with exact price parity',
+);
+
+const p2MapleJob = p2.db.jobs.find((j) => j.id === 'jt-job-j-open-1')!;
+check(p2MapleJob.total === 121500, `Phase 2 syncs job.total to sum of approved budgets ($121,500, got $${p2MapleJob.total})`);
+
+const p2RoundTrip = readyDb(readBackup(JSON.stringify(p2.db)));
+check(
+  p2RoundTrip.budgets.length === 3 && p2RoundTrip.budgetLines.length === 5 && p2RoundTrip.costCodes.length === 3,
+  'Phase 2 backup passes readBackup() / readyDb() cleanly',
 );
 
 console.log(`\n${passed} passed, ${failed} failed`);
