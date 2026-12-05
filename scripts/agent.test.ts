@@ -16,7 +16,7 @@ import type { FilesDb } from '../src/plugins/files/types';
 import type { TasksDb } from '../src/plugins/tasks/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
+import { approveSkillProposal, dismissSkillProposal, lineDiff, parseSkillMarkdown, saveSkill, skillHash, skillMarkdown } from '../src/skills';
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata, type AskPdf } from '../src/agent/http';
 import { handlePdfRequest } from '../src/documents/server/http';
 import { packZip } from '../src/documents/kit/zip';
@@ -154,9 +154,11 @@ const client = await connect(store);
 const tools = (await client.listTools()).tools;
 const names = tools.map((t) => t.name);
 console.log(`  tools: ${names.join(', ')}`);
-for (const n of ['company_overview', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
+for (const n of ['company_overview', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'list_skill_proposals', 'propose_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
+check(!names.includes('save_skill') && !names.includes('reset_skill'), 'save_skill and reset_skill are not offered to agents');
 check(tools.find((t) => t.name === 'job_costs')?.annotations?.readOnlyHint === true, 'read tools are marked read-only');
-check(tools.find((t) => t.name === 'save_skill')?.annotations?.readOnlyHint === false, 'save_skill is not marked read-only');
+check(tools.find((t) => t.name === 'list_skill_proposals')?.annotations?.readOnlyHint === true, 'list_skill_proposals is marked read-only');
+check(tools.find((t) => t.name === 'propose_skill')?.annotations?.readOnlyHint === false, 'propose_skill is not marked read-only');
 
 const overview = await call(client, 'company_overview');
 check(overview.data?.company === 'Acme Design Build Co.', 'company_overview names the company');
@@ -201,14 +203,80 @@ check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (t
 const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
 check(file.body?.includes('Variance'), 'a skill reads back verified');
 
-// Agents change skills
-const saved = await call(client, 'save_skill', { name: 'job-costing', description: 'Our way of job costing.', body: '# Job costing\n\nAlways flag codes over 10%.' });
-check(!saved.error && store.db.skills?.[0]?.plugin === 'buildtrack.costing' && store.db.skills[0].updatedBy === "Dana Cole's agent", 'save_skill stores the company copy of a default');
-check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown.includes('over 10%'), 'the changed skill is what agents read');
-check((await call(client, 'save_skill', { name: 'Bad Name', description: 'x', body: 'y' })).error.includes('lowercase'), 'save_skill refuses a bad name');
-await call(client, 'save_skill', { name: 'our-warranty', description: 'How we handle warranty calls.', body: 'Call within a day.' });
-check((await skills.list()).skills.some((s) => s.frontmatter?.name === 'our-warranty'), "the company's own skill is served to the next request");
-// Settings → Agents → Upload SKILL.md: the file is read, saved like save_skill, and served
+// Agents propose skill changes (live skills are read-only to agents; owners/admins approve)
+const activePlugins = () => activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins));
+const jcBefore = (await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown as string;
+const proposed = await call(client, 'propose_skill', {
+  name: 'job-costing',
+  description: 'Our way of job costing.',
+  body: '# Job costing\n\nAlways flag codes over 10%.',
+  reason: 'Company-wide overrun threshold is 10%.',
+});
+check(
+  !proposed.error &&
+    proposed.data?.proposed === 'job-costing' &&
+    proposed.data?.action === 'save' &&
+    proposed.data?.id === 'sp-job-costing' &&
+    proposed.data?.reviewPath === '/settings/agents' &&
+    store.db.skills.length === 0 &&
+    store.db.skillProposals.length === 1 &&
+    store.db.skillProposals[0].proposedBy === "Dana Cole's agent" &&
+    store.db.skillProposals[0].reason === 'Company-wide overrun threshold is 10%.' &&
+    store.db.skillProposals[0].baseHash === skillHash({ name: 'job-costing', description: parseSkillMarkdown(jcBefore).description, body: parseSkillMarkdown(jcBefore).body }),
+  'propose_skill writes a proposal with baseHash and never modifies live db.skills',
+);
+check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown === jcBefore, 'live skill stays unchanged until approved');
+const listedProposals = await call(client, 'list_skill_proposals');
+check(!listedProposals.error && listedProposals.data?.items?.length === 1 && listedProposals.data.items[0].id === 'sp-job-costing', 'list_skill_proposals returns pending proposals');
+// Follow-up proposal for the same skill replaces the earlier one cleanly (no duplicate)
+await call(client, 'propose_skill', {
+  name: 'job-costing',
+  body: '# Job costing\n\nAlways flag codes over 12%.',
+  reason: 'Updated threshold to 12%.',
+});
+check(
+  store.db.skillProposals.length === 1 &&
+    store.db.skillProposals[0].body.includes('12%') &&
+    store.db.skillProposals[0].description.length > 0,
+  'follow-up propose_skill replaces previous proposal and fills omitted description from live skill',
+);
+// Validation & refusal cases
+check((await call(client, 'propose_skill', { name: 'Bad Name', description: 'x', body: 'y', reason: 'test' })).error.includes('lowercase'), 'propose_skill refuses a bad name');
+check((await call(client, 'propose_skill', { name: 'our-warranty', description: 'x', body: 'y', reason: '   ' })).error !== '', 'propose_skill refuses blank reason');
+check((await call(client, 'propose_skill', { name: 'job-costing', action: 'reset', reason: 'reset default' })).error.includes('nothing to reset'), 'propose_skill refuses resetting an unchanged skill');
+check((await call(client, 'propose_skill', { name: 'job-costing', description: parseSkillMarkdown(jcBefore).description, body: parseSkillMarkdown(jcBefore).body, reason: 'no change' })).error.includes('nothing to propose'), 'propose_skill refuses a no-op proposal');
+
+// Approving a proposal applies it to live db.skills and removes it from skillProposals
+store.db = approveSkillProposal(store.db, activePlugins(), 'sp-job-costing', 'Dana Cole');
+check(
+  store.db.skillProposals.length === 0 &&
+    store.db.skills[0]?.plugin === 'buildtrack.costing' &&
+    store.db.skills[0]?.updatedBy === 'Dana Cole',
+  'approveSkillProposal saves the company copy and clears the proposal',
+);
+check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown.includes('over 12%'), 'the approved skill is what agents read');
+
+// Proposing a new custom skill, then approving
+await call(client, 'propose_skill', {
+  name: 'our-warranty',
+  description: 'How we handle warranty calls.',
+  body: 'Call within a day.',
+  reason: 'Standard company warranty SLA.',
+});
+check(store.db.skillProposals[0]?.baseHash === '' && !(await skills.list()).skills.some((s) => s.frontmatter?.name === 'our-warranty'), 'new skill proposal has empty baseHash and is not live yet');
+store.db = approveSkillProposal(store.db, activePlugins(), 'sp-our-warranty', 'Dana Cole');
+check((await skills.list()).skills.some((s) => s.frontmatter?.name === 'our-warranty'), "an approved company skill is served to the next request");
+
+// Dismissing a proposal leaves live db.skills untouched
+await call(client, 'propose_skill', {
+  name: 'our-warranty',
+  body: 'Call within a week.',
+  reason: 'Relax SLA.',
+});
+store.db = dismissSkillProposal(store.db, 'sp-our-warranty');
+check(store.db.skillProposals.length === 0 && (await call(client, 'read_skill', { name: 'our-warranty' })).data?.markdown.includes('within a day'), 'dismissSkillProposal drops the proposal without changing the live skill');
+
+// Settings → Agents → Upload SKILL.md: the file is read, saved by an owner/admin, and served
 const uploaded = parseSkillMarkdown(`---\nname: punch-lists\ndescription: >\n  How we run punch lists\n  at the end of a job.\n---\n\n# Punch lists\n\nWalk the job with the customer.\n`);
 check(uploaded.name === 'punch-lists' && uploaded.description === 'How we run punch lists at the end of a job.' && uploaded.body.startsWith('# Punch lists'), 'an uploaded SKILL.md is read (folded description)');
 const roundTrip = parseSkillMarkdown(skillMarkdown({ name: 'x-y', description: 'Says "hi": twice', body: 'Body' }));
@@ -216,7 +284,6 @@ check(roundTrip.description === 'Says "hi": twice' && roundTrip.body === 'Body',
 let notSkill = '';
 try { parseSkillMarkdown('# no front matter'); } catch (e) { notSkill = (e as Error).message; }
 check(notSkill.includes('front matter'), 'a file without front matter is refused with a reason');
-const activePlugins = () => activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins));
 store.db = saveSkill(store.db, activePlugins(), uploaded, 'Dana Cole');
 const servedUpload = (await skills.list()).skills.find((s) => s.frontmatter?.name === 'punch-lists');
 check(servedUpload && (await skills.read(servedUpload)).body?.includes('Walk the job'), 'an uploaded skill is served over MCP and reads back');
@@ -226,8 +293,11 @@ check(!(await skills.list()).skills.some((s) => s.frontmatter?.name === 'punch-l
 check((await call(client, 'list_skills')).data.items.find((s: { name: string }) => s.name === 'punch-lists')?.status === 'off', 'list_skills shows it as off');
 check(lineDiff('a\nb\nc', 'a\nc\nd').map((l) => l.kind[0]).join('') === 'srsa', 'line differences for What changed');
 
-await call(client, 'reset_skill', { name: 'job-costing' });
-check(!store.db.skills?.some((s) => s.name === 'job-costing'), 'reset_skill goes back to the default');
+// Proposing a reset of a changed default skill, then approving
+const resetProp = await call(client, 'propose_skill', { name: 'job-costing', action: 'reset', reason: 'Back to BuildTrack default.' });
+check(!resetProp.error && resetProp.data?.action === 'reset' && store.db.skills.some((s) => s.name === 'job-costing'), 'propose_skill reset queues a proposal without changing db.skills');
+store.db = approveSkillProposal(store.db, activePlugins(), 'sp-job-costing', 'Dana Cole');
+check(!store.db.skills?.some((s) => s.name === 'job-costing'), 'approving a reset proposal goes back to the default');
 
 // Turning a plugin off takes its tools, records and skills away on the next request
 store.db = { ...store.db, plugins: { off: ['buildtrack.bids'], roles: {} } as PluginChoices };
@@ -416,8 +486,7 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const toolInfo = (await c.listTools()).tools.find((t) => t.name === 'record_payment');
 
   // history: every change an agent makes says what it did and which tool did it
-  await call(c, 'save_skill', { name: 'our-pricing', description: 'How we price change orders.', body: 'Cost plus 20%.' });
-  await call(c, 'reset_skill', { name: 'our-pricing' });
+  await call(c, 'propose_skill', { name: 'our-pricing', description: 'How we price change orders.', body: 'Cost plus 20%.', reason: 'Standard change-order markup.' });
   await call(c, 'propose_plugin', { id: 'acme.equipment', name: 'Equipment', description: 'Track tools', code: "import { definePlugin } from '@buildtrack/sdk';\nexport default definePlugin({ id: 'acme.equipment', name: 'Equipment' });", note: '' });
   const made = fake.history.filter((h) => h.change_id !== 'upload');
   const ran = [...new Set(wentAhead.slice(firstCall).filter((n) => writing.has(n)))];
@@ -556,10 +625,11 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
   const member = new FakeSupabase();
   member.refuse = adminOnly;
-  const mixed: Changes = { upserts: [{ collection: 'tasks', id: 't1', data: { id: 't1' }, sort: 0 }, { collection: 'installedPlugins', id: 'p1', data: { id: 'p1' }, sort: 0 }], deletes: [] };
+  const mixed: Changes = { upserts: [{ collection: 'tasks', id: 't1', data: { id: 't1' }, sort: 0 }, { collection: 'installedPlugins', id: 'p1', data: { id: 'p1' }, sort: 0 }, { collection: 'skills', id: 'job-costing', data: { id: 'job-costing' }, sort: 0 }], deletes: [] };
   let refused: unknown = null;
   try { await writeChanges(member.client, 'c1', mixed, { id: 'x' }); } catch (e) { refused = e; }
-  check(refused instanceof AdminOnlyRefused && member.row('c1', 'tasks', 't1') && !member.row('c1', 'installedPlugins', 'p1'), 'an admin-only record refused leaves the other rows saved and throws AdminOnlyRefused');
+  check(refused instanceof AdminOnlyRefused && member.row('c1', 'tasks', 't1') && !member.row('c1', 'installedPlugins', 'p1') && !member.row('c1', 'skills', 'job-costing'), 'an admin-only record refused (including skills) leaves the other rows saved and throws AdminOnlyRefused');
+  check(adminOnly({ collection: 'skills', id: 'job-costing' }) && !adminOnly({ collection: 'skillProposals', id: 'sp-job-costing' }), 'adminOnly locks skills while leaving skillProposals open to members');
 
   const old = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.save_records' } }) } as unknown as FakeSupabase['client'];
   let outdated: unknown = null;

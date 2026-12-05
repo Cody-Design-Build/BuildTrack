@@ -12,6 +12,7 @@
     "build": "node scripts/plugin-sdk.mjs --check && tsc --noEmit && vite build && node scripts/routes.mjs && node scripts/build-agent.mjs",
     "preview": "vite preview",
     "check": "node scripts/plugin-sdk.mjs --check && tsc --noEmit && vite build && node scripts/build-agent.mjs && node cli/build.mjs",
+    "check:skill-edits": "node scripts/check-skill-edits.mjs",
     "db:push": "supabase db push --remote",
     "db:new": "supabase migration new",
     "company:list": "node scripts/company.mjs list",

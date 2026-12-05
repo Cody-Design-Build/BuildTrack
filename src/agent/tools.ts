@@ -1,8 +1,9 @@
 // BuildTrack's own agent tools, on whatever plugins are on: an overview, reading any record the
-// company's plugins own, search, document data and PDFs, and the company's skills (which agents can also change).
+// company's plugins own, search, document data and PDFs, and the company's skills (read-only for
+// agents; changes are proposed via propose_skill for an owner or admin to review).
 import { z } from 'zod';
 import type { Db } from '../data';
-import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
+import { agentSkills, companySkills, proposeSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
 import { documentRefs, findDocument, pickDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
@@ -194,35 +195,39 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
     }),
 
     defineTool({
-      name: 'save_skill',
-      title: 'Save a skill',
-      description: `Changes one of the company's skills, or adds a new one. Use when the person asks you to change how something is done or to remember a way of working. Changing one of BuildTrack's default skills saves the company's own copy (reset_skill goes back to the default). Set off to stop agents using a skill. Name: lowercase words joined by hyphens. Body: Markdown, without front matter, at most ${SKILL_LIMITS.body.toLocaleString()} characters. Show the person what you're about to save first.`,
-      input: z.object({
-        name: z.string().describe('e.g. "progress-billing"'),
-        description: z.string().describe('What it covers and when to use it'),
-        body: z.string().describe('The skill in Markdown'),
-        off: z.boolean().optional().describe('Turn the skill off for agents'),
-      }),
-      writes: true,
-      run: async (ctx, args) => {
-        const next = saveSkill(ctx.db, ctx.plugins, args, `${ctx.user.name}'s agent`);
-        await ctx.save(next);
-        const isDefault = defaultSkills(ctx.plugins).some((d) => d.name === args.name);
-        return { saved: args.name, as: isDefault ? 'the company copy of a default skill' : 'one of the company skills', off: !!args.off };
-      },
+      name: 'list_skill_proposals',
+      title: 'List skill proposals',
+      description: "Pending proposals to add, change, turn off, or reset the company's skills, waiting for an owner or admin to review in Settings → Agents.",
+      input: z.object({}),
+      run: ({ db }) => db.skillProposals ?? [],
     }),
 
     defineTool({
-      name: 'reset_skill',
-      title: 'Reset or delete a skill',
-      description: "Puts one of BuildTrack's default skills back to BuildTrack's version, or deletes one of the company's own skills. Confirm with the person first.",
-      input: z.object({ name: z.string() }),
+      name: 'propose_skill',
+      title: 'Propose a skill change',
+      description: `Proposes adding, changing, turning off, or resetting one of the company's skills. Live skills are read-only to agents: proposals wait for an owner or admin to review the diff and approve in Settings → Agents. Only propose repeatable company-wide rules — never put a single job's or client's preference in a company skill (use that record's About or Log instead). Proposing the same skill name again replaces the earlier pending proposal. Name: lowercase words joined by hyphens. Body: Markdown, without front matter, at most ${SKILL_LIMITS.body.toLocaleString()} characters.`,
+      input: z.object({
+        name: z.string().describe('Skill name, e.g. "progress-billing"'),
+        action: z.enum(['save', 'reset']).default('save').describe('"save" to add, update, or toggle a skill (default), or "reset" to revert a default skill or delete a custom skill'),
+        description: z.string().optional().describe('What it covers and when to use it (required for a new skill; optional when updating an existing skill or resetting)'),
+        body: z.string().optional().describe('The skill in Markdown without front matter (required for a new skill; optional when updating an existing skill or resetting)'),
+        off: z.boolean().optional().describe('Turn the skill off for agents (only for action "save")'),
+        reason: z.string().min(1).max(500).describe('Why this repeatable company-wide rule is needed; shown to the approving owner/admin and in history'),
+      }),
       writes: true,
-      run: async (ctx, { name }) => {
-        if (!ctx.db.skills.some((r) => r.name === name)) throw new Error(`"${name}" hasn't been changed, so there's nothing to reset.`);
-        await ctx.save(resetSkill(ctx.db, name));
-        const isDefault = defaultSkills(ctx.plugins).some((d) => d.name === name);
-        return { [isDefault ? 'reset' : 'deleted']: name };
+      run: async (ctx, args) => {
+        const next = proposeSkill(ctx.db, ctx.plugins, args, `${ctx.user.name}'s agent`);
+        await ctx.save(next);
+        const name = args.name.trim();
+        const action = args.action ?? 'save';
+        const id = `sp-${name}`;
+        return {
+          proposed: name,
+          action,
+          id,
+          reviewPath: '/settings/agents',
+          message: `Proposed ${action === 'reset' ? 'resetting' : 'saving'} "${name}". An owner or admin can review the diff and approve or dismiss it in Settings → Agents.`,
+        };
       },
     }),
   ];

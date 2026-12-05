@@ -123,7 +123,9 @@ function ackSkillTool(gate: SkillGate, sessionId: string): AgentTool {
 
 /**
  * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
- * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
+ * `confirmed` is the server's; `reason` is added by the server unless the tool declares its own
+ * `reason` field (e.g. `propose_skill`), in which case `reason` is both recorded in history and
+ * passed to the tool.
  */
 export function runTool(
   ctx: AgentContext,
@@ -135,6 +137,7 @@ export function runTool(
 ): Promise<CallToolResult | InputRequiredResult> {
   const { confirmed: _, ...rest } = args;
   const { reason, ...own } = rest;
+  const keepsReason = 'reason' in tool.input.shape;
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
@@ -146,7 +149,7 @@ export function runTool(
       if ('answer' in asked) return asked.answer;
       // the flag only says how a yes that was in fact given came about
       if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;
-      const out = await tool.run(ctx, (tool.writes ? own : rest) as never);
+      const out = await tool.run(ctx, (tool.writes && !keepsReason ? own : rest) as never);
       if (
         gate &&
         tool.name === 'read_skill' &&
@@ -191,7 +194,7 @@ function skillSource(ctx: AgentContext, gate?: GateSession): SkillSource {
 function inputOf(tool: AgentTool) {
   let input = tool.input;
   if (tool.confirm) input = input.extend({ confirmed: z.boolean().optional().describe('Only after the person has agreed to the change you showed them') });
-  if (tool.writes) input = input.extend({ reason: z.string().max(500).optional().describe('Why, in a few words; shown in history') });
+  if (tool.writes && !('reason' in input.shape)) input = input.extend({ reason: z.string().max(500).optional().describe('Why, in a few words; shown in history') });
   return input;
 }
 

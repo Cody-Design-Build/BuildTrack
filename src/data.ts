@@ -185,7 +185,24 @@ export interface SkillRecord {
   plugin?: string; // set when it changes (or turns off) a plugin's default skill
   off?: boolean; // a default skill the company doesn't want agents to use
   updated: string; // local date and time
-  updatedBy: string; // who changed it last, e.g. "Dana Cole" or "Dana Cole's agent"
+  updatedBy: string; // who changed it last, e.g. "Dana Cole"
+}
+
+/**
+ * A proposed change to a company skill, usually filed by an agent (propose_skill).
+ * An owner or admin reviews the diff and approves or dismisses it in Settings → Agents.
+ */
+export interface SkillProposal {
+  id: string;
+  name: string;
+  action: 'save' | 'reset';
+  description: string;
+  body: string;
+  off?: boolean;
+  reason: string;
+  proposedBy: string;
+  proposedAt: string;
+  baseHash?: string;
 }
 
 
@@ -226,8 +243,10 @@ export interface Db {
   team: TeamMember[];
   /** Each person's saved look and presets (Settings → Appearance), so they follow them between devices. */
   preferences: Preferences[];
-  /** The company's changes to agent skills. */
+  /** The company's changes to agent skills; only owners and admins can change these. */
   skills: SkillRecord[];
+  /** Pending skill edits proposed by agents; an owner or admin reviews and approves them in Settings → Agents. */
+  skillProposals: SkillProposal[];
   /** Plugins the company installed (Settings → Plugins); only owners and admins can change these. */
   installedPlugins: InstalledPlugin[];
   /** Plugins proposed for installing, usually written by an agent; an owner or admin installs them. */
@@ -257,7 +276,7 @@ type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, team: true,
-  preferences: true, skills: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
+  preferences: true, skills: true, skillProposals: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
   documentBundles: true, bundleFiles: true, backupCheckpoints: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */

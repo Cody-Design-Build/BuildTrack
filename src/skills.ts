@@ -1,14 +1,16 @@
 // Skills: written know-how AI agents read when a task calls for it.
 //
 // Plugins ship default skills (`skills` in each plugin's base.ts) and BuildTrack itself has a
-// few (below). A company can change any of them, turn one off, or write its own, in Settings →
-// Agents or by asking an agent (the save_skill tool). Its changes are records in db.skills, so
-// they sync like everything else; a default that hasn't been changed is never stored, so it
-// keeps improving as BuildTrack does. Agents get them over MCP (src/agent/).
+// few (below). Only owners and admins can change live company skills in Settings → Agents; agents
+// propose changes via `propose_skill` into `db.skillProposals` for an owner or admin to review
+// and approve. Live changes are records in db.skills, so they sync like everything else; a default
+// that hasn't been changed is never stored, so it keeps improving as BuildTrack does. Agents get
+// them over MCP (src/agent/).
 //
 // Plain TypeScript, no browser or React: the app and the agent server both use it.
 import { localIso } from './model';
-import type { Db, SkillRecord } from './data';
+import { sha256 } from './core/documents/sha256';
+import type { Db, SkillProposal, SkillRecord } from './data';
 import type { PluginBase, SkillDefault } from './plugins/sdk';
 import { WRITING_PLUGINS } from './plugins/authoring';
 
@@ -45,7 +47,8 @@ BuildTrack is job management for a design-build contractor: jobs, customers and 
 - After a change, say what changed in a sentence, with the amounts.
 
 ## Skills
-Skills like this one are the company's own know-how. Each company can change them in Settings → Agents, and can ask you to: use \`save_skill\` to change or add one and \`reset_skill\` to go back to BuildTrack's version. Keep a skill focused on one topic, with a description that says when to use it.`,
+Skills like this one are the company's own know-how. Live skills are read-only to agents: use \`propose_skill\` to propose adding, updating, turning off, or resetting a skill (and \`list_skill_proposals\` to view pending proposals) so an owner or admin can review the diff and approve it in Settings → Agents.
+Never propose a company skill change for a single job or client preference — put one-job or client-specific rules in that record's \`About\` or \`Log\`, and keep one-run drafts in \`work/\`. Propose a skill change only for repeatable company-wide rules. Keep each skill focused on one topic, with a description that says when to use it.`,
   },
   WRITING_PLUGINS,
 ];
@@ -131,6 +134,90 @@ export function saveSkill(db: Db, plugins: PluginBase[], s: { name: string; desc
 /** Back to BuildTrack's version of a default skill, or deletes one of the company's own. */
 export function resetSkill(db: Db, name: string): Db {
   return { ...db, skills: db.skills.filter((r) => r.name !== name) };
+}
+
+/** First 16 lowercase hex chars of SHA-256 over the skill's rendered SKILL.md markdown. */
+export function skillHash(s: Pick<Skill, 'name' | 'description' | 'body'>): string {
+  return sha256(skillMarkdown(s)).slice(0, 16);
+}
+
+export interface ProposeSkillInput {
+  name: string;
+  action?: 'save' | 'reset';
+  description?: string;
+  body?: string;
+  off?: boolean;
+  reason: string;
+}
+
+/**
+ * Queues a proposed change to a company skill (stored in `db.skillProposals`, never mutating
+ * `db.skills`). A follow-up proposal for the same skill replaces the previous pending proposal
+ * cleanly via deterministic id `sp-<name>`.
+ */
+export function proposeSkill(db: Db, plugins: PluginBase[], input: ProposeSkillInput, by: string): Db {
+  const name = input.name.trim();
+  const action = input.action ?? 'save';
+  const reason = (input.reason ?? '').trim();
+  if (!reason) throw new Error('Add a reason explaining why this company-wide skill change is needed.');
+
+  const current = companySkills(db, plugins).find((s) => s.name === name);
+  const override = db.skills.find((r) => r.name === name);
+  const def = defaultSkills(plugins).find((d) => d.name === name);
+  const baseHash = current ? skillHash(current) : '';
+
+  let description: string;
+  let body: string;
+  let off: boolean | undefined;
+
+  if (action === 'reset') {
+    if (!override) throw new Error(`"${name}" hasn't been changed, so there's nothing to reset.`);
+    description = (def ? def.description : (current?.description ?? override.description)).trim();
+    body = (def ? def.body : (current?.body ?? override.body)).trim();
+  } else {
+    description = (input.description !== undefined ? input.description : (current?.description ?? '')).trim();
+    body = (input.body !== undefined ? input.body : (current?.body ?? '')).trim();
+    const nextOff = input.off !== undefined ? input.off : (current ? current.status === 'off' : false);
+    const problem = skillProblem({ name, description, body });
+    if (problem) throw new Error(problem);
+    if (current && description === current.description.trim() && body === current.body.trim() && nextOff === (current.status === 'off')) {
+      throw new Error(`"${name}" already has that description, body, and on/off state, so there's nothing to propose.`);
+    }
+    if (nextOff) off = true;
+  }
+
+  const id = `sp-${name}`;
+  const proposal: SkillProposal = {
+    id,
+    name,
+    action,
+    description,
+    body,
+    ...(off ? { off: true } : {}),
+    reason,
+    proposedBy: by,
+    proposedAt: localIso(),
+    baseHash,
+  };
+  const list = db.skillProposals ?? [];
+  const exists = list.some((p) => p.id === id);
+  return { ...db, skillProposals: exists ? list.map((p) => (p.id === id ? proposal : p)) : [...list, proposal] };
+}
+
+/** Approves a pending skill proposal, applying it to live `db.skills` and removing the proposal. */
+export function approveSkillProposal(db: Db, plugins: PluginBase[], proposalId: string, approvedBy: string): Db {
+  const list = db.skillProposals ?? [];
+  const proposal = list.find((p) => p.id === proposalId);
+  if (!proposal) throw new Error(`No skill proposal with id "${proposalId}".`);
+  const applied = proposal.action === 'reset'
+    ? resetSkill(db, proposal.name)
+    : saveSkill(db, plugins, { name: proposal.name, description: proposal.description, body: proposal.body, off: proposal.off }, approvedBy);
+  return { ...applied, skillProposals: (applied.skillProposals ?? []).filter((p) => p.id !== proposalId) };
+}
+
+/** Dismisses a pending skill proposal without changing live `db.skills`. */
+export function dismissSkillProposal(db: Db, proposalId: string): Db {
+  return { ...db, skillProposals: (db.skillProposals ?? []).filter((p) => p.id !== proposalId) };
 }
 
 /** The skill as a SKILL.md file: YAML front matter (name, description) and the body. */
