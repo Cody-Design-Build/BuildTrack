@@ -527,6 +527,11 @@ app.whenReady().then(async () => {
 
   const runSkillsSync = (snapshotDb: Db): SkillsSyncSummary => {
     const res = syncCompanySkillsToDir(getSkillsDir(), snapshotDb, activePluginsOf(snapshotDb));
+    if (res.healed > 0) {
+      console.warn(
+        `[desktop] Restored ${res.healed} locally modified BuildTrack skill(s): ${res.healedSkills.join(', ')}`,
+      );
+    }
     lastSkillsSync = { ...res, syncedAt: new Date().toISOString() };
     return lastSkillsSync;
   };
@@ -822,6 +827,11 @@ app.whenReady().then(async () => {
     const workspacePath = db.getSetting('workspacePath') ?? defaultWorkspacePath();
     const rendered = renderMirror(snapshotDb, activePluginsOf(snapshotDb));
     const res = syncMirror(workspacePath, rendered);
+    if (res.healed > 0) {
+      console.warn(
+        `[desktop] Restored ${res.healed} locally modified mirror file(s): ${res.healedPaths.join(', ')}`,
+      );
+    }
     return { ...res, workspacePath };
   };
 

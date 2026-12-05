@@ -1,7 +1,7 @@
 // Tests BuildTrack Local Companion: company skills sync (~/.agents/skills/), loopback HTTP + SSE
 // companion server & browser client bridge, and localOnly MCP isolation (zero CRM write tools).
 // Run with `node scripts/agent-test.mjs scripts/desktop-companion.test.ts`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -66,7 +66,42 @@ try {
 
   // Idempotent second sync
   const secondSync = syncCompanySkillsToDir(skillsDir, db, activePlugins);
-  check(secondSync.written === 0 && secondSync.unchanged === firstSync.written, 'second sync is idempotent (0 written)');
+  check(
+    secondSync.written === 0 && secondSync.healed === 0 && secondSync.unchanged === firstSync.written,
+    'second sync is idempotent (0 written, 0 healed)',
+  );
+
+  // Managed skills are OS read-only (0o444), tamper-healed on next sync, while personal skills stay writable
+  const personalSkillPath = join(skillsDir, 'my-personal-skill', 'SKILL.md');
+  const conflictSkillPath = join(conflictDir, 'SKILL.md');
+  if (process.platform !== 'win32') {
+    const allManagedReadOnly = firstSync.skills.every((s) => (statSync(s.path).mode & 0o222) === 0);
+    const personalStillWritable = (statSync(personalSkillPath).mode & 0o200) !== 0;
+    const conflictStillWritable = (statSync(conflictSkillPath).mode & 0o200) !== 0;
+    check(allManagedReadOnly, `all ${firstSync.skills.length} managed skills in skillsDir are OS read-only (0o444)`);
+    check(
+      personalStillWritable && conflictStillWritable,
+      'personal and unmanaged conflicting skills remain writable and untouched',
+    );
+  }
+
+  const targetManaged = firstSync.skills.find((s) => s.name === 'triaging-email') ?? firstSync.skills[0];
+  const originalManagedContent = readFileSync(targetManaged.path, 'utf8');
+  chmodSync(targetManaged.path, 0o644);
+  writeFileSync(targetManaged.path, '---\nname: tampered\n---\nRogue agent edit!\n', 'utf8');
+
+  const healedSync = syncCompanySkillsToDir(skillsDir, db, activePlugins);
+  const managedModeRestored =
+    process.platform === 'win32' || (statSync(targetManaged.path).mode & 0o222) === 0;
+  check(
+    healedSync.healed === 1 &&
+      healedSync.healedSkills.includes(targetManaged.name) &&
+      healedSync.written === 0 &&
+      readFileSync(targetManaged.path, 'utf8') === originalManagedContent &&
+      managedModeRestored &&
+      readFileSync(personalSkillPath, 'utf8').includes('Personal!'),
+    `modifying a managed SKILL.md (${targetManaged.name}) is auto-healed back to live bytes and 0o444 without touching personal skills`,
+  );
 
   // Adding & removing a custom company skill manages ONLY that skill folder
   const dbWithCustom = {

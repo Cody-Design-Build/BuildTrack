@@ -1,16 +1,30 @@
 // Atomic incremental Markdown mirror writer for BuildTrack Desktop.
-// Refuses to touch any non-empty folder without our marker file, skips disk writes when a file's
-// SHA-256 hash is unchanged and it exists on disk, removes stale files, and prunes empty folders.
+// Refuses to touch any non-empty folder without our marker file, keeps mirrored files OS read-only
+// (0o444), verifies actual on-disk SHA-256 bytes to auto-heal local tampering, preserves the
+// writable `work/` scratch directory, removes stale files, and prunes empty folders.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 export const MIRROR_MARKER = 'buildtrack-mirror.json';
 export const MIRRORED_BY = 'buildtrack-desktop';
+export const PROTECTED_MIRROR_DIRS = new Set(['work']);
 
 const MANIFEST_VERSION = 1;
 const TEMP_PREFIX = '.bt-tmp-';
 const TEMP_PATTERN = /^\.bt-tmp-(\d+)-\d+$/;
+const READ_ONLY_MODE = 0o444;
+const WRITABLE_MODE = 0o644;
 
 export type MirrorSafetyErrorCode = 'NOT_A_DIRECTORY' | 'UNSAFE_TARGET' | 'INVALID_PATH';
 
@@ -28,6 +42,8 @@ export interface MirrorSyncResult {
   written: number;
   removed: number;
   unchanged: number;
+  healed: number;
+  healedPaths: string[];
 }
 
 interface MirrorManifest {
@@ -39,8 +55,8 @@ interface MirrorManifest {
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const errCode = (e: unknown) => (e as NodeJS.ErrnoException).code;
 
-function sha256Hex(content: string): string {
-  return createHash('sha256').update(content, 'utf8').digest('hex');
+function sha256Hex(content: string | Buffer): string {
+  return createHash('sha256').update(content).digest('hex');
 }
 
 function isPidAlive(pid: number): boolean {
@@ -52,6 +68,18 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+function makeWritableIfExists(filePath: string): void {
+  try {
+    chmodSync(filePath, WRITABLE_MODE);
+  } catch (err) {
+    if (errCode(err) !== 'ENOENT') throw err;
+  }
+}
+
+function setReadOnly(filePath: string): void {
+  chmodSync(filePath, READ_ONLY_MODE);
+}
+
 function assertValidRelPath(relPath: string): void {
   if (!relPath || relPath.includes('\0') || relPath.includes('\\') || relPath.startsWith('/')) {
     throw new MirrorSafetyError('INVALID_PATH', `Invalid mirror relative path: "${relPath}"`);
@@ -60,6 +88,12 @@ function assertValidRelPath(relPath: string): void {
     throw new MirrorSafetyError('INVALID_PATH', `Mirror file path must not collide with ${MIRROR_MARKER}`);
   }
   const segments = relPath.split('/');
+  if (PROTECTED_MIRROR_DIRS.has(segments[0].toLowerCase())) {
+    throw new MirrorSafetyError(
+      'INVALID_PATH',
+      `Mirror path "${relPath}" targets protected writable directory "${segments[0]}"`,
+    );
+  }
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..' || seg.startsWith(TEMP_PREFIX)) {
       throw new MirrorSafetyError('INVALID_PATH', `Unsafe mirror path segment in "${relPath}"`);
@@ -75,8 +109,12 @@ function writeAtomic(targetPath: string, content: string, seq: number): void {
   const tmpPath = join(dirname(targetPath), `${TEMP_PREFIX}${process.pid}-${seq}`);
   try {
     writeFileSync(tmpPath, content, 'utf8');
+    setReadOnly(tmpPath);
+    makeWritableIfExists(targetPath);
     renameSync(tmpPath, targetPath);
+    setReadOnly(targetPath);
   } catch (err) {
+    makeWritableIfExists(tmpPath);
     rmSync(tmpPath, { force: true });
     throw err;
   }
@@ -98,10 +136,15 @@ function scanMirrorTree(root: string): DiskScan {
       const absPath = join(absDir, name);
       const tempMatch = name.match(TEMP_PATTERN);
       if (tempMatch) {
-        if (!isPidAlive(Number(tempMatch[1]))) rmSync(absPath, { force: true });
+        if (!isPidAlive(Number(tempMatch[1]))) {
+          makeWritableIfExists(absPath);
+          rmSync(absPath, { force: true });
+        }
         continue;
       }
-      if (!relPrefix && name === MIRROR_MARKER) continue;
+      if (!relPrefix && (name === MIRROR_MARKER || PROTECTED_MIRROR_DIRS.has(name.toLowerCase()))) {
+        continue;
+      }
 
       const relPath = relPrefix ? `${relPrefix}/${name}` : name;
       if (entry.isDirectory()) {
@@ -180,12 +223,17 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
   if (!dirExists) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
   }
+  for (const protectedDir of PROTECTED_MIRROR_DIRS) {
+    mkdirSync(join(root, protectedDir), { recursive: true });
+  }
 
   const scan: DiskScan = dirExists && rootEntries.length > 0 ? scanMirrorTree(root) : { files: new Set(), dirs: new Set() };
   const nextManifestFiles: Record<string, string> = {};
   let written = 0;
   let removed = 0;
   let unchanged = 0;
+  let healed = 0;
+  const healedPaths: string[] = [];
   let seq = 0;
 
   const ensureParentDirs = (relPath: string): void => {
@@ -200,7 +248,9 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
       cur = cur ? `${cur}/${part}` : part;
       if (scan.dirs.has(cur)) continue;
       if (scan.files.has(cur)) {
-        rmSync(toFsPath(root, cur), { force: true });
+        const curAbs = toFsPath(root, cur);
+        makeWritableIfExists(curAbs);
+        rmSync(curAbs, { force: true });
         scan.files.delete(cur);
       }
       mkdirSync(toFsPath(root, cur), { recursive: true });
@@ -214,7 +264,18 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
     nextManifestFiles[relPath] = hash;
 
     if (prevFiles[relPath] === hash && scan.files.has(relPath)) {
-      unchanged++;
+      const absPath = toFsPath(root, relPath);
+      const diskHash = sha256Hex(readFileSync(absPath));
+      if (diskHash !== hash) {
+        writeAtomic(absPath, content, ++seq);
+        healed++;
+        healedPaths.push(relPath);
+      } else {
+        if ((statSync(absPath).mode & 0o222) !== 0) {
+          setReadOnly(absPath);
+        }
+        unchanged++;
+      }
       continue;
     }
 
@@ -249,6 +310,7 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
   for (const relPath of stalePaths) {
     const absPath = toFsPath(root, relPath);
     if (scan.files.has(relPath)) {
+      makeWritableIfExists(absPath);
       rmSync(absPath, { force: true });
       scan.files.delete(relPath);
       removed++;
@@ -295,5 +357,5 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
     writeAtomic(join(root, MIRROR_MARKER), `${JSON.stringify(manifest, null, 2)}\n`, ++seq);
   }
 
-  return { written, removed, unchanged };
+  return { written, removed, unchanged, healed, healedPaths };
 }
