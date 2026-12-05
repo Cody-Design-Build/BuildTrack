@@ -78,6 +78,7 @@ export default {
       description: 'Creates a draft invoice on a job against every approved proposal and change order, billing nothing yet (then set_invoice_progress). Addressed to the job\'s customer unless partyId is given. Due in 14 days.',
       input: z.object({ jobId: z.string(), partyId: z.string().optional(), due: z.string().optional().describe('yyyy-mm-dd') }),
       writes: true,
+      skill: 'progress-billing',
       run: async (ctx, { jobId, partyId, due }) => {
         findJob(ctx.db, jobId);
         const to = partyId ?? jobCustomer(ctx.db, jobId);
@@ -101,6 +102,7 @@ export default {
         budgets: z.array(z.object({ budgetId: z.string(), percent: z.number().min(0).max(100) })).optional(),
       }),
       writes: true,
+      skill: 'progress-billing',
       run: async (ctx, { invoiceId, lines = [], budgets = [] }) => {
         const inv = find(ctx.db.invoices, invoiceId, 'invoice');
         refuseIf(whyNotEditInvoice(ctx.db, invoiceId));
@@ -130,6 +132,7 @@ export default {
       description: 'Marks a draft invoice Sent (locks it and freezes what was billed before it), or voids a sent invoice (its amounts become billable again). Recording it as sent does not email the customer.',
       input: z.object({ invoiceId: z.string(), status: z.enum(['Sent', 'Void']) }),
       writes: true,
+      skill: 'progress-billing',
       confirm: ({ db }, { invoiceId, status }) => {
         const inv = find(db.invoices, invoiceId, 'invoice');
         refuseIf(whyNotInvoiceStatus(db, invoiceId, status));
@@ -156,6 +159,7 @@ export default {
         notes: z.string().optional(),
       }),
       writes: true,
+      skill: 'progress-billing',
       confirm: ({ db }, { invoiceId, amount, date, method, reference }) => {
         const inv = find(db.invoices, invoiceId, 'invoice');
         refuseIf(whyNotPayInvoice(db, invoiceId, amount));

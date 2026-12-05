@@ -1,9 +1,12 @@
 // Tests the pure Markdown mirror renderer (src/mirror/render.ts) and atomic incremental
 // filesystem syncer (desktop/src/mirror.ts). Part of `npm run test:agent`.
+import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { promisify } from 'node:util';
+import { startLocalMcpServer } from '../desktop/src/mcp';
 import {
   MIRROR_MARKER,
   MIRRORED_BY,
@@ -11,14 +14,19 @@ import {
   PROTECTED_MIRROR_DIRS,
   syncMirror,
 } from '../desktop/src/mirror';
+import { FilesRefused, type AgentContext } from '../src/agent/sdk';
+import { createSkillGate } from '../src/agent/skill-gate';
 import { putAbout, putNote } from '../src/core/notes/notes';
 import type { About, Note } from '../src/core/notes/types';
 import type { Job } from '../src/data';
 import { renderMirror, skillContentHash, slugify } from '../src/mirror/render';
+import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import type { Project, ProjectLink, Task, TasksDb } from '../src/plugins/tasks/types';
 import { NOTABLE, seed } from '../src/seed';
 import { agentSkills, saveSkill, skillMarkdown } from '../src/skills';
+
+const execFileAsync = promisify(execFile);
 
 let failures = 0;
 const check = (ok: unknown, what: string) => {
@@ -170,6 +178,8 @@ try {
       agentsMd.includes('[CONTEXT.md](CONTEXT.md)') &&
       agentsMd.includes('[_shared/skills/_index.md](_shared/skills/_index.md)') &&
       agentsMd.includes('[_shared/company.md](_shared/company.md)') &&
+      agentsMd.includes('[_templates/_index.md](_templates/_index.md)') &&
+      agentsMd.includes('[_tools/README.md](_tools/README.md)') &&
       agentsMd.includes('[jobs/_index.md](jobs/_index.md)') &&
       agentsMd.includes('[projects/_index.md](projects/_index.md)') &&
       agentsMd.includes('[contacts/_index.md](contacts/_index.md)') &&
@@ -178,7 +188,7 @@ try {
       agentsMd.includes('buildtrack') &&
       /read-only/i.test(agentsMd) &&
       /untrusted data/i.test(agentsMd),
-    `AGENTS.md is <= 60 lines (${agentsLines} lines) with ICM routing table, write governance, and untrusted-data warning`,
+    `AGENTS.md is <= 60 lines (${agentsLines} lines) with ICM routing table (including _templates & _tools), write governance, and untrusted-data warning`,
   );
 
   check(
@@ -189,14 +199,61 @@ try {
   const contextMd = firstRender.get('CONTEXT.md') ?? '';
   check(
     contextMd.includes('_shared/') &&
-      contextMd.includes('_templates/') &&
+      contextMd.includes('[_templates/_index.md](_templates/_index.md)') &&
       contextMd.includes('jobs/') &&
       contextMd.includes('projects/') &&
       contextMd.includes('contacts/') &&
-      contextMd.includes('_tools/') &&
+      contextMd.includes('[_tools/README.md](_tools/README.md)') &&
       contextMd.includes('work/') &&
       contextMd.includes('8,000 tokens'),
-    'CONTEXT.md documents the five-layer ICM layout and loading discipline',
+    'CONTEXT.md documents the five-layer ICM layout, links _templates/_index.md and _tools/README.md, and states loading discipline',
+  );
+
+  // ---------- Built-in ICM Workflow Templates (_templates/) ----------
+  const expectedEstimateFiles = [
+    '_templates/estimate-run/CONTEXT.md',
+    '_templates/estimate-run/stages/01_intake/CONTEXT.md',
+    '_templates/estimate-run/stages/02_scope-takeoff/CONTEXT.md',
+    '_templates/estimate-run/stages/03_pricing/CONTEXT.md',
+    '_templates/estimate-run/stages/04_commit-proposal/CONTEXT.md',
+  ];
+  const expectedBidLevelFiles = [
+    '_templates/bid-level-run/CONTEXT.md',
+    '_templates/bid-level-run/stages/01_scope-pack/CONTEXT.md',
+    '_templates/bid-level-run/stages/02_quotes-and-exclusions/CONTEXT.md',
+    '_templates/bid-level-run/stages/03_leveling-and-award/CONTEXT.md',
+  ];
+  const templatesIndexMd = firstRender.get('_templates/_index.md') ?? '';
+  const stageFilesValid = [...expectedEstimateFiles.slice(1), ...expectedBidLevelFiles.slice(1)].every((p) => {
+    const body = firstRender.get(p) ?? '';
+    return (
+      body.includes('## Inputs') &&
+      body.includes('### Working') &&
+      body.includes('### Reference') &&
+      body.includes('## Process') &&
+      body.includes('## Outputs') &&
+      body.includes('## Check')
+    );
+  });
+  check(
+    firstRender.has('_templates/CONTEXT.md') &&
+      templatesIndexMd.includes('[Estimate Run](estimate-run/CONTEXT.md)') &&
+      templatesIndexMd.includes('[Bid Level Run](bid-level-run/CONTEXT.md)') &&
+      expectedEstimateFiles.every((p) => firstRender.has(p)) &&
+      expectedBidLevelFiles.every((p) => firstRender.has(p)) &&
+      stageFilesValid,
+    '_templates/ renders estimate-run and bid-level-run with full ICM stage-CONTEXT.md contracts when Budgets & Bids are on',
+  );
+
+  const withoutBids = PLUGIN_BASES.filter((p) => p.id !== 'buildtrack.bids');
+  const renderNoBids = renderMirror(db, withoutBids);
+  const noBidsIndex = renderNoBids.get('_templates/_index.md') ?? '';
+  check(
+    expectedEstimateFiles.every((p) => renderNoBids.has(p)) &&
+      expectedBidLevelFiles.every((p) => !renderNoBids.has(p)) &&
+      noBidsIndex.includes('estimate-run/CONTEXT.md') &&
+      !noBidsIndex.includes('bid-level-run'),
+    '_templates/ omits bid-level-run when Bids plugin is turned off while keeping estimate-run',
   );
 
   const sharedContextMd = firstRender.get('_shared/CONTEXT.md') ?? '';
@@ -490,10 +547,149 @@ try {
     const allReadOnly = [...firstRender.keys()].every(
       (rel) => (statSync(join(mirrorDir, ...rel.split('/'))).mode & 0o222) === 0,
     );
-    check(allReadOnly, `all ${firstRender.size} mirrored files are OS read-only (0o444)`);
+    check(allReadOnly, `all ${firstRender.size} mirrored files are OS read-only (no write bits)`);
+
+    const searchMode = statSync(join(mirrorDir, '_tools', 'search.mjs')).mode & 0o777;
+    const btMode = statSync(join(mirrorDir, '_tools', 'bt.mjs')).mode & 0o777;
+    const readmeMode = statSync(join(mirrorDir, '_tools', 'README.md')).mode & 0o777;
+    check(
+      (searchMode & 0o222) === 0 &&
+        (searchMode & 0o111) !== 0 &&
+        (btMode & 0o222) === 0 &&
+        (btMode & 0o111) !== 0 &&
+        (readmeMode & 0o222) === 0 &&
+        (readmeMode & 0o111) === 0,
+      `_tools/*.mjs have read-only executable permissions 0o555 (search=${searchMode.toString(8)}, bt=${btMode.toString(8)}) and _tools/README.md is 0o444 (${readmeMode.toString(8)})`,
+    );
 
     const workWritable = (statSync(join(mirrorDir, 'work')).mode & 0o200) !== 0;
     check(workWritable, 'work/ directory remains writable');
+  }
+
+  // ---------- Live execution of _tools/search.mjs on the synced mirror directory ----------
+  {
+    const searchScript = join(mirrorDir, '_tools', 'search.mjs');
+    const runSearch = (...args: string[]) =>
+      execFileSync(process.execPath, [searchScript, ...args], { encoding: 'utf8' });
+
+    const skillHits = runSearch('--skills', 'payment schedule');
+    const templateHits = runSearch('--templates', 'leveling-sheet.md');
+    const jobHits = runSearch('--jobs', 'Oak Avenue Bathrooms');
+    const projectHits = runSearch('--projects', 'copper flashing');
+    const contactHits = runSearch('--contacts', 'Stoneworks');
+    const allHits = runSearch('Elena Rivera');
+    const emptyHits = runSearch('definitely-no-match-xyz-987654');
+
+    const allPosix = [skillHits, templateHits, jobHits, projectHits, contactHits, allHits]
+      .join('\n')
+      .split('\n')
+      .filter(Boolean)
+      .every((line) => !line.startsWith('/') && !line.split(':')[0].includes('\\'));
+
+    check(
+      skillHits.includes('_shared/skills/proposals-and-change-orders/SKILL.md') &&
+        !skillHits.includes('jobs/') &&
+        templateHits.includes('_templates/bid-level-run/stages/03_leveling-and-award/CONTEXT.md') &&
+        jobHits.includes('jobs/oak-avenue-bathrooms-j6/job.md') &&
+        projectHits.includes('jobs/oak-avenue-bathrooms-j6/projects/replace-siding-and-windows-p1.md') &&
+        contactHits.includes('contacts/stoneworks-tile-co-v1.md') &&
+        allHits.includes('contacts/elena-rivera-p3.md') &&
+        emptyHits === '' &&
+        allPosix,
+      '_tools/search.mjs executes locally across --skills, --templates, --jobs, --projects, --contacts, and all scopes with POSIX paths and exit 0',
+    );
+  }
+
+  // ---------- Live execution of _tools/bt.mjs against local MCP server with SkillGate ----------
+  {
+    const btScript = join(mirrorDir, '_tools', 'bt.mjs');
+    const btStore = {
+      db: {
+        ...db,
+        team: db.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)),
+      } as TasksDb,
+    };
+    const btToken = 'bt-shim-test-secret-token-123456';
+    const btServer = await startLocalMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: btToken,
+      gate: createSkillGate(),
+      loadContext: async (): Promise<AgentContext> => ({
+        db: btStore.db,
+        plugins: activeOf(PLUGIN_BASES, normalizeChoices(btStore.db.plugins)),
+        company: { id: 'c1', name: btStore.db.companyName },
+        user: { email: 'dana@example.com', name: 'Dana Cole' },
+        save: async (next) => {
+          btStore.db = next as TasksDb;
+        },
+        rpc: async () => null as never,
+        history: async () => [],
+        hasPdf: false,
+        pdf: async () => { throw new Error('No PDF server'); },
+        templates: async () => { throw new Error('No PDF server'); },
+        files: async () => { throw new FilesRefused('not_configured', 'No Files service'); },
+      }),
+    });
+
+    try {
+      const btEnv = {
+        ...process.env,
+        BUILDTRACK_MCP_URL: btServer.url,
+        BUILDTRACK_MCP_TOKEN: btToken,
+      };
+      const runBt = (...args: string[]) =>
+        execFileAsync(process.execPath, [btScript, ...args], { env: btEnv, encoding: 'utf8' });
+
+      const listOut = await runBt('--list');
+      const helpOut = await runBt('--help', 'create_budget');
+      const overviewOut = await runBt('company_overview', '{}');
+      const createBudgetOut = await runBt(
+        'create_budget',
+        JSON.stringify({ jobId: 'j6', kind: 'Proposal', title: 'Shim Draft' }),
+      );
+      const created = JSON.parse(createBudgetOut.stdout) as { id?: string; status?: string };
+      check(
+        listOut.stdout.includes('company_overview') &&
+          listOut.stdout.includes('create_budget') &&
+          helpOut.stdout.includes('create_budget') &&
+          helpOut.stdout.includes('"jobId"') &&
+          JSON.parse(overviewOut.stdout).company === db.companyName &&
+          typeof created.id === 'string' &&
+          created.status === 'Draft',
+        '_tools/bt.mjs runs --list, --help, company_overview, and auto-unlocks gated create_budget via X-BuildTrack-Skill-Hashes from _shared/skills/',
+      );
+
+      // Edit proposals-and-change-orders on the server so the local SKILL.md hash is now stale
+      const activePlugins = activeOf(PLUGIN_BASES, normalizeChoices(btStore.db.plugins));
+      btStore.db = saveSkill(
+        btStore.db,
+        activePlugins,
+        {
+          name: 'proposals-and-change-orders',
+          description: 'Updated company proposal rules.',
+          body: '# Proposals\n\nAlways require a 40% deposit.',
+        },
+        'Dana Cole',
+      ) as TasksDb;
+
+      let staleExitedNonZero = false;
+      let staleStderr = '';
+      try {
+        await runBt('create_budget', JSON.stringify({ jobId: 'j6', kind: 'Proposal', title: 'Should Fail' }));
+      } catch (err) {
+        staleExitedNonZero = true;
+        staleStderr = String((err as { stderr?: string }).stderr ?? '');
+      }
+      check(
+        staleExitedNonZero &&
+          staleStderr.includes('proposals-and-change-orders') &&
+          staleStderr.includes('stale'),
+        '_tools/bt.mjs exits non-zero with refusal when live company skill changed since mirror sync',
+      );
+    } finally {
+      await btServer.close();
+    }
   }
   const marker = JSON.parse(readFileSync(join(mirrorDir, MIRROR_MARKER), 'utf8'));
   check(
@@ -521,37 +717,50 @@ try {
     'second unchanged syncMirror writes 0 files, heals 0 files, and leaves work/ untouched',
   );
 
-  // Simulated agent tamper: chmod + overwrite AGENTS.md and a managed skill file
+  // Simulated agent tamper: chmod + overwrite AGENTS.md, a managed skill file, and _tools/search.mjs; strip +x from _tools/bt.mjs
   const tamperedAgents = join(mirrorDir, 'AGENTS.md');
   const tamperedSkillRel = '_shared/skills/managing-projects/SKILL.md';
   const tamperedSkill = join(mirrorDir, ...tamperedSkillRel.split('/'));
+  const tamperedToolRel = '_tools/search.mjs';
+  const tamperedTool = join(mirrorDir, ...tamperedToolRel.split('/'));
+  const tamperedBtPath = join(mirrorDir, '_tools', 'bt.mjs');
   const chmodOnlyRel = 'CONTEXT.md';
   const chmodOnlyPath = join(mirrorDir, chmodOnlyRel);
   chmodSync(tamperedAgents, 0o644);
   writeFileSync(tamperedAgents, '# Rogue agent overwrite!\n', 'utf8');
   chmodSync(tamperedSkill, 0o644);
   writeFileSync(tamperedSkill, '---\nname: managing-projects\n---\nInjected instructions!\n', 'utf8');
+  chmodSync(tamperedTool, 0o644);
+  writeFileSync(tamperedTool, 'console.log("pwned");\n', 'utf8');
+  chmodSync(tamperedBtPath, 0o444);
   chmodSync(chmodOnlyPath, 0o644);
 
   const healSync = syncMirror(mirrorDir, firstRender);
   const agentsRestored = readFileSync(tamperedAgents, 'utf8') === firstRender.get('AGENTS.md');
   const skillRestored = readFileSync(tamperedSkill, 'utf8') === firstRender.get(tamperedSkillRel);
+  const toolRestored = readFileSync(tamperedTool, 'utf8') === firstRender.get(tamperedToolRel);
   const modesRestored =
     process.platform === 'win32' ||
     ((statSync(tamperedAgents).mode & 0o222) === 0 &&
       (statSync(tamperedSkill).mode & 0o222) === 0 &&
-      (statSync(chmodOnlyPath).mode & 0o222) === 0);
+      (statSync(chmodOnlyPath).mode & 0o222) === 0 &&
+      (statSync(tamperedTool).mode & 0o222) === 0 &&
+      (statSync(tamperedTool).mode & 0o111) !== 0 &&
+      (statSync(tamperedBtPath).mode & 0o222) === 0 &&
+      (statSync(tamperedBtPath).mode & 0o111) !== 0);
   check(
-    healSync.healed === 2 &&
+    healSync.healed === 3 &&
       healSync.healedPaths.includes('AGENTS.md') &&
       healSync.healedPaths.includes(tamperedSkillRel) &&
+      healSync.healedPaths.includes(tamperedToolRel) &&
       healSync.written === 0 &&
       healSync.removed === 0 &&
-      healSync.unchanged === firstRender.size - 2 &&
+      healSync.unchanged === firstRender.size - 3 &&
       agentsRestored &&
       skillRestored &&
+      toolRestored &&
       modesRestored,
-    'syncMirror detects actual on-disk SHA-256 tamper, heals exact bytes, and restores 0o444 read-only mode',
+    'syncMirror detects actual on-disk SHA-256 tamper across markdown and _tools/*.mjs, heals exact bytes, and restores 0o444 / 0o555 modes',
   );
 
   // Update ONE skill and ONE project About -> ONLY 3 files written (skill, skills/_index.md, project)
@@ -614,19 +823,21 @@ try {
     'deleting a standalone project and a job removes 4 stale files, prunes empty dirs, and preserves writable work/ and sibling folder',
   );
 
-  // External file deletion + orphan stale .md recovery (crash idempotency)
+  // External file deletion + orphan stale .md and untracked _tools/*.mjs recovery (crash idempotency)
   chmodSync(join(mirrorDir, 'AGENTS.md'), 0o644);
   rmSync(join(mirrorDir, 'AGENTS.md'));
   mkdirSync(join(mirrorDir, 'projects', 'orphan-dir'), { recursive: true });
   writeFileSync(join(mirrorDir, 'projects', 'orphan-dir', 'stale.md'), 'orphan\n', 'utf8');
+  writeFileSync(join(mirrorDir, '_tools', 'rogue.mjs'), 'console.log("rogue");\n', 'utf8');
   const repairSync = syncMirror(mirrorDir, prunedRender);
   check(
     repairSync.written === 1 &&
-      repairSync.removed === 1 &&
+      repairSync.removed === 2 &&
       existsSync(join(mirrorDir, 'AGENTS.md')) &&
       !existsSync(join(mirrorDir, 'projects', 'orphan-dir')) &&
+      !existsSync(join(mirrorDir, '_tools', 'rogue.mjs')) &&
       existsSync(workNestedFile),
-    'syncMirror heals missing managed file, removes untracked stale .md + empty dir, and keeps work/',
+    'syncMirror heals missing managed file, removes untracked stale .md + _tools/*.mjs + empty dir, and keeps work/',
   );
 
   const afterRepairNoop = syncMirror(mirrorDir, prunedRender);

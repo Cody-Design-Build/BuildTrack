@@ -24,7 +24,14 @@ const MANIFEST_VERSION = 1;
 const TEMP_PREFIX = '.bt-tmp-';
 const TEMP_PATTERN = /^\.bt-tmp-(\d+)-\d+$/;
 const READ_ONLY_MODE = 0o444;
+const READ_ONLY_EXEC_MODE = 0o555;
 const WRITABLE_MODE = 0o644;
+
+function targetModeFor(relPath: string): number {
+  return relPath.startsWith('_tools/') && relPath.endsWith('.mjs')
+    ? READ_ONLY_EXEC_MODE
+    : READ_ONLY_MODE;
+}
 
 export type MirrorSafetyErrorCode = 'NOT_A_DIRECTORY' | 'UNSAFE_TARGET' | 'INVALID_PATH';
 
@@ -76,8 +83,8 @@ function makeWritableIfExists(filePath: string): void {
   }
 }
 
-function setReadOnly(filePath: string): void {
-  chmodSync(filePath, READ_ONLY_MODE);
+function setReadOnly(filePath: string, mode = READ_ONLY_MODE): void {
+  chmodSync(filePath, mode);
 }
 
 function assertValidRelPath(relPath: string): void {
@@ -105,14 +112,14 @@ function toFsPath(root: string, relPath: string): string {
   return join(root, ...relPath.split('/'));
 }
 
-function writeAtomic(targetPath: string, content: string, seq: number): void {
+function writeAtomic(targetPath: string, content: string, seq: number, mode = READ_ONLY_MODE): void {
   const tmpPath = join(dirname(targetPath), `${TEMP_PREFIX}${process.pid}-${seq}`);
   try {
     writeFileSync(tmpPath, content, 'utf8');
-    setReadOnly(tmpPath);
+    setReadOnly(tmpPath, mode);
     makeWritableIfExists(targetPath);
     renameSync(tmpPath, targetPath);
-    setReadOnly(targetPath);
+    setReadOnly(targetPath, mode);
   } catch (err) {
     makeWritableIfExists(tmpPath);
     rmSync(tmpPath, { force: true });
@@ -261,18 +268,22 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
   for (const relPath of sortedPaths) {
     const content = files.get(relPath)!;
     const hash = sha256Hex(content);
+    const mode = targetModeFor(relPath);
     nextManifestFiles[relPath] = hash;
 
     if (prevFiles[relPath] === hash && scan.files.has(relPath)) {
       const absPath = toFsPath(root, relPath);
       const diskHash = sha256Hex(readFileSync(absPath));
       if (diskHash !== hash) {
-        writeAtomic(absPath, content, ++seq);
+        writeAtomic(absPath, content, ++seq, mode);
         healed++;
         healedPaths.push(relPath);
       } else {
-        if ((statSync(absPath).mode & 0o222) !== 0) {
-          setReadOnly(absPath);
+        const currentMode = statSync(absPath).mode;
+        if (process.platform === 'win32') {
+          if ((currentMode & 0o222) !== 0) setReadOnly(absPath, mode);
+        } else if ((currentMode & 0o777) !== mode) {
+          setReadOnly(absPath, mode);
         }
         unchanged++;
       }
@@ -285,7 +296,7 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
       rmSync(absPath, { recursive: true, force: true });
       scan.dirs.delete(relPath);
     }
-    writeAtomic(absPath, content, ++seq);
+    writeAtomic(absPath, content, ++seq, mode);
     scan.files.add(relPath);
     written++;
   }
@@ -302,7 +313,7 @@ export function syncMirror(dir: string, files: Map<string, string>): MirrorSyncR
     }
   }
   for (const relPath of scan.files) {
-    if (relPath.endsWith('.md') && !files.has(relPath)) {
+    if ((relPath.endsWith('.md') || relPath.startsWith('_tools/')) && !files.has(relPath)) {
       stalePaths.add(relPath);
     }
   }

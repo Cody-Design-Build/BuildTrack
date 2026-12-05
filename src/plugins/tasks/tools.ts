@@ -93,6 +93,7 @@ export default {
         waitingOn: WAITING_ON.optional(),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, a) => {
         const project = buildProject({
           name: a.name,
@@ -121,6 +122,7 @@ export default {
         waitingOn: WAITING_ON.nullable().optional().describe('Waiting-on state, or null to clear'),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, { projectId, ...patch }) => {
         const existing = find(ctx.db.projects, projectId, 'project', 'list_records with collection "projects" lists them.');
         const fields: ProjectFields = {
@@ -150,6 +152,7 @@ export default {
         role: z.string().min(1).describe('e.g. "Customer", "Supplier", "Subcontractor", "Inspector"'),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, { projectId, partyId, role }) => {
         refuseIf(whyNotProjectLink(ctx.db, projectId, partyId, role));
         const next = linkProjectParty(ctx.db, projectId, partyId, role);
@@ -167,6 +170,7 @@ export default {
         linkId: z.string().describe('Project link id'),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, { linkId }) => {
         const link = find(ctx.db.projectLinks, linkId, 'project link', 'project_overview or list_records with collection "projectLinks" lists them.');
         await ctx.save(unlinkProjectParty(ctx.db, linkId));
@@ -196,6 +200,7 @@ export default {
         waitingOnParty: z.boolean().optional().describe('True when this task is waiting on the linked partyId'),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, a) => {
         if (a.jobId) findJob(ctx.db, a.jobId);
         if (a.partyId) checkParty(ctx.db, a.partyId);
@@ -235,6 +240,7 @@ export default {
         done: z.boolean().optional(),
       }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, { taskId, ...patch }) => {
         const existing = find(ctx.db.tasks, taskId, 'task', 'list_records with collection "tasks" lists them.');
         if (patch.jobId) findJob(ctx.db, patch.jobId);
@@ -268,6 +274,7 @@ export default {
       description: 'Marks a task done (or not done again).',
       input: z.object({ taskId: z.string(), done: z.boolean().default(true) }),
       writes: true,
+      skill: 'managing-projects',
       run: async (ctx, { taskId, done }) => {
         const t = find(ctx.db.tasks, taskId, 'task');
         if (t.done === done) return { ...t, unchanged: true };

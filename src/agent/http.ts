@@ -11,6 +11,7 @@ import { diffRecords, META, writeChanges, type AnyDb } from '../records';
 import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
 import { buildServer, toolCall, type ClientSays } from './server';
+import { parseSkillHashHeader } from './skill-gate';
 import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from './signin';
 import { AGENT_FILES_OPS, FilesRefused, type AgentContext, type PdfReply } from './sdk';
 import { filesAs, type FilesDeps, type FilesEnv } from '../files-server/http';
@@ -151,7 +152,12 @@ export function clientSays(headers: Headers): ClientSays {
     // not percent-encoded: keep it as sent
   }
   label = label.trim().slice(0, 80);
-  return { ...(label ? { label } : {}), ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}) };
+  const skillHashes = parseSkillHashHeader(headers.get('x-buildtrack-skill-hashes'));
+  return {
+    ...(label ? { label } : {}),
+    ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}),
+    ...(Object.keys(skillHashes).length > 0 ? { skillHashes } : {}),
+  };
 }
 
 /** What a change to one record means for agents: their tools, or their skills, changed. */

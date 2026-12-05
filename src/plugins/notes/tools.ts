@@ -214,6 +214,7 @@ export default {
       description:
         "Logs one fact on a job, person, company or document: a call, email, meeting, site visit, decision or note, dated when it happened. Give either a source (a link back to the email, file or page; never paste an email's content) or toldBy (the person who told you). A note on a document is also linked to its job and party. Log a decision as proposed; marking it decided needs a source quoting the person who decided. Search first (search_notes or brief): the reply lists similar entries from the last 4 weeks, so if one already says this, tell the person instead of logging it again. Read the keeping-context skill first.",
       writes: true,
+      skill: 'keeping-context',
       input: z.object({
         about: z.array(REF).min(1).describe('The records this is about, e.g. the job and the customer'),
         kind: z.enum(NOTE_KINDS),
@@ -261,6 +262,7 @@ export default {
       description:
         "Rewrites the About summary of a job, person or company from its log: where things stand, in about 8 lines (at most 1,200 characters). Pass the version you read (from brief; 0 when there was none) and the ids of the log entries you drew on. If someone changed it since you read it, you're refused: read it again and start from the new text. Read the keeping-context skill first.",
       writes: true,
+      skill: 'keeping-context',
       input: z.object({
         about: REF.describe('The job, person or company'),
         body: z.string().describe('The whole new summary (markdown), replacing the old one'),

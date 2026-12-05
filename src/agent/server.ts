@@ -13,7 +13,7 @@ import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
 import { settingsTools } from './settings';
 import { defineTool, type AgentContext, type AgentTool } from './sdk';
-import { skillContentHash, type SkillGate } from './skill-gate';
+import { skillContentHash, verifySkillHash, type SkillGate } from './skill-gate';
 
 // Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
 // compared with the budget). Each tool call runs in its own scope with the request's answers, so
@@ -29,7 +29,7 @@ const inScope = <T>(ctx: AgentContext, call: ToolCall, fn: () => T): T => reques
  * What the client says about its calls, from request headers (http.ts): the CLI's label for a run,
  * and that a confirmation was answered by a flag (`--yes`) rather than in a form or by the agent.
  */
-export type ClientSays = { label?: string; yesByFlag?: boolean };
+export type ClientSays = { label?: string; yesByFlag?: boolean; skillHashes?: Record<string, string> };
 
 /** The tool call being served, for its saves' history context ({} outside one). */
 export const toolCall = (): ToolCall => requests.getStore()?.call ?? {};
@@ -141,9 +141,20 @@ export function runTool(
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
-      if (gate && tool.writes) {
-        const refusal = gate.gate.whyNotCall(gate.sessionId, tool.name, (name) => liveSkillHash(ctx, name));
-        if (refusal) return failure(refusal);
+      if (tool.writes) {
+        if (gate) {
+          const refusal = gate.gate.whyNotCall(
+            gate.sessionId,
+            tool.name,
+            (name) => liveSkillHash(ctx, name),
+            tool.skill,
+            says.skillHashes,
+          );
+          if (refusal) return failure(refusal);
+        } else if (tool.skill && says.skillHashes && Object.prototype.hasOwnProperty.call(says.skillHashes, tool.skill)) {
+          const refusal = verifySkillHash(tool.skill, says.skillHashes[tool.skill], liveSkillHash(ctx, tool.skill));
+          if (refusal) return failure(refusal);
+        }
       }
       const asked = await confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;

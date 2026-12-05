@@ -108,6 +108,7 @@ export default {
         lines: z.array(LINE).optional(),
       }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       run: async (ctx, a) => {
         findJob(ctx.db, a.jobId);
         const partyId = a.partyId ?? jobCustomer(ctx.db, a.jobId);
@@ -126,6 +127,7 @@ export default {
       description: 'Adds lines to a draft proposal or change order. Sent budgets are locked: clone_budget makes an editable copy.',
       input: z.object({ budgetId: z.string(), lines: z.array(LINE).min(1) }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       run: async (ctx, { budgetId, lines }) => {
         find(ctx.db.budgets, budgetId, 'budget');
         refuseIf(whyNotEditBudget(ctx.db, budgetId));
@@ -141,6 +143,7 @@ export default {
       description: 'Removes lines (by id, from budgetLines) from a draft proposal or change order.',
       input: z.object({ budgetId: z.string(), lineIds: z.array(z.string()).min(1) }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       run: async (ctx, { budgetId, lineIds }) => {
         find(ctx.db.budgets, budgetId, 'budget');
         refuseIf(whyNotEditBudget(ctx.db, budgetId));
@@ -156,6 +159,7 @@ export default {
       description: 'Copies a budget and its lines as a new draft, e.g. to revise one that was sent or to make an alternate.',
       input: z.object({ budgetId: z.string() }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       run: async (ctx, { budgetId }) => {
         find(ctx.db.budgets, budgetId, 'budget');
         const id = uid('bud');
@@ -171,6 +175,7 @@ export default {
       description: "Replaces a draft proposal's payment schedule: the payments the customer is asked for, in order, each a percent of the proposal's whole total, a fixed amount, or the balance (what the others leave). Percents alone must add up to exactly 100; fixed amounts alone to exactly the total; fixed amounts and percents together need a balance; and every payment must come to more than $0.00. Otherwise it is refused, saying what to fix. Without a balance, percents share the total so each is within a cent of its share. An empty list removes the schedule. Change orders have none.",
       input: z.object({ budgetId: z.string(), steps: z.array(STEP) }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       confirm: ({ db }, { budgetId, steps }) => {
         const own = toSteps(steps);
         refuseIf(whyNotSteps(db, budgetId, own));
@@ -196,6 +201,7 @@ export default {
       description: 'Marks a budget Sent (locks it so it matches what the customer saw), Declined or Void. Recording that it was sent does not email anyone. For a signed budget use approve_budget.',
       input: z.object({ budgetId: z.string(), status: z.enum(['Sent', 'Declined', 'Void']) }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       confirm: ({ db }, { budgetId, status }) => {
         const b = find(db.budgets, budgetId, 'budget');
         refuseIf(whyNotBudgetStatus(db, budgetId, status));
@@ -220,6 +226,7 @@ export default {
         declineOtherProposals: z.boolean().optional().describe('Decline the other proposals still waiting on this job'),
       }),
       writes: true,
+      skill: 'proposals-and-change-orders',
       confirm: ({ db }, { budgetId, signedBy, date, declineOtherProposals }) => {
         const b = find(db.budgets, budgetId, 'budget');
         refuseIf(whyNotBudgetStatus(db, budgetId, 'Approved'));

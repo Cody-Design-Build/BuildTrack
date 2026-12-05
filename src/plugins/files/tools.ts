@@ -356,6 +356,7 @@ export default {
       description: `Adds the company's tags to files. Tags are BuildTrack's own: nothing is written to Dropbox. A Dropbox file must be in the chosen folders now. At most ${FILES_MAX} files at once.`,
       input: z.object({ files: z.array(z.string()).min(1).max(FILES_MAX).describe(FILE_IDS), tags: z.array(z.string()).min(1).max(20).describe('Tag ids or names (create_tag makes a new one)') }),
       writes: true,
+      skill: 'files-and-tags',
       run: async (ctx, args) => {
         const tags = tagIds(ctx.db, args.tags);
         refuseIf(whyNotTagFiles(ctx.db, args.files.map((id) => ({ id })), tags));
@@ -370,6 +371,7 @@ export default {
       description: 'Takes tags off files. Only BuildTrack\'s own records change.',
       input: z.object({ files: z.array(z.string()).min(1).max(MOST).describe(FILE_IDS), tags: z.array(z.string()).min(1).max(20).describe('Tag ids or names') }),
       writes: true,
+      skill: 'files-and-tags',
       run: (ctx, args) => saved(ctx, untagFiles(ctx.db, subjectsToRemove(ctx, args.files), tagIds(ctx.db, args.tags)), {}),
     }),
 
@@ -379,6 +381,7 @@ export default {
       description: `Links files to a job, person, company or document, so they show on its Files tab. Links are BuildTrack's own: nothing is written to Dropbox. A Dropbox file must be in the chosen folders now. At most ${FILES_MAX} files at once.`,
       input: z.object({ files: z.array(z.string()).min(1).max(FILES_MAX).describe(FILE_IDS), to: recordArg }),
       writes: true,
+      skill: 'files-and-tags',
       run: async (ctx, args) => {
         const to: RecordRef = { collection: args.to.collection, id: args.to.id };
         refuseIf(whyNotLinkFiles(ctx.db, notable(ctx), args.files.map((id) => ({ id })), to));
@@ -393,6 +396,7 @@ export default {
       description: 'Removes files\' links to a record. Files a record holds (attachments) stay on it: only links are removed. Only BuildTrack\'s own records change.',
       input: z.object({ files: z.array(z.string()).min(1).max(MOST).describe(FILE_IDS), from: recordArg }),
       writes: true,
+      skill: 'files-and-tags',
       run: (ctx, args) => saved(ctx, unlinkFiles(ctx.db, notable(ctx), subjectsToRemove(ctx, args.files), { collection: args.from.collection, id: args.from.id }), {}),
     }),
 
@@ -406,6 +410,7 @@ export default {
         color: z.enum(SLOTS).default('blue'),
       }),
       writes: true,
+      skill: 'files-and-tags',
       run: (ctx, args) => {
         const tag = { ...newTag(), name: args.name, description: args.description, color: args.color };
         refuseIf(whyNotPutTag(ctx.db, tag));
@@ -419,6 +424,7 @@ export default {
       description: '"Is this the same file?" answered yes: a Dropbox file missing since it was saved anew (some apps save a new file each time) gives every tag and link to the file now at its name in its folder. Its folder_check finding or file_info names the candidate. Ask the person first unless they asked for it. Undoable in History.',
       input: z.object({ from: z.string().describe('The missing file, "dropbox:id:…"'), to: z.string().describe('The file now in its place, "dropbox:id:…"') }),
       writes: true,
+      skill: 'files-and-tags',
       run: async (ctx, args) => {
         const from = parseFile(args.from);
         const to = parseFile(args.to);
@@ -438,6 +444,7 @@ export default {
       description: 'Links a job that has no Dropbox folder to a folder already directly in the Jobs folder (folder_check suggests one), keeping the template folders found in it. Nothing is made or changed in Dropbox. Two jobs never share a folder.',
       input: z.object({ jobId: z.string(), folder: z.string().describe('The folder id ("id:…"), directly in Jobs') }),
       writes: true,
+      skill: 'dropbox-organization',
       run: async (ctx, { jobId, folder }) => {
         const job = findJob(ctx.db, jobId);
         const jobs = await jobsFolder(ctx);
@@ -459,6 +466,7 @@ export default {
         distinct: z.boolean().default(false).describe('The template\'s name is already another job\'s folder: name this one with the job\'s own name too'),
       }),
       writes: true,
+      skill: 'dropbox-organization',
       confirm: async (ctx, { jobId, fresh, distinct }) => {
         const job = findJob(ctx.db, jobId);
         const t = jobTemplate(ctx.db);
@@ -497,6 +505,7 @@ export default {
       description: 'A folder already in a job\'s folder holds what a missing template folder would (Permits for Contracts): BuildTrack keeps that folder for it, called by its own name. Both come from the job\'s folder_check (an extra folder, a missing one). Nothing is made or renamed in Dropbox.',
       input: z.object({ jobId: z.string(), subfolder: z.string().describe('The missing template folder: its id or name'), folder: z.string().describe('The folder in the job\'s folder ("id:…")') }),
       writes: true,
+      skill: 'dropbox-organization',
       run: async (ctx, { jobId, subfolder, folder }) => {
         const job = findJob(ctx.db, jobId);
         const { t, findings } = await jobCheck(ctx, job, false);
@@ -514,6 +523,7 @@ export default {
       description: 'Leaves one of a job\'s folder check findings as it is (by its key from folder_check), or with stop: true puts it back. A job that needs no folder: ignore its no-folder finding. A folder moved out, a shared one or one checked in part can\'t be ignored.',
       input: z.object({ jobId: z.string(), finding: z.string().describe('The finding\'s key from folder_check'), stop: z.boolean().default(false).describe('Stop ignoring it') }),
       writes: true,
+      skill: 'dropbox-organization',
       run: async (ctx, { jobId, finding, stop }) => {
         const job = findJob(ctx.db, jobId);
         const { findings } = await jobCheck(ctx, job, false);
@@ -538,6 +548,7 @@ export default {
         attachments: z.record(z.string(), z.string()).optional().describe('Where files attached to each kind of record go, by the kind\'s list ("bills", "bidPackages", "bids"): a template folder\'s id or name, or "" for the job\'s folder itself. Kinds left out stay as they are'),
       }),
       writes: true,
+      skill: 'dropbox-organization',
       confirm: async (ctx, args) => {
         if (!(await ctx.rpc<boolean>('is_company_admin'))) throw new Error('Only owners and admins can change the job folder template (Settings → Files).');
         const t = templateOf(ctx, args);

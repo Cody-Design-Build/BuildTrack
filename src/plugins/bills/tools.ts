@@ -51,6 +51,7 @@ export default {
         notes: z.string().optional(),
       }),
       writes: true,
+      skill: 'vendor-bills',
       run: async (ctx, a) => {
         findJob(ctx.db, a.jobId);
         checkParty(ctx.db, a.vendorId, 'vendor');
@@ -72,6 +73,7 @@ export default {
       description: 'Open = approve to pay (locks the amounts and counts it as actual cost). Draft = back to checking. Void = cancel. A bill with payments can\'t go back to draft or be voided.',
       input: z.object({ billId: z.string(), status: z.enum(['Open', 'Draft', 'Void']) }),
       writes: true,
+      skill: 'vendor-bills',
       confirm: ({ db }, { billId, status }) => {
         const b = find(db.bills, billId, 'bill');
         refuseIf(whyNotMoveBill(db, b, status));
@@ -98,6 +100,7 @@ export default {
         notes: z.string().optional(),
       }),
       writes: true,
+      skill: 'vendor-bills',
       confirm: ({ db }, { billId, amount, date, method, reference }) => {
         const b = find(db.bills, billId, 'bill');
         refuseIf(whyNotPayBill(db, billId, amount));

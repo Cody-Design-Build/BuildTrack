@@ -92,6 +92,8 @@ export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = D
   input: S;
   /** Changes data. Tools without it are marked read-only, so agents may run them without asking. */
   writes?: boolean;
+  /** Company skill name (slug) required before executing this write tool under SkillGate. */
+  skill?: string;
   /**
    * For changes that matter (sending, approving, paying, team changes): what will happen, in a
    * sentence the person can say yes or no to. The server asks the person before running the tool:

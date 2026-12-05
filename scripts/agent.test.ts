@@ -2,7 +2,7 @@
 // (in-process), lists the tools and skills, runs every tool, and saves a skill.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
+import { createMcpHandler, InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import type { Db, PluginChoices, StoredFile } from '../src/data';
 import { NOTABLE, readyDb, seed } from '../src/seed';
@@ -16,8 +16,8 @@ import type { FilesDb } from '../src/plugins/files/types';
 import type { TasksDb } from '../src/plugins/tasks/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { approveSkillProposal, dismissSkillProposal, lineDiff, parseSkillMarkdown, saveSkill, skillHash, skillMarkdown } from '../src/skills';
-import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata, type AskPdf } from '../src/agent/http';
+import { agentSkills, approveSkillProposal, dismissSkillProposal, lineDiff, parseSkillMarkdown, saveSkill, skillHash, skillMarkdown } from '../src/skills';
+import { agentContext, clientSays, eventsFor, mcpHandlerFor, protectedResourceMetadata, type AskPdf } from '../src/agent/http';
 import { handlePdfRequest } from '../src/documents/server/http';
 import { packZip } from '../src/documents/kit/zip';
 import type { AgentContext } from '../src/agent/sdk';
@@ -34,7 +34,8 @@ import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
-import { runTool } from '../src/agent/server';
+import { buildServer, runTool } from '../src/agent/server';
+import { createSkillGate, parseSkillHashHeader, skillContentHash, verifySkillHash } from '../src/agent/skill-gate';
 import { defineTool, FilesRefused } from '../src/agent/sdk';
 import { z } from 'zod';
 import { todayYmd } from '../src/model';
@@ -2389,6 +2390,160 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 
 const meta = protectedResourceMetadata(new Request('https://app.example.com/mcp'), { supabaseUrl: 'https://x.supabase.co', supabaseKey: 'k' });
 check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_servers[0] === 'https://x.supabase.co/auth/v1', 'sign-in metadata points at the Supabase OAuth server');
+
+// ── Declarative tool.skill gating & X-BuildTrack-Skill-Hashes header verification ───────────
+{
+  // Pure helpers: parseSkillHashHeader & verifySkillHash
+  const parsed = parseSkillHashHeader(' proposals-and-change-orders = AABBCCDD11223344 , , bad-entry , bid-leveling=deadbeef01234567 ');
+  check(
+    parsed['proposals-and-change-orders'] === 'aabbccdd11223344' &&
+      parsed['bid-leveling'] === 'deadbeef01234567' &&
+      Object.keys(parsed).length === 2 &&
+      Object.keys(parseSkillHashHeader(null)).length === 0,
+    'parseSkillHashHeader parses and normalizes name=hex pairs and ignores empty/malformed entries',
+  );
+  check(
+    verifySkillHash('proposals-and-change-orders', 'aabbccdd11223344', 'AABBCCDD11223344') === '' &&
+      verifySkillHash('proposals-and-change-orders', '0000000000000000', 'aabbccdd11223344').includes('skill://proposals-and-change-orders/SKILL.md') &&
+      verifySkillHash('proposals-and-change-orders', '0000000000000000', 'aabbccdd11223344').includes('read_skill'),
+    'verifySkillHash accepts matching hashes and refuses stale hashes with skill URI and read_skill',
+  );
+
+  const gateStore: Store = { db: { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) } };
+  const makeCtx = (): AgentContext => ({
+    db: gateStore.db,
+    plugins: activeOf(allBases(PLUGIN_BASES, gateStore.db), normalizeChoices(gateStore.db.plugins)),
+    company: { id: 'c1', name: gateStore.db.companyName },
+    user: USER,
+    save: async (next) => void (gateStore.db = next),
+    rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(gateStore)(fn, args) as T,
+    history: async () => [],
+    hasPdf: false,
+    pdf: async () => { throw new Error('No PDF server in this test.'); },
+    templates: async () => { throw new Error('No PDF server in this test.'); },
+    files: async () => { throw new FilesRefused('not_configured', 'No Files service in this test.'); },
+  });
+
+  const liveHashFor = (skillName: string): string => {
+    const c = makeCtx();
+    const s = agentSkills(c.db, c.plugins).find((x) => x.name === skillName);
+    if (!s) throw new Error(`Expected skill ${skillName}`);
+    return skillContentHash(skillMarkdown(s));
+  };
+
+  const connectWith = async (opts: { gate?: ReturnType<typeof createSkillGate>; sessionId?: string; headers?: Record<string, string> }) => {
+    const fetchFn = async (url: string | URL, init?: RequestInit) => {
+      const req = new Request(url, init);
+      const says = clientSays(req.headers);
+      const handler = opts.gate
+        ? createMcpHandler(() => buildServer(makeCtx(), says, { gate: opts.gate, sessionId: opts.sessionId ?? 's1' }))
+        : mcpHandlerFor(makeCtx(), undefined, says);
+      return handler.fetch(req);
+    };
+    const c = new Client({ name: 'skill-header-test', version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+      fetch: fetchFn,
+      requestInit: opts.headers ? { headers: opts.headers } : undefined,
+    }));
+    return c;
+  };
+
+  const budgetJobId = gateStore.db.jobs[0].id;
+  const liveBudgetHash = liveHashFor('proposals-and-change-orders');
+
+  // 1. Gated session: create_budget (declarative tool.skill) refused until read_skill
+  const gate = createSkillGate();
+  const cRead = await connectWith({ gate, sessionId: 'sess-read' });
+  const refusedBudget = await call(cRead, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Gated Draft' });
+  check(
+    refusedBudget.error.includes('proposals-and-change-orders') &&
+      refusedBudget.error.includes('skill://proposals-and-change-orders/SKILL.md') &&
+      refusedBudget.error.includes('read_skill'),
+    'declarative tool.skill refuses create_budget until proposals-and-change-orders is read',
+  );
+  // Spot-check other domain write tools refuse with their declared skill slug
+  const domainCases: Array<[string, Record<string, unknown>, string]> = [
+    ['create_invoice', { jobId: budgetJobId }, 'progress-billing'],
+    ['create_bill', { jobId: budgetJobId, vendorId: gateStore.db.accounts[0].id, lines: [{ description: 'x', costCodeId: '', amount: 10 }] }, 'vendor-bills'],
+    ['create_bid_package', { jobId: budgetJobId, title: 'Roofing' }, 'bid-leveling'],
+    ['create_task', { name: 'Check permits' }, 'managing-projects'],
+    ['compose', { jobId: budgetJobId }, 'assembling-packages'],
+    ['write_bundle_file', { path: 'theme/style.css', text: 'body{}' }, 'designing-documents'],
+    ['tag_files', { files: ['stored:f1'], tags: ['Plans'] }, 'files-and-tags'],
+    ['link_job_folder', { jobId: budgetJobId, folder: 'id:abc' }, 'dropbox-organization'],
+  ];
+  let allDomainsGated = true;
+  for (const [toolName, args, expectedSkill] of domainCases) {
+    const res = await call(cRead, toolName, args);
+    if (!res.error || !res.error.includes(expectedSkill)) {
+      allDomainsGated = false;
+      console.error(`  expected ${toolName} to require ${expectedSkill}, got: ${res.error || 'allowed'}`);
+    }
+  }
+  check(allDomainsGated, `all ${domainCases.length} domain write tool families enforce their declared skill slug`);
+
+  const readBudgetSkill = await call(cRead, 'read_skill', { name: 'proposals-and-change-orders' });
+  const createdAfterRead = await call(cRead, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Unlocked via read_skill' });
+  check(!readBudgetSkill.error && !createdAfterRead.error && typeof createdAfterRead.data?.id === 'string', 'create_budget unlocks via read_skill');
+  await cRead.close();
+
+  // 2. Gated session: unlocked via ack_skill
+  const cAck = await connectWith({ gate, sessionId: 'sess-ack' });
+  const ackRes = await call(cAck, 'ack_skill', { name: 'proposals-and-change-orders', hash: liveBudgetHash });
+  const createdAfterAck = await call(cAck, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Unlocked via ack_skill' });
+  check(!ackRes.error && !createdAfterAck.error && typeof createdAfterAck.data?.id === 'string', 'create_budget unlocks via ack_skill');
+  await cAck.close();
+
+  // 3. Gated session: unlocked via X-BuildTrack-Skill-Hashes header, refused on stale header
+  const cHeaderOk = await connectWith({
+    gate,
+    sessionId: 'sess-hdr-ok',
+    headers: { 'X-BuildTrack-Skill-Hashes': `proposals-and-change-orders=${liveBudgetHash}` },
+  });
+  const createdViaHdr = await call(cHeaderOk, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Unlocked via header' });
+  check(!createdViaHdr.error && typeof createdViaHdr.data?.id === 'string', 'create_budget unlocks via matching X-BuildTrack-Skill-Hashes header');
+  await cHeaderOk.close();
+
+  const cHeaderStale = await connectWith({
+    gate,
+    sessionId: 'sess-hdr-stale',
+    headers: { 'X-BuildTrack-Skill-Hashes': 'proposals-and-change-orders=0000000000000000' },
+  });
+  const refusedViaStaleHdr = await call(cHeaderStale, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stale header' });
+  check(
+    refusedViaStaleHdr.error.includes('stale') &&
+      refusedViaStaleHdr.error.includes('skill://proposals-and-change-orders/SKILL.md') &&
+      refusedViaStaleHdr.error.includes('read_skill'),
+    'gated create_budget refuses stale X-BuildTrack-Skill-Hashes header',
+  );
+  await cHeaderStale.close();
+
+  // 4. Stateless hosted /mcp (no SkillGate): no header still allowed; matching header allowed; stale header hard-refused
+  const cStatelessPlain = await connectWith({});
+  const okPlain = await call(cStatelessPlain, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless plain' });
+  check(!okPlain.error && typeof okPlain.data?.id === 'string', 'stateless hosted /mcp without skill hash header preserves existing behavior');
+  await cStatelessPlain.close();
+
+  const cStatelessMatch = await connectWith({
+    headers: { 'X-BuildTrack-Skill-Hashes': `proposals-and-change-orders=${liveBudgetHash}` },
+  });
+  const okMatch = await call(cStatelessMatch, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless matched' });
+  check(!okMatch.error && typeof okMatch.data?.id === 'string', 'stateless hosted /mcp allows matching X-BuildTrack-Skill-Hashes header');
+  await cStatelessMatch.close();
+
+  const cStatelessStale = await connectWith({
+    headers: { 'X-BuildTrack-Skill-Hashes': 'proposals-and-change-orders=deadbeefdeadbeef' },
+  });
+  const refusedStateless = await call(cStatelessStale, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless stale' });
+  check(
+    refusedStateless.error.includes('stale') &&
+      refusedStateless.error.includes('proposals-and-change-orders') &&
+      refusedStateless.error.includes('skill://proposals-and-change-orders/SKILL.md') &&
+      refusedStateless.error.includes('read_skill'),
+    'stateless hosted /mcp hard-refuses stale X-BuildTrack-Skill-Hashes header even without a session gate',
+  );
+  await cStatelessStale.close();
+}
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');
 process.exit(failures ? 1 : 0);

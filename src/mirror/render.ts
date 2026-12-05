@@ -23,6 +23,8 @@ import {
 import { money, pct } from '../model';
 import type { CostEntry, PluginBase } from '../plugins/sdk';
 import { agentSkills, SKILL_NAME, skillMarkdown, type Skill } from '../skills';
+import { activeWorkflowTemplates, type WorkflowTemplate } from './templates';
+import { renderMirrorTools } from './tools-scripts';
 
 /** Structural views of plugin-owned records so the mirror stays decoupled from plugin internals. */
 interface MirrorWaitingOn {
@@ -399,6 +401,8 @@ function renderAgentsMd(db: Db): string {
     '| Workspace map & loading discipline | [CONTEXT.md](CONTEXT.md) |',
     '| Company skills & SOPs | [_shared/skills/_index.md](_shared/skills/_index.md) |',
     '| Company profile, team & cost codes | [_shared/company.md](_shared/company.md) |',
+    '| Multi-stage workflow templates | [_templates/_index.md](_templates/_index.md) |',
+    '| Local search & MCP shims | [_tools/README.md](_tools/README.md) |',
     '| Jobs, money summaries & logs | [jobs/_index.md](jobs/_index.md) |',
     '| Active & standalone projects | [projects/_index.md](projects/_index.md) |',
     '| People, customers & vendors | [contacts/_index.md](contacts/_index.md) |',
@@ -428,12 +432,12 @@ function renderContextMd(db: Db): string {
     '## Five-Layer Layout',
     '',
     '1. **Entry (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`):** Routing table and operating rules. See [AGENTS.md](AGENTS.md).',
-    '2. **Factory (`_shared/`, `_templates/`):** Company-wide knowledge, roster, cost codes, and governed SOP skills. Start at [_shared/CONTEXT.md](_shared/CONTEXT.md), [_shared/company.md](_shared/company.md), and [_shared/skills/_index.md](_shared/skills/_index.md). (`_templates/` is reserved for reusable company document templates.)',
+    '2. **Factory (`_shared/`, `_templates/`):** Company-wide knowledge, roster, cost codes, governed SOP skills, and reusable multi-stage workflow templates. Start at [_shared/CONTEXT.md](_shared/CONTEXT.md), [_shared/company.md](_shared/company.md), [_shared/skills/_index.md](_shared/skills/_index.md), and [_templates/_index.md](_templates/_index.md).',
     '3. **Product (`jobs/`, `projects/`, `contacts/`):** Read-only record library mirrored from Supabase:',
     '   - [jobs/_index.md](jobs/_index.md) — every job with `job.md`, `money.md`, `log.md`, and `projects/*.md`.',
     '   - [projects/_index.md](projects/_index.md) — standalone and job-linked projects.',
     '   - [contacts/_index.md](contacts/_index.md) — people and accounts with memberships and linked records.',
-    '4. **Tools (`_tools/`):** Execution happens through BuildTrack MCP (hosted or Local MCP) and the `buildtrack` CLI, never by mutating mirror files.',
+    '4. **Tools (`_tools/`):** Read-only local search (`_tools/search.mjs`) and MCP CLI shim (`_tools/bt.mjs`) — see [_tools/README.md](_tools/README.md). Writes always go through BuildTrack MCP (hosted or Local MCP) or the `buildtrack` CLI, never by mutating mirror files.',
     '5. **Writable Scratch (`work/`):** Protected local directory excluded from sync, pruning, and read-only locks. Keep drafts, calculations, and temporary files here.',
     '',
     '## Loading Discipline',
@@ -579,6 +583,33 @@ function renderSkillsIndexMd(skills: { skill: Skill; dir: string; hash: string }
     'Back to [Shared Context](../CONTEXT.md) · [Workspace Map](../../CONTEXT.md)',
     '',
     'Read the matching skill before acting on a task. Propose company-wide changes with `propose_skill`.',
+    '',
+    ...lines,
+    '',
+  ].join('\n');
+}
+
+function renderTemplatesContextMd(): string {
+  return [
+    '# Workflow Templates',
+    '',
+    'Back to [Workspace Map](../CONTEXT.md) · [Template Index](_index.md).',
+    '',
+    'Each folder here is a read-only multi-stage ICM workflow blueprint. Copy a template into `work/<run>/` before starting a run so every stage writes its outputs into `work/`.',
+    '',
+  ].join('\n');
+}
+
+function renderTemplatesIndexMd(templates: WorkflowTemplate[]): string {
+  const sorted = [...templates].sort((a, b) => cmp(a.id, b.id));
+  const lines = sorted.length
+    ? sorted.map((t) => `- ${mdLink(t.name, `${t.id}/CONTEXT.md`)} (\`${t.id}\`) — ${singleLine(t.description)}`)
+    : ['_No workflow templates active for the current plugins._'];
+
+  return [
+    '# Workflow Templates Index',
+    '',
+    'Back to [Templates Context](CONTEXT.md) · [Workspace Map](../CONTEXT.md)',
     '',
     ...lines,
     '',
@@ -1187,6 +1218,21 @@ export function renderMirror(db: Db, plugins: PluginBase[]): Map<string, string>
     skillIndexEntries.push({ skill, dir: rendered.dir, hash: rendered.hash });
   }
   raw.set('_shared/skills/_index.md', renderSkillsIndexMd(skillIndexEntries));
+
+  // L3 Factory (_templates/)
+  const templates = activeWorkflowTemplates(plugins);
+  raw.set('_templates/CONTEXT.md', renderTemplatesContextMd());
+  raw.set('_templates/_index.md', renderTemplatesIndexMd(templates));
+  for (const template of templates) {
+    for (const [relFile, content] of Object.entries(template.files)) {
+      raw.set(`_templates/${template.id}/${relFile}`, content);
+    }
+  }
+
+  // L4 Tools (_tools/)
+  for (const [toolPath, content] of renderMirrorTools()) {
+    raw.set(toolPath, content);
+  }
 
   // L4 Record Library (jobs/, projects/, contacts/)
   const jobs = [...readList<Job>(safeDb, 'jobs')].sort((a, b) => cmp(a.id, b.id));
