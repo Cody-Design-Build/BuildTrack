@@ -114,6 +114,7 @@ async function undoing(ctx: AgentContext, changeId: string, skipConflicts: boole
   const change = changeToUndo(entries, ctx.db);
   if (!change) throw new Error(`No change with id "${changeId}". recent_changes and record_history give each change's id.`);
   refuseHidden(ctx, entries, 'change');
+  refuseSkillUndo(entries);
   const plan = planUndo(ctx.db, change, await actorOf(ctx), { skipConflicts: true });
   refuseIf(plan.refused);
   const { restores, leaves } = undoSummary(change, plan);
@@ -129,12 +130,19 @@ function refuseHidden(ctx: AgentContext, entries: ResolvedEntry[], what: string)
   if (off) throw new Error(`This ${what} touches "${off.collection}", which belongs to a plugin that is off, so it can't be undone here.`);
 }
 
+function refuseSkillUndo(entries: ResolvedEntry[]) {
+  if (entries.some((e) => e.collection === 'skills')) {
+    throw new Error('Agents cannot undo changes to company skills. Review and manage skills in Settings → Agents.');
+  }
+}
+
 /** The run, what undoing it does, and in words; or a refusal an agent can act on. */
 async function undoingRun(ctx: AgentContext, runId: string, skipConflicts: boolean) {
   const entries = await readRun({ list: ctx.history }, runId, ctx.db);
   const [run] = groupRuns(groupChanges(entries, ctx.db));
   if (!run) throw new Error(`No agent run with id "${runId}". recent_changes gives each agent or command-line change's run.`);
   refuseHidden(ctx, entries, 'run');
+  refuseSkillUndo(entries);
   const plan = planUndoRun(ctx.db, changesToUndo(entries, ctx.db), await actorOf(ctx), { skipConflicts: true });
   refuseIf(plan.refused);
   const { restores, leaves } = runSummary(changeToUndo(entries, ctx.db)!, plan);

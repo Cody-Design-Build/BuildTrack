@@ -1,7 +1,7 @@
 // Tests BuildTrack Local Companion: company skills sync (~/.agents/skills/), loopback HTTP + SSE
 // companion server & browser client bridge, and localOnly MCP isolation (zero CRM write tools).
 // Run with `node scripts/agent-test.mjs scripts/desktop-companion.test.ts`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -18,6 +18,7 @@ import type { DesktopUpdateState, MailSyncProgress } from '../src/desktop';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { seed } from '../src/seed';
+import { companySkills, saveSkill } from '../src/skills';
 
 let passed = 0;
 let failed = 0;
@@ -66,7 +67,41 @@ try {
 
   // Idempotent second sync
   const secondSync = syncCompanySkillsToDir(skillsDir, db, activePlugins);
-  check(secondSync.written === 0 && secondSync.unchanged === firstSync.written, 'second sync is idempotent (0 written)');
+  check(
+    secondSync.written === 0 && secondSync.healed === 0 && secondSync.unchanged === firstSync.written,
+    'second sync is idempotent (0 written, 0 healed)',
+  );
+
+  const personalSkillPath = join(skillsDir, 'my-personal-skill', 'SKILL.md');
+  const conflictSkillPath = join(conflictDir, 'SKILL.md');
+  if (process.platform !== 'win32') {
+    const allManagedReadOnly = firstSync.skills.every((s) => (statSync(s.path).mode & 0o222) === 0);
+    const personalStillWritable = (statSync(personalSkillPath).mode & 0o200) !== 0;
+    const conflictStillWritable = (statSync(conflictSkillPath).mode & 0o200) !== 0;
+    check(allManagedReadOnly, `all ${firstSync.skills.length} managed skills in skillsDir are OS read-only (0o444)`);
+    check(
+      personalStillWritable && conflictStillWritable,
+      'personal and unmanaged conflicting skills remain writable and untouched',
+    );
+  }
+
+  const targetManaged = firstSync.skills.find((s) => s.name === 'triaging-email') ?? firstSync.skills[0];
+  const originalManagedContent = readFileSync(targetManaged.path, 'utf8');
+  chmodSync(targetManaged.path, 0o644);
+  writeFileSync(targetManaged.path, '---\nname: tampered\n---\nRogue agent edit!\n', 'utf8');
+
+  const healedSync = syncCompanySkillsToDir(skillsDir, db, activePlugins);
+  const managedModeRestored =
+    process.platform === 'win32' || (statSync(targetManaged.path).mode & 0o222) === 0;
+  check(
+    healedSync.healed === 1 &&
+      healedSync.healedSkills.includes(targetManaged.name) &&
+      healedSync.written === 0 &&
+      readFileSync(targetManaged.path, 'utf8') === originalManagedContent &&
+      managedModeRestored &&
+      readFileSync(personalSkillPath, 'utf8').includes('Personal!'),
+    `modifying a managed SKILL.md (${targetManaged.name}) is auto-healed back to live bytes and 0o444 without touching personal skills`,
+  );
 
   // Adding & removing a custom company skill manages ONLY that skill folder
   const dbWithCustom = {
@@ -91,6 +126,70 @@ try {
   const fourthSync = syncCompanySkillsToDir(skillsDir, db, activePlugins);
   check(fourthSync.removed === 1 && !existsSync(customMd), 'removes deleted company skill from disk');
   check(existsSync(join(skillsDir, 'my-personal-skill', 'SKILL.md')), 'still preserves personal skills after removal');
+
+  {
+    const longDescDir = join(tmpDir, 'agents-skills-long');
+    const longDesc = 'Long company SOP description '.repeat(25).trim();
+    const dbLong = {
+      ...db,
+      skills: [
+        ...db.skills,
+        {
+          id: 'long-description-sop',
+          name: 'long-description-sop',
+          description: longDesc,
+          body: '# Long SOP\nFollow every step.',
+          updated: '2026-12-05T10:00:00',
+          updatedBy: 'David Cody',
+        },
+      ],
+    };
+    syncCompanySkillsToDir(longDescDir, dbLong, activePlugins);
+    const longPath = join(longDescDir, 'buildtrack-long-description-sop', 'SKILL.md');
+    const triagePath = join(longDescDir, 'buildtrack-triaging-email', 'SKILL.md');
+    check(
+      readFileSync(longPath, 'utf8').indexOf('managed-by: buildtrack-companion') > 512,
+      'long-description skill places managed marker past byte 512',
+    );
+    const triageDef = companySkills(dbLong, activePlugins).find((s) => s.name === 'triaging-email')!;
+    const dbTriageOff = saveSkill(
+      db,
+      activePlugins,
+      { name: 'triaging-email', description: triageDef.description, body: triageDef.body, off: true },
+      'David Cody',
+    );
+    const removeLong = syncCompanySkillsToDir(longDescDir, dbTriageOff, activePlugins);
+    check(
+      removeLong.removed === 2 && !existsSync(longPath) && !existsSync(triagePath),
+      'long-description skills (including triaging-email) are recognized as BuildTrack-owned and cleanly removed',
+    );
+
+    syncCompanySkillsToDir(longDescDir, dbLong, activePlugins);
+    rmSync(join(longDescDir, SKILLS_MANIFEST_FILE));
+    const recoverSync = syncCompanySkillsToDir(longDescDir, dbLong, activePlugins);
+    check(
+      !recoverSync.skippedConflicts.includes('buildtrack-long-description-sop') &&
+        !recoverSync.skippedConflicts.includes('buildtrack-triaging-email'),
+      'missing manifest does not falsely flag long-description BuildTrack skills as conflicts',
+    );
+
+    const outsideSecret = join(tmpDir, 'external-skill-secret.txt');
+    writeFileSync(outsideSecret, 'TOP_SECRET', { mode: 0o600 });
+    if (process.platform !== 'win32') chmodSync(outsideSecret, 0o600);
+    const symlinkSkillDir = join(longDescDir, 'buildtrack-long-description-sop');
+    chmodSync(longPath, 0o644);
+    rmSync(symlinkSkillDir, { recursive: true, force: true });
+    mkdirSync(symlinkSkillDir, { recursive: true });
+    symlinkSync(outsideSecret, longPath);
+    const symSync = syncCompanySkillsToDir(longDescDir, dbLong, activePlugins);
+    const secretModeUnchanged = process.platform === 'win32' || (statSync(outsideSecret).mode & 0o777) === 0o600;
+    check(
+      symSync.skippedConflicts.includes('buildtrack-long-description-sop') &&
+        secretModeUnchanged &&
+        readFileSync(outsideSecret, 'utf8') === 'TOP_SECRET',
+      'skills sync never follows or chmods a symlinked SKILL.md',
+    );
+  }
 
   // 2. Companion URL validator
   check(parseLoopbackCompanionUrl('http://127.0.0.1:41871') === 'http://127.0.0.1:41871', 'accepts valid loopback companion URL');

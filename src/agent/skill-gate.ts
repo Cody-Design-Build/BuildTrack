@@ -8,6 +8,42 @@ export function skillContentHash(markdown: string): string {
   return createHash('sha256').update(markdown, 'utf8').digest('hex').slice(0, 16);
 }
 
+const normalizeHash = (hash: string) => hash.trim().toLowerCase();
+
+/**
+ * Parses an `X-BuildTrack-Skill-Hashes` header value (`name=hex,name2=hex2`) into a map of
+ * lowercase skill name -> normalized lowercase hash (retaining empty hashes so missing values
+ * are refused as stale rather than silently ignored).
+ */
+export function parseSkillHashHeader(raw: string | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const part of raw.split(',')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const name = part.slice(0, eq).trim().toLowerCase();
+    const hash = normalizeHash(part.slice(eq + 1));
+    if (name) out[name] = hash;
+  }
+  return out;
+}
+
+/**
+ * Statelessly compares a client-provided skill hash against the live company skill hash.
+ * Returns '' when the skill is inactive or the hashes match, or a clear refusal on mismatch.
+ */
+export function verifySkillHash(
+  skillName: string,
+  providedHash: string,
+  liveHash: string | undefined,
+): string {
+  const expected = liveHash ? normalizeHash(liveHash) : '';
+  if (!expected) return '';
+  const given = normalizeHash(providedHash);
+  if (given && given === expected) return '';
+  return `Provided hash "${providedHash}" for skill "${skillName}" is stale and does not match the live company skill. Read skill://${skillName}/SKILL.md or call read_skill({ name: "${skillName}" }) for the current version.`;
+}
+
 /** Default write tools that require reading a company skill before mutating data. */
 export const DEFAULT_GATED_TOOLS: Record<string, string> = {
   create_project: 'managing-projects',
@@ -38,12 +74,12 @@ export interface SkillGate {
     sessionId: string,
     toolName: string,
     liveSkillHash: (skillName: string) => string | undefined,
+    requiredSkillOverride?: string,
+    providedHashes?: Record<string, string>,
   ): string;
   /** Drops all recorded skill reads for `sessionId`. */
   clearSession(sessionId: string): void;
 }
-
-const normalizeHash = (hash: string) => hash.trim().toLowerCase();
 
 export function createSkillGate(
   gatedTools: Record<string, string> = DEFAULT_GATED_TOOLS,
@@ -86,13 +122,21 @@ export function createSkillGate(
       sessionId: string,
       toolName: string,
       liveSkillHash: (skillName: string) => string | undefined,
+      requiredSkillOverride?: string,
+      providedHashes?: Record<string, string>,
     ): string {
-      const skillName = rules.get(toolName);
+      const skillName = requiredSkillOverride ?? rules.get(toolName);
       if (!skillName) return '';
       const rawLive = liveSkillHash(skillName);
       if (!rawLive) return '';
       const liveHash = normalizeHash(rawLive);
       if (!liveHash) return '';
+      if (providedHashes && Object.prototype.hasOwnProperty.call(providedHashes, skillName)) {
+        const problem = verifySkillHash(skillName, providedHashes[skillName], liveHash);
+        if (problem) return problem;
+        markRead(sessionId, skillName, liveHash);
+        return '';
+      }
       const seenHash = sessions.get(sessionId)?.get(skillName);
       if (seenHash === liveHash) return '';
       if (seenHash) {

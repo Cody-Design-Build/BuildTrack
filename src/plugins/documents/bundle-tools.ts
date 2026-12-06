@@ -48,6 +48,7 @@ const tools = [
     description: "A new draft version from `from` with one file written (text; an image or font as base64, at most 2 MB; or remove), and what the check found. Never changes the active version. A draft with a problem that stops is kept to fix but can't be previewed or used.",
     input: z.object({ from: VERSION.default('active'), path: z.string(), text: z.string().optional(), base64: z.string().optional(), remove: z.boolean().optional(), note: z.string().max(200).optional() }),
     writes: true,
+    skill: 'designing-documents',
     run: async (ctx, a) => keep(ctx, await ask(ctx, 'write', a), `${a.remove ? 'Removed' : 'Edited'} ${a.path}`),
   }),
   defineTool({
@@ -63,6 +64,7 @@ const tools = [
     description: 'Makes a version the one every document and PDF uses (owners and admins).',
     input: z.object({ version: VERSION }),
     writes: true,
+    skill: 'designing-documents',
     confirm: async (ctx, a) => {
       const v = await find(ctx, a.version);
       refuseIf(v.active ? `Version ${v.number} is already active.` : v.why ?? '');
@@ -80,6 +82,7 @@ const tools = [
     description: "Documents go back to BuildTrack's Standard look; versions stay (owners and admins).",
     input: z.object({}),
     writes: true,
+    skill: 'designing-documents',
     confirm: (ctx) => {
       refuseIf(ctx.db.documentBundle ? '' : 'Documents already use Standard.');
       return 'Go back to Standard for every document and PDF? The active version stays, unused.';
@@ -97,6 +100,7 @@ const tools = [
     description: "Deletes a version that isn't active, such as an abandoned draft; asks first if someone else made it.",
     input: z.object({ version: VERSION }),
     writes: true,
+    skill: 'designing-documents',
     confirm: async (ctx, a) => {
       const v = await find(ctx, a.version);
       refuseIf(v.active ? `Version ${v.number} is active: activate another or go back to Standard first.` : '');
@@ -121,6 +125,7 @@ const tools = [
     description: "Keeps a kit (zip) as a new draft version, checked as Settings checks one; one with a problem that stops is refused. base64 (at most 2 MB), or file: one in the company's files (download_bundle's, or an attachment's fileId).",
     input: z.object({ base64: z.string().optional(), file: z.string().optional(), note: z.string().max(200).optional() }),
     writes: true,
+    skill: 'designing-documents',
     run: async (ctx, a) => keep(ctx, await ask(ctx, 'upload', a), 'Uploaded a kit'),
   }),
 ];

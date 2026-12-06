@@ -442,6 +442,7 @@ function prepareBaseDb(
       baseRaw.team = Array.isArray(baseDb.team) ? baseDb.team : [];
     }
     baseRaw.skills = Array.isArray(baseDb.skills) ? baseDb.skills : [];
+    baseRaw.skillProposals = Array.isArray(baseDb.skillProposals) ? baseDb.skillProposals : [];
     baseRaw.preferences = Array.isArray(baseDb.preferences) ? baseDb.preferences : [];
     baseRaw.installedPlugins = Array.isArray(baseDb.installedPlugins) ? baseDb.installedPlugins : [];
     baseRaw.pluginProposals = Array.isArray(baseDb.pluginProposals) ? baseDb.pluginProposals : [];

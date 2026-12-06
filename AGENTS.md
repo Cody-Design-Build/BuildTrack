@@ -31,6 +31,7 @@ Local and Preview never touch live data. Only `npm run dev:live` connects your m
 5. **Merging:**
    - **Agents merge their own pull requests** as soon as the checks pass: open it with `gh pr create`, then `gh pr merge --auto --squash` so GitHub merges it the moment the type check, build, database tests and agent tests pass. No need to wait for David's OK. GitHub deletes the branch after merging.
    - **Exception: changes to the live database or Supabase settings** (`supabase/migrations/` or `supabase/config.jsonc`). The live app depends on them, so David runs `npm run db:push -- --yes` / `supabase config push --yes` first; only then merge. Don't set auto-merge on these.
+   - **Exception: changes to built-in skills** (`src/skills.ts`, `src/plugins/authoring.ts`, and `skills:` definitions in `src/plugins/*/base.ts`). Built-in skills shape every connected agent's behavior across every company, so coding agents must not set auto-merge on PRs that modify them — David reviews and merges them explicitly. Run `npm run check:skill-edits` to verify a branch doesn't accidentally touch built-in skills.
    - Merging to `main` is a release: Vercel deploys it to the live site within a minute or two. Check it went out (the status corner shows the commit), and roll back in Vercel if something's wrong.
 6. **Clean up**: `git worktree remove ../BuildTrack-<task>` and `git branch -D <task>` (GitHub already deleted the remote branch).
 

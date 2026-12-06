@@ -10,7 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
 import type { AgentContext, AgentTool } from '../../src/agent/sdk';
 import { buildServer, type ClientSays } from '../../src/agent/server';
-import { createSkillGate, type SkillGate } from '../../src/agent/skill-gate';
+import { createSkillGate, parseSkillHashHeader, type SkillGate } from '../../src/agent/skill-gate';
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -89,9 +89,11 @@ function clientSaysFromHeaders(headers: Headers): ClientSays {
     // keep raw header when not percent-encoded
   }
   label = label.trim().slice(0, 80);
+  const skillHashes = parseSkillHashHeader(headers.get('x-buildtrack-skill-hashes'));
   return {
     ...(label ? { label } : {}),
     ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}),
+    ...(Object.keys(skillHashes).length > 0 ? { skillHashes } : {}),
   };
 }
 

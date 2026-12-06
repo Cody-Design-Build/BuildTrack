@@ -11,6 +11,7 @@ import { diffRecords, META, writeChanges, type AnyDb } from '../records';
 import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
 import { buildServer, toolCall, type ClientSays } from './server';
+import { parseSkillHashHeader } from './skill-gate';
 import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn, type SignedIn } from './signin';
 import { AGENT_FILES_OPS, FilesRefused, type AgentContext, type PdfReply } from './sdk';
 import { filesAs, type FilesDeps, type FilesEnv } from '../files-server/http';
@@ -151,15 +152,49 @@ export function clientSays(headers: Headers): ClientSays {
     // not percent-encoded: keep it as sent
   }
   label = label.trim().slice(0, 80);
-  return { ...(label ? { label } : {}), ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}) };
+  const skillHashes = parseSkillHashHeader(headers.get('x-buildtrack-skill-hashes'));
+  return {
+    ...(label ? { label } : {}),
+    ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}),
+    ...(Object.keys(skillHashes).length > 0 ? { skillHashes } : {}),
+  };
 }
 
-/** What a change to one record means for agents: their tools, or their skills, changed. */
+/** Collections reflected in `renderMirror()` whose mutations invalidate `buildtrack://workspace/...` MCP resources. */
+export const MIRROR_COLLECTIONS = new Set([
+  'jobs',
+  'projects',
+  'projectLinks',
+  'tasks',
+  'people',
+  'accounts',
+  'memberships',
+  'jobLinks',
+  'notes',
+  'abouts',
+  'budgets',
+  'budgetLines',
+  'invoices',
+  'payments',
+  'bills',
+  'expenses',
+  'bids',
+  'bidPackages',
+  'costCodes',
+  'team',
+  'folderTemplates',
+]);
+
+const MIRROR_META_IDS = new Set(['companyName', 'companyLicense']);
+
+/** What a change to one record means for agents: their tools, skills, or workspace resources changed. */
 export function eventsFor(row: { collection?: string; id?: string }): ServerEvent[] {
   // plugins switched on or off change the tools, the records and the skills on offer
   // (and so does installing, updating or removing one)
   if ((row.collection === META && row.id === 'plugins') || row.collection === 'installedPlugins') return [{ kind: 'tools_list_changed' }, { kind: 'resources_list_changed' }];
   if (row.collection === 'skills' && row.id) return [{ kind: 'resources_list_changed' }, { kind: 'resource_updated', uri: `skill://${row.id}/SKILL.md` }];
+  if (row.collection && MIRROR_COLLECTIONS.has(row.collection)) return [{ kind: 'resources_list_changed' }];
+  if (row.collection === META && row.id && MIRROR_META_IDS.has(row.id)) return [{ kind: 'resources_list_changed' }];
   return [];
 }
 

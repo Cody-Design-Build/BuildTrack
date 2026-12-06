@@ -289,6 +289,8 @@ export interface MirrorSyncNowResult {
   written: number;
   removed: number;
   unchanged: number;
+  healed?: number;
+  healedPaths?: string[];
   workspacePath: string;
 }
 
@@ -350,6 +352,8 @@ export interface SkillsSyncSummary {
   written: number;
   unchanged: number;
   removed: number;
+  healed?: number;
+  healedSkills?: string[];
   skippedConflicts: string[];
   skills: SyncedCompanySkill[];
   syncedAt: string;

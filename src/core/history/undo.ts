@@ -136,7 +136,7 @@ export async function readRun(source: HistorySource, runId: string, db: Db, gapM
 /** Why `actor` may not undo this change ('' when they may): their own changes (in the app or through their agents), or anyone's for an owner or admin. */
 export function whyNotUndoBy(change: Pick<ChangeToUndo, 'who' | 'by' | 'records'>, actor: UndoActor): string {
   if (actor.admin) return '';
-  if (change.records.some((r) => adminOnly(keyOf(r)))) return 'Only owners and admins can undo a change to plugins.';
+  if (change.records.some((r) => adminOnly(keyOf(r)))) return 'Only owners and admins can undo a change to plugins, skills, or document templates.';
   const own = (!!actor.memberId && change.who.memberId === actor.memberId) || (!!actor.accountId && change.by === actor.accountId);
   return own ? '' : `Only the person who made a change, or an owner or admin, can undo it. ${change.who.name} made this one.`;
 }

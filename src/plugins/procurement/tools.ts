@@ -162,6 +162,7 @@ export default {
         sourceUrl: z.string().optional(),
       }),
       writes: true,
+      skill: 'tracking-procurement',
       run: async (ctx, args) => {
         refuseIf(whyNotSelection(ctx.db, args));
         const selection = buildSelection(args);
@@ -200,6 +201,7 @@ export default {
         sourceUrl: z.string().nullable().optional(),
       }),
       writes: true,
+      skill: 'tracking-procurement',
       run: async (ctx, { selectionId, ...patch }) => {
         const existing = find(ctx.db.selections, selectionId, 'selection', 'Use list_selections to find it.');
         const input = {
@@ -238,6 +240,7 @@ export default {
       description: 'Deletes a selection record. Linked orders are kept untouched.',
       input: z.object({ selectionId: z.string() }),
       writes: true,
+      skill: 'tracking-procurement',
       confirm: ({ db }, { selectionId }) => {
         const s = find(db.selections, selectionId, 'selection', 'Use list_selections to find it.');
         const job = s.jobId ? names(db).job(s.jobId) : '';
@@ -311,6 +314,7 @@ export default {
         selectionIds: z.array(z.string()).optional().describe('Selections to link to this order'),
       }),
       writes: true,
+      skill: 'tracking-procurement',
       run: async (ctx, { selectionIds, ...args }) => {
         refuseIf(whyNotOrder(ctx.db, args));
         for (const sid of selectionIds ?? []) {
@@ -352,6 +356,7 @@ export default {
         notes: z.string().optional(),
       }),
       writes: true,
+      skill: 'tracking-procurement',
       run: async (ctx, { orderId, ...patch }) => {
         const existing = find(ctx.db.orders, orderId, 'order', 'Use list_orders to find it.');
         const input = {
@@ -387,6 +392,7 @@ export default {
       description: 'Deletes a supplier order and cleanly removes its id from any linked selections.',
       input: z.object({ orderId: z.string() }),
       writes: true,
+      skill: 'tracking-procurement',
       confirm: ({ db }, { orderId }) => {
         const o = find(db.orders, orderId, 'order', 'Use list_orders to find it.');
         const linked = selectionsForOrder(db, orderId).length;
@@ -412,6 +418,7 @@ export default {
         action: z.enum(['add', 'remove']).default('add'),
       }),
       writes: true,
+      skill: 'tracking-procurement',
       run: async (ctx, { selectionId, orderId, action }) => {
         find(ctx.db.selections, selectionId, 'selection', 'Use list_selections to find it.');
         if (action === 'add') {

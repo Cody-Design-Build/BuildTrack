@@ -132,6 +132,7 @@ const tools = [
       parts: z.array(PART).optional(),
     }),
     writes: true,
+    skill: 'assembling-packages',
     run: async (ctx, a) => {
       const pctx = pctxOf(ctx);
       let jobId = a.jobId;
@@ -193,6 +194,7 @@ const tools = [
     description: 'Adds one part to the end of a draft package: {"document": "this" | {"kind", "id"}}, {"page"}, {"data"}, {"title", "text"} or {"fileId"}.',
     input: z.object({ packageId: z.string(), part: PART }),
     writes: true,
+    skill: 'assembling-packages',
     run: async (ctx, { packageId, part }) => {
       const pctx = pctxOf(ctx);
       refuseIf(whyNotEditPackage(ctx.db, packageId));
@@ -212,6 +214,7 @@ const tools = [
     description: 'Moves a part to a new 1-based position (1 is first) in its draft package.',
     input: z.object({ partId: z.string(), position: z.number().int().min(1).describe('1-based position (1 is first)') }),
     writes: true,
+    skill: 'assembling-packages',
     run: async (ctx, { partId, position }) => {
       refuseIf(whyNotMovePart(ctx.db, partId, position - 1));
       const pkg = ctx.db.packages.find((p) => p.id === ctx.db.packageParts.find((x) => x.id === partId)!.packageId)!;
@@ -227,6 +230,7 @@ const tools = [
     description: 'Removes a part from a draft package.',
     input: z.object({ partId: z.string() }),
     writes: true,
+    skill: 'assembling-packages',
     run: async (ctx, { partId }) => {
       refuseIf(whyNotRemovePart(ctx.db, partId));
       const part = ctx.db.packageParts.find((p) => p.id === partId)!;
@@ -245,6 +249,7 @@ const tools = [
     description: 'Adds a one-off Markdown page (e.g. a cover note) to a draft package. Merge fields like {{customer.name}} work. Pass position: 1 to place it first.',
     input: z.object({ packageId: z.string(), title: z.string().min(1).max(200), text: z.string().min(1).max(20000), position: z.number().int().min(1).optional() }),
     writes: true,
+    skill: 'assembling-packages',
     run: async (ctx, { packageId, title, text, position }) => {
       const pctx = pctxOf(ctx);
       refuseIf(whyNotEditPackage(ctx.db, packageId));
@@ -268,6 +273,7 @@ const tools = [
     description: "Locks a draft package, freezes a snapshot and each recipient's PDF, and moves its draft documents to Sent / Out for bid in one change. Does not email anyone. Asks first.",
     input: z.object({ packageId: z.string() }),
     writes: true,
+    skill: 'assembling-packages',
     confirm: (ctx, { packageId }) => {
       const pctx = pctxOf(ctx);
       const pkg = find(ctx.db.packages, packageId, 'package', 'Use list_packages to find it.');

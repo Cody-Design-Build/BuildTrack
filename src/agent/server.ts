@@ -2,18 +2,19 @@
 // for the company, and the company's skills (the MCP skills extension). Built fresh for every
 // request from the company's data, so what an agent sees always matches the company's plugins,
 // skills and BuildTrack version, with nothing to reinstall when any of them change.
-import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse, type CallToolResult, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
+import { CLIENT_CAPABILITIES_META_KEY, McpServer, ResourceNotFoundError, ResourceTemplate, inputRequired, inputResponse, type CallToolResult, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { readRequestScopeFrom, type RequestScope } from '../session';
 import type { ChangeContext } from '../core/history/types';
 import { SkillsExtension, skillEntry, type SkillSource } from '@modelcontextprotocol/server/ext/skills';
+import { renderMirror } from '../mirror/render';
 import { agentSkills, skillMarkdown } from '../skills';
 import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
 import { settingsTools } from './settings';
 import { defineTool, type AgentContext, type AgentTool } from './sdk';
-import { skillContentHash, type SkillGate } from './skill-gate';
+import { skillContentHash, verifySkillHash, type SkillGate } from './skill-gate';
 
 // Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
 // compared with the budget). Each tool call runs in its own scope with the request's answers, so
@@ -29,7 +30,7 @@ const inScope = <T>(ctx: AgentContext, call: ToolCall, fn: () => T): T => reques
  * What the client says about its calls, from request headers (http.ts): the CLI's label for a run,
  * and that a confirmation was answered by a flag (`--yes`) rather than in a form or by the agent.
  */
-export type ClientSays = { label?: string; yesByFlag?: boolean };
+export type ClientSays = { label?: string; yesByFlag?: boolean; skillHashes?: Record<string, string> };
 
 /** The tool call being served, for its saves' history context ({} outside one). */
 export const toolCall = (): ToolCall => requests.getStore()?.call ?? {};
@@ -123,7 +124,9 @@ function ackSkillTool(gate: SkillGate, sessionId: string): AgentTool {
 
 /**
  * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
- * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
+ * `confirmed` is the server's; `reason` is added by the server unless the tool declares its own
+ * `reason` field (e.g. `propose_skill`), in which case `reason` is both recorded in history and
+ * passed to the tool.
  */
 export function runTool(
   ctx: AgentContext,
@@ -135,18 +138,30 @@ export function runTool(
 ): Promise<CallToolResult | InputRequiredResult> {
   const { confirmed: _, ...rest } = args;
   const { reason, ...own } = rest;
+  const keepsReason = 'reason' in tool.input.shape;
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
-      if (gate && tool.writes) {
-        const refusal = gate.gate.whyNotCall(gate.sessionId, tool.name, (name) => liveSkillHash(ctx, name));
-        if (refusal) return failure(refusal);
+      if (tool.writes) {
+        if (gate) {
+          const refusal = gate.gate.whyNotCall(
+            gate.sessionId,
+            tool.name,
+            (name) => liveSkillHash(ctx, name),
+            tool.skill,
+            says.skillHashes,
+          );
+          if (refusal) return failure(refusal);
+        } else if (tool.skill && says.skillHashes && Object.prototype.hasOwnProperty.call(says.skillHashes, tool.skill)) {
+          const refusal = verifySkillHash(tool.skill, says.skillHashes[tool.skill], liveSkillHash(ctx, tool.skill));
+          if (refusal) return failure(refusal);
+        }
       }
       const asked = await confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;
       // the flag only says how a yes that was in fact given came about
       if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;
-      const out = await tool.run(ctx, (tool.writes ? own : rest) as never);
+      const out = await tool.run(ctx, (tool.writes && !keepsReason ? own : rest) as never);
       if (
         gate &&
         tool.name === 'read_skill' &&
@@ -191,11 +206,92 @@ function skillSource(ctx: AgentContext, gate?: GateSession): SkillSource {
 function inputOf(tool: AgentTool) {
   let input = tool.input;
   if (tool.confirm) input = input.extend({ confirmed: z.boolean().optional().describe('Only after the person has agreed to the change you showed them') });
-  if (tool.writes) input = input.extend({ reason: z.string().max(500).optional().describe('Why, in a few words; shown in history') });
+  if (tool.writes && !('reason' in input.shape)) input = input.extend({ reason: z.string().max(500).optional().describe('Why, in a few words; shown in history') });
   return input;
 }
 
 const LOCAL_SKILL_TOOL_NAMES = new Set(['list_skills', 'read_skill']);
+const WORKSPACE_URI_PREFIX = 'buildtrack://workspace/';
+const WORKSPACE_SKILL_RE = /^_shared\/skills\/([^/]+)\/SKILL\.md$/;
+
+function workspaceResourceDescription(relPath: string): string {
+  if (relPath === 'AGENTS.md' || relPath === 'CLAUDE.md' || relPath === 'GEMINI.md') return 'Workspace entry guide for AI agents';
+  if (relPath === 'CONTEXT.md') return 'ICM workspace map and navigation index';
+  if (relPath === '_shared/CONTEXT.md') return 'Shared company context and skills overview';
+  if (relPath === '_shared/company.md') return 'Company profile, team roster, cost codes, and folder templates';
+  if (relPath === '_shared/skills/_index.md') return 'Index of active company skills';
+  const skillMatch = WORKSPACE_SKILL_RE.exec(relPath);
+  if (skillMatch) return `Company skill: ${skillMatch[1]}`;
+  if (relPath === '_templates/CONTEXT.md') return 'Multi-stage workflow templates overview';
+  if (relPath === '_templates/_index.md') return 'Index of active workflow templates';
+  if (relPath.startsWith('_templates/')) return 'ICM workflow template document';
+  if (relPath === '_tools/README.md') return 'Local mirror helper tools guide';
+  if (relPath === 'jobs/_index.md') return 'Index of company jobs';
+  if (relPath.endsWith('/job.md')) return 'Job overview, contacts, and About summary';
+  if (relPath.endsWith('/money.md')) return 'Job budgets, billing, payables, and cost summary';
+  if (relPath.endsWith('/log.md')) return 'Job activity and notes log';
+  if (relPath.startsWith('jobs/') && relPath.includes('/projects/')) return 'Job project overview, tasks, and notes';
+  if (relPath === 'projects/_index.md') return 'Index of company projects';
+  if (relPath.startsWith('projects/')) return 'Standalone project overview, tasks, and notes';
+  const [topDir, subPath] = relPath.split('/');
+  if (topDir === 'contacts') return subPath === '_index.md' ? 'Index of people and accounts' : 'Contact profile, linked jobs, projects, and notes';
+  return `BuildTrack workspace file: ${relPath}`;
+}
+
+function registerWorkspaceResources(server: McpServer, ctx: AgentContext, gate?: GateSession): void {
+  let cached: Map<string, string> | undefined;
+  const workspaceFiles = (): Map<string, string> => {
+    if (!cached) {
+      cached = new Map<string, string>();
+      for (const [relPath, content] of renderMirror(ctx.db, ctx.plugins)) {
+        if (!relPath.endsWith('.md')) continue;
+        cached.set(relPath, content);
+      }
+    }
+    return cached;
+  };
+
+  server.registerResource(
+    'buildtrack-workspace',
+    new ResourceTemplate(`${WORKSPACE_URI_PREFIX}{+path}`, {
+      list: async () => ({
+        resources: [...workspaceFiles().keys()].map((relPath) => ({
+          uri: `${WORKSPACE_URI_PREFIX}${relPath}`,
+          name: relPath,
+          description: workspaceResourceDescription(relPath),
+          mimeType: 'text/markdown',
+        })),
+      }),
+    }),
+    {
+      title: 'BuildTrack ICM Workspace',
+      description: 'Read-only Markdown projection of company context, skills, workflow templates, jobs, projects, and contacts.',
+      mimeType: 'text/markdown',
+    },
+    async (uri) => {
+      let relPath = '';
+      if (uri.href.startsWith(WORKSPACE_URI_PREFIX)) {
+        try {
+          relPath = decodeURIComponent(uri.href.slice(WORKSPACE_URI_PREFIX.length));
+        } catch {
+          throw new ResourceNotFoundError(uri.href);
+        }
+      }
+      const text = relPath ? workspaceFiles().get(relPath) : undefined;
+      if (text === undefined) throw new ResourceNotFoundError(uri.href);
+      if (gate) {
+        const skillMatch = WORKSPACE_SKILL_RE.exec(relPath);
+        if (skillMatch) {
+          const liveHash = liveSkillHash(ctx, skillMatch[1]);
+          if (liveHash) gate.gate.markRead(gate.sessionId, skillMatch[1], liveHash);
+        }
+      }
+      return {
+        contents: [{ uri: uri.href, mimeType: 'text/markdown', text }],
+      };
+    },
+  );
+}
 
 export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: BuildServerOptions): McpServer {
   const server = new McpServer(
@@ -224,5 +320,6 @@ export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: Bui
     );
   }
   new SkillsExtension({ source: skillSource(ctx, gate) }).attach(server);
+  if (!opts?.localOnly) registerWorkspaceResources(server, ctx, gate);
   return server;
 }

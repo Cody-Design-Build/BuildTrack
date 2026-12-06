@@ -78,6 +78,8 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 - **A new tool or skill** in BuildTrack reaches every connected agent as soon as it's deployed. Nobody reinstalls anything.
 - **A skill changed** in the app or by an agent is what every agent in the company reads next.
 
+Hosted `/mcp` also projects the company's read-only ICM Markdown workspace (`AGENTS.md`, `CONTEXT.md`, `_shared/`, `_templates/`, `jobs/`, `projects/`, `contacts/`) as MCP resources under `buildtrack://workspace/<path>` (excluding local `_tools/*.mjs` scripts), so remote agents and virtual mounts see the same tree without duplicating render logic and receive `resources_list_changed` notifications when mirrored records change. Agents propose skill updates through `propose_skill` for owners or admins to approve in **Settings → Agents** rather than writing live skills directly. Domain write tools declare their governing skill, and clients can pass `X-BuildTrack-Skill-Hashes` (or use `SkillGate` + `ack_skill` in sessioned servers) so stale local skill copies are refused before mutating data.
+
 ### Tools
 
 | From | Reads | Changes |

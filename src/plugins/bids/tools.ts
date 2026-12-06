@@ -68,6 +68,7 @@ export default {
         budgetLineIds: z.array(z.string()).optional().describe('Budget lines to copy in as items'),
       }),
       writes: true,
+      skill: 'bid-leveling',
       run: async (ctx, a) => {
         findJob(ctx.db, a.jobId);
         if (a.costCodeId) checkCostCode(ctx.db, a.costCodeId);
@@ -88,6 +89,7 @@ export default {
       description: "Adds subcontractors (accounts) to an open package's invite list. Doesn't email anyone: send the bid request yourself, then mark_bids_sent.",
       input: z.object({ packageId: z.string(), vendorIds: z.array(z.string()).min(1) }),
       writes: true,
+      skill: 'bid-leveling',
       run: async (ctx, { packageId, vendorIds }) => {
         find(ctx.db.bidPackages, packageId, 'bid package');
         vendorIds.forEach((v) => checkParty(ctx.db, v, 'vendor'));
@@ -104,6 +106,7 @@ export default {
       description: 'Records that the bid request was sent to these invited subcontractors (all not yet sent, if bidIds is left out). The package becomes Out for bid. It does not send email.',
       input: z.object({ packageId: z.string(), bidIds: z.array(z.string()).optional(), date: z.string().optional().describe('yyyy-mm-dd (default today)') }),
       writes: true,
+      skill: 'bid-leveling',
       run: async (ctx, { packageId, bidIds, date }) => {
         find(ctx.db.bidPackages, packageId, 'bid package');
         const ids = bidIds ?? packageBids(ctx.db, packageId).filter((b) => b.status === 'Invited' && !b.invited).map((b) => b.id);
@@ -129,6 +132,7 @@ export default {
         received: z.string().optional().describe('yyyy-mm-dd (default today)'),
       }),
       writes: true,
+      skill: 'bid-leveling',
       run: async (ctx, a) => {
         const b = bidOf(ctx.db, a.bidId);
         const bid = {
@@ -148,6 +152,7 @@ export default {
       description: 'Records that a subcontractor declined to bid.',
       input: z.object({ bidId: z.string() }),
       writes: true,
+      skill: 'bid-leveling',
       run: async (ctx, { bidId }) => {
         const b = bidOf(ctx.db, bidId);
         refuseIf(whyNotDecline(ctx.db, bidId));
@@ -163,6 +168,7 @@ export default {
       description: "Awards a subcontractor's bid: it becomes committed cost in job costing and a draft bill is created for it. Optionally marks the other priced bids Not selected.",
       input: z.object({ bidId: z.string(), othersNotSelected: z.boolean().default(true) }),
       writes: true,
+      skill: 'bid-leveling',
       confirm: ({ db }, { bidId, othersNotSelected }) => {
         const b = bidOf(db, bidId);
         const p = find(db.bidPackages, b.packageId, 'bid package');
