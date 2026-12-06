@@ -1,6 +1,3 @@
-// Pure generator for cross-platform read-only `_tools/` helper shims in the BuildTrack mirror.
-// Zero Node fs or React imports so this module bundles cleanly in browser, server, CLI, and Electron.
-
 const README_MD = [
   '# Mirror Workspace Tools',
   '',
@@ -42,8 +39,6 @@ const README_MD = [
 ].join('\n');
 
 const SEARCH_MJS = `#!/usr/bin/env node
-// Fast local case-insensitive literal substring search across BuildTrack mirror files.
-// Standard library only, zero network calls, prints workspace-relative POSIX paths.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -192,9 +187,6 @@ main();
 `;
 
 const BT_MJS = `#!/usr/bin/env node
-// Cross-platform BuildTrack MCP shim for mirrored ICM workspaces.
-// Standard library only: reads skill_hash frontmatter from _shared/skills/*/SKILL.md,
-// attaches X-BuildTrack-Skill-Hashes, and calls MCP over Streamable HTTP JSON-RPC.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -305,7 +297,7 @@ function parseSseMessages(rawText) {
         messages.push(parsed);
       }
     } catch {
-      // ignore non-JSON keepalive or comment frames
+      /* ignore non-JSON SSE data payloads */
     }
   }
   return messages;
@@ -379,7 +371,7 @@ function createRpcClient(url, token, skillHashHeader) {
       try {
         await res.text();
       } catch {
-        // ignore body drain errors for notifications
+        /* ignore body drain errors */
       }
     }
   }
@@ -483,7 +475,6 @@ main().catch((err) => {
 });
 `;
 
-/** Renders the read-only `_tools/` scripts and README for the BuildTrack mirror workspace. */
 export function renderMirrorTools(): Map<string, string> {
   return new Map<string, string>([
     ['_tools/README.md', README_MD],

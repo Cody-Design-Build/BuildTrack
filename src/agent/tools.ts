@@ -1,6 +1,3 @@
-// BuildTrack's own agent tools, on whatever plugins are on: an overview, reading any record the
-// company's plugins own, search, document data and PDFs, and the company's skills (read-only for
-// agents; changes are proposed via propose_skill for an owner or admin to review).
 import { z } from 'zod';
 import type { Db } from '../data';
 import { agentSkills, companySkills, proposeSkill, skillMarkdown, SKILL_LIMITS } from '../skills';

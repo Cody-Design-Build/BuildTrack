@@ -1,17 +1,14 @@
-// Safe, manifest-tracked sync of company-governed BuildTrack skills into ~/.agents/skills/.
-// Only creates, updates, and removes skill folders tracked in .buildtrack-managed.json —
-// never overwrites, chmods, or deletes a user's personal skills.
-// Managed SKILL.md files are written OS read-only (0o444) and auto-healed if modified on disk.
 import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
+  type Stats,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -58,11 +55,24 @@ function sha256Hex(data: string | Buffer): string {
   return createHash('sha256').update(data).digest('hex');
 }
 
+function lstatOrNull(filePath: string): Stats | null {
+  try {
+    return lstatSync(filePath);
+  } catch (err) {
+    const code = errCode(err);
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw err;
+  }
+}
+
 function makeWritableIfExists(filePath: string): void {
+  const st = lstatOrNull(filePath);
+  if (!st || st.isSymbolicLink()) return;
   try {
     chmodSync(filePath, WRITABLE_MODE);
   } catch (err) {
-    if (errCode(err) !== 'ENOENT') throw err;
+    const code = errCode(err);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
   }
 }
 
@@ -138,11 +148,16 @@ function readManifest(skillsDir: string): ManagedManifest | null {
 }
 
 function isOwnedByBuildTrack(skillDirPath: string): boolean {
+  const dirStat = lstatOrNull(skillDirPath);
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
   const mdPath = join(skillDirPath, 'SKILL.md');
-  if (!existsSync(mdPath)) return false;
+  const mdStat = lstatOrNull(mdPath);
+  if (!mdStat || mdStat.isSymbolicLink() || !mdStat.isFile()) return false;
   try {
-    const head = readFileSync(mdPath, 'utf8').slice(0, 512);
-    return head.includes(MANAGED_MARKER);
+    const text = readFileSync(mdPath, 'utf8');
+    const fmMatch = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+    if (!fmMatch) return false;
+    return fmMatch[1].split(/\r?\n/).some((line) => line.trim() === MANAGED_MARKER);
   } catch {
     return false;
   }
@@ -184,22 +199,42 @@ export function syncCompanySkillsToDir(
     const expectedDiskHash = sha256Hex(content);
 
     const previouslyManaged = Object.prototype.hasOwnProperty.call(prevSkills, dirName);
-    if (existsSync(dirPath) && !previouslyManaged && !isOwnedByBuildTrack(dirPath)) {
-      skippedConflicts.push(dirName);
-      continue;
+    const dirStat = lstatOrNull(dirPath);
+    if (dirStat) {
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        skippedConflicts.push(dirName);
+        continue;
+      }
+      const mdStat = lstatOrNull(mdPath);
+      if (mdStat && (mdStat.isSymbolicLink() || !mdStat.isFile())) {
+        skippedConflicts.push(dirName);
+        continue;
+      }
+      if (!previouslyManaged && !isOwnedByBuildTrack(dirPath)) {
+        skippedConflicts.push(dirName);
+        continue;
+      }
     }
 
     nextSkills[dirName] = { name: skill.name, hash };
     synced.push({ name: skill.name, dirName, hash, path: mdPath });
 
-    if (previouslyManaged && sameCompany && prevSkills[dirName]?.hash === hash && existsSync(mdPath)) {
+    const existingMdStat = lstatOrNull(mdPath);
+    if (
+      previouslyManaged &&
+      sameCompany &&
+      prevSkills[dirName]?.hash === hash &&
+      existingMdStat &&
+      !existingMdStat.isSymbolicLink() &&
+      existingMdStat.isFile()
+    ) {
       const diskHash = sha256Hex(readFileSync(mdPath));
       if (diskHash !== expectedDiskHash) {
         atomicWrite(mdPath, content, true);
         healed++;
         healedSkills.push(skill.name);
       } else {
-        if ((statSync(mdPath).mode & 0o222) !== 0) {
+        if ((existingMdStat.mode & 0o222) !== 0) {
           chmodSync(mdPath, READ_ONLY_MODE);
         }
         unchanged++;
@@ -214,7 +249,7 @@ export function syncCompanySkillsToDir(
   for (const prevDirName of Object.keys(prevSkills)) {
     if (Object.prototype.hasOwnProperty.call(nextSkills, prevDirName)) continue;
     const dirPath = join(root, prevDirName);
-    if (existsSync(dirPath) && isOwnedByBuildTrack(dirPath)) {
+    if (isOwnedByBuildTrack(dirPath)) {
       makeWritableIfExists(join(dirPath, 'SKILL.md'));
       rmSync(dirPath, { recursive: true, force: true });
       removed++;

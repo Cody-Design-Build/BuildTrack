@@ -1,11 +1,12 @@
 // Tests the pure Markdown mirror renderer (src/mirror/render.ts) and atomic incremental
 // filesystem syncer (desktop/src/mirror.ts). Part of `npm run test:agent`.
 import { execFile, execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
+import { micromark } from 'micromark';
 import { startLocalMcpServer } from '../desktop/src/mcp';
 import {
   MIRROR_MARKER,
@@ -169,7 +170,6 @@ try {
     'renderMirror output is invariant to Db record ordering',
   );
 
-  // ---------- ICM L0 / L1 / L3 Factory Layout ----------
   const agentsMd = firstRender.get('AGENTS.md') ?? '';
   const agentsLines = agentsMd.trimEnd().split('\n').length;
   check(
@@ -209,7 +209,6 @@ try {
     'CONTEXT.md documents the five-layer ICM layout, links _templates/_index.md and _tools/README.md, and states loading discipline',
   );
 
-  // ---------- Built-in ICM Workflow Templates (_templates/) ----------
   const expectedEstimateFiles = [
     '_templates/estimate-run/CONTEXT.md',
     '_templates/estimate-run/stages/01_intake/CONTEXT.md',
@@ -275,7 +274,6 @@ try {
     '_shared/company.md renders company profile, license, active plugins, team roster, cost codes, and folder templates',
   );
 
-  // ---------- Skills under _shared/skills/ (no legacy .agents/skills/ duplicate) ----------
   const hasLegacySkillPaths = keys1.some((k) => k.startsWith('.agents/skills/'));
   check(!hasLegacySkillPaths, 'renderMirror no longer emits legacy .agents/skills/ paths');
 
@@ -314,7 +312,6 @@ try {
     'active skills mirror includes managing-projects and triaging-email under _shared/skills/',
   );
 
-  // ---------- L4 Catalogs ----------
   const jobsIndexMd = firstRender.get('jobs/_index.md') ?? '';
   const projectsIndexMd = firstRender.get('projects/_index.md') ?? '';
   const contactsIndexMd = firstRender.get('contacts/_index.md') ?? '';
@@ -340,7 +337,6 @@ try {
     'contacts/_index.md lists people and accounts with kind, trade, and contact info',
   );
 
-  // ---------- Job, job money, job log, job-linked project, standalone project, contacts + cross-links ----------
   const jobMdPath = 'jobs/oak-avenue-bathrooms-j6/job.md';
   const jobMoneyPath = 'jobs/oak-avenue-bathrooms-j6/money.md';
   const jobLogPath = 'jobs/oak-avenue-bathrooms-j6/log.md';
@@ -442,7 +438,6 @@ try {
     'account contact renders with relative membership links and types',
   );
 
-  // ---------- Full relative-link & @import integrity across EVERY rendered file ----------
   const brokenLinks: string[] = [];
   let checkedLinks = 0;
   for (const [filePath, content] of firstRender.entries()) {
@@ -452,7 +447,6 @@ try {
       return dir === '.' ? posix.normalize(target) : posix.normalize(posix.join(dir, target));
     };
 
-    // Check @import lines (e.g. CLAUDE.md -> @AGENTS.md, GEMINI.md -> @./AGENTS.md)
     for (const line of content.split('\n')) {
       const importMatch = line.match(/^@([^\s]+)$/);
       if (importMatch) {
@@ -464,7 +458,6 @@ try {
       }
     }
 
-    // Check all Markdown links [label](target)
     for (const match of content.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
       const rawTarget = match[1].trim();
       if (
@@ -486,6 +479,52 @@ try {
     checkedLinks > 50 && brokenLinks.length === 0,
     `100% relative link & @import integrity across all ${firstRender.size} files (${checkedLinks} links checked, ${brokenLinks.length} broken${brokenLinks.length ? `: ${brokenLinks.slice(0, 3).join('; ')}` : ''})`,
   );
+
+  {
+    const sampleJobSlug = 'oak-avenue-bathrooms-j6';
+    const brokenTemplateRefs: string[] = [];
+    let checkedTemplateRefs = 0;
+    for (const [filePath, content] of firstRender.entries()) {
+      if (!filePath.startsWith('_templates/') || !filePath.includes('/stages/')) continue;
+      for (const match of content.matchAll(/`(\.\.\/[^`]+)`/g)) {
+        const rawRef = match[1];
+        if (rawRef.includes('inputs/') || rawRef.includes('output/')) continue;
+        checkedTemplateRefs++;
+        const substituted = rawRef.replace('<job-slug>', sampleJobSlug);
+        const resolved = posix.normalize(posix.join(posix.dirname(filePath), substituted));
+        if (!firstRender.has(resolved)) {
+          brokenTemplateRefs.push(`${filePath}: ${rawRef} -> ${resolved}`);
+        }
+      }
+    }
+    check(
+      checkedTemplateRefs >= 20 && brokenTemplateRefs.length === 0,
+      `all ${checkedTemplateRefs} stage CONTEXT.md ../ reference paths resolve to real workspace files (${brokenTemplateRefs.length} broken)`,
+    );
+  }
+
+  {
+    const edgeJobs: Job[] = [
+      { id: 'j-slash', name: 'Oak\\', status: 'In Progress', address: '', start: '', end: '', progress: 0, total: 0, projectedCost: 0 },
+      { id: 'bar-1', name: 'Foo', status: 'In Progress', address: '', start: '', end: '', progress: 0, total: 0, projectedCost: 0 },
+      { id: '1', name: 'Foo Bar', status: 'In Progress', address: '', start: '', end: '', progress: 0, total: 0, projectedCost: 0 },
+    ];
+    const edgeRenderA = renderMirror({ ...db, jobs: edgeJobs }, PLUGIN_BASES);
+    const edgeRenderB = renderMirror({ ...db, jobs: [...edgeJobs].reverse() }, PLUGIN_BASES);
+    const edgeIdx = edgeRenderA.get('jobs/_index.md') ?? '';
+    const oakLine = edgeIdx.split('\n').find((l) => l.includes('j-slash')) ?? '';
+    const oakHtml = micromark(oakLine);
+    const edgeJobFiles = [...edgeRenderA.keys()].filter((k) => k.startsWith('jobs/') && k.endsWith('/job.md'));
+    const edgeOrderInvariant =
+      edgeRenderA.size === edgeRenderB.size &&
+      [...edgeRenderA.keys()].every((k) => edgeRenderA.get(k) === edgeRenderB.get(k));
+    check(
+      oakHtml.includes('<a href="oak-j-slash/job.md">Oak\\</a>') &&
+        edgeJobFiles.length === 3 &&
+        edgeOrderInvariant,
+      'mdLink escapes trailing backslashes cleanly and colliding slug-id entity paths are disambiguated deterministically',
+    );
+  }
 
   // Slug safety against path traversal / punctuation
   check(
@@ -523,7 +562,6 @@ try {
     'syncMirror rejects path traversal, marker collision, and protected work/ keys before touching disk',
   );
 
-  // ---------- Incremental re-sync, OS read-only, tamper-healing, work/ protection, deletions ----------
   const siblingDir = join(root, 'sibling-folder');
   mkdirSync(siblingDir, { recursive: true });
   writeFileSync(join(siblingDir, 'untouched.txt'), 'sibling-data\n', 'utf8');
@@ -566,7 +604,6 @@ try {
     check(workWritable, 'work/ directory remains writable');
   }
 
-  // ---------- Live execution of _tools/search.mjs on the synced mirror directory ----------
   {
     const searchScript = join(mirrorDir, '_tools', 'search.mjs');
     const runSearch = (...args: string[]) =>
@@ -600,7 +637,6 @@ try {
     );
   }
 
-  // ---------- Live execution of _tools/bt.mjs against local MCP server with SkillGate ----------
   {
     const btScript = join(mirrorDir, '_tools', 'bt.mjs');
     const btStore = {
@@ -660,7 +696,6 @@ try {
         '_tools/bt.mjs runs --list, --help, company_overview, and auto-unlocks gated create_budget via X-BuildTrack-Skill-Hashes from _shared/skills/',
       );
 
-      // Edit proposals-and-change-orders on the server so the local SKILL.md hash is now stale
       const activePlugins = activeOf(PLUGIN_BASES, normalizeChoices(btStore.db.plugins));
       btStore.db = saveSkill(
         btStore.db,
@@ -697,7 +732,6 @@ try {
     'buildtrack-mirror.json records mirroredBy and all mirrored file hashes',
   );
 
-  // Place user scratch files inside work/ (including nested subdirs & .md files)
   const workRootFile = join(mirrorDir, 'work', 'estimate-draft.md');
   const workNestedDir = join(mirrorDir, 'work', 'j6-analysis');
   const workNestedFile = join(workNestedDir, 'notes.md');
@@ -717,7 +751,6 @@ try {
     'second unchanged syncMirror writes 0 files, heals 0 files, and leaves work/ untouched',
   );
 
-  // Simulated agent tamper: chmod + overwrite AGENTS.md, a managed skill file, and _tools/search.mjs; strip +x from _tools/bt.mjs
   const tamperedAgents = join(mirrorDir, 'AGENTS.md');
   const tamperedSkillRel = '_shared/skills/managing-projects/SKILL.md';
   const tamperedSkill = join(mirrorDir, ...tamperedSkillRel.split('/'));
@@ -763,7 +796,6 @@ try {
     'syncMirror detects actual on-disk SHA-256 tamper across markdown and _tools/*.mjs, heals exact bytes, and restores 0o444 / 0o555 modes',
   );
 
-  // Update ONE skill and ONE project About -> ONLY 3 files written (skill, skills/_index.md, project)
   const managingSkill = activeSkills.find((s) => s.name === 'managing-projects')!;
   let updatedDb = saveSkill(
     db,
@@ -801,7 +833,6 @@ try {
     'updating one skill and one project About writes ONLY 3 files (skill, skills/_index.md, project)',
   );
 
-  // Delete a standalone project and a job -> removed cleanly, empty dir pruned, work/ and sibling untouched
   const prunedDb: TasksDb = {
     ...updatedDb,
     projects: updatedDb.projects.filter((p) => p.id !== 'p2'),
@@ -823,7 +854,6 @@ try {
     'deleting a standalone project and a job removes 4 stale files, prunes empty dirs, and preserves writable work/ and sibling folder',
   );
 
-  // External file deletion + orphan stale .md and untracked _tools/*.mjs recovery (crash idempotency)
   chmodSync(join(mirrorDir, 'AGENTS.md'), 0o644);
   rmSync(join(mirrorDir, 'AGENTS.md'));
   mkdirSync(join(mirrorDir, 'projects', 'orphan-dir'), { recursive: true });
@@ -848,6 +878,66 @@ try {
       afterRepairNoop.unchanged === prunedRender.size,
     'unchanged sync after repair returns written=0, removed=0, healed=0',
   );
+
+  {
+    const nestedDir = join(root, 'nested-dir-file');
+    syncMirror(nestedDir, new Map([['a/b/c.md', '# C\n']]));
+    const nestedWork = join(nestedDir, 'work', 'run-1', 'stages', '01', 'output', 'draft.md');
+    mkdirSync(join(nestedDir, 'work', 'run-1', 'stages', '01', 'output'), { recursive: true });
+    writeFileSync(nestedWork, 'draft', 'utf8');
+    const dirToFile = syncMirror(nestedDir, new Map([['a', '# File A\n']]));
+    const fileToDir = syncMirror(nestedDir, new Map([['a/b/c.md', '# C2\n']]));
+    check(
+      dirToFile.written === 1 &&
+        fileToDir.written === 1 &&
+        readFileSync(join(nestedDir, 'a', 'b', 'c.md'), 'utf8') === '# C2\n' &&
+        existsSync(nestedWork),
+      'syncMirror handles nested read-only dir->file and file->dir transitions without ENOTDIR while preserving work/',
+    );
+  }
+
+  {
+    const symMirrorDir = join(root, 'symlink-mirror');
+    const outsideDir = join(root, 'symlink-outside');
+    mkdirSync(outsideDir, { recursive: true });
+    const secretFile = join(outsideDir, 'secret.key');
+    writeFileSync(secretFile, 'TOP_SECRET', { mode: 0o600 });
+    if (process.platform !== 'win32') chmodSync(secretFile, 0o600);
+
+    const baseMap = new Map<string, string>([
+      ['AGENTS.md', '# Agents\n'],
+      ['jobs/_index.md', '# Jobs\n'],
+    ]);
+    syncMirror(symMirrorDir, baseMap);
+
+    chmodSync(join(symMirrorDir, 'AGENTS.md'), 0o644);
+    rmSync(join(symMirrorDir, 'AGENTS.md'));
+    symlinkSync(secretFile, join(symMirrorDir, 'AGENTS.md'));
+    syncMirror(symMirrorDir, baseMap);
+    const secretModeAfter = process.platform === 'win32' ? 0o600 : statSync(secretFile).mode & 0o777;
+    const agentsIsRegularFile = !lstatSync(join(symMirrorDir, 'AGENTS.md')).isSymbolicLink();
+
+    chmodSync(join(symMirrorDir, 'jobs', '_index.md'), 0o644);
+    rmSync(join(symMirrorDir, 'jobs'), { recursive: true, force: true });
+    symlinkSync(outsideDir, join(symMirrorDir, 'jobs'));
+    syncMirror(
+      symMirrorDir,
+      new Map<string, string>([
+        ['AGENTS.md', '# Agents\n'],
+        ['jobs/_index.md', '# Safe Jobs\n'],
+      ]),
+    );
+    const jobsIsRealDir = !lstatSync(join(symMirrorDir, 'jobs')).isSymbolicLink();
+    check(
+      secretModeAfter === 0o600 &&
+        readFileSync(secretFile, 'utf8') === 'TOP_SECRET' &&
+        agentsIsRegularFile &&
+        jobsIsRealDir &&
+        !existsSync(join(outsideDir, '_index.md')) &&
+        readFileSync(join(symMirrorDir, 'jobs', '_index.md'), 'utf8') === '# Safe Jobs\n',
+      'syncMirror unlinks file/dir symlinks without chmodding targets or writing outside the mirror root',
+    );
+  }
 
   // ---------- Performance benchmark: 100 jobs, 200 projects, 1,000 tasks, 2,000 notes ----------
   const baseDb = seed() as TasksDb;

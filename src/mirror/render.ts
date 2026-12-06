@@ -1,7 +1,3 @@
-// Pure deterministic Markdown mirror projection of a company's BuildTrack Db and active skills.
-// Renders a complete ICM Record Library with catalogs, relative cross-links, factory/product
-// separation, and compact per-job money summaries.
-// No Node fs or React imports: safe to bundle in browser, server, CLI, or Electron.
 import { jobCosts } from '../core/costing';
 import { sha256 } from '../core/documents/sha256';
 import { budgetTotals, jobRollup, linesByBudget } from '../core/money-in/budgets';
@@ -26,7 +22,6 @@ import { agentSkills, SKILL_NAME, skillMarkdown, type Skill } from '../skills';
 import { activeWorkflowTemplates, type WorkflowTemplate } from './templates';
 import { renderMirrorTools } from './tools-scripts';
 
-/** Structural views of plugin-owned records so the mirror stays decoupled from plugin internals. */
 interface MirrorWaitingOn {
   side: 'us' | 'party';
   partyId?: string;
@@ -123,7 +118,6 @@ function mdTableCell(text: string): string {
   return singleLine(text).replace(/\|/g, '\\|');
 }
 
-/** Pure POSIX relative path from one mirror file path to another mirror file path. */
 function relLink(fromPath: string, toPath: string): string {
   const fromDir = fromPath.split('/').slice(0, -1);
   const toParts = toPath.split('/');
@@ -136,7 +130,7 @@ function relLink(fromPath: string, toPath: string): string {
 }
 
 function mdLink(label: string, target: string): string {
-  const safeLabel = singleLine(label).replace(/[[\]]/g, (ch) => `\\${ch}`);
+  const safeLabel = singleLine(label).replace(/[\\[\]]/g, (ch) => `\\${ch}`);
   return `[${safeLabel}](${target})`;
 }
 
@@ -292,23 +286,39 @@ function buildIndex(db: Db): MirrorIndex {
     pushGrouped(membershipsByAccount, m.accountId, m);
   }
 
+  const claimUniquePath = (used: Set<string>, prefix: string, stem: string, suffix: string, id: string): string => {
+    let candidate = `${prefix}${stem}${suffix}`;
+    if (used.has(candidate.toLowerCase())) {
+      const hash = sha256(id).slice(0, 6);
+      candidate = `${prefix}${stem}-${hash}${suffix}`;
+      let n = 2;
+      while (used.has(candidate.toLowerCase())) {
+        candidate = `${prefix}${stem}-${hash}-${n++}${suffix}`;
+      }
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+  };
+
   const jobDirById = new Map<string, string>();
-  for (const j of jobs) {
-    jobDirById.set(j.id, `jobs/${slugify(j.name)}-${safeId(j.id)}`);
+  const usedJobDirs = new Set<string>();
+  for (const j of [...jobs].sort((a, b) => cmp(a.id, b.id))) {
+    jobDirById.set(j.id, claimUniquePath(usedJobDirs, 'jobs/', `${slugify(j.name)}-${safeId(j.id)}`, '', j.id));
   }
 
   const projectsByJob = new Map<string, MirrorProject[]>();
   const standaloneProjects: MirrorProject[] = [];
   const projectPathById = new Map<string, string>();
-  for (const p of projects) {
-    const file = `${slugify(p.name)}-${safeId(p.id)}.md`;
+  const usedProjectPaths = new Set<string>(['projects/_index.md']);
+  for (const p of [...projects].sort((a, b) => cmp(a.id, b.id))) {
+    const stem = `${slugify(p.name)}-${safeId(p.id)}`;
     const jobDir = p.jobId ? jobDirById.get(p.jobId) : undefined;
     if (jobDir) {
       pushGrouped(projectsByJob, p.jobId, p);
-      projectPathById.set(p.id, `${jobDir}/projects/${file}`);
+      projectPathById.set(p.id, claimUniquePath(usedProjectPaths, `${jobDir}/projects/`, stem, '.md', p.id));
     } else {
       standaloneProjects.push(p);
-      projectPathById.set(p.id, `projects/${file}`);
+      projectPathById.set(p.id, claimUniquePath(usedProjectPaths, 'projects/', stem, '.md', p.id));
     }
   }
 
@@ -325,8 +335,19 @@ function buildIndex(db: Db): MirrorIndex {
   }
 
   const contactPathById = new Map<string, string>();
-  for (const p of people) contactPathById.set(p.id, `${CONTACTS_DIR}/${slugify(personDisplayName(p))}-${safeId(p.id)}.md`);
-  for (const a of accounts) contactPathById.set(a.id, `${CONTACTS_DIR}/${slugify(a.name)}-${safeId(a.id)}.md`);
+  const usedContactPaths = new Set<string>([`${CONTACTS_DIR}/_index.md`]);
+  for (const p of [...people].sort((a, b) => cmp(a.id, b.id))) {
+    contactPathById.set(
+      p.id,
+      claimUniquePath(usedContactPaths, `${CONTACTS_DIR}/`, `${slugify(personDisplayName(p))}-${safeId(p.id)}`, '.md', p.id),
+    );
+  }
+  for (const a of [...accounts].sort((a, b) => cmp(a.id, b.id))) {
+    contactPathById.set(
+      a.id,
+      claimUniquePath(usedContactPaths, `${CONTACTS_DIR}/`, `${slugify(a.name)}-${safeId(a.id)}`, '.md', a.id),
+    );
+  }
 
   return {
     teamById,
@@ -384,8 +405,6 @@ function renderLogEntries(notes: Note[], idx: MirrorIndex, limit?: number): stri
   }
   return `${blocks.join('\n\n')}\n`;
 }
-
-// ── L0 / L1 Entry & Map ─────────────────────────────────────────────────────────────────────
 
 function renderAgentsMd(db: Db): string {
   const company = db.companyName?.trim() || 'BuildTrack';
@@ -449,8 +468,6 @@ function renderContextMd(db: Db): string {
     '',
   ].join('\n');
 }
-
-// ── L3 Factory (_shared/) ───────────────────────────────────────────────────────────────────
 
 function renderSharedContextMd(): string {
   return [
@@ -617,8 +634,6 @@ function renderTemplatesIndexMd(templates: WorkflowTemplate[]): string {
   ].join('\n');
 }
 
-// ── L4 Record Library Catalogs ──────────────────────────────────────────────────────────────
-
 function renderJobsIndexMd(jobs: Job[], idx: MirrorIndex): string {
   const sorted = [...jobs].sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id));
   const lines = sorted.length
@@ -707,8 +722,6 @@ function renderContactsIndexMd(people: Person[], accounts: Account[], idx: Mirro
 
   return ['# Contacts', '', 'Back to [Workspace Map](../CONTEXT.md)', '', ...lines, ''].join('\n');
 }
-
-// ── L4 Record Library Entities ──────────────────────────────────────────────────────────────
 
 function renderJobMd(job: Job, idx: MirrorIndex): string {
   const dir = idx.jobDirById.get(job.id)!;
@@ -1201,13 +1214,11 @@ export function renderMirror(db: Db, plugins: PluginBase[]): Map<string, string>
   const byBudget = linesByBudget(safeDb);
   const raw = new Map<string, string>();
 
-  // L0 Entry & L1 Workspace Map
   raw.set('AGENTS.md', renderAgentsMd(safeDb));
   raw.set('CLAUDE.md', '@AGENTS.md\n');
   raw.set('GEMINI.md', '@./AGENTS.md\n');
   raw.set('CONTEXT.md', renderContextMd(safeDb));
 
-  // L3 Factory (_shared/)
   raw.set('_shared/CONTEXT.md', renderSharedContextMd());
   raw.set('_shared/company.md', renderCompanyMd(safeDb, plugins));
 
@@ -1220,7 +1231,6 @@ export function renderMirror(db: Db, plugins: PluginBase[]): Map<string, string>
   }
   raw.set('_shared/skills/_index.md', renderSkillsIndexMd(skillIndexEntries));
 
-  // L3 Factory (_templates/)
   const templates = activeWorkflowTemplates(plugins);
   raw.set('_templates/CONTEXT.md', renderTemplatesContextMd());
   raw.set('_templates/_index.md', renderTemplatesIndexMd(templates));
@@ -1230,12 +1240,10 @@ export function renderMirror(db: Db, plugins: PluginBase[]): Map<string, string>
     }
   }
 
-  // L4 Tools (_tools/)
   for (const [toolPath, content] of renderMirrorTools()) {
     raw.set(toolPath, content);
   }
 
-  // L4 Record Library (jobs/, projects/, contacts/)
   const jobs = [...readList<Job>(safeDb, 'jobs')].sort((a, b) => cmp(a.id, b.id));
   raw.set('jobs/_index.md', renderJobsIndexMd(jobs, idx));
   for (const job of jobs) {

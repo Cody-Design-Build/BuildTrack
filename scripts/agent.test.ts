@@ -16,7 +16,7 @@ import type { FilesDb } from '../src/plugins/files/types';
 import type { TasksDb } from '../src/plugins/tasks/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { agentSkills, approveSkillProposal, dismissSkillProposal, lineDiff, parseSkillMarkdown, saveSkill, skillHash, skillMarkdown } from '../src/skills';
+import { agentSkills, approveSkillProposal, companySkills, dismissSkillProposal, lineDiff, parseSkillMarkdown, proposeSkill, saveSkill, skillHash, skillMarkdown } from '../src/skills';
 import { agentContext, clientSays, eventsFor, mcpHandlerFor, protectedResourceMetadata, type AskPdf } from '../src/agent/http';
 import { handlePdfRequest } from '../src/documents/server/http';
 import { packZip } from '../src/documents/kit/zip';
@@ -26,7 +26,7 @@ import { describeChange, recordChanges } from '../src/core/history/describe';
 import { describedAs } from '../src/core/history/described';
 import { changeToUndo, notUndone, planUndo, readChange, undoDescription, whyNotUndoBy, type ChangeToUndo, type UndoActor } from '../src/core/history/undo';
 import { CORE_AREAS } from '../src/core/areas';
-import { fieldChanges, groupChanges, madeBy } from '../src/core/history/changes';
+import { fieldChanges, groupChanges, groupRuns, madeBy } from '../src/core/history/changes';
 import { CLI_MARKER, viaOf, whoOf, type ResolvedEntry } from '../src/core/history/source';
 import { lastChanges } from '../src/core/history/query';
 import type { RecordChange } from '../src/core/history/types';
@@ -34,7 +34,7 @@ import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
-import { buildServer, runTool } from '../src/agent/server';
+import { buildServer, runTool, toolsFor } from '../src/agent/server';
 import { renderMirror } from '../src/mirror/render';
 import { createSkillGate, parseSkillHashHeader, skillContentHash, verifySkillHash } from '../src/agent/skill-gate';
 import { defineTool, FilesRefused } from '../src/agent/sdk';
@@ -205,7 +205,6 @@ check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (t
 const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
 check(file.body?.includes('Variance'), 'a skill reads back verified');
 
-// Agents propose skill changes (live skills are read-only to agents; owners/admins approve)
 const activePlugins = () => activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins));
 const jcBefore = (await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown as string;
 const proposed = await call(client, 'propose_skill', {
@@ -230,7 +229,6 @@ check(
 check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown === jcBefore, 'live skill stays unchanged until approved');
 const listedProposals = await call(client, 'list_skill_proposals');
 check(!listedProposals.error && listedProposals.data?.items?.length === 1 && listedProposals.data.items[0].id === 'sp-job-costing', 'list_skill_proposals returns pending proposals');
-// Follow-up proposal for the same skill replaces the earlier one cleanly (no duplicate)
 await call(client, 'propose_skill', {
   name: 'job-costing',
   body: '# Job costing\n\nAlways flag codes over 12%.',
@@ -242,13 +240,11 @@ check(
     store.db.skillProposals[0].description.length > 0,
   'follow-up propose_skill replaces previous proposal and fills omitted description from live skill',
 );
-// Validation & refusal cases
 check((await call(client, 'propose_skill', { name: 'Bad Name', description: 'x', body: 'y', reason: 'test' })).error.includes('lowercase'), 'propose_skill refuses a bad name');
 check((await call(client, 'propose_skill', { name: 'our-warranty', description: 'x', body: 'y', reason: '   ' })).error !== '', 'propose_skill refuses blank reason');
 check((await call(client, 'propose_skill', { name: 'job-costing', action: 'reset', reason: 'reset default' })).error.includes('nothing to reset'), 'propose_skill refuses resetting an unchanged skill');
 check((await call(client, 'propose_skill', { name: 'job-costing', description: parseSkillMarkdown(jcBefore).description, body: parseSkillMarkdown(jcBefore).body, reason: 'no change' })).error.includes('nothing to propose'), 'propose_skill refuses a no-op proposal');
 
-// Approving a proposal applies it to live db.skills and removes it from skillProposals
 store.db = approveSkillProposal(store.db, activePlugins(), 'sp-job-costing', 'Dana Cole');
 check(
   store.db.skillProposals.length === 0 &&
@@ -258,7 +254,6 @@ check(
 );
 check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown.includes('over 12%'), 'the approved skill is what agents read');
 
-// Proposing a new custom skill, then approving
 await call(client, 'propose_skill', {
   name: 'our-warranty',
   description: 'How we handle warranty calls.',
@@ -269,7 +264,6 @@ check(store.db.skillProposals[0]?.baseHash === '' && !(await skills.list()).skil
 store.db = approveSkillProposal(store.db, activePlugins(), 'sp-our-warranty', 'Dana Cole');
 check((await skills.list()).skills.some((s) => s.frontmatter?.name === 'our-warranty'), "an approved company skill is served to the next request");
 
-// Dismissing a proposal leaves live db.skills untouched
 await call(client, 'propose_skill', {
   name: 'our-warranty',
   body: 'Call within a week.',
@@ -278,7 +272,6 @@ await call(client, 'propose_skill', {
 store.db = dismissSkillProposal(store.db, 'sp-our-warranty');
 check(store.db.skillProposals.length === 0 && (await call(client, 'read_skill', { name: 'our-warranty' })).data?.markdown.includes('within a day'), 'dismissSkillProposal drops the proposal without changing the live skill');
 
-// Settings → Agents → Upload SKILL.md: the file is read, saved by an owner/admin, and served
 const uploaded = parseSkillMarkdown(`---\nname: punch-lists\ndescription: >\n  How we run punch lists\n  at the end of a job.\n---\n\n# Punch lists\n\nWalk the job with the customer.\n`);
 check(uploaded.name === 'punch-lists' && uploaded.description === 'How we run punch lists at the end of a job.' && uploaded.body.startsWith('# Punch lists'), 'an uploaded SKILL.md is read (folded description)');
 const roundTrip = parseSkillMarkdown(skillMarkdown({ name: 'x-y', description: 'Says "hi": twice', body: 'Body' }));
@@ -295,11 +288,93 @@ check(!(await skills.list()).skills.some((s) => s.frontmatter?.name === 'punch-l
 check((await call(client, 'list_skills')).data.items.find((s: { name: string }) => s.name === 'punch-lists')?.status === 'off', 'list_skills shows it as off');
 check(lineDiff('a\nb\nc', 'a\nc\nd').map((l) => l.kind[0]).join('') === 'srsa', 'line differences for What changed');
 
-// Proposing a reset of a changed default skill, then approving
 const resetProp = await call(client, 'propose_skill', { name: 'job-costing', action: 'reset', reason: 'Back to BuildTrack default.' });
 check(!resetProp.error && resetProp.data?.action === 'reset' && store.db.skills.some((s) => s.name === 'job-costing'), 'propose_skill reset queues a proposal without changing db.skills');
 store.db = approveSkillProposal(store.db, activePlugins(), 'sp-job-costing', 'Dana Cole');
 check(!store.db.skills?.some((s) => s.name === 'job-costing'), 'approving a reset proposal goes back to the default');
+
+{
+  const bidDef = companySkills(sample, PLUGIN_BASES).find((s) => s.name === 'bid-leveling')!;
+  const dbBidOff = saveSkill(sample, PLUGIN_BASES, { name: 'bid-leveling', description: bidDef.description, body: bidDef.body, off: true }, 'Dana Cole');
+  const dbReEnableProp = proposeSkill(dbBidOff, PLUGIN_BASES, { name: 'bid-leveling', off: false, reason: 'Resume bidding trades.' }, 'Agent');
+  const dbReEnabled = approveSkillProposal(dbReEnableProp, PLUGIN_BASES, 'sp-bid-leveling', 'Dana Cole');
+  const bidAfter = companySkills(dbReEnabled, PLUGIN_BASES).find((s) => s.name === 'bid-leveling')!;
+  check(
+    bidAfter.status === 'default' && !bidAfter.changed && !dbReEnabled.skills.some((r) => r.name === 'bid-leveling'),
+    'approveSkillProposal re-enabling an unmodified default skill resets it cleanly to default',
+  );
+
+  const dbBidCustom = saveSkill(sample, PLUGIN_BASES, { name: 'bid-leveling', description: bidDef.description, body: `${bidDef.body}\nCustom note.` }, 'Dana Cole');
+  const pluginsNoBids = PLUGIN_BASES.filter((p) => p.id !== 'buildtrack.bids');
+  let proposeDisabledErr = '';
+  try {
+    proposeSkill(dbBidCustom, pluginsNoBids, { name: 'bid-leveling', description: 'Hijack', body: 'Hijack', reason: 'Revive' }, 'Agent');
+  } catch (e) {
+    proposeDisabledErr = (e as Error).message;
+  }
+  let saveDisabledErr = '';
+  try {
+    saveSkill(dbBidCustom, pluginsNoBids, { name: 'bid-leveling', description: 'Hijack', body: 'Hijack' }, 'Dana Cole');
+  } catch (e) {
+    saveDisabledErr = (e as Error).message;
+  }
+  check(
+    proposeDisabledErr.includes('turned off') && saveDisabledErr.includes('turned off'),
+    'proposeSkill and saveSkill refuse modifying a skill belonging to a disabled plugin',
+  );
+}
+
+{
+  const editedSkillDb = saveSkill(sample, PLUGIN_BASES, {
+    name: 'warranty-policy',
+    description: 'Warranty calls',
+    body: '# Warranty\nCall back within 24h.',
+  }, 'Dana Cole');
+  let undoSaved = false;
+  const skillUndoEntries: ResolvedEntry[] = [{
+    seq: 1,
+    changeId: 'chg-skill-1',
+    at: '2026-12-05T12:00:00Z',
+    by: 'u1',
+    clientId: 'client-1',
+    who: { name: 'Dana Cole', memberId: 'u1' },
+    via: { kind: 'agent', name: 'Claude', clientId: 'client-1' },
+    collection: 'skills',
+    recordId: 'warranty-policy',
+    op: 'insert',
+    before: null,
+    after: editedSkillDb.skills[0] as unknown as Record<string, unknown>,
+    description: 'Added skill warranty-policy',
+    context: null,
+  }];
+  const undoCtx: AgentContext = {
+    db: editedSkillDb,
+    plugins: PLUGIN_BASES,
+    company: { id: 'c1', name: editedSkillDb.companyName },
+    user: USER,
+    save: async () => { undoSaved = true; },
+    rpc: async <T,>(fn: string) => (fn === 'company_team' ? [{ user_id: 'u1', email: USER.email, role: 'owner' }] : null) as T,
+    history: async () => skillUndoEntries,
+    hasPdf: false,
+    pdf: async () => { throw new Error('No PDF'); },
+    templates: async () => { throw new Error('No PDF'); },
+    files: async () => { throw new FilesRefused('not_configured', 'No Files'); },
+  };
+  const undoChangeTool = toolsFor(undoCtx).find((t) => t.name === 'undo_change')!;
+  const undoRunTool = toolsFor(undoCtx).find((t) => t.name === 'undo_run')!;
+  const skillRunId = groupRuns(groupChanges(skillUndoEntries, editedSkillDb))[0].id;
+  const undoChangeRes = await runTool(undoCtx, undoChangeTool, { changeId: 'chg-skill-1', confirmed: true }) as { isError?: boolean; content?: Array<{ text?: string }> };
+  const undoRunRes = await runTool(undoCtx, undoRunTool, { runId: skillRunId, confirmed: true }) as { isError?: boolean; content?: Array<{ text?: string }> };
+  check(
+    !!undoChangeRes.isError &&
+      (undoChangeRes.content?.[0]?.text ?? '').includes('Agents cannot undo changes to company skills') &&
+      !!undoRunRes.isError &&
+      (undoRunRes.content?.[0]?.text ?? '').includes('Agents cannot undo changes to company skills') &&
+      !undoSaved &&
+      editedSkillDb.skills.length === 1,
+    'undo_change and undo_run refuse undoing changes that touch live skills even for owners',
+  );
+}
 
 // Turning a plugin off takes its tools, records and skills away on the next request
 store.db = { ...store.db, plugins: { off: ['buildtrack.bids'], roles: {} } as PluginChoices };
@@ -2406,22 +2481,22 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 const meta = protectedResourceMetadata(new Request('https://app.example.com/mcp'), { supabaseUrl: 'https://x.supabase.co', supabaseKey: 'k' });
 check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_servers[0] === 'https://x.supabase.co/auth/v1', 'sign-in metadata points at the Supabase OAuth server');
 
-// ── Declarative tool.skill gating & X-BuildTrack-Skill-Hashes header verification ───────────
 {
-  // Pure helpers: parseSkillHashHeader & verifySkillHash
-  const parsed = parseSkillHashHeader(' proposals-and-change-orders = AABBCCDD11223344 , , bad-entry , bid-leveling=deadbeef01234567 ');
+  const parsed = parseSkillHashHeader(' proposals-and-change-orders = AABBCCDD11223344 , , bad-entry , BID-LEVELING=deadbeef01234567 , managing-projects= ');
   check(
     parsed['proposals-and-change-orders'] === 'aabbccdd11223344' &&
       parsed['bid-leveling'] === 'deadbeef01234567' &&
-      Object.keys(parsed).length === 2 &&
+      parsed['managing-projects'] === '' &&
+      Object.keys(parsed).length === 3 &&
       Object.keys(parseSkillHashHeader(null)).length === 0,
-    'parseSkillHashHeader parses and normalizes name=hex pairs and ignores empty/malformed entries',
+    'parseSkillHashHeader normalizes skill names and hashes to lowercase and retains empty hashes',
   );
   check(
     verifySkillHash('proposals-and-change-orders', 'aabbccdd11223344', 'AABBCCDD11223344') === '' &&
+      verifySkillHash('proposals-and-change-orders', '', 'aabbccdd11223344').includes('stale') &&
       verifySkillHash('proposals-and-change-orders', '0000000000000000', 'aabbccdd11223344').includes('skill://proposals-and-change-orders/SKILL.md') &&
       verifySkillHash('proposals-and-change-orders', '0000000000000000', 'aabbccdd11223344').includes('read_skill'),
-    'verifySkillHash accepts matching hashes and refuses stale hashes with skill URI and read_skill',
+    'verifySkillHash accepts matching hashes and refuses empty or stale hashes with skill URI and read_skill',
   );
 
   const gateStore: Store = { db: { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) } };
@@ -2466,7 +2541,6 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   const budgetJobId = gateStore.db.jobs[0].id;
   const liveBudgetHash = liveHashFor('proposals-and-change-orders');
 
-  // 1. Gated session: create_budget (declarative tool.skill) refused until read_skill
   const gate = createSkillGate();
   const cRead = await connectWith({ gate, sessionId: 'sess-read' });
   const refusedBudget = await call(cRead, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Gated Draft' });
@@ -2476,12 +2550,12 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
       refusedBudget.error.includes('read_skill'),
     'declarative tool.skill refuses create_budget until proposals-and-change-orders is read',
   );
-  // Spot-check other domain write tools refuse with their declared skill slug
   const domainCases: Array<[string, Record<string, unknown>, string]> = [
     ['create_invoice', { jobId: budgetJobId }, 'progress-billing'],
     ['create_bill', { jobId: budgetJobId, vendorId: gateStore.db.accounts[0].id, lines: [{ description: 'x', costCodeId: '', amount: 10 }] }, 'vendor-bills'],
     ['create_bid_package', { jobId: budgetJobId, title: 'Roofing' }, 'bid-leveling'],
     ['create_task', { name: 'Check permits' }, 'managing-projects'],
+    ['create_selection', { title: 'Tile', area: 'Bath', trade: 'Tile', jobId: budgetJobId }, 'tracking-procurement'],
     ['compose', { jobId: budgetJobId }, 'assembling-packages'],
     ['write_bundle_file', { path: 'theme/style.css', text: 'body{}' }, 'designing-documents'],
     ['tag_files', { files: ['stored:f1'], tags: ['Plans'] }, 'files-and-tags'],
@@ -2502,14 +2576,12 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   check(!readBudgetSkill.error && !createdAfterRead.error && typeof createdAfterRead.data?.id === 'string', 'create_budget unlocks via read_skill');
   await cRead.close();
 
-  // 2. Gated session: unlocked via ack_skill
   const cAck = await connectWith({ gate, sessionId: 'sess-ack' });
   const ackRes = await call(cAck, 'ack_skill', { name: 'proposals-and-change-orders', hash: liveBudgetHash });
   const createdAfterAck = await call(cAck, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Unlocked via ack_skill' });
   check(!ackRes.error && !createdAfterAck.error && typeof createdAfterAck.data?.id === 'string', 'create_budget unlocks via ack_skill');
   await cAck.close();
 
-  // 3. Gated session: unlocked via X-BuildTrack-Skill-Hashes header, refused on stale header
   const cHeaderOk = await connectWith({
     gate,
     sessionId: 'sess-hdr-ok',
@@ -2533,7 +2605,6 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   );
   await cHeaderStale.close();
 
-  // 4. Stateless hosted /mcp (no SkillGate): no header still allowed; matching header allowed; stale header hard-refused
   const cStatelessPlain = await connectWith({});
   const okPlain = await call(cStatelessPlain, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless plain' });
   check(!okPlain.error && typeof okPlain.data?.id === 'string', 'stateless hosted /mcp without skill hash header preserves existing behavior');
@@ -2558,9 +2629,22 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
     'stateless hosted /mcp hard-refuses stale X-BuildTrack-Skill-Hashes header even without a session gate',
   );
   await cStatelessStale.close();
+
+  const cStatelessEmpty = await connectWith({
+    headers: { 'X-BuildTrack-Skill-Hashes': 'proposals-and-change-orders=' },
+  });
+  const refusedStatelessEmpty = await call(cStatelessEmpty, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless empty' });
+  check(refusedStatelessEmpty.error.includes('stale'), 'stateless hosted /mcp refuses empty hash in X-BuildTrack-Skill-Hashes');
+  await cStatelessEmpty.close();
+
+  const cStatelessUpper = await connectWith({
+    headers: { 'X-BuildTrack-Skill-Hashes': 'PROPOSALS-AND-CHANGE-ORDERS=0000000000000000' },
+  });
+  const refusedStatelessUpper = await call(cStatelessUpper, 'create_budget', { jobId: budgetJobId, kind: 'Proposal', title: 'Stateless upper' });
+  check(refusedStatelessUpper.error.includes('stale'), 'stateless hosted /mcp refuses uppercase stale skill name in X-BuildTrack-Skill-Hashes');
+  await cStatelessUpper.close();
 }
 
-// ── ICM Workspace MCP Resource projection (`buildtrack://workspace/...`) ──────────────────
 {
   const wsStore: Store = { db: { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) } };
   const makeWsCtx = (): AgentContext => ({
@@ -2588,7 +2672,6 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
     return c;
   };
 
-  // 1. Hosted mode lists Markdown workspace resources, excludes _tools/*.mjs, and returns exact rendered Markdown
   const cHosted = await connectWs();
   const listedRes = (await cHosted.listResources()).resources;
   const uris = new Set(listedRes.map((r) => r.uri));
@@ -2624,7 +2707,19 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   }
   check(scriptReadRejected, 'readResource rejects excluded _tools/*.mjs scripts');
 
-  // 2. SkillsExtension skill:// resources coexist side-by-side without conflict
+  let malformedUriErr: { code?: number; message?: string } | null = null;
+  try {
+    await cHosted.readResource({ uri: 'buildtrack://workspace/%E0%A4%A' });
+  } catch (err) {
+    malformedUriErr = err as { code?: number; message?: string };
+  }
+  check(
+    malformedUriErr !== null &&
+      malformedUriErr.code !== -32603 &&
+      (malformedUriErr.message ?? '').includes('Resource not found'),
+    'readResource returns clean resource-not-found error on malformed percent-encoding',
+  );
+
   const wsSkills = new SkillsClient(cHosted);
   const wsSkillList = await wsSkills.list();
   const jcSkill = wsSkillList.skills.find((s) => s.frontmatter?.name === 'job-costing');
@@ -2639,7 +2734,6 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   );
   await cHosted.close();
 
-  // 3. Reading buildtrack://workspace/_shared/skills/<name>/SKILL.md unlocks SkillGate for create_budget
   const wsGate = createSkillGate();
   const cGated = await connectWs({ gate: wsGate, sessionId: 'ws-gate-sess' });
   const wsJobId = wsStore.db.jobs[0].id;
@@ -2656,7 +2750,6 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
   );
   await cGated.close();
 
-  // 4. localOnly: true does NOT expose buildtrack://workspace/... resources
   const cLocal = await connectWs({ localOnly: true });
   const localResources = (await cLocal.listResources()).resources;
   let localWsReadRejected = false;

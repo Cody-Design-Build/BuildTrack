@@ -1,13 +1,3 @@
-// Skills: written know-how AI agents read when a task calls for it.
-//
-// Plugins ship default skills (`skills` in each plugin's base.ts) and BuildTrack itself has a
-// few (below). Only owners and admins can change live company skills in Settings → Agents; agents
-// propose changes via `propose_skill` into `db.skillProposals` for an owner or admin to review
-// and approve. Live changes are records in db.skills, so they sync like everything else; a default
-// that hasn't been changed is never stored, so it keeps improving as BuildTrack does. Agents get
-// them over MCP (src/agent/).
-//
-// Plain TypeScript, no browser or React: the app and the agent server both use it.
 import { localIso } from './model';
 import { sha256 } from './core/documents/sha256';
 import type { Db, SkillProposal, SkillRecord } from './data';
@@ -120,6 +110,10 @@ export function saveSkill(db: Db, plugins: PluginBase[], s: { name: string; desc
   const problem = skillProblem(s);
   if (problem) throw new Error(problem);
   const def = defaultSkills(plugins).find((d) => d.name === s.name);
+  const existing = db.skills.find((r) => r.name === s.name);
+  if (!def && existing?.plugin) {
+    throw new Error(`"${s.name}" belongs to plugin "${existing.plugin}", which is currently turned off. Turn the plugin back on to change it.`);
+  }
   const record: SkillRecord = {
     id: s.name, name: s.name, description: s.description.trim(), body: s.body.trim(),
     ...(def ? { plugin: def.source } : {}),
@@ -164,6 +158,9 @@ export function proposeSkill(db: Db, plugins: PluginBase[], input: ProposeSkillI
   const current = companySkills(db, plugins).find((s) => s.name === name);
   const override = db.skills.find((r) => r.name === name);
   const def = defaultSkills(plugins).find((d) => d.name === name);
+  if (!def && override?.plugin) {
+    throw new Error(`"${name}" belongs to plugin "${override.plugin}", which is currently turned off. Turn the plugin back on before proposing changes to it.`);
+  }
   const baseHash = current ? skillHash(current) : '';
 
   let description: string;
@@ -209,7 +206,18 @@ export function approveSkillProposal(db: Db, plugins: PluginBase[], proposalId: 
   const list = db.skillProposals ?? [];
   const proposal = list.find((p) => p.id === proposalId);
   if (!proposal) throw new Error(`No skill proposal with id "${proposalId}".`);
-  const applied = proposal.action === 'reset'
+  const def = defaultSkills(plugins).find((d) => d.name === proposal.name);
+  const existing = db.skills.find((r) => r.name === proposal.name);
+  if (!def && existing?.plugin) {
+    throw new Error(`"${proposal.name}" belongs to plugin "${existing.plugin}", which is currently turned off. Turn the plugin back on to approve this proposal.`);
+  }
+  const matchesDefault =
+    proposal.action === 'save' &&
+    !proposal.off &&
+    !!def &&
+    proposal.description.trim() === def.description.trim() &&
+    proposal.body.trim() === def.body.trim();
+  const applied = proposal.action === 'reset' || matchesDefault
     ? resetSkill(db, proposal.name)
     : saveSkill(db, plugins, { name: proposal.name, description: proposal.description, body: proposal.body, off: proposal.off }, approvedBy);
   return { ...applied, skillProposals: (applied.skillProposals ?? []).filter((p) => p.id !== proposalId) };

@@ -118,13 +118,7 @@ export function diffRecords(prev: AnyDb, next: AnyDb, sorts: Sorts, origin: stri
 }
 
 // ---------- Writing ----------
-/**
- * Records only owners and admins may change: installed plugins, company skills, which plugins are
- * on, and which version of the document templates documents draw with. Keep in step with
- * is_admin_record() in supabase/migrations/ (20261128090000_plugin_admins.sql,
- * 20261129170000_document_bundle_admins.sql, then 20261205120000_skill_admins.sql), which enforces
- * it.
- */
+/** Records only owners and admins may write; parity with Postgres `is_admin_record()` is tested in `supabase/tests/access.test.mjs`. */
 export const adminOnly = (k: Key) =>
   k.collection === 'installedPlugins' ||
   k.collection === 'skills' ||

@@ -238,7 +238,6 @@ function workspaceResourceDescription(relPath: string): string {
   return `BuildTrack workspace file: ${relPath}`;
 }
 
-/** Exposes the pure renderMirror() Markdown ICM tree as read-only MCP resources (`buildtrack://workspace/<relPath>`). */
 function registerWorkspaceResources(server: McpServer, ctx: AgentContext, gate?: GateSession): void {
   let cached: Map<string, string> | undefined;
   const workspaceFiles = (): Map<string, string> => {
@@ -270,9 +269,14 @@ function registerWorkspaceResources(server: McpServer, ctx: AgentContext, gate?:
       mimeType: 'text/markdown',
     },
     async (uri) => {
-      const relPath = uri.href.startsWith(WORKSPACE_URI_PREFIX)
-        ? decodeURIComponent(uri.href.slice(WORKSPACE_URI_PREFIX.length))
-        : '';
+      let relPath = '';
+      if (uri.href.startsWith(WORKSPACE_URI_PREFIX)) {
+        try {
+          relPath = decodeURIComponent(uri.href.slice(WORKSPACE_URI_PREFIX.length));
+        } catch {
+          throw new ResourceNotFoundError(uri.href);
+        }
+      }
       const text = relPath ? workspaceFiles().get(relPath) : undefined;
       if (text === undefined) throw new ResourceNotFoundError(uri.href);
       if (gate) {

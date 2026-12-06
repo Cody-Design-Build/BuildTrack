@@ -2,6 +2,7 @@
 // stand-in for Supabase (mock-supabase.sql), starting from data like the live install's,
 // then checks who can see and do what. `npm run test:db`.
 import { PGlite } from '@electric-sql/pglite';
+import { transformSync } from 'esbuild';
 import { readFileSync, readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 const DIR = process.argv[2] ?? new URL('../migrations', import.meta.url).pathname;
@@ -358,7 +359,6 @@ ok(!await priv(`has_function_privilege('anon', 'public.is_admin_record(text, tex
 ok(await priv(`has_table_privilege('authenticated', 'public.file_connections', 'select')`)
   && !await priv(`has_table_privilege('authenticated', 'public.file_connections', 'insert, update, delete, truncate')`), 'signed-in people may only select file_connections, narrowed to their company');
 
-// ---- company skills: only owners and admins write live skills; members read skills and write skillProposals ----
 const [rival2] = (await db.query(`insert into public.companies (name) values ('Rival Two') returning id`)).rows;
 await db.exec(`insert into public.company_members (company_id, user_id, role) values ('${rival2.id}', '${RIVAL[0]}', 'owner')`);
 const skillInsert = (who, id = 'our-warranty', body = 'Call back in 24h.') =>
@@ -396,7 +396,6 @@ ok(!(await as(...ADMIN, `delete from public.records where company_id = '${cdb.id
   'an admin can delete skills directly');
 ok(!(await skillInsert(DAVID, 'our-warranty', 'Owner version.')).error, 'owner restores a skill for rival isolation checks');
 
-// members can insert, update, and delete skillProposals
 ok(!(await proposalInsert(MEM)).error, 'a member can insert into skillProposals');
 ok(!(await as(...MEM, `update public.records set data = '{"id":"sp-our-warranty","name":"our-warranty","reason":"Updated reason"}' where company_id = '${cdb.id}' and collection = 'skillProposals' and id = 'sp-our-warranty' returning id`)).error,
   'a member can update skillProposals');
@@ -404,7 +403,6 @@ ok(!(await as(...MEM, `delete from public.records where company_id = '${cdb.id}'
   'a member can delete skillProposals');
 ok(!(await proposalInsert(MEM)).error, 'member files a skillProposal for rival isolation checks');
 
-// rival company isolation on skills and skillProposals
 ok((await as(...RIVAL, `select id from public.records where company_id = '${cdb.id}' and collection in ('skills', 'skillProposals')`)).length === 0,
   "a rival company cannot read this company's skills or skillProposals");
 ok((await skillInsert(RIVAL, 'rival-evil')).error && (await proposalInsert(RIVAL, 'sp-rival-evil')).error,
@@ -417,3 +415,34 @@ ok(!await priv(`has_function_privilege('anon', 'public.is_admin_record(text, tex
   && await priv(`has_function_privilege('authenticated', 'public.is_admin_record(text, text)', 'execute')`)
   && !await priv(`exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.is_admin_record(text, text)'::regprocedure and a.grantee = 0)`),
   'is_admin_record (updated): signed-in people can run it, anon and public cannot');
+
+const recordsSrc = readFileSync(new URL('../../src/records.ts', import.meta.url), 'utf8');
+const { code: recordsJs } = transformSync(recordsSrc, { loader: 'ts', format: 'esm' });
+const { adminOnly } = await import(`data:text/javascript;base64,${Buffer.from(recordsJs).toString('base64')}`);
+const adminParityCases = [
+  ['installedPlugins', 'acme.punch-list'],
+  ['skills', 'our-warranty'],
+  ['skillProposals', 'sp-our-warranty'],
+  ['jobs', 'j12'],
+  ['tasks', 't1'],
+  ['documentBundles', 'bv-1'],
+  ['bundleFiles', 'abc'],
+  ['notes', 'n1'],
+  ['budgets', 'b1'],
+  ['$meta', 'plugins'],
+  ['$meta', 'documentBundle'],
+  ['$meta', 'companyName'],
+  ['$meta', 'companyLicense'],
+  ['$meta', 'companyLook'],
+];
+const adminParityMismatches = [];
+for (const [col, id] of adminParityCases) {
+  const pgVal = (await as(...DAVID, `select public.is_admin_record($1, $2) r`, [col, id]))[0]?.r;
+  const tsVal = adminOnly({ collection: col, id });
+  if (pgVal !== tsVal) adminParityMismatches.push(`${col}/${id}: pg=${pgVal} ts=${tsVal}`);
+}
+ok(
+  adminParityMismatches.length === 0,
+  `public.is_admin_record() matches src/records.ts adminOnly() across all ${adminParityCases.length} collections and $meta keys` +
+    (adminParityMismatches.length ? ` (${adminParityMismatches.join(', ')})` : ''),
+);

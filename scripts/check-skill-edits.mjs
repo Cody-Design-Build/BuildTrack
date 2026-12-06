@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Guards built-in skills (src/skills.ts, src/plugins/authoring.ts, and `skills:` blocks in
-// src/plugins/*/base.ts) against accidental edits or auto-merge by coding agents.
-//
-// Usage:
-//   node scripts/check-skill-edits.mjs [base-ref]
-//   node scripts/check-skill-edits.mjs --base origin/main
-//   node scripts/check-skill-edits.mjs --allow-skill-edits
 import { execFileSync } from 'node:child_process';
+import { posix } from 'node:path';
+import ts from 'typescript';
 
 const args = process.argv.slice(2);
 let allowSkillEdits = false;
@@ -43,124 +38,121 @@ function readAtRef(ref, file) {
   }
 }
 
-/**
- * Finds 1-based inclusive [startLine, endLine] spans of `skills: [...]` properties in a TS file,
- * ignoring brackets inside comments, string literals, and template literals.
- */
-function findSkillsSpans(source) {
-  if (!source) return [];
-  const spans = [];
-  let line = 1;
-  let i = 0;
-  const n = source.length;
-
-  const advance = (count = 1) => {
-    for (let k = 0; k < count && i < n; k++, i++) {
-      if (source[i] === '\n') line++;
-    }
-  };
-
-  const skipString = (quote) => {
-    advance(); // opening quote
-    while (i < n) {
-      if (source[i] === '\\') {
-        advance(2);
-        continue;
-      }
-      if (quote === '`' && source[i] === '$' && source[i + 1] === '{') {
-        advance(2);
-        let depth = 1;
-        while (i < n && depth > 0) {
-          if (source[i] === "'" || source[i] === '"' || source[i] === '`') skipString(source[i]);
-          else if (source[i] === '/' && source[i + 1] === '/') skipLineComment();
-          else if (source[i] === '/' && source[i + 1] === '*') skipBlockComment();
-          else {
-            if (source[i] === '{') depth++;
-            else if (source[i] === '}') depth--;
-            advance();
-          }
-        }
-        continue;
-      }
-      if (source[i] === quote) {
-        advance();
-        return;
-      }
-      advance();
-    }
-  };
-
-  const skipLineComment = () => {
-    while (i < n && source[i] !== '\n') advance();
-  };
-
-  const skipBlockComment = () => {
-    advance(2);
-    while (i < n && !(source[i] === '*' && source[i + 1] === '/')) advance();
-    if (i < n) advance(2);
-  };
-
-  while (i < n) {
-    const ch = source[i];
-    if (ch === "'" || ch === '"' || ch === '`') {
-      skipString(ch);
-      continue;
-    }
-    if (ch === '/' && source[i + 1] === '/') {
-      skipLineComment();
-      continue;
-    }
-    if (ch === '/' && source[i + 1] === '*') {
-      skipBlockComment();
-      continue;
-    }
-
-    // Match property `skills:` followed by `[`
-    if (
-      source.startsWith('skills', i) &&
-      (i === 0 || !/[A-Za-z0-9_$]/.test(source[i - 1])) &&
-      !/[A-Za-z0-9_$]/.test(source[i + 6] ?? '')
-    ) {
-      let j = i + 6;
-      while (j < n && /\s/.test(source[j])) j++;
-      if (source[j] === ':') {
-        j++;
-        while (j < n && /\s/.test(source[j])) j++;
-        if (source[j] === '[') {
-          const startLine = line;
-          advance(j - i + 1); // move past `[`
-          let depth = 1;
-          while (i < n && depth > 0) {
-            const c = source[i];
-            if (c === "'" || c === '"' || c === '`') skipString(c);
-            else if (c === '/' && source[i + 1] === '/') skipLineComment();
-            else if (c === '/' && source[i + 1] === '*') skipBlockComment();
-            else {
-              if (c === '[') depth++;
-              else if (c === ']') depth--;
-              advance();
-            }
-          }
-          spans.push([startLine, line]);
-          continue;
-        }
-      }
-    }
-
-    advance();
+function propNameText(name) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) {
+    return name.text;
   }
-  return spans;
+  return '';
+}
+
+function findSkillsInfo(source, filePath) {
+  if (!source) return { spans: [], importedFiles: new Set() };
+  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+
+  const localDecls = new Map();
+  const localImports = new Map();
+
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) {
+          localDecls.set(decl.name.text, { node: stmt, init: decl.initializer });
+        }
+      }
+    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      localDecls.set(stmt.name.text, { node: stmt, init: stmt });
+    } else if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const spec = stmt.moduleSpecifier.text;
+      if (!spec.startsWith('.')) continue;
+      const clause = stmt.importClause;
+      if (!clause) continue;
+      if (clause.name) localImports.set(clause.name.text, spec);
+      if (clause.namedBindings) {
+        if (ts.isNamespaceImport(clause.namedBindings)) {
+          localImports.set(clause.namedBindings.name.text, spec);
+        } else if (ts.isNamedImports(clause.namedBindings)) {
+          for (const el of clause.namedBindings.elements) {
+            localImports.set(el.name.text, spec);
+          }
+        }
+      }
+    }
+  }
+
+  const spanOf = (node) => {
+    const start = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    const end = sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1;
+    return [start, end];
+  };
+
+  const spans = [];
+  const importedModules = new Set();
+  const visitedDecls = new Set();
+
+  const collectRefs = (node) => {
+    if (!node) return;
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      const isNonRef =
+        (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+        (ts.isPropertyAssignment(parent) && parent.name === node);
+      if (!isNonRef) {
+        const decl = localDecls.get(node.text);
+        if (decl && !visitedDecls.has(node.text)) {
+          visitedDecls.add(node.text);
+          spans.push(spanOf(decl.node));
+          collectRefs(decl.init);
+        } else if (localImports.has(node.text)) {
+          importedModules.add(localImports.get(node.text));
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, collectRefs);
+  };
+
+  const visit = (node) => {
+    if (ts.isPropertyAssignment(node) && propNameText(node.name) === 'skills') {
+      spans.push(spanOf(node));
+      collectRefs(node.initializer);
+    } else if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'skills') {
+      spans.push(spanOf(node));
+      collectRefs(node.name);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  const baseDir = posix.dirname(filePath);
+  const importedFiles = new Set();
+  for (const spec of importedModules) {
+    const resolved = posix.normalize(posix.join(baseDir, spec));
+    if (resolved.endsWith('.ts') || resolved.endsWith('.tsx')) {
+      importedFiles.add(resolved);
+    } else {
+      importedFiles.add(`${resolved}.ts`);
+      importedFiles.add(`${resolved}.tsx`);
+      importedFiles.add(`${resolved}/index.ts`);
+    }
+  }
+
+  return { spans, importedFiles };
 }
 
 function overlaps(rangeStart, rangeCount, spans) {
   if (!spans.length) return false;
+  if (rangeCount === 0) {
+    return spans.some(([s, e]) => s <= rangeStart && rangeStart < e);
+  }
   const start = rangeStart;
-  const end = rangeCount === 0 ? rangeStart : rangeStart + rangeCount - 1;
+  const end = rangeStart + rangeCount - 1;
   return spans.some(([s, e]) => start <= e && end >= s);
 }
 
 let diff = '';
+let mergeBase = base;
 try {
+  mergeBase = git(['merge-base', base, 'HEAD']).trim() || base;
   diff = git([
     'diff',
     '--unified=0',
@@ -197,20 +189,53 @@ for (const rawLine of diff.split('\n')) {
 }
 
 const flagged = [];
+const flaggedSet = new Set();
 
 for (const [file, hunks] of fileHunks) {
   if (!hunks.length) continue;
   if (WHOLE_FILES.has(file)) {
     flagged.push(file);
+    flaggedSet.add(file);
     continue;
   }
   if (PLUGIN_BASE_RE.test(file)) {
-    const oldSpans = findSkillsSpans(readAtRef(base, file));
-    const newSpans = findSkillsSpans(readAtRef('HEAD', file));
+    const oldInfo = findSkillsInfo(readAtRef(mergeBase, file), file);
+    const newInfo = findSkillsInfo(readAtRef('HEAD', file), file);
     const touchesSkills = hunks.some(
-      (h) => overlaps(h.oldStart, h.oldCount, oldSpans) || overlaps(h.newStart, h.newCount, newSpans),
+      (h) => overlaps(h.oldStart, h.oldCount, oldInfo.spans) || overlaps(h.newStart, h.newCount, newInfo.spans),
     );
-    if (touchesSkills) flagged.push(`${file} (skills: definition)`);
+    if (touchesSkills) {
+      const label = `${file} (skills: definition)`;
+      flagged.push(label);
+      flaggedSet.add(label);
+    }
+  }
+}
+
+const changedPluginFiles = new Set(
+  git(['diff', '--name-only', `${base}...HEAD`, '--', ':(glob)src/plugins/**'])
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
+if (changedPluginFiles.size > 0) {
+  const baseFiles = git(['ls-files', ':(glob)src/plugins/*/base.ts'])
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const baseFile of baseFiles) {
+    for (const ref of [mergeBase, 'HEAD']) {
+      const { importedFiles } = findSkillsInfo(readAtRef(ref, baseFile), baseFile);
+      for (const imp of importedFiles) {
+        if (changedPluginFiles.has(imp)) {
+          const label = `${imp} (imported by ${baseFile} skills)`;
+          if (!flaggedSet.has(label)) {
+            flagged.push(label);
+            flaggedSet.add(label);
+          }
+        }
+      }
+    }
   }
 }
 

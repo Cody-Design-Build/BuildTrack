@@ -12,7 +12,8 @@ const normalizeHash = (hash: string) => hash.trim().toLowerCase();
 
 /**
  * Parses an `X-BuildTrack-Skill-Hashes` header value (`name=hex,name2=hex2`) into a map of
- * skill name -> normalized lowercase hash. Ignores empty or malformed entries.
+ * lowercase skill name -> normalized lowercase hash (retaining empty hashes so missing values
+ * are refused as stale rather than silently ignored).
  */
 export function parseSkillHashHeader(raw: string | null | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -20,9 +21,9 @@ export function parseSkillHashHeader(raw: string | null | undefined): Record<str
   for (const part of raw.split(',')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
-    const name = part.slice(0, eq).trim();
+    const name = part.slice(0, eq).trim().toLowerCase();
     const hash = normalizeHash(part.slice(eq + 1));
-    if (name && hash) out[name] = hash;
+    if (name) out[name] = hash;
   }
   return out;
 }

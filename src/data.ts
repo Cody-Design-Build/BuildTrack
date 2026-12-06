@@ -185,7 +185,7 @@ export interface SkillRecord {
   plugin?: string; // set when it changes (or turns off) a plugin's default skill
   off?: boolean; // a default skill the company doesn't want agents to use
   updated: string; // local date and time
-  updatedBy: string; // who changed it last, e.g. "Dana Cole"
+  updatedBy: string;
 }
 
 /**

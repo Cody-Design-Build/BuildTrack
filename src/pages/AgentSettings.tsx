@@ -1,7 +1,3 @@
-// Settings → Agents: connecting AI agents (Claude and other MCP clients) to BuildTrack, and the
-// company's skills, the know-how agents read: listed by where they come from, read in a side
-// panel, edited or uploaded by owners and admins, or proposed by agents (propose_skill) into a
-// diff-approval queue. The server side is in src/agent/; skills in src/skills.ts.
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
@@ -156,7 +152,6 @@ function Connected() {
 
 type Notice = { kind: 'ok' | 'error'; text: string };
 
-/** Who changed a skill and when, e.g. "by Dana Cole · 2026-11-27". */
 const changedLine = (s: Skill) => (s.updatedBy ? `by ${s.updatedBy}${s.updated ? ` · ${s.updated.slice(0, 10)}` : ''}` : '');
 
 function StatusBadge({ s }: { s: Skill }) {
@@ -418,7 +413,6 @@ function NewSkillModal({
   );
 }
 
-/** One skill, read (and edited by owners/admins) in a side panel: rendered, with what the company changed and what you can do. */
 function SkillPanel({ s, canManage, onClose }: { s: Skill | null; canManage: boolean; onClose: () => void }) {
   const { update } = useStore();
   const plugins = usePlugins();
