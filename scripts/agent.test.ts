@@ -35,6 +35,7 @@ import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
 import { buildServer, runTool } from '../src/agent/server';
+import { renderMirror } from '../src/mirror/render';
 import { createSkillGate, parseSkillHashHeader, skillContentHash, verifySkillHash } from '../src/agent/skill-gate';
 import { defineTool, FilesRefused } from '../src/agent/sdk';
 import { z } from 'zod';
@@ -2375,7 +2376,21 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
 {
   check(eventsFor({ collection: '$meta', id: 'plugins' }).some((e) => e.kind === 'tools_list_changed'), 'a plugin change means new tools');
   check(eventsFor({ collection: 'skills', id: 'job-costing' }).some((e) => e.kind === 'resource_updated' && e.uri === 'skill://job-costing/SKILL.md'), 'a skill change updates that skill');
-  check(eventsFor({ collection: 'jobs', id: 'j1' }).length === 0, 'other records change nothing for agents');
+  check(
+    eventsFor({ collection: 'jobs', id: 'j1' }).some((e) => e.kind === 'resources_list_changed') &&
+      eventsFor({ collection: 'budgets', id: 'b1' }).some((e) => e.kind === 'resources_list_changed') &&
+      eventsFor({ collection: 'notes', id: 'n1' }).some((e) => e.kind === 'resources_list_changed') &&
+      eventsFor({ collection: '$meta', id: 'companyName' }).some((e) => e.kind === 'resources_list_changed') &&
+      eventsFor({ collection: '$meta', id: 'companyLicense' }).some((e) => e.kind === 'resources_list_changed'),
+    'mirrored collections and company metadata emit resources_list_changed',
+  );
+  check(
+    eventsFor({ collection: 'preferences', id: 'p1' }).length === 0 &&
+      eventsFor({ collection: 'activity', id: 'a1' }).length === 0 &&
+      eventsFor({ collection: 'skillProposals', id: 'sp1' }).length === 0 &&
+      eventsFor({ collection: '$meta', id: 'companyLook' }).length === 0,
+    'unrelated collections do not spam notifications',
+  );
   const st: Store = { db: { ...store.db, plugins: undefined } };
   const bus = new InMemoryServerEventBus();
   let seen: string[] | null = null;
@@ -2543,6 +2558,121 @@ check(meta.resource === 'https://app.example.com/mcp' && meta.authorization_serv
     'stateless hosted /mcp hard-refuses stale X-BuildTrack-Skill-Hashes header even without a session gate',
   );
   await cStatelessStale.close();
+}
+
+// ── ICM Workspace MCP Resource projection (`buildtrack://workspace/...`) ──────────────────
+{
+  const wsStore: Store = { db: { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) } };
+  const makeWsCtx = (): AgentContext => ({
+    db: wsStore.db,
+    plugins: activeOf(allBases(PLUGIN_BASES, wsStore.db), normalizeChoices(wsStore.db.plugins)),
+    company: { id: 'c1', name: wsStore.db.companyName },
+    user: USER,
+    save: async (next) => void (wsStore.db = next),
+    rpc: async <T,>(fn: string, args?: Record<string, unknown>) => fakeRpc(wsStore)(fn, args) as T,
+    history: async () => [],
+    hasPdf: false,
+    pdf: async () => { throw new Error('No PDF server in this test.'); },
+    templates: async () => { throw new Error('No PDF server in this test.'); },
+    files: async () => { throw new FilesRefused('not_configured', 'No Files service in this test.'); },
+  });
+
+  const connectWs = async (opts: { gate?: ReturnType<typeof createSkillGate>; sessionId?: string; localOnly?: boolean } = {}) => {
+    const fetchFn = async (url: string | URL, init?: RequestInit) => {
+      const req = new Request(url, init);
+      const handler = createMcpHandler(() => buildServer(makeWsCtx(), clientSays(req.headers), opts));
+      return handler.fetch(req);
+    };
+    const c = new Client({ name: 'workspace-resource-test', version: '1.0.0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), { fetch: fetchFn }));
+    return c;
+  };
+
+  // 1. Hosted mode lists Markdown workspace resources, excludes _tools/*.mjs, and returns exact rendered Markdown
+  const cHosted = await connectWs();
+  const listedRes = (await cHosted.listResources()).resources;
+  const uris = new Set(listedRes.map((r) => r.uri));
+  const expectedMirror = renderMirror(makeWsCtx().db, makeWsCtx().plugins);
+  const perJobMoney = [...expectedMirror.keys()].find((k) => k.startsWith('jobs/') && k.endsWith('/money.md'));
+  check(
+    uris.has('buildtrack://workspace/AGENTS.md') &&
+      uris.has('buildtrack://workspace/CONTEXT.md') &&
+      uris.has('buildtrack://workspace/jobs/_index.md') &&
+      uris.has('buildtrack://workspace/_templates/_index.md') &&
+      uris.has('buildtrack://workspace/_tools/README.md') &&
+      !!perJobMoney &&
+      uris.has(`buildtrack://workspace/${perJobMoney}`) &&
+      !uris.has('buildtrack://workspace/_tools/search.mjs') &&
+      !uris.has('buildtrack://workspace/_tools/bt.mjs') &&
+      listedRes.every((r) => !r.uri.endsWith('.mjs')),
+    'listResources exposes Markdown ICM workspace resources including per-job money.md and excludes _tools/*.mjs',
+  );
+
+  const jobsIndexRead = await cHosted.readResource({ uri: 'buildtrack://workspace/jobs/_index.md' });
+  const jobsIndexContent = jobsIndexRead.contents[0] as { uri: string; mimeType?: string; text?: string };
+  check(
+    jobsIndexContent?.mimeType === 'text/markdown' &&
+      jobsIndexContent?.text === expectedMirror.get('jobs/_index.md'),
+    'readResource(buildtrack://workspace/jobs/_index.md) returns exact renderMirror Markdown with mimeType text/markdown',
+  );
+
+  let scriptReadRejected = false;
+  try {
+    await cHosted.readResource({ uri: 'buildtrack://workspace/_tools/search.mjs' });
+  } catch {
+    scriptReadRejected = true;
+  }
+  check(scriptReadRejected, 'readResource rejects excluded _tools/*.mjs scripts');
+
+  // 2. SkillsExtension skill:// resources coexist side-by-side without conflict
+  const wsSkills = new SkillsClient(cHosted);
+  const wsSkillList = await wsSkills.list();
+  const jcSkill = wsSkillList.skills.find((s) => s.frontmatter?.name === 'job-costing');
+  const jcSkillRead = jcSkill ? await wsSkills.read(jcSkill) : null;
+  const directSkillRead = await cHosted.readResource({ uri: 'skill://job-costing/SKILL.md' });
+  const directSkillContent = directSkillRead.contents[0] as { text?: string };
+  check(
+    wsSkills.supported &&
+      !!jcSkillRead?.body?.includes('Variance') &&
+      !!directSkillContent?.text?.includes('Variance'),
+    'skill:// resources from SkillsExtension continue to work side-by-side with buildtrack://workspace/...',
+  );
+  await cHosted.close();
+
+  // 3. Reading buildtrack://workspace/_shared/skills/<name>/SKILL.md unlocks SkillGate for create_budget
+  const wsGate = createSkillGate();
+  const cGated = await connectWs({ gate: wsGate, sessionId: 'ws-gate-sess' });
+  const wsJobId = wsStore.db.jobs[0].id;
+  const blockedBefore = await call(cGated, 'create_budget', { jobId: wsJobId, kind: 'Proposal', title: 'Blocked before workspace skill read' });
+  const skillResRead = await cGated.readResource({ uri: 'buildtrack://workspace/_shared/skills/proposals-and-change-orders/SKILL.md' });
+  const skillResText = (skillResRead.contents[0] as { text?: string })?.text ?? '';
+  const allowedAfter = await call(cGated, 'create_budget', { jobId: wsJobId, kind: 'Proposal', title: 'Unlocked via workspace skill resource' });
+  check(
+    blockedBefore.error.includes('proposals-and-change-orders') &&
+      skillResText.includes('proposals-and-change-orders') &&
+      !allowedAfter.error &&
+      typeof allowedAfter.data?.id === 'string',
+    'reading buildtrack://workspace/_shared/skills/proposals-and-change-orders/SKILL.md unlocks SkillGate for create_budget',
+  );
+  await cGated.close();
+
+  // 4. localOnly: true does NOT expose buildtrack://workspace/... resources
+  const cLocal = await connectWs({ localOnly: true });
+  const localResources = (await cLocal.listResources()).resources;
+  let localWsReadRejected = false;
+  try {
+    await cLocal.readResource({ uri: 'buildtrack://workspace/AGENTS.md' });
+  } catch {
+    localWsReadRejected = true;
+  }
+  const localSkillRead = await cLocal.readResource({ uri: 'skill://job-costing/SKILL.md' });
+  check(
+    localResources.every((r) => !r.uri.startsWith('buildtrack://workspace/')) &&
+      localWsReadRejected &&
+      !!(localSkillRead.contents[0] as { text?: string })?.text?.includes('Variance'),
+    'localOnly: true does not expose buildtrack://workspace/... resources while keeping skill:// working',
+  );
+  await cLocal.close();
 }
 
 console.log(failures ? `\n${failures} failed` : '\nAll passed');

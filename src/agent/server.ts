@@ -2,12 +2,13 @@
 // for the company, and the company's skills (the MCP skills extension). Built fresh for every
 // request from the company's data, so what an agent sees always matches the company's plugins,
 // skills and BuildTrack version, with nothing to reinstall when any of them change.
-import { CLIENT_CAPABILITIES_META_KEY, McpServer, inputRequired, inputResponse, type CallToolResult, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
+import { CLIENT_CAPABILITIES_META_KEY, McpServer, ResourceNotFoundError, ResourceTemplate, inputRequired, inputResponse, type CallToolResult, type InputRequiredResult, type ServerContext } from '@modelcontextprotocol/server';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import { readRequestScopeFrom, type RequestScope } from '../session';
 import type { ChangeContext } from '../core/history/types';
 import { SkillsExtension, skillEntry, type SkillSource } from '@modelcontextprotocol/server/ext/skills';
+import { renderMirror } from '../mirror/render';
 import { agentSkills, skillMarkdown } from '../skills';
 import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
@@ -210,6 +211,83 @@ function inputOf(tool: AgentTool) {
 }
 
 const LOCAL_SKILL_TOOL_NAMES = new Set(['list_skills', 'read_skill']);
+const WORKSPACE_URI_PREFIX = 'buildtrack://workspace/';
+const WORKSPACE_SKILL_RE = /^_shared\/skills\/([^/]+)\/SKILL\.md$/;
+
+function workspaceResourceDescription(relPath: string): string {
+  if (relPath === 'AGENTS.md' || relPath === 'CLAUDE.md' || relPath === 'GEMINI.md') return 'Workspace entry guide for AI agents';
+  if (relPath === 'CONTEXT.md') return 'ICM workspace map and navigation index';
+  if (relPath === '_shared/CONTEXT.md') return 'Shared company context and skills overview';
+  if (relPath === '_shared/company.md') return 'Company profile, team roster, cost codes, and folder templates';
+  if (relPath === '_shared/skills/_index.md') return 'Index of active company skills';
+  const skillMatch = WORKSPACE_SKILL_RE.exec(relPath);
+  if (skillMatch) return `Company skill: ${skillMatch[1]}`;
+  if (relPath === '_templates/CONTEXT.md') return 'Multi-stage workflow templates overview';
+  if (relPath === '_templates/_index.md') return 'Index of active workflow templates';
+  if (relPath.startsWith('_templates/')) return 'ICM workflow template document';
+  if (relPath === '_tools/README.md') return 'Local mirror helper tools guide';
+  if (relPath === 'jobs/_index.md') return 'Index of company jobs';
+  if (relPath.endsWith('/job.md')) return 'Job overview, contacts, and About summary';
+  if (relPath.endsWith('/money.md')) return 'Job budgets, billing, payables, and cost summary';
+  if (relPath.endsWith('/log.md')) return 'Job activity and notes log';
+  if (relPath.startsWith('jobs/') && relPath.includes('/projects/')) return 'Job project overview, tasks, and notes';
+  if (relPath === 'projects/_index.md') return 'Index of company projects';
+  if (relPath.startsWith('projects/')) return 'Standalone project overview, tasks, and notes';
+  const [topDir, subPath] = relPath.split('/');
+  if (topDir === 'contacts') return subPath === '_index.md' ? 'Index of people and accounts' : 'Contact profile, linked jobs, projects, and notes';
+  return `BuildTrack workspace file: ${relPath}`;
+}
+
+/** Exposes the pure renderMirror() Markdown ICM tree as read-only MCP resources (`buildtrack://workspace/<relPath>`). */
+function registerWorkspaceResources(server: McpServer, ctx: AgentContext, gate?: GateSession): void {
+  let cached: Map<string, string> | undefined;
+  const workspaceFiles = (): Map<string, string> => {
+    if (!cached) {
+      cached = new Map<string, string>();
+      for (const [relPath, content] of renderMirror(ctx.db, ctx.plugins)) {
+        if (!relPath.endsWith('.md')) continue;
+        cached.set(relPath, content);
+      }
+    }
+    return cached;
+  };
+
+  server.registerResource(
+    'buildtrack-workspace',
+    new ResourceTemplate(`${WORKSPACE_URI_PREFIX}{+path}`, {
+      list: async () => ({
+        resources: [...workspaceFiles().keys()].map((relPath) => ({
+          uri: `${WORKSPACE_URI_PREFIX}${relPath}`,
+          name: relPath,
+          description: workspaceResourceDescription(relPath),
+          mimeType: 'text/markdown',
+        })),
+      }),
+    }),
+    {
+      title: 'BuildTrack ICM Workspace',
+      description: 'Read-only Markdown projection of company context, skills, workflow templates, jobs, projects, and contacts.',
+      mimeType: 'text/markdown',
+    },
+    async (uri) => {
+      const relPath = uri.href.startsWith(WORKSPACE_URI_PREFIX)
+        ? decodeURIComponent(uri.href.slice(WORKSPACE_URI_PREFIX.length))
+        : '';
+      const text = relPath ? workspaceFiles().get(relPath) : undefined;
+      if (text === undefined) throw new ResourceNotFoundError(uri.href);
+      if (gate) {
+        const skillMatch = WORKSPACE_SKILL_RE.exec(relPath);
+        if (skillMatch) {
+          const liveHash = liveSkillHash(ctx, skillMatch[1]);
+          if (liveHash) gate.gate.markRead(gate.sessionId, skillMatch[1], liveHash);
+        }
+      }
+      return {
+        contents: [{ uri: uri.href, mimeType: 'text/markdown', text }],
+      };
+    },
+  );
+}
 
 export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: BuildServerOptions): McpServer {
   const server = new McpServer(
@@ -238,5 +316,6 @@ export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: Bui
     );
   }
   new SkillsExtension({ source: skillSource(ctx, gate) }).attach(server);
+  if (!opts?.localOnly) registerWorkspaceResources(server, ctx, gate);
   return server;
 }

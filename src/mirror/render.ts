@@ -87,6 +87,7 @@ const SAFE_YAML_SCALAR = /^[A-Za-z][A-Za-z0-9._-]*$/;
 const YAML_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const YAML_KEYWORDS = new Set(['true', 'false', 'null', 'yes', 'no', 'on', 'off']);
 const CLOSED_PROJECT_STATUSES = new Set(['Done', 'Archived']);
+const CONTACTS_DIR = 'contacts';
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const cmpDesc = (a: string, b: string) => (a > b ? -1 : a < b ? 1 : 0);
@@ -324,8 +325,8 @@ function buildIndex(db: Db): MirrorIndex {
   }
 
   const contactPathById = new Map<string, string>();
-  for (const p of people) contactPathById.set(p.id, `contacts/${slugify(personDisplayName(p))}-${safeId(p.id)}.md`);
-  for (const a of accounts) contactPathById.set(a.id, `contacts/${slugify(a.name)}-${safeId(a.id)}.md`);
+  for (const p of people) contactPathById.set(p.id, `${CONTACTS_DIR}/${slugify(personDisplayName(p))}-${safeId(p.id)}.md`);
+  for (const a of accounts) contactPathById.set(a.id, `${CONTACTS_DIR}/${slugify(a.name)}-${safeId(a.id)}.md`);
 
   return {
     teamById,
@@ -1257,7 +1258,7 @@ export function renderMirror(db: Db, plugins: PluginBase[]): Map<string, string>
 
   const people = [...readList<Person>(safeDb, 'people')].sort((a, b) => cmp(a.id, b.id));
   const accounts = [...readList<Account>(safeDb, 'accounts')].sort((a, b) => cmp(a.id, b.id));
-  raw.set('contacts/_index.md', renderContactsIndexMd(people, accounts, idx));
+  raw.set(`${CONTACTS_DIR}/_index.md`, renderContactsIndexMd(people, accounts, idx));
   for (const person of people) {
     raw.set(idx.contactPathById.get(person.id)!, renderPersonMd(person, idx));
   }

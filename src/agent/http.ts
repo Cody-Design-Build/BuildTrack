@@ -160,12 +160,41 @@ export function clientSays(headers: Headers): ClientSays {
   };
 }
 
-/** What a change to one record means for agents: their tools, or their skills, changed. */
+/** Collections reflected in `renderMirror()` whose mutations invalidate `buildtrack://workspace/...` MCP resources. */
+export const MIRROR_COLLECTIONS = new Set([
+  'jobs',
+  'projects',
+  'projectLinks',
+  'tasks',
+  'people',
+  'accounts',
+  'memberships',
+  'jobLinks',
+  'notes',
+  'abouts',
+  'budgets',
+  'budgetLines',
+  'invoices',
+  'payments',
+  'bills',
+  'expenses',
+  'bids',
+  'bidPackages',
+  'costCodes',
+  'team',
+  'folderTemplates',
+]);
+
+const MIRROR_META_IDS = new Set(['companyName', 'companyLicense']);
+
+/** What a change to one record means for agents: their tools, skills, or workspace resources changed. */
 export function eventsFor(row: { collection?: string; id?: string }): ServerEvent[] {
   // plugins switched on or off change the tools, the records and the skills on offer
   // (and so does installing, updating or removing one)
   if ((row.collection === META && row.id === 'plugins') || row.collection === 'installedPlugins') return [{ kind: 'tools_list_changed' }, { kind: 'resources_list_changed' }];
   if (row.collection === 'skills' && row.id) return [{ kind: 'resources_list_changed' }, { kind: 'resource_updated', uri: `skill://${row.id}/SKILL.md` }];
+  if (row.collection && MIRROR_COLLECTIONS.has(row.collection)) return [{ kind: 'resources_list_changed' }];
+  if (row.collection === META && row.id && MIRROR_META_IDS.has(row.id)) return [{ kind: 'resources_list_changed' }];
   return [];
 }
 
