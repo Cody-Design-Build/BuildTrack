@@ -12,6 +12,7 @@ import {
   buildHumanNoteInput,
   buildHumanTaskPreset,
   buildSafeEmailHtmlDoc,
+  cleanSubjectForProjectName,
   collectThreadExternalParticipants,
   extractAllEmailAddresses,
   extractEmailAddress,
@@ -26,6 +27,7 @@ import {
   resolveSenderParty,
   resolveThreadParticipants,
   splitAddressHeaderEntries,
+  splitNameFromEmail,
 } from '../src/plugins/tasks/triage-helpers';
 import type { TasksDb } from '../src/plugins/tasks/types';
 
@@ -937,6 +939,62 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
       allowedDoc.includes("default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:;") &&
       (blockedDoc.match(/<html\b/gi)?.length ?? 0) === 1 &&
       (blockedDoc.match(/<body\b/gi)?.length ?? 0) === 1,
+  );
+}
+
+// ── splitNameFromEmail & cleanSubjectForProjectName ────────────────────────────────────────
+{
+  const normal = splitNameFromEmail('Richard Chen', 'richard@example.com');
+  const multiWord = splitNameFromEmail('Mary Jane Watson', 'mjw@example.com');
+  const lastFirst = splitNameFromEmail('Doe, Jane', 'jane.doe@example.com');
+  const quotedLastFirst = splitNameFromEmail('"Smith, John Q."', 'john@example.com');
+  const quotedNormal = splitNameFromEmail("'Elena Rivera'", 'elena@example.com');
+  const singleName = splitNameFromEmail('Madonna', 'madonna@example.com');
+  const dottedEmail = splitNameFromEmail('', 'richard.chen@foo.com');
+  const displayEqualsEmail = splitNameFromEmail('richard.chen@foo.com', 'RICHARD.CHEN@foo.com');
+  const underscoredEmail = splitNameFromEmail('', 'ana_mendes-silva+bids@stoneworks.co');
+  const plainLocal = splitNameFromEmail('', 'info@foo.com');
+  const emptyBoth = splitNameFromEmail('', '');
+
+  check(
+    'splitNameFromEmail handles normal, Last/First, quoted, single-name, and email-local-part fallbacks',
+    normal.firstName === 'Richard' &&
+      normal.lastName === 'Chen' &&
+      multiWord.firstName === 'Mary' &&
+      multiWord.lastName === 'Jane Watson' &&
+      lastFirst.firstName === 'Jane' &&
+      lastFirst.lastName === 'Doe' &&
+      quotedLastFirst.firstName === 'John Q.' &&
+      quotedLastFirst.lastName === 'Smith' &&
+      quotedNormal.firstName === 'Elena' &&
+      quotedNormal.lastName === 'Rivera' &&
+      singleName.firstName === 'Madonna' &&
+      singleName.lastName === '' &&
+      dottedEmail.firstName === 'Richard' &&
+      dottedEmail.lastName === 'Chen' &&
+      displayEqualsEmail.firstName === 'Richard' &&
+      displayEqualsEmail.lastName === 'Chen' &&
+      underscoredEmail.firstName === 'Ana' &&
+      underscoredEmail.lastName === 'Mendes Silva Bids' &&
+      plainLocal.firstName === 'Info' &&
+      plainLocal.lastName === '' &&
+      emptyBoth.firstName === '' &&
+      emptyBoth.lastName === '',
+  );
+
+  const multiPrefix = cleanSubjectForProjectName('Re: Fwd: FW:  re:   Kitchen Cabinetry Quote  ');
+  const numberedRe = cleanSubjectForProjectName('Re[2]: Fw: Window flashing schedule');
+  const longSubject = `Re: ${'A'.repeat(95)}`;
+  const cleanedLong = cleanSubjectForProjectName(longSubject);
+  const emptySubj = cleanSubjectForProjectName('   Re:   ');
+
+  check(
+    'cleanSubjectForProjectName strips repeated Re/Fwd/Fw prefixes, collapses whitespace, and caps at 80 chars',
+    multiPrefix === 'Kitchen Cabinetry Quote' &&
+      numberedRe === 'Window flashing schedule' &&
+      cleanedLong.length === 80 &&
+      cleanedLong === 'A'.repeat(80) &&
+      emptySubj === '',
   );
 }
 

@@ -1,21 +1,18 @@
 // Pinned thread header + human quick-connect toolbar for local email threads (used in /email and MailDrawer).
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import {
-  Building2,
   CheckCheck,
   ChevronDown,
   ChevronUp,
   Clock,
   ExternalLink,
   FileText,
+  FolderPlus,
   ListTodo,
   MoreHorizontal,
   Repeat,
   Reply,
   ShieldOff,
-  User,
-  Users,
   X,
 } from 'lucide-react';
 import { PartyPicker } from '../../components/Party';
@@ -50,13 +47,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { buildProject, putProject } from './projects';
+import { ProjectForm } from './ProjectForm';
 import { TaskFormCore } from './TaskFormCore';
 import { ThreadLinkPickers } from './ThreadLinkPickers';
+import { ThreadPeopleStrip } from './ThreadPeopleStrip';
 import {
   MAX_HUMAN_NOTE_CHARS,
   buildDefaultNoteSummary,
   buildHumanNoteInput,
   buildHumanTaskPreset,
+  cleanSubjectForProjectName,
   collectThreadExternalParticipants,
   dispatchTriageChanged,
   extractEmailAddress,
@@ -113,6 +113,7 @@ export function ThreadQuickConnectBar({
   const [noteTargetKey, setNoteTargetKey] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [taskOpen, setTaskOpen] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
 
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [waitingSide, setWaitingSide] = useState<WaitingOn['side']>('party');
@@ -125,6 +126,8 @@ export function ThreadQuickConnectBar({
 
   useEffect(() => {
     setNoteOpen(false);
+    setTaskOpen(false);
+    setProjectOpen(false);
     setWaitingOpen(false);
     setFeedback(null);
     setActionError(null);
@@ -151,6 +154,20 @@ export function ThreadQuickConnectBar({
     const pid = effectiveLinks.find((l) => l.collection === 'projects')?.recordId;
     return pid ? db.projects.find((p) => p.id === pid) : undefined;
   }, [effectiveLinks, db.projects]);
+
+  const linkedJobIds = useMemo(
+    () => new Set(effectiveLinks.filter((l) => l.collection === 'jobs').map((l) => l.recordId)),
+    [effectiveLinks],
+  );
+
+  const primaryLinkedJobId = useMemo(
+    () =>
+      effectiveLinks.find((l) => l.collection === 'jobs')?.recordId ||
+      linkedProject?.jobId ||
+      thread.linkedJobId ||
+      undefined,
+    [effectiveLinks, linkedProject?.jobId, thread.linkedJobId],
+  );
 
   const waitingSummary = useMemo(
     () => formatWaitingOnSummary(db, linkedProject?.waitingOn),
@@ -225,13 +242,21 @@ export function ThreadQuickConnectBar({
     setWaitingOpen(true);
   };
 
-  const handleLinkRecord = async (collection: MailLinkCollection, recordId: string) => {
+  const handleLinkRecords = async (
+    records: readonly { collection: MailLinkCollection; recordId: string }[],
+  ) => {
     const bridge = desktop();
-    if (!bridge || busy) return;
+    if (!bridge || busy || records.length === 0) return;
     setBusy(true);
     setActionError(null);
     try {
-      await bridge.linkThreadRecord({ threadId: thread.threadId, collection, recordId });
+      for (const rec of records) {
+        await bridge.linkThreadRecord({
+          threadId: thread.threadId,
+          collection: rec.collection,
+          recordId: rec.recordId,
+        });
+      }
       dispatchTriageChanged();
       await onLinksChanged?.();
     } catch (err) {
@@ -239,6 +264,10 @@ export function ThreadQuickConnectBar({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleLinkRecord = async (collection: MailLinkCollection, recordId: string) => {
+    await handleLinkRecords([{ collection, recordId }]);
   };
 
   const handleUnlinkRecord = async (collection: MailLinkCollection, recordId: string) => {
@@ -621,76 +650,14 @@ export function ThreadQuickConnectBar({
       {detailsExpanded && (
         <div className="flex flex-col gap-2.5">
           {/* People in thread strip */}
-          {participants.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                <Users className="size-3 shrink-0" />
-                People:
-              </span>
-              {participants.map((p) => {
-                if ((p.kind === 'person' || p.kind === 'account') && p.href) {
-                  return (
-                    <Link
-                      key={p.email}
-                      to={p.href}
-                      title={`${p.displayName} <${p.email}>`}
-                      className="inline-flex max-w-60 items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-                    >
-                      {p.kind === 'person' ? (
-                        <User className="size-3 shrink-0 text-primary" />
-                      ) : (
-                        <Building2 className="size-3 shrink-0 text-primary" />
-                      )}
-                      <span className="truncate font-medium">{p.displayName}</span>
-                      {p.subtitle && (
-                        <span className="truncate text-[11px] text-muted-foreground">
-                          · {p.subtitle}
-                        </span>
-                      )}
-                    </Link>
-                  );
-                }
-
-                if (p.kind === 'self') {
-                  return (
-                    <span
-                      key={p.email}
-                      title={p.email}
-                      className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground"
-                    >
-                      <span>You</span>
-                    </span>
-                  );
-                }
-
-                if (p.kind === 'team') {
-                  return (
-                    <span
-                      key={p.email}
-                      title={`${p.displayName} <${p.email}> · Team`}
-                      className="inline-flex max-w-52 items-center gap-1 rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-xs text-foreground/80"
-                    >
-                      <span className="truncate">{p.displayName}</span>
-                      <span className="text-[10px] text-muted-foreground">Team</span>
-                    </span>
-                  );
-                }
-
-                return (
-                  <span
-                    key={p.email}
-                    title={`${p.email} — Not yet in BuildTrack contacts`}
-                    className="inline-flex max-w-64 items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 py-0.5 text-xs text-muted-foreground"
-                  >
-                    <span className="truncate">{p.displayName}</span>
-                    <span className="shrink-0 text-[10px] text-muted-foreground/80">
-                      · Not in CRM
-                    </span>
-                  </span>
-                );
-              })}
-            </div>
-          )}
+          <ThreadPeopleStrip
+            participants={participants}
+            linkedJobId={primaryLinkedJobId}
+            linkedJobIds={linkedJobIds}
+            busy={busy}
+            onLinkRecords={handleLinkRecords}
+            onFeedback={setFeedback}
+          />
 
           {/* Dedicated 4-slot Linked in BuildTrack panel */}
           <ThreadLinkPickers
@@ -724,6 +691,17 @@ export function ThreadQuickConnectBar({
             >
               <ListTodo className="size-3.5" />
               + Create task
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2 text-xs"
+              onClick={() => setProjectOpen(true)}
+            >
+              <FolderPlus className="size-3.5" />
+              + Create project
             </Button>
 
             {linkedProject && (
@@ -946,6 +924,19 @@ export function ThreadQuickConnectBar({
           onClose={() => {
             setTaskOpen(false);
             dispatchTriageChanged();
+          }}
+        />
+      )}
+
+      {projectOpen && (
+        <ProjectForm
+          presetName={cleanSubjectForProjectName(thread.subject)}
+          presetJobId={taskPreset.presetJobId}
+          presetPartyId={taskPreset.presetPartyId}
+          onClose={() => setProjectOpen(false)}
+          onSaved={(newProjectId) => {
+            void handleLinkRecord('projects', newProjectId);
+            setFeedback('Project created and linked to this thread.');
           }}
         />
       )}

@@ -1,15 +1,18 @@
 // Core Task create/edit modal without MailDrawer, shared by TaskForm and ThreadQuickConnectBar
 // to avoid circular imports.
 import { useState, type ReactNode } from 'react';
+import { FolderPlus } from 'lucide-react';
 import { Actions, Field } from '../../components/Forms';
 import { Modal } from '../../components/Page';
 import { PartyPicker } from '../../components/Party';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
+import { Button } from '@/components/ui/button';
 import { isClosedProject } from './ProjectForm';
+import { buildProject, putProject, whyNotProject } from './projects';
 import { buildTask, putTask, whyNotTask } from './tasks';
-import type { Task, TasksDb } from './types';
+import { PROJECT_STATUSES, type ProjectStatus, type Task, type TasksDb } from './types';
 
 export interface TaskFormCoreProps {
   onClose: () => void;
@@ -43,6 +46,11 @@ export function TaskFormCore({
   const [type, setType] = useState(task?.type ?? '');
   const [assignees, setAssignees] = useState<string[]>(task?.assignees ?? ([meOf(db)?.id].filter(Boolean) as string[]));
 
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjName, setNewProjName] = useState('');
+  const [newProjJobId, setNewProjJobId] = useState('');
+  const [newProjStatus, setNewProjStatus] = useState<ProjectStatus>('Active');
+
   // with a person or account chosen, offer their jobs first
   const theirs = new Set((L.linksByParty.get(partyId) ?? []).map((l) => l.jobId));
   const jobs = [...db.jobs].sort((a, b) => Number(theirs.has(b.id)) - Number(theirs.has(a.id)) || a.name.localeCompare(b.name));
@@ -59,6 +67,47 @@ export function TaskFormCore({
   const selectedProject = projectId ? db.projects.find((p) => p.id === projectId) : undefined;
   const effectiveWaiting = Boolean(partyId && waitingOnParty);
   const why = whyNotTask(db, { name, projectId: projectId || undefined, jobId, partyId, waitingOnParty: effectiveWaiting });
+
+  const newProjOwnerId = meOf(db)?.id ?? '';
+  const newProjWhy = whyNotProject(db, {
+    name: newProjName,
+    jobId: newProjJobId,
+    status: newProjStatus,
+    ownerId: newProjOwnerId,
+    targetDate: '',
+  });
+
+  const toggleCreateProject = () => {
+    if (creatingProject) {
+      setCreatingProject(false);
+      setNewProjName('');
+      setNewProjJobId('');
+      setNewProjStatus('Active');
+    } else {
+      setNewProjName('');
+      setNewProjJobId(jobId);
+      setNewProjStatus('Active');
+      setCreatingProject(true);
+    }
+  };
+
+  const handleCreateProject = () => {
+    if (newProjWhy) return;
+    const next = buildProject({
+      name: newProjName,
+      jobId: newProjJobId,
+      status: newProjStatus,
+      ownerId: newProjOwnerId,
+      targetDate: '',
+    });
+    update((d) => putProject(d, next));
+    setProjectId(next.id);
+    setJobId(next.jobId);
+    setCreatingProject(false);
+    setNewProjName('');
+    setNewProjJobId('');
+    setNewProjStatus('Active');
+  };
 
   const onProjectChange = (nextProjectId: string) => {
     setProjectId(nextProjectId);
@@ -115,17 +164,87 @@ export function TaskFormCore({
           <span className={!partyId ? 'text-muted-foreground' : undefined}>Waiting on this contact</span>
         </label>
       </div>
-      <Field label="Project">
-        <select value={projectId} onChange={(e) => onProjectChange(e.target.value)}>
-          <option value="">None</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {jobId && p.jobId === jobId ? ' ★' : p.jobId ? ` (${L.job.get(p.jobId)?.name ?? ''})` : ' (Company)'}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <div className="field">
+        <span className="field-label">Project</span>
+        <div className="flex items-center gap-2">
+          <select
+            aria-label="Project"
+            className="min-w-0 flex-1"
+            value={projectId}
+            onChange={(e) => onProjectChange(e.target.value)}
+          >
+            <option value="">None</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {jobId && p.jobId === jobId ? ' ★' : p.jobId ? ` (${L.job.get(p.jobId)?.name ?? ''})` : ' (Company)'}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            size="sm"
+            variant={creatingProject ? 'secondary' : 'outline'}
+            className="h-9 shrink-0 gap-1 px-2.5 text-xs"
+            onClick={toggleCreateProject}
+          >
+            <FolderPlus className="size-3.5" />
+            + New project
+          </Button>
+        </div>
+
+        {creatingProject && (
+          <div className="mt-2 space-y-2.5 rounded-lg border border-border bg-muted/30 p-3">
+            <div className="text-xs font-semibold text-foreground">New project</div>
+            <Field label="Project name">
+              <input
+                value={newProjName}
+                onChange={(e) => setNewProjName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleCreateProject();
+                  }
+                }}
+                placeholder="e.g. Kitchen Cabinetry"
+                autoFocus
+              />
+            </Field>
+            <div className="field-row">
+              <Field label="Job">
+                <select value={newProjJobId} onChange={(e) => setNewProjJobId(e.target.value)}>
+                  <option value="">None (company project)</option>
+                  {jobs.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.name}
+                      {theirs.has(j.id) ? ' ★' : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Status">
+                <select value={newProjStatus} onChange={(e) => setNewProjStatus(e.target.value as ProjectStatus)}>
+                  {PROJECT_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            {newProjName.trim() && newProjWhy && <p className="form-warn">{newProjWhy}</p>}
+            <div className="flex items-center justify-end gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={toggleCreateProject}>
+                Cancel
+              </Button>
+              <Button type="button" size="sm" disabled={Boolean(newProjWhy)} onClick={handleCreateProject}>
+                Create &amp; select
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
       <Field label="Job">
         <select value={jobId} onChange={(e) => setJobId(e.target.value)} disabled={!!selectedProject}>
           <option value="">None</option>

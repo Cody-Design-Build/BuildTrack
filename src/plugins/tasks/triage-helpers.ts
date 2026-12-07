@@ -79,6 +79,73 @@ export function extractEmailDomain(raw: string): string {
   return at > 0 ? addr.slice(at + 1) : '';
 }
 
+function capitalizeWord(word: string): string {
+  if (!word) return '';
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+/**
+ * Splits a display name (or falls back to an email address's local part) into first and last names
+ * for pre-filling the Add to CRM popover.
+ */
+export function splitNameFromEmail(
+  displayName: string,
+  email: string,
+): { firstName: string; lastName: string } {
+  const cleanEmail = (extractEmailAddress(email) || email.trim()).toLowerCase();
+  const cleanedName = (displayName ?? '')
+    .replace(/"/g, '')
+    .trim()
+    .replace(/^'+|'+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleanedName && cleanedName.toLowerCase() !== cleanEmail) {
+    if (cleanedName.includes(',')) {
+      const commaIdx = cleanedName.indexOf(',');
+      const lastPart = cleanedName.slice(0, commaIdx).trim();
+      const firstPart = cleanedName.slice(commaIdx + 1).trim();
+      if (firstPart && lastPart) {
+        return { firstName: firstPart, lastName: lastPart };
+      }
+      const solo = (firstPart || lastPart).trim();
+      if (solo) {
+        const [first = '', ...rest] = solo.split(/\s+/);
+        return { firstName: first, lastName: rest.join(' ') };
+      }
+    }
+    const [first = '', ...rest] = cleanedName.split(/\s+/);
+    return { firstName: first, lastName: rest.join(' ') };
+  }
+
+  if (!cleanEmail) return { firstName: '', lastName: '' };
+  const at = cleanEmail.indexOf('@');
+  const local = at > 0 ? cleanEmail.slice(0, at) : cleanEmail;
+  const tokens = local
+    .split(/[._\-+]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map(capitalizeWord);
+
+  return {
+    firstName: tokens[0] ?? '',
+    lastName: tokens.slice(1).join(' '),
+  };
+}
+
+/**
+ * Strips repeated leading `Re:`, `Fwd:`, `Fw:` prefixes from an email subject and trims to 80 chars
+ * for pre-filling a new Project name.
+ */
+export function cleanSubjectForProjectName(subject: string): string {
+  let s = (subject ?? '').trim();
+  const prefixRe = /^(?:re|fwd|fw)(?:\[\d+\])?\s*:\s*/i;
+  while (prefixRe.test(s)) {
+    s = s.replace(prefixRe, '').trim();
+  }
+  return s.replace(/\s+/g, ' ').slice(0, 80).trim();
+}
+
 export function extractAllEmailAddresses(raw: string | readonly string[]): string[] {
   const inputs = typeof raw === 'string' ? [raw] : raw;
   const seen = new Set<string>();
