@@ -8,6 +8,7 @@ import { activeOf, chosenFor, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { allBases, type PluginProposal } from '../plugins/installed';
 import { THEME_PACKS } from '../theming/packs';
+import { STARTER_THEMES } from '../theming/starters';
 import type { Look } from '../theming/types';
 import { defineTool, type AgentContext, type AgentTool } from './sdk';
 
@@ -23,6 +24,7 @@ const plugin = (db: Db, id: string) => {
 };
 
 const themes = () => THEME_PACKS.flatMap((pack) => pack.themes).map((t) => ({ id: t.id, name: t.name, style: t.style, note: t.note }));
+const starterThemes = () => STARTER_THEMES.map((s) => ({ id: s.id, name: s.name, note: s.note, look: s.look }));
 
 function pluginStates(ctx: Pick<AgentContext, 'db'>) {
   const choices = normalizeChoices(ctx.db.plugins);
@@ -60,6 +62,7 @@ export function settingsTools(): AgentTool[] {
         plugins: pluginStates(ctx),
         companyTheme: ctx.db.companyLook ?? null,
         themes: themes(),
+        starterThemes: starterThemes(),
       }),
     }),
 
@@ -160,18 +163,31 @@ export function settingsTools(): AgentTool[] {
       confirm: (ctx, { theme, mode, remove }) => {
         if (remove) return ctx.db.companyLook ? 'Remove the company theme? People who haven\'t chosen their own look go back to BuildTrack\'s.' : '';
         if (!theme) throw new Error('Give a theme id (get_settings lists them), or remove: true.');
-        const t = themes().find((x) => x.id === theme);
-        if (!t) throw new Error(`No theme "${theme}". get_settings lists them.`);
-        return `Make ${t.name}${mode ? ` (${mode})` : ''} the company theme? Everyone who hasn't chosen their own look switches to it.`;
+        const starter = STARTER_THEMES.find((s) => s.id === theme);
+        const scheme = themes().find((x) => x.id === theme);
+        const found = starter ?? scheme;
+        if (!found) throw new Error(`No theme "${theme}". get_settings lists them.`);
+        return `Make ${found.name}${mode ? ` (${mode})` : ''} the company theme? Everyone who hasn't chosen their own look switches to it.`;
       },
       run: async (ctx, { theme, mode, remove }) => {
         if (remove) {
           await ctx.save({ ...ctx.db, companyLook: undefined });
           return { companyTheme: null };
         }
-        const base: Look = ctx.db.companyLook ?? { theme: 'buildtrack', mode: 'light', accent: 'theme', corners: 'standard', font: 'theme' };
-        // a different theme starts clean: colours customised for the old one don't carry over
-        const look: Look = { ...base, theme: theme!, mode: mode ?? base.mode, ...(theme !== base.theme ? { accent: 'theme', colors: undefined } : {}) };
+        const starter = STARTER_THEMES.find((s) => s.id === theme);
+        const base: Look = ctx.db.companyLook ?? {
+          theme: 'buildtrack',
+          mode: 'light',
+          accent: 'theme',
+          radius: 6,
+          font: 'inter',
+          textSize: 'default',
+          surface: 'standard',
+          density: 'default',
+        };
+        const look: Look = starter
+          ? { ...starter.look, ...(mode ? { mode } : {}) }
+          : { ...base, theme: theme!, mode: mode ?? base.mode, ...(theme !== base.theme ? { accent: 'theme', colors: undefined } : {}) };
         await ctx.save({ ...ctx.db, companyLook: look });
         return { companyTheme: look };
       },

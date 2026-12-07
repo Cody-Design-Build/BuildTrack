@@ -13,6 +13,8 @@ import SharePage from './pages/SharePage';
 import { LocalFilesPage } from './pages/local-files/LocalFilesPage';
 import '@fontsource-variable/inter';
 import './index.css';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/jetbrains-mono';
 import '@fontsource-variable/nunito';
 import '@fontsource/ibm-plex-sans/400.css';

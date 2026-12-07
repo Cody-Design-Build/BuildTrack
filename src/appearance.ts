@@ -1,41 +1,58 @@
-// How the app looks for the person using it: their "look" (theme, any colours they
-// changed, mode, accent, font, numbers, corners) and their saved presets.
+// How the app looks for the person using it: their complete Theme / "look"
+// (colour scheme, custom colour overrides, mode, accent, font, numbers, text size,
+// corners, surface elevation and spacing density) plus their saved themes.
 //
 // Remembered in this browser (applied by index.html before the first paint) and, when
 // signed in to shared data, in the person's Preferences record so it follows them to
 // any device (see AppearanceSync in src/components/AppearanceSync.tsx). A company can
 // also set a company theme: the look people start with until they change their own.
 import { useSyncExternalStore } from 'react';
-import { complete, fontStack, modeFor, themeCss } from './theming/engine';
+import { FONT_IDS, complete, fontStack, modeFor, themeCss } from './theming/engine';
 import { allThemes, findTheme, setLookCss, subscribeThemes, type ThemeEntry } from './theming/registry';
-import type { Accent, ColorKey, ColorOverrides, Corners, FontChoice, Look, Mode, Preset, ThemeColors, ThemeDefinition } from './theming/types';
+import type {
+  Accent, ColorKey, ColorOverrides, Corners, Density, FontId, Look, Mode, Preset, SurfaceStyle, TextSize, ThemeColors, ThemeDefinition,
+} from './theming/types';
 import { RETIRED_THEMES } from './theming/packs';
 
-export type { Accent, Corners, FontChoice, Look, Mode, Preset };
+export type { Accent, Corners, Density, FontId, Look, Mode, Preset, SurfaceStyle, TextSize };
 
-/**
- * Settings → Appearance → Corners, for a theme: Sharp and Round are fixed sizes; Standard is the
- * theme's own suggestion when it has one (Soft: round, Terminal: square), else 6px.
- */
-export function cornerOptions(theme: ThemeDefinition | undefined): { id: Corners; label: string; note: string; px: number }[] {
-  const own = theme?.radius;
-  return [
-    { id: 'sharp', label: 'Sharp', note: 'Nearly square', px: 2 },
-    own === undefined
-      ? { id: 'standard', label: 'Standard', note: 'Slightly rounded', px: 6 }
-      : { id: 'standard', label: "Theme's", note: `${own}px, as ${theme!.name} suggests`, px: own },
-    { id: 'round', label: 'Round', note: 'Soft and rounded', px: 12 },
-  ];
-}
-const CORNER_IDS: Corners[] = ['sharp', 'standard', 'round'];
+/** Quick corner presets (clicking one sets `radius` directly). */
+export const CORNER_PRESETS: { id: string; label: string; note: string; px: number }[] = [
+  { id: 'square', label: 'Square', note: '0px · sharp edges', px: 0 },
+  { id: 'sharp', label: 'Sharp', note: '4px · crisp corners', px: 4 },
+  { id: 'standard', label: 'Standard', note: '6px · balanced', px: 6 },
+  { id: 'rounded', label: 'Rounded', note: '12px · friendly', px: 12 },
+  { id: 'soft', label: 'Soft', note: '16px · cozy & soft', px: 16 },
+];
 
-/** The look's corner size in px: an exact size beats everything, else the Corners choice for its theme. */
-export function lookRadius(look: Look, theme = lookTheme(look)): number {
-  return look.radius ?? cornerOptions(theme).find((c) => c.id === look.corners)!.px;
+export const SURFACE_OPTIONS: { id: SurfaceStyle; label: string; note: string }[] = [
+  { id: 'flat', label: 'Flat', note: 'No shadows, crisp borders' },
+  { id: 'standard', label: 'Standard', note: 'Subtle shadows & hairline borders' },
+  { id: 'elevated', label: 'Elevated', note: 'Softer borders & deeper card lift' },
+];
+const SURFACE_IDS: SurfaceStyle[] = SURFACE_OPTIONS.map((s) => s.id);
+
+export const DENSITY_OPTIONS: { id: Density; label: string; note: string }[] = [
+  { id: 'compact', label: 'Compact', note: 'Tighter rows & padding for dense tables' },
+  { id: 'default', label: 'Default', note: 'Balanced everyday spacing' },
+  { id: 'spacious', label: 'Spacious', note: 'Roomier cards, controls & breathing room' },
+];
+const DENSITY_IDS: Density[] = DENSITY_OPTIONS.map((d) => d.id);
+
+export const TEXT_SIZE_OPTIONS: { id: TextSize; label: string; note: string }[] = [
+  { id: 'compact', label: 'Compact', note: 'Slightly smaller for more on screen' },
+  { id: 'default', label: 'Default', note: 'Standard 14px reading size' },
+  { id: 'comfortable', label: 'Comfortable', note: 'Larger text for easier scanning' },
+];
+const TEXT_SIZE_IDS: TextSize[] = TEXT_SIZE_OPTIONS.map((t) => t.id);
+
+/** The look's corner size in px. */
+export function lookRadius(look: Look): number {
+  return look.radius;
 }
 
 export const ACCENTS: { id: Accent; name: string }[] = [
-  { id: 'theme', name: "Theme's own" },
+  { id: 'theme', name: "Scheme's own" },
   { id: 'red', name: 'Red' },
   { id: 'orange', name: 'Orange' },
   { id: 'amber', name: 'Amber' },
@@ -72,8 +89,16 @@ export const COLOR_FIELDS: { key: ColorKey; label: string; group: 'Surfaces' | '
 const KEY = 'bt-appearance';
 const PRESETS_KEY = 'bt-presets';
 const BOOT_KEY = 'bt-theme-boot';
-export const DEFAULT_LOOK: Look = { theme: 'buildtrack', mode: 'light', accent: 'theme', corners: 'standard', font: 'theme' };
-const FONT_CHOICES: FontChoice[] = ['theme', 'inter', 'system', 'plex', 'nunito', 'jetbrains-mono'];
+export const DEFAULT_LOOK: Look = {
+  theme: 'buildtrack',
+  mode: 'light',
+  accent: 'theme',
+  radius: 6,
+  font: 'inter',
+  textSize: 'default',
+  surface: 'standard',
+  density: 'default',
+};
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)');
 
 /** What's stored: the look, when it last changed, and whether the person ever changed it. */
@@ -88,9 +113,9 @@ let presets: Preset[] = loadPresets();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 
-/** Turns anything stored (old shapes included) into a valid look. */
-export function cleanLook(a: Partial<Look> | undefined): Look {
-  const x = a ?? {};
+/** Turns anything stored (old shapes included) into a valid, normalized look. */
+export function cleanLook(a: Partial<Look> | Record<string, unknown> | undefined): Look {
+  const x = (a ?? {}) as Partial<Omit<Look, 'font'>> & { font?: string };
   const okColors = (o: unknown): ColorOverrides | undefined => {
     if (!o || typeof o !== 'object') return undefined;
     const out: ColorOverrides = {};
@@ -100,16 +125,41 @@ export function cleanLook(a: Partial<Look> | undefined): Look {
     }
     return Object.keys(out).length ? out : undefined;
   };
+  const themeId =
+    typeof x.theme === 'string' && /^[a-z0-9-]+$/.test(x.theme) && x.theme !== 'look'
+      ? (RETIRED_THEMES[x.theme] ?? x.theme)
+      : DEFAULT_LOOK.theme;
+  const legacyDef = findTheme(themeId);
   const light = okColors(x.colors?.light);
   const darkC = okColors(x.colors?.dark);
+
+  // Migrate legacy `font: 'theme'` to an explicit FontId so switching colour schemes never surprises.
+  let font: FontId = DEFAULT_LOOK.font;
+  if (FONT_IDS.includes(x.font as FontId)) font = x.font as FontId;
+  else if (x.font === 'theme') font = legacyDef?.font ?? DEFAULT_LOOK.font;
+
+  // Migrate legacy `corners` ('sharp' | 'standard' | 'round') into a single explicit `radius` number.
+  let radius = DEFAULT_LOOK.radius;
+  if (typeof x.radius === 'number' && Number.isFinite(x.radius)) {
+    radius = Math.max(0, Math.min(20, Math.round(x.radius)));
+  } else if (x.corners === 'sharp') {
+    radius = 2;
+  } else if (x.corners === 'round') {
+    radius = 12;
+  } else if (x.corners === 'standard' && typeof legacyDef?.radius === 'number') {
+    radius = Math.max(0, Math.min(20, Math.round(legacyDef.radius)));
+  }
+
   return {
-    theme: typeof x.theme === 'string' && /^[a-z0-9-]+$/.test(x.theme) && x.theme !== 'look' ? (RETIRED_THEMES[x.theme] ?? x.theme) : DEFAULT_LOOK.theme,
+    theme: themeId,
     mode: x.mode === 'dark' || x.mode === 'system' || x.mode === 'light' ? x.mode : DEFAULT_LOOK.mode,
-    accent: ACCENTS.some((a) => a.id === x.accent) ? x.accent! : DEFAULT_LOOK.accent,
-    corners: CORNER_IDS.includes(x.corners as Corners) ? x.corners! : DEFAULT_LOOK.corners,
-    ...(typeof x.radius === 'number' && x.radius >= 0 && x.radius <= 24 ? { radius: Math.round(x.radius) } : {}),
-    font: FONT_CHOICES.includes(x.font as FontChoice) ? (x.font as FontChoice) : DEFAULT_LOOK.font,
+    accent: ACCENTS.some((ac) => ac.id === x.accent) ? x.accent! : DEFAULT_LOOK.accent,
+    radius,
+    font,
     ...(x.numbers === 'mono' ? { numbers: 'mono' as const } : {}),
+    textSize: TEXT_SIZE_IDS.includes(x.textSize as TextSize) ? (x.textSize as TextSize) : DEFAULT_LOOK.textSize,
+    surface: SURFACE_IDS.includes(x.surface as SurfaceStyle) ? (x.surface as SurfaceStyle) : DEFAULT_LOOK.surface,
+    density: DENSITY_IDS.includes(x.density as Density) ? (x.density as Density) : DEFAULT_LOOK.density,
     ...(light || darkC ? { colors: { ...(light ? { light } : {}), ...(darkC ? { dark: darkC } : {}) } } : {}),
   };
 }
@@ -138,7 +188,7 @@ export function resolveMode(mode: Mode): 'light' | 'dark' {
   return mode === 'system' ? (dark().matches ? 'dark' : 'light') : mode;
 }
 
-/** The theme with the look's colour changes on top. */
+/** The colour scheme with the look's custom colour overrides on top. */
 export function lookTheme(look: Look): ThemeDefinition | undefined {
   const base = findTheme(look.theme) ?? findTheme(DEFAULT_LOOK.theme);
   if (!base || !look.colors) return base;
@@ -151,7 +201,7 @@ function apply() {
   const root = document.documentElement;
   const look = saved.look;
   const theme = lookTheme(look);
-  // A theme with only one mode (most Omarchy themes are dark only) keeps that mode.
+  // A colour scheme with only one mode (most Omarchy palettes are dark only) keeps that mode.
   const mode = theme ? modeFor(theme, resolveMode(look.mode)) : resolveMode(look.mode);
   const css = theme?.id === 'look' ? themeCss(theme) : '';
   setLookCss(css);
@@ -160,16 +210,26 @@ function apply() {
   root.classList.toggle('dark', mode === 'dark');
   if (look.accent === 'theme') delete root.dataset.accent;
   else root.dataset.accent = look.accent;
-  const radius = lookRadius(look, theme);
+  const radius = look.radius;
   root.style.setProperty('--radius', `${radius}px`);
   if (look.numbers === 'mono') root.dataset.numbers = 'mono';
   else delete root.dataset.numbers;
-  const font = fontStack(look.font === 'theme' ? theme?.font : look.font);
+  const font = fontStack(look.font);
   root.style.setProperty('--app-font', font);
-  // For index.html, so the next visit starts in the right colours and font.
+  root.dataset.font = look.font;
+  const surface = look.surface ?? 'standard';
+  const density = look.density ?? 'default';
+  const textSize = look.textSize ?? 'default';
+  root.dataset.surface = surface;
+  root.dataset.density = density;
+  root.dataset.textSize = textSize;
+  // For index.html, so the next visit starts in the exact right colours, font, corners and spacing.
   try {
     const only = theme && !(theme.light && theme.dark) ? (theme.dark ? 'dark' : 'light') : null;
-    localStorage.setItem(BOOT_KEY, JSON.stringify({ css: theme ? themeCss(theme) : '', theme: theme?.id, font, only, radius }));
+    localStorage.setItem(
+      BOOT_KEY,
+      JSON.stringify({ css: theme ? themeCss(theme) : '', theme: theme?.id, font, fontId: look.font, only, radius, surface, density, textSize }),
+    );
   } catch {
     /* storage unavailable */
   }
@@ -192,6 +252,14 @@ export function setAppearance(next: Partial<Look>) {
   notify();
 }
 
+/** Replace the whole look (e.g. applying a Starter Theme, saved Preset or Company Theme). */
+export function applyLook(look: Look) {
+  saved = { look: cleanLook(look), updated: new Date().toISOString(), customized: true };
+  persist();
+  apply();
+  notify();
+}
+
 /** Change one colour of the current mode's colours, or clear it with undefined. */
 export function setColor(key: ColorKey, value: string | undefined) {
   const mode = currentMode();
@@ -207,7 +275,7 @@ export function setColor(key: ColorKey, value: string | undefined) {
 /** Undo every colour change. */
 export const resetColors = () => setAppearance({ colors: undefined });
 
-/** The mode the app is showing right now (after the theme's own limits). */
+/** The mode the app is showing right now (after the colour scheme's own limits). */
 export function currentMode(): 'light' | 'dark' {
   const theme = lookTheme(saved.look);
   return theme ? modeFor(theme, resolveMode(saved.look.mode)) : resolveMode(saved.look.mode);
@@ -221,10 +289,10 @@ export function currentColors() {
   return c ? complete(c, mode === 'dark') : undefined;
 }
 
-// ---------- Presets ----------
+// ---------- Saved themes (Presets) ----------
 
 export function savePreset(name: string): Preset {
-  const p: Preset = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: name.trim() || 'My look', look: saved.look };
+  const p: Preset = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: name.trim() || 'My theme', look: saved.look };
   presets = [...presets, p];
   touch();
   return p;
@@ -241,7 +309,6 @@ export function deletePreset(id: string) {
   presets = presets.filter((p) => p.id !== id);
   touch();
 }
-export const applyLook = (look: Look) => setAppearance(cleanLook(look));
 
 function touch() {
   saved = { ...saved, updated: new Date().toISOString(), customized: true };
@@ -299,7 +366,7 @@ export function initAppearance() {
   });
 }
 
-/** Every theme the app knows (shipped and imported), for Settings. */
+/** Every colour scheme the app knows (shipped and imported), for Settings. */
 export function useThemes(): ThemeEntry[] {
   return useSyncExternalStore(subscribeThemes, allThemes);
 }

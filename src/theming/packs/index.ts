@@ -18,11 +18,11 @@ const SHIPPED: ThemeDefinition[] = [
   ...OMARCHY_THEMES.map((t) => ({ ...omarchyTheme(t.toml, t.id, t.name), note: t.note, style: t.style })),
 ];
 
-/** The groups, in order; each theme's `style` says which it's in. Each theme brings its own colours, font and corners. */
+/** The colour-scheme groups, in order; each scheme's `style` says which it's in. */
 const STYLES: { id: ThemeStyle; name: string; note: string }[] = [
-  { id: 'clean', name: 'Clean', note: 'Crisp and businesslike, with small corners.' },
-  { id: 'soft', name: 'Soft', note: 'Rounded corners and a rounded font.' },
-  { id: 'terminal', name: 'Terminal', note: 'Monospaced and square, from the Omarchy desktop.' },
+  { id: 'clean', name: 'BuildTrack & Field', note: 'Brand, architectural and high-contrast palettes.' },
+  { id: 'soft', name: 'Warm & Natural', note: 'Calm greens, paper, wood and violet tones.' },
+  { id: 'terminal', name: 'Omarchy & Editor', note: 'Classic developer palettes from the Omarchy desktop.' },
 ];
 
 export const THEME_PACKS: ThemePack[] = STYLES.map((s) => ({ ...s, themes: SHIPPED.filter((t) => t.style === s.id) }));

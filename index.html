@@ -31,6 +31,10 @@
         if (typeof b.radius === 'number') r.style.setProperty('--radius', b.radius + 'px');
         if (a.numbers === 'mono') r.dataset.numbers = 'mono';
         if (b.font) r.style.setProperty('--app-font', b.font);
+        r.dataset.font = b.fontId || a.font || 'inter';
+        r.dataset.surface = b.surface || a.surface || 'standard';
+        r.dataset.density = b.density || a.density || 'default';
+        r.dataset.textSize = b.textSize || a.textSize || 'default';
         if (d) r.classList.add('dark');
       } catch (e) {}
     </script>
