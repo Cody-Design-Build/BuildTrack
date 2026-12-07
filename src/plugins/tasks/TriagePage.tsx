@@ -561,6 +561,7 @@ function DesktopTriageWorkspace() {
             <ThreadMessagesView
               thread={selectedThread}
               messages={selectedMessages}
+              links={selectedLinks}
               loading={loading}
               accountEmail={connectedAccountEmail}
               connectedGmailEmail={connectedGmailEmail}
@@ -570,6 +571,7 @@ function DesktopTriageWorkspace() {
                 await refreshSelectedThread(selectedThread.threadId);
                 await loadData();
               }}
+              onAttachmentSaved={(msg) => setNotice(msg)}
             />
           ) : (
             <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
@@ -579,6 +581,7 @@ function DesktopTriageWorkspace() {
 
           <ThreadProposalsPanel
             threadId={selectedThreadId}
+            messages={selectedMessages}
             proposals={selectedProposals}
             onResolved={async () => {
               await loadData();

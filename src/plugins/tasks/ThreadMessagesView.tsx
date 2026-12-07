@@ -1,16 +1,24 @@
 // Chronological local email messages viewer and human-confirmed reply box.
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, Code2, FileText, Image as ImageIcon, Paperclip, Send } from 'lucide-react';
+import { AlertCircle, Code2, FileText, Image as ImageIcon, Paperclip, Send, Upload } from 'lucide-react';
 import { Empty } from '../../components/Detail';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
-import { desktop, type LocalMailMessage, type LocalMailThread } from '../../desktop';
+import {
+  desktop,
+  type LocalMailAttachment,
+  type LocalMailMessage,
+  type LocalMailThread,
+  type LocalThreadLink,
+} from '../../desktop';
 import { fmtDate, meOf, timeLabel } from '../../model';
 import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { AttachMailFileDialog } from './AttachMailFileDialog';
+import { formatAttachmentSize, isPdfOrImageAttachment } from './mail-attachments';
 import {
   buildSafeEmailHtmlDoc,
   dispatchTriageChanged,
@@ -19,13 +27,6 @@ import {
   type ResolvedAddressDisplay,
 } from './triage-helpers';
 import type { TasksDb } from './types';
-
-function fmtBytes(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function AddressChip({ addr, emphasize = false }: { addr: ResolvedAddressDisplay; emphasize?: boolean }) {
   const showEmail =
@@ -66,23 +67,27 @@ function AddressChip({ addr, emphasize = false }: { addr: ResolvedAddressDisplay
 export interface ThreadMessagesViewProps {
   thread: LocalMailThread;
   messages: LocalMailMessage[];
+  links?: LocalThreadLink[];
   loading?: boolean;
   accountEmail?: string | null;
   connectedGmailEmail?: string | null;
   replyOpen: boolean;
   onReplyOpenChange: (open: boolean) => void;
   onReplySent?: () => Promise<void> | void;
+  onAttachmentSaved?: (summary: string) => void;
 }
 
 export function ThreadMessagesView({
   thread,
   messages,
+  links = [],
   loading = false,
   accountEmail,
   connectedGmailEmail,
   replyOpen,
   onReplyOpenChange,
   onReplySent,
+  onAttachmentSaved,
 }: ThreadMessagesViewProps) {
   const { db } = useStoreOf<TasksDb>();
   const ownEmail = meOf(db)?.email;
@@ -98,6 +103,11 @@ export function ThreadMessagesView({
   const [replySent, setReplySent] = useState(false);
   const [htmlEnabledIds, setHtmlEnabledIds] = useState<Set<string>>(() => new Set());
   const [remoteImagesIds, setRemoteImagesIds] = useState<Set<string>>(() => new Set());
+  const [attachTarget, setAttachTarget] = useState<{
+    message: LocalMailMessage;
+    attachment: LocalMailAttachment;
+    attachmentIndex: number;
+  } | null>(null);
 
   useEffect(() => {
     setReplyText('');
@@ -106,6 +116,7 @@ export function ThreadMessagesView({
     setReplySent(false);
     setHtmlEnabledIds(new Set());
     setRemoteImagesIds(new Set());
+    setAttachTarget(null);
   }, [thread.threadId]);
 
   const toggleHtmlForMessage = (messageId: string) => {
@@ -384,20 +395,55 @@ export function ThreadMessagesView({
 
             {msg.attachments.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-2">
-                {msg.attachments.map((att, idx) => (
-                  <Badge key={`${att.name}-${idx}`} variant="secondary" className="gap-1 font-normal">
-                    <Paperclip className="size-3" />
-                    <span>{att.name}</span>
-                    {att.size ? (
-                      <span className="text-muted-foreground">({fmtBytes(att.size)})</span>
-                    ) : null}
-                  </Badge>
-                ))}
+                {msg.attachments.map((att, idx) => {
+                  const canPull = isPdfOrImageAttachment(att) && Boolean(desktop());
+                  return (
+                    <Badge
+                      key={`${att.name}-${idx}`}
+                      variant="secondary"
+                      className="gap-1.5 py-0.5 font-normal"
+                    >
+                      <Paperclip className="size-3 shrink-0" />
+                      <span>{att.name}</span>
+                      {att.size ? (
+                        <span className="text-muted-foreground">({formatAttachmentSize(att.size)})</span>
+                      ) : null}
+                      {canPull && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAttachTarget({
+                              message: msg,
+                              attachment: att,
+                              attachmentIndex: idx,
+                            })
+                          }
+                          className="ml-0.5 inline-flex items-center gap-0.5 rounded bg-background/80 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-background hover:underline"
+                        >
+                          <Upload className="size-2.5" />
+                          Attach…
+                        </button>
+                      )}
+                    </Badge>
+                  );
+                })}
               </div>
             )}
           </div>
         );
       })}
+
+      {attachTarget && (
+        <AttachMailFileDialog
+          message={attachTarget.message}
+          attachment={attachTarget.attachment}
+          attachmentIndex={attachTarget.attachmentIndex}
+          thread={thread}
+          threadLinks={links}
+          onClose={() => setAttachTarget(null)}
+          onAttached={(summary) => onAttachmentSaved?.(summary)}
+        />
+      )}
     </div>
   );
 }
