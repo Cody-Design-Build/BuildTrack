@@ -1,13 +1,34 @@
 // Bundled pending agent proposals for a single email thread, with inline editing and Approve & share.
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bot, Briefcase, Check, CheckCheck, FolderKanban, SquareCheck, X } from 'lucide-react';
+import {
+  Bot,
+  Briefcase,
+  Check,
+  CheckCheck,
+  FileText,
+  FolderKanban,
+  Image as ImageIcon,
+  Loader2,
+  Paperclip,
+  Receipt,
+  SquareCheck,
+  X,
+} from 'lucide-react';
 import { PartyLink } from '../../components/Party';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
-import { desktop, type LocalTriageItem, type TriageActionKind } from '../../desktop';
+import { budgetLabel } from '../../core/money-in/budgets';
+import { billLabel } from '../../core/money-out/bills';
+import type { StoredFile } from '../../data';
+import {
+  desktop,
+  type LocalMailMessage,
+  type LocalTriageItem,
+  type TriageActionKind,
+} from '../../desktop';
 import { useLookups } from '../../lookups';
-import { fmtDate, meOf, plural } from '../../model';
+import { fmtDate, meOf, money, plural } from '../../model';
 import { useNotable } from '../../notable';
 import { useStoreOf } from '../../store';
 import { jobHref, projectHref } from '../../urls';
@@ -16,7 +37,14 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { applyTriageItem } from './triage-exec';
+import { cn } from '@/lib/utils';
+import { pullAndUploadMailAttachment } from './mail-attachment-upload';
+import {
+  collectProposalAttachments,
+  defaultCheckedAttachmentKeys,
+  formatAttachmentSize,
+} from './mail-attachments';
+import { applyTriageItem, resolveVendorId } from './triage-exec';
 import {
   QUEUE_BUCKET_LABELS,
   buildApprovalOverrides,
@@ -45,15 +73,23 @@ const KIND_META: Record<TriageActionKind, { label: string; color: string }> = {
 
 export interface ThreadProposalsPanelProps {
   threadId: string;
+  messages?: LocalMailMessage[];
   proposals: LocalTriageItem[];
   onResolved: () => Promise<void> | void;
 }
 
-export function ThreadProposalsPanel({ threadId, proposals, onResolved }: ThreadProposalsPanelProps) {
+export function ThreadProposalsPanel({
+  threadId,
+  messages = [],
+  proposals,
+  onResolved,
+}: ThreadProposalsPanelProps) {
   const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const notable = useNotable();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [checkedAttachments, setCheckedAttachments] = useState<Record<string, Set<string>>>({});
+  const [uploadingStatus, setUploadingStatus] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [approvingAll, setApprovingAll] = useState(false);
@@ -61,11 +97,47 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
 
   const projectById = useMemo(() => new Map(db.projects.map((p) => [p.id, p])), [db.projects]);
   const taskById = useMemo(() => new Map(db.tasks.map((t) => [t.id, t])), [db.tasks]);
+  const messageById = useMemo(() => new Map(messages.map((m) => [m.messageId, m])), [messages]);
 
   const setBusy = (id: string, busy: boolean) => {
     if (busy) inFlightRef.current.add(id);
     else inFlightRef.current.delete(id);
     setBusyIds(new Set(inFlightRef.current));
+  };
+
+  const getCheckedKeysFor = (
+    item: LocalTriageItem,
+    choices: ReturnType<typeof collectProposalAttachments>,
+  ): Set<string> => {
+    const custom = checkedAttachments[item.id];
+    if (custom) return custom;
+    return defaultCheckedAttachmentKeys(item, choices);
+  };
+
+  const toggleAttachment = (
+    item: LocalTriageItem,
+    choices: ReturnType<typeof collectProposalAttachments>,
+    key: string,
+  ) => {
+    setCheckedAttachments((prev) => {
+      const current = prev[item.id] ?? defaultCheckedAttachmentKeys(item, choices);
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return { ...prev, [item.id]: next };
+    });
+  };
+
+  const buildEffectiveOverrides = (item: LocalTriageItem): Record<string, unknown> | undefined => {
+    const hasDraft = item.id in drafts;
+    const base = hasDraft ? buildApprovalOverrides(item, drafts[item.id]) : undefined;
+    if (item.kind === 'create_bill') {
+      const msg = messageById.get(item.messageId);
+      if (msg?.fromAddr && !readStr(item.payload, 'fromAddr') && !readStr(item.payload, 'senderEmail')) {
+        return { ...(base ?? {}), fromAddr: msg.fromAddr };
+      }
+    }
+    return base;
   };
 
   const approveOne = async (item: LocalTriageItem, skipReload = false): Promise<boolean> => {
@@ -81,16 +153,49 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
 
     try {
       const authorId = meOf(db)?.id ?? db.team[0]?.id ?? '';
-      const hasDraft = item.id in drafts;
-      const overrides = hasDraft ? buildApprovalOverrides(item, drafts[item.id]) : undefined;
+      const overrides = buildEffectiveOverrides(item);
+      const choices = collectProposalAttachments(messages, item);
+      const checkedKeys = getCheckedKeysFor(item, choices);
+      const selectedChoices = choices.filter((c) => checkedKeys.has(c.key) && !c.tooLarge);
 
-      const check = applyTriageItem(db, notable, item, { authorId, overrides });
+      // Dry-run validation before pulling/uploading any attachment bytes from the mail account.
+      const dryRunFiles: StoredFile[] = selectedChoices.map((c, idx) => ({
+        fileId: `dryrun_${idx}`,
+        name: c.attachment.name,
+        type: c.attachment.contentType || 'application/octet-stream',
+        size: c.attachment.size ?? 0,
+        uploaded: new Date().toISOString(),
+      }));
+      const check = applyTriageItem(db, notable, item, {
+        authorId,
+        overrides,
+        ...(dryRunFiles.length > 0 ? { uploadedFiles: dryRunFiles } : {}),
+      });
       if (!check.applied && !check.skippedDuplicate) {
         setErrors((prev) => ({
           ...prev,
           [item.id]: check.reason ?? 'Could not apply this proposal.',
         }));
         return false;
+      }
+
+      // Fetch and upload each checked attachment before mutating BuildTrack or approving triage.
+      const uploadedFiles: StoredFile[] = [];
+      for (let i = 0; i < selectedChoices.length; i++) {
+        const choice = selectedChoices[i];
+        setUploadingStatus((prev) => ({
+          ...prev,
+          [item.id]:
+            selectedChoices.length > 1
+              ? `Uploading ${i + 1}/${selectedChoices.length}…`
+              : `Uploading ${choice.attachment.name}…`,
+        }));
+        const uploaded = await pullAndUploadMailAttachment(
+          bridge,
+          choice.messageId,
+          choice.attachmentIndex,
+        );
+        uploadedFiles.push(uploaded);
       }
 
       const extracted = extractProposalLinks(item, db, threadId);
@@ -107,13 +212,14 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
         }
       }
 
-      if (
-        check.applied &&
-        item.kind !== 'link_thread' &&
-        item.kind !== 'attach_file' &&
-        item.kind !== 'create_bill'
-      ) {
-        update((current) => applyTriageItem(current, notable, item, { authorId, overrides }).db);
+      if (check.applied && (item.kind !== 'link_thread' || uploadedFiles.length > 0)) {
+        update((current) =>
+          applyTriageItem(current, notable, item, {
+            authorId,
+            overrides,
+            ...(uploadedFiles.length > 0 ? { uploadedFiles } : {}),
+          }).db,
+        );
       }
 
       await bridge.resolveTriage(item.id, 'approved');
@@ -127,6 +233,12 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
       }));
       return false;
     } finally {
+      setUploadingStatus((prev) => {
+        if (!(item.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
       setBusy(item.id, false);
     }
   };
@@ -199,16 +311,38 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
           const jobId = readStr(item.payload, 'jobId') || readStr(item.target, 'jobId');
           const taskId = readStr(item.payload, 'taskId') || readStr(item.target, 'taskId');
           const partyId = readStr(item.payload, 'partyId') || readStr(item.target, 'partyId');
+          const billId = readStr(item.payload, 'billId') || readStr(item.target, 'billId');
+          const budgetId = readStr(item.payload, 'budgetId') || readStr(item.target, 'budgetId');
           const project = projectId ? projectById.get(projectId) : undefined;
           const job = jobId ? L.job.get(jobId) : project?.jobId ? L.job.get(project.jobId) : undefined;
           const task = taskId ? taskById.get(taskId) : undefined;
-          const party = partyId ? L.party.get(partyId) : undefined;
+          const targetBill = billId ? db.bills.find((b) => b.id === billId) : undefined;
+          const targetBudget = budgetId ? db.budgets.find((b) => b.id === budgetId) : undefined;
+          const resolvedVendorId =
+            item.kind === 'create_bill'
+              ? resolveVendorId(db, buildEffectiveOverrides(item), item.payload, item.target)
+              : '';
+          const party =
+            (partyId ? L.party.get(partyId) : undefined) ??
+            (resolvedVendorId ? L.party.get(resolvedVendorId) : undefined);
           const due = readStr(item.payload, 'due');
+          const vendorRef =
+            readStr(item.payload, 'vendorRef') || readStr(item.payload, 'invoiceNumber');
+          const rawAmount = item.payload.amount;
+          const parsedBillAmount =
+            typeof rawAmount === 'number' && Number.isFinite(rawAmount)
+              ? rawAmount
+              : typeof rawAmount === 'string' && rawAmount.trim()
+                ? Number(rawAmount.replace(/[$,\s]/g, ''))
+                : NaN;
           const extracted = extractProposalLinks(item, db, threadId);
           const draftValue = item.id in drafts ? drafts[item.id] : initialDraftFor(item, db);
           const isBusy = busyIds.has(item.id) || approvingAll;
+          const uploadMsg = uploadingStatus[item.id];
           const err = errors[item.id];
           const clearingWaiting = isWaitingOnClearing(item);
+          const attachmentChoices = collectProposalAttachments(messages, item);
+          const checkedKeys = getCheckedKeysFor(item, attachmentChoices);
 
           return (
             <Card key={item.id} className="gap-2.5 p-3.5">
@@ -232,7 +366,16 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
                 <p className="text-xs text-muted-foreground">{item.rationale}</p>
               )}
 
-              {(project || job || task || party || due || extracted.recordLinks.length > 0) && (
+              {(project ||
+                job ||
+                task ||
+                party ||
+                targetBill ||
+                targetBudget ||
+                due ||
+                vendorRef ||
+                Number.isFinite(parsedBillAmount) ||
+                extracted.recordLinks.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
                   {project && (
                     <Link
@@ -261,7 +404,31 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
                       {task.name}
                     </Link>
                   )}
+                  {targetBill && (
+                    <Link
+                      to={`/bills/${targetBill.id}`}
+                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                    >
+                      <Receipt className="size-3.5 text-muted-foreground" />
+                      {billLabel(targetBill)}
+                    </Link>
+                  )}
+                  {targetBudget && (
+                    <Link
+                      to={`/budgets/${targetBudget.id}`}
+                      className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
+                    >
+                      <FileText className="size-3.5 text-muted-foreground" />
+                      {budgetLabel(targetBudget)}
+                    </Link>
+                  )}
                   {party && <PartyLink id={party.id} size={18} className="text-xs" />}
+                  {vendorRef && <span>Ref #{vendorRef}</span>}
+                  {Number.isFinite(parsedBillAmount) && (
+                    <span className="font-medium text-foreground tabular-nums">
+                      {money(parsedBillAmount)}
+                    </span>
+                  )}
                   {due && <span>Due {fmtDate(due)}</span>}
                   {item.kind === 'link_thread' &&
                     extracted.recordLinks.map((rl) => {
@@ -312,6 +479,58 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
                   />
                 ))}
 
+              {attachmentChoices.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                    <Paperclip className="size-3" />
+                    Attachments to share on approve
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachmentChoices.map((choice) => {
+                      const checked = checkedKeys.has(choice.key) && !choice.tooLarge;
+                      const isImg = (choice.attachment.contentType ?? '')
+                        .toLowerCase()
+                        .startsWith('image/');
+                      return (
+                        <label
+                          key={choice.key}
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors',
+                            choice.tooLarge
+                              ? 'cursor-not-allowed border-border bg-muted/30 text-muted-foreground opacity-60'
+                              : checked
+                                ? 'cursor-pointer border-primary/50 bg-primary/10 text-foreground'
+                                : 'cursor-pointer border-border bg-muted/40 text-muted-foreground hover:bg-muted/70',
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            className="size-3.5 accent-[var(--primary)]"
+                            checked={checked}
+                            disabled={isBusy || choice.tooLarge}
+                            onChange={() => toggleAttachment(item, attachmentChoices, choice.key)}
+                          />
+                          {isImg ? (
+                            <ImageIcon className="size-3 shrink-0" />
+                          ) : (
+                            <FileText className="size-3 shrink-0" />
+                          )}
+                          <span className="max-w-48 truncate">{choice.attachment.name}</span>
+                          {choice.attachment.size ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              ({formatAttachmentSize(choice.attachment.size)})
+                            </span>
+                          ) : null}
+                          {choice.tooLarge && (
+                            <span className="text-[10px] text-destructive">Over 25 MB</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {err && (
                 <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {err}
@@ -325,8 +544,12 @@ export function ThreadProposalsPanel({ threadId, proposals, onResolved }: Thread
                   onClick={() => void approveOne(item)}
                   disabled={isBusy}
                 >
-                  <Check className="size-3.5" />
-                  Approve &amp; share
+                  {uploadMsg ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Check className="size-3.5" />
+                  )}
+                  {uploadMsg ?? 'Approve & share'}
                 </Button>
                 <Button
                   type="button"
