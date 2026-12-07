@@ -26,7 +26,13 @@ import {
   startCompanionServer,
   type CompanionServerHandle,
 } from './companion-server';
-import { defaultSkillsDir, syncCompanySkillsToDir } from './skills-sync';
+import {
+  defaultSkillFolderPresets,
+  defaultSkillsDir,
+  normalizeSkillsDirs,
+  resolveDefaultSkillsSyncEnabled,
+  syncCompanySkillsToDirs,
+} from './skills-sync';
 import {
   checkForDesktopUpdate,
   createIdleDesktopUpdateState,
@@ -65,6 +71,7 @@ const COMPANION_PORT_KEY = 'companionPort';
 const MIRROR_ENABLED_KEY = 'mirrorEnabled';
 const SKILLS_SYNC_ENABLED_KEY = 'skillsSyncEnabled';
 const SKILLS_DIR_KEY = 'skillsDir';
+const SKILLS_DIRS_KEY = 'skillsDirs';
 
 const START_HIDDEN =
   process.argv.includes('--background') || process.argv.includes('--hidden');
@@ -285,23 +292,68 @@ app.whenReady().then(async () => {
   let refreshTrayMenu: () => void = () => {};
 
   const isMirrorEnabled = (): boolean => db.getSetting(MIRROR_ENABLED_KEY) === '1';
-  const isSkillsSyncEnabled = (): boolean => db.getSetting(SKILLS_SYNC_ENABLED_KEY) !== '0';
-  const getSkillsDir = (): string => db.getSetting(SKILLS_DIR_KEY)?.trim() || defaultSkillsDir();
+  const isSkillsSyncEnabled = (): boolean =>
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: db.getSetting(SKILLS_SYNC_ENABLED_KEY),
+      storedSkillsDir: db.getSetting(SKILLS_DIR_KEY),
+      storedSkillsDirs: db.getSetting(SKILLS_DIRS_KEY),
+      defaultDir: defaultSkillsDir(),
+    });
+
+  const getSkillsDirs = (): string[] => {
+    const rawDirs = db.getSetting(SKILLS_DIRS_KEY);
+    if (rawDirs !== null) {
+      try {
+        const parsed = JSON.parse(rawDirs);
+        if (Array.isArray(parsed)) {
+          return normalizeSkillsDirs(parsed.filter((item): item is string => typeof item === 'string'));
+        }
+      } catch {
+        /* ignore corrupt stored JSON and fall back */
+      }
+    }
+    const legacy = db.getSetting(SKILLS_DIR_KEY)?.trim();
+    if (legacy) {
+      return normalizeSkillsDirs([legacy]);
+    }
+    return [defaultSkillsDir()];
+  };
 
   const runSkillsSync = (snapshotDb: Db): SkillsSyncSummary => {
-    const res = syncCompanySkillsToDir(getSkillsDir(), snapshotDb, activePluginsOf(snapshotDb));
-    lastSkillsSync = { ...res, syncedAt: new Date().toISOString() };
+    const res = syncCompanySkillsToDirs(getSkillsDirs(), snapshotDb, activePluginsOf(snapshotDb));
+    lastSkillsSync = {
+      skillsDir: res.skillsDir,
+      skillsDirs: res.skillsDirs,
+      written: res.written,
+      unchanged: res.unchanged,
+      removed: res.removed,
+      skippedConflicts: res.skippedConflicts,
+      skills: res.skills,
+      targets: res.targets.map((t) => ({
+        skillsDir: t.skillsDir,
+        written: t.written,
+        unchanged: t.unchanged,
+        removed: t.removed,
+        skippedConflicts: t.skippedConflicts,
+      })),
+      syncedAt: new Date().toISOString(),
+    };
     return lastSkillsSync;
   };
 
-  const getLocalSettingsSnapshot = (): DesktopLocalSettings => ({
-    mirrorEnabled: isMirrorEnabled(),
-    skillsSyncEnabled: isSkillsSyncEnabled(),
-    skillsDir: getSkillsDir(),
-    lastSkillsSync,
-    companionUrl: companionServer?.url ?? null,
-    runtimeMode: 'companion',
-  });
+  const getLocalSettingsSnapshot = (): DesktopLocalSettings => {
+    const dirs = getSkillsDirs();
+    return {
+      mirrorEnabled: isMirrorEnabled(),
+      skillsSyncEnabled: isSkillsSyncEnabled(),
+      skillsDir: dirs[0] ?? defaultSkillsDir(),
+      skillsDirs: dirs,
+      skillPresets: defaultSkillFolderPresets(),
+      lastSkillsSync,
+      companionUrl: companionServer?.url ?? null,
+      runtimeMode: 'companion',
+    };
+  };
 
   const updateDesktopUpdateState = (
     patch: Partial<DesktopUpdateState>,
@@ -1017,7 +1069,7 @@ app.whenReady().then(async () => {
 
     async onPushDbSnapshot(snapshot) {
       latestDb = readyDb(snapshot.db);
-      if (isSkillsSyncEnabled()) {
+      if (isSkillsSyncEnabled() && getSkillsDirs().length > 0) {
         try {
           runSkillsSync(latestDb);
         } catch (err) {
@@ -1054,13 +1106,29 @@ app.whenReady().then(async () => {
       if (patch.mirrorEnabled !== undefined) {
         db.setSetting(MIRROR_ENABLED_KEY, patch.mirrorEnabled ? '1' : '0');
       }
+      const updatingDirs = patch.skillsDirs !== undefined || patch.skillsDir !== undefined;
+      if (updatingDirs && patch.skillsSyncEnabled === undefined && db.getSetting(SKILLS_SYNC_ENABLED_KEY) === null) {
+        // Persist the pre-existing opt-in state before saving folder preferences so editing folders
+        // while sync is off does not implicitly enable sync on the next read.
+        db.setSetting(SKILLS_SYNC_ENABLED_KEY, isSkillsSyncEnabled() ? '1' : '0');
+      }
       if (patch.skillsSyncEnabled !== undefined) {
         db.setSetting(SKILLS_SYNC_ENABLED_KEY, patch.skillsSyncEnabled ? '1' : '0');
       }
-      if (patch.skillsDir !== undefined) {
-        db.setSetting(SKILLS_DIR_KEY, patch.skillsDir);
+      if (patch.skillsDirs !== undefined) {
+        const normalized = normalizeSkillsDirs(patch.skillsDirs);
+        db.setSetting(SKILLS_DIRS_KEY, JSON.stringify(normalized));
+        db.setSetting(SKILLS_DIR_KEY, normalized[0] ?? '');
+      } else if (patch.skillsDir !== undefined) {
+        const normalized = normalizeSkillsDirs([patch.skillsDir]);
+        db.setSetting(SKILLS_DIRS_KEY, JSON.stringify(normalized));
+        db.setSetting(SKILLS_DIR_KEY, normalized[0] ?? '');
       }
-      if (patch.skillsSyncEnabled === true || patch.skillsDir !== undefined) {
+      if (
+        (patch.skillsSyncEnabled === true || updatingDirs) &&
+        isSkillsSyncEnabled() &&
+        getSkillsDirs().length > 0
+      ) {
         try {
           runSkillsSync(latestDb);
         } catch (err) {

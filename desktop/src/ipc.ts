@@ -66,8 +66,15 @@ import {
   resolveAllowedPath,
 } from './local-files';
 import { applyRuleRetroactively } from './mail/rules';
+import {
+  defaultSkillFolderPresets,
+  defaultSkillsDir,
+  expandHomeDir,
+  normalizeSkillsDirs,
+} from './skills-sync';
 
 const MAX_LIST_LIMIT = 500;
+const MAX_SKILLS_DIRS = 10;
 const WORKSPACE_PATH_KEY = 'workspacePath';
 const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const VALID_TRIAGE_STATUSES = new Set<string>(['pending', 'approved', 'dismissed']);
@@ -234,6 +241,29 @@ function parseWorkspacePath(raw: unknown): string {
     throw new IpcValidationError('workspacePath must be an absolute path');
   }
   return normalize(path);
+}
+
+function parseSkillsDirPath(raw: unknown, label = 'skillsDir'): string {
+  const rawPath = assertNonEmptyString(raw, label);
+  const expanded = expandHomeDir(rawPath);
+  if (!isAbsolute(expanded)) {
+    throw new IpcValidationError(`${label} must be an absolute path or start with ~/`);
+  }
+  return normalize(expanded);
+}
+
+function parseSkillsDirs(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    throw new IpcValidationError('skillsDirs must be an array');
+  }
+  if (raw.length > MAX_SKILLS_DIRS) {
+    throw new IpcValidationError(`skillsDirs cannot contain more than ${MAX_SKILLS_DIRS} folders`);
+  }
+  const parsed: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    parsed.push(parseSkillsDirPath(raw[i], `skillsDirs[${i}]`));
+  }
+  return normalizeSkillsDirs(parsed);
 }
 
 function parseSendReplyInput(raw: unknown): SendReplyInput {
@@ -767,10 +797,13 @@ export function createIpcHandlers(
       if (hooks?.onGetLocalSettings) {
         return await hooks.onGetLocalSettings();
       }
+      const fallbackDir = defaultSkillsDir();
       return {
         mirrorEnabled: false,
-        skillsSyncEnabled: true,
-        skillsDir: '',
+        skillsSyncEnabled: false,
+        skillsDir: fallbackDir,
+        skillsDirs: [fallbackDir],
+        skillPresets: defaultSkillFolderPresets(),
         lastSkillsSync: null,
         companionUrl: null,
         runtimeMode: 'companion',
@@ -792,8 +825,11 @@ export function createIpcHandlers(
         }
         patch.skillsSyncEnabled = obj.skillsSyncEnabled;
       }
+      if (obj.skillsDirs !== undefined) {
+        patch.skillsDirs = parseSkillsDirs(obj.skillsDirs);
+      }
       if (obj.skillsDir !== undefined) {
-        patch.skillsDir = parseWorkspacePath(obj.skillsDir);
+        patch.skillsDir = parseSkillsDirPath(obj.skillsDir, 'skillsDir');
       }
       if (!hooks?.onSetLocalSettings) {
         throw new Error('Local settings are not configured in this desktop runtime.');

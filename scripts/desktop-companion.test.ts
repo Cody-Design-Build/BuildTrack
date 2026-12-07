@@ -7,10 +7,20 @@ import { join } from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { startCompanionServer } from '../desktop/src/companion-server';
 import { openLocalDb } from '../desktop/src/db';
-import { createIpcHandlers } from '../desktop/src/ipc';
+import { createIpcHandlers, IpcValidationError } from '../desktop/src/ipc';
 import { localMailTools } from '../desktop/src/mail/tools';
 import { startLocalMcpServer } from '../desktop/src/mcp';
-import { skillFolderName, SKILLS_MANIFEST_FILE, syncCompanySkillsToDir } from '../desktop/src/skills-sync';
+import {
+  defaultSkillFolderPresets,
+  expandHomeDir,
+  hasExistingManagedSkills,
+  normalizeSkillsDirs,
+  resolveDefaultSkillsSyncEnabled,
+  skillFolderName,
+  SKILLS_MANIFEST_FILE,
+  syncCompanySkillsToDir,
+  syncCompanySkillsToDirs,
+} from '../desktop/src/skills-sync';
 import type { AgentContext } from '../src/agent/sdk';
 import { createSkillGate } from '../src/agent/skill-gate';
 import { createHttpCompanionBridge, parseLoopbackCompanionUrl } from '../src/companion';
@@ -92,6 +102,134 @@ try {
   check(fourthSync.removed === 1 && !existsSync(customMd), 'removes deleted company skill from disk');
   check(existsSync(join(skillsDir, 'my-personal-skill', 'SKILL.md')), 'still preserves personal skills after removal');
 
+  // 1b. Home expansion, presets, normalization, existing-manifest detection, opt-in default, and multi-folder sync
+  const fakeHome = join(tmpDir, 'fake-home');
+  check(expandHomeDir('~', fakeHome) === fakeHome, 'expandHomeDir expands bare ~');
+  check(
+    expandHomeDir('~/.claude/skills', fakeHome) === join(fakeHome, '.claude', 'skills'),
+    'expandHomeDir expands ~/... paths',
+  );
+  check(expandHomeDir('/opt/custom-skills', fakeHome) === '/opt/custom-skills', 'expandHomeDir keeps absolute paths');
+
+  const presets = defaultSkillFolderPresets(fakeHome);
+  check(
+    presets.length === 3 &&
+      presets[0].id === 'agents' &&
+      presets[0].path === join(fakeHome, '.agents', 'skills') &&
+      presets[1].id === 'claude' &&
+      presets[1].path === join(fakeHome, '.claude', 'skills') &&
+      presets[2].id === 'hermes' &&
+      presets[2].path === join(fakeHome, '.hermes', 'skills'),
+    'defaultSkillFolderPresets returns agents, claude, and hermes presets',
+  );
+
+  const normalizedDirs = normalizeSkillsDirs(
+    ['  ~/.agents/skills ', '', '   ', join(fakeHome, '.agents', 'skills'), '~/.claude/skills/'],
+    fakeHome,
+  );
+  check(
+    normalizedDirs.length === 2 &&
+      normalizedDirs[0] === join(fakeHome, '.agents', 'skills') &&
+      normalizedDirs[1] === join(fakeHome, '.claude', 'skills'),
+    'normalizeSkillsDirs expands ~, trims, drops empties, and deduplicates preserving order',
+  );
+
+  const freshEmptyDir = join(tmpDir, 'fresh-empty-skills');
+  mkdirSync(freshEmptyDir, { recursive: true });
+  check(!hasExistingManagedSkills(freshEmptyDir), 'hasExistingManagedSkills returns false on empty dir');
+  check(hasExistingManagedSkills(skillsDir), 'hasExistingManagedSkills returns true after managed sync');
+
+  check(
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: null,
+      storedSkillsDir: null,
+      storedSkillsDirs: null,
+      defaultDir: freshEmptyDir,
+    }) === false,
+    'opt-in default is false for brand-new installs with no stored config or manifest',
+  );
+  check(
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: null,
+      storedSkillsDir: null,
+      storedSkillsDirs: null,
+      defaultDir: skillsDir,
+    }) === true,
+    'opt-in default stays true when existing managed skills manifest is present on disk',
+  );
+  check(
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: null,
+      storedSkillsDir: freshEmptyDir,
+      storedSkillsDirs: null,
+      defaultDir: freshEmptyDir,
+    }) === true,
+    'opt-in default stays true when legacy skillsDir was previously configured',
+  );
+  check(
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: '0',
+      storedSkillsDir: skillsDir,
+      storedSkillsDirs: JSON.stringify([skillsDir]),
+      defaultDir: skillsDir,
+    }) === false,
+    'explicit storedEnabled="0" always disables sync',
+  );
+  check(
+    resolveDefaultSkillsSyncEnabled({
+      storedEnabled: '1',
+      storedSkillsDir: null,
+      storedSkillsDirs: null,
+      defaultDir: freshEmptyDir,
+    }) === true,
+    'explicit storedEnabled="1" always enables sync',
+  );
+
+  // Multi-folder sync across .agents/skills, .claude/skills, and .hermes/skills
+  const multiAgentsDir = join(fakeHome, '.agents', 'skills');
+  const multiClaudeDir = join(fakeHome, '.claude', 'skills');
+  const multiHermesDir = join(fakeHome, '.hermes', 'skills');
+  const multiDirs = [multiAgentsDir, multiClaudeDir, multiHermesDir];
+  for (const dir of multiDirs) {
+    mkdirSync(join(dir, 'personal-notes'), { recursive: true });
+    writeFileSync(join(dir, 'personal-notes', 'SKILL.md'), '---\nname: personal-notes\n---\nKeep me!\n');
+  }
+
+  const multiFirst = syncCompanySkillsToDirs(multiDirs, db, activePlugins);
+  check(
+    multiFirst.skillsDirs.length === 3 &&
+      multiFirst.targets.length === 3 &&
+      multiFirst.skillsDir === multiAgentsDir &&
+      multiFirst.written === multiFirst.targets[0].written * 3 &&
+      multiFirst.skills.length > 0,
+    `syncCompanySkillsToDirs syncs all 3 folders (${multiFirst.written} total written across 3 folders)`,
+  );
+  check(
+    multiDirs.every((dir) => existsSync(join(dir, SKILLS_MANIFEST_FILE))),
+    'syncCompanySkillsToDirs writes manifest in every target folder',
+  );
+  check(
+    multiDirs.every((dir) =>
+      readFileSync(join(dir, 'personal-notes', 'SKILL.md'), 'utf8').includes('Keep me!'),
+    ),
+    'syncCompanySkillsToDirs leaves personal skills untouched in every folder',
+  );
+
+  const multiAdd = syncCompanySkillsToDirs(multiDirs, dbWithCustom, activePlugins);
+  check(
+    multiAdd.written === 3 &&
+      multiDirs.every((dir) => existsSync(join(dir, 'buildtrack-company-folder-rules', 'SKILL.md'))),
+    'syncCompanySkillsToDirs propagates new custom skill to all 3 folders',
+  );
+
+  const multiRemove = syncCompanySkillsToDirs(multiDirs, db, activePlugins);
+  check(
+    multiRemove.removed === 3 &&
+      multiDirs.every((dir) => !existsSync(join(dir, 'buildtrack-company-folder-rules', 'SKILL.md'))) &&
+      multiDirs.every((dir) => existsSync(join(dir, 'personal-notes', 'SKILL.md'))),
+    'syncCompanySkillsToDirs removes deleted skill from all 3 folders while preserving personal skills',
+  );
+
   // 2. Companion URL validator
   check(parseLoopbackCompanionUrl('http://127.0.0.1:41871') === 'http://127.0.0.1:41871', 'accepts valid loopback companion URL');
   check(parseLoopbackCompanionUrl('http://localhost:41871/') === 'http://127.0.0.1:41871', 'normalizes localhost to 127.0.0.1');
@@ -103,7 +241,9 @@ try {
   const localDb = openLocalDb(localDbPath);
   const companionToken = 'test-companion-secret-token-123456';
   let mirrorEnabled = false;
-  let skillsSyncEnabled = true;
+  let skillsSyncEnabled = false;
+  let configuredSkillsDirs = [skillsDir];
+  const testPresets = defaultSkillFolderPresets(fakeHome);
 
   const handlers = createIpcHandlers(
     localDb,
@@ -112,7 +252,9 @@ try {
       onGetLocalSettings: () => ({
         mirrorEnabled,
         skillsSyncEnabled,
-        skillsDir,
+        skillsDir: configuredSkillsDirs[0] ?? skillsDir,
+        skillsDirs: configuredSkillsDirs,
+        skillPresets: testPresets,
         lastSkillsSync: null,
         companionUrl: 'http://127.0.0.1:0',
         runtimeMode: 'companion',
@@ -120,20 +262,68 @@ try {
       onSetLocalSettings: (patch) => {
         if (patch.mirrorEnabled !== undefined) mirrorEnabled = patch.mirrorEnabled;
         if (patch.skillsSyncEnabled !== undefined) skillsSyncEnabled = patch.skillsSyncEnabled;
+        if (patch.skillsDirs !== undefined) configuredSkillsDirs = patch.skillsDirs;
+        else if (patch.skillsDir !== undefined) configuredSkillsDirs = [patch.skillsDir];
         return {
           mirrorEnabled,
           skillsSyncEnabled,
-          skillsDir,
+          skillsDir: configuredSkillsDirs[0] ?? skillsDir,
+          skillsDirs: configuredSkillsDirs,
+          skillPresets: testPresets,
           lastSkillsSync: null,
           companionUrl: 'http://127.0.0.1:0',
           runtimeMode: 'companion',
         };
       },
       onSyncSkillsNow: (snap) => ({
-        ...syncCompanySkillsToDir(skillsDir, snap.db, activePlugins),
+        ...syncCompanySkillsToDirs(configuredSkillsDirs, snap.db, activePlugins),
         syncedAt: new Date().toISOString(),
       }),
     },
+  );
+
+  // IPC validation for skillsDirs + default fallback
+  const fallbackHandlers = createIpcHandlers(localDb, { version: '1.4.1', dbPath: localDbPath });
+  const fallbackSettings = await fallbackHandlers.getLocalSettings();
+  check(
+    fallbackSettings.skillsSyncEnabled === false &&
+      Array.isArray(fallbackSettings.skillsDirs) &&
+      fallbackSettings.skillPresets.length === 3,
+    'IPC fallback getLocalSettings defaults to skillsSyncEnabled=false with presets',
+  );
+
+  const validDirsPatch = await handlers.setLocalSettings({
+    skillsDirs: ['~/.agents/skills', multiClaudeDir],
+  });
+  check(
+    validDirsPatch.skillsDirs.length === 2 && validDirsPatch.skillsDirs.includes(multiClaudeDir),
+    'IPC setLocalSettings accepts valid skillsDirs array with ~/ expansion',
+  );
+  // Restore test configuredSkillsDirs
+  await handlers.setLocalSettings({ skillsDirs: [skillsDir] });
+
+  const expectValidationError = async (fn: () => Promise<unknown>, label: string) => {
+    try {
+      await fn();
+      check(false, label, 'expected IpcValidationError');
+    } catch (err) {
+      check(err instanceof IpcValidationError, label, String(err));
+    }
+  };
+  await expectValidationError(
+    () => handlers.setLocalSettings({ skillsDirs: 'not-an-array' }),
+    'IPC setLocalSettings rejects non-array skillsDirs',
+  );
+  await expectValidationError(
+    () =>
+      handlers.setLocalSettings({
+        skillsDirs: Array.from({ length: 11 }, (_, i) => `/tmp/skills-${i}`),
+      }),
+    'IPC setLocalSettings rejects skillsDirs with > 10 entries',
+  );
+  await expectValidationError(
+    () => handlers.setLocalSettings({ skillsDirs: ['relative/path'] }),
+    'IPC setLocalSettings rejects relative path in skillsDirs',
   );
 
   const companion = await startCompanionServer({
@@ -204,13 +394,24 @@ try {
     const initialSettings = await bridge.getLocalSettings!();
     check(
       initialSettings.mirrorEnabled === false &&
-        initialSettings.skillsSyncEnabled === true &&
+        initialSettings.skillsSyncEnabled === false &&
+        initialSettings.skillsDirs.length === 1 &&
+        initialSettings.skillPresets.length === 3 &&
         initialSettings.runtimeMode === 'companion',
-      'local settings default to mirrorEnabled=false, skillsSyncEnabled=true, runtimeMode=companion',
+      'local settings default to mirrorEnabled=false, skillsSyncEnabled=false, skillsDirs+presets, runtimeMode=companion',
     );
 
-    const updatedSettings = await bridge.setLocalSettings!({ mirrorEnabled: true });
-    check(updatedSettings.mirrorEnabled === true, 'setLocalSettings persists toggle over HTTP RPC');
+    const updatedSettings = await bridge.setLocalSettings!({
+      mirrorEnabled: true,
+      skillsSyncEnabled: true,
+      skillsDirs: [multiAgentsDir, multiClaudeDir],
+    });
+    check(
+      updatedSettings.mirrorEnabled === true &&
+        updatedSettings.skillsSyncEnabled === true &&
+        updatedSettings.skillsDirs.length === 2,
+      'setLocalSettings persists toggle and skillsDirs over HTTP RPC',
+    );
 
     const receivedUpdates: DesktopUpdateState[] = [];
     const receivedMail: MailSyncProgress[] = [];
