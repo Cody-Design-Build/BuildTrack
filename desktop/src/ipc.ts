@@ -26,6 +26,7 @@ import {
   type LocalFileBytesResult,
   type LocalFilePreview,
   type LocalFileRoot,
+  type LocalMailAttachment,
   type LocalMailMessage,
   type LocalMailRule,
   type LocalMailThread,
@@ -61,11 +62,14 @@ import {
   listLocalDirectory,
   LOCAL_FILE_ROOTS_KEY,
   LOCAL_MIRROR_HIDDEN_KEY,
+  LocalFilesError,
+  MAX_UPLOAD_FILE_BYTES,
   parseWatchedRoots,
   readLocalFileBytes,
   readLocalFilePreview,
   resolveAllowedPath,
 } from './local-files';
+import { readCachedMailAttachment } from './mail/imap';
 import { applyRuleRetroactively } from './mail/rules';
 import {
   defaultSkillFolderPresets,
@@ -109,8 +113,19 @@ export interface DesktopRuntimeInfo {
   onSendReply?: SendReplyHandler;
 }
 
+export interface FetchMailAttachmentHookParams {
+  message: LocalMailMessage;
+  attachment: LocalMailAttachment;
+  attachmentIndex: number;
+  maxBytes: number;
+}
+
 export interface CreateIpcOptions {
   onSendReply?: SendReplyHandler;
+  mailAttachmentCacheDir?: string;
+  onFetchMailAttachmentBytes?: (
+    params: FetchMailAttachmentHookParams,
+  ) => Promise<LocalFileBytesResult>;
   onListCandidateThreadsForRecord?: (
     input: ListCandidateThreadsInput,
   ) => Promise<CandidateThreadMatch[]> | CandidateThreadMatch[];
@@ -476,6 +491,7 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
   runCrmAutoLinkNow(): Promise<CrmAutoLinkBackfillResult>;
+  fetchMailAttachmentBytes(messageId: unknown, attachmentIndex: unknown): Promise<LocalFileBytesResult>;
 }
 
 export function createIpcHandlers(
@@ -969,6 +985,76 @@ export function createIpcHandlers(
         db.getSetting(LOCAL_MIRROR_HIDDEN_KEY) === '1',
       );
       return readLocalFileBytes(filePath, roots);
+    },
+
+    async fetchMailAttachmentBytes(
+      rawMessageId: unknown,
+      rawAttachmentIndex: unknown,
+    ): Promise<LocalFileBytesResult> {
+      const messageId = assertNonEmptyString(rawMessageId, 'messageId');
+      if (
+        typeof rawAttachmentIndex !== 'number' ||
+        !Number.isInteger(rawAttachmentIndex) ||
+        rawAttachmentIndex < 0
+      ) {
+        throw new IpcValidationError('attachmentIndex must be a non-negative integer');
+      }
+      const message = db.getMessage(messageId);
+      if (!message) {
+        throw new IpcValidationError(`Message "${messageId}" was not found in local mail storage`);
+      }
+      if (rawAttachmentIndex >= message.attachments.length) {
+        throw new IpcValidationError(
+          `attachmentIndex ${rawAttachmentIndex} is out of range for message "${messageId}"`,
+        );
+      }
+      const attachment = message.attachments[rawAttachmentIndex];
+      if (typeof attachment.size === 'number' && attachment.size > MAX_UPLOAD_FILE_BYTES) {
+        const mb = Math.round(MAX_UPLOAD_FILE_BYTES / (1024 * 1024));
+        throw new LocalFilesError(
+          'TOO_LARGE',
+          `Attachment "${attachment.name}" exceeds the ${mb} MB upload limit (${Math.ceil(attachment.size / (1024 * 1024))} MB).`,
+        );
+      }
+
+      const cacheDir = hooks?.mailAttachmentCacheDir;
+      if (attachment.localPath && cacheDir) {
+        try {
+          return await readCachedMailAttachment(
+            cacheDir,
+            attachment.localPath,
+            attachment.name,
+            attachment.contentType,
+            MAX_UPLOAD_FILE_BYTES,
+          );
+        } catch (err) {
+          // Only fall back to remote provider when the cached file is missing; always rethrow security or size errors.
+          if (!(err instanceof LocalFilesError && err.code === 'NOT_FOUND')) {
+            throw err;
+          }
+        }
+      }
+
+      if (!hooks?.onFetchMailAttachmentBytes) {
+        throw new Error(
+          `Attachment "${attachment.name}" is not cached locally and remote mail fetch is not configured.`,
+        );
+      }
+
+      const result = await hooks.onFetchMailAttachmentBytes({
+        message,
+        attachment,
+        attachmentIndex: rawAttachmentIndex,
+        maxBytes: MAX_UPLOAD_FILE_BYTES,
+      });
+      if (result.size > MAX_UPLOAD_FILE_BYTES) {
+        const mb = Math.round(MAX_UPLOAD_FILE_BYTES / (1024 * 1024));
+        throw new LocalFilesError(
+          'TOO_LARGE',
+          `Attachment "${attachment.name}" exceeds the ${mb} MB upload limit (${Math.ceil(result.size / (1024 * 1024))} MB).`,
+        );
+      }
+      return result;
     },
 
     async openLocalPath(rawTargetPath: unknown): Promise<{ ok: true }> {

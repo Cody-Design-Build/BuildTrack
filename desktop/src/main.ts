@@ -43,8 +43,8 @@ import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
 import { applyCrmAutoLinksToLocalDb, crmLinksFingerprint } from './mail/crm-autolink';
-import { createGmailProvider } from './mail/gmail';
-import { createImapProvider, testImapAndSmtpConnection } from './mail/imap';
+import { createGmailProvider, fetchAccountGmailAttachmentBytes } from './mail/gmail';
+import { createImapProvider, fetchImapAttachmentBytes, testImapAndSmtpConnection } from './mail/imap';
 import { createImapSecretStore, type ImapCredentials, type ImapSecretStore } from './mail/imap-secrets';
 import {
   createLocalSecretStore,
@@ -261,6 +261,7 @@ app.whenReady().then(async () => {
 
   const userData = app.getPath('userData');
   const dbPath = join(userData, 'local.db');
+  const mailAttachmentCacheDir = join(userData, 'mail-attachments');
   const db = openLocalDb(dbPath);
   localDb = db;
 
@@ -598,6 +599,7 @@ app.whenReady().then(async () => {
 
       cachedProvider = createImapProvider({
         credentials: creds,
+        attachmentCacheDir: mailAttachmentCacheDir,
         shouldIgnoreHeader: (candidate) =>
           classifyMailCandidate(db.listMailRules(), candidate).ignored,
       });
@@ -790,6 +792,58 @@ app.whenReady().then(async () => {
   }
 
   const hooks: CreateIpcOptions = {
+    mailAttachmentCacheDir,
+
+    async onFetchMailAttachmentBytes({ message, attachment, attachmentIndex, maxBytes }) {
+      const acct =
+        db.listAccounts().find((a) => a.id === message.accountId) ?? getActiveMailAccount();
+      if (!acct) {
+        throw new Error('No email account is connected. Connect Email in Settings → Desktop first.');
+      }
+
+      if (acct.provider === 'gmail') {
+        const clientId = db.getSetting(GMAIL_CLIENT_ID_KEY)?.trim() ?? '';
+        const secrets = secretStore.load();
+        if (!clientId || !secrets?.accessToken) {
+          throw new Error('Gmail is not connected. Connect Gmail in Settings → Desktop first.');
+        }
+        const getAccessToken = createRefreshingTokenGetter({
+          store: secretStore,
+          clientId,
+          clientSecret: secrets.clientSecret,
+        });
+        return fetchAccountGmailAttachmentBytes({
+          token: { getAccessToken },
+          gmailMessageId: message.messageId,
+          attachmentIndex,
+          attachmentId: attachment.attachmentId,
+          name: attachment.name,
+          contentType: attachment.contentType,
+          maxBytes,
+        });
+      }
+
+      if (acct.provider === 'imap') {
+        const creds = imapSecretStore.load();
+        if (!creds?.password) {
+          throw new Error('IMAP credentials are not available. Reconnect Email in Settings → Desktop.');
+        }
+        return fetchImapAttachmentBytes({
+          credentials: creds,
+          messageId: message.messageId,
+          rfcMessageId: message.rfcMessageId,
+          attachmentIndex,
+          partIndex: attachment.partIndex,
+          attachmentName: attachment.name,
+          contentType: attachment.contentType,
+          cacheDir: mailAttachmentCacheDir,
+          maxBytes,
+        });
+      }
+
+      throw new Error(`Attachment fetching is not supported for mail provider "${acct.provider}".`);
+    },
+
     onListCandidateThreadsForRecord(input) {
       return findCandidateThreadsForRecord(db, latestDb, input.collection, input.recordId, {
         ownEmail: getActiveMailAccount()?.email,

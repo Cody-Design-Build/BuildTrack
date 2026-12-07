@@ -91,6 +91,8 @@ export interface LocalMailAttachment {
   size?: number;
   sha256?: string;
   localPath?: string;
+  attachmentId?: string;
+  partIndex?: number;
 }
 
 export interface LocalMailAccount {
@@ -510,6 +512,7 @@ export interface DesktopBridge {
   listLocalDir(input: ListLocalDirInput): Promise<LocalDirListing>;
   readLocalFilePreview(filePath: string): Promise<LocalFilePreview>;
   readLocalFileBytes(filePath: string): Promise<LocalFileBytesResult>;
+  fetchMailAttachmentBytes(messageId: string, attachmentIndex: number): Promise<LocalFileBytesResult>;
   openLocalPath(targetPath: string): Promise<{ ok: true }>;
   revealLocalPath(targetPath: string): Promise<{ ok: true }>;
 }
