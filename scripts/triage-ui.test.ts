@@ -11,16 +11,21 @@ import {
   buildDefaultNoteSummary,
   buildHumanNoteInput,
   buildHumanTaskPreset,
+  buildSafeEmailHtmlDoc,
   collectThreadExternalParticipants,
   extractAllEmailAddresses,
   extractEmailAddress,
   extractEmailDomain,
   extractProposalLinks,
+  formatWaitingOnSummary,
   gmailThreadUrl,
   groupThreadsForQueue,
   initialDraftFor,
   parseAutoLinkTarget,
+  resolveAddressDisplay,
   resolveSenderParty,
+  resolveThreadParticipants,
+  splitAddressHeaderEntries,
 } from '../src/plugins/tasks/triage-helpers';
 import type { TasksDb } from '../src/plugins/tasks/types';
 
@@ -757,6 +762,181 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
       parsedTarget?.collection === 'jobs' &&
       parsedTarget.recordId === 'j6' &&
       badTarget === null,
+  );
+}
+
+// ── resolveThreadParticipants, resolveAddressDisplay & formatWaitingOnSummary ──────────────
+{
+  const baseDb = seedDb();
+  const teamWithEmails = baseDb.team.map((m, idx) =>
+    idx === 0
+      ? { ...m, email: 'david@cdb.example' }
+      : idx === 1
+        ? { ...m, email: 'morgan@cdb.example' }
+        : m,
+  );
+  const db: TasksDb = { ...baseDb, team: teamWithEmails };
+  const personWithCompany = db.people.find((p) =>
+    Boolean(p.email) && db.memberships.some((m) => m.personId === p.id),
+  )!;
+  const expectedCompany = db.accounts.find((a) =>
+    db.memberships.some((m) => m.personId === personWithCompany.id && m.accountId === a.id),
+  )!;
+  const accountWithEmail = db.accounts.find((a) => Boolean(a.email) && a.id !== expectedCompany.id) ??
+    db.accounts.find((a) => Boolean(a.email))!;
+
+  const resolved = resolveThreadParticipants(
+    db,
+    [
+      {
+        fromAddr: `David <david@cdb.example>`,
+        toAddrs: [
+          `Unknown Guest <guest@outside.example>, ${personWithCompany.firstName} <${personWithCompany.email.toUpperCase()}>`,
+        ],
+        ccAddrs: [
+          `Morgan <morgan@cdb.example>`,
+          `${accountWithEmail.name} <${accountWithEmail.email}>`,
+        ],
+      },
+      {
+        fromAddr: `${personWithCompany.email}`,
+        toAddrs: ['david@cdb.example'],
+        ccAddrs: ['guest@outside.example'],
+      },
+    ],
+    ['david@cdb.example'],
+  );
+
+  const byEmail = new Map(resolved.map((p) => [p.email, p]));
+  const pPerson = byEmail.get(personWithCompany.email.toLowerCase());
+  const pAccount = byEmail.get(accountWithEmail.email.toLowerCase());
+  const pUnknown = byEmail.get('guest@outside.example');
+  const pTeam = byEmail.get('morgan@cdb.example');
+  const pSelf = byEmail.get('david@cdb.example');
+
+  check(
+    'resolveThreadParticipants deduplicates, tracks roles, resolves CRM/company/team/self, and orders CRM -> unknown -> team -> self',
+    resolved.length === 5 &&
+      (resolved[0].kind === 'person' || resolved[0].kind === 'account') &&
+      (resolved[1].kind === 'person' || resolved[1].kind === 'account') &&
+      resolved[2].kind === 'unknown' &&
+      resolved[3].kind === 'team' &&
+      resolved[4].kind === 'self' &&
+      pPerson?.kind === 'person' &&
+      pPerson.recordId === personWithCompany.id &&
+      pPerson.subtitle === expectedCompany.name &&
+      Boolean(pPerson.href) &&
+      pPerson.roles.join(',') === 'from,to' &&
+      pAccount?.kind === 'account' &&
+      pAccount.recordId === accountWithEmail.id &&
+      pAccount.roles.join(',') === 'cc' &&
+      pUnknown?.kind === 'unknown' &&
+      pUnknown.displayName === 'Unknown Guest' &&
+      pUnknown.roles.join(',') === 'to,cc' &&
+      pTeam?.kind === 'team' &&
+      pTeam.displayName === teamWithEmails[1].name &&
+      pSelf?.kind === 'self' &&
+      pSelf.subtitle === 'You' &&
+      pSelf.roles.join(',') === 'from,to',
+  );
+
+  const dispSelf = resolveAddressDisplay(db, 'David <david@cdb.example>', ['david@cdb.example']);
+  const dispPerson = resolveAddressDisplay(db, `Alias <${personWithCompany.email}>`, ['david@cdb.example']);
+  const dispAccount = resolveAddressDisplay(db, accountWithEmail.email, ['david@cdb.example']);
+  const dispTeam = resolveAddressDisplay(db, 'morgan@cdb.example', ['david@cdb.example']);
+  const dispUnknown = resolveAddressDisplay(db, '"Doe, Jane" <jane@ext.example>', ['david@cdb.example']);
+  const split = splitAddressHeaderEntries([
+    '"Doe, Jane" <jane@ext.example>, Bob <bob@ext.example>',
+    'solo@ext.example',
+  ]);
+  check(
+    'resolveAddressDisplay resolves self/person/account/team/unknown and splitAddressHeaderEntries preserves quoted commas',
+    dispSelf.kind === 'self' &&
+      dispSelf.displayName === 'You' &&
+      dispPerson.kind === 'person' &&
+      Boolean(dispPerson.href) &&
+      dispAccount.kind === 'account' &&
+      dispAccount.displayName === accountWithEmail.name &&
+      dispTeam.kind === 'team' &&
+      dispTeam.displayName === teamWithEmails[1].name &&
+      dispUnknown.kind === 'unknown' &&
+      dispUnknown.email === 'jane@ext.example' &&
+      split.length === 3 &&
+      split[0] === '"Doe, Jane" <jane@ext.example>' &&
+      split[1] === 'Bob <bob@ext.example>' &&
+      split[2] === 'solo@ext.example',
+  );
+
+  const wParty = formatWaitingOnSummary(
+    db,
+    { side: 'party', partyId: personWithCompany.id, since: '2026-12-01' },
+    '2026-12-05',
+  );
+  const wUs = formatWaitingOnSummary(
+    db,
+    { side: 'us', since: '2026-12-03' },
+    '2026-12-05',
+  );
+  check(
+    'formatWaitingOnSummary renders concise Waiting on label with elapsed days',
+    wParty === `Waiting on: ${personWithCompany.firstName} (4d)` &&
+      wUs === 'Waiting on: Us (2d)' &&
+      formatWaitingOnSummary(db, undefined, '2026-12-05') === null,
+  );
+}
+
+// ── buildSafeEmailHtmlDoc: sanitization, CSP remote-image gating & safe defaults ──────────
+{
+  const malicious = [
+    '<!DOCTYPE html><html><head>',
+    '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+    '<base href="https://evil.example/">',
+    '<style>.body-copy { color: #222; }</style>',
+    '</head><body onload="alert(1)">',
+    '<script>window.pwned = true;</script>',
+    '<iframe src="https://evil.example/frame"></iframe>',
+    '<object data="https://evil.example/obj"></object>',
+    '<embed src="https://evil.example/emb">',
+    '<applet code="Evil.class"></applet>',
+    '<form action="https://evil.example/steal"><p onclick="steal()">Review estimate</p></form>',
+    '<a href="javascript:alert(2)" onmouseover="evil()">Bad link</a>',
+    '<a href="https://example.com/quote">Good link</a>',
+    '<img src="https://cdn.example.com/photo.jpg" onerror="evil()" alt="Photo">',
+    '</body></html>',
+  ].join('\n');
+
+  const blockedDoc = buildSafeEmailHtmlDoc(malicious);
+  const allowedDoc = buildSafeEmailHtmlDoc(malicious, { allowRemoteImages: true });
+
+  check(
+    'buildSafeEmailHtmlDoc strips scripts, iframes, objects, embeds, applets, forms, metas, bases, event handlers, and javascript: URLs',
+    !blockedDoc.toLowerCase().includes('<script') &&
+      !blockedDoc.toLowerCase().includes('window.pwned') &&
+      !blockedDoc.toLowerCase().includes('<iframe') &&
+      !blockedDoc.toLowerCase().includes('<object') &&
+      !blockedDoc.toLowerCase().includes('<embed') &&
+      !blockedDoc.toLowerCase().includes('<applet') &&
+      !blockedDoc.toLowerCase().includes('<form') &&
+      !blockedDoc.toLowerCase().includes('http-equiv="refresh"') &&
+      !blockedDoc.toLowerCase().includes('onload=') &&
+      !blockedDoc.toLowerCase().includes('onclick=') &&
+      !blockedDoc.toLowerCase().includes('onmouseover=') &&
+      !blockedDoc.toLowerCase().includes('onerror=') &&
+      !blockedDoc.toLowerCase().includes('javascript:') &&
+      blockedDoc.includes('Review estimate') &&
+      blockedDoc.includes('https://example.com/quote') &&
+      blockedDoc.includes('.body-copy { color: #222; }'),
+  );
+
+  check(
+    'buildSafeEmailHtmlDoc enforces strict CSP blocking remote images by default and enables https: only when opted in',
+    blockedDoc.includes('<meta charset="utf-8">') &&
+      blockedDoc.includes('<base target="_blank" rel="noopener noreferrer">') &&
+      blockedDoc.includes("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;") &&
+      !blockedDoc.includes('img-src data: https:;') &&
+      allowedDoc.includes("default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:;") &&
+      (blockedDoc.match(/<html\b/gi)?.length ?? 0) === 1 &&
+      (blockedDoc.match(/<body\b/gi)?.length ?? 0) === 1,
   );
 }
 

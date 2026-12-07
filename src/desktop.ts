@@ -125,6 +125,7 @@ export interface LocalMailMessage {
   direction: MailDirection;
   snippet: string;
   bodyText: string;
+  bodyHtml?: string | null;
   attachments: LocalMailAttachment[];
   rfcMessageId?: string | null;
   listUnsubscribe?: string | null;

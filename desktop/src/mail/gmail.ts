@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { LocalMailAttachment, MailDirection } from '../../../src/desktop';
 import {
+  capStoredBodyHtml,
   emailSourceRef,
   type CreateDraftInput,
   type MailProvider,
@@ -256,6 +257,7 @@ function stripHtml(html: string): string {
 
 function extractBodyAndAttachments(payload: GmailPart | undefined): {
   bodyText: string;
+  bodyHtml: string | null;
   attachments: LocalMailAttachment[];
 } {
   const plainParts: string[] = [];
@@ -296,8 +298,9 @@ function extractBodyAndAttachments(payload: GmailPart | undefined): {
       : htmlParts.length > 0
         ? stripHtml(htmlParts.join('\n'))
         : '';
+  const bodyHtml = htmlParts.length > 0 ? capStoredBodyHtml(htmlParts.join('\n')) : null;
 
-  return { bodyText, attachments };
+  return { bodyText, bodyHtml, attachments };
 }
 
 function parseIsoDate(headerDate: string, internalDate?: string): string {
@@ -431,7 +434,7 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
         ? 'outbound'
         : 'inbound';
 
-    const { bodyText, attachments } = extractBodyAndAttachments(raw.payload);
+    const { bodyText, bodyHtml, attachments } = extractBodyAndAttachments(raw.payload);
     const snippet =
       raw.snippet && raw.snippet.trim().length > 0
         ? raw.snippet.trim()
@@ -450,6 +453,7 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
         direction,
         snippet,
         bodyText,
+        bodyHtml,
         attachments,
         rfcMessageId: rawRfcMessageId || null,
         listUnsubscribe,

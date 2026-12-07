@@ -38,6 +38,9 @@ import {
   type UserMailStateKind,
 } from '../../src/core/mail-state-sync';
 import { applyRuleRetroactively } from './mail/rules';
+import { capStoredBodyHtml } from './mail/provider';
+
+export const SCHEMA_VERSION = 5;
 
 export interface PendingSyncedThreadState {
   links: ThreadLinkSyncPayload[];
@@ -126,7 +129,8 @@ export interface LocalDb {
 interface Migration {
   version: number;
   name: string;
-  sql: string;
+  sql?: string;
+  run?: (sqlite: DatabaseSync) => void;
 }
 
 const VALID_THREAD_TRIAGE_STATUSES = new Set<string>(['new', 'queued', 'triaged', 'ignored']);
@@ -300,6 +304,17 @@ const MIGRATIONS: readonly Migration[] = [
         ON mail_state_sync (updated_at DESC);
     `,
   },
+  {
+    version: 5,
+    name: 'mail_messages_body_html',
+    run: (sqlite) => {
+      const cols = sqlite.prepare('PRAGMA table_info(mail_messages)').all() as SqlRow[];
+      const hasBodyHtml = cols.some((col) => col.name === 'body_html');
+      if (!hasBodyHtml) {
+        sqlite.exec('ALTER TABLE mail_messages ADD COLUMN body_html TEXT');
+      }
+    },
+  },
 ];
 
 type SqlRow = Record<string, SQLOutputValue>;
@@ -370,6 +385,7 @@ function parseMessageRow(row: SqlRow): LocalMailMessage {
     direction: direction as MailDirection,
     snippet: asString(row.snippet, 'mail_messages.snippet'),
     bodyText: asString(row.body_text, 'mail_messages.body_text'),
+    bodyHtml: asNullableString(row.body_html, 'mail_messages.body_html'),
     attachments: asJson<LocalMailAttachment[]>(row.attachments_json, 'mail_messages.attachments_json'),
     rfcMessageId: asNullableString(row.rfc_message_id, 'mail_messages.rfc_message_id'),
     listUnsubscribe: asNullableString(row.list_unsubscribe, 'mail_messages.list_unsubscribe'),
@@ -468,7 +484,8 @@ function runMigrations(sqlite: DatabaseSync): void {
     if (applied.has(migration.version)) continue;
     sqlite.exec('BEGIN IMMEDIATE');
     try {
-      sqlite.exec(migration.sql);
+      if (migration.sql) sqlite.exec(migration.sql);
+      if (migration.run) migration.run(sqlite);
       recordMigration.run(migration.version, migration.name, new Date().toISOString());
       sqlite.exec('COMMIT');
     } catch (err) {
@@ -502,7 +519,7 @@ export function openLocalDb(dbPath: string): LocalDb {
   }
 
   const THREAD_COLS = `thread_id, account_id, subject, last_date, linked_project_id, linked_job_id, ignored, triage_status, last_triaged_date`;
-  const MESSAGE_COLS = `message_id, source_ref, thread_id, account_id, from_addr, to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json, rfc_message_id, list_unsubscribe`;
+  const MESSAGE_COLS = `message_id, source_ref, thread_id, account_id, from_addr, to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, body_html, attachments_json, rfc_message_id, list_unsubscribe`;
   const TRIAGE_COLS = `id, status, proposed_by, message_id, source_ref, kind, target_json, payload_json, rationale, bucket, summary, created_at, resolved_at`;
 
   const stmts = {
@@ -663,10 +680,10 @@ export function openLocalDb(dbPath: string): LocalDb {
     upsertMessage: sqlite.prepare(`
       INSERT INTO mail_messages (
         message_id, source_ref, thread_id, account_id, from_addr,
-        to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, attachments_json,
+        to_addrs_json, cc_addrs_json, date, direction, snippet, body_text, body_html, attachments_json,
         rfc_message_id, list_unsubscribe
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(message_id) DO UPDATE SET
         source_ref = excluded.source_ref,
         thread_id = excluded.thread_id,
@@ -678,6 +695,7 @@ export function openLocalDb(dbPath: string): LocalDb {
         direction = excluded.direction,
         snippet = excluded.snippet,
         body_text = excluded.body_text,
+        body_html = COALESCE(excluded.body_html, mail_messages.body_html),
         attachments_json = excluded.attachments_json,
         rfc_message_id = excluded.rfc_message_id,
         list_unsubscribe = excluded.list_unsubscribe
@@ -1593,6 +1611,7 @@ export function openLocalDb(dbPath: string): LocalDb {
         message.direction,
         message.snippet,
         message.bodyText,
+        capStoredBodyHtml(message.bodyHtml),
         JSON.stringify(message.attachments),
         message.rfcMessageId ?? null,
         message.listUnsubscribe ?? null,

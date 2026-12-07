@@ -1068,6 +1068,7 @@ app.whenReady().then(async () => {
         direction: 'outbound',
         snippet: input.bodyText.replace(/\s+/g, ' ').trim().slice(0, 160),
         bodyText: input.bodyText,
+        bodyHtml: null,
         attachments: [],
         rfcMessageId: rfcId,
         listUnsubscribe: null,

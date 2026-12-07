@@ -8,7 +8,8 @@ import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { desktop, isDesktop, setCompanionBridge } from '../src/desktop';
 import { COMPANION_RPC_METHODS } from '../desktop/src/companion-server';
-import { LocalDbError, openLocalDb } from '../desktop/src/db';
+import { LocalDbError, openLocalDb, SCHEMA_VERSION } from '../desktop/src/db';
+import { MAX_STORED_BODY_HTML_CHARS } from '../desktop/src/mail/provider';
 import {
   createIpcHandlers,
   IpcValidationError,
@@ -1308,6 +1309,95 @@ try {
       );
     } finally {
       upgraded.close();
+    }
+  }
+
+  // ---------- v4 -> v5 SQLite migration test: body_html column + round-trip + COALESCE preserve ----------
+  {
+    const v4Dir = join(root, 'v4-upgrade');
+    const v4Path = join(v4Dir, 'local.db');
+    mkdirSync(v4Dir, { recursive: true, mode: 0o700 });
+    const legacyV4 = new DatabaseSync(v4Path);
+    legacyV4.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'initial_schema', '2026-11-01T00:00:00.000Z');
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (2, 'triage_v2_rules_links_watermarks', '2026-11-15T00:00:00.000Z');
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (3, 'mail_rules_keep_action', '2026-11-20T00:00:00.000Z');
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (4, 'mail_state_sync_journal', '2026-11-25T00:00:00.000Z');
+      CREATE TABLE mail_accounts (id TEXT PRIMARY KEY, provider TEXT NOT NULL, email TEXT NOT NULL, sync_cursor TEXT, updated_at TEXT NOT NULL);
+      CREATE TABLE mail_threads (thread_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, subject TEXT NOT NULL, last_date TEXT NOT NULL, linked_project_id TEXT, linked_job_id TEXT, ignored INTEGER NOT NULL DEFAULT 0, triage_status TEXT NOT NULL DEFAULT 'new', last_triaged_date TEXT);
+      CREATE TABLE mail_thread_links (thread_id TEXT NOT NULL REFERENCES mail_threads(thread_id) ON DELETE CASCADE, collection TEXT NOT NULL, record_id TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (thread_id, collection, record_id));
+      CREATE TABLE mail_messages (message_id TEXT PRIMARY KEY, source_ref TEXT NOT NULL, thread_id TEXT NOT NULL, account_id TEXT NOT NULL, from_addr TEXT NOT NULL, to_addrs_json TEXT NOT NULL, cc_addrs_json TEXT NOT NULL, date TEXT NOT NULL, direction TEXT NOT NULL, snippet TEXT NOT NULL, body_text TEXT NOT NULL, attachments_json TEXT NOT NULL, rfc_message_id TEXT, list_unsubscribe TEXT);
+      CREATE TABLE triage_items (id TEXT PRIMARY KEY, status TEXT NOT NULL, proposed_by TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES mail_messages(message_id) ON DELETE CASCADE, source_ref TEXT NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL, payload_json TEXT NOT NULL, rationale TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, bucket TEXT NOT NULL DEFAULT 'action', summary TEXT NOT NULL DEFAULT '');
+      CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE mail_rules (id TEXT PRIMARY KEY, match_type TEXT NOT NULL, match_value TEXT NOT NULL, action TEXT NOT NULL, target_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+      CREATE TABLE mail_state_sync (kind TEXT NOT NULL, item_id TEXT NOT NULL, payload_json TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (kind, item_id));
+
+      INSERT INTO mail_threads VALUES ('v4-thr-1', 'acct-1', 'Legacy v4 thread', '2026-12-01T10:00:00.000Z', NULL, NULL, 0, 'new', NULL);
+      INSERT INTO mail_messages VALUES ('v4-msg-1', 'msg:000000000000000000000004', 'v4-thr-1', 'acct-1', 'client@example.com', '["dana@example.com"]', '[]', '2026-12-01T10:00:00.000Z', 'inbound', 'Old snippet', 'Old plain text', '[]', '<v4-1@example.com>', NULL);
+    `);
+    legacyV4.close();
+
+    const v5Db = openLocalDb(v4Path);
+    try {
+      const preExisting = v5Db.getMessage('v4-msg-1');
+      v5Db.upsertMessage({
+        messageId: 'v4-msg-1',
+        sourceRef: 'msg:000000000000000000000004',
+        threadId: 'v4-thr-1',
+        accountId: 'acct-1',
+        fromAddr: 'client@example.com',
+        toAddrs: ['dana@example.com'],
+        ccAddrs: [],
+        date: '2026-12-01T10:00:00.000Z',
+        direction: 'inbound',
+        snippet: 'Old snippet',
+        bodyText: 'Old plain text',
+        bodyHtml: '<p>Formatted <strong>HTML</strong> quote</p>',
+        attachments: [],
+        rfcMessageId: '<v4-1@example.com>',
+        listUnsubscribe: null,
+      });
+      const withHtml = v5Db.getMessage('v4-msg-1');
+
+      // Re-upserting with bodyHtml: null must preserve existing body_html via COALESCE
+      v5Db.upsertMessage({
+        ...withHtml!,
+        snippet: 'Updated snippet',
+        bodyHtml: null,
+      });
+      const preserved = v5Db.getMessage('v4-msg-1');
+
+      // Oversized bodyHtml is capped cleanly at MAX_STORED_BODY_HTML_CHARS
+      const hugeHtml = `<p>${'a'.repeat(MAX_STORED_BODY_HTML_CHARS + 500)}</p>`;
+      v5Db.upsertMessage({
+        messageId: 'v4-msg-huge',
+        sourceRef: 'msg:000000000000000000000005',
+        threadId: 'v4-thr-1',
+        accountId: 'acct-1',
+        fromAddr: 'blast@example.com',
+        toAddrs: ['dana@example.com'],
+        ccAddrs: [],
+        date: '2026-12-01T11:00:00.000Z',
+        direction: 'inbound',
+        snippet: 'Huge HTML',
+        bodyText: 'Huge HTML',
+        bodyHtml: hugeHtml,
+        attachments: [],
+      });
+      const hugeStored = v5Db.getMessage('v4-msg-huge');
+
+      check(
+        SCHEMA_VERSION === 5 &&
+          preExisting?.bodyHtml === null &&
+          withHtml?.bodyHtml === '<p>Formatted <strong>HTML</strong> quote</p>' &&
+          preserved?.snippet === 'Updated snippet' &&
+          preserved.bodyHtml === '<p>Formatted <strong>HTML</strong> quote</p>' &&
+          hugeStored?.bodyHtml?.length === MAX_STORED_BODY_HTML_CHARS,
+        'v4 -> v5 migration adds body_html safely, round-trips HTML, preserves existing body_html on null upsert, and caps oversized HTML',
+      );
+    } finally {
+      v5Db.close();
     }
   }
 

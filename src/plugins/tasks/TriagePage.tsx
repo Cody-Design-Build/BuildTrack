@@ -1,4 +1,4 @@
-// Desktop-only two-pane Email Triage workspace (/triage): Queue | Rules | All mail.
+// Desktop-only two-pane Email Triage workspace (/email): Triage | All mail (+ Rules sheet).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -9,6 +9,7 @@ import {
   Laptop,
   RefreshCw,
   Settings,
+  SlidersHorizontal,
   User,
 } from 'lucide-react';
 import { Empty, SearchInput } from '../../components/Detail';
@@ -30,6 +31,13 @@ import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { LocalOnlyBadge, PrivacyBanner } from './PrivacyBanner';
@@ -50,7 +58,7 @@ import {
 } from './triage-helpers';
 import type { TasksDb } from './types';
 
-type TriageSubTab = 'queue' | 'rules' | 'all';
+type TriageSubTab = 'queue' | 'all';
 
 const BUCKET_TONE: Record<QueueBucketKey, string> = {
   decision: STATUS_TONE.alert,
@@ -111,8 +119,22 @@ function DesktopTriageWorkspace() {
   const { db } = useStoreOf<TasksDb>();
   const [params, setParams] = useSearchParams();
   const rawTab = params.get('tab');
-  const subTab: TriageSubTab =
-    rawTab === 'rules' || rawTab === 'all' ? rawTab : 'queue';
+  const subTab: TriageSubTab = rawTab === 'all' ? 'all' : 'queue';
+  const [rulesOpen, setRulesOpen] = useState(rawTab === 'rules');
+
+  useEffect(() => {
+    if (rawTab === 'rules') {
+      setRulesOpen(true);
+      setParams(
+        (p) => {
+          const sp = new URLSearchParams(p);
+          sp.delete('tab');
+          return sp;
+        },
+        { replace: true },
+      );
+    }
+  }, [rawTab, setParams]);
 
   const setSubTab = (next: TriageSubTab) => {
     setParams(
@@ -509,54 +531,39 @@ function DesktopTriageWorkspace() {
     }
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 gap-4">
-        {selectedThread ? (
-          <>
-            <div className="flex flex-col gap-3 border-b border-border pb-3.5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="text-base font-semibold text-foreground break-words">
-                    {selectedThread.subject || '(No subject)'}
-                  </h2>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span>{plural(selectedMessages.length, 'message')}</span>
-                    <span>·</span>
-                    <span>Last activity {fmtDate(selectedThread.lastDate)}</span>
-                    {selectedThread.ignored && (
-                      <Pill label="Ignored" color={STATUS_TONE.void} />
-                    )}
-                    {!selectedThread.ignored && selectedThread.triageStatus === 'triaged' && (
-                      <Pill label="Triaged" color={STATUS_TONE.done} />
-                    )}
-                  </div>
-                </div>
-              </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {selectedThread && (
+          <div className="shrink-0 border-b border-border bg-card px-4 py-3">
+            <ThreadQuickConnectBar
+              thread={selectedThread}
+              messages={selectedMessages}
+              links={selectedLinks}
+              proposals={selectedProposals}
+              accountEmail={connectedAccountEmail}
+              connectedGmailEmail={connectedGmailEmail}
+              isGmailProvider={isGmailProvider}
+              replyOpen={replyOpen}
+              onReplyOpenChange={setReplyOpen}
+              onLinksChanged={async () => {
+                await refreshSelectedThread(selectedThread.threadId);
+                await loadData();
+              }}
+              onThreadUpdated={async (msg) => {
+                if (msg) setNotice(msg);
+                await loadData();
+              }}
+            />
+          </div>
+        )}
 
-              <ThreadQuickConnectBar
-                thread={selectedThread}
-                messages={selectedMessages}
-                links={selectedLinks}
-                proposals={selectedProposals}
-                accountEmail={connectedAccountEmail}
-                connectedGmailEmail={connectedGmailEmail}
-                isGmailProvider={isGmailProvider}
-                replyOpen={replyOpen}
-                onReplyOpenChange={setReplyOpen}
-                onLinksChanged={async () => {
-                  await refreshSelectedThread(selectedThread.threadId);
-                  await loadData();
-                }}
-                onThreadUpdated={async (msg) => {
-                  if (msg) setNotice(msg);
-                  await loadData();
-                }}
-              />
-            </div>
-
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+          {selectedThread ? (
             <ThreadMessagesView
               thread={selectedThread}
               messages={selectedMessages}
               loading={loading}
+              accountEmail={connectedAccountEmail}
+              connectedGmailEmail={connectedGmailEmail}
               replyOpen={replyOpen}
               onReplyOpenChange={setReplyOpen}
               onReplySent={async () => {
@@ -564,23 +571,23 @@ function DesktopTriageWorkspace() {
                 await loadData();
               }}
             />
-          </>
-        ) : (
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-            Proposals below reference a message whose thread is not cached locally yet.
-          </div>
-        )}
+          ) : (
+            <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+              Proposals below reference a message whose thread is not cached locally yet.
+            </div>
+          )}
 
-        <ThreadProposalsPanel
-          threadId={selectedThreadId}
-          proposals={selectedProposals}
-          onResolved={async () => {
-            await loadData();
-            if (selectedThreadId && !selectedThreadId.startsWith('orphan:')) {
-              await refreshSelectedThread(selectedThreadId);
-            }
-          }}
-        />
+          <ThreadProposalsPanel
+            threadId={selectedThreadId}
+            proposals={selectedProposals}
+            onResolved={async () => {
+              await loadData();
+              if (selectedThreadId && !selectedThreadId.startsWith('orphan:')) {
+                await refreshSelectedThread(selectedThreadId);
+              }
+            }}
+          />
+        </div>
       </div>
     );
   };
@@ -593,6 +600,21 @@ function DesktopTriageWorkspace() {
         actions={
           <>
             <LocalOnlyBadge />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRulesOpen(true)}
+            >
+              <SlidersHorizontal className="size-3.5" />
+              Rules
+              <Badge
+                variant="secondary"
+                className="ml-0.5 h-4 px-1.5 text-[10px] font-medium tabular-nums"
+              >
+                {rules.length}
+              </Badge>
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -617,12 +639,6 @@ function DesktopTriageWorkspace() {
         }
       />
 
-      {(mailProgress.active || mailProgress.phase === 'error') && (
-        <div className="px-4 pb-3 sm:px-6">
-          <MailSyncProgressCard progress={mailProgress} compact />
-        </div>
-      )}
-
       <nav className="j-tabs flex-wrap items-center" aria-label="Email views">
         <button
           type="button"
@@ -633,14 +649,6 @@ function DesktopTriageWorkspace() {
           <span className="ml-1 text-xs text-muted-foreground tabular-nums">
             {flatQueueEntries.length}
           </span>
-        </button>
-        <button
-          type="button"
-          className={'j-tab' + (subTab === 'rules' ? ' active' : '')}
-          onClick={() => setSubTab('rules')}
-        >
-          Rules{' '}
-          <span className="ml-1 text-xs text-muted-foreground tabular-nums">{rules.length}</span>
         </button>
         <button
           type="button"
@@ -666,11 +674,9 @@ function DesktopTriageWorkspace() {
           </div>
         )}
 
-        {subTab === 'rules' ? (
-          <TriageRulesTab rules={rules} loading={loading} onChanged={loadData} />
-        ) : subTab === 'queue' ? (
-          <Card className="grid min-h-[560px] grid-cols-1 gap-0 overflow-hidden py-0 lg:grid-cols-[340px_1fr]">
-            <div className="max-h-[420px] overflow-y-auto border-b border-border lg:max-h-[calc(100svh-210px)] lg:border-r lg:border-b-0">
+        {subTab === 'queue' ? (
+          <Card className="grid min-h-[560px] grid-cols-1 gap-0 overflow-hidden py-0 lg:h-[calc(100svh-210px)] lg:grid-cols-[340px_1fr]">
+            <div className="max-h-[420px] overflow-y-auto border-b border-border lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
               {queueGroups.length === 0 && !loading && (
                 <div className="p-6">
                   <Empty>
@@ -699,7 +705,7 @@ function DesktopTriageWorkspace() {
                 </div>
               ))}
             </div>
-            <div className="flex min-h-0 flex-col lg:max-h-[calc(100svh-270px)]">
+            <div className="flex min-h-0 flex-col lg:h-full">
               {renderRightPane()}
             </div>
           </Card>
@@ -720,8 +726,8 @@ function DesktopTriageWorkspace() {
               </span>
             </div>
 
-            <Card className="grid min-h-[520px] grid-cols-1 gap-0 overflow-hidden py-0 lg:grid-cols-[340px_1fr]">
-              <div className="max-h-[420px] overflow-y-auto border-b border-border lg:max-h-[calc(100svh-320px)] lg:border-r lg:border-b-0">
+            <Card className="grid min-h-[520px] grid-cols-1 gap-0 overflow-hidden py-0 lg:h-[calc(100svh-270px)] lg:grid-cols-[340px_1fr]">
+              <div className="max-h-[420px] overflow-y-auto border-b border-border lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
                 {filteredAllThreads.length === 0 && !loading && (
                   <div className="p-6">
                     <Empty>
@@ -745,13 +751,37 @@ function DesktopTriageWorkspace() {
                   );
                 })}
               </div>
-              <div className="flex min-h-0 flex-col lg:max-h-[calc(100svh-320px)]">
+              <div className="flex min-h-0 flex-col lg:h-full">
                 {renderRightPane()}
               </div>
             </Card>
           </div>
         )}
       </div>
+
+      {/* Rules slide-over Sheet */}
+      <Sheet open={rulesOpen} onOpenChange={setRulesOpen}>
+        <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-2xl">
+          <SheetHeader className="border-b border-border pr-12">
+            <SheetTitle>Email rules</SheetTitle>
+            <SheetDescription>
+              Manage automatic contact linking, newsletter muting, and custom mute, keep, or auto-link rules.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="p-4 sm:p-6">
+            <TriageRulesTab rules={rules} loading={loading} onChanged={loadData} />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Non-shifting floating mail sync progress overlay */}
+      {(mailProgress.active || mailProgress.phase === 'error') && (
+        <div className="pointer-events-none fixed right-4 bottom-4 z-40 w-80 max-w-[calc(100vw-2rem)]">
+          <div className="pointer-events-auto rounded-lg bg-card shadow-lg">
+            <MailSyncProgressCard progress={mailProgress} compact />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
