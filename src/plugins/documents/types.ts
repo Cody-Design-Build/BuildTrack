@@ -23,6 +23,8 @@ export interface DocPackage {
   updated: string; // ISO time: the package itself last changed (who it goes to, its layout); a part is a change of its own
   /** Once marked as sent: when, by whom (team member id), drawn with which templates, a copy per recipient (its PDF when a server made one) and the snapshot it's drawn from since. */
   sent?: PackageSent;
+  /** Optional countersigned / executed copy attached after the packet was marked as sent. */
+  signedCopy?: StoredFile;
 }
 
 /**

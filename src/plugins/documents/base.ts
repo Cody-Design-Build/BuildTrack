@@ -72,11 +72,43 @@ export default definePluginBase<DocumentsDb>({
     const name = partWords(part);
     return e.op === 'insert' ? `Added ${name} to ${pkg?.name ?? 'a package'}` : `Removed ${name} from ${pkg?.name ?? 'a package'}`;
   },
-  // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it, and every sent package's snapshot and PDFs
+  // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it, and every sent package's snapshot, PDFs and executed copy
   filesInUse: (db) => [
     ...db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
-    ...db.packages.flatMap((p) => (p.sent ? [p.sent.snapshot.fileId, ...p.sent.copies.flatMap((c) => (c.pdf ? [c.pdf.fileId] : []))] : [])),
+    ...db.packages.flatMap((p) => [
+      ...(p.signedCopy ? [p.signedCopy.fileId] : []),
+      ...(p.sent ? [p.sent.snapshot.fileId, ...p.sent.copies.flatMap((c) => (c.pdf ? [c.pdf.fileId] : []))] : []),
+    ]),
   ],
+  fileUses: (db) =>
+    db.packages.flatMap((p) => [
+      ...(p.sent
+        ? p.sent.copies.flatMap((c) =>
+            c.pdf
+              ? [{
+                  file: c.pdf,
+                  record: { collection: 'packages', id: p.id },
+                  kind: 'Sent packets',
+                  jobId: p.jobId,
+                  partyId: c.to || p.to[0],
+                  label: p.name,
+                  href: `/packages/${p.id}`,
+                }]
+              : [],
+          )
+        : []),
+      ...(p.signedCopy
+        ? [{
+            file: p.signedCopy,
+            record: { collection: 'packages', id: p.id },
+            kind: 'Executed packets',
+            jobId: p.jobId,
+            partyId: p.to[0],
+            label: p.name,
+            href: `/packages/${p.id}`,
+          }]
+        : []),
+    ]),
   whyNotUndo: whyNotUndoSend,
   afterUndo: draftAfterUndo,
   removeParty: (db, id) => (db.packages.some((p) => p.to.includes(id)) ? { ...db, packages: db.packages.map((p) => (p.to.includes(id) ? { ...p, to: p.to.filter((x) => x !== id) } : p)) } : db),

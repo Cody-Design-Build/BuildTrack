@@ -147,6 +147,8 @@ export interface Payment {
   reference: string; // check number, transaction id, …
   notes: string;
   created: string; // ISO datetime
+  /** Optional proof of payment (check scan, wire confirmation, lien waiver). */
+  receipt?: StoredFile;
 }
 
 

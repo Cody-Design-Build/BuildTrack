@@ -7,8 +7,9 @@
 // its open status and Paid. Paid is never set by hand.
 //
 // Pure: no React or browser APIs, so the agent server can use it too.
-import type { Activity, Db, Payment } from '../data';
+import type { Activity, Db, Payment, StoredFile } from '../data';
 import { localIso, round2, todayYmd, uid } from '../model';
+import { describedAs } from './history/described';
 import type { RecordChange } from './history/types';
 import type { ChangeToUndo } from './history/undo';
 import { STATUS_TONE } from '../colors';
@@ -125,9 +126,31 @@ export function recordPayablePayment<T extends PayableDoc>(kind: Payable<T>, d: 
   const docId = p[kind.link] ?? '';
   if (whyNotPay(kind, d, docId, p.amount)) return d;
   const doc = docsOf(kind, d).find((x) => x.id === docId)!;
-  const payment: Payment = { ...p, id: p.id ?? uid('pay'), jobId: doc.jobId, amount: round2(p.amount), created: localIso() };
+  const { receipt, ...rest } = p;
+  const payment: Payment = {
+    ...rest,
+    ...(receipt ? { receipt } : {}),
+    id: p.id ?? uid('pay'),
+    jobId: doc.jobId,
+    amount: round2(p.amount),
+    created: localIso(),
+  };
   const out = { ...d, payments: [...d.payments, payment] };
   return settle(kind, { ...out, activity: [...out.activity, logPayment(kind, out, doc, payment, kind.recorded)] }, doc.id, payment.date);
+}
+
+/** Attaches or clears an optional receipt / lien waiver on an existing payment record. */
+export function setPaymentReceipt(db: Db, paymentId: string, receipt: StoredFile | undefined): Db {
+  const existing = db.payments.find((p) => p.id === paymentId);
+  if (!existing) return db;
+  if (!receipt && !existing.receipt) return db;
+  const updated: Payment = receipt
+    ? { ...existing, receipt }
+    : (({ receipt: _old, ...rest }) => rest)(existing);
+  return describedAs(
+    { ...db, payments: db.payments.map((p) => (p.id === paymentId ? updated : p)) },
+    receipt ? `Attached receipt ${receipt.name} to payment` : `Removed receipt from payment`,
+  );
 }
 
 /** Removes a payment on this kind of document (e.g. a bounced check); a paid one reopens. */
