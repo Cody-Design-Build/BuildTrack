@@ -37,8 +37,10 @@ import { ThreadMessagesView } from './ThreadMessagesView';
 import { ThreadProposalsPanel } from './ThreadProposalsPanel';
 import { ThreadQuickConnectBar } from './ThreadQuickConnectBar';
 import { TriageRulesTab } from './TriageRulesTab';
+import { MAIL_STATE_SYNC_EVENT_SOURCE } from '../../core/mail-state-sync';
 import {
   type QueueBucketKey,
+  TRIAGE_CHANGED_EVENT,
   dispatchTriageChanged,
   groupThreadsForQueue,
   itemThreadId,
@@ -256,6 +258,19 @@ function DesktopTriageWorkspace() {
     }
     prevMailPhaseRef.current = mailProgress.phase;
   }, [mailProgress.phase, loadData]);
+
+  useEffect(() => {
+    const onTriageChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ source?: string }>).detail;
+      if (detail?.source === MAIL_STATE_SYNC_EVENT_SOURCE) {
+        void loadData();
+      }
+    };
+    window.addEventListener(TRIAGE_CHANGED_EVENT, onTriageChanged);
+    return () => {
+      window.removeEventListener(TRIAGE_CHANGED_EVENT, onTriageChanged);
+    };
+  }, [loadData]);
 
   const queueGroups = useMemo(
     () => groupThreadsForQueue(threads, pendingItems, messageThreadMap),

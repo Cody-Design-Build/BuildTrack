@@ -10,6 +10,7 @@ import { meOf } from '../model';
 import { tone } from '../colors';
 import { desktop } from '../desktop';
 import { useIsDesktop } from '../useDesktop';
+import { useAutoMailStateSync } from '../mail-state-cloud';
 import { useMailSyncProgress } from './MailSyncStatus';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
@@ -410,6 +411,7 @@ function readCollapsed() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
+  useAutoMailStateSync();
   const loc = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [drawer, setDrawer] = useState(false);

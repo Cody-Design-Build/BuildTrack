@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Copy,
   Download,
   ExternalLink,
@@ -32,6 +33,7 @@ import {
   type SkillsSyncSummary,
 } from '../desktop';
 import { connectLocalCompanion } from '../companion';
+import { triggerMailStateSync, useMailStateSyncStatus } from '../mail-state-cloud';
 import { useDesktopBridge } from '../useDesktop';
 import { useStore } from '../store';
 import { Field } from '../components/Forms';
@@ -226,6 +228,8 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
   const { db } = useStore();
   const { copiedKey, copyText } = useCopyState();
   const mailProgress = useMailSyncProgress();
+  const mailStateSync = useMailStateSyncStatus();
+  const [mailStateSyncNotice, setMailStateSyncNotice] = useState<Notice | null>(null);
 
   // Primary IMAP + SMTP state
   const [imap, setImap] = useState<DesktopImapConfig | null>(null);
@@ -890,6 +894,89 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
               {imapNotice.text}
             </p>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/25 px-3.5 py-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground">
+                <Cloud className="size-3.5 shrink-0 text-primary" />
+                <span>Cross-computer rules &amp; triage sync</span>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal text-muted-foreground">
+                  {mailStateSync.phase === 'syncing'
+                    ? 'Syncing…'
+                    : mailStateSync.phase === 'synced'
+                      ? `Synced · ${formatTimestamp(mailStateSync.lastSyncedAt)}`
+                      : mailStateSync.phase === 'migration-pending'
+                        ? 'Local only until migration is applied'
+                        : mailStateSync.phase === 'error'
+                          ? 'Sync error'
+                          : mailStateSync.phase === 'local-only'
+                            ? mailStateSync.error || 'Local only'
+                            : 'Ready'}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Syncs your mail rules, thread links, and triage watermarks privately across your own computers. Raw emails never leave this machine.
+              </p>
+              {mailStateSyncNotice && (
+                <p
+                  role="status"
+                  className={cn(
+                    'text-xs',
+                    mailStateSyncNotice.kind === 'error'
+                      ? 'text-destructive'
+                      : 'text-[var(--success-strong)]',
+                  )}
+                >
+                  {mailStateSyncNotice.text}
+                </p>
+              )}
+              {!mailStateSyncNotice && mailStateSync.phase === 'error' && mailStateSync.error && (
+                <p role="status" className="text-xs text-destructive">
+                  {mailStateSync.error}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm shrink-0"
+              disabled={mailStateSync.phase === 'syncing'}
+              onClick={async () => {
+                setMailStateSyncNotice(null);
+                const next = await triggerMailStateSync(true);
+                if (next.phase === 'synced') {
+                  const s = next.lastSummary;
+                  setMailStateSyncNotice({
+                    kind: 'ok',
+                    text: s && (s.pushed > 0 || s.applied > 0)
+                      ? `Synced across your computers (${s.pushed} pushed, ${s.applied} pulled).`
+                      : 'Rules, links, and watermarks are up to date across your computers.',
+                  });
+                } else if (next.phase === 'migration-pending') {
+                  setMailStateSyncNotice({
+                    kind: 'error',
+                    text: 'Local only until the user_mail_state database migration is applied.',
+                  });
+                } else if (next.phase === 'error') {
+                  setMailStateSyncNotice({
+                    kind: 'error',
+                    text: next.error || 'Could not sync rules across computers.',
+                  });
+                } else if (next.phase === 'local-only') {
+                  setMailStateSyncNotice({
+                    kind: 'ok',
+                    text: next.error || 'Sign in to BuildTrack cloud to sync rules across computers.',
+                  });
+                }
+              }}
+            >
+              {mailStateSync.phase === 'syncing' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="size-3.5" />
+              )}
+              {mailStateSync.phase === 'syncing' ? 'Syncing…' : 'Sync rules across computers'}
+            </button>
+          </div>
         </div>
       </SettingsCard>
 

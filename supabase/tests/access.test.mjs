@@ -357,3 +357,79 @@ ok(!await priv(`has_function_privilege('anon', 'public.is_admin_record(text, tex
 
 ok(await priv(`has_table_privilege('authenticated', 'public.file_connections', 'select')`)
   && !await priv(`has_table_privilege('authenticated', 'public.file_connections', 'insert, update, delete, truncate')`), 'signed-in people may only select file_connections, narrowed to their company');
+
+// ---- user_mail_state: per-user private mail metadata sync (strictly user-scoped within company) ----
+ok(!await priv(`has_table_privilege('anon', 'public.user_mail_state', 'select, insert, update, delete, truncate')`), 'anon has no privileges on user_mail_state');
+ok(!await priv(`exists (select 1 from pg_class c, aclexplode(c.relacl) a where c.oid = 'public.user_mail_state'::regclass and a.grantee = 0)`), 'public has no privileges on user_mail_state');
+ok(await priv(`has_table_privilege('authenticated', 'public.user_mail_state', 'select')`)
+  && await priv(`has_table_privilege('authenticated', 'public.user_mail_state', 'insert')`)
+  && await priv(`has_table_privilege('authenticated', 'public.user_mail_state', 'update')`)
+  && await priv(`has_table_privilege('authenticated', 'public.user_mail_state', 'delete')`)
+  && !await priv(`has_table_privilege('authenticated', 'public.user_mail_state', 'truncate')`),
+  'authenticated has select/insert/update/delete (not truncate) on user_mail_state');
+
+ok((await asAnon(`select * from public.user_mail_state`)).error, 'anon cannot select from user_mail_state');
+ok((await asAnon(`insert into public.user_mail_state (company_id, user_id, kind, item_id, payload) values ($1, $2, 'rule', 'rule:anon', '{}')`, [cdb.id, MEM[0]])).error, 'anon cannot insert into user_mail_state');
+ok((await asAnon(`update public.user_mail_state set deleted = true`)).error, 'anon cannot update user_mail_state');
+ok((await asAnon(`delete from public.user_mail_state`)).error, 'anon cannot delete from user_mail_state');
+
+// Member, admin, and owner can insert, read, update, and delete their own rows in cdb.id
+for (const [label, who] of [['member', MEM], ['admin', ADMIN], ['owner', DAVID]]) {
+  const insOwn = await as(...who,
+    `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', $2, $3) returning user_id, deleted`,
+    [cdb.id, `rule:ignore:sender_email:${label}@example.com::`, JSON.stringify({ id: `r-${label}`, matchType: 'sender_email', matchValue: `${label}@example.com`, action: 'ignore', target: {}, createdAt: '2026-12-06T00:00:00.000Z' })]);
+  ok(!insOwn.error && insOwn[0]?.user_id === who[0] && insOwn[0]?.deleted === false, `${label} can insert own user_mail_state row (default user_id = auth.uid()) ` + (insOwn.error ?? ''));
+  const readOwn = await as(...who, `select item_id from public.user_mail_state where company_id = $1`, [cdb.id]);
+  ok(!readOwn.error && readOwn.length === 1 && readOwn[0].item_id === `rule:ignore:sender_email:${label}@example.com::`, `${label} reads own user_mail_state row`);
+  const updOwn = await as(...who, `update public.user_mail_state set deleted = true where company_id = $1 and kind = 'rule' and item_id = $2 returning deleted`, [cdb.id, `rule:ignore:sender_email:${label}@example.com::`]);
+  ok(!updOwn.error && updOwn.length === 1 && updOwn[0].deleted === true, `${label} can update own user_mail_state row`);
+  const delOwn = await as(...who, `delete from public.user_mail_state where company_id = $1 and kind = 'rule' and item_id = $2 returning item_id`, [cdb.id, `rule:ignore:sender_email:${label}@example.com::`]);
+  ok(!delOwn.error && delOwn.length === 1, `${label} can delete own user_mail_state row`);
+}
+
+// Strict privacy within the same company: owner (DAVID) and admin (ADMIN) see 0 rows of MEM's state and cannot mutate or forge it
+const memSeed = await as(...MEM,
+  `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'triage_watermark', 'wm:thread-mem-1', '{"threadId":"thread-mem-1","ignored":false,"triageStatus":"triaged","lastTriagedDate":"2026-12-06T01:00:00.000Z"}') returning item_id`,
+  [cdb.id]);
+ok(!memSeed.error && memSeed.length === 1, 'member inserts private triage_watermark row');
+ok((await as(...DAVID, `select * from public.user_mail_state where company_id = $1 and user_id = $2`, [cdb.id, MEM[0]])).length === 0, 'owner sees 0 rows of member user_mail_state');
+ok((await as(...ADMIN, `select * from public.user_mail_state where company_id = $1 and user_id = $2`, [cdb.id, MEM[0]])).length === 0, 'admin sees 0 rows of member user_mail_state');
+ok((await as(...DAVID, `select * from public.user_mail_state`)).length === 0 && (await as(...ADMIN, `select * from public.user_mail_state`)).length === 0, 'owner and admin see 0 rows overall when only member has mail state');
+ok((await as(...DAVID, `update public.user_mail_state set deleted = true where company_id = $1 and user_id = $2 returning item_id`, [cdb.id, MEM[0]])).length === 0, 'owner cannot update member user_mail_state');
+ok((await as(...ADMIN, `update public.user_mail_state set deleted = true where company_id = $1 and user_id = $2 returning item_id`, [cdb.id, MEM[0]])).length === 0, 'admin cannot update member user_mail_state');
+ok((await as(...DAVID, `delete from public.user_mail_state where company_id = $1 and user_id = $2 returning item_id`, [cdb.id, MEM[0]])).length === 0, 'owner cannot delete member user_mail_state');
+ok((await as(...ADMIN, `delete from public.user_mail_state where company_id = $1 and user_id = $2 returning item_id`, [cdb.id, MEM[0]])).length === 0, 'admin cannot delete member user_mail_state');
+ok((await as(...DAVID, `insert into public.user_mail_state (company_id, user_id, kind, item_id, payload) values ($1, $2, 'rule', 'rule:forged', '{}')`, [cdb.id, MEM[0]])).error, 'owner cannot insert a user_mail_state row with user_id = member');
+ok((await as(...ADMIN, `insert into public.user_mail_state (company_id, user_id, kind, item_id, payload) values ($1, $2, 'rule', 'rule:forged-admin', '{}')`, [cdb.id, MEM[0]])).error, 'admin cannot insert a user_mail_state row with user_id = member');
+ok((await as(...MEM, `update public.user_mail_state set user_id = $1 where item_id = 'wm:thread-mem-1'`, [DAVID[0]])).error, 'member cannot reassign user_id on own row to another user');
+const memStill = await as(...MEM, `select deleted, item_id from public.user_mail_state where company_id = $1`, [cdb.id]);
+ok(memStill.length === 1 && memStill[0].item_id === 'wm:thread-mem-1' && memStill[0].deleted === false, "member's user_mail_state row remains intact after owner/admin attempts");
+
+// Cross-company isolation (re-create a second company for RIVAL since `rival` was deleted above)
+const [rivalCo] = (await db.query(`insert into public.companies (name) values ('Rival Mail Co') returning id`)).rows;
+await db.exec(`insert into public.company_members (company_id, user_id, role) values ('${rivalCo.id}', '${RIVAL[0]}', 'owner')`);
+const rivalIns = await as(...RIVAL,
+  `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'thread_link', 'link:t-r1::jobs::j-1', '{"threadId":"t-r1","collection":"jobs","recordId":"j-1","createdAt":"2026-12-06T02:00:00.000Z"}') returning item_id`,
+  [rivalCo.id]);
+ok(!rivalIns.error && rivalIns.length === 1, 'rival owner inserts own user_mail_state in rival company');
+ok((await as(...RIVAL, `select * from public.user_mail_state where company_id = $1`, [cdb.id])).length === 0, 'rival cannot read cdb user_mail_state rows');
+ok((await as(...RIVAL, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', 'rule:rival-in-cdb', '{}')`, [cdb.id])).error, 'rival cannot insert into cdb user_mail_state');
+ok((await as(...RIVAL, `update public.user_mail_state set deleted = true where company_id = $1 returning item_id`, [cdb.id])).length === 0, 'rival cannot update cdb user_mail_state');
+ok((await as(...RIVAL, `delete from public.user_mail_state where company_id = $1 returning item_id`, [cdb.id])).length === 0, 'rival cannot delete cdb user_mail_state');
+ok((await as(...DAVID, `select * from public.user_mail_state where company_id = $1`, [rivalCo.id])).length === 0, 'david cannot read rival user_mail_state rows');
+ok((await as(...DAVID, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', 'rule:david-in-rival', '{}')`, [rivalCo.id])).error, 'david cannot write into rival user_mail_state');
+
+// Constraint checks: invalid kind, non-object payload, blank or oversized item_id
+ok((await as(...MEM, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'raw_body', 'x1', '{}')`, [cdb.id])).error, 'invalid kind (raw_body) is refused');
+ok((await as(...MEM, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', 'x2', '[]'::jsonb)`, [cdb.id])).error, 'non-object payload ([]) is refused');
+ok((await as(...MEM, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', 'x3', '"text"'::jsonb)`, [cdb.id])).error, 'non-object payload (string) is refused');
+ok((await as(...MEM, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', '   ', '{}'::jsonb)`, [cdb.id])).error, 'blank item_id is refused');
+ok((await as(...MEM, `insert into public.user_mail_state (company_id, kind, item_id, payload) values ($1, 'rule', $2, '{}'::jsonb)`, [cdb.id, 'a'.repeat(513)])).error, 'item_id longer than 512 chars is refused');
+
+// Cascade: deleting a company cleans up its user_mail_state rows cleanly without touching other companies
+const rivalMailBefore = (await db.query(`select count(*)::int n from public.user_mail_state where company_id = $1`, [rivalCo.id])).rows[0].n;
+const delRivalCo = await db.query(`delete from public.companies where id = $1`, [rivalCo.id]).catch((e) => ({ error: e.message }));
+const rivalMailAfter = (await db.query(`select count(*)::int n from public.user_mail_state where company_id = $1`, [rivalCo.id])).rows[0].n;
+const cdbMailAfter = (await db.query(`select count(*)::int n from public.user_mail_state where company_id = $1`, [cdb.id])).rows[0].n;
+ok(rivalMailBefore === 1 && !delRivalCo.error && rivalMailAfter === 0 && cdbMailAfter === 1,
+  'deleting a company cascades and removes its user_mail_state rows while keeping other companies intact ' + (delRivalCo.error ?? ''));

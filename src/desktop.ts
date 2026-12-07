@@ -1,3 +1,5 @@
+import type { ImportMailStateResult, UserMailStateItem } from './core/mail-state-sync';
+
 export type TriageResolution = 'approved' | 'dismissed';
 export type TriageStatus = 'pending' | TriageResolution;
 
@@ -440,6 +442,8 @@ export interface DesktopBridge {
   listMailRules(): Promise<LocalMailRule[]>;
   addMailRule(input: AddMailRuleInput): Promise<AddMailRuleResult>;
   deleteMailRule(id: string): Promise<{ ok: true }>;
+  exportMailSyncState(): Promise<UserMailStateItem[]>;
+  importMailSyncState(items: UserMailStateItem[]): Promise<ImportMailStateResult>;
   linkThreadRecord(input: LinkThreadRecordInput): Promise<LocalThreadLink>;
   unlinkThreadRecord(input: LinkThreadRecordInput): Promise<{ ok: true }>;
   listThreadLinks(threadId: string): Promise<LocalThreadLink[]>;
