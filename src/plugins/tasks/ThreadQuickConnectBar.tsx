@@ -10,6 +10,7 @@ import {
   FileText,
   FolderKanban,
   ListTodo,
+  Repeat,
   Reply,
   ShieldOff,
   SquareCheck,
@@ -27,7 +28,7 @@ import {
   type LocalTriageItem,
   type MailLinkCollection,
 } from '../../desktop';
-import { meOf, todayYmd } from '../../model';
+import { meOf, plural, todayYmd } from '../../model';
 import { useNotable } from '../../notable';
 import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +51,7 @@ import {
   buildDefaultNoteSummary,
   buildHumanNoteInput,
   buildHumanTaskPreset,
+  collectThreadExternalParticipants,
   dispatchTriageChanged,
   extractEmailAddress,
   extractEmailDomain,
@@ -78,6 +80,7 @@ export interface ThreadQuickConnectBarProps {
   messages: LocalMailMessage[];
   links: LocalThreadLink[];
   proposals?: LocalTriageItem[];
+  accountEmail?: string | null;
   connectedGmailEmail?: string | null;
   isGmailProvider?: boolean;
   replyOpen: boolean;
@@ -93,6 +96,7 @@ export function ThreadQuickConnectBar({
   messages,
   links,
   proposals,
+  accountEmail,
   connectedGmailEmail,
   isGmailProvider = false,
   replyOpen,
@@ -157,6 +161,23 @@ export function ThreadQuickConnectBar({
 
   const senderEmail = anchorMessage ? extractEmailAddress(anchorMessage.fromAddr) : '';
   const senderDomain = anchorMessage ? extractEmailDomain(anchorMessage.fromAddr) : '';
+  const ownEmail = meOf(db)?.email;
+  const externalParticipants = useMemo(
+    () =>
+      collectThreadExternalParticipants(db, messages, [
+        accountEmail,
+        connectedGmailEmail,
+        ownEmail,
+      ]),
+    [db, messages, accountEmail, connectedGmailEmail, ownEmail],
+  );
+  const linkedJobOrProjectTargets = useMemo(
+    () =>
+      effectiveLinks
+        .filter((l) => l.collection === 'jobs' || l.collection === 'projects')
+        .map((l) => resolveLinkMeta(db, l.collection, l.recordId)),
+    [effectiveLinks, db],
+  );
   const alreadyLoggedNote = anchorMessage?.sourceRef
     ? findBySourceRef(db, anchorMessage.sourceRef)
     : undefined;
@@ -286,6 +307,35 @@ export function ThreadQuickConnectBar({
       await onThreadUpdated?.('Marked triaged locally.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to mark thread triaged.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAlwaysLink = async (
+    email: string,
+    collection: MailLinkCollection,
+    recordId: string,
+    targetLabel: string,
+  ) => {
+    const bridge = desktop();
+    if (!bridge || !email || busy) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const res = await bridge.addMailRule({
+        matchType: 'sender_email',
+        matchValue: email,
+        action: 'auto_link',
+        target: { collection, recordId },
+      });
+      const linkedCount = res.threadsLinked ?? 0;
+      const msg = `Auto-link saved: emails with ${email} → ${targetLabel} (${plural(linkedCount, 'thread')} linked).`;
+      setFeedback(msg);
+      dispatchTriageChanged();
+      await onThreadUpdated?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save auto-link rule.');
     } finally {
       setBusy(false);
     }
@@ -518,6 +568,49 @@ export function ThreadQuickConnectBar({
             Mark triaged
           </Button>
         )}
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={busy}>
+              <Repeat className="size-3.5" />
+              Always link
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-80">
+            {linkedJobOrProjectTargets.length === 0 ? (
+              <DropdownMenuItem disabled>
+                Link a job or project first to auto-link senders
+              </DropdownMenuItem>
+            ) : externalParticipants.length === 0 ? (
+              <DropdownMenuItem disabled>
+                No external participants on this thread
+              </DropdownMenuItem>
+            ) : (
+              linkedJobOrProjectTargets.map((target, tIdx) => (
+                <div key={`${target.collection}:${target.recordId}`}>
+                  {tIdx > 0 && <DropdownMenuSeparator />}
+                  {externalParticipants.map((p) => (
+                    <DropdownMenuItem
+                      key={`${target.collection}:${target.recordId}:${p.email}`}
+                      className="flex flex-col items-start gap-0.5 py-1.5"
+                      onSelect={() =>
+                        void handleAlwaysLink(p.email, target.collection, target.recordId, target.label)
+                      }
+                    >
+                      <span className="text-xs leading-snug">
+                        Always link emails with <span className="font-medium">{p.displayName}</span> →{' '}
+                        <span className="font-medium">{target.label}</span>
+                      </span>
+                      {p.displayName.toLowerCase() !== p.email && (
+                        <span className="text-[11px] text-muted-foreground">{p.email}</span>
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </div>
+              ))
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         {showMute && (
           <DropdownMenu>

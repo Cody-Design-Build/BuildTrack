@@ -11,12 +11,15 @@ import {
   buildDefaultNoteSummary,
   buildHumanNoteInput,
   buildHumanTaskPreset,
+  collectThreadExternalParticipants,
+  extractAllEmailAddresses,
   extractEmailAddress,
   extractEmailDomain,
   extractProposalLinks,
   gmailThreadUrl,
   groupThreadsForQueue,
   initialDraftFor,
+  parseAutoLinkTarget,
   resolveSenderParty,
 } from '../src/plugins/tasks/triage-helpers';
 import type { TasksDb } from '../src/plugins/tasks/types';
@@ -723,6 +726,37 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
     gmailThreadUrl('david@cdb.com', true, '18c9a') === 'https://mail.google.com/mail/?authuser=david%40cdb.com#all/18c9a' &&
       gmailThreadUrl('david@cdb.com', false, '18c9a') === null &&
       gmailThreadUrl(null, true, '18c9a') === null,
+  );
+
+  const allAddrs = extractAllEmailAddresses([
+    'Dana <dana@cdb.com>',
+    'Richard <richard@natoma.example>, "Casey" <casey@steiner.example>',
+    'RICHARD@natoma.example',
+  ]);
+  const participants = collectThreadExternalParticipants(
+    db,
+    [
+      {
+        fromAddr: 'Dana <dana@cdb.com>',
+        toAddrs: [`${samplePerson.firstName} <${samplePerson.email}>, Richard <richard@natoma.example>`],
+        ccAddrs: ['casey@steiner.example'],
+      },
+    ],
+    ['dana@cdb.com'],
+  );
+  const parsedTarget = parseAutoLinkTarget({ collection: 'jobs', recordId: 'j6' });
+  const badTarget = parseAutoLinkTarget({ collection: 'invalid', recordId: 'j6' });
+  check(
+    'extractAllEmailAddresses, collectThreadExternalParticipants, and parseAutoLinkTarget handle to/cc lists and exclude own email',
+    allAddrs.join(',') === 'dana@cdb.com,richard@natoma.example,casey@steiner.example' &&
+      participants.length === 3 &&
+      participants.every((p) => p.email !== 'dana@cdb.com') &&
+      participants[0].displayName === `${samplePerson.firstName} ${samplePerson.lastName}`.trim() &&
+      participants[1].displayName === 'Richard' &&
+      participants[2].email === 'casey@steiner.example' &&
+      parsedTarget?.collection === 'jobs' &&
+      parsedTarget.recordId === 'j6' &&
+      badTarget === null,
   );
 }
 

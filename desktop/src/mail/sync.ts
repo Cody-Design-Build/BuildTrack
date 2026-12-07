@@ -96,10 +96,12 @@ export async function syncMailAccount(
       threadMessages.length > 0
         ? threadMessages.map((msg) => ({
             fromAddr: msg.fromAddr,
+            toAddrs: msg.toAddrs,
+            ccAddrs: msg.ccAddrs,
             subject,
             listUnsubscribe: msg.listUnsubscribe,
           }))
-        : [{ fromAddr: '', subject, listUnsubscribe: null }];
+        : [{ fromAddr: '', toAddrs: [], ccAddrs: [], subject, listUnsubscribe: null }];
 
     const classification =
       rules.length > 0

@@ -146,9 +146,10 @@ function DesktopTriageWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [connectedGmailEmail, setConnectedGmailEmail] = useState<string | null>(null);
+  const [connectedAccountEmail, setConnectedAccountEmail] = useState<string | null>(null);
   const [isGmailProvider, setIsGmailProvider] = useState(false);
 
-  // Detect Gmail/Workspace connection for "Open in Gmail" deep links.
+  // Detect Gmail/Workspace or IMAP connection for "Open in Gmail" deep links and participant deduplication.
   useEffect(() => {
     const bridge = desktop();
     if (!bridge) return;
@@ -158,6 +159,7 @@ function DesktopTriageWorkspace() {
       bridge.getImapConfig().catch(() => null),
     ]).then(([gmailCfg, imapCfg]) => {
       if (!active) return;
+      setConnectedAccountEmail(gmailCfg?.connectedEmail ?? imapCfg?.connectedEmail ?? null);
       if (gmailCfg?.connectedEmail) {
         setConnectedGmailEmail(gmailCfg.connectedEmail);
         setIsGmailProvider(true);
@@ -520,6 +522,7 @@ function DesktopTriageWorkspace() {
                 messages={selectedMessages}
                 links={selectedLinks}
                 proposals={selectedProposals}
+                accountEmail={connectedAccountEmail}
                 connectedGmailEmail={connectedGmailEmail}
                 isGmailProvider={isGmailProvider}
                 replyOpen={replyOpen}

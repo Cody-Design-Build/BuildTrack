@@ -427,7 +427,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     name: 'mail_rule_add',
     title: 'Add a local mail rule',
     description:
-      'Adds a deterministic local mail rule (ignore, keep, or auto_link) to private local.db. Keep rules override ignore rules; ignore rules retroactively mute unprotected matching threads and dismiss pending proposals; keep rules restore matching muted threads. Local-only write.',
+      'Adds a deterministic local mail rule (ignore, keep, or auto_link) to private local.db. Keep rules override ignore rules; ignore rules retroactively mute unprotected matching threads and dismiss pending proposals; keep rules restore matching muted threads; auto_link rules retroactively link existing and future threads to/from matching people or domains to the target record. Local-only write.',
     input: z.object({
       matchType: MAIL_RULE_MATCH_TYPE_SCHEMA.describe(
         'How to match messages: sender_email, sender_domain, subject_contains, or list_unsubscribe',
@@ -473,8 +473,8 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
         action: action as MailRuleAction,
         target: normalizedTarget,
       });
-      const { threadsIgnored, proposalsDismissed, threadsUnignored } = applyRuleRetroactively(localDb, rule);
-      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored };
+      const { threadsIgnored, proposalsDismissed, threadsUnignored, threadsLinked } = applyRuleRetroactively(localDb, rule);
+      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored, threadsLinked };
     },
   });
 

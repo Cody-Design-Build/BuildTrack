@@ -1093,6 +1093,66 @@ try {
         'Gmail CATEGORY_PROMOTIONS is muted by list_unsubscribe:*, while keep overrides ignore and still runs auto_link',
       );
 
+      // syncMailAccount auto-links BOTH incoming AND outgoing threads to/from an auto_link person (toAddrs & ccAddrs)
+      localDb.addMailRule({
+        matchType: 'sender_email',
+        matchValue: 'richard@natoma.example',
+        action: 'auto_link',
+        target: { collection: 'jobs', recordId: 'j12' },
+      });
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-12-richard-in',
+          threadId: 'thr-richard-sync-in',
+          rfcMessageId: '<NATOMA-012@Natoma.Example>',
+          from: 'Richard <richard@natoma.example>',
+          to: 'Dana Cole <dana@example.com>',
+          subject: '538 Natoma tile sample drop-off',
+          date: '2026-11-30T08:40:00.000Z',
+          bodyText: 'Dropping off tile samples at 2pm.',
+          historyId: '215',
+        }),
+      );
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-13-richard-out-to',
+          threadId: 'thr-richard-sync-out-to',
+          rfcMessageId: '<NATOMA-013@Example.Com>',
+          from: 'Dana Cole <dana@example.com>',
+          to: 'Richard <richard@natoma.example>',
+          subject: '538 Natoma framing walkthrough',
+          date: '2026-11-30T08:45:00.000Z',
+          bodyText: 'Let us walk the site Friday at 10am.',
+          labelIds: ['SENT'],
+          historyId: '216',
+        }),
+      );
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-14-richard-out-cc',
+          threadId: 'thr-richard-sync-out-cc',
+          rfcMessageId: '<NATOMA-014@Example.Com>',
+          from: 'Dana Cole <dana@example.com>',
+          to: 'Alex <alex@example.com>',
+          cc: 'Richard <richard@natoma.example>',
+          subject: '538 Natoma structural sign-off',
+          date: '2026-11-30T08:50:00.000Z',
+          bodyText: 'Looping in Richard on structural sign-off.',
+          labelIds: ['SENT'],
+          historyId: '217',
+        }),
+      );
+      await syncMailAccount(localDb, provider, account);
+      check(
+        localDb.getThread('thr-richard-sync-in')?.linkedJobId === 'j12' &&
+          localDb.listThreadLinks('thr-richard-sync-in').some((l) => l.collection === 'jobs' && l.recordId === 'j12') &&
+          localDb.getThread('thr-richard-sync-out-to')?.linkedJobId === 'j12' &&
+          localDb.listThreadLinks('thr-richard-sync-out-to').some((l) => l.collection === 'jobs' && l.recordId === 'j12') &&
+          localDb.getThread('thr-richard-sync-out-cc')?.linkedJobId === 'j12' &&
+          localDb.listThreadLinks('thr-richard-sync-out-cc').some((l) => l.collection === 'jobs' && l.recordId === 'j12'),
+        'syncMailAccount auto-links new incoming and outgoing (To and CC) threads to/from an auto_link person',
+      );
+
       // proposeTriageItem validates bucket, summary (max 400 chars), and update_waiting_on target.projectId
       const badWaiting = whyNotTriageProposal(localDb, store.db, {
         messageId: 'gm-7',
@@ -1613,6 +1673,47 @@ try {
             localDb.getThread('thr-blast-1')?.ignored === false &&
             localDb.getThread('thr-blast-1')?.triageStatus === 'new',
           'mail_rule_add supports action: keep and retroactively un-ignores matching muted threads',
+        );
+
+        // mail_rule_add with action: 'auto_link' retroactively links existing inbound + outbound threads and returns threadsLinked
+        localDb.upsertThread({
+          threadId: 'thr-steiner-out',
+          accountId: account.id,
+          subject: '2243 Steiner kitchen fixtures',
+          lastDate: '2026-11-30T13:30:00.000Z',
+          linkedProjectId: null,
+          linkedJobId: null,
+          ignored: false,
+        });
+        localDb.upsertMessage({
+          messageId: 'gm-steiner-out',
+          sourceRef: emailSourceRef('steiner-out-1@example.com'),
+          threadId: 'thr-steiner-out',
+          accountId: account.id,
+          fromAddr: `Dana Cole <${USER.email}>`,
+          toAddrs: ['James <james@steiner.example>', 'Casey <casey@steiner.example>'],
+          ccAddrs: [],
+          date: '2026-11-30T13:30:00.000Z',
+          direction: 'outbound',
+          snippet: 'Sending fixture specs for 2243 Steiner',
+          bodyText: 'Sending fixture specs for 2243 Steiner',
+          attachments: [],
+          rfcMessageId: '<steiner-out-1@example.com>',
+          listUnsubscribe: null,
+        });
+        const addAutoLinkRes = await callTool(client, 'mail_rule_add', {
+          matchType: 'sender_email',
+          matchValue: 'casey@steiner.example',
+          action: 'auto_link',
+          target: { collection: 'projects', recordId: 'p2' },
+        });
+        check(
+          !addAutoLinkRes.isError &&
+            addAutoLinkRes.data?.rule?.action === 'auto_link' &&
+            addAutoLinkRes.data?.threadsLinked === 1 &&
+            localDb.getThread('thr-steiner-out')?.linkedProjectId === 'p2' &&
+            localDb.listThreadLinks('thr-steiner-out').some((l) => l.collection === 'projects' && l.recordId === 'p2'),
+          'mail_rule_add supports action: auto_link and retroactively links existing outgoing threads returning threadsLinked',
         );
       }
 
