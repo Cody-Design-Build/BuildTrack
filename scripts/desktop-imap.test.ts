@@ -1,12 +1,13 @@
-// Tests BuildTrack Desktop's IMAP + SMTP provider (desktop/src/mail/imap.ts), encrypted IMAP
+// Tests BuildTrack Local Companion's IMAP + SMTP provider (desktop/src/mail/imap.ts), encrypted IMAP
 // credential store (desktop/src/mail/imap-secrets.ts), MIME parser, header-first rule filtering,
-// and IMAP IPC handlers (desktop/src/ipc.ts).
+// and IMAP RPC handlers (desktop/src/ipc.ts).
 // Part of `npm run test:agent`.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { COMPANION_RPC_METHODS } from '../desktop/src/companion-server';
 import { openLocalDb } from '../desktop/src/db';
-import { createIpcHandlers, DESKTOP_CHANNELS, IpcValidationError } from '../desktop/src/ipc';
+import { createIpcHandlers, IpcValidationError } from '../desktop/src/ipc';
 import {
   computeFallbackThreadId,
   createImapProvider,
@@ -986,11 +987,11 @@ try {
       );
 
       check(
-        DESKTOP_CHANNELS.getImapConfig === 'buildtrack:get-imap-config' &&
-          DESKTOP_CHANNELS.testAndConnectImap === 'buildtrack:test-and-connect-imap' &&
-          DESKTOP_CHANNELS.disconnectImap === 'buildtrack:disconnect-imap' &&
-          DESKTOP_CHANNELS.syncMailNow === 'buildtrack:sync-mail-now',
-        'DESKTOP_CHANNELS defines IMAP and generic mail sync channels',
+        COMPANION_RPC_METHODS.has('getImapConfig') &&
+          COMPANION_RPC_METHODS.has('testAndConnectImap') &&
+          COMPANION_RPC_METHODS.has('disconnectImap') &&
+          COMPANION_RPC_METHODS.has('syncMailNow'),
+        'COMPANION_RPC_METHODS exposes IMAP and generic mail sync handlers',
       );
 
       // Rejects invalid inputs

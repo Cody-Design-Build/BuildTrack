@@ -180,7 +180,7 @@ function WebDesktopInstall() {
             disabled={connecting}
             onClick={() => {
               setConnecting(true);
-              void connectLocalCompanion('/settings?section=desktop').finally(() => setConnecting(false));
+              void connectLocalCompanion('/settings?section=companion').finally(() => setConnecting(false));
             }}
           >
             {connecting ? <Loader2 className="size-3.5 animate-spin" /> : <Link2 className="size-3.5" />}

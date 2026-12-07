@@ -1,4 +1,4 @@
-// Tests BuildTrack Desktop's private SQLite store (desktop/src/db.ts), typed IPC handlers
+// Tests BuildTrack Local Companion's private SQLite store (desktop/src/db.ts), typed RPC handlers
 // (desktop/src/ipc.ts), and browser feature-detection helper (src/desktop.ts).
 // Part of `npm run test:agent`.
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -7,10 +7,10 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { desktop, isDesktop, setCompanionBridge } from '../src/desktop';
+import { COMPANION_RPC_METHODS } from '../desktop/src/companion-server';
 import { LocalDbError, openLocalDb } from '../desktop/src/db';
 import {
   createIpcHandlers,
-  DESKTOP_CHANNELS,
   IpcValidationError,
   isAllowedExternalUrl,
 } from '../desktop/src/ipc';
@@ -293,7 +293,12 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 47, 'DESKTOP_CHANNELS exposes all 47 companion IPC channels');
+  check(
+    COMPANION_RPC_METHODS.size === 47 &&
+      Object.keys(handlers).length === COMPANION_RPC_METHODS.size &&
+      Object.keys(handlers).every((m) => COMPANION_RPC_METHODS.has(m)),
+    'COMPANION_RPC_METHODS matches all 47 companion RPC handlers',
+  );
 
   const defaultProgress = await handlers.getMailSyncProgress();
   check(

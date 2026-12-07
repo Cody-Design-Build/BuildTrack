@@ -1,4 +1,4 @@
-// Tests BuildTrack Desktop's in-app GitHub Releases updater (desktop/src/updater.ts)
+// Tests BuildTrack Local Companion's in-app GitHub Releases updater (desktop/src/updater.ts)
 // and IPC handlers (desktop/src/ipc.ts).
 // Run with `node scripts/agent-test.mjs scripts/desktop-updater.test.ts`.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

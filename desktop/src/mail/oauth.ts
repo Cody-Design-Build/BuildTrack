@@ -1,4 +1,4 @@
-// Pure Node loopback PKCE OAuth flow and mode-0600 local secret store for Gmail on BuildTrack Desktop.
+// Pure Node loopback PKCE OAuth flow and mode-0600 local secret store for Gmail on BuildTrack Local Companion.
 // Tokens never leave the user's computer and never sync to Supabase.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

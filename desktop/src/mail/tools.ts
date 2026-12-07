@@ -103,7 +103,7 @@ function collectThreadParticipants(messages: readonly LocalMailMessage[]): strin
 }
 
 /**
- * Local-only MCP tools for personal email triage on BuildTrack Desktop.
+ * Local-only MCP tools for personal email triage on BuildTrack Local Companion.
  * Raw email bodies stay strictly in private `local.db`; `propose_triage` is automatically
  * gated on the `triaging-email` skill by `DEFAULT_GATED_TOOLS` and never mutates Supabase directly.
  */

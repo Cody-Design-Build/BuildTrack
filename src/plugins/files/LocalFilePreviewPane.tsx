@@ -1,4 +1,4 @@
-// Right-pane local file preview and explicit workflow actions for BuildTrack Desktop Local Files.
+// Right-pane local file preview and explicit workflow actions for BuildTrack Local Companion Local Files.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {

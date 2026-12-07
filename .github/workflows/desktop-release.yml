@@ -1,4 +1,4 @@
-name: BuildTrack Desktop Release
+name: BuildTrack Local Companion Release
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   bundles:
-    name: Build web & desktop JS bundles
+    name: Build Local Companion JS bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,18 +24,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Install dependencies & build bundles
+      - name: Install dependencies & build companion bundle
         run: |
           npm ci
-          npm run build
           node desktop/build.mjs
-      - name: Upload JS bundles
+      - name: Upload companion bundle
         uses: actions/upload-artifact@v4
         with:
           name: desktop-bundles
-          path: |
-            dist/**
-            desktop/dist/**
+          path: desktop/dist/**
           if-no-files-found: error
 
   build:
@@ -131,7 +128,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
-          name: BuildTrack Desktop (${{ steps.tag.outputs.name }})
+          name: BuildTrack Local Companion (${{ steps.tag.outputs.name }})
           generate_release_notes: true
           make_latest: true
           files: |

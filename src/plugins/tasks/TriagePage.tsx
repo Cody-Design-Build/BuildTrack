@@ -73,25 +73,25 @@ function DesktopOnlyEmptyState() {
         </div>
         <div className="space-y-1.5">
           <h2 className="text-base font-semibold text-foreground">
-            Email is only available in BuildTrack Desktop
+            Email requires BuildTrack Local Companion
           </h2>
           <p className="text-sm text-muted-foreground">
-            Your email stays strictly on your own computer in BuildTrack Desktop and is never uploaded to the cloud.
-            Install or open BuildTrack Desktop to sync mail locally, review agent proposals, and share approved updates
-            with your team.
+            Your email stays strictly on your own computer in BuildTrack Local Companion and is never uploaded to the
+            cloud. Install or open Local Companion to sync mail locally, review agent proposals, and share approved
+            updates with your team.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild>
             <Link to="/desktop">
               <Laptop className="size-4" />
-              Get BuildTrack Desktop
+              Get Local Companion
             </Link>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/settings?section=desktop">
+            <Link to="/settings?section=companion">
               <Settings className="size-4" />
-              Desktop settings
+              Local Companion settings
             </Link>
           </Button>
         </div>
@@ -339,7 +339,7 @@ function DesktopTriageWorkspace() {
       setLoadError(
         err instanceof Error
           ? err.message
-          : 'Mail sync failed. Check your email connection in Desktop settings.',
+          : 'Mail sync failed. Check your email connection in Local Companion settings.',
       );
     } finally {
       setSyncing(false);

@@ -64,7 +64,7 @@ function LocalFilesOnlyBadge() {
           <div className="space-y-1">
             <div className="font-semibold text-foreground">Restricted to your watched folders</div>
             <p className="text-muted-foreground">
-              BuildTrack Desktop can only browse the folders you explicitly watch here. Nothing leaves your
+              BuildTrack Local Companion can only browse the folders you explicitly watch here. Nothing leaves your
               computer unless you click <strong className="text-foreground">Attach to BuildTrack</strong>.
             </p>
           </div>
@@ -83,7 +83,7 @@ function DesktopOnlyState() {
         </div>
         <div className="space-y-1.5">
           <h2 className="text-base font-semibold text-foreground">
-            Local Files is only available in BuildTrack Desktop
+            Local Files requires BuildTrack Local Companion
           </h2>
           <p className="text-sm text-muted-foreground">
             Browse your local BuildTrack Mirror and chosen folders on your computer, preview Markdown and
@@ -92,12 +92,12 @@ function DesktopOnlyState() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild>
-            <a href="/desktop">Download BuildTrack Desktop</a>
+            <a href="/desktop">Get Local Companion</a>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/settings?section=desktop">
+            <Link to="/settings?section=companion">
               <Settings className="size-4" />
-              Desktop settings
+              Local Companion settings
             </Link>
           </Button>
         </div>
@@ -115,21 +115,21 @@ function DesktopUpdateRequiredState() {
         </div>
         <div className="space-y-1.5">
           <h2 className="text-base font-semibold text-foreground">
-            Update BuildTrack Desktop to use Local Files
+            Update BuildTrack Local Companion to use Local Files
           </h2>
           <p className="text-sm text-muted-foreground">
-            Your installed version of BuildTrack Desktop predates the Local Files browser and watched-folder
+            Your installed version of BuildTrack Local Companion predates the Local Files browser and watched-folder
             picker. Download the latest installer to enable watching local folders.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild>
-            <a href="/desktop">Download latest Desktop</a>
+            <a href="/desktop">Download latest Local Companion</a>
           </Button>
           <Button variant="outline" asChild>
-            <Link to="/settings?section=desktop">
+            <Link to="/settings?section=companion">
               <Settings className="size-4" />
-              Desktop settings
+              Local Companion settings
             </Link>
           </Button>
         </div>

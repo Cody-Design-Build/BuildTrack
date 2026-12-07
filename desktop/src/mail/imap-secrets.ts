@@ -1,4 +1,4 @@
-// Encrypted mode-0600 local secret store for IMAP + SMTP credentials on BuildTrack Desktop.
+// Encrypted mode-0600 local secret store for IMAP + SMTP credentials on BuildTrack Local Companion.
 // Stored separately from Gmail OAuth tokens (userData/imap-credentials.json) and never synced to Supabase.
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

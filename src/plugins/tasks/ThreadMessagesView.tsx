@@ -75,7 +75,7 @@ export function ThreadMessagesView({
       setReplyError(
         err instanceof Error
           ? err.message
-          : 'Could not send reply. Configure a mail provider in Desktop settings.',
+          : 'Could not send reply. Configure a mail provider in Local Companion settings.',
       );
     } finally {
       setSending(false);

@@ -1,4 +1,4 @@
-// Tests BuildTrack Desktop's confined Local Files backend (desktop/src/local-files.ts),
+// Tests BuildTrack Local Companion's confined Local Files backend (desktop/src/local-files.ts),
 // IPC handlers (desktop/src/ipc.ts), and standalone stored file attachment in buildtrack.files.
 // Run with `node scripts/agent-test.mjs scripts/desktop-local-files.test.ts`.
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';

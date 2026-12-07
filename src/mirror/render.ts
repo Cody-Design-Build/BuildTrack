@@ -325,7 +325,7 @@ function renderAgentsMd(db: Db): string {
   return [
     `# ${company} — Local BuildTrack Mirror`,
     '',
-    '> **Read-only projection.** This folder is mirrored automatically from Supabase by BuildTrack Desktop.',
+    '> **Read-only projection.** This folder is mirrored automatically from Supabase by BuildTrack Local Companion.',
     '> Do not edit files here; local edits will be overwritten on the next sync.',
     '> Make all changes through BuildTrack\'s Local MCP server or the `buildtrack` CLI.',
     '',
