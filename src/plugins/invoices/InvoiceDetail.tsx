@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Banknote, Lock, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
+import { Banknote, Lock, RotateCcw, Share2, Trash2, CircleCheck } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
@@ -22,6 +22,10 @@ import {
 import { tone } from '../../colors';
 import { History } from '../../components/History';
 import { RecordSections } from '../../components/RecordSections';
+import { ShareLinkDialog } from '../../components/ShareLinkDialog';
+import { FONTS, SCREEN } from '../../components/DocumentFrame';
+import { useDocumentBundle } from '../../components/useDocumentBundle';
+import { renderDocument } from '../../documents/render';
 
 type View = 'lines' | 'document' | 'details';
 const VIEWS: { id: View; label: string }[] = [
@@ -48,6 +52,8 @@ export default function InvoiceDetail() {
   const L = useLookups();
   const nav = useNavigate();
   const [paying, setPaying] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const look = useDocumentBundle();
   const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document', 'details'], 'lines', (v) => v !== 'details');
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
@@ -55,6 +61,7 @@ export default function InvoiceDetail() {
   const crumbItems = useJobRecordCrumb(invoice?.jobId ?? '', invoice ? invoiceLabel(invoice) : 'Invoice');
   if (!invoice) return <DocNotFound noun="Invoice" list="/money?tab=invoices" listLabel="invoices" />;
   const job = L.job.get(invoice.jobId);
+  const party = L.party.get(invoice.partyId);
   const editable = isInvoiceEditable(invoice);
   const t = invoiceTotals(db, invoice, byBudget);
   const m = invoiceMoney(db, invoice, byBudget);
@@ -102,6 +109,7 @@ export default function InvoiceDetail() {
       record={{ collection: 'invoices', id: invoice.id }}
       actions={
         <>
+          {billed && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share link</button>}
           {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
@@ -134,7 +142,36 @@ export default function InvoiceDetail() {
           </select>
         </label>
       }
-      dialogs={paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
+      dialogs={
+        <>
+          {paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
+          {sharing && (
+            <ShareLinkDialog
+              targetKind="invoice"
+              targetId={invoice.id}
+              jobId={invoice.jobId}
+              title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
+              recipientName={party?.name ?? ''}
+              recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
+              buildPayload={() => ({
+                companyName: db.companyName,
+                companyLicense: db.companyLicense || undefined,
+                jobName: job?.name ?? '',
+                documentKind: 'Invoice',
+                documentNumber: invoice.number,
+                invoiceTotal: m.amount,
+                pages: [
+                  {
+                    title: invoiceLabel(invoice),
+                    html: renderDocument(invoiceDocument(db, invoice), look.bundle ?? SCREEN, FONTS),
+                  },
+                ],
+              })}
+              onClose={() => setSharing(false)}
+            />
+          )}
+        </>
+      }
     >
       {view === 'lines' && (
         <div className="b-wrap">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Share2, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
@@ -22,6 +22,10 @@ import { moneyRule } from '../../core/money-in/rules';
 import { scheduleProblem } from '../../core/money-in/schedule';
 import { useCloneBudget } from './Budgets';
 import { PaymentScheduleCard } from './PaymentSchedule';
+import { ShareLinkDialog } from '../../components/ShareLinkDialog';
+import { FONTS, SCREEN } from '../../components/DocumentFrame';
+import { useDocumentBundle } from '../../components/useDocumentBundle';
+import { renderDocument } from '../../documents/render';
 
 const CONFIRM: Partial<Record<BudgetStatus, string>> = {
   Sent: 'Sending locks this budget so it matches what the customer sees. To change it later, clone it and send the copy. Mark it as sent?',
@@ -56,11 +60,15 @@ export default function BudgetDetail() {
   // Lines or Document is remembered between budgets; Details and Signed copy are one-off visits
   const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'details', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
   const [approving, setApproving] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const look = useDocumentBundle();
 
   const budget = db.budgets.find((b) => b.id === id);
   const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetLabel(budget) : 'Budget');
   if (!budget) return <DocNotFound noun="Budget" list="/money?tab=proposals" listLabel="proposals & change orders" />;
   const job = L.job.get(budget.jobId);
+  const party = L.party.get(budget.partyId);
+  const shareable = budget.status === 'Sent' || budget.status === 'Approved';
   const lines = db.budgetLines.filter((l) => l.budgetId === id);
   const editable = isEditable(budget);
   const groups = [...new Set(lines.map((l) => l.group))];
@@ -117,6 +125,7 @@ export default function BudgetDetail() {
       record={{ collection: 'budgets', id: budget.id }}
       actions={
         <>
+          {shareable && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share link</button>}
           <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
@@ -158,6 +167,32 @@ export default function BudgetDetail() {
       dialogs={
         <>
           {approving && <ApproveDialog budget={budget} onClose={() => setApproving(false)} />}
+          {sharing && (
+            <ShareLinkDialog
+              targetKind="budget"
+              targetId={budget.id}
+              jobId={budget.jobId}
+              title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
+              recipientName={party?.name ?? ''}
+              recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
+              defaultAllowSign={budget.status === 'Sent'}
+              buildPayload={() => ({
+                companyName: db.companyName,
+                companyLicense: db.companyLicense || undefined,
+                jobName: job?.name ?? '',
+                documentKind: budget.kind,
+                documentNumber: budget.number,
+                budgetId: budget.id,
+                pages: [
+                  {
+                    title: budgetLabel(budget),
+                    html: renderDocument(budgetDocument(db, budget), look.bundle ?? SCREEN, FONTS),
+                  },
+                ],
+              })}
+              onClose={() => setSharing(false)}
+            />
+          )}
           {newGroup && (
             <Modal title="New Group" onClose={() => setNewGroup(false)}>
               <Field label="Group name (e.g. Framing, Electrical)">

@@ -433,3 +433,126 @@ const rivalMailAfter = (await db.query(`select count(*)::int n from public.user_
 const cdbMailAfter = (await db.query(`select count(*)::int n from public.user_mail_state where company_id = $1`, [cdb.id])).rows[0].n;
 ok(rivalMailBefore === 1 && !delRivalCo.error && rivalMailAfter === 0 && cdbMailAfter === 1,
   'deleting a company cascades and removes its user_mail_state rows while keeping other companies intact ' + (delRivalCo.error ?? ''));
+
+// ---- share_links: revocable live share links & in-browser signing ----
+// Privileges: anon has zero direct access to share_links or records; RPCs are executable by anon & authenticated (not public)
+ok(!await priv(`has_table_privilege('anon', 'public.share_links', 'select, insert, update, delete, truncate')`), 'anon has no direct privileges on share_links');
+ok(!await priv(`exists (select 1 from pg_class c, aclexplode(c.relacl) a where c.oid = 'public.share_links'::regclass and a.grantee = 0)`), 'public has no privileges on share_links');
+ok(await priv(`has_table_privilege('authenticated', 'public.share_links', 'select')`)
+  && await priv(`has_table_privilege('authenticated', 'public.share_links', 'insert')`)
+  && await priv(`has_table_privilege('authenticated', 'public.share_links', 'update')`)
+  && await priv(`has_table_privilege('authenticated', 'public.share_links', 'delete')`)
+  && !await priv(`has_table_privilege('authenticated', 'public.share_links', 'truncate')`),
+  'authenticated has select/insert/update/delete (not truncate) on share_links');
+for (const fn of ['read_share_link(text)', 'sign_share_link(text, text, jsonb)']) {
+  ok(await priv(`has_function_privilege('anon', 'public.${fn}', 'execute')`)
+    && await priv(`has_function_privilege('authenticated', 'public.${fn}', 'execute')`)
+    && !await priv(`exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = 'public.${fn}'::regprocedure and a.grantee = 0)`),
+    `${fn.split('(')[0]}: anon and authenticated can execute it, public cannot`);
+}
+
+// Direct table access by anon is completely refused
+const hashInv = 'a'.repeat(64);
+const hashBud = 'b'.repeat(64);
+const hashNoSign = 'c'.repeat(64);
+const hashRevoked = 'd'.repeat(64);
+const hashExpired = 'e'.repeat(64);
+const hashPkg = 'f'.repeat(64);
+ok((await asAnon(`select * from public.share_links`)).error, 'anon cannot select public.share_links directly');
+ok((await asAnon(`insert into public.share_links (company_id, token_hash, target_kind, target_id) values ($1, $2, 'invoice', 'inv-1')`, [cdb.id, hashInv])).error, 'anon cannot insert into public.share_links directly');
+ok((await asAnon(`update public.share_links set revoked_at = now()`)).error, 'anon cannot update public.share_links directly');
+ok((await asAnon(`delete from public.share_links`)).error, 'anon cannot delete from public.share_links directly');
+
+// Seed invoice + payments (with private internal notes) and budgets in CDB, plus WILE in Acme for cross-company tests
+await db.exec(`insert into public.company_members (company_id, user_id, role) values ('${acme.id}', '${WILE[0]}', 'owner') on conflict do nothing`);
+await as(...DAVID, `insert into public.records (company_id, collection, id, data) values
+  ($1, 'invoices', 'inv-share-1', '{"id":"inv-share-1","number":"12-1","status":"Sent","total":15000}'),
+  ($1, 'payments', 'pay-share-2', '{"id":"pay-share-2","invoiceId":"inv-share-1","date":"2026-12-05","amount":4500,"method":"ACH","reference":"ACH-882","notes":"INTERNAL SECRET NOTE 2"}'),
+  ($1, 'payments', 'pay-share-1', '{"id":"pay-share-1","invoiceId":"inv-share-1","date":"2026-12-01","amount":5000,"method":"Check","reference":"#1042","notes":"INTERNAL SECRET NOTE 1"}'),
+  ($1, 'payments', 'pay-other',   '{"id":"pay-other","invoiceId":"inv-other","date":"2026-12-02","amount":9999,"method":"Wire","reference":"W-1","notes":"OTHER INVOICE"}'),
+  ($1, 'budgets',  'bud-share-1', '{"id":"bud-share-1","kind":"Proposal","number":"12-1","status":"Sent","title":"Kitchen Remodel"}'),
+  ($1, 'budgets',  'bud-pkg-1',   '{"id":"bud-pkg-1","kind":"Change Order","number":"12-2","status":"Sent","title":"Tile Upgrade"}')`,
+  [cdb.id]);
+
+// DAVID creates share links for invoice, signable budget, non-signable budget, revoked link, expired link, and package with budgetId
+const slInv = await as(...DAVID, `insert into public.share_links (company_id, token_hash, target_kind, target_id, job_id, title, recipient_name, recipient_email, allow_sign, payload)
+  values ($1, $2, 'invoice', 'inv-share-1', 'j12', 'Invoice 12-1', 'Maya Harper', 'maya@private.example', false, '{"companyName":"Build Co","jobName":"Lincoln","documentKind":"Invoice","invoiceTotal":15000,"pages":[{"title":"Invoice 12-1","html":"<html><body>inv</body></html>"}]}')
+  returning id, created_by`, [cdb.id, hashInv]);
+ok(!slInv.error && slInv.length === 1 && slInv[0].created_by === DAVID[0], 'david creates invoice share link ' + (slInv.error ?? ''));
+
+const slBud = await as(...DAVID, `insert into public.share_links (company_id, token_hash, target_kind, target_id, job_id, title, recipient_name, allow_sign, payload)
+  values ($1, $2, 'budget', 'bud-share-1', 'j12', 'Proposal 12-1', 'Maya Harper', true, '{"companyName":"Build Co","jobName":"Lincoln","documentKind":"Proposal","budgetId":"bud-share-1","pages":[{"title":"Proposal 12-1","html":"<html><body>prop</body></html>"}]}')
+  returning id`, [cdb.id, hashBud]);
+ok(!slBud.error && slBud.length === 1, 'david creates signable budget share link');
+
+await as(...DAVID, `insert into public.share_links (company_id, token_hash, target_kind, target_id, title, allow_sign, payload) values
+  ($1, $2, 'budget', 'bud-share-1', 'View only', false, '{"pages":[]}'),
+  ($1, $3, 'budget', 'bud-share-1', 'Revoked link', true, '{"pages":[]}'),
+  ($1, $4, 'budget', 'bud-share-1', 'Expired link', true, '{"pages":[]}'),
+  ($1, $5, 'package', 'pkg-1', 'CO Packet', true, '{"budgetId":"bud-pkg-1","pages":[]}')`,
+  [cdb.id, hashNoSign, hashRevoked, hashExpired, hashPkg]);
+await as(...DAVID, `update public.share_links set revoked_at = now() where token_hash = $1`, [hashRevoked]);
+await as(...DAVID, `update public.share_links set expires_at = now() - interval '1 minute' where token_hash = $1`, [hashExpired]);
+
+// Cross-company isolation: WILE (Acme) cannot see, insert into, update, revoke, or delete DAVID's (CDB) share links
+ok((await as(...WILE, `select * from public.share_links`)).length === 0, 'wile sees 0 of david share links');
+ok((await as(...WILE, `insert into public.share_links (company_id, token_hash, target_kind, target_id) values ($1, $2, 'invoice', 'inv-evil')`, [cdb.id, '1'.repeat(64)])).error, 'wile cannot insert share link into david company');
+ok((await as(...WILE, `update public.share_links set revoked_at = now() where company_id = $1 returning id`, [cdb.id])).length === 0, 'wile cannot revoke david share links');
+ok((await as(...WILE, `delete from public.share_links where company_id = $1 returning id`, [cdb.id])).length === 0, 'wile cannot delete david share links');
+const wileOwn = await as(...WILE, `insert into public.share_links (company_id, token_hash, target_kind, target_id, title) values ($1, $2, 'invoice', 'acme-inv-1', 'Acme Inv') returning id`, [acme.id, '2'.repeat(64)]);
+ok(!wileOwn.error && wileOwn.length === 1, 'wile creates share link in own company');
+ok((await as(...DAVID, `select * from public.share_links where company_id = $1`, [acme.id])).length === 0, 'david cannot see wile share links');
+
+// anon read_share_link: returns safe invoice payload + live payments sorted by date WITHOUT notes or private columns
+const readInv = await asAnon(`select public.read_share_link($1) r`, [hashInv]);
+const invView = readInv[0]?.r;
+ok(!readInv.error && invView && invView.targetKind === 'invoice' && invView.liveStatus === 'Sent'
+  && invView.recipientName === 'Maya Harper' && invView.payload?.invoiceTotal === 15000
+  && !('company_id' in invView) && !('companyId' in invView) && !('token_hash' in invView) && !('tokenHash' in invView)
+  && !('created_by' in invView) && !('createdBy' in invView) && !('recipient_email' in invView) && !('recipientEmail' in invView),
+  'anon read_share_link returns safe invoice fields without leaking company_id, token_hash, created_by, or recipient_email');
+ok(Array.isArray(invView?.livePayments) && invView.livePayments.length === 2
+  && invView.livePayments[0].id === 'pay-share-1' && invView.livePayments[0].amount === 5000 && invView.livePayments[0].method === 'Check' && invView.livePayments[0].reference === '#1042'
+  && invView.livePayments[1].id === 'pay-share-2' && invView.livePayments[1].amount === 4500 && invView.livePayments[1].method === 'ACH'
+  && invView.livePayments.every((p) => !('notes' in p) && Object.keys(p).sort().join(',') === 'amount,date,id,method,reference'),
+  'anon read_share_link projects ONLY {id, date, amount, method, reference} sorted by date and never leaks payment notes');
+
+// anon read_share_link returns null for wrong, malformed, revoked, and expired hashes
+ok((await asAnon(`select public.read_share_link($1) r`, ['0'.repeat(64)]))[0]?.r === null, 'anon read_share_link returns null for unknown hash');
+ok((await asAnon(`select public.read_share_link($1) r`, ['not-a-valid-hash']))[0]?.r === null, 'anon read_share_link returns null for invalid hash format');
+ok((await asAnon(`select public.read_share_link($1) r`, [hashRevoked]))[0]?.r === null, 'anon read_share_link returns null for revoked link');
+ok((await asAnon(`select public.read_share_link($1) r`, [hashExpired]))[0]?.r === null, 'anon read_share_link returns null for expired link');
+
+// anon sign_share_link: signs once and approves the linked Sent budget with signedBy/signedAt
+const signRes = await asAnon(`select public.sign_share_link($1, $2, $3::jsonb) r`, [hashBud, '  Maya Harper  ', JSON.stringify({ mode: 'typed', text: 'Maya Harper' })]);
+const signed = signRes[0]?.r;
+ok(!signRes.error && signed?.signedBy === 'Maya Harper' && typeof signed?.signedAt === 'string' && signed?.approvedBudgetId === 'bud-share-1',
+  'anon sign_share_link signs once and returns signedAt, signedBy, approvedBudgetId ' + (signRes.error ?? ''));
+const budRow = (await db.query(`select data from public.records where company_id = $1 and collection = 'budgets' and id = 'bud-share-1'`, [cdb.id])).rows[0]?.data;
+ok(budRow?.status === 'Approved' && budRow?.signedBy === 'Maya Harper' && /^\d{4}-\d{2}-\d{2}$/.test(budRow?.signedAt ?? '')
+  && budRow?.approval?.signedBy === 'Maya Harper' && budRow?.approval?.date === budRow?.signedAt,
+  'signing approves the linked Sent budget in public.records with status, signedBy, signedAt, and approval');
+const readAfterSign = (await asAnon(`select public.read_share_link($1) r`, [hashBud]))[0]?.r;
+ok(readAfterSign?.liveStatus === 'Approved' && readAfterSign?.signedBy === 'Maya Harper' && readAfterSign?.signatureData?.mode === 'typed',
+  'read_share_link after signing reflects live Approved status and signatureData');
+
+// Package link with payload.budgetId also approves its linked budget when signed
+const pkgSign = await asAnon(`select public.sign_share_link($1, $2, $3::jsonb) r`, [hashPkg, 'Maya Harper', JSON.stringify({ mode: 'typed', text: 'Maya Harper' })]);
+const pkgBudRow = (await db.query(`select data from public.records where company_id = $1 and collection = 'budgets' and id = 'bud-pkg-1'`, [cdb.id])).rows[0]?.data;
+ok(!pkgSign.error && pkgSign[0]?.r?.approvedBudgetId === 'bud-pkg-1' && pkgBudRow?.status === 'Approved',
+  'signing a package share link approves the budget referenced by payload.budgetId');
+
+// Rejects double-sign, non-signable, revoked, expired, and bad inputs
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashBud, 'Maya Harper', '{"mode":"typed","text":"Again"}'])).error?.includes('already been signed'),
+  'sign_share_link rejects double-sign');
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashNoSign, 'Maya Harper', '{"mode":"typed","text":"No"}'])).error?.includes('does not allow signing'),
+  'sign_share_link rejects when allow_sign = false');
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashRevoked, 'Maya Harper', '{"mode":"typed","text":"Rev"}'])).error?.includes('revoked'),
+  'sign_share_link rejects revoked link');
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashExpired, 'Maya Harper', '{"mode":"typed","text":"Exp"}'])).error?.includes('expired'),
+  'sign_share_link rejects expired link');
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashInv, '   ', '{"mode":"typed","text":"x"}'])).error,
+  'sign_share_link rejects blank signer name');
+ok((await asAnon(`select public.sign_share_link($1, $2, $3::jsonb)`, [hashInv, 'Maya', '[]'])).error,
+  'sign_share_link rejects non-object signature');
+

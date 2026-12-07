@@ -9,6 +9,7 @@
 # built by scripts/build-agent.mjs
 api/_agent.mjs
 api/_pdf.mjs
+api/_share.mjs
 plugins/*/dist/
 # local migration configs, snapshots, dry-run backups and audit reports
 .local-imports/
