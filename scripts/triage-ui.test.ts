@@ -253,13 +253,23 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
   );
 }
 
-// ── Desktop-handled kinds leave TasksDb unchanged and return applied=true ───────────────────
+// ── Desktop-handled link_thread leaves TasksDb unchanged when no files are attached ─────────
 {
   const db = seedDb();
-  for (const kind of ['link_thread', 'attach_file', 'create_bill'] as const) {
-    const res = applyTriageItem(db, NOTABLE, makeItem({ kind }), { authorId: 'u1' });
-    check(`${kind} returns applied=true without mutating tasks or notes`, res.applied === true && res.db === db);
-  }
+  const res = applyTriageItem(db, NOTABLE, makeItem({ kind: 'link_thread' }), { authorId: 'u1' });
+  check('link_thread returns applied=true without mutating tasks or notes', res.applied === true && res.db === db);
+
+  const missingAttach = applyTriageItem(db, NOTABLE, makeItem({ kind: 'attach_file' }), { authorId: 'u1' });
+  check(
+    'attach_file without uploadedFiles returns applied=false with a clear reason',
+    missingAttach.applied === false && Boolean(missingAttach.reason) && missingAttach.db === db,
+  );
+
+  const missingBill = applyTriageItem(db, NOTABLE, makeItem({ kind: 'create_bill' }), { authorId: 'u1' });
+  check(
+    'create_bill without jobId/vendorId returns applied=false with a clear reason',
+    missingBill.applied === false && Boolean(missingBill.reason) && missingBill.db === db,
+  );
 }
 
 // ── Invalid payloads return applied=false with a clear reason and leave db unchanged ────────
