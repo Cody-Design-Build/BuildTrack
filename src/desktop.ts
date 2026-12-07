@@ -20,7 +20,7 @@ export type MailRuleMatchType =
   | 'subject_contains'
   | 'list_unsubscribe';
 
-export type MailRuleAction = 'ignore' | 'auto_link';
+export type MailRuleAction = 'ignore' | 'keep' | 'auto_link';
 
 export interface LocalMailRule {
   id: string;
@@ -42,6 +42,7 @@ export interface AddMailRuleResult {
   rule: LocalMailRule;
   threadsIgnored: number;
   proposalsDismissed: number;
+  threadsUnignored?: number;
 }
 
 export type ThreadTriageStatus = 'new' | 'queued' | 'triaged' | 'ignored';

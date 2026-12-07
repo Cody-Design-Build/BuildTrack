@@ -46,7 +46,7 @@ import {
   type SecretCryptoAdapter,
 } from './mail/oauth';
 import { emailSourceRef, type MailProvider } from './mail/provider';
-import { evaluateMailRules } from './mail/rules';
+import { classifyMailCandidate } from './mail/rules';
 import { syncMailAccount } from './mail/sync';
 import { localMailTools } from './mail/tools';
 import { ensureLocalToken, startLocalMcpServer, type LocalMcpServerHandle } from './mcp';
@@ -536,7 +536,7 @@ app.whenReady().then(async () => {
       cachedProvider = createImapProvider({
         credentials: creds,
         shouldIgnoreHeader: (candidate) =>
-          evaluateMailRules(db.listMailRules(), candidate)?.action === 'ignore',
+          classifyMailCandidate(db.listMailRules(), candidate).ignored,
       });
       cachedProviderKey = key;
       return cachedProvider;

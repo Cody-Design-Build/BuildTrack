@@ -17,7 +17,7 @@ import {
   type SyncedMailMessage,
   type SyncedMailThread,
 } from './provider';
-import type { MailRuleCandidate } from './rules';
+import { resolveBulkUnsubscribeMarker, type MailRuleCandidate } from './rules';
 
 export const DEFAULT_MAX_INITIAL_MESSAGES_PER_FOLDER = 500;
 export const DEFAULT_INITIAL_LOOKBACK_DAYS = 30;
@@ -708,7 +708,7 @@ const HEADER_FETCH_QUERY: ImapFetchQuery = {
   uid: true,
   envelope: true,
   internalDate: true,
-  headers: ['message-id', 'in-reply-to', 'references', 'list-unsubscribe'],
+  headers: ['message-id', 'in-reply-to', 'references', 'list-unsubscribe', 'precedence', 'auto-submitted'],
   threadId: true,
   emailId: true,
 };
@@ -833,7 +833,11 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
                 const inReplyTo =
                   (parsedHeaders.get('in-reply-to') ?? msg.envelope?.inReplyTo ?? '').trim();
                 const references = (parsedHeaders.get('references') ?? '').trim();
-                const listUnsubscribe = (parsedHeaders.get('list-unsubscribe') ?? '').trim() || null;
+                const listUnsubscribe = resolveBulkUnsubscribeMarker({
+                  listUnsubscribe: parsedHeaders.get('list-unsubscribe'),
+                  precedence: parsedHeaders.get('precedence'),
+                  autoSubmitted: parsedHeaders.get('auto-submitted'),
+                });
 
                 const fromList = formatAddressList(msg.envelope?.from);
                 const fromAddr = fromList[0] ?? '';

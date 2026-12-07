@@ -14,8 +14,13 @@ export const DEFAULT_GATED_TOOLS: Record<string, string> = {
   update_project: 'managing-projects',
   link_to_project: 'managing-projects',
   unlink_from_project: 'managing-projects',
+  create_task: 'managing-projects',
+  update_task: 'managing-projects',
   add_note: 'keeping-context',
   update_about: 'keeping-context',
+  create_budget: 'proposals-and-change-orders',
+  create_invoice: 'progress-billing',
+  create_bill: 'vendor-bills',
   propose_triage: 'triaging-email',
 };
 

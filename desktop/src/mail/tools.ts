@@ -38,7 +38,7 @@ const MAIL_RULE_MATCH_TYPE_SCHEMA = z.enum([
   'list_unsubscribe',
 ]);
 
-const MAIL_RULE_ACTION_SCHEMA = z.enum(['ignore', 'auto_link']);
+const MAIL_RULE_ACTION_SCHEMA = z.enum(['ignore', 'keep', 'auto_link']);
 
 const TRIAGE_KIND_SCHEMA = z.enum([
   'create_task',
@@ -415,7 +415,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
   const mailRulesList = defineTool({
     name: 'mail_rules_list',
     title: 'List local mail rules',
-    description: 'Returns all active local mail rules (ignore and auto_link) stored in private local.db.',
+    description: 'Returns all active local mail rules (keep, ignore, and auto_link) stored in private local.db.',
     input: z.object({}),
     run: () => {
       const rules = localDb.listMailRules();
@@ -427,7 +427,7 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
     name: 'mail_rule_add',
     title: 'Add a local mail rule',
     description:
-      'Adds a deterministic local mail rule (ignore or auto_link) to private local.db and retroactively applies ignore rules to existing matching threads and pending proposals. Local-only write.',
+      'Adds a deterministic local mail rule (ignore, keep, or auto_link) to private local.db. Keep rules override ignore rules; ignore rules retroactively mute unprotected matching threads and dismiss pending proposals; keep rules restore matching muted threads. Local-only write.',
     input: z.object({
       matchType: MAIL_RULE_MATCH_TYPE_SCHEMA.describe(
         'How to match messages: sender_email, sender_domain, subject_contains, or list_unsubscribe',
@@ -435,7 +435,9 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
       matchValue: z
         .string()
         .describe('Value to match (email, domain, subject substring, or "*" for list_unsubscribe)'),
-      action: MAIL_RULE_ACTION_SCHEMA.optional().describe('Rule action: "ignore" (default) or "auto_link"'),
+      action: MAIL_RULE_ACTION_SCHEMA.optional().describe(
+        'Rule action: "ignore" (default), "keep" (always allow, overrides ignore), or "auto_link"',
+      ),
       target: z
         .record(z.string(), z.unknown())
         .optional()
@@ -471,8 +473,8 @@ export function localMailTools(opts: LocalMailToolsOptions): AgentTool[] {
         action: action as MailRuleAction,
         target: normalizedTarget,
       });
-      const { threadsIgnored, proposalsDismissed } = applyRuleRetroactively(localDb, rule);
-      return { rule, threadsIgnored, proposalsDismissed };
+      const { threadsIgnored, proposalsDismissed, threadsUnignored } = applyRuleRetroactively(localDb, rule);
+      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored };
     },
   });
 

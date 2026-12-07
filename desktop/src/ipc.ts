@@ -78,7 +78,7 @@ const VALID_MAIL_RULE_MATCH_TYPES = new Set<string>([
   'subject_contains',
   'list_unsubscribe',
 ]);
-const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'auto_link']);
+const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'keep', 'auto_link']);
 const VALID_MAIL_PROVIDER_PRESETS = new Set<string>(['gmail', 'fastmail', 'icloud', 'custom']);
 
 export class IpcValidationError extends Error {
@@ -289,7 +289,7 @@ function parseAddMailRuleInput(raw: unknown): AddMailRuleInput {
   }
 
   if (typeof obj.action !== 'string' || !VALID_MAIL_RULE_ACTIONS.has(obj.action)) {
-    throw new IpcValidationError('action must be ignore or auto_link');
+    throw new IpcValidationError('action must be ignore, keep, or auto_link');
   }
   const action = obj.action as MailRuleAction;
 
@@ -519,8 +519,8 @@ export function createIpcHandlers(
     async addMailRule(rawInput: unknown): Promise<AddMailRuleResult> {
       const input = parseAddMailRuleInput(rawInput);
       const rule = db.addMailRule(input);
-      const { threadsIgnored, proposalsDismissed } = applyRuleRetroactively(db, rule);
-      return { rule, threadsIgnored, proposalsDismissed };
+      const { threadsIgnored, proposalsDismissed, threadsUnignored } = applyRuleRetroactively(db, rule);
+      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored };
     },
 
     async deleteMailRule(rawId: unknown): Promise<{ ok: true }> {

@@ -115,7 +115,7 @@ const VALID_MAIL_RULE_MATCH_TYPES = new Set<string>([
   'subject_contains',
   'list_unsubscribe',
 ]);
-const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'auto_link']);
+const VALID_MAIL_RULE_ACTIONS = new Set<string>(['ignore', 'keep', 'auto_link']);
 
 const MIGRATIONS: readonly Migration[] = [
   {
@@ -238,6 +238,27 @@ const MIGRATIONS: readonly Migration[] = [
         SELECT thread_id, 'jobs', linked_job_id, last_date
         FROM mail_threads
         WHERE linked_job_id IS NOT NULL AND linked_job_id != '';
+    `,
+  },
+  {
+    version: 3,
+    name: 'mail_rules_keep_action',
+    sql: `
+      CREATE TABLE mail_rules_new (
+        id TEXT PRIMARY KEY,
+        match_type TEXT NOT NULL CHECK (match_type IN ('sender_email', 'sender_domain', 'subject_contains', 'list_unsubscribe')),
+        match_value TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('ignore', 'keep', 'auto_link')),
+        target_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
+
+      INSERT INTO mail_rules_new (id, match_type, match_value, action, target_json, created_at)
+        SELECT id, match_type, match_value, action, target_json, created_at
+        FROM mail_rules;
+
+      DROP TABLE mail_rules;
+      ALTER TABLE mail_rules_new RENAME TO mail_rules;
     `,
   },
 ];
