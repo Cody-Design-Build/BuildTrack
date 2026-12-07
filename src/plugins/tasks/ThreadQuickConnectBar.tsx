@@ -1,23 +1,26 @@
-// Reusable human quick-connect toolbar for local email threads (used in /triage and MailDrawer).
-import { useEffect, useMemo, useState } from 'react';
+// Pinned thread header + human quick-connect toolbar for local email threads (used in /email and MailDrawer).
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Briefcase,
   Building2,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Clock,
   ExternalLink,
   FileText,
-  FolderKanban,
   ListTodo,
+  MoreHorizontal,
   Repeat,
   Reply,
   ShieldOff,
-  SquareCheck,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { PartyPicker } from '../../components/Party';
+import { Pill } from '../../components/Status';
+import { STATUS_TONE } from '../../colors';
 import { findBySourceRef, putNote } from '../../core/notes/notes';
 import { NOTE_KINDS, type NoteKind } from '../../core/notes/types';
 import {
@@ -28,21 +31,24 @@ import {
   type LocalTriageItem,
   type MailLinkCollection,
 } from '../../desktop';
-import { meOf, plural, todayYmd } from '../../model';
+import { fmtDate, meOf, plural, todayYmd } from '../../model';
 import { useNotable } from '../../notable';
 import { useStoreOf } from '../../store';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Textarea } from '@/components/ui/textarea';
+import { cn } from '@/lib/utils';
 import { buildProject, putProject } from './projects';
 import { TaskFormCore } from './TaskFormCore';
 import { ThreadLinkPickers } from './ThreadLinkPickers';
@@ -55,25 +61,12 @@ import {
   dispatchTriageChanged,
   extractEmailAddress,
   extractEmailDomain,
+  formatWaitingOnSummary,
   gmailThreadUrl,
   resolveLinkMeta,
+  resolveThreadParticipants,
 } from './triage-helpers';
 import type { TasksDb, WaitingOn } from './types';
-
-function LinkIcon({ collection }: { collection: MailLinkCollection }) {
-  switch (collection) {
-    case 'jobs':
-      return <Briefcase className="size-3 shrink-0" />;
-    case 'projects':
-      return <FolderKanban className="size-3 shrink-0" />;
-    case 'tasks':
-      return <SquareCheck className="size-3 shrink-0" />;
-    case 'people':
-      return <User className="size-3 shrink-0" />;
-    case 'accounts':
-      return <Building2 className="size-3 shrink-0" />;
-  }
-}
 
 export interface ThreadQuickConnectBarProps {
   thread: LocalMailThread;
@@ -89,6 +82,8 @@ export interface ThreadQuickConnectBarProps {
   onThreadUpdated?: (notice?: string) => Promise<void> | void;
   showMarkTriaged?: boolean;
   showMute?: boolean;
+  headerBadge?: ReactNode;
+  headerAction?: ReactNode;
 }
 
 export function ThreadQuickConnectBar({
@@ -105,10 +100,13 @@ export function ThreadQuickConnectBar({
   onThreadUpdated,
   showMarkTriaged = true,
   showMute = true,
+  headerBadge,
+  headerAction,
 }: ThreadQuickConnectBarProps) {
   const { db, update } = useStoreOf<TasksDb>();
   const notable = useNotable();
 
+  const [detailsExpanded, setDetailsExpanded] = useState(true);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [noteKind, setNoteKind] = useState<NoteKind>('email');
@@ -154,6 +152,11 @@ export function ThreadQuickConnectBar({
     return pid ? db.projects.find((p) => p.id === pid) : undefined;
   }, [effectiveLinks, db.projects]);
 
+  const waitingSummary = useMemo(
+    () => formatWaitingOnSummary(db, linkedProject?.waitingOn),
+    [db, linkedProject?.waitingOn],
+  );
+
   const anchorMessage = useMemo(() => {
     const latestInbound = [...messages].reverse().find((m) => m.direction === 'inbound');
     return latestInbound ?? messages[messages.length - 1];
@@ -162,15 +165,32 @@ export function ThreadQuickConnectBar({
   const senderEmail = anchorMessage ? extractEmailAddress(anchorMessage.fromAddr) : '';
   const senderDomain = anchorMessage ? extractEmailDomain(anchorMessage.fromAddr) : '';
   const ownEmail = meOf(db)?.email;
-  const externalParticipants = useMemo(
-    () =>
-      collectThreadExternalParticipants(db, messages, [
-        accountEmail,
-        connectedGmailEmail,
-        ownEmail,
-      ]),
-    [db, messages, accountEmail, connectedGmailEmail, ownEmail],
+
+  const ownEmails = useMemo(
+    () => [accountEmail, connectedGmailEmail, ownEmail],
+    [accountEmail, connectedGmailEmail, ownEmail],
   );
+
+  const participants = useMemo(
+    () => resolveThreadParticipants(db, messages, ownEmails),
+    [db, messages, ownEmails],
+  );
+
+  const threadParticipantIds = useMemo(() => {
+    const people = new Set<string>();
+    const accounts = new Set<string>();
+    for (const p of participants) {
+      if (p.kind === 'person' && p.recordId) people.add(p.recordId);
+      if (p.kind === 'account' && p.recordId) accounts.add(p.recordId);
+    }
+    return { people, accounts };
+  }, [participants]);
+
+  const externalParticipants = useMemo(
+    () => collectThreadExternalParticipants(db, messages, ownEmails),
+    [db, messages, ownEmails],
+  );
+
   const linkedJobOrProjectTargets = useMemo(
     () =>
       effectiveLinks
@@ -178,6 +198,7 @@ export function ThreadQuickConnectBar({
         .map((l) => resolveLinkMeta(db, l.collection, l.recordId)),
     [effectiveLinks, db],
   );
+
   const alreadyLoggedNote = anchorMessage?.sourceRef
     ? findBySourceRef(db, anchorMessage.sourceRef)
     : undefined;
@@ -405,7 +426,10 @@ export function ThreadQuickConnectBar({
     const opts: { key: string; label: string }[] = [];
     for (const l of effectiveLinks) {
       const meta = resolveLinkMeta(db, l.collection, l.recordId);
-      opts.push({ key: `${l.collection}:${l.recordId}`, label: `${meta.kindLabel}: ${meta.label} (linked)` });
+      opts.push({
+        key: `${l.collection}:${l.recordId}`,
+        label: `${meta.kindLabel}: ${meta.label} (linked)`,
+      });
     }
     const existingKeys = new Set(opts.map((o) => o.key));
     for (const p of db.projects) {
@@ -430,235 +454,374 @@ export function ThreadQuickConnectBar({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Linked record chips + Link to… picker */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {effectiveLinks.map((l) => {
-          const meta = resolveLinkMeta(db, l.collection, l.recordId);
-          return (
-            <Badge
-              key={`${l.collection}:${l.recordId}`}
-              variant="secondary"
-              className="gap-1 pr-1 font-normal"
-            >
-              <LinkIcon collection={l.collection} />
-              {meta.href ? (
-                <Link to={meta.href} className="max-w-44 truncate hover:text-primary hover:underline">
-                  {meta.label}
-                </Link>
-              ) : (
-                <span className="max-w-44 truncate">{meta.label}</span>
-              )}
-              <button
-                type="button"
-                aria-label={`Unlink ${meta.label}`}
-                disabled={busy}
-                onClick={() => void handleUnlinkRecord(l.collection, l.recordId)}
-                className="ml-0.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            </Badge>
-          );
-        })}
+      {/* Row 1: Subject + metadata + primary actions (Reply, Mark triaged, ... overflow, collapse) */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-semibold leading-snug text-foreground break-words">
+            {thread.subject || '(No subject)'}
+          </h2>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span>{plural(messages.length, 'message')}</span>
+            <span>·</span>
+            <span>Last activity {fmtDate(thread.lastDate)}</span>
+            {thread.ignored && <Pill label="Ignored" color={STATUS_TONE.void} />}
+            {!thread.ignored && thread.triageStatus === 'triaged' && (
+              <Pill label="Triaged" color={STATUS_TONE.done} />
+            )}
+            {headerBadge}
+          </div>
+        </div>
 
-        <ThreadLinkPickers
-          db={db}
-          effectiveLinks={effectiveLinks}
-          busy={busy}
-          onLinkRecord={handleLinkRecord}
-        />
-      </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {headerAction}
 
-      {/* Human quick-connect action buttons */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={openLogNote}>
-          <FileText className="size-3.5" />
-          + Log note
-        </Button>
-
-        <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" onClick={() => setTaskOpen(true)}>
-          <ListTodo className="size-3.5" />
-          + Create task
-        </Button>
-
-        {linkedProject && (
-          <Popover open={waitingOpen} onOpenChange={(o) => (o ? openWaitingEditor() : setWaitingOpen(false))}>
-            <PopoverTrigger asChild>
-              <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs">
-                <Clock className="size-3.5" />
-                Set waiting on
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-80 space-y-3 p-3">
-              <div className="text-xs font-semibold text-foreground">
-                Waiting on · {linkedProject.name}
-              </div>
-              <div className="flex gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={waitingSide === 'party' ? 'default' : 'outline'}
-                  className="h-7 flex-1 text-xs"
-                  onClick={() => setWaitingSide('party')}
-                >
-                  Contact
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={waitingSide === 'us' ? 'default' : 'outline'}
-                  className="h-7 flex-1 text-xs"
-                  onClick={() => setWaitingSide('us')}
-                >
-                  Our team
-                </Button>
-              </div>
-              {waitingSide === 'party' && (
-                <div>
-                  <div className="mb-1 text-xs text-muted-foreground">Who are we waiting on?</div>
-                  <PartyPicker
-                    value={waitingPartyId}
-                    onChange={setWaitingPartyId}
-                    placeholder="Choose person or company"
-                    allowClear
-                  />
-                </div>
-              )}
-              <div>
-                <div className="mb-1 text-xs text-muted-foreground">What are we waiting on?</div>
-                <Input
-                  value={waitingNote}
-                  onChange={(e) => setWaitingNote(e.target.value)}
-                  placeholder="e.g. Revised tile quote"
-                  className="h-8 text-xs"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                {linkedProject.waitingOn ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                    onClick={handleClearWaitingOn}
-                  >
-                    Clear
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                <Button type="button" size="sm" className="h-7 px-2.5 text-xs" onClick={handleSaveWaitingOn}>
-                  Approve &amp; share
-                </Button>
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
-
-        {showMarkTriaged && thread.triageStatus !== 'triaged' && (
           <Button
             type="button"
             size="sm"
-            variant="outline"
-            className="h-7 gap-1 px-2 text-xs"
-            disabled={busy}
-            onClick={() => void handleMarkTriaged()}
+            variant={replyOpen ? 'secondary' : 'default'}
+            className="h-7 gap-1 px-2.5 text-xs"
+            onClick={() => onReplyOpenChange(!replyOpen)}
           >
-            <CheckCheck className="size-3.5" />
-            Mark triaged
+            <Reply className="size-3.5" />
+            Reply
           </Button>
-        )}
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={busy}>
-              <Repeat className="size-3.5" />
-              Always link
+          {showMarkTriaged && thread.triageStatus !== 'triaged' && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-xs"
+              disabled={busy}
+              onClick={() => void handleMarkTriaged()}
+            >
+              <CheckCheck className="size-3.5" />
+              Mark triaged
             </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-80">
-            {linkedJobOrProjectTargets.length === 0 ? (
-              <DropdownMenuItem disabled>
-                Link a job or project first to auto-link senders
-              </DropdownMenuItem>
-            ) : externalParticipants.length === 0 ? (
-              <DropdownMenuItem disabled>
-                No external participants on this thread
-              </DropdownMenuItem>
-            ) : (
-              linkedJobOrProjectTargets.map((target, tIdx) => (
-                <div key={`${target.collection}:${target.recordId}`}>
-                  {tIdx > 0 && <DropdownMenuSeparator />}
-                  {externalParticipants.map((p) => (
-                    <DropdownMenuItem
-                      key={`${target.collection}:${target.recordId}:${p.email}`}
-                      className="flex flex-col items-start gap-0.5 py-1.5"
-                      onSelect={() =>
-                        void handleAlwaysLink(p.email, target.collection, target.recordId, target.label)
-                      }
-                    >
-                      <span className="text-xs leading-snug">
-                        Always link emails with <span className="font-medium">{p.displayName}</span> →{' '}
-                        <span className="font-medium">{target.label}</span>
-                      </span>
-                      {p.displayName.toLowerCase() !== p.email && (
-                        <span className="text-[11px] text-muted-foreground">{p.email}</span>
-                      )}
-                    </DropdownMenuItem>
-                  ))}
-                </div>
-              ))
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          )}
 
-        {showMute && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" size="sm" variant="outline" className="h-7 gap-1 px-2 text-xs" disabled={busy}>
-                <ShieldOff className="size-3.5" />
-                Mute
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label="More thread actions"
+                className="h-7 w-7 p-0"
+                disabled={busy}
+              >
+                <MoreHorizontal className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
-              {senderEmail && (
-                <DropdownMenuItem onSelect={() => void handleMuteSender()}>
-                  Mute sender ({senderEmail})
-                </DropdownMenuItem>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Repeat className="size-3.5" />
+                  <span>Always link sender</span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="w-80">
+                  {linkedJobOrProjectTargets.length === 0 ? (
+                    <DropdownMenuItem disabled>
+                      Link a job or project first to auto-link senders
+                    </DropdownMenuItem>
+                  ) : externalParticipants.length === 0 ? (
+                    <DropdownMenuItem disabled>
+                      No external participants on this thread
+                    </DropdownMenuItem>
+                  ) : (
+                    linkedJobOrProjectTargets.map((target, tIdx) => (
+                      <div key={`${target.collection}:${target.recordId}`}>
+                        {tIdx > 0 && <DropdownMenuSeparator />}
+                        {externalParticipants.map((p) => (
+                          <DropdownMenuItem
+                            key={`${target.collection}:${target.recordId}:${p.email}`}
+                            className="flex flex-col items-start gap-0.5 py-1.5"
+                            onSelect={() =>
+                              void handleAlwaysLink(
+                                p.email,
+                                target.collection,
+                                target.recordId,
+                                target.label,
+                              )
+                            }
+                          >
+                            <span className="text-xs leading-snug">
+                              Always link <span className="font-medium">{p.displayName}</span> →{' '}
+                              <span className="font-medium">{target.label}</span>
+                            </span>
+                            {p.displayName.toLowerCase() !== p.email && (
+                              <span className="text-[11px] text-muted-foreground">{p.email}</span>
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+
+              {showMute && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    <ShieldOff className="size-3.5" />
+                    <span>Mute</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-64">
+                    {senderEmail && (
+                      <DropdownMenuItem onSelect={() => void handleMuteSender()}>
+                        Mute sender ({senderEmail})
+                      </DropdownMenuItem>
+                    )}
+                    {senderDomain && (
+                      <DropdownMenuItem onSelect={() => void handleMuteDomain()}>
+                        Mute domain (@{senderDomain})
+                      </DropdownMenuItem>
+                    )}
+                    {(senderEmail || senderDomain) && <DropdownMenuSeparator />}
+                    <DropdownMenuItem onSelect={() => void handleIgnoreThread()}>
+                      Ignore this thread
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
               )}
-              {senderDomain && (
-                <DropdownMenuItem onSelect={() => void handleMuteDomain()}>
-                  Mute domain (@{senderDomain})
-                </DropdownMenuItem>
+
+              {gmailUrl && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <a href={gmailUrl} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="size-3.5" />
+                      <span>Open in Gmail</span>
+                    </a>
+                  </DropdownMenuItem>
+                </>
               )}
-              {(senderEmail || senderDomain) && <DropdownMenuSeparator />}
-              <DropdownMenuItem onSelect={() => void handleIgnoreThread()}>
-                Ignore this thread
-              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-        )}
 
-        <Button
-          type="button"
-          size="sm"
-          variant={replyOpen ? 'secondary' : 'outline'}
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => onReplyOpenChange(!replyOpen)}
-        >
-          <Reply className="size-3.5" />
-          Reply
-        </Button>
-
-        {gmailUrl && (
-          <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 px-2 text-xs text-muted-foreground" asChild>
-            <a href={gmailUrl} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="size-3.5" />
-              Open in Gmail
-            </a>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label={detailsExpanded ? 'Collapse thread details' : 'Expand thread details'}
+            aria-expanded={detailsExpanded}
+            className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+            onClick={() => setDetailsExpanded((v) => !v)}
+          >
+            {detailsExpanded ? (
+              <ChevronUp className="size-4" />
+            ) : (
+              <ChevronDown className="size-4" />
+            )}
           </Button>
-        )}
+        </div>
       </div>
+
+      {/* Collapsible details: People in thread, Linked in BuildTrack (4 slots), Actions row */}
+      {detailsExpanded && (
+        <div className="flex flex-col gap-2.5">
+          {/* People in thread strip */}
+          {participants.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <Users className="size-3 shrink-0" />
+                People:
+              </span>
+              {participants.map((p) => {
+                if ((p.kind === 'person' || p.kind === 'account') && p.href) {
+                  return (
+                    <Link
+                      key={p.email}
+                      to={p.href}
+                      title={`${p.displayName} <${p.email}>`}
+                      className="inline-flex max-w-60 items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                    >
+                      {p.kind === 'person' ? (
+                        <User className="size-3 shrink-0 text-primary" />
+                      ) : (
+                        <Building2 className="size-3 shrink-0 text-primary" />
+                      )}
+                      <span className="truncate font-medium">{p.displayName}</span>
+                      {p.subtitle && (
+                        <span className="truncate text-[11px] text-muted-foreground">
+                          · {p.subtitle}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                }
+
+                if (p.kind === 'self') {
+                  return (
+                    <span
+                      key={p.email}
+                      title={p.email}
+                      className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground"
+                    >
+                      <span>You</span>
+                    </span>
+                  );
+                }
+
+                if (p.kind === 'team') {
+                  return (
+                    <span
+                      key={p.email}
+                      title={`${p.displayName} <${p.email}> · Team`}
+                      className="inline-flex max-w-52 items-center gap-1 rounded-full border border-border/70 bg-muted/50 px-2 py-0.5 text-xs text-foreground/80"
+                    >
+                      <span className="truncate">{p.displayName}</span>
+                      <span className="text-[10px] text-muted-foreground">Team</span>
+                    </span>
+                  );
+                }
+
+                return (
+                  <span
+                    key={p.email}
+                    title={`${p.email} — Not yet in BuildTrack contacts`}
+                    className="inline-flex max-w-64 items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 py-0.5 text-xs text-muted-foreground"
+                  >
+                    <span className="truncate">{p.displayName}</span>
+                    <span className="shrink-0 text-[10px] text-muted-foreground/80">
+                      · Not in CRM
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Dedicated 4-slot Linked in BuildTrack panel */}
+          <ThreadLinkPickers
+            db={db}
+            effectiveLinks={effectiveLinks}
+            threadParticipantIds={threadParticipantIds}
+            busy={busy}
+            onLinkRecord={handleLinkRecord}
+            onUnlinkRecord={handleUnlinkRecord}
+          />
+
+          {/* Actions row */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={openLogNote}
+            >
+              <FileText className="size-3.5" />
+              + Log note
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-xs"
+              onClick={() => setTaskOpen(true)}
+            >
+              <ListTodo className="size-3.5" />
+              + Create task
+            </Button>
+
+            {linkedProject && (
+              <Popover
+                open={waitingOpen}
+                onOpenChange={(o) => (o ? openWaitingEditor() : setWaitingOpen(false))}
+              >
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className={cn(
+                      'h-7 max-w-64 gap-1 px-2.5 text-xs',
+                      waitingSummary && 'border-primary/40 bg-primary/5 text-foreground',
+                    )}
+                  >
+                    <Clock className="size-3.5 shrink-0" />
+                    <span className="truncate">{waitingSummary ?? 'Waiting on'}</span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-80 space-y-3 p-3">
+                  <div className="text-xs font-semibold text-foreground">
+                    Waiting on · {linkedProject.name}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={waitingSide === 'party' ? 'default' : 'outline'}
+                      className="h-7 flex-1 text-xs"
+                      onClick={() => setWaitingSide('party')}
+                    >
+                      Contact
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={waitingSide === 'us' ? 'default' : 'outline'}
+                      className="h-7 flex-1 text-xs"
+                      onClick={() => setWaitingSide('us')}
+                    >
+                      Our team
+                    </Button>
+                  </div>
+                  {waitingSide === 'party' && (
+                    <div>
+                      <div className="mb-1 text-xs text-muted-foreground">
+                        Who are we waiting on?
+                      </div>
+                      <PartyPicker
+                        value={waitingPartyId}
+                        onChange={setWaitingPartyId}
+                        placeholder="Choose person or company"
+                        allowClear
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <div className="mb-1 text-xs text-muted-foreground">
+                      What are we waiting on?
+                    </div>
+                    <Input
+                      value={waitingNote}
+                      onChange={(e) => setWaitingNote(e.target.value)}
+                      placeholder="e.g. Revised tile quote"
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    {linkedProject.waitingOn ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs text-muted-foreground"
+                        onClick={handleClearWaitingOn}
+                      >
+                        Clear
+                      </Button>
+                    ) : (
+                      <span />
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      onClick={handleSaveWaitingOn}
+                    >
+                      Approve &amp; share
+                    </Button>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div className="rounded-md border border-border bg-muted/60 px-3 py-1.5 text-xs text-foreground">
@@ -674,7 +837,7 @@ export function ThreadQuickConnectBar({
 
       {/* Inline + Log note form */}
       {noteOpen && (
-        <div className="rounded-lg border border-border bg-card p-3 space-y-2.5">
+        <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
               Log summary note to BuildTrack
@@ -691,7 +854,8 @@ export function ThreadQuickConnectBar({
 
           {alreadyLoggedNote && (
             <div className="rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
-              This email already has a logged note ({alreadyLoggedNote.date}). Deduplication will prevent saving a duplicate.
+              This email already has a logged note ({alreadyLoggedNote.date}). Deduplication will
+              prevent saving a duplicate.
             </div>
           )}
 
@@ -738,18 +902,32 @@ export function ThreadQuickConnectBar({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className={noteBody.trim().length > MAX_HUMAN_NOTE_CHARS ? 'text-destructive' : undefined}>
+            <span
+              className={
+                noteBody.trim().length > MAX_HUMAN_NOTE_CHARS ? 'text-destructive' : undefined
+              }
+            >
               {noteBody.trim().length} / {MAX_HUMAN_NOTE_CHARS} chars
             </span>
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setNoteOpen(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs"
+                onClick={() => setNoteOpen(false)}
+              >
                 Cancel
               </Button>
               <Button
                 type="button"
                 size="sm"
                 className="h-7 text-xs"
-                disabled={!!alreadyLoggedNote || !noteBody.trim() || noteBody.trim().length > MAX_HUMAN_NOTE_CHARS}
+                disabled={
+                  !!alreadyLoggedNote ||
+                  !noteBody.trim() ||
+                  noteBody.trim().length > MAX_HUMAN_NOTE_CHARS
+                }
                 onClick={handleSaveNote}
               >
                 Approve &amp; share

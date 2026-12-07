@@ -189,8 +189,10 @@ try {
     ].join('\r\n');
     const parsedPlain = parseRawEmail(simplePlain);
     check(
-      parsedPlain.bodyText === 'Cedar boards arrive Friday at 7am.' && parsedPlain.attachments.length === 0,
-      'parseRawEmail parses plain text/plain messages',
+      parsedPlain.bodyText === 'Cedar boards arrive Friday at 7am.' &&
+        parsedPlain.bodyHtml === null &&
+        parsedPlain.attachments.length === 0,
+      'parseRawEmail parses plain text/plain messages with bodyHtml=null',
     );
 
     const qpText =
@@ -226,11 +228,12 @@ try {
     const parsedMixed = parseRawEmail(mixedMime);
     check(
       parsedMixed.bodyText === 'Deck framing — revised quote attached.Total is $4,250 for phase 2.' &&
+        parsedMixed.bodyHtml === '<p>HTML version should not win over plain text</p>' &&
         parsedMixed.attachments.length === 1 &&
         parsedMixed.attachments[0].name === 'change-order-4.pdf' &&
         parsedMixed.attachments[0].contentType === 'application/pdf' &&
         parsedMixed.attachments[0].size === pdfBytes.length,
-      'parseRawEmail decodes quoted-printable UTF-8, prefers text/plain in multipart/alternative, and extracts attachment metadata + decoded size',
+      'parseRawEmail decodes quoted-printable UTF-8, prefers text/plain while preserving bodyHtml, and extracts attachment metadata + decoded size',
     );
 
     const base64HtmlOnly = [
@@ -249,8 +252,9 @@ try {
       parsedHtml.bodyText.includes('Footing inspection') &&
         parsedHtml.bodyText.includes('PASSED') &&
         parsedHtml.bodyText.includes('stem walls & anchor bolts.') &&
-        !parsedHtml.bodyText.includes('color:red'),
-      'parseRawEmail decodes base64 HTML-only messages and strips styles/tags cleanly',
+        !parsedHtml.bodyText.includes('color:red') &&
+        Boolean(parsedHtml.bodyHtml?.includes('<b>PASSED</b>')),
+      'parseRawEmail decodes base64 HTML-only messages, strips styles/tags for bodyText, and preserves bodyHtml',
     );
   }
 
@@ -290,7 +294,21 @@ try {
               headers: Buffer.from('Message-ID: <cab-10@millwork.example>\r\n', 'utf8'),
             },
             source: Buffer.from(
-              'From: alex@millwork.example\r\nContent-Type: text/plain\r\n\r\nCabinets are crated and ship Thursday morning.',
+              [
+                'From: alex@millwork.example',
+                'MIME-Version: 1.0',
+                'Content-Type: multipart/alternative; boundary="cab-alt"',
+                '',
+                '--cab-alt',
+                'Content-Type: text/plain; charset="utf-8"',
+                '',
+                'Cabinets are crated and ship Thursday morning.',
+                '--cab-alt',
+                'Content-Type: text/html; charset="utf-8"',
+                '',
+                '<p>Cabinets are <strong>crated</strong> and ship Thursday morning.</p>',
+                '--cab-alt--',
+              ].join('\r\n'),
               'utf8',
             ),
           },
@@ -441,9 +459,11 @@ try {
           cabMsgs.length === 2 &&
           cabMsgs[0].direction === 'inbound' &&
           cabMsgs[0].bodyText === 'Cabinets are crated and ship Thursday morning.' &&
+          cabMsgs[0].bodyHtml === '<p>Cabinets are <strong>crated</strong> and ship Thursday morning.</p>' &&
           cabMsgs[0].sourceRef === emailSourceRef('<cab-10@millwork.example>') &&
           cabMsgs[1].direction === 'outbound' &&
-          cabMsgs[1].bodyText === 'Thanks Alex, crew will be ready.',
+          cabMsgs[1].bodyText === 'Thanks Alex, crew will be ready.' &&
+          cabMsgs[1].bodyHtml === null,
         'X-GM-THRID/X-GM-MSGID syncs INBOX + \\Sent into one hex thread with Gmail-compatible sourceRef dedupe',
       );
 
@@ -452,7 +472,8 @@ try {
           spamThread.triageStatus === 'ignored' &&
           newsThread?.ignored === true &&
           newsThread.triageStatus === 'ignored' &&
-          spamMsg?.bodyText === '',
+          spamMsg?.bodyText === '' &&
+          spamMsg.bodyHtml === null,
         'Ignored messages immediately create ignored threads (ignored=1, triage_status=ignored) with empty bodyText',
       );
     } finally {

@@ -7,6 +7,7 @@ import { createTransport } from 'nodemailer';
 import type { LocalMailAttachment, MailDirection } from '../../../src/desktop';
 import type { ImapCredentials } from './imap-secrets';
 import {
+  capStoredBodyHtml,
   emailSourceRef,
   normalizeMessageId,
   type CreateDraftInput,
@@ -142,6 +143,7 @@ export interface TestImapConnectionResult {
 export interface ParsedRawEmail {
   headers: Map<string, string>;
   bodyText: string;
+  bodyHtml: string | null;
   attachments: LocalMailAttachment[];
 }
 
@@ -537,8 +539,9 @@ export function parseRawEmail(source: Buffer | string): ParsedRawEmail {
       : htmlParts.length > 0
         ? stripHtml(htmlParts.join('\n'))
         : '';
+  const bodyHtml = htmlParts.length > 0 ? capStoredBodyHtml(htmlParts.join('\n')) : null;
 
-  return { headers: rootHeaders, bodyText, attachments };
+  return { headers: rootHeaders, bodyText, bodyHtml, attachments };
 }
 
 // ── Folder discovery & cursor helpers ───────────────────────────────────────────────────────
@@ -905,7 +908,10 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
             const nonIgnored = headerEntries.filter((h) => !h.ignored);
             const folderIgnored = headerEntries.length - nonIgnored.length;
             totalIgnoredSkipped += folderIgnored;
-            const bodiesByUid = new Map<number, { bodyText: string; attachments: LocalMailAttachment[] }>();
+            const bodiesByUid = new Map<
+              number,
+              { bodyText: string; bodyHtml: string | null; attachments: LocalMailAttachment[] }
+            >();
 
             if (nonIgnored.length > 0) {
               let downloadedCount = 0;
@@ -925,6 +931,7 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
                   const parsed = parseRawEmail(bodyMsg.source);
                   bodiesByUid.set(bodyMsg.uid, {
                     bodyText: parsed.bodyText,
+                    bodyHtml: parsed.bodyHtml,
                     attachments: parsed.attachments,
                   });
                   downloadedCount++;
@@ -951,6 +958,7 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
             for (const entry of headerEntries) {
               const body = entry.ignored ? undefined : bodiesByUid.get(entry.uid);
               const bodyText = body?.bodyText ?? '';
+              const bodyHtml = entry.ignored ? null : (body?.bodyHtml ?? null);
               const attachments = body?.attachments ?? [];
               const snippet = entry.ignored
                 ? ''
@@ -967,6 +975,7 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
                 direction: entry.direction,
                 snippet,
                 bodyText,
+                bodyHtml,
                 attachments,
                 rfcMessageId: entry.rfcMessageId,
                 listUnsubscribe: entry.listUnsubscribe,
@@ -976,9 +985,13 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
               if (
                 !existingMsg ||
                 (!existingMsg.bodyText && syncedMsg.bodyText) ||
+                (!existingMsg.bodyHtml && syncedMsg.bodyHtml) ||
                 (existingMsg.direction === 'inbound' && syncedMsg.direction === 'outbound')
               ) {
-                messageMap.set(syncedMsg.messageId, syncedMsg);
+                messageMap.set(syncedMsg.messageId, {
+                  ...syncedMsg,
+                  bodyHtml: syncedMsg.bodyHtml ?? existingMsg?.bodyHtml ?? null,
+                });
               }
 
               const existingThread = threadMap.get(entry.threadId);

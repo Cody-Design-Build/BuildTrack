@@ -138,6 +138,7 @@ function makeFakeGmailMessage(opts: {
   subject: string;
   date: string;
   bodyText: string;
+  bodyHtml?: string;
   snippet?: string;
   labelIds?: string[];
   historyId: string;
@@ -162,6 +163,14 @@ function makeFakeGmailMessage(opts: {
       mimeType: 'text/plain',
       body: { data: encodeB64Url(opts.bodyText), size: Buffer.byteLength(opts.bodyText, 'utf8') },
     },
+    ...(opts.bodyHtml
+      ? [
+          {
+            mimeType: 'text/html',
+            body: { data: encodeB64Url(opts.bodyHtml), size: Buffer.byteLength(opts.bodyHtml, 'utf8') },
+          },
+        ]
+      : []),
     ...(opts.attachments ?? []).map((att, idx) => ({
       mimeType: att.contentType,
       filename: att.name,
@@ -462,6 +471,7 @@ try {
         subject: '2243 Lincoln Way window flashing',
         date: '2026-11-28T16:10:00.000Z',
         bodyText: longBody,
+        bodyHtml: '<div><p>Hi Dana,</p><p>We need confirmation on the <strong>window flashing</strong> delivery.</p></div>',
         snippet: 'We need confirmation on the window flashing delivery',
         historyId: '101',
         attachments: [{ name: 'flashing-spec.pdf', contentType: 'application/pdf', size: 84210 }],
@@ -487,6 +497,7 @@ try {
       gmailProgressEvents.push(ev),
     );
     const savedMsg1 = localDb.getMessage('gm-1');
+    const savedMsg2 = localDb.getMessage('gm-2');
     check(
       sync1.messagesSynced === 2 &&
         sync1.threadsSynced === 2 &&
@@ -494,10 +505,13 @@ try {
         localDb.listAccounts()[0]?.syncCursor === '102' &&
         savedMsg1?.direction === 'inbound' &&
         savedMsg1.sourceRef === emailSourceRef('flashing-001@supplier.example') &&
+        savedMsg1.bodyHtml ===
+          '<div><p>Hi Dana,</p><p>We need confirmation on the <strong>window flashing</strong> delivery.</p></div>' &&
+        savedMsg2?.bodyHtml === null &&
         savedMsg1.attachments.length === 1 &&
         savedMsg1.attachments[0].name === 'flashing-spec.pdf' &&
         savedMsg1.attachments[0].size === 84210,
-      'initial sync pulls messages.list, decodes base64url body & attachments, computes canonical sourceRef, and saves cursor',
+      'initial sync pulls messages.list, decodes base64url body/HTML & attachments, computes canonical sourceRef, and saves cursor',
     );
     const gmailDownloads = gmailProgressEvents.filter((e) => e.phase === 'downloading');
     const gmailSaving = gmailProgressEvents[gmailProgressEvents.length - 1];

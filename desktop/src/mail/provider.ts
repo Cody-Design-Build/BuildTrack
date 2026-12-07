@@ -3,6 +3,17 @@ import type { LocalMailMessage, LocalMailThread } from '../../../src/desktop';
 
 export type MailProviderKind = 'gmail' | 'imap';
 
+export const MAX_STORED_BODY_HTML_CHARS = 512_000;
+
+export function capStoredBodyHtml(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.length > MAX_STORED_BODY_HTML_CHARS
+    ? trimmed.slice(0, MAX_STORED_BODY_HTML_CHARS)
+    : trimmed;
+}
+
 export type SyncedMailThread = Omit<
   LocalMailThread,
   'accountId' | 'linkedProjectId' | 'linkedJobId' | 'ignored' | 'triageStatus' | 'lastTriagedDate'

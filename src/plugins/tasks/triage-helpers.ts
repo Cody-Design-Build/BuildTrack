@@ -21,7 +21,7 @@ import type {
 } from '../../desktop';
 import { todayYmd } from '../../model';
 import { contactHref, jobHref, projectHref } from '../../urls';
-import type { TasksDb } from './types';
+import type { TasksDb, WaitingOn } from './types';
 
 export const TRIAGE_CHANGED_EVENT = 'buildtrack:triage-changed';
 export const MAX_HUMAN_NOTE_CHARS = 1500;
@@ -643,4 +643,382 @@ export function formatRecordKindSingular(collection: MailLinkCollection): string
     case 'accounts':
       return 'company';
   }
+}
+
+export type ParticipantKind = 'self' | 'team' | 'person' | 'account' | 'unknown';
+export type ParticipantRole = 'from' | 'to' | 'cc';
+
+export interface ThreadParticipantSummary {
+  email: string;
+  displayName: string;
+  kind: ParticipantKind;
+  recordId?: string;
+  href?: string;
+  subtitle?: string;
+  roles: ParticipantRole[];
+}
+
+export interface ResolvedAddressDisplay {
+  displayName: string;
+  email: string;
+  kind: ParticipantKind;
+  href?: string;
+}
+
+const PARTICIPANT_KIND_RANK: Record<ParticipantKind, number> = {
+  person: 0,
+  account: 0,
+  unknown: 1,
+  team: 2,
+  self: 3,
+};
+
+const ROLE_ORDER: readonly ParticipantRole[] = ['from', 'to', 'cc'];
+
+function buildOwnEmailSet(ownEmails?: readonly (string | null | undefined)[]): Set<string> {
+  if (!ownEmails || ownEmails.length === 0) return new Set();
+  const valid = ownEmails.filter((e): e is string => typeof e === 'string' && e.trim().length > 0);
+  return new Set(extractAllEmailAddresses(valid));
+}
+
+function personCompanySubtitle(db: TasksDb, personId: string): string | undefined {
+  const memberships = db.memberships.filter((m) => m.personId === personId);
+  if (memberships.length === 0) return undefined;
+  const preferred = memberships.find((m) => m.primary) ?? memberships[0];
+  const account = db.accounts.find((a) => a.id === preferred.accountId);
+  return account?.name || undefined;
+}
+
+/**
+ * Splits a raw RFC-style address header list into individual address entries without breaking
+ * quoted display names that contain commas (e.g. `"Doe, Jane" <jane@example.com>`).
+ */
+export function splitAddressHeaderEntries(rawAddrs: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of rawAddrs) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    let current = '';
+    let inQuotes = false;
+    let angleDepth = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === '"' && raw[i - 1] !== '\\') {
+        inQuotes = !inQuotes;
+        current += ch;
+      } else if (!inQuotes && ch === '<') {
+        angleDepth++;
+        current += ch;
+      } else if (!inQuotes && ch === '>' && angleDepth > 0) {
+        angleDepth--;
+        current += ch;
+      } else if (!inQuotes && angleDepth === 0 && ch === ',') {
+        const trimmed = current.trim();
+        if (trimmed) out.push(trimmed);
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    const tail = current.trim();
+    if (tail) out.push(tail);
+  }
+  return out;
+}
+
+/**
+ * Resolves a single raw email address string (e.g. `"Ana Mendes <ana@tile.co>"`) against
+ * own connected email (`You`), CRM people/companies, and teammates.
+ */
+export function resolveAddressDisplay(
+  db: TasksDb,
+  rawAddr: string,
+  ownEmails?: readonly (string | null | undefined)[],
+): ResolvedAddressDisplay {
+  const email = extractEmailAddress(rawAddr);
+  if (!email) {
+    return { displayName: rawAddr.trim(), email: '', kind: 'unknown' };
+  }
+
+  const ownSet = buildOwnEmailSet(ownEmails);
+  if (ownSet.has(email)) {
+    return { displayName: 'You', email, kind: 'self' };
+  }
+
+  for (const p of db.people) {
+    if (extractEmailAddress(p.email) === email) {
+      const name = `${p.firstName} ${p.lastName}`.trim() || p.email;
+      return { displayName: name, email, kind: 'person', href: contactHref('person', p.id) };
+    }
+  }
+
+  for (const a of db.accounts) {
+    if (extractEmailAddress(a.email) === email) {
+      return { displayName: a.name, email, kind: 'account', href: contactHref('account', a.id) };
+    }
+  }
+
+  for (const t of db.team) {
+    if (t.email && extractEmailAddress(t.email) === email) {
+      return { displayName: t.name, email, kind: 'team' };
+    }
+  }
+
+  const parsed = parseHeaderDisplayName(rawAddr, email);
+  return { displayName: parsed || email, email, kind: 'unknown' };
+}
+
+/**
+ * Collects every unique participant across `fromAddr`, `toAddrs`, and `ccAddrs` of all messages
+ * in a thread, resolved against CRM people, companies, teammates, and own connected email (`You`).
+ * Ordered: CRM contacts first, then unknown external addresses, then teammates, then `You`.
+ */
+export function resolveThreadParticipants(
+  db: TasksDb,
+  messages: readonly Pick<LocalMailMessage, 'fromAddr' | 'toAddrs' | 'ccAddrs'>[],
+  ownEmails?: readonly (string | null | undefined)[],
+): ThreadParticipantSummary[] {
+  const ownSet = buildOwnEmailSet(ownEmails);
+  const headerNames = new Map<string, string>();
+  const rolesByEmail = new Map<string, Set<ParticipantRole>>();
+  const orderedEmails: string[] = [];
+
+  const ingest = (raw: string, role: ParticipantRole) => {
+    const emails = extractAllEmailAddresses(raw);
+    for (const email of emails) {
+      if (!headerNames.has(email)) {
+        const parsed = parseHeaderDisplayName(raw, email);
+        if (parsed) headerNames.set(email, parsed);
+      }
+      let roleSet = rolesByEmail.get(email);
+      if (!roleSet) {
+        roleSet = new Set();
+        rolesByEmail.set(email, roleSet);
+        orderedEmails.push(email);
+      }
+      roleSet.add(role);
+    }
+  };
+
+  for (const msg of messages) {
+    if (msg.fromAddr) ingest(msg.fromAddr, 'from');
+    for (const addr of msg.toAddrs) ingest(addr, 'to');
+    for (const addr of msg.ccAddrs) ingest(addr, 'cc');
+  }
+
+  const summaries: ThreadParticipantSummary[] = orderedEmails.map((email) => {
+    const roleSet = rolesByEmail.get(email)!;
+    const roles = ROLE_ORDER.filter((r) => roleSet.has(r));
+
+    if (ownSet.has(email)) {
+      const teamMember = db.team.find((t) => t.email && extractEmailAddress(t.email) === email);
+      return {
+        email,
+        displayName: teamMember?.name || headerNames.get(email) || 'You',
+        kind: 'self',
+        ...(teamMember ? { recordId: teamMember.id } : {}),
+        subtitle: 'You',
+        roles,
+      };
+    }
+
+    for (const p of db.people) {
+      if (extractEmailAddress(p.email) === email) {
+        const name = `${p.firstName} ${p.lastName}`.trim() || p.email;
+        const company = personCompanySubtitle(db, p.id);
+        return {
+          email,
+          displayName: name,
+          kind: 'person',
+          recordId: p.id,
+          href: contactHref('person', p.id),
+          ...(company ? { subtitle: company } : {}),
+          roles,
+        };
+      }
+    }
+
+    for (const a of db.accounts) {
+      if (extractEmailAddress(a.email) === email) {
+        const typeLabel = a.types[0];
+        return {
+          email,
+          displayName: a.name,
+          kind: 'account',
+          recordId: a.id,
+          href: contactHref('account', a.id),
+          ...(typeLabel ? { subtitle: typeLabel } : {}),
+          roles,
+        };
+      }
+    }
+
+    for (const t of db.team) {
+      if (t.email && extractEmailAddress(t.email) === email) {
+        return {
+          email,
+          displayName: t.name,
+          kind: 'team',
+          recordId: t.id,
+          subtitle: 'Team',
+          roles,
+        };
+      }
+    }
+
+    return {
+      email,
+      displayName: headerNames.get(email) || email,
+      kind: 'unknown',
+      roles,
+    };
+  });
+
+  return summaries.sort((a, b) => PARTICIPANT_KIND_RANK[a.kind] - PARTICIPANT_KIND_RANK[b.kind]);
+}
+
+/**
+ * Formats a concise inline summary for a project's `waitingOn` state, e.g. `Waiting on: Richard (4d)`
+ * or `Waiting on: Us (2d)`. Returns `null` when nothing is set.
+ */
+export function formatWaitingOnSummary(
+  db: TasksDb,
+  waitingOn: WaitingOn | undefined,
+  today: string = todayYmd(),
+): string | null {
+  if (!waitingOn) return null;
+
+  let who = 'Contact';
+  if (waitingOn.side === 'us') {
+    who = 'Us';
+  } else if (waitingOn.partyId) {
+    const person = db.people.find((p) => p.id === waitingOn.partyId);
+    if (person) {
+      who = person.firstName.trim() || `${person.firstName} ${person.lastName}`.trim() || person.email || 'Contact';
+    } else {
+      const account = db.accounts.find((a) => a.id === waitingOn.partyId);
+      if (account?.name) who = account.name;
+    }
+  }
+
+  let ageLabel = '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(waitingOn.since) && /^\d{4}-\d{2}-\d{2}/.test(today)) {
+    const sinceMs = Date.parse(`${waitingOn.since.slice(0, 10)}T12:00:00Z`);
+    const todayMs = Date.parse(`${today.slice(0, 10)}T12:00:00Z`);
+    if (Number.isFinite(sinceMs) && Number.isFinite(todayMs)) {
+      const days = Math.max(0, Math.round((todayMs - sinceMs) / 86_400_000));
+      ageLabel = ` (${days}d)`;
+    }
+  }
+
+  return `Waiting on: ${who}${ageLabel}`;
+}
+
+function decodeHtmlEntitiesBasic(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);?/g, (_m, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n');
+}
+
+function isDangerousEmailUrl(rawValue: string): boolean {
+  const decoded = decodeHtmlEntitiesBasic(rawValue)
+    .replace(/[\u0000-\u0020]+/g, '')
+    .toLowerCase();
+  return (
+    decoded.startsWith('javascript:') ||
+    decoded.startsWith('vbscript:') ||
+    decoded.startsWith('data:text/html')
+  );
+}
+
+function sanitizeTagAttributes(rawAttrs: string): string {
+  let attrs = rawAttrs;
+  // Strip inline event handlers (on*=) and srcdoc
+  let prev = '';
+  while (prev !== attrs) {
+    prev = attrs;
+    attrs = attrs.replace(
+      /\s+(?:on[a-z0-9_-]*|srcdoc)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,
+      '',
+    );
+  }
+  // Neutralize javascript:/vbscript:/data:text/html URLs in URL-bearing attributes
+  attrs = attrs.replace(
+    /(\s+(?:href|src|action|xlink:href|formaction|poster|background)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+    (full, prefix: string, dq?: string, sq?: string, bare?: string) => {
+      const val = dq ?? sq ?? bare ?? '';
+      if (!isDangerousEmailUrl(val)) return full;
+      const isHref = /\bhref\s*=/i.test(prefix);
+      return `${prefix}"${isHref ? '#' : ''}"`;
+    },
+  );
+  return attrs;
+}
+
+/**
+ * Sanitizes raw email HTML and wraps it in an isolated, strict-CSP HTML5 document for safe
+ * rendering inside a sandboxed `<iframe srcDoc={...}>` (never `allow-scripts`, never `allow-same-origin`).
+ */
+export function buildSafeEmailHtmlDoc(
+  rawHtml: string,
+  opts?: { allowRemoteImages?: boolean },
+): string {
+  const allowRemoteImages = Boolean(opts?.allowRemoteImages);
+  const csp = allowRemoteImages
+    ? "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data:;"
+    : "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
+
+  let sanitized = String(rawHtml ?? '');
+
+  // Loop until stable to defeat nested tag evasion (e.g. <scr<script>ipt>)
+  let prev = '';
+  while (prev !== sanitized) {
+    prev = sanitized;
+    sanitized = sanitized
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+      .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, '')
+      .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, '')
+      .replace(/<applet\b[^>]*>[\s\S]*?<\/applet\s*>/gi, '')
+      .replace(/<\/?(?:script|iframe|object|embed|applet|meta|base|form|link)\b[^>]*>/gi, '');
+  }
+
+  // Unwrap outer document shell tags so our strict <head> CSP & <base> are always authoritative
+  sanitized = sanitized
+    .replace(/<!doctype\b[^>]*>/gi, '')
+    .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, '');
+
+  // Sanitize attributes on remaining HTML opening tags
+  sanitized = sanitized.replace(/<([a-z][a-z0-9:-]*)(\s[^>]*?)?(\s*\/?)>/gi, (_full, tag: string, attrs = '', selfClose = '') => {
+    const cleanAttrs = attrs ? sanitizeTagAttributes(attrs) : '';
+    return `<${tag}${cleanAttrs}${selfClose}>`;
+  });
+
+  return [
+    '<!DOCTYPE html>',
+    '<html>',
+    '<head>',
+    '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+    '<base target="_blank" rel="noopener noreferrer">',
+    '<style>',
+    'html, body { margin: 0; padding: 16px; background: #fff; color: #111827; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; line-height: 1.5; max-width: 100%; overflow-wrap: break-word; word-wrap: break-word; }',
+    'img { max-width: 100%; height: auto; }',
+    'table { max-width: 100%; }',
+    'pre, code { white-space: pre-wrap; overflow-wrap: break-word; }',
+    'a { color: #1d4ed8; }',
+    '</style>',
+    '</head>',
+    '<body>',
+    sanitized,
+    '</body>',
+    '</html>',
+  ].join('\n');
 }

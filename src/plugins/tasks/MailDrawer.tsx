@@ -83,6 +83,7 @@ export function MailDrawer({
   const [linkingId, setLinkingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [connectedAccountEmail, setConnectedAccountEmail] = useState<string | null>(null);
   const [connectedGmailEmail, setConnectedGmailEmail] = useState<string | null>(null);
   const [isGmailProvider, setIsGmailProvider] = useState(false);
 
@@ -96,6 +97,7 @@ export function MailDrawer({
       bridge.getImapConfig().catch(() => null),
     ]).then(([gmailCfg, imapCfg]) => {
       if (!active) return;
+      setConnectedAccountEmail(gmailCfg?.connectedEmail ?? imapCfg?.connectedEmail ?? null);
       if (gmailCfg?.connectedEmail) {
         setConnectedGmailEmail(gmailCfg.connectedEmail);
         setIsGmailProvider(true);
@@ -392,54 +394,47 @@ export function MailDrawer({
             })}
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {!selectedThread ? (
               <div className="flex flex-1 items-center justify-center p-6">
                 <Empty>Select a linked or suggested thread to view messages.</Empty>
               </div>
             ) : (
-              <div className="flex flex-col gap-4 p-4">
-                <div className="flex flex-col gap-3 border-b border-border pb-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-foreground break-words">
-                        {selectedThread.subject || '(No subject)'}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>{plural(messages.length, 'message')}</span>
-                        <span>·</span>
-                        <span>Last activity {fmtDate(selectedThread.lastDate)}</span>
-                        {selectedCandidate && (
-                          <Badge variant="outline" className="text-[10px] font-normal">
-                            Suggested match
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-
-                    {selectedCandidate && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={linkingId === selectedThread.threadId}
-                        onClick={() => void handleLinkCandidate(selectedThread.threadId)}
-                      >
-                        <Link2 className="size-3.5" />
-                        Link to this {singularKind}
-                      </Button>
-                    )}
-                  </div>
-
+              <>
+                <div className="shrink-0 border-b border-border bg-card px-4 py-3">
                   <ThreadQuickConnectBar
                     thread={selectedThread}
                     messages={messages}
                     links={links}
+                    accountEmail={connectedAccountEmail}
                     connectedGmailEmail={connectedGmailEmail}
                     isGmailProvider={isGmailProvider}
                     replyOpen={replyOpen}
                     onReplyOpenChange={setReplyOpen}
                     showMarkTriaged={false}
                     showMute={false}
+                    headerBadge={
+                      selectedCandidate ? (
+                        <Badge variant="outline" className="text-[10px] font-normal">
+                          Suggested match
+                        </Badge>
+                      ) : undefined
+                    }
+                    headerAction={
+                      selectedCandidate ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 gap-1 px-2 text-xs"
+                          disabled={linkingId === selectedThread.threadId}
+                          onClick={() => void handleLinkCandidate(selectedThread.threadId)}
+                        >
+                          <Link2 className="size-3.5" />
+                          Link to this {singularKind}
+                        </Button>
+                      ) : undefined
+                    }
                     onLinksChanged={async () => {
                       await loadThreads();
                       await loadSelectedDetails(selectedThread.threadId);
@@ -451,18 +446,22 @@ export function MailDrawer({
                   />
                 </div>
 
-                <ThreadMessagesView
-                  thread={selectedThread}
-                  messages={messages}
-                  loading={loadingMessages}
-                  replyOpen={replyOpen}
-                  onReplyOpenChange={setReplyOpen}
-                  onReplySent={async () => {
-                    await loadSelectedDetails(selectedThread.threadId);
-                    await loadThreads();
-                  }}
-                />
-              </div>
+                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+                  <ThreadMessagesView
+                    thread={selectedThread}
+                    messages={messages}
+                    loading={loadingMessages}
+                    accountEmail={connectedAccountEmail}
+                    connectedGmailEmail={connectedGmailEmail}
+                    replyOpen={replyOpen}
+                    onReplyOpenChange={setReplyOpen}
+                    onReplySent={async () => {
+                      await loadSelectedDetails(selectedThread.threadId);
+                      await loadThreads();
+                    }}
+                  />
+                </div>
+              </>
             )}
           </div>
         </div>
