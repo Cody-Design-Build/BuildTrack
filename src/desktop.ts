@@ -43,6 +43,7 @@ export interface AddMailRuleResult {
   threadsIgnored: number;
   proposalsDismissed: number;
   threadsUnignored?: number;
+  threadsLinked?: number;
 }
 
 export type ThreadTriageStatus = 'new' | 'queued' | 'triaged' | 'ignored';

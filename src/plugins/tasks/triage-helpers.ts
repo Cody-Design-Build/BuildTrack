@@ -53,6 +53,8 @@ const BUCKET_RANK: Record<TriageBucket, number> = {
 
 const VALID_COLLECTIONS = new Set<MailLinkCollection>(['jobs', 'projects', 'tasks', 'people', 'accounts']);
 const EMAIL_RE = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*/i;
+const EMAIL_GLOBAL_RE =
+  /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*/gi;
 
 export function dispatchTriageChanged(): void {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -75,6 +77,103 @@ export function extractEmailDomain(raw: string): string {
   const addr = extractEmailAddress(raw);
   const at = addr.indexOf('@');
   return at > 0 ? addr.slice(at + 1) : '';
+}
+
+export function extractAllEmailAddresses(raw: string | readonly string[]): string[] {
+  const inputs = typeof raw === 'string' ? [raw] : raw;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of inputs) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    EMAIL_GLOBAL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = EMAIL_GLOBAL_RE.exec(item)) !== null) {
+      const email = match[0].toLowerCase().replace(/^\.+|\.+$/g, '');
+      const at = email.indexOf('@');
+      if (at <= 0 || at === email.length - 1) continue;
+      const local = email.slice(0, at);
+      const domain = email.slice(at + 1);
+      if (!local || !domain || local.startsWith('.') || local.endsWith('.')) continue;
+      if (!seen.has(email)) {
+        seen.add(email);
+        out.push(email);
+      }
+    }
+  }
+  return out;
+}
+
+export interface ThreadParticipant {
+  email: string;
+  displayName: string;
+  label: string;
+}
+
+function parseHeaderDisplayName(raw: string, email: string): string {
+  const idx = raw.toLowerCase().indexOf(email);
+  if (idx <= 0) return '';
+  const before = raw.slice(0, idx);
+  const lastComma = before.lastIndexOf(',');
+  const chunk = (lastComma >= 0 ? before.slice(lastComma + 1) : before)
+    .replace(/[<"]/g, '')
+    .trim();
+  if (!chunk || chunk.includes('@')) return '';
+  return chunk;
+}
+
+/**
+ * Collects unique external participant emails across all messages (`fromAddr`, `toAddrs`, `ccAddrs`),
+ * excluding any addresses in `excludeEmails`, with resolved CRM contact names when available.
+ */
+export function collectThreadExternalParticipants(
+  db: TasksDb,
+  messages: readonly Pick<LocalMailMessage, 'fromAddr' | 'toAddrs' | 'ccAddrs'>[],
+  excludeEmails: readonly (string | null | undefined)[],
+): ThreadParticipant[] {
+  const excluded = new Set(
+    extractAllEmailAddresses(excludeEmails.filter((e): e is string => typeof e === 'string' && e.trim().length > 0)),
+  );
+  const seen = new Set<string>();
+  const headerNames = new Map<string, string>();
+  const orderedEmails: string[] = [];
+
+  const ingest = (raw: string) => {
+    const emails = extractAllEmailAddresses(raw);
+    for (const email of emails) {
+      if (excluded.has(email)) continue;
+      if (!headerNames.has(email)) {
+        const parsed = parseHeaderDisplayName(raw, email);
+        if (parsed) headerNames.set(email, parsed);
+      }
+      if (!seen.has(email)) {
+        seen.add(email);
+        orderedEmails.push(email);
+      }
+    }
+  };
+
+  for (const msg of messages) {
+    if (msg.fromAddr) ingest(msg.fromAddr);
+    for (const addr of msg.toAddrs) ingest(addr);
+    for (const addr of msg.ccAddrs) ingest(addr);
+  }
+
+  return orderedEmails.map((email) => {
+    const party = resolveSenderParty(db, email);
+    const displayName = party?.name || headerNames.get(email) || email;
+    const label = displayName.toLowerCase() !== email ? `${displayName} (${email})` : email;
+    return { email, displayName, label };
+  });
+}
+
+export function parseAutoLinkTarget(
+  target: Record<string, unknown> | undefined,
+): { collection: MailLinkCollection; recordId: string } | null {
+  if (!target) return null;
+  const col = readStr(target, 'collection') as MailLinkCollection;
+  const recordId = readStr(target, 'recordId');
+  if (!VALID_COLLECTIONS.has(col) || !recordId) return null;
+  return { collection: col, recordId };
 }
 
 export interface ResolvedSenderParty {

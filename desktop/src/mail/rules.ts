@@ -3,6 +3,8 @@ import type { LocalDb } from '../db';
 
 export interface MailRuleCandidate {
   fromAddr: string;
+  toAddrs?: readonly string[];
+  ccAddrs?: readonly string[];
   subject: string;
   listUnsubscribe?: string | null;
 }
@@ -64,6 +66,33 @@ export function resolveBulkUnsubscribeMarker(signals: BulkHeaderSignals): string
   return null;
 }
 
+const EMAIL_RE =
+  /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*/gi;
+
+/** Extracts all bare, lowercased, deduplicated email addresses from display-name headers or comma-joined lists. */
+export function extractAllEmails(addrs: readonly (string | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of addrs) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    EMAIL_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = EMAIL_RE.exec(raw)) !== null) {
+      const email = match[0].toLowerCase().replace(/^\.+|\.+$/g, '');
+      const at = email.indexOf('@');
+      if (at <= 0 || at === email.length - 1) continue;
+      const local = email.slice(0, at);
+      const domain = email.slice(at + 1);
+      if (!local || !domain || local.startsWith('.') || local.endsWith('.')) continue;
+      if (!seen.has(email)) {
+        seen.add(email);
+        out.push(email);
+      }
+    }
+  }
+  return out;
+}
+
 /** Extracts the bare, lowercased email address from a From header (`Name <foo@bar.com>` or `foo@bar.com`). */
 export function extractSenderEmail(fromAddr: string): string {
   const trimmed = fromAddr.trim();
@@ -83,15 +112,35 @@ export function extractSenderDomain(fromAddr: string): string {
 /** Pure deterministic check for whether a single mail rule matches a candidate message/thread. */
 export function matchesMailRule(rule: LocalMailRule, candidate: MailRuleCandidate): boolean {
   const needle = rule.matchValue.trim().toLowerCase();
+  const matchAllParticipants = rule.action === 'auto_link';
   switch (rule.matchType) {
     case 'sender_email': {
       const target = extractSenderEmail(needle);
       if (!target) return false;
+      if (matchAllParticipants) {
+        const participants = extractAllEmails([
+          candidate.fromAddr,
+          ...(candidate.toAddrs ?? []),
+          ...(candidate.ccAddrs ?? []),
+        ]);
+        return participants.includes(target);
+      }
       return extractSenderEmail(candidate.fromAddr) === target;
     }
     case 'sender_domain': {
       const targetDomain = needle.replace(/^@+/, '');
       if (!targetDomain) return false;
+      if (matchAllParticipants) {
+        const participants = extractAllEmails([
+          candidate.fromAddr,
+          ...(candidate.toAddrs ?? []),
+          ...(candidate.ccAddrs ?? []),
+        ]);
+        return participants.some((email) => {
+          const at = email.lastIndexOf('@');
+          return at >= 0 && email.slice(at + 1) === targetDomain;
+        });
+      }
       return extractSenderDomain(candidate.fromAddr) === targetDomain;
     }
     case 'subject_contains': {
@@ -213,11 +262,13 @@ export function extractAutoLinkTarget(
  * - `'ignore'`: scans non-ignored threads, respects all existing `'keep'` allowlist rules via
  *   `classifyMailCandidates`, ignores unprotected matching threads, and dismisses their pending proposals.
  * - `'keep'`: scans ignored threads and restores matching threads back to non-ignored (`triageStatus = 'new'`).
+ * - `'auto_link'`: scans non-ignored threads (checking `fromAddr`, `toAddrs`, and `ccAddrs`) and links
+ *   matching threads to the rule's target record.
  */
 export function applyRuleRetroactively(
   localDb: LocalDb,
   rule: LocalMailRule,
-): { threadsIgnored: number; proposalsDismissed: number; threadsUnignored: number } {
+): { threadsIgnored: number; proposalsDismissed: number; threadsUnignored: number; threadsLinked: number } {
   if (rule.action === 'keep') {
     const ignoredThreads = localDb.listThreads({
       includeIgnored: true,
@@ -232,10 +283,12 @@ export function applyRuleRetroactively(
         messages.length > 0
           ? messages.map((msg) => ({
               fromAddr: msg.fromAddr,
+              toAddrs: msg.toAddrs,
+              ccAddrs: msg.ccAddrs,
               subject: thread.subject,
               listUnsubscribe: msg.listUnsubscribe,
             }))
-          : [{ fromAddr: '', subject: thread.subject, listUnsubscribe: null }];
+          : [{ fromAddr: '', toAddrs: [], ccAddrs: [], subject: thread.subject, listUnsubscribe: null }];
 
       if (candidates.some((c) => matchesMailRule(rule, c))) {
         localDb.linkThread(thread.threadId, { ignored: false });
@@ -243,11 +296,50 @@ export function applyRuleRetroactively(
       }
     }
 
-    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored };
+    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored, threadsLinked: 0 };
+  }
+
+  if (rule.action === 'auto_link') {
+    const target = extractAutoLinkTarget(rule);
+    if (!target) {
+      return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored: 0, threadsLinked: 0 };
+    }
+
+    const alreadyLinkedIds = new Set(
+      localDb
+        .listLinkedThreadsForRecord(target.collection, target.recordId, 1_000_000)
+        .map((t) => t.threadId),
+    );
+    const threads = localDb.listThreads({ includeIgnored: false, limit: 1_000_000 });
+    let threadsLinked = 0;
+
+    for (const thread of threads) {
+      const messages = localDb.listThreadMessages(thread.threadId);
+      const candidates: MailRuleCandidate[] =
+        messages.length > 0
+          ? messages.map((msg) => ({
+              fromAddr: msg.fromAddr,
+              toAddrs: msg.toAddrs,
+              ccAddrs: msg.ccAddrs,
+              subject: thread.subject,
+              listUnsubscribe: msg.listUnsubscribe,
+            }))
+          : [{ fromAddr: '', toAddrs: [], ccAddrs: [], subject: thread.subject, listUnsubscribe: null }];
+
+      if (!candidates.some((c) => matchesMailRule(rule, c))) continue;
+
+      localDb.linkThreadRecord(thread.threadId, target.collection, target.recordId);
+      if (!alreadyLinkedIds.has(thread.threadId)) {
+        alreadyLinkedIds.add(thread.threadId);
+        threadsLinked++;
+      }
+    }
+
+    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored: 0, threadsLinked };
   }
 
   if (rule.action !== 'ignore') {
-    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored: 0 };
+    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored: 0, threadsLinked: 0 };
   }
 
   const keepRules = localDb.listMailRules().filter((r) => r.action === 'keep');
@@ -272,10 +364,12 @@ export function applyRuleRetroactively(
       messages.length > 0
         ? messages.map((msg) => ({
             fromAddr: msg.fromAddr,
+            toAddrs: msg.toAddrs,
+            ccAddrs: msg.ccAddrs,
             subject: thread.subject,
             listUnsubscribe: msg.listUnsubscribe,
           }))
-        : [{ fromAddr: '', subject: thread.subject, listUnsubscribe: null }];
+        : [{ fromAddr: '', toAddrs: [], ccAddrs: [], subject: thread.subject, listUnsubscribe: null }];
 
     const classification = classifyMailCandidates(effectiveRules, candidates);
     if (!classification.ignored) continue;
@@ -293,5 +387,5 @@ export function applyRuleRetroactively(
     }
   }
 
-  return { threadsIgnored, proposalsDismissed, threadsUnignored: 0 };
+  return { threadsIgnored, proposalsDismissed, threadsUnignored: 0, threadsLinked: 0 };
 }

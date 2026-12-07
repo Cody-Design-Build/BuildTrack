@@ -1,14 +1,17 @@
-// Mail mute and allowlist rules manager sub-tab for Desktop Email Triage (/email).
+// Mail mute, allowlist, and auto-link rules manager sub-tab for Desktop Email Triage (/email).
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Trash2 } from 'lucide-react';
 import { Empty } from '../../components/Detail';
 import {
   desktop,
   type LocalMailRule,
+  type MailLinkCollection,
   type MailRuleAction,
   type MailRuleMatchType,
 } from '../../desktop';
 import { fmtDate, plural } from '../../model';
+import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -22,9 +25,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { dispatchTriageChanged } from './triage-helpers';
-
-type EditableRuleAction = Extract<MailRuleAction, 'ignore' | 'keep'>;
+import { dispatchTriageChanged, parseAutoLinkTarget, resolveLinkMeta } from './triage-helpers';
+import type { TasksDb } from './types';
 
 const MATCH_TYPE_LABELS: Record<MailRuleMatchType, string> = {
   sender_email: 'Sender email',
@@ -32,6 +34,18 @@ const MATCH_TYPE_LABELS: Record<MailRuleMatchType, string> = {
   subject_contains: 'Subject contains',
   list_unsubscribe: 'Mailing list / bulk',
 };
+
+const AUTO_LINK_MATCH_TYPE_LABELS: Record<Exclude<MailRuleMatchType, 'list_unsubscribe'>, string> = {
+  sender_email: 'Person email (to & from)',
+  sender_domain: 'Domain (to & from)',
+  subject_contains: 'Subject contains',
+};
+
+const AUTO_LINK_MATCH_TYPES: readonly Exclude<MailRuleMatchType, 'list_unsubscribe'>[] = [
+  'sender_email',
+  'sender_domain',
+  'subject_contains',
+];
 
 const IGNORE_PLACEHOLDERS: Record<MailRuleMatchType, string> = {
   sender_email: 'newsletter@example.com',
@@ -47,6 +61,13 @@ const KEEP_PLACEHOLDERS: Record<MailRuleMatchType, string> = {
   list_unsubscribe: '* (allow all mailing lists)',
 };
 
+const AUTO_LINK_PLACEHOLDERS: Record<MailRuleMatchType, string> = {
+  sender_email: 'richard@example.com',
+  sender_domain: 'clientdomain.com',
+  subject_contains: '538 Natoma',
+  list_unsubscribe: '*',
+};
+
 function isNewsletterAutoMuteRule(rule: LocalMailRule): boolean {
   const val = rule.matchValue.trim();
   return (
@@ -56,25 +77,48 @@ function isNewsletterAutoMuteRule(rule: LocalMailRule): boolean {
   );
 }
 
-function actionBadge(action: MailRuleAction) {
-  if (action === 'keep') {
+function matchTypeLabel(rule: LocalMailRule): string {
+  if (rule.action === 'auto_link' && rule.matchType !== 'list_unsubscribe') {
+    return AUTO_LINK_MATCH_TYPE_LABELS[rule.matchType];
+  }
+  return MATCH_TYPE_LABELS[rule.matchType] ?? rule.matchType;
+}
+
+function actionCell(rule: LocalMailRule, db: TasksDb) {
+  if (rule.action === 'keep') {
     return (
       <Badge variant="default" className="font-normal">
         Always allow
       </Badge>
     );
   }
-  if (action === 'ignore') {
+  if (rule.action === 'ignore') {
     return (
       <Badge variant="secondary" className="font-normal">
         Muted
       </Badge>
     );
   }
+  const target = parseAutoLinkTarget(rule.target);
+  const meta = target ? resolveLinkMeta(db, target.collection, target.recordId) : null;
   return (
-    <Badge variant="outline" className="font-normal">
-      Auto-link
-    </Badge>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge variant="outline" className="font-normal">
+        Auto-link
+      </Badge>
+      {meta && (
+        <>
+          <span className="text-xs text-muted-foreground">→</span>
+          {meta.href ? (
+            <Link to={meta.href} className="text-xs font-medium text-primary hover:underline">
+              {meta.label}
+            </Link>
+          ) : (
+            <span className="text-xs text-foreground">{meta.label}</span>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -85,9 +129,11 @@ export interface TriageRulesTabProps {
 }
 
 export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProps) {
-  const [action, setAction] = useState<EditableRuleAction>('ignore');
+  const { db } = useStoreOf<TasksDb>();
+  const [action, setAction] = useState<MailRuleAction>('ignore');
   const [matchType, setMatchType] = useState<MailRuleMatchType>('sender_domain');
   const [matchValue, setMatchValue] = useState('');
+  const [targetKey, setTargetKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [togglingNewsletter, setTogglingNewsletter] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -96,7 +142,25 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
 
   const newsletterMuteRule = rules.find(isNewsletterAutoMuteRule);
   const newsletterMuteEnabled = Boolean(newsletterMuteRule);
-  const placeholders = action === 'keep' ? KEEP_PLACEHOLDERS : IGNORE_PLACEHOLDERS;
+  const placeholders =
+    action === 'auto_link'
+      ? AUTO_LINK_PLACEHOLDERS
+      : action === 'keep'
+        ? KEEP_PLACEHOLDERS
+        : IGNORE_PLACEHOLDERS;
+
+  const availableMatchTypes: readonly MailRuleMatchType[] =
+    action === 'auto_link'
+      ? AUTO_LINK_MATCH_TYPES
+      : (Object.keys(MATCH_TYPE_LABELS) as MailRuleMatchType[]);
+
+  const handleActionChange = (nextAction: MailRuleAction) => {
+    setAction(nextAction);
+    if (nextAction === 'auto_link' && matchType === 'list_unsubscribe') {
+      setMatchType('sender_email');
+    }
+    setError(null);
+  };
 
   const handleToggleNewsletterMute = async (nextEnabled: boolean) => {
     const bridge = desktop();
@@ -141,6 +205,19 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
       setError('Enter a match value for this rule.');
       return;
     }
+
+    let target: { collection: MailLinkCollection; recordId: string } | undefined;
+    if (action === 'auto_link') {
+      const sep = targetKey.indexOf(':');
+      const col = sep > 0 ? (targetKey.slice(0, sep) as MailLinkCollection) : '';
+      const recordId = sep > 0 ? targetKey.slice(sep + 1) : '';
+      if ((col !== 'jobs' && col !== 'projects') || !recordId) {
+        setError('Choose a target job or project for this auto-link rule.');
+        return;
+      }
+      target = { collection: col, recordId };
+    }
+
     setSubmitting(true);
     setError(null);
     setResultBanner(null);
@@ -149,9 +226,16 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
         matchType,
         matchValue: value,
         action,
+        ...(target ? { target } : {}),
       });
       setMatchValue('');
-      if (action === 'keep') {
+      if (action === 'auto_link' && target) {
+        const linked = res.threadsLinked ?? 0;
+        const meta = resolveLinkMeta(db, target.collection, target.recordId);
+        setResultBanner(
+          `Auto-link rule added — ${plural(linked, 'thread')} linked to ${meta.label}.`,
+        );
+      } else if (action === 'keep') {
         const restored = res.threadsUnignored ?? 0;
         setResultBanner(
           restored > 0
@@ -219,7 +303,7 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
         <div>
           <h2 className="text-sm font-semibold text-foreground">Add rule</h2>
           <p className="text-xs text-muted-foreground">
-            Always-allow (keep) rules override mute rules. Muted mail stays out of your triage queue and skips downloading bodies on future syncs.
+            Always-allow (keep) rules override mute rules. Auto-link rules connect existing and future emails to and from a person or domain to a Job or Project until you remove the rule.
           </p>
         </div>
 
@@ -228,14 +312,12 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
             aria-label="Rule action"
             className="b-input h-9 rounded-md border bg-card px-2.5 text-sm"
             value={action}
-            onChange={(e) => {
-              setAction(e.target.value as EditableRuleAction);
-              setError(null);
-            }}
+            onChange={(e) => handleActionChange(e.target.value as MailRuleAction)}
             disabled={submitting}
           >
             <option value="ignore">Mute (ignore)</option>
             <option value="keep">Always allow (keep)</option>
+            <option value="auto_link">Auto-link to job/project</option>
           </select>
 
           <select
@@ -248,9 +330,11 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
             }}
             disabled={submitting}
           >
-            {(Object.keys(MATCH_TYPE_LABELS) as MailRuleMatchType[]).map((mt) => (
+            {availableMatchTypes.map((mt) => (
               <option key={mt} value={mt}>
-                {MATCH_TYPE_LABELS[mt]}
+                {action === 'auto_link' && mt !== 'list_unsubscribe'
+                  ? AUTO_LINK_MATCH_TYPE_LABELS[mt]
+                  : MATCH_TYPE_LABELS[mt]}
               </option>
             ))}
           </select>
@@ -270,10 +354,47 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
             </span>
           )}
 
+          {action === 'auto_link' && (
+            <select
+              aria-label="Target job or project"
+              className="b-input h-9 min-w-48 rounded-md border bg-card px-2.5 text-sm"
+              value={targetKey}
+              onChange={(e) => {
+                setTargetKey(e.target.value);
+                setError(null);
+              }}
+              disabled={submitting}
+            >
+              <option value="">Choose job or project…</option>
+              {db.jobs.length > 0 && (
+                <optgroup label="Jobs">
+                  {db.jobs.map((j) => (
+                    <option key={j.id} value={`jobs:${j.id}`}>
+                      {j.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {db.projects.length > 0 && (
+                <optgroup label="Projects">
+                  {db.projects.map((p) => (
+                    <option key={p.id} value={`projects:${p.id}`}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          )}
+
           <Button
             type="submit"
             size="sm"
-            disabled={submitting || (matchType !== 'list_unsubscribe' && !matchValue.trim())}
+            disabled={
+              submitting ||
+              (matchType !== 'list_unsubscribe' && !matchValue.trim()) ||
+              (action === 'auto_link' && !targetKey)
+            }
           >
             <Plus className="size-3.5" />
             {submitting ? 'Adding…' : 'Add rule'}
@@ -308,7 +429,7 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
               <TableRow key={rule.id}>
                 <TableCell className="pl-5">
                   <Badge variant="outline" className="font-normal">
-                    {MATCH_TYPE_LABELS[rule.matchType] ?? rule.matchType}
+                    {matchTypeLabel(rule)}
                   </Badge>
                 </TableCell>
                 <TableCell className="font-mono text-xs text-foreground">
@@ -316,7 +437,7 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
                     ? 'Newsletters, bulk & promotions'
                     : rule.matchValue}
                 </TableCell>
-                <TableCell>{actionBadge(rule.action)}</TableCell>
+                <TableCell>{actionCell(rule, db)}</TableCell>
                 <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
                   {fmtDate(rule.createdAt)}
                 </TableCell>
@@ -340,7 +461,7 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
         </Table>
         {rules.length === 0 && !loading && (
           <Empty>
-            No mail rules yet. Turn on newsletter auto-muting above, add a Keep or Mute rule, or use Mute on any email thread in the Queue.
+            No mail rules yet. Turn on newsletter auto-muting above, add a Keep, Mute, or Auto-link rule, or use Always link / Mute on any email thread.
           </Empty>
         )}
       </Card>

@@ -800,6 +800,72 @@ try {
       'matchesMailRule covers all 4 match types and evaluateMailRules prioritizes keep > ignore > auto_link',
     );
 
+    // To-and-From participant matching: auto_link checks fromAddr + toAddrs + ccAddrs (including comma-joined),
+    // while ignore and keep stay strictly fromAddr-only
+    const rAutoLinkRichard = {
+      id: 'r-link-richard',
+      matchType: 'sender_email' as const,
+      matchValue: 'richard@natoma.example',
+      action: 'auto_link' as const,
+      target: { collection: 'jobs', recordId: 'job-natoma' },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rAutoLinkSteinerDomain = {
+      id: 'r-link-steiner-dom',
+      matchType: 'sender_domain' as const,
+      matchValue: 'steiner.example',
+      action: 'auto_link' as const,
+      target: { collection: 'jobs', recordId: 'job-steiner' },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rIgnoreMutedEmail = {
+      id: 'r-ign-muted-person',
+      matchType: 'sender_email' as const,
+      matchValue: 'muted@noise.example',
+      action: 'ignore' as const,
+      target: {},
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    check(
+      matchesMailRule(rAutoLinkRichard, {
+        fromAddr: 'Dana Cole <dana@example.com>',
+        toAddrs: ['Richard Chen <richard@natoma.example>'],
+        ccAddrs: [],
+        subject: 'Framing update',
+      }) &&
+        matchesMailRule(rAutoLinkRichard, {
+          fromAddr: 'Dana Cole <dana@example.com>',
+          toAddrs: ['alex@example.com'],
+          ccAddrs: ['"Chen, Richard" <RICHARD@natoma.example>, pm@example.com'],
+          subject: 'Schedule note',
+        }) &&
+        matchesMailRule(rAutoLinkSteinerDomain, {
+          fromAddr: 'dana@example.com',
+          toAddrs: ['James <james@steiner.example>, Casey <casey@steiner.example>'],
+          ccAddrs: [],
+          subject: 'Cabinet review',
+        }) &&
+        !matchesMailRule(rIgnoreMutedEmail, {
+          fromAddr: 'Dana Cole <dana@example.com>',
+          toAddrs: ['muted@noise.example'],
+          ccAddrs: ['muted@noise.example'],
+          subject: 'Client thread with muted CC',
+        }) &&
+        !matchesMailRule(rIgnoreDomain, {
+          fromAddr: 'Dana Cole <dana@example.com>',
+          toAddrs: ['deals@promo.example'],
+          ccAddrs: ['sales@promo.example'],
+          subject: 'Outgoing to promo domain',
+        }) &&
+        !matchesMailRule(rKeepVendor, {
+          fromAddr: 'other@example.com',
+          toAddrs: ['notices@vendorportal.example'],
+          ccAddrs: ['notices@vendorportal.example'],
+          subject: 'Keep stays fromAddr-only',
+        }),
+      'auto_link matches toAddrs/ccAddrs (including comma-joined strings), while ignore and keep remain fromAddr-only',
+    );
+
     const keptClassified = classifyMailCandidate([rUnsub, rLinkVendor, rKeepVendor], {
       fromAddr: 'Portal <notices@vendorportal.example>',
       subject: 'Submittal approved',
@@ -999,6 +1065,96 @@ try {
     await handlers.deleteMailRule(keepPortal.rule.id);
     await handlers.deleteMailRule(muteNewsletters.rule.id);
     await handlers.deleteMailRule(keepDigest.rule.id);
+
+    // Retroactive auto_link links existing inbound + outbound threads to/from a person and returns threadsLinked
+    reopened.upsertThread({
+      threadId: 'thr-richard-in',
+      accountId: 'acct-1',
+      subject: '538 Natoma site questions',
+      lastDate: '2026-12-01T18:00:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-richard-in',
+      sourceRef: 'msg:richard000000000000001',
+      threadId: 'thr-richard-in',
+      accountId: 'acct-1',
+      fromAddr: 'Richard <richard@natoma.example>',
+      toAddrs: ['dana@example.com'],
+      ccAddrs: [],
+      date: '2026-12-01T18:00:00.000Z',
+      direction: 'inbound',
+      snippet: 'Quick question about the stair rail',
+      bodyText: 'Quick question about the stair rail',
+      attachments: [],
+    });
+    reopened.upsertThread({
+      threadId: 'thr-richard-out',
+      accountId: 'acct-1',
+      subject: '538 Natoma weekly update',
+      lastDate: '2026-12-01T18:10:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-richard-out',
+      sourceRef: 'msg:richard000000000000002',
+      threadId: 'thr-richard-out',
+      accountId: 'acct-1',
+      fromAddr: 'Dana Cole <dana@example.com>',
+      toAddrs: ['alex@example.com'],
+      ccAddrs: ['Richard <richard@natoma.example>'],
+      date: '2026-12-01T18:10:00.000Z',
+      direction: 'outbound',
+      snippet: 'Sharing weekly photos',
+      bodyText: 'Sharing weekly photos',
+      attachments: [],
+    });
+    reopened.upsertThread({
+      threadId: 'thr-richard-ignored',
+      accountId: 'acct-1',
+      subject: 'Ignored thread with Richard',
+      lastDate: '2026-12-01T18:15:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: true,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-richard-ignored',
+      sourceRef: 'msg:richard000000000000003',
+      threadId: 'thr-richard-ignored',
+      accountId: 'acct-1',
+      fromAddr: 'Richard <richard@natoma.example>',
+      toAddrs: ['dana@example.com'],
+      ccAddrs: [],
+      date: '2026-12-01T18:15:00.000Z',
+      direction: 'inbound',
+      snippet: 'Old ignored note',
+      bodyText: 'Old ignored note',
+      attachments: [],
+    });
+
+    const addedAutoLink = await handlers.addMailRule({
+      matchType: 'sender_email',
+      matchValue: 'richard@natoma.example',
+      action: 'auto_link',
+      target: { collection: 'jobs', recordId: 'job-538' },
+    });
+    const autoLinkRetroAgain = applyRuleRetroactively(reopened, addedAutoLink.rule);
+    check(
+      addedAutoLink.threadsLinked === 2 &&
+        reopened.getThread('thr-richard-in')?.linkedJobId === 'job-538' &&
+        reopened.getThread('thr-richard-out')?.linkedJobId === 'job-538' &&
+        reopened.listThreadLinks('thr-richard-in').some((l) => l.collection === 'jobs' && l.recordId === 'job-538') &&
+        reopened.listThreadLinks('thr-richard-out').some((l) => l.collection === 'jobs' && l.recordId === 'job-538') &&
+        reopened.getThread('thr-richard-ignored')?.linkedJobId === null &&
+        autoLinkRetroAgain.threadsLinked === 0,
+      'IPC addMailRule(auto_link) retroactively links existing inbound + outbound threads to/from person, skips ignored threads, and is idempotent',
+    );
+    await handlers.deleteMailRule(addedAutoLink.rule.id);
 
     // IPC validation checks for all new handlers
     check(

@@ -516,8 +516,8 @@ export function createIpcHandlers(
     async addMailRule(rawInput: unknown): Promise<AddMailRuleResult> {
       const input = parseAddMailRuleInput(rawInput);
       const rule = db.addMailRule(input);
-      const { threadsIgnored, proposalsDismissed, threadsUnignored } = applyRuleRetroactively(db, rule);
-      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored };
+      const { threadsIgnored, proposalsDismissed, threadsUnignored, threadsLinked } = applyRuleRetroactively(db, rule);
+      return { rule, threadsIgnored, proposalsDismissed, threadsUnignored, threadsLinked };
     },
 
     async deleteMailRule(rawId: unknown): Promise<{ ok: true }> {
