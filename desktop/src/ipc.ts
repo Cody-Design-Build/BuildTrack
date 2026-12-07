@@ -49,6 +49,11 @@ import {
   type TriageStatus,
   type UpdateLocalSettingsInput,
 } from '../../src/desktop';
+import {
+  sanitizeMailStateItem,
+  type ImportMailStateResult,
+  type UserMailStateItem,
+} from '../../src/core/mail-state-sync';
 import type { LocalDb } from './db';
 import {
   buildLocalRoots,
@@ -426,6 +431,8 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   linkThread(threadId: unknown, link: unknown): Promise<LocalMailThread>;
   addMailRule(input: unknown): Promise<AddMailRuleResult>;
   deleteMailRule(id: unknown): Promise<{ ok: true }>;
+  exportMailSyncState(): Promise<UserMailStateItem[]>;
+  importMailSyncState(items: unknown): Promise<ImportMailStateResult>;
   linkThreadRecord(input: unknown): Promise<LocalThreadLink>;
   unlinkThreadRecord(input: unknown): Promise<{ ok: true }>;
   listThreadLinks(threadId: unknown): Promise<LocalThreadLink[]>;
@@ -524,6 +531,25 @@ export function createIpcHandlers(
       const id = assertNonEmptyString(rawId, 'id');
       db.deleteMailRule(id);
       return { ok: true };
+    },
+
+    async exportMailSyncState(): Promise<UserMailStateItem[]> {
+      return db.exportMailSyncState();
+    },
+
+    async importMailSyncState(rawItems: unknown): Promise<ImportMailStateResult> {
+      if (!Array.isArray(rawItems)) {
+        throw new IpcValidationError('items must be an array');
+      }
+      const cleanItems: UserMailStateItem[] = [];
+      for (let i = 0; i < rawItems.length; i++) {
+        const clean = sanitizeMailStateItem(rawItems[i]);
+        if (!clean) {
+          throw new IpcValidationError(`items[${i}] is not a valid mail state item`);
+        }
+        cleanItems.push(clean);
+      }
+      return db.importMailSyncState(cleanItems);
     },
 
     async linkThreadRecord(rawInput: unknown): Promise<LocalThreadLink> {

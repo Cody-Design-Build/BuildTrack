@@ -220,6 +220,8 @@ export function createHttpCompanionBridge(
     listMailRules: () => call('listMailRules'),
     addMailRule: (input) => call('addMailRule', input),
     deleteMailRule: (id) => call('deleteMailRule', id),
+    exportMailSyncState: () => call('exportMailSyncState'),
+    importMailSyncState: (items) => call('importMailSyncState', items),
     linkThreadRecord: (input) => call('linkThreadRecord', input),
     unlinkThreadRecord: (input) => call('unlinkThreadRecord', input),
     listThreadLinks: (threadId) => call('listThreadLinks', threadId),

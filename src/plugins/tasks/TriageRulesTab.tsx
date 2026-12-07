@@ -1,7 +1,7 @@
 // Mail mute, allowlist, and auto-link rules manager sub-tab for Desktop Email Triage (/email).
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Trash2 } from 'lucide-react';
+import { Cloud, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Empty } from '../../components/Detail';
 import {
   desktop,
@@ -10,6 +10,7 @@ import {
   type MailRuleAction,
   type MailRuleMatchType,
 } from '../../desktop';
+import { triggerMailStateSync, useMailStateSyncStatus } from '../../mail-state-cloud';
 import { fmtDate, plural } from '../../model';
 import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
@@ -130,6 +131,7 @@ export interface TriageRulesTabProps {
 
 export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProps) {
   const { db } = useStoreOf<TasksDb>();
+  const mailStateSync = useMailStateSyncStatus();
   const [action, setAction] = useState<MailRuleAction>('ignore');
   const [matchType, setMatchType] = useState<MailRuleMatchType>('sender_domain');
   const [matchValue, setMatchValue] = useState('');
@@ -273,8 +275,55 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
     }
   };
 
+  const formatSyncTime = (iso: string | null): string => {
+    if (!iso) return '';
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) return '';
+    return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+
+  const syncPillText =
+    mailStateSync.phase === 'syncing'
+      ? 'Syncing across your computers…'
+      : mailStateSync.phase === 'synced'
+        ? `Synced across your computers${mailStateSync.lastSyncedAt ? ` · ${formatSyncTime(mailStateSync.lastSyncedAt)}` : ''}`
+        : mailStateSync.phase === 'migration-pending'
+          ? 'Local only until migration is applied'
+          : mailStateSync.phase === 'error'
+            ? 'Sync paused · click to retry'
+            : mailStateSync.phase === 'local-only'
+              ? mailStateSync.error || 'Local only'
+              : 'Sync ready';
+
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+          {mailStateSync.phase === 'syncing' ? (
+            <Loader2 className="size-3 animate-spin text-primary" />
+          ) : (
+            <Cloud className="size-3 text-primary" />
+          )}
+          <span>{syncPillText}</span>
+        </span>
+        {mailStateSync.phase !== 'local-only' && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            disabled={mailStateSync.phase === 'syncing'}
+            onClick={async () => {
+              await triggerMailStateSync(true);
+              await onChanged();
+            }}
+          >
+            <RefreshCw className={mailStateSync.phase === 'syncing' ? 'size-3 animate-spin' : 'size-3'} />
+            Sync rules
+          </Button>
+        )}
+      </div>
+
       <Card className="gap-3 p-4">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">

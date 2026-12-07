@@ -1,6 +1,16 @@
-// Tests for the pure per-user mail metadata sync engine (src/core/mail-state-sync.ts).
+// Tests for the per-user mail metadata sync engine (src/core/mail-state-sync.ts),
+// LocalDb Migration 4 sync journal (desktop/src/db.ts), IMAP/Gmail sync pending state
+// application (desktop/src/mail/sync.ts), and full two-computer convergence.
 // Run with: node scripts/agent-test.mjs scripts/mail-state-sync.test.ts
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
+import { openLocalDb } from '../desktop/src/db';
+import { createIpcHandlers } from '../desktop/src/ipc';
+import type { MailProvider, MailSyncResult } from '../desktop/src/mail/provider';
+import { syncMailAccount } from '../desktop/src/mail/sync';
 import {
   MAX_MAIL_STATE_ITEM_ID_LENGTH,
   canonicalLinkItemId,
@@ -8,6 +18,9 @@ import {
   canonicalWatermarkItemId,
   mergeMailStateItems,
   sanitizeMailStateItem,
+  syncUserMailStateOnce,
+  type MailStateCloudClient,
+  type MailStateSupabaseError,
   type UserMailStateItem,
 } from '../src/core/mail-state-sync';
 
@@ -448,6 +461,582 @@ function applyPlan(
       !('body' in leakPlan.toPushToCloud[0].payload) &&
       !('snippet' in leakPlan.toPushToCloud[0].payload),
   );
+}
+
+// ---- 4. End-to-End Two-Computer Simulation (Mac <-> Cloud <-> Linux) ----
+type StoredCloudRow = {
+  company_id: string;
+  user_id: string;
+  kind: string;
+  item_id: string;
+  payload: Record<string, unknown>;
+  deleted: boolean;
+  updated_at: string;
+};
+
+function createInMemoryMailStateCloud(opts?: {
+  forcedError?: MailStateSupabaseError;
+}): {
+  client: MailStateCloudClient;
+  rows: Map<string, StoredCloudRow>;
+} {
+  const rows = new Map<string, StoredCloudRow>();
+  const keyOf = (r: Pick<StoredCloudRow, 'company_id' | 'user_id' | 'kind' | 'item_id'>) =>
+    `${r.company_id}\0${r.user_id}\0${r.kind}\0${r.item_id}`;
+
+  const client: MailStateCloudClient = {
+    from(table) {
+      if (table !== 'user_mail_state') throw new Error(`Unexpected table: ${table}`);
+      return {
+        select() {
+          return {
+            eq(col1, val1) {
+              return {
+                eq(col2, val2) {
+                  const getFiltered = (): StoredCloudRow[] => {
+                    const out: StoredCloudRow[] = [];
+                    for (const row of rows.values()) {
+                      const matches1 = col1 === 'company_id' ? row.company_id === val1 : row.user_id === val1;
+                      const matches2 = col2 === 'user_id' ? row.user_id === val2 : row.company_id === val2;
+                      if (matches1 && matches2) out.push(structuredClone(row));
+                    }
+                    return out.sort((a, b) =>
+                      a.kind !== b.kind
+                        ? a.kind.localeCompare(b.kind)
+                        : a.item_id.localeCompare(b.item_id),
+                    );
+                  };
+                  const builder = {
+                    order() {
+                      return builder;
+                    },
+                    async range(from: number, to: number) {
+                      if (opts?.forcedError) return { data: null, error: opts.forcedError };
+                      return { data: getFiltered().slice(from, to + 1), error: null };
+                    },
+                    then<TResult1 = { data: unknown[] | null; error: MailStateSupabaseError | null }, TResult2 = never>(
+                      onfulfilled?: ((value: { data: unknown[] | null; error: MailStateSupabaseError | null }) => TResult1 | PromiseLike<TResult1>) | null,
+                      onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+                    ) {
+                      const res = opts?.forcedError
+                        ? Promise.resolve({ data: null, error: opts.forcedError })
+                        : Promise.resolve({ data: getFiltered(), error: null });
+                      return res.then(onfulfilled, onrejected);
+                    },
+                  };
+                  return builder;
+                },
+              };
+            },
+          };
+        },
+        async upsert(incoming) {
+          if (opts?.forcedError) return { error: opts.forcedError };
+          for (const raw of incoming) {
+            const row = structuredClone(raw) as StoredCloudRow;
+            rows.set(keyOf(row), row);
+          }
+          return { error: null };
+        },
+      };
+    },
+  };
+
+  return { client, rows };
+}
+
+function makeMockProvider(batches: Record<string, MailSyncResult>): MailProvider {
+  return {
+    kind: 'imap',
+    async syncChanges(cursor) {
+      const key = cursor ?? 'initial';
+      const batch = batches[key];
+      if (!batch) {
+        return { nextCursor: key, threads: [], messages: [] };
+      }
+      return batch;
+    },
+    async sendReply() {
+      throw new Error('not used in test');
+    },
+    async createDraft() {
+      throw new Error('not used in test');
+    },
+  };
+}
+
+const simRoot = mkdtempSync(join(tmpdir(), 'buildtrack-mail-sync-sim-'));
+try {
+  const macDbPath = join(simRoot, 'mac', 'local.db');
+  const linuxDbPath = join(simRoot, 'linux', 'local.db');
+  const macDb = openLocalDb(macDbPath);
+  const linuxDb = openLocalDb(linuxDbPath);
+  const macBridge = createIpcHandlers(macDb, { version: '1.0.0-mac', dbPath: macDbPath });
+  const linuxBridge = createIpcHandlers(linuxDb, { version: '1.0.0-linux', dbPath: linuxDbPath });
+
+  const cloudStore = createInMemoryMailStateCloud();
+  const companyId = '11111111-1111-1111-1111-111111111111';
+  const userId = '22222222-2222-2222-2222-222222222222';
+
+  const syncMac = () =>
+    syncUserMailStateOnce({
+      cloud: cloudStore.client,
+      companyId,
+      userId,
+      bridge: macBridge,
+      dispatchEvent: false,
+    });
+  const syncLinux = () =>
+    syncUserMailStateOnce({
+      cloud: cloudStore.client,
+      companyId,
+      userId,
+      bridge: linuxBridge,
+      dispatchEvent: false,
+    });
+
+  // Seed Linux with pre-existing threads before Mac rules arrive
+  linuxDb.upsertThread({
+    threadId: 'thr-ridge',
+    accountId: 'acct-linux',
+    subject: 'Ridge Wallet 40% Off Flash Sale',
+    lastDate: '2026-12-06T08:00:00.000Z',
+    linkedProjectId: null,
+    linkedJobId: null,
+    ignored: false,
+  });
+  linuxDb.upsertMessage({
+    messageId: 'msg-ridge-1',
+    sourceRef: 'msg:ridge00000000000000001',
+    threadId: 'thr-ridge',
+    accountId: 'acct-linux',
+    fromAddr: 'Ridge <deals@ridge.com>',
+    toAddrs: ['david@cdb.example'],
+    ccAddrs: [],
+    date: '2026-12-06T08:00:00.000Z',
+    direction: 'inbound',
+    snippet: 'Big sale today only',
+    bodyText: 'CONFIDENTIAL RIDGE BODY',
+    attachments: [],
+    listUnsubscribe: '<https://ridge.com/unsub>',
+  });
+  linuxDb.insertTriageItem({
+    id: 'tri-ridge-1',
+    proposedBy: 'agent',
+    messageId: 'msg-ridge-1',
+    sourceRef: 'msg:ridge00000000000000001',
+    kind: 'other',
+    target: {},
+    payload: {},
+    rationale: 'Promo email',
+    bucket: 'unmatched',
+    summary: 'Ridge sale',
+  });
+
+  linuxDb.upsertThread({
+    threadId: 'thr-finta',
+    accountId: 'acct-linux',
+    subject: 'Finta bank transaction digest',
+    lastDate: '2026-12-06T08:10:00.000Z',
+    linkedProjectId: null,
+    linkedJobId: null,
+    ignored: false,
+  });
+  linuxDb.upsertMessage({
+    messageId: 'msg-finta-1',
+    sourceRef: 'msg:finta00000000000000001',
+    threadId: 'thr-finta',
+    accountId: 'acct-linux',
+    fromAddr: 'Finta <alerts@notifications.finta.io>',
+    toAddrs: ['david@cdb.example'],
+    ccAddrs: [],
+    date: '2026-12-06T08:10:00.000Z',
+    direction: 'inbound',
+    snippet: '5 new bank transactions synced',
+    bodyText: 'CONFIDENTIAL FINTA BODY',
+    attachments: [],
+    listUnsubscribe: '<https://notifications.finta.io/unsub>',
+  });
+
+  linuxDb.upsertThread({
+    threadId: 'thr-richard-existing',
+    accountId: 'acct-linux',
+    subject: '538 Natoma framing inspection',
+    lastDate: '2026-12-06T08:20:00.000Z',
+    linkedProjectId: null,
+    linkedJobId: null,
+    ignored: false,
+  });
+  linuxDb.upsertMessage({
+    messageId: 'msg-richard-out-1',
+    sourceRef: 'msg:richard000000000000001',
+    threadId: 'thr-richard-existing',
+    accountId: 'acct-linux',
+    fromAddr: 'David Cody <david@cdb.example>',
+    toAddrs: ['Richard <richard@natoma.example>'],
+    ccAddrs: [],
+    date: '2026-12-06T08:20:00.000Z',
+    direction: 'outbound',
+    snippet: 'Sending inspection times',
+    bodyText: 'CONFIDENTIAL RICHARD BODY',
+    attachments: [],
+  });
+
+  // 4A. Mac adds Mute @ridge.com, Mute newsletters, Keep notifications.finta.io, and Auto-link Richard -> 538 Natoma
+  const ridgeRule = await macBridge.addMailRule({
+    matchType: 'sender_domain',
+    matchValue: 'ridge.com',
+    action: 'ignore',
+  });
+  await macBridge.addMailRule({
+    matchType: 'list_unsubscribe',
+    matchValue: '*',
+    action: 'ignore',
+  });
+  await macBridge.addMailRule({
+    matchType: 'sender_domain',
+    matchValue: 'notifications.finta.io',
+    action: 'keep',
+  });
+  await macBridge.addMailRule({
+    matchType: 'sender_email',
+    matchValue: 'richard@natoma.example',
+    action: 'auto_link',
+    target: { collection: 'jobs', recordId: 'job-538-natoma' },
+  });
+
+  const macPush1 = await syncMac();
+  check(
+    'Mac pushes 4 rules to cloud cleanly',
+    macPush1.status === 'synced' && macPush1.pushed === 4 && macPush1.applied === 0,
+    JSON.stringify(macPush1),
+  );
+
+  // Verify ZERO raw email fields in cloud store
+  const serializedCloud = JSON.stringify([...cloudStore.rows.values()]);
+  check(
+    'cloud store contains zero raw email content (no subject/body/snippet/attachments)',
+    !serializedCloud.includes('CONFIDENTIAL') &&
+      !serializedCloud.includes('"bodyText"') &&
+      !serializedCloud.includes('"snippet"') &&
+      !serializedCloud.includes('"subject"'),
+  );
+
+  // Linux pulls rules -> retroactively ignores @ridge.com, protects finta, links Richard
+  const linuxPull1 = await syncLinux();
+  check(
+    'Linux pulls Mac rules, immediately ignores @ridge.com & dismisses its proposal, protects notifications.finta.io, and auto-links existing Richard thread',
+    linuxPull1.status === 'synced' &&
+      linuxPull1.importResult.rulesAdded === 4 &&
+      linuxPull1.importResult.threadsIgnored === 1 &&
+      linuxPull1.importResult.proposalsDismissed === 1 &&
+      linuxPull1.importResult.threadsLinked === 1 &&
+      linuxDb.getThread('thr-ridge')?.ignored === true &&
+      linuxDb.getThread('thr-ridge')?.triageStatus === 'ignored' &&
+      linuxDb.pendingTriageCount() === 0 &&
+      linuxDb.getThread('thr-finta')?.ignored === false &&
+      linuxDb.getThread('thr-finta')?.triageStatus === 'new' &&
+      linuxDb.getThread('thr-richard-existing')?.linkedJobId === 'job-538-natoma' &&
+      linuxDb
+        .listThreadLinks('thr-richard-existing')
+        .some((l) => l.collection === 'jobs' && l.recordId === 'job-538-natoma'),
+    JSON.stringify({
+      linuxPull1,
+      ridge: linuxDb.getThread('thr-ridge'),
+      finta: linuxDb.getThread('thr-finta'),
+      richard: linuxDb.getThread('thr-richard-existing'),
+    }),
+  );
+
+  // Newly arriving thread from Richard on Linux is auto-linked by the synced rule
+  const linuxProvider1 = makeMockProvider({
+    initial: {
+      nextCursor: 'cursor-1',
+      threads: [
+        {
+          threadId: 'thr-richard-new',
+          subject: '538 Natoma tile delivery',
+          lastDate: '2026-12-06T09:00:00.000Z',
+        },
+      ],
+      messages: [
+        {
+          messageId: 'msg-richard-in-2',
+          sourceRef: 'msg:richard000000000000002',
+          threadId: 'thr-richard-new',
+          fromAddr: 'Richard <richard@natoma.example>',
+          toAddrs: ['david@cdb.example'],
+          ccAddrs: [],
+          date: '2026-12-06T09:00:00.000Z',
+          direction: 'inbound',
+          snippet: 'Tile drops tomorrow at 8am',
+          bodyText: 'Tile drops tomorrow at 8am.',
+          attachments: [],
+        },
+      ],
+    },
+  });
+  await syncMailAccount(linuxDb, linuxProvider1, { id: 'acct-linux', email: 'david@cdb.example' });
+  check(
+    'newly arriving thread from Richard on Linux is automatically linked to 538 Natoma via synced rule',
+    linuxDb.getThread('thr-richard-new')?.linkedJobId === 'job-538-natoma' &&
+      linuxDb
+        .listThreadLinks('thr-richard-new')
+        .some((l) => l.collection === 'jobs' && l.recordId === 'job-538-natoma'),
+  );
+
+  // 4B. Mac marks a thread triaged + linked BEFORE Linux has ever fetched it from IMAP
+  macDb.upsertThread({
+    threadId: 'thr-permit-early',
+    accountId: 'acct-mac',
+    subject: 'Permit #901 approved',
+    lastDate: '2026-12-06T10:00:00.000Z',
+    linkedProjectId: null,
+    linkedJobId: null,
+    ignored: false,
+  });
+  await macBridge.linkThreadRecord({
+    threadId: 'thr-permit-early',
+    collection: 'projects',
+    recordId: 'proj-permit-901',
+  });
+  await macBridge.markThreadTriaged('thr-permit-early');
+
+  await syncMac();
+  await syncLinux();
+  check(
+    'Linux stores pending synced link + watermark before thread arrives from IMAP',
+    linuxDb.getThread('thr-permit-early') === null &&
+      linuxDb.getPendingSyncedThreadState('thr-permit-early').watermark?.triageStatus === 'triaged' &&
+      linuxDb.getPendingSyncedThreadState('thr-permit-early').links.length === 1,
+  );
+
+  // Later Linux fetches thr-permit-early at 10:00 -> lands as triaged + linked (not re-triaged!)
+  const linuxProvider2 = makeMockProvider({
+    'cursor-1': {
+      nextCursor: 'cursor-2',
+      threads: [
+        {
+          threadId: 'thr-permit-early',
+          subject: 'Permit #901 approved',
+          lastDate: '2026-12-06T10:00:00.000Z',
+        },
+      ],
+      messages: [
+        {
+          messageId: 'msg-permit-1',
+          sourceRef: 'msg:permit0000000000000001',
+          threadId: 'thr-permit-early',
+          fromAddr: 'Building Dept <permits@city.gov>',
+          toAddrs: ['david@cdb.example'],
+          ccAddrs: [],
+          date: '2026-12-06T10:00:00.000Z',
+          direction: 'inbound',
+          snippet: 'Approved!',
+          bodyText: 'Permit #901 is approved.',
+          attachments: [],
+        },
+      ],
+    },
+    'cursor-2': {
+      nextCursor: 'cursor-3',
+      threads: [
+        {
+          threadId: 'thr-permit-early',
+          subject: 'Permit #901 approved',
+          lastDate: '2026-12-06T14:30:00.000Z',
+        },
+      ],
+      messages: [
+        {
+          messageId: 'msg-permit-2',
+          sourceRef: 'msg:permit0000000000000002',
+          threadId: 'thr-permit-early',
+          fromAddr: 'Building Dept <permits@city.gov>',
+          toAddrs: ['david@cdb.example'],
+          ccAddrs: [],
+          date: '2026-12-06T14:30:00.000Z',
+          direction: 'inbound',
+          snippet: 'One follow-up form needed',
+          bodyText: 'Please sign the revised cover sheet.',
+          attachments: [],
+        },
+      ],
+    },
+  });
+
+  await syncMailAccount(linuxDb, linuxProvider2, { id: 'acct-linux', email: 'david@cdb.example' });
+  const permitOnLinux = linuxDb.getThread('thr-permit-early');
+  check(
+    'thread arriving on Linux after Mac triaged & linked it lands as triaged and linked (not re-triaged)',
+    permitOnLinux !== null &&
+      permitOnLinux.triageStatus === 'triaged' &&
+      permitOnLinux.lastTriagedDate === '2026-12-06T10:00:00.000Z' &&
+      permitOnLinux.linkedProjectId === 'proj-permit-901' &&
+      linuxDb
+        .listThreadLinks('thr-permit-early')
+        .some((l) => l.collection === 'projects' && l.recordId === 'proj-permit-901'),
+    JSON.stringify(permitOnLinux),
+  );
+
+  // Newer reply at 14:30 arrives on Linux -> wakes up to 'new'
+  await syncMailAccount(linuxDb, linuxProvider2, { id: 'acct-linux', email: 'david@cdb.example' });
+  const permitWoken = linuxDb.getThread('thr-permit-early');
+  check(
+    'newer reply after synced lastTriagedDate wakes thread back up to triageStatus=new',
+    permitWoken !== null &&
+      permitWoken.triageStatus === 'new' &&
+      permitWoken.lastTriagedDate === '2026-12-06T10:00:00.000Z',
+    JSON.stringify(permitWoken),
+  );
+
+  // Importing an older remote triaged watermark onto Linux with the newer 14:30 message still keeps status='new'
+  const reImportRes = linuxDb.importMailSyncState([
+    {
+      kind: 'triage_watermark',
+      itemId: canonicalWatermarkItemId('thr-permit-early'),
+      deleted: false,
+      updatedAt: '2026-12-06T10:05:00.000Z',
+      payload: {
+        threadId: 'thr-permit-early',
+        ignored: false,
+        triageStatus: 'triaged',
+        lastTriagedDate: '2026-12-06T10:00:00.000Z',
+      },
+    },
+  ]);
+  check(
+    'importMailSyncState preserves triageStatus=new when thread.lastDate > remote.lastTriagedDate',
+    linuxDb.getThread('thr-permit-early')?.triageStatus === 'new' && reImportRes.watermarksApplied === 0,
+  );
+
+  // 4C. Mac deletes Mute @ridge.com -> tombstone propagates to Linux & never resurrects
+  await new Promise((r) => setTimeout(r, 10)); // ensure strictly newer timestamp than addMailRule
+  await macBridge.deleteMailRule(ridgeRule.rule.id);
+  const macDelSync = await syncMac();
+  const linuxDelSync = await syncLinux();
+  check(
+    'Mac deleting a rule propagates tombstone to Linux and removes rule locally',
+    macDelSync.status === 'synced' &&
+      linuxDelSync.status === 'synced' &&
+      linuxDelSync.importResult.rulesDeleted === 1 &&
+      linuxDb.listMailRules().every((r) => r.matchValue !== 'ridge.com') &&
+      macDb.listMailRules().every((r) => r.matchValue !== 'ridge.com'),
+    JSON.stringify({ macDelSync, linuxDelSync, linuxRules: linuxDb.listMailRules().length }),
+  );
+
+  // 4D. Converge both computers, then assert strict zero-echo idempotency (pushed=0, applied=0)
+  await syncMac();
+  await syncLinux();
+  await syncMac();
+  const steadyMac = await syncMac();
+  const steadyLinux = await syncLinux();
+  const steadyPlanMac = mergeMailStateItems(
+    macDb.exportMailSyncState(),
+    [...cloudStore.rows.values()].map((r) => ({
+      kind: r.kind as UserMailStateItem['kind'],
+      itemId: r.item_id,
+      payload: r.payload,
+      deleted: r.deleted,
+      updatedAt: r.updated_at,
+    })),
+  );
+  const steadyPlanLinux = mergeMailStateItems(
+    linuxDb.exportMailSyncState(),
+    [...cloudStore.rows.values()].map((r) => ({
+      kind: r.kind as UserMailStateItem['kind'],
+      itemId: r.item_id,
+      payload: r.payload,
+      deleted: r.deleted,
+      updatedAt: r.updated_at,
+    })),
+  );
+  check(
+    'zero-echo idempotency: next sync cycle on both Mac and Linux produces toPushToCloud=[] and toApplyLocally=[] without resurrecting deleted rules',
+    steadyMac.status === 'synced' &&
+      steadyMac.pushed === 0 &&
+      steadyMac.applied === 0 &&
+      steadyLinux.status === 'synced' &&
+      steadyLinux.pushed === 0 &&
+      steadyLinux.applied === 0 &&
+      steadyPlanMac.toPushToCloud.length === 0 &&
+      steadyPlanMac.toApplyLocally.length === 0 &&
+      steadyPlanLinux.toPushToCloud.length === 0 &&
+      steadyPlanLinux.toApplyLocally.length === 0 &&
+      linuxDb.listMailRules().length === 3 &&
+      macDb.listMailRules().length === 3,
+    JSON.stringify({ steadyMac, steadyLinux }),
+  );
+
+  // 4E. Graceful handling of missing user_mail_state table (42P01 / PGRST205)
+  const missing42P01 = createInMemoryMailStateCloud({
+    forcedError: { code: '42P01', message: 'relation "public.user_mail_state" does not exist' },
+  });
+  const missingPgrst = createInMemoryMailStateCloud({
+    forcedError: { code: 'PGRST205', message: "Could not find the table 'public.user_mail_state' in the schema cache" },
+  });
+  const res42 = await syncUserMailStateOnce({
+    cloud: missing42P01.client,
+    companyId,
+    userId,
+    bridge: macBridge,
+    dispatchEvent: false,
+  });
+  const resPgrst = await syncUserMailStateOnce({
+    cloud: missingPgrst.client,
+    companyId,
+    userId,
+    bridge: macBridge,
+    dispatchEvent: false,
+  });
+  check(
+    'syncUserMailStateOnce gracefully returns migration-pending on 42P01 and PGRST205 without throwing',
+    res42.status === 'migration-pending' && resPgrst.status === 'migration-pending',
+    JSON.stringify({ res42, resPgrst }),
+  );
+
+  // 4F. Pre-Migration-4 upgrade backfill exports existing rules, links, and watermarks deterministically
+  const v3Dir = join(simRoot, 'v3-legacy');
+  mkdirSync(v3Dir, { recursive: true });
+  const v3Path = join(v3Dir, 'local.db');
+  const rawV3 = new DatabaseSync(v3Path);
+  rawV3.exec(`
+    CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+    INSERT INTO schema_migrations VALUES (1, 'initial_schema', '2026-11-01T00:00:00.000Z');
+    INSERT INTO schema_migrations VALUES (2, 'triage_v2_rules_links_watermarks', '2026-11-10T00:00:00.000Z');
+    INSERT INTO schema_migrations VALUES (3, 'mail_rules_keep_action', '2026-11-20T00:00:00.000Z');
+    CREATE TABLE mail_accounts (id TEXT PRIMARY KEY, provider TEXT NOT NULL, email TEXT NOT NULL, sync_cursor TEXT, updated_at TEXT NOT NULL);
+    CREATE TABLE mail_threads (thread_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, subject TEXT NOT NULL, last_date TEXT NOT NULL, linked_project_id TEXT, linked_job_id TEXT, ignored INTEGER NOT NULL DEFAULT 0, triage_status TEXT NOT NULL DEFAULT 'new', last_triaged_date TEXT);
+    CREATE TABLE mail_thread_links (thread_id TEXT NOT NULL REFERENCES mail_threads(thread_id) ON DELETE CASCADE, collection TEXT NOT NULL, record_id TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (thread_id, collection, record_id));
+    CREATE TABLE mail_messages (message_id TEXT PRIMARY KEY, source_ref TEXT NOT NULL, thread_id TEXT NOT NULL, account_id TEXT NOT NULL, from_addr TEXT NOT NULL, to_addrs_json TEXT NOT NULL, cc_addrs_json TEXT NOT NULL, date TEXT NOT NULL, direction TEXT NOT NULL, snippet TEXT NOT NULL, body_text TEXT NOT NULL, attachments_json TEXT NOT NULL, rfc_message_id TEXT, list_unsubscribe TEXT);
+    CREATE TABLE triage_items (id TEXT PRIMARY KEY, status TEXT NOT NULL, proposed_by TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES mail_messages(message_id) ON DELETE CASCADE, source_ref TEXT NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL, payload_json TEXT NOT NULL, rationale TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, bucket TEXT NOT NULL DEFAULT 'action', summary TEXT NOT NULL DEFAULT '');
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE mail_rules (id TEXT PRIMARY KEY, match_type TEXT NOT NULL, match_value TEXT NOT NULL, action TEXT NOT NULL, target_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+
+    INSERT INTO mail_rules VALUES ('legacy-r1', 'sender_domain', 'promo.legacy.example', 'ignore', '{}', '2026-11-25T10:00:00.000Z');
+    INSERT INTO mail_threads VALUES ('legacy-t1', 'acct-1', 'Legacy triaged', '2026-11-25T11:00:00.000Z', NULL, 'job-legacy', 0, 'triaged', '2026-11-25T11:00:00.000Z');
+    INSERT INTO mail_thread_links VALUES ('legacy-t1', 'jobs', 'job-legacy', '2026-11-25T11:05:00.000Z');
+  `);
+  rawV3.close();
+
+  const upgradedV3 = openLocalDb(v3Path);
+  const exp1 = upgradedV3.exportMailSyncState();
+  const exp2 = upgradedV3.exportMailSyncState();
+  check(
+    'v3 -> v4 upgrade deterministically backfills pre-existing rules, links, and watermarks on exportMailSyncState',
+    exp1.length === 3 &&
+      isDeepStrictEqual(exp1, exp2) &&
+      exp1.some((i) => i.kind === 'rule' && i.payload.id === 'legacy-r1') &&
+      exp1.some((i) => i.kind === 'thread_link' && i.payload.recordId === 'job-legacy') &&
+      exp1.some((i) => i.kind === 'triage_watermark' && i.payload.threadId === 'legacy-t1' && i.payload.triageStatus === 'triaged'),
+    JSON.stringify(exp1),
+  );
+  upgradedV3.close();
+
+  macDb.close();
+  linuxDb.close();
+} finally {
+  rmSync(simRoot, { recursive: true, force: true });
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

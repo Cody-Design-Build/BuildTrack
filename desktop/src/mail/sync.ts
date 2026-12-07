@@ -88,6 +88,8 @@ export async function syncMailAccount(
 
   for (const thread of incomingThreads.values()) {
     const prev = existingThreads.get(thread.threadId);
+    const pendingSynced = !prev ? localDb.getPendingSyncedThreadState(thread.threadId) : null;
+    const pendingWm = pendingSynced?.watermark ?? null;
     const subject = prev?.subject || thread.subject || '';
     const lastDate = prev && prev.lastDate > thread.lastDate ? prev.lastDate : thread.lastDate;
     const threadMessages = messagesByThread.get(thread.threadId) ?? [];
@@ -110,13 +112,24 @@ export async function syncMailAccount(
 
     const ignored = classification.keptBy
       ? false
-      : Boolean(prev?.ignored || thread.ignored || classification.ignored);
+      : Boolean(prev?.ignored || thread.ignored || classification.ignored || pendingWm?.ignored);
     let triageStatus: ThreadTriageStatus;
-    const lastTriagedDate = prev?.lastTriagedDate ?? null;
+    const lastTriagedDate = prev?.lastTriagedDate ?? pendingWm?.lastTriagedDate ?? null;
 
     if (ignored) {
       triageStatus = 'ignored';
-    } else if (!prev || prev.ignored) {
+    } else if (!prev) {
+      if (pendingWm && pendingWm.triageStatus === 'triaged') {
+        const hasNewerMessage =
+          pendingWm.lastTriagedDate === null
+            ? false
+            : threadMessages.some((m) => m.date > pendingWm.lastTriagedDate!) ||
+              lastDate > pendingWm.lastTriagedDate;
+        triageStatus = hasNewerMessage ? 'new' : 'triaged';
+      } else {
+        triageStatus = 'new';
+      }
+    } else if (prev.ignored) {
       triageStatus = 'new';
     } else if (prev.triageStatus === 'queued') {
       triageStatus = 'queued';
@@ -154,6 +167,16 @@ export async function syncMailAccount(
 
     if (!unchanged) {
       localDb.upsertThread(merged);
+    }
+
+    if (pendingSynced && pendingSynced.links.length > 0) {
+      for (const link of pendingSynced.links) {
+        pendingAutoLinks.push({
+          threadId: thread.threadId,
+          collection: link.collection,
+          recordId: link.recordId,
+        });
+      }
     }
 
     if (!ignored) {

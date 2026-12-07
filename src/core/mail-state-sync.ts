@@ -457,3 +457,258 @@ export function mergeMailStateItems(
     toApplyLocally: sortItems(toApplyLocally),
   };
 }
+
+export const MAIL_STATE_SYNC_EVENT_SOURCE = 'mail-state-sync';
+const TRIAGE_CHANGED_EVENT = 'buildtrack:triage-changed';
+const CLOUD_UPSERT_BATCH_SIZE = 100;
+const CLOUD_SELECT_PAGE_SIZE = 1000;
+
+export interface MailStateSupabaseError {
+  code?: string;
+  message?: string;
+  details?: string | null;
+  hint?: string | null;
+}
+
+export interface MailStateSyncBridge {
+  exportMailSyncState(): Promise<UserMailStateItem[]>;
+  importMailSyncState(items: UserMailStateItem[]): Promise<ImportMailStateResult>;
+}
+
+export interface MailStateSelectResult {
+  data: unknown[] | null;
+  error: MailStateSupabaseError | null;
+}
+
+export interface MailStateSelectBuilder extends PromiseLike<MailStateSelectResult> {
+  order?(column: string, options?: { ascending?: boolean }): MailStateSelectBuilder;
+  range?(from: number, to: number): PromiseLike<MailStateSelectResult>;
+}
+
+export interface MailStateCloudClient {
+  from(table: 'user_mail_state'): {
+    select(columns: string): {
+      eq(column: string, value: string): {
+        eq(column: string, value: string): MailStateSelectBuilder;
+      };
+    };
+    upsert(
+      rows: Array<Record<string, unknown>>,
+      options?: { onConflict?: string },
+    ): PromiseLike<{ error: MailStateSupabaseError | null }>;
+  };
+}
+
+export type SyncUserMailStateOnceResult =
+  | {
+      status: 'synced';
+      pushed: number;
+      applied: number;
+      importResult: ImportMailStateResult;
+      syncedAt: string;
+    }
+  | {
+      status: 'migration-pending';
+      error: string;
+    }
+  | {
+      status: 'companion-outdated';
+      error: string;
+    };
+
+export const EMPTY_IMPORT_MAIL_STATE_RESULT: ImportMailStateResult = {
+  rulesAdded: 0,
+  rulesDeleted: 0,
+  linksAdded: 0,
+  linksRemoved: 0,
+  watermarksApplied: 0,
+  threadsIgnored: 0,
+  threadsUnignored: 0,
+  threadsLinked: 0,
+  proposalsDismissed: 0,
+};
+
+export function isMissingMailStateTableError(err: MailStateSupabaseError | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === '42P01' || err.code === 'PGRST205') return true;
+  const msg = typeof err.message === 'string' ? err.message : '';
+  return (
+    /user_mail_state/i.test(msg) &&
+    /(does not exist|could not find the table|schema cache|not found)/i.test(msg)
+  );
+}
+
+function isUnknownCompanionMethodError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /unknown companion method/i.test(msg);
+}
+
+/**
+ * Runs one full two-way per-user mail metadata sync pass between Local Companion (`local.db`)
+ * and Supabase (`public.user_mail_state`).
+ *
+ * Every item entering or leaving the cloud passes through `sanitizeMailStateItem` so raw email
+ * bodies, subjects, snippets, or attachments can never cross the boundary.
+ */
+export async function syncUserMailStateOnce(params: {
+  cloud: MailStateCloudClient;
+  companyId: string;
+  userId: string;
+  bridge: MailStateSyncBridge;
+  dispatchEvent?: boolean;
+}): Promise<SyncUserMailStateOnceResult> {
+  const { cloud, companyId, userId, bridge, dispatchEvent = true } = params;
+
+  // 1. Fetch remote rows (paginated in 1000-row pages when .range is supported)
+  const rawRemoteRows: unknown[] = [];
+  const baseQuery = cloud
+    .from('user_mail_state')
+    .select('kind, item_id, payload, deleted, updated_at')
+    .eq('company_id', companyId)
+    .eq('user_id', userId);
+
+  if (typeof baseQuery.range === 'function') {
+    for (let from = 0; ; from += CLOUD_SELECT_PAGE_SIZE) {
+      let pageQuery = cloud
+        .from('user_mail_state')
+        .select('kind, item_id, payload, deleted, updated_at')
+        .eq('company_id', companyId)
+        .eq('user_id', userId);
+      if (typeof pageQuery.order === 'function') {
+        pageQuery = pageQuery.order('kind', { ascending: true });
+        if (typeof pageQuery.order === 'function') {
+          pageQuery = pageQuery.order('item_id', { ascending: true });
+        }
+      }
+      const { data, error } = await pageQuery.range!(from, from + CLOUD_SELECT_PAGE_SIZE - 1);
+      if (error) {
+        if (isMissingMailStateTableError(error)) {
+          return {
+            status: 'migration-pending',
+            error: error.message || 'Database migration for user_mail_state has not been applied yet.',
+          };
+        }
+        throw new Error(error.message || 'Failed to fetch synced mail state.');
+      }
+      const rows = Array.isArray(data) ? data : [];
+      rawRemoteRows.push(...rows);
+      if (rows.length < CLOUD_SELECT_PAGE_SIZE) break;
+    }
+  } else {
+    const { data, error } = await baseQuery;
+    if (error) {
+      if (isMissingMailStateTableError(error)) {
+        return {
+          status: 'migration-pending',
+          error: error.message || 'Database migration for user_mail_state has not been applied yet.',
+        };
+      }
+      throw new Error(error.message || 'Failed to fetch synced mail state.');
+    }
+    if (Array.isArray(data)) rawRemoteRows.push(...data);
+  }
+
+  const remoteItems: UserMailStateItem[] = [];
+  for (const raw of rawRemoteRows) {
+    if (!isPlainObject(raw)) continue;
+    const clean = sanitizeMailStateItem({
+      kind: raw.kind,
+      itemId: raw.item_id,
+      payload: raw.payload,
+      deleted: raw.deleted,
+      updatedAt: raw.updated_at,
+    });
+    if (clean) remoteItems.push(clean);
+  }
+
+  // 2. Export local state from Local Companion
+  let rawLocalItems: UserMailStateItem[];
+  try {
+    rawLocalItems = await bridge.exportMailSyncState();
+  } catch (err) {
+    if (isUnknownCompanionMethodError(err)) {
+      return {
+        status: 'companion-outdated',
+        error: 'Update Local Companion to enable cross-computer rule sync.',
+      };
+    }
+    throw err;
+  }
+
+  const localItems: UserMailStateItem[] = [];
+  for (const raw of rawLocalItems) {
+    const clean = sanitizeMailStateItem(raw);
+    if (clean) localItems.push(clean);
+  }
+
+  // 3. Compute deterministic merge plan
+  const plan = mergeMailStateItems(localItems, remoteItems);
+
+  // 4. Push local winners to Supabase in batches of 100
+  let pushed = 0;
+  for (let i = 0; i < plan.toPushToCloud.length; i += CLOUD_UPSERT_BATCH_SIZE) {
+    const slice = plan.toPushToCloud.slice(i, i + CLOUD_UPSERT_BATCH_SIZE);
+    const rows: Array<Record<string, unknown>> = [];
+    for (const raw of slice) {
+      const clean = sanitizeMailStateItem(raw);
+      if (!clean) continue;
+      rows.push({
+        company_id: companyId,
+        user_id: userId,
+        kind: clean.kind,
+        item_id: clean.itemId,
+        payload: clean.payload,
+        deleted: clean.deleted,
+        updated_at: clean.updatedAt,
+      });
+    }
+    if (rows.length === 0) continue;
+    const { error } = await cloud
+      .from('user_mail_state')
+      .upsert(rows, { onConflict: 'company_id,user_id,kind,item_id' });
+    if (error) {
+      if (isMissingMailStateTableError(error)) {
+        return {
+          status: 'migration-pending',
+          error: error.message || 'Database migration for user_mail_state has not been applied yet.',
+        };
+      }
+      throw new Error(error.message || 'Failed to push synced mail state.');
+    }
+    pushed += rows.length;
+  }
+
+  // 5. Apply remote winners locally
+  let importResult: ImportMailStateResult = { ...EMPTY_IMPORT_MAIL_STATE_RESULT };
+  if (plan.toApplyLocally.length > 0) {
+    importResult = await bridge.importMailSyncState(plan.toApplyLocally);
+    const localChanges =
+      importResult.rulesAdded +
+      importResult.rulesDeleted +
+      importResult.linksAdded +
+      importResult.linksRemoved +
+      importResult.watermarksApplied;
+    if (
+      dispatchEvent &&
+      localChanges > 0 &&
+      typeof globalThis !== 'undefined' &&
+      'window' in globalThis &&
+      typeof (globalThis as { window?: { dispatchEvent?: unknown } }).window?.dispatchEvent === 'function'
+    ) {
+      const win = (globalThis as unknown as { window: Window }).window;
+      win.dispatchEvent(
+        new CustomEvent(TRIAGE_CHANGED_EVENT, {
+          detail: { source: MAIL_STATE_SYNC_EVENT_SOURCE },
+        }),
+      );
+    }
+  }
+
+  return {
+    status: 'synced',
+    pushed,
+    applied: plan.toApplyLocally.length,
+    importResult,
+    syncedAt: new Date().toISOString(),
+  };
+}

@@ -294,10 +294,10 @@ try {
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
   check(
-    COMPANION_RPC_METHODS.size === 47 &&
+    COMPANION_RPC_METHODS.size === 49 &&
       Object.keys(handlers).length === COMPANION_RPC_METHODS.size &&
       Object.keys(handlers).every((m) => COMPANION_RPC_METHODS.has(m)),
-    'COMPANION_RPC_METHODS matches all 47 companion RPC handlers',
+    'COMPANION_RPC_METHODS matches all 49 companion RPC handlers',
   );
 
   const defaultProgress = await handlers.getMailSyncProgress();
@@ -1204,8 +1204,10 @@ try {
         ) &&
         await rejectsWith(() => handlers.markThreadTriaged(''), isValidationError) &&
         await rejectsWith(() => handlers.listThreads({ triageStatus: 'bogus' }), isValidationError) &&
-        await rejectsWith(() => handlers.listThreads({ linkedCollection: 'bogus' }), isValidationError),
-      'IPC validation rejects malformed inputs across all new mail rules, thread links, and triageStatus channels',
+        await rejectsWith(() => handlers.listThreads({ linkedCollection: 'bogus' }), isValidationError) &&
+        await rejectsWith(() => handlers.importMailSyncState('not-an-array'), isValidationError) &&
+        await rejectsWith(() => handlers.importMailSyncState([{ kind: 'bad' }]), isValidationError),
+      'IPC validation rejects malformed inputs across all new mail rules, thread links, triageStatus, and mail sync channels',
     );
   }
 

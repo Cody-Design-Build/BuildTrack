@@ -33,6 +33,8 @@ export const COMPANION_RPC_METHODS = new Set<string>([
   'listMailRules',
   'addMailRule',
   'deleteMailRule',
+  'exportMailSyncState',
+  'importMailSyncState',
   'linkThreadRecord',
   'unlinkThreadRecord',
   'listThreadLinks',
