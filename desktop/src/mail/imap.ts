@@ -1,10 +1,14 @@
 // Default IMAP + SMTP MailProvider for BuildTrack Local Companion.
 // Uses imapflow for header-first IMAP sync (evaluating mail_rules before downloading bodies)
 // and nodemailer for human-triggered SMTP replies and RFC 2822 draft composition.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { extname, join, resolve, sep } from 'node:path';
 import { ImapFlow } from 'imapflow';
 import { createTransport } from 'nodemailer';
-import type { LocalMailAttachment, MailDirection } from '../../../src/desktop';
+import type { LocalFileBytesResult, LocalMailAttachment, MailDirection } from '../../../src/desktop';
+import { LocalFilesError, MAX_UPLOAD_FILE_BYTES, mimeTypeOf } from '../local-files';
 import type { ImapCredentials } from './imap-secrets';
 import {
   capStoredBodyHtml,
@@ -82,7 +86,7 @@ export interface ImapClientLike {
   getMailboxLock(path: string, options?: { readOnly?: boolean }): Promise<{ release(): void }>;
   mailbox: { uidValidity?: bigint | number | string; exists?: number; path?: string } | false;
   search(
-    query: { since?: Date; uid?: string; all?: boolean },
+    query: { since?: Date; uid?: string; all?: boolean; header?: Record<string, string> },
     options?: { uid?: boolean },
   ): Promise<number[] | false | undefined>;
   fetch(
@@ -123,6 +127,8 @@ export interface ImapProviderOptions extends ImapProviderFactories {
   shouldIgnoreHeader?: (candidate: MailRuleCandidate) => boolean;
   maxInitialMessagesPerFolder?: number;
   initialLookbackDays?: number;
+  attachmentCacheDir?: string;
+  maxAttachmentBytes?: number;
   now?: () => number;
 }
 
@@ -471,15 +477,23 @@ function splitMultipartBody(body: string, boundary: string): string[] {
   return parts;
 }
 
-/**
- * Lightweight RFC 2822 / MIME parser extracting plain-text body (falling back to HTML-to-text)
- * and attachment metadata (`name`, `contentType`, `size`) without heavy external dependencies.
- */
-export function parseRawEmail(source: Buffer | string): ParsedRawEmail {
+export interface ExtractedRawAttachment {
+  meta: LocalMailAttachment;
+  bytes: Buffer;
+}
+
+interface ParsedRawEmailDetailed {
+  headers: Map<string, string>;
+  bodyText: string;
+  bodyHtml: string | null;
+  attachments: ExtractedRawAttachment[];
+}
+
+function parseRawEmailDetailed(source: Buffer | string): ParsedRawEmailDetailed {
   const raw = Buffer.isBuffer(source) ? source.toString('latin1') : source;
   const plainParts: string[] = [];
   const htmlParts: string[] = [];
-  const attachments: LocalMailAttachment[] = [];
+  const attachments: ExtractedRawAttachment[] = [];
 
   const { headerBlock: rootHeaderBlock } = splitHeaderAndBody(raw);
   const rootHeaders = parseHeaderBlock(rootHeaderBlock);
@@ -514,10 +528,15 @@ export function parseRawEmail(source: Buffer | string): ParsedRawEmail {
     const decodedBytes = decodePartBytes(body, transferEncoding);
 
     if (isAttachment) {
+      const partIndex = attachments.length;
       attachments.push({
-        name: filename || 'attachment',
-        contentType: mimeType || 'application/octet-stream',
-        size: decodedBytes.length,
+        meta: {
+          name: filename || 'attachment',
+          contentType: mimeType || 'application/octet-stream',
+          size: decodedBytes.length,
+          partIndex,
+        },
+        bytes: decodedBytes,
       });
       return;
     }
@@ -542,6 +561,258 @@ export function parseRawEmail(source: Buffer | string): ParsedRawEmail {
   const bodyHtml = htmlParts.length > 0 ? capStoredBodyHtml(htmlParts.join('\n')) : null;
 
   return { headers: rootHeaders, bodyText, bodyHtml, attachments };
+}
+
+/**
+ * Extracts all MIME attachments (metadata + decoded bytes) from a raw RFC 2822 email,
+ * recording 0-based `partIndex` on every attachment.
+ */
+export function extractRawEmailAttachments(source: Buffer | string): ExtractedRawAttachment[] {
+  return parseRawEmailDetailed(source).attachments;
+}
+
+/**
+ * Lightweight RFC 2822 / MIME parser extracting plain-text body (falling back to HTML-to-text)
+ * and attachment metadata (`name`, `contentType`, `size`, `partIndex`) without heavy external dependencies.
+ */
+export function parseRawEmail(source: Buffer | string): ParsedRawEmail {
+  const detailed = parseRawEmailDetailed(source);
+  return {
+    headers: detailed.headers,
+    bodyText: detailed.bodyText,
+    bodyHtml: detailed.bodyHtml,
+    attachments: detailed.attachments.map((a) => a.meta),
+  };
+}
+
+const SMALL_OTHER_ATTACHMENT_CACHE_BYTES = 5 * 1024 * 1024;
+const CACHEABLE_MEDIA_EXTS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic', '.tif', '.tiff']);
+
+function shouldCacheAttachment(meta: LocalMailAttachment, bytes: Buffer, maxBytes: number): boolean {
+  if (bytes.length === 0 || bytes.length > maxBytes) return false;
+  const ct = (meta.contentType ?? '').toLowerCase();
+  const ext = extname(meta.name).toLowerCase();
+  if (ct === 'application/pdf' || ct.startsWith('image/') || CACHEABLE_MEDIA_EXTS.has(ext)) {
+    return true;
+  }
+  return bytes.length <= SMALL_OTHER_ATTACHMENT_CACHE_BYTES;
+}
+
+function cacheMailAttachmentBytes(cacheDir: string, bytes: Buffer): { sha256: string; localPath: string } {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const resolvedDir = resolve(cacheDir);
+  mkdirSync(resolvedDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      chmodSync(resolvedDir, 0o700);
+    } catch {
+      /* ignore chmod error on shared tmpfs */
+    }
+  }
+  const dest = join(resolvedDir, sha256);
+  if (!existsSync(dest)) {
+    const tmpPath = join(resolvedDir, `.tmp-${sha256.slice(0, 12)}-${process.pid}-${randomBytes(4).toString('hex')}`);
+    try {
+      writeFileSync(tmpPath, bytes, { mode: 0o600 });
+      if (process.platform !== 'win32') chmodSync(tmpPath, 0o600);
+      renameSync(tmpPath, dest);
+      if (process.platform !== 'win32') chmodSync(dest, 0o600);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
+  }
+  return { sha256, localPath: dest };
+}
+
+/**
+ * Reads a cached local mail attachment strictly confined inside `cacheDir` (verified via `realpath()`)
+ * and capped at `maxBytes` (default 25 MB). Refuses path traversal, symlink escapes, and oversized files.
+ */
+export async function readCachedMailAttachment(
+  cacheDir: string,
+  localPath: string,
+  name: string,
+  contentType?: string,
+  maxBytes = MAX_UPLOAD_FILE_BYTES,
+): Promise<LocalFileBytesResult> {
+  if (typeof cacheDir !== 'string' || !cacheDir.trim() || cacheDir.includes('\0')) {
+    throw new LocalFilesError('INVALID_PATH', 'Attachment cache directory must be a valid path.');
+  }
+  if (typeof localPath !== 'string' || !localPath.trim() || localPath.includes('\0')) {
+    throw new LocalFilesError('INVALID_PATH', 'Attachment path must be a valid path.');
+  }
+
+  let realCacheDir: string;
+  try {
+    realCacheDir = await realpath(resolve(cacheDir.trim()));
+  } catch {
+    throw new LocalFilesError('NOT_FOUND', 'Mail attachment cache directory does not exist.');
+  }
+
+  let realTarget: string;
+  try {
+    realTarget = await realpath(resolve(localPath.trim()));
+  } catch {
+    throw new LocalFilesError('NOT_FOUND', `Cached attachment not found: ${name}`);
+  }
+
+  const prefix = realCacheDir.endsWith(sep) ? realCacheDir : realCacheDir + sep;
+  if (realTarget === realCacheDir || !realTarget.startsWith(prefix)) {
+    throw new LocalFilesError(
+      'OUTSIDE_ROOTS',
+      'Access refused: attachment path is outside the local mail attachment cache.',
+    );
+  }
+
+  const fileStat = await stat(realTarget);
+  if (!fileStat.isFile()) {
+    throw new LocalFilesError('NOT_A_FILE', 'Cached attachment path is not a regular file.');
+  }
+  if (fileStat.size > maxBytes) {
+    const mb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+    throw new LocalFilesError(
+      'TOO_LARGE',
+      `Attachment "${name}" exceeds the ${mb} MB limit (${Math.ceil(fileStat.size / (1024 * 1024))} MB).`,
+    );
+  }
+
+  const bytes = await readFile(realTarget);
+  if (bytes.length > maxBytes) {
+    const mb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+    throw new LocalFilesError(
+      'TOO_LARGE',
+      `Attachment "${name}" exceeds the ${mb} MB limit (${Math.ceil(bytes.length / (1024 * 1024))} MB).`,
+    );
+  }
+
+  return {
+    name,
+    mimeType: contentType?.trim() || mimeTypeOf(name),
+    size: bytes.length,
+    base64: bytes.toString('base64'),
+  };
+}
+
+export interface FetchImapAttachmentBytesOptions extends ImapProviderFactories {
+  credentials: ImapCredentials;
+  messageId: string;
+  rfcMessageId?: string | null;
+  attachmentIndex: number;
+  partIndex?: number;
+  attachmentName?: string;
+  contentType?: string;
+  cacheDir?: string;
+  maxBytes?: number;
+}
+
+/**
+ * Fallback IMAP fetch for attachments on previously synced messages whose bytes aren't cached on disk yet.
+ * Locates the message by UID (when `messageId` is `<uidValidity>:<uid>`) or `Message-ID` header search,
+ * extracts the requested MIME attachment, enforces `maxBytes`, and optionally populates the local cache.
+ */
+export async function fetchImapAttachmentBytes(
+  opts: FetchImapAttachmentBytesOptions,
+): Promise<LocalFileBytesResult> {
+  const maxBytes = opts.maxBytes ?? MAX_UPLOAD_FILE_BYTES;
+  const createImap = opts.createImapClient ?? defaultCreateImapClient;
+  const uidMatch = /^(\d+):(\d+)$/.exec(opts.messageId.trim());
+  const expectedUidValidity = uidMatch?.[1] ?? null;
+  const expectedUid = uidMatch ? Number(uidMatch[2]) : null;
+  const rfcId = opts.rfcMessageId?.trim() || '';
+
+  const client = createImap(opts.credentials);
+  await client.connect();
+  try {
+    const mailboxes = await client.list();
+    const inboxPath = findInboxPath(mailboxes);
+    const sentPath = findSentPath(mailboxes);
+    const folders = [inboxPath];
+    if (sentPath && sentPath.toLowerCase() !== inboxPath.toLowerCase()) {
+      folders.push(sentPath);
+    }
+
+    for (const folderPath of folders) {
+      const lock = await client.getMailboxLock(folderPath, { readOnly: true });
+      try {
+        const rawUidValidity =
+          client.mailbox && client.mailbox.uidValidity !== undefined
+            ? String(client.mailbox.uidValidity)
+            : '0';
+
+        const candidateUids: number[] = [];
+        if (expectedUid !== null && expectedUidValidity === rawUidValidity) {
+          candidateUids.push(expectedUid);
+        } else if (rfcId) {
+          const searched = await client.search({ header: { 'message-id': rfcId } }, { uid: true });
+          if (Array.isArray(searched)) {
+            for (const uid of searched) {
+              if (Number.isInteger(uid) && uid > 0) candidateUids.push(uid);
+            }
+          }
+          if (candidateUids.length === 0 && !rfcId.startsWith('<')) {
+            const bracketed = await client.search({ header: { 'message-id': `<${rfcId}>` } }, { uid: true });
+            if (Array.isArray(bracketed)) {
+              for (const uid of bracketed) {
+                if (Number.isInteger(uid) && uid > 0) candidateUids.push(uid);
+              }
+            }
+          }
+        }
+
+        if (candidateUids.length === 0) continue;
+
+        for await (const msg of client.fetch(candidateUids, { uid: true, source: true }, { uid: true })) {
+          if (!msg.source) continue;
+          const extracted = extractRawEmailAttachments(msg.source);
+          const wantedIdx =
+            typeof opts.partIndex === 'number' && Number.isInteger(opts.partIndex) && opts.partIndex >= 0
+              ? opts.partIndex
+              : opts.attachmentIndex;
+          const found =
+            extracted[wantedIdx] ??
+            extracted[opts.attachmentIndex] ??
+            (opts.attachmentName
+              ? extracted.find((a) => a.meta.name.toLowerCase() === opts.attachmentName!.toLowerCase())
+              : undefined);
+          if (!found) continue;
+
+          if (found.bytes.length > maxBytes) {
+            const mb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+            throw new LocalFilesError(
+              'TOO_LARGE',
+              `Attachment "${opts.attachmentName || found.meta.name}" exceeds the ${mb} MB limit (${Math.ceil(found.bytes.length / (1024 * 1024))} MB).`,
+            );
+          }
+
+          if (opts.cacheDir && found.bytes.length > 0) {
+            try {
+              cacheMailAttachmentBytes(opts.cacheDir, found.bytes);
+            } catch {
+              /* cache write is best-effort */
+            }
+          }
+
+          const finalName = opts.attachmentName || found.meta.name;
+          const finalMime = opts.contentType?.trim() || found.meta.contentType || mimeTypeOf(finalName);
+          return {
+            name: finalName,
+            mimeType: finalMime,
+            size: found.bytes.length,
+            base64: found.bytes.toString('base64'),
+          };
+        }
+      } finally {
+        lock.release();
+      }
+    }
+
+    throw new Error(
+      `Could not locate IMAP message "${opts.messageId}" to download "${opts.attachmentName || 'attachment'}".`,
+    );
+  } finally {
+    await closeImapSafely(client);
+  }
 }
 
 // ── Folder discovery & cursor helpers ───────────────────────────────────────────────────────
@@ -928,11 +1199,30 @@ export function createImapProvider(opts: ImapProviderOptions): MailProvider {
                 const uidRange = chunk.map((h) => h.uid).join(',');
                 for await (const bodyMsg of client.fetch(uidRange, { uid: true, source: true }, { uid: true })) {
                   if (typeof bodyMsg.uid !== 'number' || !bodyMsg.source) continue;
-                  const parsed = parseRawEmail(bodyMsg.source);
+                  const parsed = parseRawEmailDetailed(bodyMsg.source);
+                  const maxAttBytes = opts.maxAttachmentBytes ?? MAX_UPLOAD_FILE_BYTES;
+                  const attachments: LocalMailAttachment[] = parsed.attachments.map((att) => {
+                    if (
+                      opts.attachmentCacheDir &&
+                      shouldCacheAttachment(att.meta, att.bytes, maxAttBytes)
+                    ) {
+                      try {
+                        const cached = cacheMailAttachmentBytes(opts.attachmentCacheDir, att.bytes);
+                        return {
+                          ...att.meta,
+                          sha256: cached.sha256,
+                          localPath: cached.localPath,
+                        };
+                      } catch {
+                        // Caching failure is non-fatal; attachment can still be fetched on demand.
+                      }
+                    }
+                    return att.meta;
+                  });
                   bodiesByUid.set(bodyMsg.uid, {
                     bodyText: parsed.bodyText,
                     bodyHtml: parsed.bodyHtml,
-                    attachments: parsed.attachments,
+                    attachments,
                   });
                   downloadedCount++;
                   onProgress?.({

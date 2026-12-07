@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { LocalMailAttachment, MailDirection } from '../../../src/desktop';
+import type { LocalFileBytesResult, LocalMailAttachment, MailDirection } from '../../../src/desktop';
+import { MAX_UPLOAD_FILE_BYTES, mimeTypeOf } from '../local-files';
 import {
   capStoredBodyHtml,
   emailSourceRef,
@@ -255,14 +256,14 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-function extractBodyAndAttachments(payload: GmailPart | undefined): {
+function extractBodyAndAttachmentsDetailed(payload: GmailPart | undefined): {
   bodyText: string;
   bodyHtml: string | null;
-  attachments: LocalMailAttachment[];
+  attachments: Array<{ meta: LocalMailAttachment; inlineData?: string }>;
 } {
   const plainParts: string[] = [];
   const htmlParts: string[] = [];
-  const attachments: LocalMailAttachment[] = [];
+  const attachments: Array<{ meta: LocalMailAttachment; inlineData?: string }> = [];
 
   const visit = (part: GmailPart | undefined): void => {
     if (!part) return;
@@ -272,9 +273,13 @@ function extractBodyAndAttachments(payload: GmailPart | undefined): {
 
     if (isAttachment && (filename.length > 0 || part.body?.attachmentId)) {
       attachments.push({
-        name: filename || 'attachment',
-        ...(part.mimeType ? { contentType: part.mimeType } : {}),
-        ...(typeof part.body?.size === 'number' ? { size: part.body.size } : {}),
+        meta: {
+          name: filename || 'attachment',
+          ...(part.mimeType ? { contentType: part.mimeType } : {}),
+          ...(typeof part.body?.size === 'number' ? { size: part.body.size } : {}),
+          ...(part.body?.attachmentId ? { attachmentId: part.body.attachmentId } : {}),
+        },
+        ...(part.body?.data ? { inlineData: part.body.data } : {}),
       });
     } else if (part.body?.data) {
       const mime = (part.mimeType ?? 'text/plain').toLowerCase();
@@ -301,6 +306,220 @@ function extractBodyAndAttachments(payload: GmailPart | undefined): {
   const bodyHtml = htmlParts.length > 0 ? capStoredBodyHtml(htmlParts.join('\n')) : null;
 
   return { bodyText, bodyHtml, attachments };
+}
+
+function extractBodyAndAttachments(payload: GmailPart | undefined): {
+  bodyText: string;
+  bodyHtml: string | null;
+  attachments: LocalMailAttachment[];
+} {
+  const detailed = extractBodyAndAttachmentsDetailed(payload);
+  return {
+    bodyText: detailed.bodyText,
+    bodyHtml: detailed.bodyHtml,
+    attachments: detailed.attachments.map((a) => a.meta),
+  };
+}
+
+function formatAttachmentTooLargeError(name: string, size: number, maxBytes: number): string {
+  const limitMb = Math.max(1, Math.round(maxBytes / (1024 * 1024)));
+  const actualMb = Math.max(1, Math.ceil(size / (1024 * 1024)));
+  return `Attachment "${name}" exceeds the ${limitMb} MB limit (${actualMb} MB).`;
+}
+
+export interface FetchGmailAttachmentBytesParams {
+  accessToken: string;
+  gmailMessageId: string;
+  attachmentId: string;
+  name: string;
+  contentType?: string;
+  maxBytes?: number;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Downloads a single Gmail attachment via `messages.attachments.get`, decodes base64url bytes,
+ * enforces the size cap (default 25 MB), and returns standard base64 `LocalFileBytesResult`.
+ */
+export async function fetchGmailAttachmentBytes(
+  params: FetchGmailAttachmentBytesParams,
+): Promise<LocalFileBytesResult> {
+  const maxBytes = params.maxBytes ?? MAX_UPLOAD_FILE_BYTES;
+  const baseUrl = (params.baseUrl ?? GMAIL_API_BASE_URL).replace(/\/+$/, '');
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const path = `/gmail/v1/users/me/messages/${encodeURIComponent(params.gmailMessageId)}/attachments/${encodeURIComponent(params.attachmentId)}`;
+
+  const res = await fetchImpl(`${baseUrl}${path}`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${params.accessToken}` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    let detail = text || `HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string } | string };
+      if (typeof parsed.error === 'string') detail = parsed.error;
+      else if (parsed.error?.message) detail = parsed.error.message;
+    } catch {
+      // keep plain error body
+    }
+    throw new GmailApiError(res.status, `Gmail API GET ${path} failed (${res.status}): ${detail}`);
+  }
+
+  const parsed = (text ? JSON.parse(text) : {}) as { size?: unknown; data?: unknown };
+  if (typeof parsed.size === 'number' && parsed.size > maxBytes) {
+    throw new Error(formatAttachmentTooLargeError(params.name, parsed.size, maxBytes));
+  }
+  if (typeof parsed.data !== 'string') {
+    throw new GmailApiError(res.status, `Gmail attachment response for "${params.name}" is missing data.`);
+  }
+
+  const bytes = Buffer.from(parsed.data, 'base64url');
+  if (bytes.length > maxBytes) {
+    throw new Error(formatAttachmentTooLargeError(params.name, bytes.length, maxBytes));
+  }
+
+  return {
+    name: params.name,
+    mimeType: params.contentType?.trim() || mimeTypeOf(params.name),
+    size: bytes.length,
+    base64: bytes.toString('base64'),
+  };
+}
+
+export interface GmailTokenSource {
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: string;
+  clientId?: string;
+  clientSecret?: string;
+  tokenUrl?: string;
+  getAccessToken?: () => Promise<string>;
+  onTokenRefreshed?: (next: { accessToken: string; refreshToken?: string; expiresAt: string }) => void;
+  now?: () => number;
+  skewMs?: number;
+}
+
+export interface FetchAccountGmailAttachmentParams {
+  token: GmailTokenSource;
+  gmailMessageId: string;
+  attachmentIndex: number;
+  attachmentId?: string;
+  name: string;
+  contentType?: string;
+  maxBytes?: number;
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
+async function resolveGmailAccessToken(
+  token: GmailTokenSource,
+  fetchImpl: typeof fetch,
+): Promise<string> {
+  if (token.getAccessToken) {
+    return await token.getAccessToken();
+  }
+  const now = token.now ?? (() => Date.now());
+  const skewMs = token.skewMs ?? 60_000;
+  const expiresMs = token.expiresAt ? Date.parse(token.expiresAt) : NaN;
+  const isFresh =
+    Boolean(token.accessToken) &&
+    (Number.isNaN(expiresMs) || expiresMs - skewMs > now());
+
+  if (isFresh && token.accessToken) {
+    return token.accessToken;
+  }
+  if (!token.refreshToken || !token.clientId) {
+    if (token.accessToken) return token.accessToken;
+    throw new Error('Gmail account is not connected or missing OAuth credentials.');
+  }
+
+  const refreshed = await refreshGmailToken({
+    clientId: token.clientId,
+    clientSecret: token.clientSecret,
+    refreshToken: token.refreshToken,
+    tokenUrl: token.tokenUrl,
+    fetchImpl,
+  });
+  const nextExpiresAt = new Date(now() + Math.max(0, refreshed.expiresIn) * 1000).toISOString();
+  token.onTokenRefreshed?.({
+    accessToken: refreshed.accessToken,
+    refreshToken: refreshed.refreshToken ?? token.refreshToken,
+    expiresAt: nextExpiresAt,
+  });
+  return refreshed.accessToken;
+}
+
+/**
+ * Resolves/refreshes the Gmail account OAuth access token and fetches the requested attachment.
+ * If a previously synced message lacks `attachmentId`, looks up the Gmail message payload once
+ * to recover the attachmentId (or inline data) before fetching.
+ */
+export async function fetchAccountGmailAttachmentBytes(
+  params: FetchAccountGmailAttachmentParams,
+): Promise<LocalFileBytesResult> {
+  const maxBytes = params.maxBytes ?? MAX_UPLOAD_FILE_BYTES;
+  const baseUrl = (params.baseUrl ?? GMAIL_API_BASE_URL).replace(/\/+$/, '');
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const accessToken = await resolveGmailAccessToken(params.token, fetchImpl);
+
+  if (params.attachmentId) {
+    return fetchGmailAttachmentBytes({
+      accessToken,
+      gmailMessageId: params.gmailMessageId,
+      attachmentId: params.attachmentId,
+      name: params.name,
+      contentType: params.contentType,
+      maxBytes,
+      baseUrl,
+      fetchImpl,
+    });
+  }
+
+  // Fallback for messages synced before attachmentId was recorded: look up message payload once.
+  const msgPath = `/gmail/v1/users/me/messages/${encodeURIComponent(params.gmailMessageId)}?format=full`;
+  const res = await fetchImpl(`${baseUrl}${msgPath}`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new GmailApiError(res.status, `Gmail API GET ${msgPath} failed (${res.status}): ${text || res.statusText}`);
+  }
+  const rawMsg = (text ? JSON.parse(text) : {}) as GmailMessageResource;
+  const { attachments } = extractBodyAndAttachmentsDetailed(rawMsg.payload);
+  const found =
+    attachments[params.attachmentIndex] ??
+    attachments.find((a) => a.meta.name.toLowerCase() === params.name.toLowerCase());
+  if (!found) {
+    throw new Error(`Attachment "${params.name}" was not found on Gmail message "${params.gmailMessageId}".`);
+  }
+  if (found.meta.attachmentId) {
+    return fetchGmailAttachmentBytes({
+      accessToken,
+      gmailMessageId: params.gmailMessageId,
+      attachmentId: found.meta.attachmentId,
+      name: params.name || found.meta.name,
+      contentType: params.contentType || found.meta.contentType,
+      maxBytes,
+      baseUrl,
+      fetchImpl,
+    });
+  }
+  if (found.inlineData) {
+    const bytes = Buffer.from(found.inlineData, 'base64url');
+    if (bytes.length > maxBytes) {
+      throw new Error(formatAttachmentTooLargeError(params.name, bytes.length, maxBytes));
+    }
+    return {
+      name: params.name || found.meta.name,
+      mimeType: params.contentType?.trim() || found.meta.contentType || mimeTypeOf(params.name),
+      size: bytes.length,
+      base64: bytes.toString('base64'),
+    };
+  }
+  throw new Error(`Gmail attachment "${params.name}" has no downloadable data.`);
 }
 
 function parseIsoDate(headerDate: string, internalDate?: string): string {

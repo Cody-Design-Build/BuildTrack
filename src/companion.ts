@@ -275,6 +275,8 @@ export function createHttpCompanionBridge(
     listLocalDir: (input) => call('listLocalDir', input),
     readLocalFilePreview: (filePath) => call('readLocalFilePreview', filePath),
     readLocalFileBytes: (filePath) => call('readLocalFileBytes', filePath),
+    fetchMailAttachmentBytes: (messageId, attachmentIndex) =>
+      call('fetchMailAttachmentBytes', messageId, attachmentIndex),
     openLocalPath: (targetPath) => call('openLocalPath', targetPath),
     revealLocalPath: (targetPath) => call('revealLocalPath', targetPath),
   };
