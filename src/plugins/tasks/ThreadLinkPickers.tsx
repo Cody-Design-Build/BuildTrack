@@ -1,4 +1,4 @@
-// Dedicated 4-slot "Linked in BuildTrack" grid (Job, Project, Task, Contact) with context-aware pickers.
+// Dedicated 4-slot "Links" grid (Job, Project, Task, Contact) with context-aware pickers and creation actions.
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -36,6 +36,10 @@ export interface ThreadLinkPickersProps {
   busy: boolean;
   onLinkRecord: (collection: MailLinkCollection, recordId: string) => Promise<void> | void;
   onUnlinkRecord: (collection: MailLinkCollection, recordId: string) => Promise<void> | void;
+  onCreateJob?: () => void;
+  onCreateProject?: () => void;
+  onCreateTask?: () => void;
+  onCreateContact?: () => void;
 }
 
 export function ThreadLinkPickers({
@@ -45,6 +49,10 @@ export function ThreadLinkPickers({
   busy,
   onLinkRecord,
   onUnlinkRecord,
+  onCreateJob,
+  onCreateProject,
+  onCreateTask,
+  onCreateContact,
 }: ThreadLinkPickersProps) {
   const [jobOpen, setJobOpen] = useState(false);
   const [showCompletedJobs, setShowCompletedJobs] = useState(false);
@@ -239,17 +247,13 @@ export function ThreadLinkPickers({
     );
   };
 
-  const renderSlotTrigger = (
-    hasItems: boolean,
-    emptyLabel: string,
-    addAriaLabel: string,
-  ) =>
+  const renderSlotTrigger = (hasItems: boolean, ariaLabel: string) =>
     hasItems ? (
       <Button
         type="button"
         size="sm"
         variant="ghost"
-        aria-label={addAriaLabel}
+        aria-label={ariaLabel}
         className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
         disabled={busy}
       >
@@ -260,13 +264,56 @@ export function ThreadLinkPickers({
         type="button"
         size="sm"
         variant="outline"
+        aria-label={ariaLabel}
         className="h-6 gap-1 border-dashed bg-transparent px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
         disabled={busy}
       >
         <Plus className="size-3" />
-        {emptyLabel}
+        Link or create
       </Button>
     );
+
+  const renderPopoverFooter = ({
+    checkbox,
+    createLabel,
+    onCreate,
+    close,
+  }: {
+    checkbox?: { checked: boolean; onChange: (checked: boolean) => void; label: string };
+    createLabel: string;
+    onCreate?: () => void;
+    close: () => void;
+  }) => {
+    if (!checkbox && !onCreate) return null;
+    return (
+      <div className="flex items-center justify-between gap-2 border-t border-border bg-muted/20 px-2.5 py-2">
+        {checkbox && (
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground">
+            <input
+              type="checkbox"
+              checked={checkbox.checked}
+              onChange={(e) => checkbox.onChange(e.target.checked)}
+            />
+            <span>{checkbox.label}</span>
+          </label>
+        )}
+        {onCreate && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              close();
+              onCreate();
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="size-3.5 shrink-0" />
+            {createLabel}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const renderProjectItem = (p: Project) => {
     const parentJob = p.jobId ? jobById.get(p.jobId) : undefined;
@@ -334,7 +381,7 @@ export function ThreadLinkPickers({
   return (
     <div className="rounded-lg border border-border/80 bg-muted/25 px-3 py-2">
       <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-        Linked in BuildTrack
+        Links
       </div>
       <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
         {/* Slot 1: Job */}
@@ -347,7 +394,7 @@ export function ThreadLinkPickers({
             {linkedJobs.map((l) => renderChip('jobs', l.recordId))}
             <Popover open={jobOpen} onOpenChange={setJobOpen}>
               <PopoverTrigger asChild>
-                {renderSlotTrigger(linkedJobs.length > 0, 'Link job', 'Link job')}
+                {renderSlotTrigger(linkedJobs.length > 0, 'Link or create job')}
               </PopoverTrigger>
               <PopoverContent className="w-80 p-0" align="start">
                 <Command>
@@ -409,18 +456,19 @@ export function ThreadLinkPickers({
                     )}
                   </CommandList>
                 </Command>
-                {completedJobs.length > 0 && (
-                  <div className="border-t border-border bg-muted/20 px-2.5 py-2">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={showCompletedJobs}
-                        onChange={(e) => setShowCompletedJobs(e.target.checked)}
-                      />
-                      <span>Show completed jobs ({completedJobs.length})</span>
-                    </label>
-                  </div>
-                )}
+                {renderPopoverFooter({
+                  checkbox:
+                    completedJobs.length > 0
+                      ? {
+                          checked: showCompletedJobs,
+                          onChange: setShowCompletedJobs,
+                          label: `Show completed (${completedJobs.length})`,
+                        }
+                      : undefined,
+                  createLabel: 'New job',
+                  onCreate: onCreateJob,
+                  close: () => setJobOpen(false),
+                })}
               </PopoverContent>
             </Popover>
           </div>
@@ -436,7 +484,7 @@ export function ThreadLinkPickers({
             {linkedProjects.map((l) => renderChip('projects', l.recordId))}
             <Popover open={projectOpen} onOpenChange={setProjectOpen}>
               <PopoverTrigger asChild>
-                {renderSlotTrigger(linkedProjects.length > 0, 'Link project', 'Link project')}
+                {renderSlotTrigger(linkedProjects.length > 0, 'Link or create project')}
               </PopoverTrigger>
               <PopoverContent className="w-80 p-0" align="start">
                 <Command>
@@ -472,18 +520,19 @@ export function ThreadLinkPickers({
                     )}
                   </CommandList>
                 </Command>
-                {closedProjects.length > 0 && (
-                  <div className="border-t border-border bg-muted/20 px-2.5 py-2">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={showClosedProjects}
-                        onChange={(e) => setShowClosedProjects(e.target.checked)}
-                      />
-                      <span>Show done &amp; archived ({closedProjects.length})</span>
-                    </label>
-                  </div>
-                )}
+                {renderPopoverFooter({
+                  checkbox:
+                    closedProjects.length > 0
+                      ? {
+                          checked: showClosedProjects,
+                          onChange: setShowClosedProjects,
+                          label: `Show done & archived (${closedProjects.length})`,
+                        }
+                      : undefined,
+                  createLabel: 'New project',
+                  onCreate: onCreateProject,
+                  close: () => setProjectOpen(false),
+                })}
               </PopoverContent>
             </Popover>
           </div>
@@ -499,7 +548,7 @@ export function ThreadLinkPickers({
             {linkedTasks.map((l) => renderChip('tasks', l.recordId))}
             <Popover open={taskOpen} onOpenChange={setTaskOpen}>
               <PopoverTrigger asChild>
-                {renderSlotTrigger(linkedTasks.length > 0, 'Link task', 'Link task')}
+                {renderSlotTrigger(linkedTasks.length > 0, 'Link or create task')}
               </PopoverTrigger>
               <PopoverContent className="w-80 p-0" align="start">
                 <Command>
@@ -533,18 +582,19 @@ export function ThreadLinkPickers({
                     )}
                   </CommandList>
                 </Command>
-                {completedTasks.length > 0 && (
-                  <div className="border-t border-border bg-muted/20 px-2.5 py-2">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={showCompletedTasks}
-                        onChange={(e) => setShowCompletedTasks(e.target.checked)}
-                      />
-                      <span>Show completed tasks ({completedTasks.length})</span>
-                    </label>
-                  </div>
-                )}
+                {renderPopoverFooter({
+                  checkbox:
+                    completedTasks.length > 0
+                      ? {
+                          checked: showCompletedTasks,
+                          onChange: setShowCompletedTasks,
+                          label: `Show completed (${completedTasks.length})`,
+                        }
+                      : undefined,
+                  createLabel: 'New task',
+                  onCreate: onCreateTask,
+                  close: () => setTaskOpen(false),
+                })}
               </PopoverContent>
             </Popover>
           </div>
@@ -560,7 +610,7 @@ export function ThreadLinkPickers({
             {linkedContacts.map((l) => renderChip(l.collection, l.recordId))}
             <Popover open={contactOpen} onOpenChange={setContactOpen}>
               <PopoverTrigger asChild>
-                {renderSlotTrigger(linkedContacts.length > 0, 'Link contact', 'Link contact')}
+                {renderSlotTrigger(linkedContacts.length > 0, 'Link or create contact')}
               </PopoverTrigger>
               <PopoverContent className="w-80 p-0" align="start">
                 <Command>
@@ -678,6 +728,11 @@ export function ThreadLinkPickers({
                     )}
                   </CommandList>
                 </Command>
+                {renderPopoverFooter({
+                  createLabel: 'New contact',
+                  onCreate: onCreateContact,
+                  close: () => setContactOpen(false),
+                })}
               </PopoverContent>
             </Popover>
           </div>
