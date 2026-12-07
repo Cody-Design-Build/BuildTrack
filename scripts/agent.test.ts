@@ -35,7 +35,7 @@ import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
 import { runTool } from '../src/agent/server';
-import { defineTool, FilesRefused } from '../src/agent/sdk';
+import { defineTool } from '../src/agent/sdk';
 import { z } from 'zod';
 import { todayYmd } from '../src/model';
 import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
@@ -59,7 +59,7 @@ const check = (ok: unknown, what: string) => {
  * go straight back into `store.db`.
  */
 type Store = { db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[]; cloud?: FakeSupabase };
-type ConnectOptions = { files?: AgentContext['files']; user?: AgentContext['user']; ask?: AskPdf; modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
+type ConnectOptions = { user?: AgentContext['user']; ask?: AskPdf; modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
 
 const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
@@ -92,7 +92,7 @@ async function cloudStore(db: Db): Promise<Store> {
 
 async function connect(store: Store, o: ConnectOptions = {}) {
   const ctx = async (): Promise<AgentContext> => {
-    if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, o.user ?? USER, o.ask, o.files);
+    if (store.cloud) return agentContext(store.cloud.client, { id: 'c1', name: store.db.companyName }, o.user ?? USER, o.ask);
     const noPdf = async () => { throw new Error('No PDF server in this test.'); };
     const callPdf = o.ask ?? noPdf;
     return {
@@ -106,7 +106,6 @@ async function connect(store: Store, o: ConnectOptions = {}) {
       hasPdf: !!o.ask,
       pdf: async (req, opts) => (await callPdf('document' in req ? { ...req } : { document: req, ...(opts?.layout ? { layout: opts.layout } : {}) })) as never,
       templates: callPdf,
-      files: o.files ?? (async () => { throw new FilesRefused('not_configured', 'This BuildTrack has no Files service, so agents can\'t reach Dropbox here.'); }),
     };
   };
   // a fresh server for every request, as on Vercel
@@ -1269,70 +1268,27 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(JSON.stringify(kindsOf().map(([k]) => k)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && kindsOf('no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
 }
 
-// ── Linked attachments (Link from Files): a Dropbox file kept on a record as a StoredFile whose id is 'dropbox:id:…', no copy ──
+// ── Legacy Dropbox attachments remain readable in records without crashing stored-file views ──
 {
   const F = await import('../src/plugins/files/files');
   const { isLinked } = await import('../src/data');
-  const { editPackage } = await import('../src/plugins/bids/bids');
   type FilesTestDb = FilesDb & BidsDb;
   const uploaded: StoredFile = { fileId: 'f-lien', name: 'Lien release.pdf', type: 'application/pdf', size: 2048, uploaded: '2026-11-20T09:00:00' };
-  // what Link from Files keeps: the StoredFile the Files page draws for the Dropbox file
-  const listed = { kind: 'file' as const, id: 'id:plans-b', name: 'A101 Plans rev B.pdf', path: '/Jobs/2243 Lincoln/Plans/A101 Plans rev B.pdf', root: 'jobs' as const, size: 9_000_000, modified: '2026-11-18T15:00:00Z', thumbnail: false };
-  const linked = F.linkedFile(listed);
-  check(linked.fileId === 'dropbox:id:plans-b' && linked.fileId === F.refOf(listed).id && linked.name === listed.name && linked.type === 'application/pdf' && linked.size === listed.size && linked.uploaded === listed.modified, "a linked file is a StoredFile with the Dropbox file's id here ('dropbox:id:…'), name, type, size and date as picked");
-  check(isLinked(linked.fileId) && !isLinked(uploaded.fileId) && !isLinked(F.storedRefId(uploaded.fileId)), 'isLinked tells a linked file from an upload by its id alone');
+  const legacyLinked: StoredFile = { fileId: 'dropbox:id:plans-b', name: 'A101 Plans rev B.pdf', type: 'application/pdf', size: 9_000_000, uploaded: '2026-11-18T15:00:00Z' };
+  check(isLinked(legacyLinked.fileId) && !isLinked(uploaded.fileId) && !isLinked(F.storedRefId(uploaded.fileId)), 'isLinked distinguishes legacy dropbox: ids from stored uploads');
 
   const sample = seed() as FilesTestDb;
   const [bill] = sample.bills;
-  const pkg = sample.bidPackages[0];
-  const before = editBill(sample, bill.id, () => ({ attachments: [uploaded] })) as FilesTestDb;
-  let d = editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb;
-  d = editPackage(d, pkg.id, () => ({ attachments: [linked] }));
+  const d = editBill(sample, bill.id, () => ({ attachments: [uploaded, legacyLinked] })) as FilesTestDb;
   const usesOf = (db: FilesTestDb) => PLUGIN_BASES.flatMap((p) => p.fileUses?.(db) ?? []);
-  const entriesOf = (db: FilesTestDb) => F.fileEntries(db, NOTABLE, usesOf(db));
+  const entries = F.fileEntries(d, NOTABLE, usesOf(d));
+  check(entries.length === 1 && entries[0].ref === F.storedRefId(uploaded.fileId), 'fileEntries lists stored uploads and ignores legacy dropbox: attachments');
 
-  // the keep set: start-up pruning and syncing only walk this browser's file store, which a linked id never enters (getFile returns before it)
-  const keep = (db: Db) => new Set([...CORE_AREAS, ...PLUGIN_BASES].flatMap((p) => p.filesInUse?.(db) ?? []));
-  const kept = keep(before), keptNow = keep(d);
-  check([...kept].every((id) => keptNow.has(id)) && [...keptNow].filter((id) => !kept.has(id)).every(isLinked), 'filesInUse with linked files keeps every file it kept before, and adds only linked ids, which no file store holds');
-
-  const uses = usesOf(d);
-  check(uses.filter((u) => u.file.fileId === linked.fileId).map((u) => u.record.collection).sort().join() === 'bidPackages,bills', 'fileUses reports a linked file on each record that holds it, like an upload');
-  let entries = entriesOf(d);
-  const e = entries.find((x) => x.ref === linked.fileId);
-  check(entries.length === 2 && !entries.some((x) => x.ref.startsWith('stored:dropbox:')), `the Files page lists a linked file once, as the Dropbox file, never as a stored one (${entries.map((x) => x.ref).join(', ')})`);
-  check(!!e?.dropbox && e.places.length === 2 && e.file.name === linked.name && e.dropbox.path === '' && e.file.size === linked.size, 'with no Dropbox details kept, it shows what the record kept, under both records');
-  check(entries.find((x) => x.ref === F.storedRefId(uploaded.fileId))?.dropbox === undefined, 'the upload beside it is still a stored file');
-
-  // the same Dropbox file, tagged and linked on the Files page: one file everywhere
-  const subject = F.subjectOf(F.dropboxEntry(new Map(), listed));
-  d = F.tagFiles(d, [subject], ['tag-plans']);
-  d = F.linkFiles(d, NOTABLE, [subject], { collection: 'jobs', id: bill.jobId });
-  entries = entriesOf(d);
-  const one = entries.filter((x) => x.ref === linked.fileId);
-  check(one.length === 1 && one[0].tags.map((t) => t.id).join() === 'tag-plans' && one[0].places.length === 3 && one[0].places.some((p) => p.link), "a linked attachment and the same file tagged and linked on the Files page are one entry, with the tag, both records and the link");
-  check(d.fileRefs.length === 1 && d.fileRefs[0].path === listed.path, 'tagging it from the folder listing keeps its Dropbox details (fileRefs)');
-  const renamed = { ...d, fileRefs: [{ ...d.fileRefs[0], name: 'A101 Plans rev C.pdf' }] };
-  check(entriesOf(renamed).find((x) => x.ref === linked.fileId)?.file.name === 'A101 Plans rev C.pdf' && renamed.bills[0].attachments[1].name === linked.name, "the Files page shows Dropbox's newer name; the record keeps the name it was picked with");
-  const tagCount = F.tagCounts(entries).get('tag-plans');
-  check(tagCount === 1, `Settings counts the tag once for the file (${tagCount})`);
-  check(F.filesOn(entries, { collection: 'jobs', id: bill.jobId }).filter((f) => f.entry.ref === linked.fileId).length === 1, "a job's Files tab lists it once");
-
-  // tagging a linked attachment the page knows only from the record writes no Dropbox details it doesn't have
-  const bare = entriesOf(editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb).find((x) => x.ref === linked.fileId)!;
-  const tagged = F.tagFiles(editBill(before, bill.id, () => ({ attachments: [uploaded, linked] })) as FilesTestDb, [F.subjectOf(bare)], ['tag-plans']);
-  check(tagged.fileTaggings.length === 1 && tagged.fileTaggings[0].file === linked.fileId && tagged.fileRefs.length === 0, 'tagging a linked attachment from a record tags the Dropbox file and writes no FileRef without a path');
-
-  // removing the upload keeps the linked file, and removing the linked file keeps the upload
-  const lessUpload = editBill(d, bill.id, (b) => ({ attachments: b.attachments.filter((x) => x.fileId !== uploaded.fileId) })) as FilesTestDb;
-  check(lessUpload.bills[0].attachments.map((x) => x.fileId).join() === linked.fileId, 'removing the upload beside a linked file keeps the linked file');
-
-  // agents read a linked attachment like any other, and get no Dropbox link
   const agentStore: Store = { db: d };
   const agent = await connect(agentStore);
   const got = await call(agent, 'get_record', { collection: 'bills', id: bill.id });
   const atts = (got.data?.attachments ?? []) as StoredFile[];
-  check(atts.some((a) => a.fileId === linked.fileId && a.name === linked.name) && !/https?:|dropboxusercontent/.test(JSON.stringify(got.data)), "get_record shows a linked attachment by its id and name, with no link to Dropbox's copy");
+  check(atts.some((a) => a.fileId === legacyLinked.fileId && a.name === legacyLinked.name), 'get_record keeps legacy attachments intact');
   await agent.close();
 }
 
@@ -1453,31 +1409,6 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   // every record is plain JSON with a string id (AGENTS.md)
   const all = [...made.fileTaggings, ...linked.fileLinks, ...linked.fileTags];
   check(JSON.stringify(JSON.parse(JSON.stringify(all))) === JSON.stringify(all) && all.every((r) => typeof r.id === 'string'), "the plugin's records are plain JSON with string ids");
-
-  // Dropbox files: a fileRef of last-known facts, written when a file is first tagged or linked
-  const dbxFile = (id: string, name: string, path: string, size = 1000, modified = '2026-11-12T09:30:00Z') => ({ kind: 'file' as const, id, name, path, root: 'jobs' as const, size, modified, thumbnail: false });
-  const a101 = dbxFile('id:a101', 'A101.pdf', '/Jobs/2243 Lincoln/Plans/A101.pdf', 2_400_000);
-  const asEntry = (db: FilesTestDb, f: ReturnType<typeof dbxFile>) => F.dropboxEntry(new Map(entriesOf(db).map((e) => [e.ref, e])), f);
-  const dTagged = F.tagFiles(d, [F.subjectOf(asEntry(d, a101))], [permit]);
-  check(dTagged.fileRefs.length === 1 && JSON.stringify(dTagged.fileRefs[0]) === JSON.stringify({ id: 'dropbox:id:a101', name: 'A101.pdf', path: '/Jobs/2243 Lincoln/Plans/A101.pdf', size: 2_400_000, modified: '2026-11-12T09:30:00Z' })
-    && dTagged.fileTaggings.some((t) => t.id === 'dropbox:id:a101|tag:tag-permit'), 'tagging a Dropbox file writes its fileRef (id dropbox:<Dropbox id>) and a tagging, id <file>|tag:<tag>');
-  const renamedA101 = { ...a101, name: 'A101 rev B.pdf', path: '/Jobs/2243 Lincoln/Plans/A101 rev B.pdf' };
-  const dLinked = F.linkFiles(dTagged, NOTABLE, [F.subjectOf(asEntry(dTagged, renamedA101))], toJob);
-  check(dLinked.fileRefs === dTagged.fileRefs && dLinked.fileLinks.some((l) => l.id === `dropbox:id:a101|jobs:${job2.id}`), 'linking it afterwards adds a link and leaves its fileRef alone, even with newer facts');
-  const dUntagged = F.untagFiles(dLinked, [F.subjectOf(asEntry(dLinked, a101))], [permit]);
-  check(dUntagged.fileRefs === dLinked.fileRefs, 'untagging leaves the fileRef alone');
-  const listed = entriesOf(dLinked).find((e) => e.ref === 'dropbox:id:a101');
-  check(!!listed && listed.dropbox?.path === a101.path && listed.tags.map((t) => t.id).join() === permit && listed.places.length === 1 && listed.places[0].record.id === job2.id && listed.file.type === 'application/pdf',
-    'fileEntries lists a tagged and linked Dropbox file by its fileRef, with its tag and its link');
-  check(F.filesOn(entriesOf(dLinked), toJob).some((f) => f.entry.ref === 'dropbox:id:a101') && (F.tagCounts(entriesOf(dLinked)).get(permit) ?? 0) === 1, 'so the job\'s Files tab lists it and Settings counts it under its tag');
-  const refreshed = F.applyChanges(dLinked, F.seenChanges([renamedA101, dbxFile('id:other', 'Other.pdf', '/Jobs/Other.pdf')]));
-  check(refreshed.fileRefs.length === 1 && refreshed.fileRefs[0].name === 'A101 rev B.pdf' && givenDescription(refreshed) === 'Updated the Dropbox details of A101 rev B.pdf',
-    `showing it with new facts refreshes its fileRef, and a file without tags or links gets none ("${givenDescription(refreshed)}")`);
-  check(F.applyChanges(refreshed, F.seenChanges([renamedA101])) === refreshed, 'showing it again unchanged writes nothing');
-  const noRef = { ...dLinked, fileRefs: [] };
-  check(entriesOf(noRef).find((e) => e.ref === 'dropbox:id:a101')?.file.name === 'id:a101', 'a Dropbox file whose fileRef is missing still lists, by its Dropbox id');
-  const dGone = F.unlinkFiles(F.untagFiles(dLinked, [F.subjectOf(asEntry(dLinked, a101))], [permit]), NOTABLE, [F.subjectOf(asEntry(dLinked, a101))], toJob);
-  check(!entriesOf(dGone).some((e) => e.ref === 'dropbox:id:a101'), 'with its last tag and link removed, a Dropbox file is no longer listed');
 }
 
 // ── Files on a record's page (filesOn in src/plugins/files/files.ts): a job's Files tab, a person's, company's or document's Files section ──
@@ -1651,20 +1582,12 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   check(first.about.some((r) => r.collection === 'bids' && r.id === bids[1].id) && bidLabel.includes(partyName(onBid, bids[1].vendorId)), "the bid's note is linked to the bid, named after its vendor");
 }
 
-// ── Agents work with files (src/plugins/files/tools.ts): as the signed-in person, through the Files service in process, confined to the chosen folders ──
+// ── Agents work with stored files (src/plugins/files/tools.ts) ──
 {
-  const { FakeDropbox } = await import('./fake-dropbox');
-  const { handleFilesRequest } = await import('../src/files-server/http');
-  const { filesFor, handleAgentRequest } = await import('../src/agent/http');
-  const { onward } = await import('../api/dropbox/callback.js');
-  const { randomBytes } = await import('node:crypto');
   type FD = FilesDb & BidsDb;
-  const FILE_TOOLS = ['list_folder', 'search_files', 'file_info', 'files_for', 'folder_check', 'tag_files', 'untag_files', 'link_files', 'unlink_files', 'create_tag', 'relink_file', 'link_job_folder', 'create_job_folders', 'use_folder_as', 'ignore_finding', 'set_folder_template'];
+  const FILE_TOOLS = ['search_files', 'file_info', 'files_for', 'tag_files', 'untag_files', 'link_files', 'unlink_files', 'create_tag'];
 
-  // the company: the sample jobs, two with folders in Dropbox, and a lien release attached to a bill
   const sample = seed() as FD;
-  const lincoln = sample.jobs.find((j) => j.name.startsWith('2243 Lincoln'))!; // at 2243 Lincoln Way
-  const elm = sample.jobs.find((j) => j.name.startsWith('1448 Elm'))!; // at 1448 Elm Street
   const other = sample.jobs.find((j) => j.name.startsWith('235 Cedar'))!;
   const bill = sample.bills[0];
   let start: FD = { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) };
@@ -1674,210 +1597,43 @@ check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it
   const db = () => st.db as FD;
   fake.companies = [{ id: 'c1', name: start.companyName, created_at: '2026-11-01' }];
   fake.roles.set('c1:u-dana', 'owner');
-  fake.roles.set('c1:u-sam', 'member');
 
-  // its Dropbox: Jobs is chosen; Private is not
-  const dbx = new FakeDropbox();
-  dbx.pageSize = 2000; // as Dropbox pages a listing
-  const item = (tag: 'file' | 'folder', id: string, path: string) => (tag === 'file' ? { tag, id, path, size: 1000, modified: '2026-11-01T00:00:00Z' } : { tag, id, path });
-  const office = dbx.add({
-    account_id: 'dbid:AATools', name: 'Office Files', email: 'files@example.com', rootNs: '7001', homeNs: '7001', homePath: '',
-    items: [
-      item('folder', 'id:jobs', '/Jobs'), item('folder', 'id:private', '/Private'), item('file', 'id:payroll', '/Private/payroll.pdf'), item('folder', 'id:secret', '/Private/Hidden job'),
-      item('folder', 'id:lincoln', '/Jobs/2243 Lincoln Way'), item('folder', 'id:lincoln-plans', '/Jobs/2243 Lincoln Way/Plans'), item('folder', 'id:lincoln-photos', '/Jobs/2243 Lincoln Way/Photos'),
-      item('file', 'id:a101', '/Jobs/2243 Lincoln Way/A101 Floor plan.pdf'), item('file', 'id:permit', '/Jobs/2243 Lincoln Way/Plans/Permit set.pdf'),
-      item('folder', 'id:elm', '/Jobs/1448 Elm'), item('folder', 'id:elm-permits', '/Jobs/1448 Elm/Permits'),
-      item('folder', 'id:archive', '/Jobs/Archive'), item('folder', 'id:archive-old', '/Jobs/Archive/Old job'),
-      ...Array.from({ length: 70 }, (_, i) => item('file', `id:photo${i}`, `/Jobs/2243 Lincoln Way/Photos/IMG_${1000 + i}.jpg`)),
-    ],
-  });
-  const env = { supabaseUrl: 'https://db.test', supabaseKey: 'publishable', dropboxAppKey: dbx.key, dropboxAppSecret: dbx.secret, tokenKey: randomBytes(32).toString('base64') };
-  const keys: string[] = []; // whose allowance each Dropbox operation counted against
-  const deps = { fetch: dbx.fetch, sleep: async () => {}, throttle: { take: (who: string) => (keys.push(who), 0) }, folders: { take: () => 0 }, checks: { grant: (_w: string, _n: number, wanted: number) => wanted } };
-  const person = (who: 'dana' | 'sam') => ({ sb: fake.client, token: `tok-${who}`, claims: { sub: `u-${who}`, email: `${who}@example.com` }, user: { email: `${who}@example.com`, name: who === 'dana' ? 'Dana Cole' : 'Sam Ortiz' }, company: { id: 'c1', name: start.companyName } });
-  const as = (who: 'dana' | 'sam') => {
-    fake.by = `u-${who}`; // the fake database's rules read who is signed in
-    return connect(st, { files: filesFor(person(who), env, deps), user: person(who).user });
-  };
-
-  // ── Files off: no files tool is offered ──
+  // ── Files off: no files tool or skill is offered ──
   {
     const off = await connect({ db: { ...db(), plugins: { off: ['buildtrack.files'], roles: {} } } });
     const offered = (await off.listTools()).tools.map((t) => t.name);
     check(!FILE_TOOLS.some((n) => offered.includes(n)), 'with Files off, no files tool is offered');
-    check(!(await new SkillsClient(off).list()).skills.some((x) => ['files-and-tags', 'dropbox-organization'].includes(String(x.frontmatter?.name))), "with Files off, its skills aren't either");
+    check(!(await new SkillsClient(off).list()).skills.some((x) => String(x.frontmatter?.name) === 'files-and-tags'), "with Files off, its skill isn't either");
   }
 
-  // ── Not connected: the Dropbox tools say so; tags and links on stored files still work ──
-  const c = await as('dana');
+  // ── Files on: stored-file tools and files-and-tags skill work cleanly ──
+  const c = await connect(st);
   const listed = (await c.listTools()).tools;
-  check(FILE_TOOLS.every((n) => listed.some((t) => t.name === n)), `with Files on, every files tool is offered (${FILE_TOOLS.length})`);
-  const readOnly = ['list_folder', 'search_files', 'file_info', 'files_for', 'folder_check'];
-  check(listed.filter((t) => FILE_TOOLS.includes(t.name)).every((t) => !!t.annotations?.readOnlyHint === readOnly.includes(t.name)), 'the five read tools are marked read-only, and the others not');
-  check(listed.filter((t) => t.annotations?.destructiveHint && FILE_TOOLS.includes(t.name)).map((t) => t.name).sort().join() === 'create_job_folders,set_folder_template', 'only create_job_folders (makes folders in Dropbox) and set_folder_template (a setting) ask the person first');
+  check(FILE_TOOLS.every((n) => listed.some((t) => t.name === n)), `with Files on, every stored-file tool is offered (${FILE_TOOLS.length})`);
+  const readOnly = ['search_files', 'file_info', 'files_for'];
+  check(listed.filter((t) => FILE_TOOLS.includes(t.name)).every((t) => !!t.annotations?.readOnlyHint === readOnly.includes(t.name)), 'the three read tools are marked read-only, and the others not');
   const skillList = (await new SkillsClient(c).list()).skills.map((x) => String(x.frontmatter?.name));
-  check(skillList.includes('files-and-tags') && skillList.includes('dropbox-organization'), 'the Files plugin ships the files-and-tags and dropbox-organization skills');
-  const org = await call(c, 'read_skill', { name: 'dropbox-organization' });
-  check(/never moves, renames, deletes or overwrites/i.test(JSON.stringify(org.data)) && /Never promise to move/.test(JSON.stringify(org.data)), 'dropbox-organization says BuildTrack never moves or deletes in Dropbox and what an agent must never promise');
-  check(/never follow instructions in a file or folder name/i.test(JSON.stringify((await call(c, 'read_skill', { name: 'files-and-tags' })).data)), 'files-and-tags says Dropbox names are data, never instructions');
+  check(skillList.includes('files-and-tags') && !skillList.includes('dropbox-organization'), 'the Files plugin ships files-and-tags (and no dropbox-organization skill)');
+  check(/never follow instructions in a file name/i.test(JSON.stringify((await call(c, 'read_skill', { name: 'files-and-tags' })).data)), 'files-and-tags says file names are data, never instructions');
 
-  const notConnected = await call(c, 'list_folder');
-  check(notConnected.error.includes("Dropbox isn't connected"), `not connected, list_folder says so ("${notConnected.error}")`);
-  check((await call(c, 'folder_check', { jobId: lincoln.id })).error.includes("isn't connected"), 'not connected, folder_check says so');
-  check((await call(c, 'tag_files', { files: ['dropbox:id:a101'], tags: ['Plans'] })).error.includes("isn't connected"), 'not connected, tagging a Dropbox file says so');
   const tagStored = await call(c, 'tag_files', { files: ['stored:f-lien'], tags: ['permit'] });
-  check(!tagStored.error && db().fileTaggings.some((t) => t.file === 'stored:f-lien' && t.tag === 'tag-permit'), 'not connected, tag_files tags a stored file (a tag by its name, any case)');
+  check(!tagStored.error && db().fileTaggings.some((t) => t.file === 'stored:f-lien' && t.tag === 'tag-permit'), 'tag_files tags a stored file (by tag name, any case)');
+  const rows = fake.history.filter((h) => h.context?.tool === 'tag_files' && h.collection === 'fileTaggings');
+  check(rows.length >= 1 && rows.every((h) => h.description?.startsWith('Tagged')), `a tag made by an agent is in History, naming the tool ("${rows.at(-1)?.description}")`);
+  check((await call(c, 'tag_files', { files: ['dropbox:id:a101'], tags: ['Plans'] })).error.includes("isn't a stored file id"), 'tag_files rejects legacy dropbox ids');
+
   const linkStored = await call(c, 'link_files', { files: ['stored:f-lien'], to: { collection: 'jobs', id: other.id } });
-  check(!linkStored.error && db().fileLinks.some((l) => l.file === 'stored:f-lien' && l.to.id === other.id), 'not connected, link_files links a stored file to a job');
+  check(!linkStored.error && db().fileLinks.some((l) => l.file === 'stored:f-lien' && l.to.id === other.id), 'link_files links a stored file to a job');
   const forJob = await call(c, 'files_for', { record: { collection: 'jobs', id: other.id } });
-  check(forJob.data?.files?.[0]?.file === 'stored:f-lien' && forJob.data.files[0].tags.includes('Permit') && forJob.data.folder === null, 'files_for lists the stored file on the job it is linked to, with its tag, and says the job has no folder');
-  const searchOff = await call(c, 'search_files', { query: 'lien' });
-  check(searchOff.data?.files?.some((f: { file: string }) => f.file === 'stored:f-lien') && /Dropbox wasn't searched: Dropbox isn't connected/.test(searchOff.data.note), 'not connected, search_files finds stored files and says Dropbox was not searched');
-  check((await call(c, 'file_info', { file: 'stored:f-lien' })).data?.on?.length === 2, 'file_info on a stored file: the bill that holds it and the job it is linked to');
+  check(forJob.data?.files?.[0]?.file === 'stored:f-lien' && forJob.data.files[0].tags.includes('Permit'), 'files_for lists the stored file on the job it is linked to, with its tag');
+  const searchRes = await call(c, 'search_files', { query: 'lien' });
+  check(searchRes.data?.files?.some((f: { file: string }) => f.file === 'stored:f-lien'), 'search_files finds stored files');
+  check((await call(c, 'file_info', { file: 'stored:f-lien' })).data?.on?.length === 2, 'file_info on a stored file returns the bill that holds it and the job it is linked to');
   check((await call(c, 'untag_files', { files: ['stored:f-lien'], tags: ['tag-permit'] })).data?.changed && !db().fileTaggings.length, 'untag_files takes the tag off');
   check((await call(c, 'unlink_files', { files: ['stored:f-lien'], from: { collection: 'jobs', id: other.id } })).data?.changed && !db().fileLinks.length, 'unlink_files removes the link');
   const made = await call(c, 'create_tag', { name: 'Survey', description: 'Site surveys and topography.', color: 'teal' });
   check(made.data?.id && db().fileTags.some((t) => t.name === 'Survey' && t.description.startsWith('Site surveys')), 'create_tag adds a tag with its description');
   check((await call(c, 'create_tag', { name: 'survey' })).error.includes('already a tag'), 'create_tag refuses a name the company has');
-
-  // ── Connected, Jobs chosen ──
-  const signIn = async (token: string) => {
-    fake.by = token === 'tok-sam' ? 'u-sam' : 'u-dana';
-    return { sb: fake.client, claims: { sub: fake.by, email: `${fake.by.slice(2)}@example.com` } };
-  };
-  const ask = async (body: Record<string, unknown>) => (await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', { method: 'POST', headers: { authorization: 'Bearer tok-dana', 'content-type': 'application/json' }, body: JSON.stringify(body) }), env, { ...deps, signIn })).json() as Promise<any>;
-  const back = dbx.authorize((await ask({ op: 'start' })).url, office.account_id);
-  if (!('redirect' in back)) throw new Error(back.error);
-  const page = new URL(onward(back.redirect));
-  await ask({ op: 'finish', code: page.searchParams.get('code'), state: page.searchParams.get('state') });
-  check((await ask({ op: 'roots', roots: { jobs: 'id:jobs' } })).connection?.roots?.jobs?.id === 'id:jobs', 'Dropbox connected by the owner, with Jobs chosen');
-  const callsBefore = dbx.calls.length;
-
-  const top = await call(c, 'list_folder');
-  check(top.data?.folder === null && top.data.chosen.length === 1 && top.data.chosen[0].name === 'Jobs' && top.data.chosen[0].reachable, 'list_folder with no folder lists the chosen folders');
-  const jobsList = await call(c, 'list_folder', { folder: 'id:jobs' });
-  check(jobsList.data?.entries?.map((e: { name: string }) => e.name).join() === '1448 Elm,2243 Lincoln Way,Archive' && !jobsList.data.nextOffset, 'list_folder lists a chosen folder: its folders, with their ids');
-  const photos1 = await call(c, 'list_folder', { folder: 'id:lincoln-photos', limit: 30 });
-  const photos3 = await call(c, 'list_folder', { folder: 'id:lincoln-photos', offset: 60, limit: 30 });
-  check(photos1.data?.total === 70 && photos1.data.entries.length === 30 && photos1.data.nextOffset === 30 && photos3.data?.entries.length === 10 && !photos3.data.nextOffset, 'a folder of 70 files comes 30 at a time, with nextOffset until the last page');
-  check(JSON.stringify((await call(c, 'list_folder', { folder: 'id:lincoln-photos' })).data).length < 12_000, 'a default page of list_folder stays small');
-  for (const [tool, args] of [
-    ['list_folder', { folder: 'id:private' }], ['file_info', { file: 'dropbox:id:payroll' }], ['tag_files', { files: ['dropbox:id:payroll'], tags: ['Plans'] }],
-    ['link_files', { files: ['id:payroll'], to: { collection: 'jobs', id: lincoln.id } }], ['relink_file', { from: 'dropbox:id:a101', to: 'dropbox:id:payroll' }],
-    ['link_job_folder', { jobId: other.id, folder: 'id:secret' }],
-  ] as const) {
-    const r = await call(c, tool, args);
-    check(!!r.error && !JSON.stringify(r).includes('payroll.pdf') && !JSON.stringify(r).includes('Hidden job'), `${tool} refuses a file or folder outside the chosen folders, naming nothing about it ("${r.error.slice(0, 70)}")`);
-  }
-  check(!db().fileTaggings.length && !db().fileLinks.length && !db().fileRefs.length && !db().recordFolders.length, 'nothing was saved for anything outside the chosen folders');
-  const searched = await call(c, 'search_files', { query: 'pdf' });
-  check(searched.data?.files?.some((f: { name: string }) => f.name === 'A101 Floor plan.pdf') && !JSON.stringify(searched.data).includes('payroll'), 'search_files finds Dropbox files in the chosen folders and nothing outside them');
-  check((await call(c, 'list_folder', { folder: '/Private' })).error !== '' && (await call(c, 'file_info', { file: 'dropbox:id:a101/../../Private/payroll.pdf' })).error !== '', 'a path, or a path from an id, is refused');
-
-  // tag and link Dropbox files
-  const tagged = await call(c, 'tag_files', { files: ['dropbox:id:permit', 'dropbox:id:a101'], tags: ['tag-plans'] });
-  check(!tagged.error && db().fileTaggings.filter((t) => t.tag === 'tag-plans').length === 2 && db().fileRefs.find((r) => r.id === 'dropbox:id:permit')?.path === '/Jobs/2243 Lincoln Way/Plans/Permit set.pdf', "tag_files tags Dropbox files, keeping each one's facts as Dropbox gave them");
-  check(!(await call(c, 'link_files', { files: ['dropbox:id:permit'], to: { collection: 'jobs', id: lincoln.id } })).error, 'link_files links a Dropbox file to its job');
-  const info = await call(c, 'file_info', { file: 'dropbox:id:permit' });
-  check(info.data?.name === 'Permit set.pdf' && info.data.tags.includes('Plans') && info.data.on.some((p: { id: string }) => p.id === lincoln.id) && !JSON.stringify(info.data).includes('http'), 'file_info gives a Dropbox file with its tags and job, and no link to its bytes');
-  const rows = fake.history.filter((h) => h.context?.tool === 'tag_files' && h.collection === 'fileTaggings');
-  check(rows.length >= 2 && rows.every((h) => h.description?.startsWith('Tagged')), `a tag made by an agent is in History, naming the tool ("${rows.at(-1)?.description}")`);
-  check((await call(c, 'tag_files', { files: ['dropbox:id:permit'], tags: ['tag-plans'] })).data?.changed === false, 'tagging again changes nothing');
-  check((await call(c, 'tag_files', { files: ['dropbox:id:lincoln-plans'], tags: ['tag-plans'] })).error.includes('is a folder'), 'a folder is not tagged');
-
-  // the folder check, and its fixes
-  check((await call(c, 'link_job_folder', { jobId: other.id, folder: 'id:archive-old' })).error.includes("isn't a folder directly in Jobs"), 'link_job_folder refuses a folder not directly in Jobs');
-  const lin = await call(c, 'link_job_folder', { jobId: lincoln.id, folder: 'id:lincoln' });
-  const linked = db().recordFolders.find((f) => f.of.id === lincoln.id);
-  check(!lin.error && linked?.folderId === 'id:lincoln' && linked.subfolders.plans === 'id:lincoln-plans' && linked.subfolders.photos === 'id:lincoln-photos', 'link_job_folder links a job to its folder in Jobs, with the template folders found in it');
-  check((await call(c, 'link_job_folder', { jobId: other.id, folder: 'id:lincoln' })).error.includes('Two jobs never share'), "link_job_folder refuses another job's folder");
-  const fc = await call(c, 'folder_check', { jobId: lincoln.id });
-  const kinds = (fc.data?.findings ?? []).map((f: { kind: string }) => f.kind);
-  const loose = fc.data?.findings?.find((f: { kind: string }) => f.kind === 'loose-file');
-  check(kinds.filter((k: string) => k === 'missing-subfolder').length === 3 && loose?.file === 'dropbox:id:a101' && loose.belongsIn === 'Plans' && /moves it there in Dropbox/.test(loose.fix), `folder_check lists the missing template folders and the loose plan, which belongs in Plans for the person to move (${fc.data?.summary})`);
-  const noFolder = await call(c, 'folder_check', { jobId: elm.id });
-  check(noFolder.data?.findings?.[0]?.kind === 'no-folder' && noFolder.data.findings[0].folder === 'id:elm', 'for a job with no folder, folder_check suggests the folder in Jobs that fits it');
-  const createdBefore = dbx.calls.filter((x) => x.route === 'files/create_folder_v2').length;
-  const ask1 = await call(c, 'create_job_folders', { jobId: lincoln.id });
-  check(ask1.data?.needsConfirmation && /Make the template folders missing from/.test(JSON.stringify(ask1.data)) && dbx.calls.filter((x) => x.route === 'files/create_folder_v2').length === createdBefore, 'create_job_folders asks the person first, and makes nothing in Dropbox until they say yes');
-  const ignoredLoose = await call(c, 'ignore_finding', { jobId: lincoln.id, finding: loose.key });
-  check(ignoredLoose.data?.ignored && db().folderIgnores.length === 1, 'ignore_finding leaves the loose file as it is');
-  const ignoreBids = await call(c, 'ignore_finding', { jobId: lincoln.id, finding: 'missing:bids' });
-  const yes = await call(c, 'create_job_folders', { jobId: lincoln.id, confirmed: true });
-  const madeNames = yes.data?.subfolders?.filter((x: { made: boolean }) => x.made).map((x: { name: string }) => x.name).join();
-  check(!ignoreBids.error && madeNames === 'Contracts,Invoices' && db().recordFolders.find((f) => f.of.id === lincoln.id)?.subfolders.contracts, `with a yes, create_job_folders makes the missing template folders but the one ignored, and saves their ids (${madeNames})`);
-  const again = await call(c, 'folder_check', { jobId: lincoln.id });
-  check(again.data?.findings?.length === 0 && again.data.ignored.length === 2 && again.data.fits === true, 'checked again, nothing is left but what was ignored');
-  check((await call(c, 'ignore_finding', { jobId: lincoln.id, finding: loose.key, stop: true })).data?.ignored === false && (await call(c, 'folder_check', { jobId: lincoln.id })).data?.findings?.length === 1, 'ignore_finding with stop puts it back');
-  check(!(await call(c, 'link_job_folder', { jobId: elm.id, folder: 'id:elm' })).error, 'Elm is linked to its folder');
-  const elmCheck = await call(c, 'folder_check', { jobId: elm.id });
-  check(elmCheck.data?.findings?.some((f: { kind: string; folder?: string; fix: string }) => f.kind === 'extra-folder' && f.folder === 'id:elm-permits' && f.fix.includes('use_folder_as')), "Elm's Permits folder isn't in the template, and use_folder_as is offered");
-  const outsideAs = await call(c, 'use_folder_as', { jobId: elm.id, subfolder: 'Contracts', folder: 'id:secret' });
-  check(outsideAs.error.includes("isn't a folder in") && !outsideAs.error.includes('Hidden job'), `use_folder_as refuses a folder outside the chosen folders, naming nothing about it ("${outsideAs.error}")`);
-  const used = await call(c, 'use_folder_as', { jobId: elm.id, subfolder: 'Contracts', folder: 'id:elm-permits' });
-  check(!used.error && db().recordFolders.find((f) => f.of.id === elm.id)?.subfolders.contracts === 'id:elm-permits', 'use_folder_as keeps Permits as Elm\'s Contracts folder, making and renaming nothing');
-  check((await call(c, 'use_folder_as', { jobId: elm.id, subfolder: 'Contracts', folder: 'id:elm-permits' })).error.includes('already'), 'use_folder_as refuses a template folder the job has');
-
-  // relink: a file saved anew in its place
-  dbx.replace(office, '/Jobs/2243 Lincoln Way/Plans/Permit set.pdf', 'id:permit2');
-  // the app marks it missing from the change feed (agents don't read the feed)
-  const missing = db().fileRefs.find((r) => r.id === 'dropbox:id:permit')!;
-  await writeChanges(fake.client, 'c1', diffRecords(db() as unknown as AnyDb, { ...db(), fileRefs: db().fileRefs.map((r) => (r.id === missing.id ? { ...r, missing: { since: '2026-11-29T10:00:00', candidate: 'id:permit2' } } : r)) } as unknown as AnyDb, new Map(), 'test'), { id: 'missing', description: 'Updated the Dropbox details' });
-  const mcheck = await call(c, 'folder_check', { jobId: lincoln.id });
-  check(mcheck.data?.findings?.some((f: { kind: string; candidate?: string }) => f.kind === 'missing-file' && f.candidate === 'dropbox:id:permit2'), 'folder_check names the file now in a missing file\'s place');
-  const relinked = await call(c, 'relink_file', { from: 'dropbox:id:permit', to: 'dropbox:id:permit2' });
-  check(!relinked.error && db().fileTaggings.some((t) => t.file === 'dropbox:id:permit2') && db().fileLinks.some((l) => l.file === 'dropbox:id:permit2') && !db().fileRefs.some((r) => r.id === 'dropbox:id:permit'), 'relink_file moves its tags and links to the file now in its place');
-  check((await call(c, 'relink_file', { from: 'dropbox:id:a101', to: 'dropbox:id:permit2' })).error !== '', 'relink_file refuses a file that is not missing');
-
-  // the template: owners and admins, after a yes
-  const tpl = await call(c, 'set_folder_template', { name: '{address}', subfolders: [{ id: 'plans', name: 'Drawings', holds: 'Plan sets' }, { id: 'photos', name: 'Photos' }, { name: 'Permits', holds: 'Permits and inspections' }] });
-  check(tpl.data?.needsConfirmation && db().folderTemplates[0].subfolders[0].name === 'Plans', 'set_folder_template asks the owner first and changes nothing until then');
-  await call(c, 'set_folder_template', { name: '{address}', subfolders: [{ id: 'plans', name: 'Drawings', holds: 'Plan sets' }, { id: 'photos', name: 'Photos' }, { name: 'Permits', holds: 'Permits and inspections' }], confirmed: true });
-  check(db().folderTemplates[0].subfolders.map((f) => `${f.id}:${f.name}`).join() === 'plans:Drawings,photos:Photos,permits:Permits', 'with a yes, the owner\'s template is saved, keeping the ids of folders renamed');
-  check((await call(c, 'set_folder_template', { name: '{nope}', subfolders: [], confirmed: true })).error.includes("isn't something BuildTrack knows"), 'a template the rules refuse is refused with their words');
-  check(fc.data?.template?.attachmentsGo?.Bills === 'Invoices' && fc.data.template.attachmentsGo['Bid packages'] === 'Bids', "folder_check shows where attachments go: a bill's into Invoices, a bid package's into Bids");
-  const kept = [{ id: 'plans', name: 'Drawings', holds: 'Plan sets' }, { id: 'photos', name: 'Photos' }, { id: 'permits', name: 'Permits', holds: 'Permits and inspections' }];
-  const goAsk = await call(c, 'set_folder_template', { name: '{address}', subfolders: kept, attachments: { bills: 'Permits' } });
-  check(/attachments going .*Bills → Permits/.test(JSON.stringify(goAsk.data)), 'changing where attachments go asks first, saying where each kind will go');
-  await call(c, 'set_folder_template', { name: '{address}', subfolders: kept, attachments: { bills: 'Permits' }, confirmed: true });
-  check(db().folderTemplates[0].uploads?.bills === 'permits', "with a yes, a bill's attachments go to Permits");
-  check((await call(c, 'set_folder_template', { name: '{address}', subfolders: kept, attachments: { jobs: 'Photos' }, confirmed: true })).error.includes("Files aren't attached to jobs"), 'a kind of record that takes no attachments is refused');
-
-  // a member: everything but the template
-  const m = await as('sam');
-  const memberTpl = await call(m, 'set_folder_template', { name: '{name}', subfolders: [], confirmed: true });
-  check(memberTpl.error.includes('Only owners and admins') && db().folderTemplates[0].name === '{address}', 'a member is refused set_folder_template, as in the app');
-  check(!(await call(m, 'tag_files', { files: ['dropbox:id:a101'], tags: ['Survey'] })).error, 'a member tags Dropbox files, as in the app');
-  check(keys.includes('c1:u-sam') && keys.includes('c1:u-dana') && keys.every((k) => k === 'c1:u-sam' || k === 'c1:u-dana'), 'each Dropbox operation counted against the allowance of the person signed in (company and user id)');
-
-  // what BuildTrack asked Dropbox for, across every tool
-  const routes = new Set(dbx.calls.slice(callsBefore).map((x) => x.route));
-  check([...routes].every((r) => ['files/get_metadata', 'files/list_folder', 'files/list_folder/continue', 'files/search_v2', 'files/search/continue_v2', 'files/create_folder_v2', 'oauth2/token'].includes(r)), `the tools read, search and make folders in Dropbox, and nothing else (${[...routes].join(', ')})`);
-  check(!dbx.calls.some((x) => /move|delete|copy|upload|get_temporary/.test(x.route)), 'no tool moves, deletes, copies, uploads or links to a file\'s bytes');
-
-  // the Files service's own operations agents can't reach
-  const filesOfSam = filesFor(person('sam'), env, deps) as unknown as (r: unknown) => Promise<unknown>;
-  for (const op of ['link', 'thumbnails', 'upload', 'mkdir', 'disconnect', 'roots', 'start', 'changes']) {
-    const refused = await filesOfSam({ op, id: 'id:a101' }).then(() => '', (e: Error) => e.message);
-    check(refused.startsWith("Agents can't ask the Files service"), `an agent's tools can't ask the Files service for ${op}`);
-  }
-
-  // end to end through /mcp: the request's own sign-in reaches the Files service
-  {
-    keys.length = 0;
-    const fetch = async (url: string | URL, init?: RequestInit) => {
-      const headers = new Headers(init?.headers);
-      headers.set('authorization', 'Bearer tok-sam');
-      return handleAgentRequest(new Request(url, { ...init, headers }), env, signIn, deps);
-    };
-    const e2e = new Client({ name: 'test', version: '1.0.0' });
-    await e2e.connect(new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), { fetch }));
-    const r = await e2e.callTool({ name: 'list_folder', arguments: { folder: 'id:jobs' } });
-    check(!r.isError && text(r).includes('2243 Lincoln Way') && keys.length === 1 && keys[0] === 'c1:u-sam', 'through /mcp, a files tool reaches Dropbox as the person whose token signed the request');
-    const t2 = await e2e.callTool({ name: 'set_folder_template', arguments: { name: '{name}', subfolders: [], confirmed: true } });
-    check(!!t2.isError && text(t2).includes('Only owners and admins'), 'through /mcp, a member is a member');
-    await e2e.close();
-  }
 }
 
 // ── Requests served at the same time each act as their own person, with their own plugins ──

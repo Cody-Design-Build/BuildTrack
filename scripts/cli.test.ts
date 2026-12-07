@@ -28,7 +28,7 @@ const credsFile = join(home, 'buildtrack/credentials.json');
 const browser = join(home, 'browser.mjs');
 writeFileSync(browser, "const r = await fetch(process.argv[2], { redirect: 'manual' }); await fetch(r.headers.get('location'));\n");
 
-const server = spawn(process.execPath, ['scripts/agent-dev.mjs', '--port', '0', '--dropbox'], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CHROME_PATH: CHROME } });
+const server = spawn(process.execPath, ['scripts/agent-dev.mjs', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, CHROME_PATH: CHROME } });
 const app = await new Promise<string>((ok, fail) => {
   server.stdout.on('data', (d: Buffer) => {
     const m = String(d).match(/ready (http:\/\/127\.0\.0\.1:\d+)/);
@@ -341,35 +341,22 @@ check(activated.code === 0 && activated.stdout.includes(`Version ${v1?.version} 
 check(!runs.some((r) => /\/object\/sign\/|token=/.test(r.stdout + r.stderr)), 'no command prints a signed link');
 
 // ---------- files ----------
-for (const sub of ['ls', 'tag', 'link', 'check']) {
+for (const sub of ['tag', 'link']) {
   const h = await cli(['files', sub, '--help']);
   check(h.code === 0 && h.stdout.includes('buildtrack files'), `files ${sub} --help exits 0`);
 }
-const chosen = await cli(['files', 'ls', '--json']);
-check(chosen.code === 0 && JSON.parse(chosen.stdout).chosen?.[0]?.name === 'Jobs', 'files ls with no arg lists the chosen Dropbox folders');
-const byJob = await cli(['files', 'ls', '2243']);
-check(byJob.code === 0 && byJob.stdout.includes('A101 Floor plan.pdf') && byJob.stdout.includes('Plans/'), 'files ls 2243 lists the 2243 Lincoln job folder');
-const byPath = await cli(['files', 'ls', '/Jobs/2243 Lincoln Way/Plans', '--json']);
-const planEntries = byPath.code === 0 ? (JSON.parse(byPath.stdout) as { entries?: { name: string; file?: string }[] }).entries ?? [] : [];
-check(planEntries.some((e) => e.name === 'Permit set.pdf' && e.file === 'dropbox:id:permit'), 'files ls /Jobs/2243 Lincoln Way/Plans resolves the path and lists its files');
-const outside = await cli(['files', 'ls', '/Private']);
-check(outside.code === 1 && !outside.stdout.includes('payroll') && !outside.stderr.includes('payroll'), 'files ls refuses a path outside the chosen folders and leaks nothing');
-const tagged = await cli(['files', 'tag', 'dropbox:id:permit', 'Plans', 'Permit', '--label', 'tag plans']);
-check(tagged.code === 0 && tagged.stdout.includes('Permit set.pdf'), 'files tag tags a Dropbox file');
-const afterTag = JSON.parse((await cli(['files', 'ls', '/Jobs/2243 Lincoln Way/Plans', '--json'])).stdout) as { entries?: { file?: string; tags?: string[] }[] };
-const permit = afterTag.entries?.find((e) => e.file === 'dropbox:id:permit');
-check(permit?.tags?.includes('Plans') && permit.tags.includes('Permit'), '…and files ls shows its tags');
-const untagged = await cli(['files', 'tag', 'dropbox:id:permit', 'Permit', '--remove']);
+const tagged = await cli(['files', 'tag', 'stored:f-permit', 'Plans', 'Permit', '--label', 'tag plans']);
+check(tagged.code === 0 && tagged.stdout.includes('Permit set.pdf'), 'files tag tags a stored file');
+const infoAfterTag = JSON.parse((await cli(['call', 'file_info', '--json', '{"file":"stored:f-permit"}'])).stdout) as { tags?: string[] };
+check(infoAfterTag.tags?.includes('Plans') && infoAfterTag.tags.includes('Permit'), '…and file_info shows its tags');
+const untagged = await cli(['files', 'tag', 'stored:f-permit', 'Permit', '--remove']);
 check(untagged.code === 0 && untagged.stdout.includes('Removed'), 'files tag --remove takes a tag off');
 const lincolnJob = (JSON.parse((await cli(['get', 'jobs', '--json'])).stdout) as { id: string; name: string }[]).find((j) => j.name.startsWith('2243 Lincoln'))!;
-const linked = await cli(['files', 'link', 'dropbox:id:permit', `jobs/${lincolnJob.id}`]);
-check(linked.code === 0 && linked.stdout.includes('Linked'), 'files link links a Dropbox file to a job');
-const unlinked = await cli(['files', 'link', 'dropbox:id:permit', `jobs/${lincolnJob.id}`, '--remove']);
+const linked = await cli(['files', 'link', 'stored:f-permit', `jobs/${lincolnJob.id}`]);
+check(linked.code === 0 && linked.stdout.includes('Linked'), 'files link links a stored file to a job');
+const unlinked = await cli(['files', 'link', 'stored:f-permit', `jobs/${lincolnJob.id}`, '--remove']);
 check(unlinked.code === 0 && unlinked.stdout.includes('Unlinked'), 'files link --remove unlinks it');
-const checked = await cli(['files', 'check', '2243', '--json']);
-const checkData = checked.code === 0 ? (JSON.parse(checked.stdout) as { job?: string; findings?: { kind: string; says: string }[] }) : {};
-check(checkData.job?.startsWith('2243 Lincoln') && checkData.findings?.some((f) => f.kind === 'loose-file' && f.says.includes('A101 Floor plan.pdf')), 'files check 2243 reports the loose file finding');
-check((await cli(['files', 'fly'])).code === 2 && (await cli(['files', 'link', 'dropbox:id:permit', 'not-a-record'])).code === 2, 'files with an unknown subcommand or bad record exits 2');
+check((await cli(['files', 'fly'])).code === 2 && (await cli(['files', 'link', 'stored:f-permit', 'not-a-record'])).code === 2, 'files with an unknown subcommand or bad record exits 2');
 
 // ---------- projects ----------
 const projHelp = await cli(['projects', '--help']);

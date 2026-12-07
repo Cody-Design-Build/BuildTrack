@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { FilesRefused, type AgentContext } from '../src/agent/sdk';
+import type { AgentContext } from '../src/agent/sdk';
 import { createSkillGate } from '../src/agent/skill-gate';
 import type { Db } from '../src/data';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
@@ -78,9 +78,6 @@ function makeLoadContext(store: { db: Db }): () => Promise<AgentContext> {
     },
     templates: async () => {
       throw new Error('No PDF server in this test.');
-    },
-    files: async () => {
-      throw new FilesRefused('not_configured', 'No Files service in this test.');
     },
   });
 }

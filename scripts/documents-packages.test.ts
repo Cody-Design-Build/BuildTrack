@@ -71,7 +71,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   check('a file of another job\'s records is refused', fileWhy.includes("isn't a file of this job's records"), fileWhy);
   check('a file of this job\'s records (fileUses/v1) is added', partsOf(addPart(made, ctx, 'pk-test', { file: plans }), 'pk-test').length === 4);
   const dropboxPhoto = file('dropbox:id:abc123', 'Photo.jpg');
-  check('a linked Dropbox file is allowed and added', !whyNotAddPart(made, ctx, 'pk-test', { file: dropboxPhoto }) && partsOf(addPart(made, ctx, 'pk-test', { file: dropboxPhoto }), 'pk-test').length === 4);
+  check('a legacy Dropbox file part is refused when adding to a package', whyNotAddPart(made, ctx, 'pk-test', { file: dropboxPhoto }).includes('Dropbox sync is disabled'));
   check('a malformed Dropbox file id (path traversal) is refused', !!whyNotAddPart(made, ctx, 'pk-test', { file: file('dropbox:id:abc/../secret', 'Secret.pdf') }));
   check('a package about another job\'s document is refused', whyNotNewPackage(db, ctx, { id: 'x', jobId: 'j2', about: { kind: 'proposal', id: otherJob.id }, by: 'u1', at }).includes('for another job'));
   const noBids = { ...ctx, kinds: kinds.filter((k) => k.id !== 'bid-package') };

@@ -49,7 +49,6 @@ export async function createStdioMcpServer(
     history: (filter) => current.history(filter),
     pdf: (req, pdfOpts) => current.pdf(req, pdfOpts),
     templates: (req) => current.templates(req),
-    files: (req) => current.files(req),
   };
 
   const server = buildServer(liveCtx, {}, {

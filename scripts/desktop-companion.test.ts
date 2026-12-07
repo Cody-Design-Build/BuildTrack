@@ -274,7 +274,6 @@ try {
     hasPdf: false,
     pdf: async () => { throw new Error('not available'); },
     templates: async () => { throw new Error('not available'); },
-    files: async () => { throw new Error('not available'); },
   });
 
   const mcp = await startLocalMcpServer({
