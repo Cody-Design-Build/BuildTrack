@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Monitor, Palette, Pencil, Plus, Puzzle, Users } from 'lucide-react';
+import { Bot, Building2, Database, Monitor, Palette, Puzzle, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { PluginSettings } from './PluginSettings';
 import { AgentSettings } from './AgentSettings';
@@ -8,13 +8,11 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { DataSettings } from './DataSettings';
 import { DesktopSettings } from './DesktopSettings';
 import { SettingsCard } from './SettingsCard';
-import { Avatar, PageHeader } from '../components/Layout';
+import { PageHeader } from '../components/Layout';
 import { Field } from '../components/Forms';
-import { ContactCreatorModal } from '../components/ContactCreatorModal';
 import { useStore } from '../store';
-import type { TeamMember } from '../data';
+import { useIsAdmin } from '../lib/useIsAdmin';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
 import { cloud, useCloudStatus } from '../cloud';
 import { signOut } from '../components/CloudGate';
 import { useSlot } from '../plugins/registry';
@@ -23,8 +21,7 @@ import type { SettingsPage } from '../plugins/sdk';
 /** Settings' own pages; plugins add theirs (`settingsPages`) and the menu lists all of them by `order`. */
 const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
-  // who can sign in: only when connected to Supabase (shared data)
-  ...(cloud ? [{ id: 'members', label: 'Members', icon: Users, order: 20, component: TeamSettings }] : []),
+  { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'plugins', label: 'Plugins', icon: Puzzle, order: 40, component: PluginSettings },
   { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
@@ -71,64 +68,46 @@ export default function SettingsPage() {
 
 function General() {
   const { db, update } = useStore();
+  const isAdmin = useIsAdmin();
   const [name, setName] = useState(db.companyName);
   const [license, setLicense] = useState(db.companyLicense ?? '');
-  const [addingTeam, setAddingTeam] = useState(false);
-  const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   return (
     <>
       {cloud && <AccountCard />}
       <SettingsCard title="Company">
         <Field label="Company name">
-          <input value={name} onChange={(e) => setName(e.target.value)} />
+          <input value={name} onChange={(e) => setName(e.target.value)} disabled={!isAdmin} />
         </Field>
         <Field label="Contractor licence number">
-          <input value={license} onChange={(e) => setLicense(e.target.value)} placeholder="Shown on proposals, invoices and bid requests" />
+          <input
+            value={license}
+            onChange={(e) => setLicense(e.target.value)}
+            placeholder="Shown on proposals, invoices and bid requests"
+            disabled={!isAdmin}
+          />
         </Field>
+        {!isAdmin && (
+          <p className="form-note mt-2 text-muted-foreground">
+            Only company admins can change company settings.
+          </p>
+        )}
         <div className="row-end">
           <button
             type="button"
             className="btn primary"
-            onClick={() => update((d) => ({ ...d, companyName: name.trim() || d.companyName, companyLicense: license.trim() || undefined }))}
+            disabled={!isAdmin}
+            onClick={() =>
+              update((d) => ({
+                ...d,
+                companyName: name.trim() || d.companyName,
+                companyLicense: license.trim() || undefined,
+              }))
+            }
           >
             Save
           </button>
         </div>
       </SettingsCard>
-      <SettingsCard
-        title="Team"
-        action={
-          <Button type="button" size="sm" variant="outline" onClick={() => setAddingTeam(true)}>
-            <Plus className="size-3.5" /> Add teammate
-          </Button>
-        }
-      >
-        {db.team.map((m) => (
-          <div key={m.id} className="list-row items-center gap-3">
-            <Avatar text={m.initials} color={m.color} size={28} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
-              {(m.title || m.email) && (
-                <div className="truncate text-xs text-muted-foreground">
-                  {[m.title, m.email].filter(Boolean).join(' · ')}
-                </div>
-              )}
-            </div>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setEditingMember(m)}>
-              <Pencil className="size-3.5" /> Edit
-            </Button>
-          </div>
-        ))}
-      </SettingsCard>
-      {addingTeam && (
-        <ContactCreatorModal defaultKind="team" onClose={() => setAddingTeam(false)} />
-      )}
-      {editingMember && (
-        <ContactCreatorModal
-          editingTeamMember={editingMember}
-          onClose={() => setEditingMember(null)}
-        />
-      )}
     </>
   );
 }

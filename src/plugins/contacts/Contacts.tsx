@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Building2, Pencil, Plus, User, Users } from 'lucide-react';
-import { Avatar, PageHeader } from '../../components/Layout';
-import { ContactCreatorModal, type ContactCreatorKind } from '../../components/ContactCreatorModal';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Building2, Plus, User } from 'lucide-react';
+import { PageHeader } from '../../components/Layout';
+import { ContactSheet, type ContactKind } from '../../components/ContactSheet';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Empty, SearchInput } from '../../components/Detail';
-import { cloud } from '../../cloud';
-import type { TeamMember } from '../../data';
 import { useStore } from '../../store';
 import { useLookups, personName, partyHref } from '../../lookups';
 import { plural } from '../../model';
@@ -15,26 +13,24 @@ import { Card } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-type ContactsTab = 'people' | 'companies' | 'team';
+type ContactsTab = 'people' | 'companies';
 
 export default function Contacts() {
   const { db } = useStore();
   const L = useLookups();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [creating, setCreating] = useState<ContactCreatorKind | null>(null);
-  const [editingTeamMember, setEditingTeamMember] = useState<TeamMember | null>(null);
+  const [creating, setCreating] = useState<ContactKind | null>(null);
 
   const rawTab = params.get('tab');
-  const tab: ContactsTab =
-    rawTab === 'companies' ? 'companies' : rawTab === 'team' ? 'team' : 'people';
+  const tab: ContactsTab = rawTab === 'companies' ? 'companies' : 'people';
   const q = params.get('q') ?? '';
   const role = params.get('role') ?? 'all';
   const type = params.get('type') ?? 'all';
 
   useEffect(() => {
     const n = params.get('new');
-    if (n === 'person' || n === 'company' || n === 'team') {
+    if (n === 'person' || n === 'company') {
       setCreating(n);
       setParams((p) => {
         p.delete('new');
@@ -87,16 +83,7 @@ export default function Contacts() {
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  // Team data
-  const teamMembers = db.team
-    .filter((m) => {
-      if (!needle) return true;
-      return [m.name, m.title, m.email, m.phone].join(' ').toLowerCase().includes(needle);
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const defaultCreateKind: ContactCreatorKind =
-    tab === 'companies' ? 'company' : tab === 'team' ? 'team' : 'person';
+  const defaultCreateKind: ContactKind = tab === 'companies' ? 'company' : 'person';
 
   return (
     <div className="page scroll">
@@ -118,9 +105,6 @@ export default function Contacts() {
               </TabsTrigger>
               <TabsTrigger value="companies">
                 <Building2 className="size-3.5" /> Companies <span className="ml-1 text-xs text-muted-foreground tabular-nums">{db.accounts.length}</span>
-              </TabsTrigger>
-              <TabsTrigger value="team">
-                <Users className="size-3.5" /> Team <span className="ml-1 text-xs text-muted-foreground tabular-nums">{db.team.length}</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -149,26 +133,15 @@ export default function Contacts() {
             placeholder={
               tab === 'people'
                 ? 'Search people, companies, titles'
-                : tab === 'companies'
-                  ? 'Search companies, specialties, people'
-                  : 'Search team members, titles, emails'
+                : 'Search companies, specialties, people'
             }
           />
 
           <div className="flex items-center gap-3 sm:ml-auto">
-            {tab === 'team' && cloud && (
-              <Button asChild variant="outline" size="sm">
-                <Link to="/settings?section=members">
-                  Invite &amp; manage logins <ArrowRight className="size-3.5" />
-                </Link>
-              </Button>
-            )}
             <span className="text-sm text-muted-foreground">
               {tab === 'people'
                 ? plural(people.length, 'person', 'people')
-                : tab === 'companies'
-                  ? plural(companies.length, 'company', 'companies')
-                  : plural(teamMembers.length, 'team member')}
+                : plural(companies.length, 'company', 'companies')}
             </span>
           </div>
         </div>
@@ -222,7 +195,7 @@ export default function Contacts() {
               </Table>
               {people.length === 0 && <Empty>No people found</Empty>}
             </>
-          ) : tab === 'companies' ? (
+          ) : (
             <>
               <Table>
                 <TableHeader className="bg-muted/50">
@@ -262,73 +235,19 @@ export default function Contacts() {
               </Table>
               {companies.length === 0 && <Empty>No companies found</Empty>}
             </>
-          ) : (
-            <>
-              <Table>
-                <TableHeader className="bg-muted/50">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="pl-5">Name</TableHead>
-                    <TableHead className="hidden sm:table-cell">Title</TableHead>
-                    <TableHead className="hidden md:table-cell">Email</TableHead>
-                    <TableHead className="hidden lg:table-cell">Phone</TableHead>
-                    <TableHead className="pr-5 text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {teamMembers.map((m) => (
-                    <TableRow key={m.id}>
-                      <TableCell className="pl-5">
-                        <div className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
-                          <Avatar text={m.initials} color={m.color} size={28} />
-                          <span className="truncate">{m.name}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground sm:table-cell">
-                        {m.title || '—'}
-                      </TableCell>
-                      <TableCell className="hidden max-w-64 truncate text-muted-foreground md:table-cell">
-                        {m.email || '—'}
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground lg:table-cell">
-                        {m.phone || '—'}
-                      </TableCell>
-                      <TableCell className="pr-5 text-right">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setEditingTeamMember(m)}
-                        >
-                          <Pencil className="size-3.5" /> Edit
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              {teamMembers.length === 0 && <Empty>No team members found</Empty>}
-            </>
           )}
         </Card>
       </div>
 
       {creating && (
-        <ContactCreatorModal
+        <ContactSheet
           defaultKind={creating}
           presetCompanyTypes={creating === 'company' && type !== 'all' ? [type] : undefined}
           onClose={() => setCreating(null)}
-          onCreated={(res) => {
+          onSaved={(res) => {
             if (res.kind === 'person') setTab('people');
-            else if (res.kind === 'account') setTab('companies');
-            else setTab('team');
+            else setTab('companies');
           }}
-        />
-      )}
-
-      {editingTeamMember && (
-        <ContactCreatorModal
-          editingTeamMember={editingTeamMember}
-          onClose={() => setEditingTeamMember(null)}
         />
       )}
     </div>

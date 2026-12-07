@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { cloud, currentCompany } from '../cloud';
+import { useIsAdmin } from '../lib/useIsAdmin';
 import { lastChanges } from '../core/history/query';
 import { connectionOf } from '../core/history/source';
 import { usePlugins } from '../plugins/registry';
@@ -152,7 +153,7 @@ function useSetOn() {
 }
 
 /** One skill, read in a side panel: rendered, with what the company changed and what you can do. */
-function SkillPanel({ s, onClose }: { s: Skill | null; onClose: () => void }) {
+function SkillPanel({ s, isAdmin, onClose }: { s: Skill | null; isAdmin: boolean; onClose: () => void }) {
   const { update } = useStore();
   const plugins = usePlugins();
   const setOn = useSetOn();
@@ -177,7 +178,12 @@ function SkillPanel({ s, onClose }: { s: Skill | null; onClose: () => void }) {
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <label className="mr-2 flex items-center gap-2 text-sm">
-                  <Switch checked={s.status !== 'off'} onCheckedChange={(on) => setOn(s, on)} aria-label="Agents use this skill" />
+                  <Switch
+                    checked={s.status !== 'off'}
+                    disabled={!isAdmin}
+                    onCheckedChange={(on) => isAdmin && setOn(s, on)}
+                    aria-label="Agents use this skill"
+                  />
                   Agents use it
                 </label>
                 <button type="button" className="btn btn-sm" onClick={() => download(s)}><Download size={14} /> Download</button>
@@ -186,12 +192,12 @@ function SkillPanel({ s, onClose }: { s: Skill | null; onClose: () => void }) {
                     <GitCompare size={14} /> What changed
                   </button>
                 )}
-                {def && s.status !== 'default' && (
+                {isAdmin && def && s.status !== 'default' && (
                   <button type="button" className="btn btn-sm" onClick={() => window.confirm(`Go back to ${s.sourceName}'s version of "${s.name}"? Your company's changes are dropped.`) && (update((x) => resetSkill(x, s.name)), onClose())}>
                     <RotateCcw size={14} /> Reset
                   </button>
                 )}
-                {!s.source && (
+                {isAdmin && !s.source && (
                   <button type="button" className="btn btn-sm" onClick={() => window.confirm(`Delete the skill "${s.name}"? Agents stop using it.`) && (update((x) => resetSkill(x, s.name)), onClose())}>
                     <Trash2 size={14} /> Delete
                   </button>
@@ -236,6 +242,7 @@ const ASKS = [
 
 function Skills() {
   const { db, update } = useStore();
+  const isAdmin = useIsAdmin();
   const plugins = usePlugins();
   const setOn = useSetOn();
   const { copied, copy } = useCopy();
@@ -256,6 +263,7 @@ function Skills() {
   }
 
   const upload = async (files: FileList | File[] | null) => {
+    if (!isAdmin) return;
     const list = [...(files ?? [])];
     if (!list.length) return;
     const done: string[] = [];
@@ -279,20 +287,29 @@ function Skills() {
 
   return (
     <section
-      className={cn('card', dragging && 'ring-2 ring-primary')}
-      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      className={cn('card', dragging && isAdmin && 'ring-2 ring-primary')}
+      onDragOver={(e) => { if (isAdmin && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
+      onDrop={(e) => { if (!isAdmin) return; e.preventDefault(); setDragging(false); void upload(e.dataTransfer.files); }}
     >
       <div className="card-head flex items-center justify-between gap-2">
         <h2>Skills</h2>
-        <button type="button" className="btn btn-sm" onClick={() => file.current?.click()}><Upload size={14} /> Upload SKILL.md</button>
-        <input ref={file} type="file" accept=".md,text/markdown,text/plain" multiple hidden onChange={(e) => { void upload(e.target.files); e.target.value = ''; }} />
+        {isAdmin && (
+          <>
+            <button type="button" className="btn btn-sm" onClick={() => file.current?.click()}><Upload size={14} /> Upload SKILL.md</button>
+            <input ref={file} type="file" accept=".md,text/markdown,text/plain" multiple hidden onChange={(e) => { void upload(e.target.files); e.target.value = ''; }} />
+          </>
+        )}
       </div>
       <div className="card-body space-y-4">
         <p className="form-note text-muted-foreground">
           Skills are how your company does things, written down for agents: how you bill, how you level bids, what to flag. Agents read the ones that match a task. BuildTrack and each plugin come with some; turn off any you don't want, upload your own <code>SKILL.md</code> files (or drop them here), or ask your agent to write or change one. Changes reach every agent in the company on its next request.
         </p>
+        {!isAdmin && (
+          <p className="form-note text-muted-foreground">
+            Only company admins can change or approve company skills.
+          </p>
+        )}
 
         <div className="rounded-lg border bg-muted/30 p-3">
           <div className="mb-2 flex items-center gap-2 text-sm font-medium"><Sparkles size={15} /> Ask your agent</div>
@@ -323,14 +340,19 @@ function Skills() {
                     <div className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{s.description}</div>
                   </button>
                   <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden />
-                  <Switch checked={s.status !== 'off'} onCheckedChange={(on) => setOn(s, on)} aria-label={`Agents use ${s.name}`} />
+                  <Switch
+                    checked={s.status !== 'off'}
+                    disabled={!isAdmin}
+                    onCheckedChange={(on) => isAdmin && setOn(s, on)}
+                    aria-label={`Agents use ${s.name}`}
+                  />
                 </div>
               ))}
             </div>
           </div>
         ))}
       </div>
-      <SkillPanel s={open} onClose={() => setOpenName(null)} />
+      <SkillPanel s={open} isAdmin={isAdmin} onClose={() => setOpenName(null)} />
     </section>
   );
 }

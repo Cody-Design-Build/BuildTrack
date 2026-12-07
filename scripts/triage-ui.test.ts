@@ -3,7 +3,13 @@
 import { NOTABLE, seed } from '../src/seed';
 import {
   COMMON_TRADES,
+  GENERIC_EMAIL_DOMAINS,
+  buildAccount,
+  buildPerson,
   buildTeamMember,
+  findContactMatchesForEmail,
+  putAccount,
+  putPerson,
   putTeamMember,
   whyNotTeamMember,
   withTeamMember,
@@ -1110,6 +1116,132 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
   check(
     'meOf matches pre-added teammate by trimmed lowercase email',
     resolvedMe?.id === created.id,
+  );
+}
+
+// ── findContactMatchesForEmail: smart match-existing-first CRM resolution ───────────────────
+{
+  let db = seedDb();
+
+  const gsl = buildAccount(db, {
+    name: 'Golden State Lumber',
+    types: ['Supplier'],
+    trade: 'Lumber',
+  });
+  db = putAccount(db, gsl) as TasksDb;
+
+  const apex = buildAccount(db, {
+    name: 'Apex Millwork LLC',
+    types: ['Subcontractor'],
+    trade: 'Millwork',
+    email: 'sales@apexcustomwood.com',
+  });
+  db = putAccount(db, apex) as TasksDb;
+
+  const gmailAcc = buildAccount(db, {
+    name: 'Bob Handy Services',
+    types: ['Subcontractor'],
+    email: 'bobhandy@gmail.com',
+  });
+  db = putAccount(db, gmailAcc) as TasksDb;
+
+  const aolOther = buildAccount(db, {
+    name: 'Bay Area Flooring',
+    types: ['Subcontractor'],
+    email: 'bayfloor@aol.com',
+  });
+  db = putAccount(db, aolOther) as TasksDb;
+
+  const sfPaper = buildAccount(db, {
+    name: 'SF Paperhanger',
+    types: ['Subcontractor'],
+    trade: 'Wallpaper',
+  });
+  db = putAccount(db, sfPaper) as TasksDb;
+
+  const gslRep = buildPerson({
+    firstName: 'Carlos',
+    lastName: 'Mendez',
+  });
+  db = putPerson(db, gslRep, { accountId: gsl.id, title: 'Sales Rep' }) as TasksDb;
+
+  check(
+    'GENERIC_EMAIL_DOMAINS contains common consumer domains like gmail.com and aol.com',
+    GENERIC_EMAIL_DOMAINS.has('gmail.com') &&
+      GENERIC_EMAIL_DOMAINS.has('aol.com') &&
+      !GENERIC_EMAIL_DOMAINS.has('goldenstatelumber.com'),
+  );
+
+  // 1. Matches Golden State Lumber by domain stem (orders@goldenstatelumber.com)
+  const byStem = findContactMatchesForEmail(db, 'orders@goldenstatelumber.com');
+  check(
+    'findContactMatchesForEmail matches Golden State Lumber by domain stem with types+trade subtitle',
+    byStem.length >= 1 &&
+      byStem[0].kind === 'account' &&
+      byStem[0].id === gsl.id &&
+      byStem[0].subtitle === 'Supplier · Lumber',
+  );
+
+  // 2. Matches Golden State Lumber by display name (with quotes)
+  const byDisplayName = findContactMatchesForEmail(
+    db,
+    'someone@otherdomain.io',
+    '"Golden State Lumber"',
+  );
+  check(
+    'findContactMatchesForEmail matches Golden State Lumber by normalized display name',
+    byDisplayName.some((m) => m.kind === 'account' && m.id === gsl.id),
+  );
+
+  // 3. Matches existing account by shared non-generic email domain
+  const bySharedDomain = findContactMatchesForEmail(db, 'billing@apexcustomwood.com');
+  check(
+    'findContactMatchesForEmail matches existing account by shared non-generic email domain',
+    bySharedDomain.length >= 1 &&
+      bySharedDomain[0].kind === 'account' &&
+      bySharedDomain[0].id === apex.id &&
+      bySharedDomain[0].email === 'sales@apexcustomwood.com',
+  );
+
+  // 4. Does NOT falsely match unrelated accounts on generic domains (gmail.com / aol.com)
+  const genericGmail = findContactMatchesForEmail(db, 'random.person@gmail.com', 'Random Person');
+  const genericAol = findContactMatchesForEmail(db, 'random.person@aol.com', 'Random Person');
+  check(
+    'findContactMatchesForEmail does not falsely match unrelated accounts on gmail.com or aol.com',
+    genericGmail.length === 0 && genericAol.length === 0,
+  );
+
+  // 5. Matches sfpaperhanger@aol.com to SF Paperhanger by local-part match without matching Bay Area Flooring
+  const byLocalPart = findContactMatchesForEmail(db, 'sfpaperhanger@aol.com');
+  check(
+    'findContactMatchesForEmail matches sfpaperhanger@aol.com to SF Paperhanger by local-part without false aol.com matches',
+    byLocalPart.length === 1 &&
+      byLocalPart[0].kind === 'account' &&
+      byLocalPart[0].id === sfPaper.id &&
+      byLocalPart[0].subtitle === 'Subcontractor · Wallpaper',
+  );
+
+  // 6. Matches existing Person by display name
+  const existingPerson = db.people[0];
+  const existingPersonName = `${existingPerson.firstName} ${existingPerson.lastName}`.trim();
+  const byPersonName = findContactMatchesForEmail(
+    db,
+    'personal.alias@gmail.com',
+    existingPersonName,
+  );
+  check(
+    'findContactMatchesForEmail matches existing Person by display name',
+    byPersonName.some((m) => m.kind === 'person' && m.id === existingPerson.id),
+  );
+
+  // 7. Domain-matched account + member whose first name is in local part sorts account before person
+  const withRep = findContactMatchesForEmail(db, 'carlos@goldenstatelumber.com');
+  check(
+    'findContactMatchesForEmail includes domain-matched account before matched member person',
+    withRep.length >= 2 &&
+      withRep[0].kind === 'account' &&
+      withRep[0].id === gsl.id &&
+      withRep.some((m) => m.kind === 'person' && m.id === gslRep.id),
   );
 }
 

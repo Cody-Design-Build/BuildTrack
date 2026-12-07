@@ -253,3 +253,224 @@ export function withTeamMember(db: Db, account: { email: string; name: string } 
   const member: TeamMember = { id: uid('t'), name, initials: initials(name), color: colorFor(name), email };
   return { ...db, team: [...db.team, member] };
 }
+
+/** Consumer/ISP email domains that shouldn't be used to auto-match a company by domain. */
+export const GENERIC_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'ymail.com',
+  'aol.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'proton.me',
+  'protonmail.com',
+  'comcast.net',
+  'sbcglobal.net',
+  'att.net',
+  'verizon.net',
+  'cox.net',
+  'charter.net',
+  'fastmail.com',
+]);
+
+export interface ContactEmailMatch {
+  kind: 'account' | 'person';
+  id: string;
+  label: string;
+  subtitle: string;
+  email?: string;
+  reason: string;
+}
+
+const alnum = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const normSpaces = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ');
+
+function bareLowerEmail(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const angled = trimmed.match(/<([^<>\s]+@[^<>\s]+)>/);
+  const candidate = (angled ? angled[1] : trimmed).trim().toLowerCase();
+  return candidate.includes('@') ? candidate : '';
+}
+
+function cleanDisplayName(raw: string | undefined): string {
+  let s = (raw ?? '').trim();
+  while (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s.replace(/\s+/g, ' ');
+}
+
+/**
+ * Finds existing accounts and people in BuildTrack that likely correspond to an incoming email
+ * address and optional display name, helping avoid duplicate CRM records.
+ */
+export function findContactMatchesForEmail(
+  db: Db,
+  email: string,
+  displayName?: string,
+): ContactEmailMatch[] {
+  const cleanEmail = bareLowerEmail(email);
+  const at = cleanEmail.indexOf('@');
+  const local = at > 0 ? cleanEmail.slice(0, at) : '';
+  const domain = at > 0 ? cleanEmail.slice(at + 1) : '';
+  const isNonGenericDomain = Boolean(domain) && !GENERIC_EMAIL_DOMAINS.has(domain);
+  const domainStem = isNonGenericDomain ? alnum(domain.split('.')[0] ?? '') : '';
+  const localAlnum = alnum(local);
+
+  const cleanName = cleanDisplayName(displayName);
+  const normName = normSpaces(cleanName);
+  const nameAlnum = alnum(cleanName);
+  const nameIsEmail = !cleanName || cleanName.includes('@') || normName === cleanEmail;
+
+  const accountById = new Map(db.accounts.map((a) => [a.id, a] as const));
+  const best = new Map<string, { score: number; match: ContactEmailMatch }>();
+  const domainMatchedAccountIds = new Set<string>();
+
+  const record = (score: number, match: ContactEmailMatch) => {
+    const key = `${match.kind}:${match.id}`;
+    const prev = best.get(key);
+    if (!prev || score > prev.score) {
+      best.set(key, { score, match });
+    }
+  };
+
+  for (const account of db.accounts) {
+    const accName = account.name.trim();
+    if (!accName) continue;
+    const accNorm = normSpaces(accName);
+    const accAlnum = alnum(accName);
+    const accEmail = bareLowerEmail(account.email);
+    const accDomain = accEmail.includes('@') ? accEmail.slice(accEmail.indexOf('@') + 1) : '';
+    const subtitle = [...account.types, account.trade].filter(Boolean).join(' · ');
+
+    let matchedScore = 0;
+    let reason = '';
+
+    if (cleanEmail && accEmail && cleanEmail === accEmail) {
+      matchedScore = 100;
+      reason = 'Matches company email';
+    }
+
+    if (!nameIsEmail && (normName === accNorm || (nameAlnum.length >= 3 && nameAlnum === accAlnum))) {
+      if (95 > matchedScore) {
+        matchedScore = 95;
+        reason = 'Matches company name';
+      }
+    }
+
+    if (isNonGenericDomain && accDomain && accDomain === domain) {
+      domainMatchedAccountIds.add(account.id);
+      if (90 > matchedScore) {
+        matchedScore = 90;
+        reason = `Same domain (@${domain})`;
+      }
+    }
+
+    if (
+      isNonGenericDomain &&
+      domainStem.length >= 4 &&
+      accAlnum.length >= 4 &&
+      (accAlnum === domainStem || accAlnum.includes(domainStem) || domainStem.includes(accAlnum))
+    ) {
+      domainMatchedAccountIds.add(account.id);
+      const stemScore = accAlnum === domainStem ? 88 : 82;
+      if (stemScore > matchedScore) {
+        matchedScore = stemScore;
+        reason = `Matches domain (@${domain})`;
+      }
+    }
+
+    if (localAlnum.length >= 5 && accAlnum && localAlnum === accAlnum) {
+      if (75 > matchedScore) {
+        matchedScore = 75;
+        reason = 'Matches email address';
+      }
+    }
+
+    if (matchedScore > 0) {
+      record(matchedScore, {
+        kind: 'account',
+        id: account.id,
+        label: accName,
+        subtitle,
+        ...(account.email.trim() ? { email: account.email.trim() } : {}),
+        reason,
+      });
+    }
+  }
+
+  for (const person of db.people) {
+    const fullName = `${person.firstName} ${person.lastName}`.trim();
+    if (!fullName) continue;
+    const personNorm = normSpaces(fullName);
+    const personEmail = bareLowerEmail(person.email);
+
+    const memberships = db.memberships.filter((m) => m.personId === person.id);
+    const primaryMem = memberships.find((m) => m.primary) ?? memberships[0];
+    const primaryAccount = primaryMem ? accountById.get(primaryMem.accountId) : undefined;
+    const subtitle = [primaryAccount?.name, primaryMem?.title].filter(Boolean).join(' · ');
+
+    let matchedScore = 0;
+    let reason = '';
+
+    if (cleanEmail && personEmail && cleanEmail === personEmail) {
+      matchedScore = 98;
+      reason = 'Matches contact email';
+    }
+
+    if (!nameIsEmail && normName === personNorm) {
+      if (85 > matchedScore) {
+        matchedScore = 85;
+        reason = 'Matches contact name';
+      }
+    }
+
+    if (domainMatchedAccountIds.size > 0) {
+      const domainMem = memberships.find((m) => domainMatchedAccountIds.has(m.accountId));
+      if (domainMem) {
+        const first = person.firstName.trim().toLowerCase();
+        const last = person.lastName.trim().toLowerCase();
+        const localLower = local.toLowerCase();
+        const nameLower = nameIsEmail ? '' : cleanName.toLowerCase();
+        const nameHit =
+          (first.length >= 2 && (localLower.includes(first) || nameLower.includes(first))) ||
+          (last.length >= 2 && (localLower.includes(last) || nameLower.includes(last)));
+        if (nameHit && 70 > matchedScore) {
+          const matchedAcc = accountById.get(domainMem.accountId);
+          matchedScore = 70;
+          reason = matchedAcc ? `At ${matchedAcc.name}` : 'At matched company';
+        }
+      }
+    }
+
+    if (matchedScore > 0) {
+      record(matchedScore, {
+        kind: 'person',
+        id: person.id,
+        label: fullName,
+        subtitle,
+        ...(person.email.trim() ? { email: person.email.trim() } : {}),
+        reason,
+      });
+    }
+  }
+
+  return [...best.values()]
+    .sort((a, b) => {
+      if (a.match.kind !== b.match.kind) return a.match.kind === 'account' ? -1 : 1;
+      if (b.score !== a.score) return b.score - a.score;
+      return a.match.label.localeCompare(b.match.label);
+    })
+    .slice(0, 5)
+    .map((entry) => entry.match);
+}

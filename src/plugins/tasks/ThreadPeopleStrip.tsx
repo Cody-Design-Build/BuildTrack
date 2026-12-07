@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { ContactCreatorModal, type CreatedContactResult } from '../../components/ContactCreatorModal';
+import { ContactSheet, type SavedContactResult } from '../../components/ContactSheet';
 import { JOB_ROLES, type Job, type JobLink } from '../../data';
 import type { MailLinkCollection } from '../../desktop';
 import { putJobLink, whyNotJobLink } from '../../jobs';
@@ -102,13 +102,7 @@ function UnknownParticipantChip({
   const validJobId =
     linkedJobId && db.jobs.some((j) => j.id === linkedJobId) ? linkedJobId : undefined;
 
-  const handleCreated = (result: CreatedContactResult) => {
-    if (result.kind === 'team') {
-      dispatchTriageChanged();
-      onFeedback(`Added ${result.label} to Team.`);
-      return;
-    }
-
+  const handleSaved = (result: SavedContactResult) => {
     const toLink: { collection: MailLinkCollection; recordId: string }[] = [];
     if (result.kind === 'person') {
       toLink.push({ collection: 'people', recordId: result.personId });
@@ -117,9 +111,6 @@ function UnknownParticipantChip({
       }
     } else {
       toLink.push({ collection: 'accounts', recordId: result.accountId });
-      if (result.personId) {
-        toLink.push({ collection: 'people', recordId: result.personId });
-      }
     }
     if (result.jobId && !linkedJobIds.has(result.jobId)) {
       toLink.push({ collection: 'jobs', recordId: result.jobId });
@@ -127,11 +118,16 @@ function UnknownParticipantChip({
     void onLinkRecords(toLink);
     dispatchTriageChanged();
 
+    if (result.existed) {
+      onFeedback(`Linked to ${result.label}.`);
+      return;
+    }
+
     const jobName = result.jobId ? db.jobs.find((j) => j.id === result.jobId)?.name : undefined;
     onFeedback(
       jobName
         ? `Added ${result.label} to CRM and linked to ${jobName}.`
-        : `Added ${result.label} to CRM and linked to this thread.`,
+        : `Added ${result.label} to CRM.`,
     );
   };
 
@@ -149,7 +145,7 @@ function UnknownParticipantChip({
         <span className="shrink-0 text-[10px] text-muted-foreground/80">· Not in CRM</span>
       </button>
       {open && (
-        <ContactCreatorModal
+        <ContactSheet
           defaultKind="person"
           presetFirstName={parsed.firstName}
           presetLastName={parsed.lastName}
@@ -157,7 +153,7 @@ function UnknownParticipantChip({
           presetEmail={participant.email}
           presetJobId={validJobId}
           onClose={() => setOpen(false)}
-          onCreated={handleCreated}
+          onSaved={handleSaved}
         />
       )}
     </>
