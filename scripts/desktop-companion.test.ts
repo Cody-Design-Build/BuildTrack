@@ -242,6 +242,7 @@ try {
   const companionToken = 'test-companion-secret-token-123456';
   let mirrorEnabled = false;
   let skillsSyncEnabled = false;
+  let crmAutoLinkEnabled = true;
   let configuredSkillsDirs = [skillsDir];
   const testPresets = defaultSkillFolderPresets(fakeHome);
 
@@ -252,6 +253,7 @@ try {
       onGetLocalSettings: () => ({
         mirrorEnabled,
         skillsSyncEnabled,
+        crmAutoLinkEnabled,
         skillsDir: configuredSkillsDirs[0] ?? skillsDir,
         skillsDirs: configuredSkillsDirs,
         skillPresets: testPresets,
@@ -262,11 +264,13 @@ try {
       onSetLocalSettings: (patch) => {
         if (patch.mirrorEnabled !== undefined) mirrorEnabled = patch.mirrorEnabled;
         if (patch.skillsSyncEnabled !== undefined) skillsSyncEnabled = patch.skillsSyncEnabled;
+        if (patch.crmAutoLinkEnabled !== undefined) crmAutoLinkEnabled = patch.crmAutoLinkEnabled;
         if (patch.skillsDirs !== undefined) configuredSkillsDirs = patch.skillsDirs;
         else if (patch.skillsDir !== undefined) configuredSkillsDirs = [patch.skillsDir];
         return {
           mirrorEnabled,
           skillsSyncEnabled,
+          crmAutoLinkEnabled,
           skillsDir: configuredSkillsDirs[0] ?? skillsDir,
           skillsDirs: configuredSkillsDirs,
           skillPresets: testPresets,

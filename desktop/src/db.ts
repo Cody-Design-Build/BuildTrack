@@ -98,6 +98,7 @@ export interface LocalDb {
   linkThread(threadId: string, link: LinkThreadInput): LocalMailThread;
   linkThreadRecord(threadId: string, collection: MailLinkCollection, recordId: string): LocalThreadLink;
   unlinkThreadRecord(threadId: string, collection: MailLinkCollection, recordId: string): void;
+  isLinkTombstoned(threadId: string, collection: MailLinkCollection, recordId: string): boolean;
   listThreadLinks(threadId: string): LocalThreadLink[];
   listLinkedThreadsForRecord(
     collection: MailLinkCollection,
@@ -1113,6 +1114,16 @@ export function openLocalDb(dbPath: string): LocalDb {
         deleted: true,
         updatedAt: new Date().toISOString(),
       });
+    },
+
+    isLinkTombstoned(
+      threadId: string,
+      collection: MailLinkCollection,
+      recordId: string,
+    ): boolean {
+      const itemId = canonicalLinkItemId(threadId, collection, recordId);
+      const row = stmts.getMailStateSync.get('thread_link', itemId) as SqlRow | undefined;
+      return row !== undefined && Number(row.deleted) !== 0;
     },
 
     listThreadLinks(threadId: string): LocalThreadLink[] {

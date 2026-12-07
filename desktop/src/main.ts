@@ -6,6 +6,7 @@ import type { AgentContext } from '../../src/agent/sdk';
 import { createSkillGate } from '../../src/agent/skill-gate';
 import type { Db } from '../../src/data';
 import type {
+  CrmAutoLinkBackfillResult,
   DesktopGmailConfig,
   DesktopImapConfig,
   DesktopLocalSettings,
@@ -41,6 +42,7 @@ import {
 import { openLocalDb, type LocalDb } from './db';
 import { createIpcHandlers, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
+import { applyCrmAutoLinksToLocalDb, crmLinksFingerprint } from './mail/crm-autolink';
 import { createGmailProvider } from './mail/gmail';
 import { createImapProvider, testImapAndSmtpConnection } from './mail/imap';
 import { createImapSecretStore, type ImapCredentials, type ImapSecretStore } from './mail/imap-secrets';
@@ -69,6 +71,7 @@ const GMAIL_CLIENT_ID_KEY = 'gmailClientId';
 const LOCAL_MCP_PORT_KEY = 'localMcpPort';
 const COMPANION_PORT_KEY = 'companionPort';
 const MIRROR_ENABLED_KEY = 'mirrorEnabled';
+const CRM_AUTO_LINK_ENABLED_KEY = 'crmAutoLinkEnabled';
 const SKILLS_SYNC_ENABLED_KEY = 'skillsSyncEnabled';
 const SKILLS_DIR_KEY = 'skillsDir';
 const SKILLS_DIRS_KEY = 'skillsDirs';
@@ -288,10 +291,12 @@ app.whenReady().then(async () => {
   let inFlightUpdateInstall: Promise<DesktopUpdateState> | null = null;
   let lastUpdateBroadcastAt = 0;
   let lastSkillsSync: SkillsSyncSummary | null = null;
+  let lastCrmLinksFingerprint: string | null = null;
   let mcpToken: string | null = null;
   let refreshTrayMenu: () => void = () => {};
 
   const isMirrorEnabled = (): boolean => db.getSetting(MIRROR_ENABLED_KEY) === '1';
+  const isCrmAutoLinkEnabled = (): boolean => db.getSetting(CRM_AUTO_LINK_ENABLED_KEY) !== '0';
   const isSkillsSyncEnabled = (): boolean =>
     resolveDefaultSkillsSyncEnabled({
       storedEnabled: db.getSetting(SKILLS_SYNC_ENABLED_KEY),
@@ -341,11 +346,17 @@ app.whenReady().then(async () => {
     return lastSkillsSync;
   };
 
+  const runCrmAutoLinkBackfill = (snapshotDb: Db): CrmAutoLinkBackfillResult => {
+    const accountEmails = db.listAccounts().map((a) => a.email);
+    return applyCrmAutoLinksToLocalDb(db, snapshotDb, { accountEmails });
+  };
+
   const getLocalSettingsSnapshot = (): DesktopLocalSettings => {
     const dirs = getSkillsDirs();
     return {
       mirrorEnabled: isMirrorEnabled(),
       skillsSyncEnabled: isSkillsSyncEnabled(),
+      crmAutoLinkEnabled: isCrmAutoLinkEnabled(),
       skillsDir: dirs[0] ?? defaultSkillsDir(),
       skillsDirs: dirs,
       skillPresets: defaultSkillFolderPresets(),
@@ -659,18 +670,24 @@ app.whenReady().then(async () => {
       { force: true },
     );
 
-    inFlightMailSync = syncMailAccount(db, provider, { id: acct.id, email: acct.email }, (event) => {
-      updateMailSyncProgress({
-        active: true,
-        provider: provider.kind,
-        phase: event.phase,
-        ...(event.folder !== undefined ? { folder: event.folder } : {}),
-        ...(event.processed !== undefined ? { processed: event.processed } : {}),
-        ...(event.total !== undefined ? { total: event.total } : {}),
-        ...(event.ignoredSkipped !== undefined ? { ignoredSkipped: event.ignoredSkipped } : {}),
-        error: null,
-      });
-    })
+    inFlightMailSync = syncMailAccount(
+      db,
+      provider,
+      { id: acct.id, email: acct.email },
+      (event) => {
+        updateMailSyncProgress({
+          active: true,
+          provider: provider.kind,
+          phase: event.phase,
+          ...(event.folder !== undefined ? { folder: event.folder } : {}),
+          ...(event.processed !== undefined ? { processed: event.processed } : {}),
+          ...(event.total !== undefined ? { total: event.total } : {}),
+          ...(event.ignoredSkipped !== undefined ? { ignoredSkipped: event.ignoredSkipped } : {}),
+          error: null,
+        });
+      },
+      { crmDb: latestDb, crmAutoLinkEnabled: isCrmAutoLinkEnabled() },
+    )
       .then((res) => {
         updateMailSyncProgress(
           {
@@ -1083,6 +1100,17 @@ app.whenReady().then(async () => {
           console.warn('[desktop] Background mirror sync skipped:', err);
         }
       }
+      if (isCrmAutoLinkEnabled()) {
+        try {
+          const fp = crmLinksFingerprint(latestDb);
+          if (fp !== lastCrmLinksFingerprint) {
+            lastCrmLinksFingerprint = fp;
+            runCrmAutoLinkBackfill(latestDb);
+          }
+        } catch (err) {
+          console.warn('[desktop] Background CRM auto-link scan skipped:', err);
+        }
+      }
       return { ok: true };
     },
 
@@ -1103,8 +1131,12 @@ app.whenReady().then(async () => {
     },
 
     onSetLocalSettings(patch) {
+      const wasCrmAutoLinkEnabled = isCrmAutoLinkEnabled();
       if (patch.mirrorEnabled !== undefined) {
         db.setSetting(MIRROR_ENABLED_KEY, patch.mirrorEnabled ? '1' : '0');
+      }
+      if (patch.crmAutoLinkEnabled !== undefined) {
+        db.setSetting(CRM_AUTO_LINK_ENABLED_KEY, patch.crmAutoLinkEnabled ? '1' : '0');
       }
       const updatingDirs = patch.skillsDirs !== undefined || patch.skillsDir !== undefined;
       if (updatingDirs && patch.skillsSyncEnabled === undefined && db.getSetting(SKILLS_SYNC_ENABLED_KEY) === null) {
@@ -1135,12 +1167,25 @@ app.whenReady().then(async () => {
           console.warn('[desktop] Immediate skills sync after settings change failed:', err);
         }
       }
+      if (!wasCrmAutoLinkEnabled && patch.crmAutoLinkEnabled === true) {
+        try {
+          lastCrmLinksFingerprint = crmLinksFingerprint(latestDb);
+          runCrmAutoLinkBackfill(latestDb);
+        } catch (err) {
+          console.warn('[desktop] Immediate CRM auto-link scan after settings change failed:', err);
+        }
+      }
       return getLocalSettingsSnapshot();
     },
 
     onSyncSkillsNow(snapshot) {
       latestDb = readyDb(snapshot.db);
       return runSkillsSync(latestDb);
+    },
+
+    onRunCrmAutoLinkNow() {
+      lastCrmLinksFingerprint = crmLinksFingerprint(latestDb);
+      return runCrmAutoLinkBackfill(latestDb);
     },
 
     onQuitCompanion() {
