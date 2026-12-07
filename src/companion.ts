@@ -263,6 +263,7 @@ export function createHttpCompanionBridge(
     getLocalSettings: () => call('getLocalSettings'),
     setLocalSettings: (patch) => call('setLocalSettings', patch),
     syncSkillsNow: (snapshot) => call('syncSkillsNow', snapshot),
+    runCrmAutoLinkNow: () => call('runCrmAutoLinkNow'),
     quitCompanion: async () => {
       const res = await call<{ ok: true }>('quitCompanion');
       opts?.onDisconnect?.();

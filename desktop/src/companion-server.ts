@@ -60,6 +60,7 @@ export const COMPANION_RPC_METHODS = new Set<string>([
   'getLocalSettings',
   'setLocalSettings',
   'syncSkillsNow',
+  'runCrmAutoLinkNow',
   'quitCompanion',
   'listLocalRoots',
   'pickAndAddLocalRoot',

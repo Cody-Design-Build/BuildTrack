@@ -361,9 +361,16 @@ export interface SkillsSyncSummary {
   syncedAt: string;
 }
 
+export interface CrmAutoLinkBackfillResult {
+  threadsScanned: number;
+  threadsLinked: number;
+  linksAdded: number;
+}
+
 export interface DesktopLocalSettings {
   mirrorEnabled: boolean;
   skillsSyncEnabled: boolean;
+  crmAutoLinkEnabled: boolean;
   skillsDir: string;
   skillsDirs: string[];
   skillPresets: SkillFolderPreset[];
@@ -375,6 +382,7 @@ export interface DesktopLocalSettings {
 export interface UpdateLocalSettingsInput {
   mirrorEnabled?: boolean;
   skillsSyncEnabled?: boolean;
+  crmAutoLinkEnabled?: boolean;
   skillsDir?: string;
   skillsDirs?: string[];
 }
@@ -493,6 +501,7 @@ export interface DesktopBridge {
   getLocalSettings?: () => Promise<DesktopLocalSettings>;
   setLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings>;
   syncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary>;
+  runCrmAutoLinkNow?: () => Promise<CrmAutoLinkBackfillResult>;
   quitCompanion?: () => Promise<{ ok: true }>;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;

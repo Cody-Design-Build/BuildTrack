@@ -5,6 +5,7 @@ import {
   type CandidateThreadMatch,
   type ConnectImapInput,
   type ConnectImapResult,
+  type CrmAutoLinkBackfillResult,
   type DbSnapshotInput,
   type DesktopBridge,
   type DesktopGmailConfig,
@@ -132,6 +133,7 @@ export interface CreateIpcOptions {
   onGetLocalSettings?: () => Promise<DesktopLocalSettings> | DesktopLocalSettings;
   onSetLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings> | DesktopLocalSettings;
   onSyncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary> | SkillsSyncSummary;
+  onRunCrmAutoLinkNow?: () => Promise<CrmAutoLinkBackfillResult> | CrmAutoLinkBackfillResult;
   onQuitCompanion?: () => Promise<void> | void;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -473,6 +475,7 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
+  runCrmAutoLinkNow(): Promise<CrmAutoLinkBackfillResult>;
 }
 
 export function createIpcHandlers(
@@ -801,6 +804,7 @@ export function createIpcHandlers(
       return {
         mirrorEnabled: false,
         skillsSyncEnabled: false,
+        crmAutoLinkEnabled: db.getSetting('crmAutoLinkEnabled') !== '0',
         skillsDir: fallbackDir,
         skillsDirs: [fallbackDir],
         skillPresets: defaultSkillFolderPresets(),
@@ -825,6 +829,12 @@ export function createIpcHandlers(
         }
         patch.skillsSyncEnabled = obj.skillsSyncEnabled;
       }
+      if (obj.crmAutoLinkEnabled !== undefined) {
+        if (typeof obj.crmAutoLinkEnabled !== 'boolean') {
+          throw new IpcValidationError('crmAutoLinkEnabled must be a boolean');
+        }
+        patch.crmAutoLinkEnabled = obj.crmAutoLinkEnabled;
+      }
       if (obj.skillsDirs !== undefined) {
         patch.skillsDirs = parseSkillsDirs(obj.skillsDirs);
       }
@@ -843,6 +853,13 @@ export function createIpcHandlers(
         throw new Error('Skills sync is not configured in this desktop runtime.');
       }
       return await hooks.onSyncSkillsNow(snapshot);
+    },
+
+    async runCrmAutoLinkNow(): Promise<CrmAutoLinkBackfillResult> {
+      if (!hooks?.onRunCrmAutoLinkNow) {
+        throw new Error('CRM auto-linking is not configured in this desktop runtime.');
+      }
+      return await hooks.onRunCrmAutoLinkNow();
     },
 
     async quitCompanion(): Promise<{ ok: true }> {

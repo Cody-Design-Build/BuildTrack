@@ -294,10 +294,10 @@ try {
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
   check(
-    COMPANION_RPC_METHODS.size === 49 &&
+    COMPANION_RPC_METHODS.size === 50 &&
       Object.keys(handlers).length === COMPANION_RPC_METHODS.size &&
       Object.keys(handlers).every((m) => COMPANION_RPC_METHODS.has(m)),
-    'COMPANION_RPC_METHODS matches all 49 companion RPC handlers',
+    'COMPANION_RPC_METHODS matches all 50 companion RPC handlers',
   );
 
   const defaultProgress = await handlers.getMailSyncProgress();

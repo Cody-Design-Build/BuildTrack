@@ -1,5 +1,7 @@
+import type { Db } from '../../../src/data';
 import type { LocalMailThread, MailLinkCollection, ThreadTriageStatus } from '../../../src/desktop';
 import type { LocalDb } from '../db';
+import { resolveCrmAutoLinks } from './crm-autolink';
 import type {
   MailProvider,
   MailSyncProgressEvent,
@@ -11,6 +13,11 @@ import { classifyMailCandidates, type MailRuleCandidate } from './rules';
 export interface MailAccountRef {
   id: string;
   email: string;
+}
+
+export interface SyncMailAccountOptions {
+  crmDb?: Db;
+  crmAutoLinkEnabled?: boolean;
 }
 
 export interface SyncMailAccountResult {
@@ -31,6 +38,7 @@ export async function syncMailAccount(
   provider: MailProvider,
   account: MailAccountRef,
   onProgress?: (event: MailSyncProgressEvent) => void,
+  options?: SyncMailAccountOptions,
 ): Promise<SyncMailAccountResult> {
   const existingAccount = localDb.listAccounts().find((a) => a.id === account.id);
   const previousCursor = existingAccount?.syncCursor ?? null;
@@ -85,6 +93,13 @@ export async function syncMailAccount(
     collection: MailLinkCollection;
     recordId: string;
   }> = [];
+  const seenPendingLinks = new Set<string>();
+  const queueAutoLink = (threadId: string, collection: MailLinkCollection, recordId: string): void => {
+    const key = `${threadId}\0${collection}\0${recordId}`;
+    if (seenPendingLinks.has(key)) return;
+    seenPendingLinks.add(key);
+    pendingAutoLinks.push({ threadId, collection, recordId });
+  };
 
   for (const thread of incomingThreads.values()) {
     const prev = existingThreads.get(thread.threadId);
@@ -171,21 +186,32 @@ export async function syncMailAccount(
 
     if (pendingSynced && pendingSynced.links.length > 0) {
       for (const link of pendingSynced.links) {
-        pendingAutoLinks.push({
-          threadId: thread.threadId,
-          collection: link.collection,
-          recordId: link.recordId,
-        });
+        queueAutoLink(thread.threadId, link.collection, link.recordId);
       }
     }
 
     if (!ignored) {
       for (const link of classification.autoLinks) {
-        pendingAutoLinks.push({
-          threadId: thread.threadId,
-          collection: link.collection,
-          recordId: link.recordId,
-        });
+        queueAutoLink(thread.threadId, link.collection, link.recordId);
+      }
+
+      if (options?.crmDb && options.crmAutoLinkEnabled !== false) {
+        const prevMessages = prev ? localDb.listThreadMessages(thread.threadId) : [];
+        const combinedMessages =
+          prevMessages.length > 0 ? [...prevMessages, ...threadMessages] : threadMessages;
+        if (combinedMessages.length > 0) {
+          const crmResolved = resolveCrmAutoLinks(
+            options.crmDb,
+            { subject, messages: combinedMessages },
+            { excludeEmails: [account.email] },
+          );
+          for (const link of crmResolved.links) {
+            if (localDb.isLinkTombstoned(thread.threadId, link.collection, link.recordId)) {
+              continue;
+            }
+            queueAutoLink(thread.threadId, link.collection, link.recordId);
+          }
+        }
       }
     }
   }

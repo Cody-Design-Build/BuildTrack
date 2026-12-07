@@ -1,5 +1,5 @@
 // Mail mute, allowlist, and auto-link rules manager sub-tab for Desktop Email Triage (/email).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Cloud, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Empty } from '../../components/Detail';
@@ -16,6 +16,7 @@ import { useStoreOf } from '../../store';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -138,9 +139,33 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
   const [targetKey, setTargetKey] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [togglingNewsletter, setTogglingNewsletter] = useState(false);
+  const [crmAutoLinkEnabled, setCrmAutoLinkEnabled] = useState(true);
+  const [togglingCrmAutoLink, setTogglingCrmAutoLink] = useState(false);
+  const [scanningCrmAutoLink, setScanningCrmAutoLink] = useState(false);
+  const [crmScanMessage, setCrmScanMessage] = useState<string | null>(null);
+  const [crmScanError, setCrmScanError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [resultBanner, setResultBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    const bridge = desktop();
+    if (!bridge?.getLocalSettings) return;
+    let cancelled = false;
+    void bridge
+      .getLocalSettings()
+      .then((settings) => {
+        if (!cancelled && typeof settings?.crmAutoLinkEnabled === 'boolean') {
+          setCrmAutoLinkEnabled(settings.crmAutoLinkEnabled);
+        }
+      })
+      .catch(() => {
+        /* keep default true on older companion builds */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const newsletterMuteRule = rules.find(isNewsletterAutoMuteRule);
   const newsletterMuteEnabled = Boolean(newsletterMuteRule);
@@ -162,6 +187,52 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
       setMatchType('sender_email');
     }
     setError(null);
+  };
+
+  const handleToggleCrmAutoLink = async (nextEnabled: boolean) => {
+    const bridge = desktop();
+    if (!bridge?.setLocalSettings || togglingCrmAutoLink) return;
+    setTogglingCrmAutoLink(true);
+    setCrmScanError(null);
+    setCrmScanMessage(null);
+    try {
+      const updated = await bridge.setLocalSettings({ crmAutoLinkEnabled: nextEnabled });
+      setCrmAutoLinkEnabled(updated.crmAutoLinkEnabled ?? nextEnabled);
+      if (nextEnabled) {
+        dispatchTriageChanged();
+        await onChanged();
+      }
+    } catch (err) {
+      setCrmScanError(
+        err instanceof Error ? err.message : 'Failed to update automatic contact linking.',
+      );
+    } finally {
+      setTogglingCrmAutoLink(false);
+    }
+  };
+
+  const handleScanExistingEmails = async () => {
+    const bridge = desktop();
+    if (!bridge?.runCrmAutoLinkNow || scanningCrmAutoLink) return;
+    setScanningCrmAutoLink(true);
+    setCrmScanError(null);
+    setCrmScanMessage(null);
+    try {
+      const res = await bridge.runCrmAutoLinkNow();
+      if (res.linksAdded > 0) {
+        setCrmScanMessage(
+          `Linked ${plural(res.threadsLinked, 'thread')} (${plural(res.linksAdded, 'link')} added).`,
+        );
+        dispatchTriageChanged();
+        await onChanged();
+      } else {
+        setCrmScanMessage('All matching threads are already linked.');
+      }
+    } catch (err) {
+      setCrmScanError(err instanceof Error ? err.message : 'Failed to scan existing emails.');
+    } finally {
+      setScanningCrmAutoLink(false);
+    }
   };
 
   const handleToggleNewsletterMute = async (nextEnabled: boolean) => {
@@ -346,6 +417,57 @@ export function TriageRulesTab({ rules, loading, onChanged }: TriageRulesTabProp
             onCheckedChange={(checked) => void handleToggleNewsletterMute(checked)}
           />
         </div>
+      </Card>
+
+      <Card className="gap-3 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-foreground">
+                Automatic from BuildTrack Contacts
+              </h2>
+              <Badge variant={crmAutoLinkEnabled ? 'default' : 'outline'} className="font-normal">
+                {crmAutoLinkEnabled ? 'On' : 'Off'}
+              </Badge>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+              <Checkbox
+                checked={crmAutoLinkEnabled}
+                disabled={togglingCrmAutoLink || loading}
+                onCheckedChange={(checked) => void handleToggleCrmAutoLink(checked === true)}
+              />
+              <span>Auto-link emails from BuildTrack job &amp; project contacts</span>
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Single-job contacts link automatically. Multi-job contacts always link to their contact record and only link to a job when thread participants or the subject narrow it to one job. Manual unlinks are always respected.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={scanningCrmAutoLink || loading}
+            onClick={() => void handleScanExistingEmails()}
+          >
+            {scanningCrmAutoLink ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="size-3.5" />
+            )}
+            {scanningCrmAutoLink ? 'Scanning…' : 'Scan existing emails'}
+          </Button>
+        </div>
+
+        {crmScanMessage && (
+          <div className="rounded-md border border-border bg-muted/60 px-3 py-2 text-xs text-foreground">
+            {crmScanMessage}
+          </div>
+        )}
+        {crmScanError && (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {crmScanError}
+          </div>
+        )}
       </Card>
 
       <Card className="gap-3 p-4">
