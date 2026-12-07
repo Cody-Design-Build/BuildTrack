@@ -33,6 +33,7 @@ type WaitingMode = 'none' | 'us' | 'party';
 export function ProjectForm({
   onClose,
   project,
+  presetName,
   presetJobId,
   presetPartyId,
   onSaved,
@@ -40,6 +41,7 @@ export function ProjectForm({
 }: {
   onClose: () => void;
   project?: Project;
+  presetName?: string;
   presetJobId?: string;
   presetPartyId?: string;
   onSaved?: (id: string) => void;
@@ -47,7 +49,7 @@ export function ProjectForm({
 }) {
   const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
-  const [name, setName] = useState(project?.name ?? '');
+  const [name, setName] = useState(project?.name ?? presetName ?? '');
   const [jobId, setJobId] = useState(project?.jobId ?? presetJobId ?? '');
   const [status, setStatus] = useState<ProjectStatus>(project?.status ?? 'Active');
   const [ownerId, setOwnerId] = useState(project?.ownerId ?? (project ? '' : meOf(db)?.id ?? ''));
