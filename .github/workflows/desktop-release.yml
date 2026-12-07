@@ -64,7 +64,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: desktop-bundles
-          path: .
+          path: desktop/dist
       - name: Stamp desktop version from release tag
         working-directory: desktop
         env:
