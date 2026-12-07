@@ -58,7 +58,7 @@ export default function SettingsPage() {
             </button>
           ))}
         </nav>
-        <div className="min-w-0 max-w-3xl flex-1 space-y-4">
+        <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-[var(--section-gap,16px)]">
           <Page key={page.id} />
         </div>
       </div>

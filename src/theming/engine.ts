@@ -96,7 +96,7 @@ export function modeFor(t: ThemeDefinition, wanted: 'light' | 'dark'): 'light' |
   return t.light ? 'light' : 'dark';
 }
 
-/** CSS for one theme. Every mode gets a block so previews of either mode always work. */
+/** CSS for one colour scheme. Every mode gets a block so previews of either mode always work. */
 export function themeCss(t: ThemeDefinition): string {
   const id = t.id.replace(/[^a-z0-9-]/gi, '');
   const sel = `[data-theme='${id}']`;
@@ -107,11 +107,15 @@ export function themeCss(t: ThemeDefinition): string {
 
 // ---------- Fonts ----------
 
-export const FONTS: { id: FontId; name: string; stack: string }[] = [
-  { id: 'inter', name: 'Inter', stack: "'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
-  { id: 'system', name: 'System', stack: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif" },
-  { id: 'plex', name: 'IBM Plex Sans', stack: "'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif" },
-  { id: 'nunito', name: 'Nunito', stack: "'Nunito Variable', 'Nunito', ui-rounded, ui-sans-serif, system-ui, sans-serif" },
-  { id: 'jetbrains-mono', name: 'JetBrains Mono', stack: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" },
+export const FONTS: { id: FontId; name: string; note: string; stack: string }[] = [
+  { id: 'inter', name: 'Inter', note: 'Crisp neutral UI sans', stack: "'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+  { id: 'jakarta', name: 'Plus Jakarta Sans', note: 'Modern geometric sans', stack: "'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif" },
+  { id: 'dm-sans', name: 'DM Sans', note: 'Clean, approachable sans', stack: "'DM Sans Variable', 'DM Sans', ui-sans-serif, system-ui, sans-serif" },
+  { id: 'plex', name: 'IBM Plex Sans', note: 'Technical architectural sans', stack: "'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif" },
+  { id: 'nunito', name: 'Nunito', note: 'Warm rounded sans', stack: "'Nunito Variable', 'Nunito', ui-rounded, ui-sans-serif, system-ui, sans-serif" },
+  { id: 'jetbrains-mono', name: 'JetBrains Mono', note: 'Crisp monospace', stack: "'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace" },
+  { id: 'system', name: 'System', note: 'Your computer’s native font', stack: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif" },
 ];
-export const fontStack = (id: FontId | undefined) => (FONTS.find((f) => f.id === id) ?? FONTS[0]).stack;
+export const FONT_IDS: FontId[] = FONTS.map((f) => f.id);
+export const fontInfo = (id: FontId | undefined) => FONTS.find((f) => f.id === id) ?? FONTS[0];
+export const fontStack = (id: FontId | undefined) => fontInfo(id).stack;

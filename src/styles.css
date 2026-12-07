@@ -26,8 +26,8 @@ body {
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--body-size, 14px);
+  line-height: 1.45;
   color: var(--text);
   background: var(--background);
 }
@@ -73,7 +73,7 @@ svg {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 20px 24px 16px;
+  padding: var(--pad-page-y, 20px) var(--pad-page-x, 24px) calc(var(--pad-page-y, 20px) * 0.8);
   min-height: 0;
   background: transparent;
 }
@@ -119,14 +119,14 @@ svg {
   position: absolute;
   right: 0;
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--surface-border, var(--border));
   z-index: 20;
   display: flex;
   flex-direction: column;
   min-width: 200px;
   padding: 4px;
   top: 44px;
-  border-radius: calc(var(--radius) + 2px);
+  border-radius: calc(var(--radius) * 1.25);
   box-shadow: var(--shadow);
 }
 
@@ -193,7 +193,7 @@ svg {
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: calc(var(--radius) * 0.75);
   color: var(--muted-foreground);
   transition: background-color 0.15s, color 0.15s;
 }
@@ -244,7 +244,7 @@ svg {
   display: flex;
   flex-direction: column;
   top: calc(100% + 6px);
-  border-radius: calc(var(--radius) + 2px);
+  border-radius: calc(var(--radius) * 1.25);
   box-shadow: var(--shadow);
   padding: 4px;
   animation: bt-pop 0.12s ease-out;
@@ -254,7 +254,7 @@ svg {
   text-align: left;
   white-space: nowrap;
   padding: 6px 10px;
-  border-radius: calc(var(--radius) - 4px);
+  border-radius: calc(var(--radius) * 0.5);
   font-size: 14px;
 }
 
@@ -270,12 +270,12 @@ svg {
   align-items: center;
   border: 1px solid var(--border);
   background: var(--card);
-  height: 36px;
+  height: var(--control-h, 36px);
   padding: 0 10px;
   gap: 8px;
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: calc(var(--radius) * 0.75);
   color: var(--muted-foreground);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  box-shadow: var(--control-shadow);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -427,7 +427,7 @@ svg {
   min-height: 0;
   background: color-mix(in oklch, var(--muted) 70%, var(--background));
   border: 0;
-  border-radius: calc(var(--radius) + 4px);
+  border-radius: calc(var(--radius) * 1.35);
 }
 
 .k-col.collapsed {
@@ -573,7 +573,7 @@ svg {
 
 .cell-input:focus {
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--ring) 50%, transparent);
-  border-radius: 4px;
+  border-radius: calc(var(--radius) * 0.5);
 }
 
 .task-meta {
@@ -926,15 +926,15 @@ svg {
 
 .card {
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--surface-border, var(--border));
   min-width: 0;
-  border-radius: calc(var(--radius) + 2px);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.03);
+  border-radius: calc(var(--radius) * 1.25);
+  box-shadow: var(--card-shadow);
 }
 
 .detail.narrow .card + .card,
 .stat-grid + .card {
-  margin-top: 16px;
+  margin-top: var(--section-gap, 16px);
 }
 
 .card-head {
@@ -942,9 +942,9 @@ svg {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
-  min-height: 52px;
-  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--surface-border, var(--border));
+  min-height: var(--card-head-h, 52px);
+  padding: 0 12px 0 var(--pad-card-head-x, 16px);
 }
 
 .card-head h2 {
@@ -956,7 +956,7 @@ svg {
 }
 
 .card-body {
-  padding: 16px;
+  padding: var(--pad-card, 16px);
 }
 
 .info-list {
@@ -975,7 +975,7 @@ svg {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 0;
+  padding: var(--row-pad-y, 8px) 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -997,7 +997,7 @@ a.list-row:hover .grow {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 16px;
+  padding: var(--pad-card, 16px);
 }
 
 .stat b {
@@ -1090,7 +1090,7 @@ a.list-row:hover .grow {
   font-size: 12px;
   line-height: 16px;
   background: var(--bg-soft);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: calc(var(--radius) * 0.75);
   padding: 10px 12px;
 }
 
@@ -1170,16 +1170,16 @@ a.list-row:hover .grow {
   justify-content: center;
   white-space: nowrap;
   flex-shrink: 0;
-  height: 36px;
+  height: var(--control-h, 36px);
   padding: 0 14px;
   gap: 6px;
   font-size: 14px;
   font-weight: 500;
   color: var(--foreground);
   background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) - 2px);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  border: 1px solid var(--surface-border, var(--border));
+  border-radius: calc(var(--radius) * 0.75);
+  box-shadow: var(--control-shadow);
   transition: background-color 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
 .btn:hover {
@@ -1193,7 +1193,7 @@ a.list-row:hover .grow {
   border-color: var(--ring);
 }
 .btn-sm {
-  height: 30px;
+  height: var(--control-h-sm, 30px);
   padding: 0 10px;
   font-size: 13px;
 }
@@ -1201,7 +1201,7 @@ a.list-row:hover .grow {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--primary-foreground);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.08), inset 0 1px 0 rgb(255 255 255 / 0.12);
+  box-shadow: var(--control-shadow);
 }
 .btn.danger:hover {
   background: color-mix(in oklch, var(--destructive) 8%, transparent);
@@ -1214,9 +1214,9 @@ a.list-row:hover .grow {
 .btn-group > .btn:first-child,
 .btn-group > .btn:last-child,
 .btn-group > .btn:only-child {
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: calc(var(--radius) * 0.75);
   margin-left: 0;
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  box-shadow: var(--control-shadow);
 }
 
 /* Toolbars, dropdowns and search */
@@ -1246,13 +1246,13 @@ a.list-row:hover .grow {
 .detail .field input {
   width: 100%;
   outline: 0;
-  height: 36px;
+  height: var(--control-h, 36px);
   border: 1px solid var(--input);
-  border-radius: calc(var(--radius) - 2px);
+  border-radius: calc(var(--radius) * 0.75);
   padding: 0 12px;
   background: var(--card);
   color: var(--foreground);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  box-shadow: var(--control-shadow);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .field input::placeholder,
@@ -1324,11 +1324,11 @@ a.list-row:hover .grow {
 
 /* Framed tables and quieter links */
 .page.fill > .table-wrap {
-  margin: 0 24px 24px;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) + 2px);
+  margin: 0 var(--pad-page-x, 24px) var(--pad-page-y, 24px);
+  border: 1px solid var(--surface-border, var(--border));
+  border-radius: calc(var(--radius) * 1.25);
   background: var(--card);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  box-shadow: var(--card-shadow);
 }
 .grid-table .cyan,
 .grid-table td.cyan,
@@ -1648,8 +1648,9 @@ a.list-row:hover .grow {
 
 .b-table-wrap {
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--surface-border, var(--border));
   border-radius: var(--radius);
+  box-shadow: var(--card-shadow);
 }
 
 .b-table {
@@ -1667,7 +1668,7 @@ a.list-row:hover .grow {
 .b-table td {
   max-width: none;
   padding: 4px 6px;
-  height: 36px;
+  height: var(--row-h, 36px);
 }
 
 .b-table th {

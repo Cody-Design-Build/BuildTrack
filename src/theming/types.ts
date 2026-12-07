@@ -1,8 +1,10 @@
-// What a theme is: a name and the colours for light and/or dark mode, plus an
-// optional font and corner size. Only background, foreground and primary are required; the engine
-// (./engine.ts) works out every other colour from them. Built-in themes spell
-// everything out; imported and agent-written themes can give as little or as much
-// as they like.
+// What a color scheme is: a name and the colours for light and/or dark mode.
+// Only background, foreground and primary are required; the engine (./engine.ts)
+// works out every other colour from them. Built-in schemes spell everything out;
+// imported and agent-written schemes can give as little or as much as they like.
+//
+// A complete Theme / Look combines a color scheme with typography, corner radius,
+// surface elevation, spacing density, and text size.
 
 /** The ten category colours behind statuses, task types, avatars and the Accent choice. */
 export type PaletteSlot = 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'cyan' | 'blue' | 'purple' | 'pink' | 'gray';
@@ -45,8 +47,12 @@ export interface ThemeColors {
   palette?: Partial<Record<PaletteSlot, Color>>;
 }
 
-export type FontId = 'inter' | 'system' | 'plex' | 'nunito' | 'jetbrains-mono';
-/** The groups in Settings → Appearance → Theme (see THEME_PACKS in ./packs). */
+export type FontId = 'inter' | 'jakarta' | 'dm-sans' | 'plex' | 'nunito' | 'jetbrains-mono' | 'system';
+export type SurfaceStyle = 'flat' | 'standard' | 'elevated';
+export type Density = 'compact' | 'default' | 'spacious';
+export type TextSize = 'compact' | 'default' | 'comfortable';
+
+/** The color-scheme groups in Settings → Appearance (see THEME_PACKS in ./packs). */
 export type ThemeStyle = 'clean' | 'soft' | 'terminal';
 
 export interface ThemeDefinition {
@@ -54,43 +60,63 @@ export interface ThemeDefinition {
   id: string;
   name: string;
   note?: string;
-  /** Which group it's shown in. Themes without one (imported ones) are listed on their own. */
+  /** Which group it's shown in. Imported schemes are listed on their own. */
   style?: ThemeStyle;
-  /** At least one of light or dark. A theme with only one keeps it whatever mode is chosen. */
+  /** At least one of light or dark. A scheme with only one keeps it whatever mode is chosen. */
   light?: ThemeColors;
   dark?: ThemeColors;
-  /** The font this theme suggests (Settings → Appearance → Font can override it). */
+  /** Optional style hints carried in exported/imported BuildTrack theme files and legacy migrations. */
   font?: FontId;
-  /** The corner size this theme suggests, in px, e.g. 0 for square (Settings → Appearance → Corners can override it). */
   radius?: number;
+  surface?: SurfaceStyle;
+  density?: Density;
+  textSize?: TextSize;
+  numbers?: 'proportional' | 'mono';
 }
 
 export const defineTheme = (t: ThemeDefinition): ThemeDefinition => t;
 
-// ---------- A person's whole look (Settings → Appearance) ----------
+// ---------- A person's complete theme / look (Settings → Appearance) ----------
 
 export type Mode = 'light' | 'dark' | 'system';
-/** 'theme' keeps the theme's own accent; anything else is one of its category colours. */
+/** 'theme' keeps the colour scheme's own accent; anything else is one of its category colours. */
 export type Accent = 'theme' | PaletteSlot;
+/** Legacy corner choice kept for migrating older saved looks. */
 export type Corners = 'sharp' | 'standard' | 'round';
-/** 'theme' uses the font the theme suggests (Inter when it suggests none). */
+/** Legacy font choice kept for migrating older saved looks ('theme' migrates to a concrete FontId). */
 export type FontChoice = 'theme' | FontId;
-/** The colours a person changed on top of their theme, per mode. */
+/** The colours a person changed on top of their colour scheme, per mode. */
 export type ColorKey = Exclude<keyof ThemeColors, 'palette'>;
 export type ColorOverrides = Partial<Record<ColorKey, string>>;
 
 export interface Look {
-  /** The theme it starts from. */
+  /** The colour scheme id (e.g. 'buildtrack', 'concrete', 'omarchy-tokyo-night'). */
   theme: string;
   mode: Mode;
   accent: Accent;
-  corners: Corners;
-  /** Exact corner size in px; overrides `corners` when set. */
-  radius?: number;
-  font: FontChoice;
+  /** Corner rounding in px (0..20). */
+  radius: number;
+  /** Legacy field accepted on load from older saves and migrated into `radius`. */
+  corners?: Corners;
+  /** The UI typeface. */
+  font: FontId;
   /** Money and other numbers in a monospaced font, so columns line up. */
   numbers?: 'proportional' | 'mono';
+  /** Overall text size scale. */
+  textSize?: TextSize;
+  /** Card/panel elevation and border style. */
+  surface?: SurfaceStyle;
+  /** Padding, row height and control spacing. */
+  density?: Density;
   colors?: { light?: ColorOverrides; dark?: ColorOverrides };
+}
+
+/** A curated, ready-to-use complete theme bundling colour scheme, font, corners, surface and spacing. */
+export interface StarterTheme {
+  id: string;
+  name: string;
+  note: string;
+  look: Look;
 }
 
 export interface Preset {

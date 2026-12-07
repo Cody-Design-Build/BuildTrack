@@ -1,33 +1,87 @@
-/* Colour themes.
+/* Colour schemes, typography, corners, surfaces and spacing density.
  *
- * The root element (and any element that previews a theme) carries
- * data-theme="<id>" and data-mode="light|dark". Every theme is data
- * (src/theming/packs/) turned into a pair of [data-theme] blocks of base colours
- * by src/theming/engine.ts and injected at start-up (src/theming/registry.ts);
- * the default theme's blocks are also written into index.html at build time for
- * the first paint (vite.config.ts). Everything else is worked out from those base
- * colours below.
+ * The root element (and any element that previews a theme) carries:
+ *   data-theme="<id>"  data-mode="light|dark"  data-surface="flat|standard|elevated"
+ *   data-density="compact|default|spacious"    data-text-size="compact|default|comfortable"
+ *   data-font="<fontId>"
+ *
+ * Every colour scheme is data (src/theming/packs/) turned into a pair of [data-theme]
+ * blocks of base colours by src/theming/engine.ts and injected at start-up
+ * (src/theming/registry.ts); the default scheme's blocks are also written into
+ * index.html at build time for the first paint (vite.config.ts).
  */
 
 /* ---------- Corner rounding (Settings → Appearance → Corners) ----------
- * src/appearance.ts sets the look's size inline on the root (index.html restores it
- * before the first paint); this is only the size before any look is applied. Theme
- * previews in Settings set their own. Every other radius in the app is worked out
- * from --radius (see src/index.css). */
+ * src/appearance.ts sets --radius inline on <html> (index.html restores it before
+ * the first paint). Every other radius in the app scales proportionally from --radius
+ * (see src/index.css and src/styles.css), so 0px produces truly square corners everywhere. */
 :root { --radius: 6px; }
 
-/* ---------- Font (Settings → Appearance → Font; set by src/appearance.ts) ---------- */
+/* ---------- Typography (Settings → Appearance → Typography) ---------- */
 :root {
   --app-font: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-sans: var(--app-font);
+  --body-size: 14px;
 }
+html[data-text-size='compact'] {
+  font-size: 15px;
+  --body-size: 13px;
+}
+html[data-text-size='default'] {
+  font-size: 16px;
+  --body-size: 14px;
+}
+html[data-text-size='comfortable'] {
+  font-size: 17px;
+  --body-size: 15px;
+}
+
 /* Settings → Appearance → Numbers: money and figures in a monospaced font (never on customer
    documents, which are sealed in their own frame). */
 [data-numbers='mono'] :is(.num, .tabular-nums, .money) {
   font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
-/* ---------- Worked out from the base colours, for every theme ---------- */
+/* ---------- Spacing density (Settings → Appearance → Spacing) ---------- */
+:root,
+[data-density='default'] {
+  --pad-page-y: 20px;
+  --pad-page-x: 24px;
+  --pad-card: 16px;
+  --pad-card-head-x: 16px;
+  --card-head-h: 52px;
+  --row-pad-y: 8px;
+  --row-h: 36px;
+  --control-h: 36px;
+  --control-h-sm: 30px;
+  --section-gap: 16px;
+}
+[data-density='compact'] {
+  --pad-page-y: 14px;
+  --pad-page-x: 18px;
+  --pad-card: 12px;
+  --pad-card-head-x: 12px;
+  --card-head-h: 42px;
+  --row-pad-y: 5px;
+  --row-h: 30px;
+  --control-h: 31px;
+  --control-h-sm: 26px;
+  --section-gap: 12px;
+}
+[data-density='spacious'] {
+  --pad-page-y: 26px;
+  --pad-page-x: 30px;
+  --pad-card: 22px;
+  --pad-card-head-x: 22px;
+  --card-head-h: 60px;
+  --row-pad-y: 11px;
+  --row-h: 42px;
+  --control-h: 40px;
+  --control-h-sm: 34px;
+  --section-gap: 22px;
+}
+
+/* ---------- Worked out from the base colours, for every colour scheme ---------- */
 :root,
 [data-theme] {
   color-scheme: light;
@@ -64,8 +118,12 @@
   --gantt-head-fg: var(--card);
   --gantt-head-rule: color-mix(in oklab, var(--card) 30%, var(--gantt-head));
 
+  /* Surface elevation defaults (Standard) */
+  --surface-border: var(--border);
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.04);
   --shadow: 0 4px 12px -2px rgb(0 0 0 / 0.08), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+  --card-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.03);
+  --control-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.04);
 }
 
 [data-mode='dark'] {
@@ -78,5 +136,57 @@
   --success-strong: color-mix(in oklab, var(--success) 70%, var(--foreground));
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
   --shadow: 0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  --card-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.32), 0 1px 2px -1px rgb(0 0 0 / 0.24);
+  --control-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.25);
 }
 
+/* ---------- Surface styles (Settings → Appearance → Surfaces) ---------- */
+[data-surface='flat'] {
+  --surface-border: color-mix(in oklab, var(--border-strong) 80%, var(--border));
+  --shadow-sm: none;
+  --shadow: 0 0 0 1px var(--border-strong);
+  --card-shadow: none;
+  --control-shadow: none;
+}
+
+[data-surface='elevated'] {
+  --surface-border: color-mix(in oklab, var(--border) 55%, transparent);
+  --shadow-sm: 0 2px 6px -1px rgb(0 0 0 / 0.06), 0 1px 2px -1px rgb(0 0 0 / 0.04);
+  --shadow: 0 10px 28px -6px rgb(0 0 0 / 0.12), 0 4px 10px -4px rgb(0 0 0 / 0.06);
+  --card-shadow: 0 4px 16px -4px rgb(0 0 0 / 0.08), 0 2px 6px -2px rgb(0 0 0 / 0.04);
+  --control-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.06);
+}
+[data-mode='dark'][data-surface='elevated'],
+[data-mode='dark'] [data-surface='elevated'] {
+  --surface-border: color-mix(in oklab, var(--border) 75%, transparent);
+  --card-shadow: 0 8px 24px -6px rgb(0 0 0 / 0.55), 0 2px 8px -2px rgb(0 0 0 / 0.38);
+  --shadow: 0 14px 36px -8px rgb(0 0 0 / 0.65), 0 4px 12px -4px rgb(0 0 0 / 0.45);
+}
+
+/* Apply surface & density tokens to shadcn Card and Table primitives cleanly */
+[data-slot='card'] {
+  border-color: var(--surface-border);
+  box-shadow: var(--card-shadow);
+}
+[data-density='compact'] [data-slot='card'] {
+  padding-block: 1rem;
+  gap: 1rem;
+}
+[data-density='spacious'] [data-slot='card'] {
+  padding-block: 1.75rem;
+  gap: 1.75rem;
+}
+[data-density='compact'] [data-slot='table-head'] {
+  height: 2rem;
+  padding-inline: 0.5rem;
+}
+[data-density='compact'] [data-slot='table-cell'] {
+  padding: 0.35rem 0.5rem;
+}
+[data-density='spacious'] [data-slot='table-head'] {
+  height: 2.85rem;
+  padding-inline: 0.75rem;
+}
+[data-density='spacious'] [data-slot='table-cell'] {
+  padding: 0.7rem 0.75rem;
+}
