@@ -8,7 +8,7 @@ import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import { allBases } from '../src/plugins/installed';
 import { mcpHandlerFor } from '../src/agent/http';
-import { FilesRefused, type AgentContext } from '../src/agent/sdk';
+import type { AgentContext } from '../src/agent/sdk';
 import {
   atRiskReasons,
   buildOrder,
@@ -214,7 +214,6 @@ async function connect(store: Store) {
     hasPdf: false,
     pdf: async () => { throw new Error('No PDF'); },
     templates: async () => { throw new Error('No templates'); },
-    files: async () => { throw new FilesRefused('not_configured', 'No files'); },
   });
 
   const fetch = async (url: string | URL, init?: RequestInit) =>

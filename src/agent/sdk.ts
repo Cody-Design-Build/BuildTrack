@@ -8,7 +8,6 @@ import type { z } from 'zod';
 import type { Db } from '../data';
 import type { PluginBase } from '../plugins/sdk';
 import type { HistoryFilter, ResolvedEntry } from '../core/history/source';
-import type { FilesReply, FilesRequest } from '../files-server/api';
 import type { PartSpec } from '../core/documents/package';
 
 /** What to ask the PDF function (/api/pdf) for: one document, a document with a layout, or a package's parts. */
@@ -46,28 +45,6 @@ export interface AgentContext<D extends Db = Db> {
   pdf(request: { kind: string; id: string } | PdfRequest, opts?: { layout?: string }): Promise<PdfReply>;
   /** Work on the document templates or freezing a sent package, done by the PDF function as the signed-in person ({ templates }, { preview }, { freeze }). */
   templates(request: Record<string, unknown>): Promise<Record<string, unknown>>;
-  /**
-   * One operation of the company's Files service (src/files-server/http.ts) as the signed-in
-   * person: the same parsing, allowances, confinement to the chosen Dropbox folders and replies as
-   * the app's requests to /api/files. Only the operations in AGENT_FILES_OPS. Throws FilesRefused
-   * with the service's own sentence (not connected, outside the chosen folders, try again in n seconds).
-   */
-  files<O extends AgentFilesOp>(req: Extract<FilesRequest, { op: O }>): Promise<FilesReply<O>>;
-}
-
-/**
- * The Files operations agents' tools may ask for: reading inside the chosen folders, the folder
- * check, and making a job's folder from the template. Never connecting, choosing folders or
- * disconnecting, links to a file's bytes, thumbnails, uploads or the change feed.
- */
-export const AGENT_FILES_OPS = ['list', 'search', 'file', 'check', 'jobFolder'] as const;
-export type AgentFilesOp = (typeof AGENT_FILES_OPS)[number];
-
-/** The Files service said no: `code` is its error (`not_connected`, `outside`, `too_many_requests`…), the message its sentence. */
-export class FilesRefused extends Error {
-  constructor(public code: string, message: string, public retryAfter?: number) {
-    super(retryAfter && !/try again in/i.test(message) ? `${message} Try again in ${retryAfter} seconds.` : message);
-  }
 }
 
 /** What the PDF function (/api/pdf) answers: a link to the stored file, signed for 10 minutes, and what it holds. */

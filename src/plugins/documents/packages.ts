@@ -91,8 +91,7 @@ function whyNotPart(db: D, ctx: PackageContext, pkg: DocPackage, part: PartSpec)
   }
   if ('data' in part) return ctx.sources.some((s) => s.id === part.data) ? '' : `No feature that's on offers the data "${part.data}".`;
   if ('file' in part) {
-    // Dropbox files are fetched by id from the company's chosen folders on the server (confined there).
-    if (isLinked(part.file.fileId)) return /^dropbox:id:[\w-]+$/.test(part.file.fileId) ? '' : `${part.file.name} isn't a valid Dropbox file id.`;
+    if (isLinked(part.file.fileId)) return `Can't include ${part.file.name}: Dropbox sync is disabled; re-attach this file from Local Files.`;
     if (!sameJobFile(ctx, pkg.jobId, part.file.fileId)) return `${part.file.name} isn't a file of this job's records: a package's parts come from one job.`;
   }
   return '';
@@ -361,7 +360,9 @@ export function resolvePackage(db: D, ctx: PackageContext, pkg: DocPackage): { a
   const at = dataAt(db, ctx.kinds, pkg.jobId, ref);
   const parts = partsOf(db, pkg.id).map((record): PackagePartState => {
     const found = resolveParts(db, ctx.kinds, ctx.sources, at, [record.part]);
-    const extra = 'file' in record.part && !isLinked(record.part.file.fileId) && !sameJobFile(ctx, pkg.jobId, record.part.file.fileId)
+    const extra = 'file' in record.part && isLinked(record.part.file.fileId)
+      ? [`${record.part.file.name}: Dropbox sync is disabled; re-attach this file from Local Files.`]
+      : 'file' in record.part && !sameJobFile(ctx, pkg.jobId, record.part.file.fileId)
       ? [`${record.part.file.name} isn't held by any of this job's records any more; it goes in the PDF only if it's still in the company's files.`] : [];
     return { record, name: partName(db, ctx, pkg, record.part), resolved: found.pages[0], warnings: [...found.warnings, ...extra] };
   });

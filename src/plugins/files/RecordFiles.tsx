@@ -19,9 +19,6 @@ import { useFileEntries } from './useFileEntries';
 import type { FilesDb } from './types';
 import { FilePanel } from './FilePanel';
 import { TagPill } from './Tagging';
-import { DropboxPlace } from './dropbox';
-import { useFreshNames } from './useFreshNames';
-import { JobFolder } from './JobFolder';
 
 /** The files shown in the Link a file dialog at once. */
 const FOUND = 8;
@@ -42,7 +39,7 @@ function useRecordFiles(on: RecordRef) {
     files,
     show: (ref: string) => (setShown(ref), setOpen(true)),
     unlink: (entry: FileEntry) => update((d) => unlinkFiles(d, notable, [subjectOf(entry)], on)),
-    panel: <FilePanel entry={entry} open={open && !!entry} onOpenChange={setOpen} onShow={setShown} />,
+    panel: <FilePanel entry={entry} open={open && !!entry} onOpenChange={setOpen} />,
   };
 }
 
@@ -58,13 +55,10 @@ function FileName({ entry, onOpen }: { entry: FileEntry; onOpen: (ref: string) =
   const { file } = entry;
   const Icon = iconOf(file);
   return (
-    <>
-      <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(entry.ref)}>
-        <Icon size={14} className="shrink-0 text-muted-foreground" />
-        <span className="min-w-0 break-all">{file.name}</span>
-      </button>
-      {entry.dropbox?.missing && <DropboxPlace facts={entry.dropbox} />}
-    </>
+    <button type="button" className="inline-flex max-w-full items-center gap-1.5 text-left font-medium text-primary hover:underline" onClick={() => onOpen(entry.ref)}>
+      <Icon size={14} className="shrink-0 text-muted-foreground" />
+      <span className="min-w-0 break-all">{file.name}</span>
+    </button>
   );
 }
 
@@ -72,11 +66,10 @@ function UnlinkButton({ entry, onUnlink }: { entry: FileEntry; onUnlink: (entry:
   return <button type="button" className="btn btn-sm shrink-0" aria-label={`Unlink ${entry.file.name}`} onClick={() => onUnlink(entry)}><Unlink size={14} /> Unlink</button>;
 }
 
-/** The Files tab on a job: every file on its documents and linked to it, in a table, then its Dropbox folder. */
+/** The Files tab on a job: every stored file on its documents and linked to it, in a table. */
 export function JobFiles({ job }: { job: Job }) {
   const on = { collection: 'jobs', id: job.id };
   const { entries, files, show, unlink, panel } = useRecordFiles(on);
-  useFreshNames(files.flatMap((f) => (f.entry.dropbox ? [f.entry.ref] : [])));
   return (
     <div>
       <div className="toolbar j-tab-bar">
@@ -115,9 +108,8 @@ export function JobFiles({ job }: { job: Job }) {
             ))}
           </tbody>
         </table>
-        {files.length === 0 && <div className="wt-empty">Files attached to this job's bills, bid packages, bids and signed proposals show here, and any file can be linked to it.</div>}
+        {files.length === 0 && <div className="wt-empty">Files attached to this job's bills, bid packages, bids and signed proposals show here, and any stored file can be linked to it.</div>}
       </div>
-      <JobFolder job={job} />
       {panel}
     </div>
   );
@@ -210,7 +202,7 @@ function LinkFileButton({ on, entries, here }: { on: RecordRef; entries: FileEnt
         <Modal title={`Link a file to ${label}`} onClose={() => setOpen(false)}>
           {linkable.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {entries.length === 0 ? 'No files are stored yet. Attach one on a bill, bid package, bid or proposal, then link it here.' : `Every stored file is already on ${label}.`}
+              {entries.length === 0 ? 'No files are stored yet. Attach one on a bill, bid package, bid or proposal, or upload one from Local Files, then link it here.' : `Every stored file is already on ${label}.`}
             </p>
           ) : (
             <div className="flex flex-col gap-1.5">

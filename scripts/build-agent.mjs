@@ -1,8 +1,7 @@
 // Bundles the server's functions: the agent server (src/agent/http.ts and everything it uses)
-// into api/_agent.mjs for api/mcp.js, the PDF function (src/documents/server/http.ts) into
-// api/_pdf.mjs for api/pdf.js, and the Files service (src/files-server/http.ts) into api/_files.mjs
-// for api/files.js. Packages stay in node_modules, where Vercel finds them, and each function is
-// traced on its own, so the browser in the PDF function never weighs on /mcp.
+// into api/_agent.mjs for api/mcp.js, and the PDF function (src/documents/server/http.ts) into
+// api/_pdf.mjs for api/pdf.js. Packages stay in node_modules, where Vercel finds them, and each
+// function is traced on its own, so the browser in the PDF function never weighs on /mcp.
 // Part of `npm run build` and `npm run check`.
 //
 // The server can't use the browser app: .tsx files aren't resolved here, so importing one (e.g.
@@ -10,7 +9,6 @@
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import { loaders } from './loaders.mjs';
-import { DROPBOX_DELETE } from './dropbox-deletes.mjs';
 import { FUNCTIONS } from './server-functions.mjs';
 
 for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
@@ -34,12 +32,4 @@ for (const [outfile, entry] of Object.entries(FUNCTIONS)) {
 if (/puppeteer|sparticuz|chromium|pdfium/i.test(readFileSync('api/_agent.mjs', 'utf8'))) {
   console.error('\napi/_agent.mjs uses the PDF renderer. Agent tools call the PDF function (ctx.pdf) instead of importing it.');
   process.exit(1);
-}
-// BuildTrack never deletes in Dropbox (docs/files.md): neither the Files service, /mcp nor the PDF function names a delete route
-for (const bundle of ['api/_files.mjs', 'api/_agent.mjs', 'api/_pdf.mjs']) {
-  const deletes = readFileSync(bundle, 'utf8').match(DROPBOX_DELETE);
-  if (deletes) {
-    console.error(`\n${bundle} names a Dropbox delete route (${deletes[0]}). BuildTrack never deletes in Dropbox; see docs/files.md.`);
-    process.exit(1);
-  }
 }

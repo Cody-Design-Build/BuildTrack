@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loaders } from './loaders.mjs';
 
-const { values: opts } = parseArgs({ options: { port: { type: 'string', default: '8787' }, 'access-token-seconds': { type: 'string', default: '3600' }, dropbox: { type: 'boolean', default: false } } });
+const { values: opts } = parseArgs({ options: { port: { type: 'string', default: '8787' }, 'access-token-seconds': { type: 'string', default: '3600' } } });
 const ACCESS_SECONDS = Number(opts['access-token-seconds']);
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -40,13 +40,9 @@ const bundled = await build({
     contents: [
       "export { handleAgentRequest } from './src/agent/http';",
       "export { handlePdfRequest } from './src/documents/server/http';",
-      "export { handleFilesRequest } from './src/files-server/http';",
-      "export { onward } from './api/dropbox/callback.js';",
-      "export { FakeDropbox } from './scripts/fake-dropbox';",
       "export { FakeSupabase } from './scripts/fake-supabase';",
       "export { seed } from './src/seed';",
       "export { diffRecords, writeChanges } from './src/records';",
-      "export { jobTemplate, linkJobFolders, subfoldersFound } from './src/plugins/files/folders';",
     ].join('\n'),
     resolveDir: root, loader: 'ts', sourcefile: 'agent-dev-lib.ts',
   },
@@ -57,13 +53,17 @@ mkdirSync(dirname(lib), { recursive: true });
 const tmp = `${lib}.${process.pid}.tmp`;
 writeFileSync(tmp, bundled.outputFiles[0].contents);
 renameSync(tmp, lib); // several servers may start at once: each sees a whole file
-const { handleAgentRequest, handlePdfRequest, handleFilesRequest, onward, FakeDropbox, FakeSupabase, seed, diffRecords, writeChanges, jobTemplate, linkJobFolders, subfoldersFound } = await import(pathToFileURL(lib).href);
+const { handleAgentRequest, handlePdfRequest, FakeSupabase, seed, diffRecords, writeChanges } = await import(pathToFileURL(lib).href);
 
 // ---------- The company's data ----------
 const USER = { id: 'u-dana', email: 'dana@example.com', name: 'Dana Cole' };
 const COMPANY = { id: 'c1', name: '' };
 const sample = seed();
-let db = { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: USER.email } : t)) };
+let db = {
+  ...sample,
+  team: sample.team.map((t, i) => (i === 0 ? { ...t, email: USER.email } : t)),
+  bills: sample.bills.map((b, i) => (i === 0 ? { ...b, attachments: [...b.attachments, { fileId: 'f-permit', name: 'Permit set.pdf', type: 'application/pdf', size: 1024, uploaded: '2026-11-01T00:00:00Z' }] } : b)),
+};
 COMPANY.name = db.companyName;
 const team = [{ user_id: USER.id, email: USER.email, role: 'owner', since: '2026-11-01', pending: false, expires_at: null }];
 // history_clients as the database answers it: the registered clients that appear in the history
@@ -71,40 +71,6 @@ const historyClients = () => [...clients].filter(([id]) => fake.history.some((h)
 const fake = new FakeSupabase((fn) => (fn === 'company_team' ? team : fn === 'history_clients' ? historyClients() : null));
 fake.companies = [{ ...COMPANY, created_at: '2026-11-01' }]; // storage lets Dana write in this company's folder
 fake.roles.set(`${COMPANY.id}:${USER.id}`, 'owner');
-
-// Optional fake Dropbox (--dropbox) for trying and testing `buildtrack files`
-let dropboxEnv = {};
-let filesDeps = {};
-if (opts.dropbox) {
-  const dbx = new FakeDropbox();
-  const item = (tag, id, path) => (tag === 'file' ? { tag, id, path, size: 1024, modified: '2026-11-01T00:00:00Z' } : { tag, id, path });
-  const office = dbx.add({
-    account_id: 'dbid:DevCli', name: 'Office Files', email: 'files@example.com', rootNs: '7001', homeNs: '7001', homePath: '',
-    items: [
-      item('folder', 'id:jobs', '/Jobs'),
-      item('folder', 'id:private', '/Private'),
-      item('file', 'id:payroll', '/Private/payroll.pdf'),
-      item('folder', 'id:lincoln', '/Jobs/2243 Lincoln Way'),
-      item('folder', 'id:lincoln-plans', '/Jobs/2243 Lincoln Way/Plans'),
-      item('file', 'id:a101', '/Jobs/2243 Lincoln Way/A101 Floor plan.pdf'),
-      item('file', 'id:permit', '/Jobs/2243 Lincoln Way/Plans/Permit set.pdf'),
-    ],
-  });
-  dropboxEnv = { dropboxAppKey: dbx.key, dropboxAppSecret: dbx.secret, tokenKey: randomBytes(32).toString('base64') };
-  filesDeps = { fetch: dbx.fetch, sleep: async () => {}, throttle: { take: () => 0 }, folders: { take: () => 0 }, checks: { grant: (_w, _n, wanted) => wanted } };
-  fake.by = USER.id;
-  const setupSignIn = async () => ({ sb: fake.client, claims: { sub: USER.id, email: USER.email, user_metadata: { full_name: USER.name } } });
-  const askFiles = async (body) => (await handleFilesRequest(new Request('https://app.buildtrack.run/api/files', { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }), { supabaseUrl: 'https://db.test', supabaseKey: 'dev', ...dropboxEnv }, { ...filesDeps, signIn: setupSignIn })).json();
-  const back = dbx.authorize((await askFiles({ op: 'start' })).url, office.account_id);
-  const page = new URL(onward(back.redirect));
-  await askFiles({ op: 'finish', code: page.searchParams.get('code'), state: page.searchParams.get('state') });
-  await askFiles({ op: 'roots', roots: { jobs: 'id:jobs' } });
-  const lincoln = db.jobs.find((j) => j.name.startsWith('2243 Lincoln'));
-  if (lincoln) {
-    const subs = subfoldersFound(jobTemplate(db), [{ kind: 'folder', id: 'id:lincoln-plans', name: 'Plans', path: '/Jobs/2243 Lincoln Way/Plans' }]);
-    db = linkJobFolders(db, [{ job: lincoln, folder: { id: 'id:lincoln', name: '2243 Lincoln Way', path: '/Jobs/2243 Lincoln Way' }, subfolders: subs }]);
-  }
-}
 
 await writeChanges(fake.client, COMPANY.id, diffRecords({}, db, new Map(), 'seed'), { id: 'seed', description: 'Sample data' });
 
@@ -239,7 +205,7 @@ async function route(request) {
   const url = new URL(request.url);
   const p = url.pathname;
   const origin = url.origin;
-  if (p === '/mcp' || p.startsWith('/.well-known/oauth-protected-resource')) return handleAgentRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev', appUrl: SELF, ...dropboxEnv }, signIn, filesDeps);
+  if (p === '/mcp' || p.startsWith('/.well-known/oauth-protected-resource')) return handleAgentRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev', appUrl: SELF }, signIn);
   if (p === '/api/pdf') return handlePdfRequest(request, { supabaseUrl: origin, supabaseKey: 'agent-dev', vercelEnv: 'preview' }, signIn);
   if (p.startsWith('/object/sign/')) {
     const file = fake.objects.get(decodeURIComponent(p.slice('/object/sign/'.length)));

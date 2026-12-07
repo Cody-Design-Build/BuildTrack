@@ -9,10 +9,6 @@ const env = {
   supabaseUrl: process.env.VITE_SUPABASE_URL,
   supabaseKey: process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
   vercelEnv: process.env.VERCEL_ENV,
-  dropboxAppKey: process.env.DROPBOX_APP_KEY,
-  dropboxAppSecret: process.env.DROPBOX_APP_SECRET,
-  tokenKey: process.env.FILES_TOKEN_KEY,
-  tokenKeyPrevious: process.env.FILES_TOKEN_KEY_PREVIOUS,
 };
 
 const handle = (request) => handlePdfRequest(request, env);

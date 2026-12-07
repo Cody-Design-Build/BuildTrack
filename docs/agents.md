@@ -52,10 +52,8 @@ The sign-in is kept in `~/.config/buildtrack/credentials.json` (under `$XDG_CONF
 | `buildtrack bundle upload` | Keeps a folder (or the kit's zip) as a new draft version, printing its number and every problem by file and line; a problem that stops it exits 1. A folder that is exactly a kept version says so and makes nothing new. At most 2 MB zipped for now; a bigger kit goes through Settings → Document templates | `buildtrack bundle upload templates --note "Bigger logo"` |
 | `buildtrack bundle preview` | Draws a version on a document as page images and saves them (`part`: `document`, `page:<name>` or `data:<source>`) | `buildtrack bundle preview 4 document --on 12-1 --kind invoice -o preview` |
 | `buildtrack bundle activate` | Makes a version the one every document uses (owners and admins); asks first | `buildtrack bundle activate 4` |
-| `buildtrack files ls` | Lists the chosen Dropbox folders, a folder by path (`/Jobs/…`) or id, or a job's folder by id, name or address | `buildtrack files ls 2243` |
-| `buildtrack files tag` | Adds tags to a file (`dropbox:id:…` or `stored:…`), or removes them with `--remove` | `buildtrack files tag dropbox:id:a101 Plans` |
-| `buildtrack files link` | Links a file to a record (`<collection>/<id>`), or unlinks it with `--remove` | `buildtrack files link dropbox:id:a101 jobs/j1` |
-| `buildtrack files check` | Runs the folder check on a job (by id, name or address) and lists every finding and fix | `buildtrack files check 2243` |
+| `buildtrack files tag` | Adds tags to a stored file (`stored:…`), or removes them with `--remove` | `buildtrack files tag stored:f1 Plans` |
+| `buildtrack files link` | Links a stored file to a record (`<collection>/<id>`), or unlinks it with `--remove` | `buildtrack files link stored:f1 jobs/j1` |
 | `buildtrack projects ls` | Lists projects, optionally filtered by job (`--job`), status (`--status`) or standalone only (`--standalone`) | `buildtrack projects ls --status Active` |
 | `buildtrack projects show` | Shows a project's overview (job, contacts, tasks, About) and recent log entries from `brief` | `buildtrack projects show "Workers Comp"` |
 | `buildtrack projects create` | Creates a job-linked (`--job`) or standalone project, with optional status (`--status`), owner (`--owner`) and target date (`--target`) | `buildtrack projects create "Permit closeout" --job 2243` |

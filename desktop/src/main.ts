@@ -2,7 +2,7 @@ import { app, dialog, Menu, nativeImage, safeStorage, shell, Tray } from 'electr
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { FilesRefused, type AgentContext } from '../../src/agent/sdk';
+import type { AgentContext } from '../../src/agent/sdk';
 import { createSkillGate } from '../../src/agent/skill-gate';
 import type { Db } from '../../src/data';
 import type {
@@ -680,9 +680,6 @@ app.whenReady().then(async () => {
       },
       templates: async () => {
         throw new Error('Document templates are not available on the local desktop MCP server.');
-      },
-      files: async () => {
-        throw new FilesRefused('not_configured', 'Cloud Files service is not configured on the local MCP server.');
       },
     };
   };
