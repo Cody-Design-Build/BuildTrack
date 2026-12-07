@@ -27,7 +27,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
   font-size: var(--body-size, 14px);
-  line-height: 1.45;
+  line-height: var(--body-line-height, 20px);
   color: var(--text);
   background: var(--background);
 }
