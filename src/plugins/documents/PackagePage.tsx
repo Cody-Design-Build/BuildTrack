@@ -31,6 +31,7 @@ import {
   Pencil,
   Printer,
   Send,
+  Share2,
   Trash2,
   TriangleAlert,
   Upload,
@@ -39,6 +40,7 @@ import {
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Page';
 import { LocalFilePickerModal } from '../../components/LocalFilePickerModal';
+import { ShareLinkDialog } from '../../components/ShareLinkDialog';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
@@ -319,7 +321,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
             </div>
           </section>
 
-          {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} />}
+          {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} about={about} />}
 
           <section className="card">
             <div className="card-head"><h2>For</h2></div>
@@ -637,13 +639,40 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
   );
 }
 
-/** Who sent it, to whom and when, each recipient's PDF copy, and the optional executed / signed copy. */
-function SentCard({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
+/** Who sent it, to whom and when, each recipient's PDF copy, live share links, and the optional executed / signed copy. */
+function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; about?: ReturnType<typeof aboutRef> }) {
   const { db, update } = useStoreOf<DocumentsDb>();
+  const L = useLookups();
+  const look = useSentBundle(sent);
   const [problem, setProblem] = useState('');
   const [uploadingSigned, setUploadingSigned] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const signedInput = useRef<HTMLInputElement>(null);
   const by = db.team.find((t) => t.id === sent.by)?.name;
+  const firstTo = sent.copies[0]?.to ?? pkg.to[0] ?? '';
+  const recipient = firstTo ? L.party.get(firstTo) : undefined;
+  const linkedBudgetId = about && (about.kind === 'proposal' || about.kind === 'change-order') ? about.id : undefined;
+  const linkedBudget = linkedBudgetId ? db.budgets.find((b) => b.id === linkedBudgetId) : undefined;
+  const job = db.jobs.find((j) => j.id === pkg.jobId);
+
+  const buildSharePayload = async () => {
+    const blob = await getFile(sent.snapshot.fileId);
+    if (!blob) throw new Error(`The sent packet snapshot ${MISSING_FILE}`);
+    const parsed = readSnapshot(await blob.text());
+    if (typeof parsed === 'string') throw new Error(parsed);
+    const drawnParts = drawSnapshot(parsed, firstTo || undefined, look.bundle ?? SCREEN, FONTS);
+    const pages = drawnParts
+      .map((p) => (p.drawn && 'html' in p.drawn ? { title: p.name, html: p.drawn.html } : null))
+      .filter((x): x is { title: string; html: string } => x !== null);
+    return {
+      companyName: db.companyName,
+      companyLicense: db.companyLicense || undefined,
+      jobName: job?.name ?? '',
+      documentKind: 'Packet',
+      pages,
+      budgetId: linkedBudgetId,
+    };
+  };
 
   const openFile = async (file: StoredFile, forceDownload = false) => {
     setProblem('');
@@ -696,7 +725,12 @@ function SentCard({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
 
   return (
     <section className="card" aria-label="Sent">
-      <div className="card-head"><h2>Sent</h2></div>
+      <div className="card-head">
+        <h2>Sent</h2>
+        <button type="button" className="btn btn-sm ml-auto" onClick={() => setSharing(true)}>
+          <Share2 size={14} /> Share link
+        </button>
+      </div>
       <div className="card-body grid gap-3 text-sm">
         <p>Sent {fmtDate(localYmd(sent.at))}{by ? ` by ${by}` : ''} to {recipientWords(db, pkg.to) || 'nobody now'}.</p>
         <ul aria-label="Copies" className="grid gap-1.5">
@@ -784,6 +818,19 @@ function SentCard({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
         {problem && <p role="alert" className="text-destructive">{problem}</p>}
         <p className="text-xs text-muted-foreground">Sent packets can&apos;t change. Make a new packet to send something else.</p>
       </div>
+      {sharing && (
+        <ShareLinkDialog
+          targetKind="package"
+          targetId={pkg.id}
+          jobId={pkg.jobId}
+          title={pkg.name}
+          recipientName={recipient?.name ?? ''}
+          recipientEmail={recipient?.person?.email ?? recipient?.account?.email ?? ''}
+          defaultAllowSign={Boolean(linkedBudget && (linkedBudget.status === 'Sent' || linkedBudget.status === 'Draft'))}
+          buildPayload={buildSharePayload}
+          onClose={() => setSharing(false)}
+        />
+      )}
     </section>
   );
 }
