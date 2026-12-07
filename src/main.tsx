@@ -9,6 +9,7 @@ import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import AgentCode from './pages/AgentCode';
 import DesktopDownload from './pages/DesktopDownload';
+import SharePage from './pages/SharePage';
 import { LocalFilesPage } from './pages/local-files/LocalFilesPage';
 import '@fontsource-variable/inter';
 import './index.css';
@@ -29,8 +30,11 @@ import { installedPlugins, registerPlugins, setChoices, usePluginStatus, usePlug
 import { InstalledPlugins, isSafeMode, leaveSafeMode } from './plugins/loader';
 import { NavigationTracker } from './navigation';
 
-initAppearance();
-initCompanionBridge();
+const isShareRoute = window.location.pathname.startsWith('/share/');
+if (!isShareRoute) {
+  initAppearance();
+  initCompanionBridge();
+}
 registerPlugins(PLUGINS);
 
 /** Keeps the plugin registry on the company's saved choices (they sync like any other data). */
@@ -95,7 +99,8 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppErrorBoundary>
     {/* standalone public pages shown signed in or not, without the company's data */}
-    {window.location.pathname === '/oauth/code' ? <AgentCode /> :
+    {isShareRoute ? <SharePage /> :
+    window.location.pathname === '/oauth/code' ? <AgentCode /> :
     window.location.pathname === '/desktop' || window.location.pathname === '/desktop/' ? <DesktopDownload /> : (
     <CloudGate>{(initial) => (
     <StoreProvider initial={initial}>
