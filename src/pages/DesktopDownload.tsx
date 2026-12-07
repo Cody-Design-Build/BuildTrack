@@ -1,9 +1,10 @@
-// /desktop: standalone public download page for BuildTrack Desktop installers.
+// /desktop: standalone public download page for BuildTrack Local Companion installers.
 // Rendered outside CloudGate (like /oauth/code) so teammates can click an emailed link
-// before signing in, download the right installer for their OS in one click, and get started.
+// before signing in, download the right tray helper installer for their OS in one click, and pair with the web app.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, CheckCircle2, Download, ExternalLink, Laptop, Mail, Monitor } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Download, ExternalLink, Laptop, Loader2, Mail, Monitor } from 'lucide-react';
 import { LogoMark } from '../components/LogoMark';
+import { connectLocalCompanion } from '../companion';
 import {
   DESKTOP_DOWNLOAD_URL,
   DESKTOP_RELEASES,
@@ -58,16 +59,16 @@ export function detectDesktopPlatform(): DesktopPlatformId {
 
 export function buildInstallEmailText(): string {
   return [
-    'Subject: Install BuildTrack Desktop',
+    'Subject: Install BuildTrack Local Companion',
     '',
     'Hi team,',
     '',
-    'Download BuildTrack Desktop for your computer here:',
+    'Download BuildTrack Local Companion for your computer here:',
     DESKTOP_DOWNLOAD_URL,
     '',
     '1. Open the link and download the installer for Mac, Windows, or Linux.',
-    '2. Sign in with your BuildTrack invite or emailed 6-digit code.',
-    '3. Open Settings → Desktop to connect Gmail and configure local folders or skills.',
+    '2. Launch BuildTrack Companion — it runs quietly in your menu bar / system tray and opens BuildTrack in your regular browser.',
+    '3. Open Settings → Local Companion in BuildTrack to connect your email, watch local folders, and sync company skills.',
   ].join('\n');
 }
 
@@ -75,17 +76,17 @@ const STEPS = [
   {
     icon: Download,
     title: '1. Download & install',
-    text: 'Run the installer for your computer and open BuildTrack.',
+    text: 'Run the installer for your computer and launch BuildTrack Companion. It lives quietly in your menu bar or system tray.',
   },
   {
     icon: CheckCircle2,
-    title: '2. Sign in with your BuildTrack invite',
-    text: 'Use your @company Google account or emailed 6-digit sign-in code.',
+    title: '2. Open in your browser',
+    text: 'Launching the companion opens BuildTrack in your regular browser, automatically paired with your computer.',
   },
   {
     icon: Mail,
-    title: '3. Connect Gmail in Settings → Desktop',
-    text: 'Sync your inbox privately on this computer, link local folders, and connect local AI tools.',
+    title: '3. Connect Email & Local Files',
+    text: 'Open Settings → Local Companion to sync your inbox privately on this computer, watch local folders, and connect local AI tools.',
   },
 ] as const;
 
@@ -93,11 +94,13 @@ export default function DesktopDownload() {
   const detectedId = useMemo(() => detectDesktopPlatform(), []);
   const { releases, version, releaseUrl, loading } = useLatestDesktopReleases();
   const primary = releases.find((r) => r.id === detectedId) ?? releases[0];
-  const [fromOpen] = useState(() => {
+  const [fromConnect] = useState(() => {
     if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('from') === 'open';
+    const from = new URLSearchParams(window.location.search).get('from');
+    return from === 'connect' || from === 'open';
   });
   const [autoStarted, setAutoStarted] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const triggeredRef = useRef(false);
 
   useEffect(() => {
@@ -125,7 +128,7 @@ export default function DesktopDownload() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
             <LogoMark className="size-7" />
-            <span>BuildTrack Desktop</span>
+            <span>BuildTrack Local Companion</span>
             {version && (
               <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground">
                 v{version}
@@ -140,26 +143,27 @@ export default function DesktopDownload() {
           </a>
         </div>
 
-        {fromOpen && (
+        {fromConnect && (
           <div className="rounded-lg border border-primary/30 bg-primary/10 px-4 py-3 text-sm text-foreground">
             <div className="font-medium">
               {autoStarted
-                ? `BuildTrack Desktop didn’t open — downloading ${primary.filename} for you now.`
-                : 'BuildTrack Desktop didn’t open on this computer.'}
+                ? `BuildTrack Local Companion didn’t respond — downloading ${primary.filename} for you now.`
+                : 'BuildTrack Local Companion didn’t respond on this computer.'}
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Install or update to the latest version below, then launch BuildTrack to register desktop opening and automatic updates.
+              Install or update to the latest version below, then launch BuildTrack Companion so it pairs with your browser.
             </p>
           </div>
         )}
 
         <div className="space-y-2">
           <h1 className="text-2xl font-semibold tracking-tight">
-            Your workspace, Gmail triage, and local AI tools in one app
+            Local email, files, and AI tools — right in your browser
           </h1>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            BuildTrack Desktop connects to your team’s live BuildTrack data while keeping your Gmail
-            tokens, inbox cache, and local files strictly on your own computer.
+            BuildTrack Local Companion runs quietly in your menu bar or system tray and pairs with the
+            BuildTrack web app, keeping your email credentials, inbox cache, and local files strictly on
+            your own computer.
           </p>
         </div>
 
@@ -244,9 +248,23 @@ export default function DesktopDownload() {
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs text-muted-foreground">
           <span>macOS users: if Gatekeeper prompts on first launch, right-click BuildTrack and choose Open.</span>
-          <a href="/" className="font-medium text-foreground underline underline-offset-4">
-            Open web app
-          </a>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={connecting}
+              onClick={() => {
+                setConnecting(true);
+                void connectLocalCompanion('/').finally(() => setConnecting(false));
+              }}
+              className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 disabled:opacity-50"
+            >
+              {connecting && <Loader2 className="size-3 animate-spin" />}
+              {connecting ? 'Connecting…' : 'Already installed? Connect Companion'}
+            </button>
+            <a href="/" className="font-medium text-foreground underline underline-offset-4">
+              Open web app
+            </a>
+          </div>
         </div>
       </main>
     </div>

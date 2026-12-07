@@ -1,9 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell, Tray } from 'electron';
+import { app, dialog, Menu, nativeImage, safeStorage, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { FilesRefused, type AgentContext } from '../../src/agent/sdk';
 import { createSkillGate } from '../../src/agent/skill-gate';
 import type { Db } from '../../src/data';
@@ -23,8 +21,6 @@ import { activeOf, normalizeChoices } from '../../src/plugins/activation';
 import { PLUGIN_BASES } from '../../src/plugins/bases';
 import { allBases } from '../../src/plugins/installed';
 import { readyDb, seed } from '../../src/seed';
-import { startAuthHandoffServer, type AuthHandoffServerHandle } from './auth-handoff';
-import { createAuthSessionStore } from './auth-storage';
 import {
   DEFAULT_COMPANION_PORT,
   startCompanionServer,
@@ -37,7 +33,7 @@ import {
   downloadReleaseAsset,
 } from './updater';
 import { openLocalDb, type LocalDb } from './db';
-import { createIpcHandlers, DESKTOP_CHANNELS, isAllowedExternalUrl, type CreateIpcOptions } from './ipc';
+import { createIpcHandlers, type CreateIpcOptions } from './ipc';
 import { findCandidateThreadsForRecord } from './mail/candidates';
 import { createGmailProvider } from './mail/gmail';
 import { createImapProvider, testImapAndSmtpConnection } from './mail/imap';
@@ -50,13 +46,11 @@ import {
   type SecretCryptoAdapter,
 } from './mail/oauth';
 import { emailSourceRef, type MailProvider } from './mail/provider';
-import { evaluateMailRules } from './mail/rules';
+import { classifyMailCandidate } from './mail/rules';
 import { syncMailAccount } from './mail/sync';
 import { localMailTools } from './mail/tools';
 import { ensureLocalToken, startLocalMcpServer, type LocalMcpServerHandle } from './mcp';
 import { syncMirror } from './mirror';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const DEFAULT_APP_URL = 'https://app.buildtrack.run';
 const ALLOWED_APP_ORIGINS = new Set<string>([
@@ -83,8 +77,6 @@ let tray: Tray | null = null;
 let mailSyncTimer: ReturnType<typeof setInterval> | null = null;
 let desktopUpdateInitTimer: ReturnType<typeof setTimeout> | null = null;
 let desktopUpdateTimer: ReturnType<typeof setInterval> | null = null;
-let mainWindow: BrowserWindow | null = null;
-let activeAuthHandoff: AuthHandoffServerHandle | null = null;
 let pendingDeepLinkPath: string | undefined;
 
 function extractDeepLinkPath(args: readonly string[]): string | undefined {
@@ -106,7 +98,7 @@ function extractDeepLinkPath(args: readonly string[]): string | undefined {
 pendingDeepLinkPath = extractDeepLinkPath(process.argv);
 
 function buildPairedBrowserUrl(relPath?: string): string {
-  const base = resolveAppUrl() ?? DEFAULT_APP_URL;
+  const base = resolveAppUrl();
   const parsed = relPath ? new URL(relPath, base) : new URL(base);
   if (companionServer && companionToken) {
     parsed.searchParams.set('companion', companionServer.url);
@@ -120,23 +112,6 @@ function openBuildTrackInBrowser(relPath?: string): void {
   void shell.openExternal(target).catch((err) => {
     console.warn('[desktop] Could not open BuildTrack in browser:', err);
   });
-}
-
-function showOrCreateMainWindow(relPath?: string): BrowserWindow {
-  const appUrl = resolveAppUrl();
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (relPath && appUrl) {
-      const target = new URL(relPath, appUrl).toString();
-      if (mainWindow.webContents.getURL() !== target) {
-        void mainWindow.loadURL(target);
-      }
-    }
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-    return mainWindow;
-  }
-  return createMainWindow(relPath);
 }
 
 function createTrayIcon() {
@@ -178,20 +153,20 @@ function createTrayIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-// Single-instance lock: clicking BuildTrack again (or buildtrack:// link) focuses/reopens the Desktop window.
+// Single-instance lock: clicking BuildTrack again (or a buildtrack:// link) opens the paired web app in the user's browser.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {
     const deepPath = extractDeepLinkPath(argv);
-    showOrCreateMainWindow(deepPath);
+    openBuildTrackInBrowser(deepPath);
   });
   app.on('open-url', (event, url) => {
     event.preventDefault();
     const deepPath = extractDeepLinkPath([url]);
     if (app.isReady()) {
-      showOrCreateMainWindow(deepPath);
+      openBuildTrackInBrowser(deepPath);
     } else {
       pendingDeepLinkPath = deepPath;
     }
@@ -206,9 +181,7 @@ function parseHttpUrl(raw: string, envName: string): string {
   return parsed.toString();
 }
 
-function resolveAppUrl(): string | null {
-  if (process.env.BUILDTRACK_LOCAL_WEB === '1') return null;
-
+function resolveAppUrl(): string {
   const devEnv = process.env.BUILDTRACK_DEV_URL?.trim();
   if (devEnv) return parseHttpUrl(devEnv, 'BUILDTRACK_DEV_URL');
   if (process.argv.includes('--dev')) return 'http://localhost:5173';
@@ -217,27 +190,6 @@ function resolveAppUrl(): string | null {
   if (appEnv) return parseHttpUrl(appEnv, 'BUILDTRACK_APP_URL');
 
   return DEFAULT_APP_URL;
-}
-
-function resolveWebIndexPath(): string {
-  const candidates = [
-    join(__dirname, '../web/index.html'),
-    join(__dirname, '../../dist/index.html'),
-    join(__dirname, '../dist/index.html'),
-  ];
-  return candidates.find((p) => existsSync(p)) ?? candidates[1];
-}
-
-function isSameAppOrigin(targetUrl: string, appUrl: string | null): boolean {
-  try {
-    const parsed = new URL(targetUrl);
-    if (parsed.protocol === 'file:') return true;
-    if (ALLOWED_APP_ORIGINS.has(parsed.origin)) return true;
-    if (appUrl && parsed.origin === new URL(appUrl).origin) return true;
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 function createSafeStorageAdapter(): SecretCryptoAdapter | undefined {
@@ -261,188 +213,6 @@ function parseSavedPort(raw: string | null): number {
   if (!raw) return 0;
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : 0;
-}
-
-function registerIpc(db: LocalDb, dbPath: string, hooks: CreateIpcOptions) {
-  const handlers = createIpcHandlers(db, { version: app.getVersion(), dbPath }, hooks);
-  ipcMain.handle(DESKTOP_CHANNELS.ping, () => handlers.ping());
-  ipcMain.handle(DESKTOP_CHANNELS.getStatus, () => handlers.getStatus());
-  ipcMain.handle(DESKTOP_CHANNELS.getWorkspacePath, () => handlers.getWorkspacePath());
-  ipcMain.handle(DESKTOP_CHANNELS.setWorkspacePath, (_event, path) => handlers.setWorkspacePath(path));
-  ipcMain.handle(DESKTOP_CHANNELS.listTriage, (_event, options) => handlers.listTriage(options));
-  ipcMain.handle(DESKTOP_CHANNELS.resolveTriage, (_event, id, resolution) =>
-    handlers.resolveTriage(id, resolution),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listThreads, (_event, options) => handlers.listThreads(options));
-  ipcMain.handle(DESKTOP_CHANNELS.getThreadMessages, (_event, threadId) =>
-    handlers.getThreadMessages(threadId),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.sendReply, (_event, input) => handlers.sendReply(input));
-  ipcMain.handle(DESKTOP_CHANNELS.linkThread, (_event, threadId, link) =>
-    handlers.linkThread(threadId, link),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listMailRules, () => handlers.listMailRules());
-  ipcMain.handle(DESKTOP_CHANNELS.addMailRule, (_event, input) => handlers.addMailRule(input));
-  ipcMain.handle(DESKTOP_CHANNELS.deleteMailRule, (_event, id) => handlers.deleteMailRule(id));
-  ipcMain.handle(DESKTOP_CHANNELS.linkThreadRecord, (_event, input) => handlers.linkThreadRecord(input));
-  ipcMain.handle(DESKTOP_CHANNELS.unlinkThreadRecord, (_event, input) =>
-    handlers.unlinkThreadRecord(input),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listThreadLinks, (_event, threadId) =>
-    handlers.listThreadLinks(threadId),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listLinkedThreadsForRecord, (_event, input) =>
-    handlers.listLinkedThreadsForRecord(input),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listCandidateThreadsForRecord, (_event, input) =>
-    handlers.listCandidateThreadsForRecord(input),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.markThreadTriaged, (_event, threadId) =>
-    handlers.markThreadTriaged(threadId),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.getMcpInfo, () => handlers.getMcpInfo());
-  ipcMain.handle(DESKTOP_CHANNELS.getImapConfig, () => handlers.getImapConfig());
-  ipcMain.handle(DESKTOP_CHANNELS.testAndConnectImap, (_event, input) =>
-    handlers.testAndConnectImap(input),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.disconnectImap, () => handlers.disconnectImap());
-  ipcMain.handle(DESKTOP_CHANNELS.syncMailNow, () => handlers.syncMailNow());
-  ipcMain.handle(DESKTOP_CHANNELS.getMailSyncProgress, () => handlers.getMailSyncProgress());
-  ipcMain.handle(DESKTOP_CHANNELS.getGmailConfig, () => handlers.getGmailConfig());
-  ipcMain.handle(DESKTOP_CHANNELS.setGmailConfig, (_event, input) => handlers.setGmailConfig(input));
-  ipcMain.handle(DESKTOP_CHANNELS.connectGmail, () => handlers.connectGmail());
-  ipcMain.handle(DESKTOP_CHANNELS.disconnectGmail, () => handlers.disconnectGmail());
-  ipcMain.handle(DESKTOP_CHANNELS.syncGmailNow, () => handlers.syncGmailNow());
-  ipcMain.handle(DESKTOP_CHANNELS.syncMirrorNow, (_event, snapshot) => handlers.syncMirrorNow(snapshot));
-  ipcMain.handle(DESKTOP_CHANNELS.pushDbSnapshot, (_event, snapshot) => handlers.pushDbSnapshot(snapshot));
-  ipcMain.handle(DESKTOP_CHANNELS.beginAuthHandoff, () => handlers.beginAuthHandoff());
-  ipcMain.handle(DESKTOP_CHANNELS.finishAuthHandoff, (_event, input) =>
-    handlers.finishAuthHandoff(input),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.cancelAuthHandoff, () => handlers.cancelAuthHandoff());
-  ipcMain.handle(DESKTOP_CHANNELS.authStorageGet, (_event, key) => handlers.authStorageGet(key));
-  ipcMain.handle(DESKTOP_CHANNELS.authStorageSet, (_event, key, value) =>
-    handlers.authStorageSet(key, value),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.authStorageRemove, (_event, key) =>
-    handlers.authStorageRemove(key),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.getDesktopUpdateState, () => handlers.getDesktopUpdateState());
-  ipcMain.handle(DESKTOP_CHANNELS.checkDesktopUpdate, () => handlers.checkDesktopUpdate());
-  ipcMain.handle(DESKTOP_CHANNELS.installDesktopUpdate, () => handlers.installDesktopUpdate());
-  ipcMain.handle(DESKTOP_CHANNELS.getLocalSettings, () => handlers.getLocalSettings());
-  ipcMain.handle(DESKTOP_CHANNELS.setLocalSettings, (_event, patch) =>
-    handlers.setLocalSettings(patch),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.syncSkillsNow, (_event, snapshot) =>
-    handlers.syncSkillsNow(snapshot),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.quitCompanion, () => handlers.quitCompanion());
-  ipcMain.handle(DESKTOP_CHANNELS.openInBrowser, (_event, path) => handlers.openInBrowser(path));
-  ipcMain.handle(DESKTOP_CHANNELS.openDesktopWindow, (_event, path) =>
-    handlers.openDesktopWindow(path),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listLocalRoots, () => handlers.listLocalRoots());
-  ipcMain.handle(DESKTOP_CHANNELS.pickAndAddLocalRoot, () => handlers.pickAndAddLocalRoot());
-  ipcMain.handle(DESKTOP_CHANNELS.removeLocalRoot, (_event, rootId) =>
-    handlers.removeLocalRoot(rootId),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.listLocalDir, (_event, input) => handlers.listLocalDir(input));
-  ipcMain.handle(DESKTOP_CHANNELS.readLocalFilePreview, (_event, filePath) =>
-    handlers.readLocalFilePreview(filePath),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.readLocalFileBytes, (_event, filePath) =>
-    handlers.readLocalFileBytes(filePath),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.openLocalPath, (_event, targetPath) =>
-    handlers.openLocalPath(targetPath),
-  );
-  ipcMain.handle(DESKTOP_CHANNELS.revealLocalPath, (_event, targetPath) =>
-    handlers.revealLocalPath(targetPath),
-  );
-  return handlers;
-}
-
-function createMainWindow(relPath?: string): BrowserWindow {
-  const appUrl = resolveAppUrl();
-  if (process.platform !== 'darwin') {
-    Menu.setApplicationMenu(null);
-  }
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 960,
-    minHeight: 640,
-    title: 'BuildTrack',
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  win.setMenuBarVisibility(false);
-
-  const loadTargetUrl = appUrl && relPath ? new URL(relPath, appUrl).toString() : appUrl;
-
-  win.webContents.on('render-process-gone', (_event, details) => {
-    console.warn('[desktop] Renderer process gone, reloading:', details.reason);
-    if (!win.isDestroyed()) {
-      if (loadTargetUrl) void win.loadURL(loadTargetUrl);
-      else loadLocalWeb();
-    }
-  });
-
-  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3) return;
-    console.warn(`[desktop] Main frame load failed (${errorCode} ${errorDescription}) for ${validatedURL}`);
-  });
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url)) {
-      void shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
-
-  win.webContents.on('will-navigate', (event, url) => {
-    if (isSameAppOrigin(url, appUrl)) return;
-    event.preventDefault();
-    if (isAllowedExternalUrl(url)) {
-      void shell.openExternal(url);
-    }
-  });
-
-  const loadLocalWeb = (): void => {
-    const indexPath = resolveWebIndexPath();
-    if (existsSync(indexPath)) {
-      void win.loadFile(indexPath);
-    }
-  };
-
-  if (loadTargetUrl) {
-    void win.loadURL(loadTargetUrl).catch((err) => {
-      console.warn(`[desktop] Failed to load ${loadTargetUrl}, falling back to local web bundle:`, err);
-      loadLocalWeb();
-    });
-  } else {
-    loadLocalWeb();
-  }
-
-  mainWindow = win;
-  win.on('close', () => {
-    try {
-      session.defaultSession.flushStorageData();
-    } catch {
-      /* ignore */
-    }
-  });
-  win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null;
-  });
-
-  return win;
 }
 
 function activePluginsOf(db: Db) {
@@ -472,6 +242,7 @@ function createIdleMailSyncProgress(): MailSyncProgress {
 
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
+  app.dock?.hide();
   try {
     app.setAsDefaultProtocolClient('buildtrack');
   } catch (err) {
@@ -496,14 +267,6 @@ app.whenReady().then(async () => {
     join(userData, 'imap-credentials.json'),
     cryptoAdapter,
   );
-  const authSessionStore = createAuthSessionStore(join(userData, 'auth-session.json'));
-  const flushBrowserStorage = (): void => {
-    try {
-      session.defaultSession.flushStorageData();
-    } catch {
-      /* ignore */
-    }
-  };
 
   let latestDb: Db = seed();
   let cachedProvider: MailProvider | undefined;
@@ -537,7 +300,7 @@ app.whenReady().then(async () => {
     skillsDir: getSkillsDir(),
     lastSkillsSync,
     companionUrl: companionServer?.url ?? null,
-    runtimeMode: mainWindow && !mainWindow.isDestroyed() ? 'electron' : 'companion',
+    runtimeMode: 'companion',
   });
 
   const updateDesktopUpdateState = (
@@ -551,11 +314,6 @@ app.whenReady().then(async () => {
     if (opts?.force || phaseChanged || nowMs - lastUpdateBroadcastAt >= 100) {
       lastUpdateBroadcastAt = nowMs;
       const snapshot: DesktopUpdateState = { ...desktopUpdateState };
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send('desktop:updateState', snapshot);
-        }
-      }
       companionServer?.broadcast('updateState', snapshot);
       if (phaseChanged) refreshTrayMenu();
     }
@@ -660,8 +418,6 @@ app.whenReady().then(async () => {
           { force: true },
         );
 
-        flushBrowserStorage();
-
         if (installMode === 'self-replace') {
           app.relaunch({ execPath: downloaded.destPath, args: process.argv.slice(1) });
           setTimeout(() => app.quit(), 250);
@@ -729,12 +485,8 @@ app.whenReady().then(async () => {
     ) {
       lastProgressBroadcastAt = nowMs;
       const snapshot: MailSyncProgress = { ...mailSyncProgress };
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send('desktop:mailSyncProgress', snapshot);
-        }
-      }
       companionServer?.broadcast('mailSyncProgress', snapshot);
+      if (activeChanged) refreshTrayMenu();
     }
   };
 
@@ -784,7 +536,7 @@ app.whenReady().then(async () => {
       cachedProvider = createImapProvider({
         credentials: creds,
         shouldIgnoreHeader: (candidate) =>
-          evaluateMailRules(db.listMailRules(), candidate)?.action === 'ignore',
+          classifyMailCandidate(db.listMailRules(), candidate).ignored,
       });
       cachedProviderKey = key;
       return cachedProvider;
@@ -1285,68 +1037,6 @@ app.whenReady().then(async () => {
       return { ok: true };
     },
 
-    async onBeginAuthHandoff() {
-      if (activeAuthHandoff) {
-        const previous = activeAuthHandoff;
-        activeAuthHandoff = null;
-        await previous.close().catch(() => {});
-      }
-      const appUrl = resolveAppUrl();
-      const allowedOrigins = [
-        ...ALLOWED_APP_ORIGINS,
-        ...(appUrl ? [new URL(appUrl).origin] : []),
-      ];
-      const handle = await startAuthHandoffServer({ allowedOrigins });
-      activeAuthHandoff = handle;
-      return { port: handle.port, nonce: handle.nonce };
-    },
-
-    async onFinishAuthHandoff({ authUrl, nonce }) {
-      const handle = activeAuthHandoff;
-      if (!handle || handle.nonce !== nonce) {
-        throw new Error('Sign-in session expired or was superseded. Please try again.');
-      }
-      try {
-        await shell.openExternal(authUrl);
-        const tokens = await handle.waitForTokens();
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.show();
-          mainWindow.focus();
-        }
-        return tokens;
-      } catch (err) {
-        await handle.close().catch(() => {});
-        throw err;
-      } finally {
-        if (activeAuthHandoff === handle) {
-          activeAuthHandoff = null;
-        }
-      }
-    },
-
-    async onCancelAuthHandoff() {
-      if (activeAuthHandoff) {
-        const handoffToClose = activeAuthHandoff;
-        activeAuthHandoff = null;
-        await handoffToClose.close().catch(() => {});
-      }
-    },
-
-    onAuthStorageGet(key) {
-      return authSessionStore.getItem(key);
-    },
-
-    onAuthStorageSet(key, value) {
-      authSessionStore.setItem(key, value);
-      flushBrowserStorage();
-    },
-
-    onAuthStorageRemove(key) {
-      authSessionStore.removeItem(key);
-      flushBrowserStorage();
-    },
-
     onGetDesktopUpdateState() {
       return { ...desktopUpdateState };
     },
@@ -1392,25 +1082,11 @@ app.whenReady().then(async () => {
       setTimeout(() => app.quit(), 150);
     },
 
-    onOpenInBrowser(relPath) {
-      openBuildTrackInBrowser(relPath);
-    },
-
-    onOpenDesktopWindow(relPath) {
-      showOrCreateMainWindow(relPath);
-    },
-
     async onPickLocalFolder() {
-      const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-      const res = parent
-        ? await dialog.showOpenDialog(parent, {
-            title: 'Choose a folder to watch in BuildTrack Local Files',
-            properties: ['openDirectory', 'createDirectory'],
-          })
-        : await dialog.showOpenDialog({
-            title: 'Choose a folder to watch in BuildTrack Local Files',
-            properties: ['openDirectory', 'createDirectory'],
-          });
+      const res = await dialog.showOpenDialog({
+        title: 'Choose a folder to watch in BuildTrack Local Files',
+        properties: ['openDirectory', 'createDirectory'],
+      });
       if (res.canceled || res.filePaths.length === 0) return null;
       return res.filePaths[0];
     },
@@ -1425,7 +1101,7 @@ app.whenReady().then(async () => {
     },
   };
 
-  const handlers = registerIpc(db, dbPath, hooks);
+  const handlers = createIpcHandlers(db, { version: app.getVersion(), dbPath }, hooks);
 
   // Start secure loopback HTTP + SSE Companion server so Chrome/Arc/Safari can use all local features with real tabs.
   try {
@@ -1434,7 +1110,7 @@ app.whenReady().then(async () => {
     const appUrl = resolveAppUrl();
     const allowedOrigins = [
       ...ALLOWED_APP_ORIGINS,
-      ...(appUrl ? [new URL(appUrl).origin] : []),
+      new URL(appUrl).origin,
     ];
     const startCompanionOnPort = (port: number) =>
       startCompanionServer({
@@ -1467,39 +1143,59 @@ app.whenReady().then(async () => {
     companionServer = null;
   }
 
-  // System tray icon & menu
+  // System tray icon & menu (headless tray-only companion)
   try {
     tray = new Tray(createTrayIcon());
-    tray.setToolTip(`BuildTrack Desktop v${app.getVersion()}`);
+    tray.setToolTip(`BuildTrack Local Companion v${app.getVersion()}`);
     refreshTrayMenu = () => {
       if (!tray || tray.isDestroyed()) return;
       const loginSettings = app.getLoginItemSettings?.() ?? { openAtLogin: false };
-      const updateAvailable = desktopUpdateState.phase === 'available' && desktopUpdateState.latestVersion;
+      const updateReady =
+        (desktopUpdateState.phase === 'available' || desktopUpdateState.phase === 'downloaded') &&
+        desktopUpdateState.latestVersion;
+      const updateBusy =
+        desktopUpdateState.phase === 'downloading' || desktopUpdateState.phase === 'installing';
       const menu = Menu.buildFromTemplate([
         {
-          label: 'Show BuildTrack Desktop',
-          click: () => showOrCreateMainWindow(),
+          label: 'Open BuildTrack in Browser',
+          click: () => openBuildTrackInBrowser(),
         },
         {
-          label: 'Open in Browser (with local features)',
-          click: () => openBuildTrackInBrowser(),
+          label: 'Open Email Triage',
+          click: () => openBuildTrackInBrowser('/email'),
+        },
+        {
+          label: 'Open Local Files',
+          click: () => openBuildTrackInBrowser('/local-files'),
         },
         { type: 'separator' },
         {
-          label: `BuildTrack Desktop v${app.getVersion()}`,
+          label: syncingProvider !== null || mailSyncProgress.active ? 'Syncing Mail…' : 'Sync Mail Now',
+          enabled: syncingProvider === null && !mailSyncProgress.active,
+          click: () => {
+            void runMailSync().catch((err) => {
+              console.warn('[desktop] Manual tray mail sync failed:', err);
+            });
+          },
+        },
+        { type: 'separator' },
+        {
+          label: `BuildTrack Companion v${app.getVersion()}`,
           enabled: false,
         },
-        updateAvailable
+        updateReady
           ? {
-              label: `Update to v${desktopUpdateState.latestVersion}…`,
+              label: `Install Update (v${desktopUpdateState.latestVersion})`,
               click: () => void runInstallDesktopUpdate(),
             }
           : {
               label:
                 desktopUpdateState.phase === 'downloading'
-                  ? `Downloading update${desktopUpdateState.percent !== null ? ` (${desktopUpdateState.percent}%)` : '…'}`
-                  : 'Check for Updates',
-              enabled: desktopUpdateState.phase !== 'downloading' && desktopUpdateState.phase !== 'installing',
+                  ? `Downloading Update${desktopUpdateState.percent !== null ? ` (${desktopUpdateState.percent}%)` : '…'}`
+                  : desktopUpdateState.phase === 'installing'
+                    ? 'Installing Update…'
+                    : 'Check for Companion Updates',
+              enabled: !updateBusy,
               click: () => void runCheckDesktopUpdate(false),
             },
         {
@@ -1519,14 +1215,14 @@ app.whenReady().then(async () => {
         },
         { type: 'separator' },
         {
-          label: 'Quit BuildTrack',
+          label: 'Quit BuildTrack Companion',
           click: () => app.quit(),
         },
       ]);
       tray.setContextMenu(menu);
     };
     refreshTrayMenu();
-    tray.on('click', () => showOrCreateMainWindow());
+    tray.on('click', () => openBuildTrackInBrowser());
   } catch (err) {
     console.warn('[desktop] Tray unavailable on this desktop environment:', err);
     tray = null;
@@ -1541,7 +1237,7 @@ app.whenReady().then(async () => {
   }, BACKGROUND_MAIL_SYNC_MS);
   mailSyncTimer.unref?.();
 
-  // Background Desktop release check: shortly after startup, then every 30 minutes
+  // Background Companion release check: shortly after startup, then every 30 minutes
   desktopUpdateInitTimer = setTimeout(() => {
     void runCheckDesktopUpdate(true);
   }, 5_000);
@@ -1552,28 +1248,20 @@ app.whenReady().then(async () => {
   desktopUpdateTimer.unref?.();
 
   if (!START_HIDDEN) {
-    createMainWindow(pendingDeepLinkPath);
+    openBuildTrackInBrowser(pendingDeepLinkPath);
     pendingDeepLinkPath = undefined;
   }
 
   app.on('activate', () => {
-    showOrCreateMainWindow();
+    openBuildTrackInBrowser();
   });
 });
 
-app.on('window-all-closed', () => {
-  // Keep running quietly in the tray if a paired browser tab is active (or on macOS).
-  if (process.platform !== 'darwin' && (companionServer?.clientCount() ?? 0) === 0) {
-    app.quit();
-  }
+app.on('window-all-closed', (event?: { preventDefault?: () => void }) => {
+  event?.preventDefault?.();
 });
 
 app.on('before-quit', () => {
-  try {
-    session.defaultSession.flushStorageData();
-  } catch {
-    /* ignore */
-  }
   if (tray && !tray.isDestroyed()) {
     tray.destroy();
     tray = null;
@@ -1589,13 +1277,6 @@ app.on('before-quit', () => {
   if (desktopUpdateTimer) {
     clearInterval(desktopUpdateTimer);
     desktopUpdateTimer = null;
-  }
-  if (activeAuthHandoff) {
-    const handoffToClose = activeAuthHandoff;
-    activeAuthHandoff = null;
-    void handoffToClose.close().catch((err) => {
-      console.warn('[desktop] Error closing auth handoff server:', err);
-    });
   }
   if (companionServer) {
     const compToClose = companionServer;

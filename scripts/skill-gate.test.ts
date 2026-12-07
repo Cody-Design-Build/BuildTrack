@@ -113,10 +113,15 @@ try {
         DEFAULT_GATED_TOOLS.update_project === 'managing-projects' &&
         DEFAULT_GATED_TOOLS.link_to_project === 'managing-projects' &&
         DEFAULT_GATED_TOOLS.unlink_from_project === 'managing-projects' &&
+        DEFAULT_GATED_TOOLS.create_task === 'managing-projects' &&
+        DEFAULT_GATED_TOOLS.update_task === 'managing-projects' &&
         DEFAULT_GATED_TOOLS.add_note === 'keeping-context' &&
         DEFAULT_GATED_TOOLS.update_about === 'keeping-context' &&
+        DEFAULT_GATED_TOOLS.create_budget === 'proposals-and-change-orders' &&
+        DEFAULT_GATED_TOOLS.create_invoice === 'progress-billing' &&
+        DEFAULT_GATED_TOOLS.create_bill === 'vendor-bills' &&
         DEFAULT_GATED_TOOLS.propose_triage === 'triaging-email',
-      'DEFAULT_GATED_TOOLS maps projects, notes, and triage write tools to their required skills',
+      'DEFAULT_GATED_TOOLS maps projects, tasks, notes, budgets, invoices, bills, and triage write tools to their required skills',
     );
 
     const gate = createSkillGate();
@@ -355,6 +360,86 @@ try {
     await callTool(client1, 'ack_skill', { name: 'triaging-email', hash: liveTriageHash });
     const okTriage = await callTool(client1, 'propose_triage', { messageId: 'm1', summary: 'Check invoice' });
     check(!okTriage.isError && okTriage.data?.proposed === true && triageCalls === 1, 'extraTool propose_triage succeeds once triaging-email is read/acknowledged');
+
+    // Expanded SkillGate coverage: create_task, update_task, create_budget, create_invoice, create_bill
+    {
+      const conn3 = await connectHttp(localServer.url, token);
+      const client3 = conn3.client;
+      const jobWithApprovedBudget = store.db.jobs.find((j) =>
+        store.db.budgets.some((b) => b.jobId === j.id && b.status === 'Approved'),
+      )!;
+      const sampleCode = store.db.costCodes[0].id;
+      const sampleVendor = store.db.accounts.find((a) => a.types.some((t) => t.toLowerCase() === 'vendor'))!.id;
+
+      // 1) create_task & update_task gated on managing-projects
+      const refusedTask = await callTool(client3, 'create_task', { name: 'Blocked task', jobId: jobWithApprovedBudget.id });
+      const refusedUpdateTask = await callTool(client3, 'update_task', { taskId: store.db.tasks[0].id, done: true });
+      check(
+        refusedTask.isError &&
+          refusedTask.error.includes('managing-projects') &&
+          refusedUpdateTask.isError &&
+          refusedUpdateTask.error.includes('managing-projects'),
+        'create_task and update_task are refused before reading managing-projects',
+      );
+      await callTool(client3, 'read_skill', { name: 'managing-projects' });
+      const createdTask = await callTool(client3, 'create_task', { name: 'Verify framing inspect', jobId: jobWithApprovedBudget.id });
+      const updatedTask = await callTool(client3, 'update_task', { taskId: createdTask.data?.id, done: true });
+      check(
+        !createdTask.isError && typeof createdTask.data?.id === 'string' && !updatedTask.isError && updatedTask.data?.done === true,
+        'create_task and update_task succeed after reading managing-projects',
+      );
+
+      // 2) create_budget gated on proposals-and-change-orders
+      const refusedBudget = await callTool(client3, 'create_budget', {
+        jobId: jobWithApprovedBudget.id,
+        kind: 'Change Order',
+        title: 'Blocked CO',
+        lines: [{ group: 'Framing', name: 'Extra blocking', costCodeId: sampleCode, quantity: 2, unit: 'hr', unitCost: 100, markup: 20 }],
+      });
+      check(
+        refusedBudget.isError && refusedBudget.error.includes('proposals-and-change-orders'),
+        'create_budget is refused before reading proposals-and-change-orders',
+      );
+      await callTool(client3, 'read_skill', { name: 'proposals-and-change-orders' });
+      const createdBudget = await callTool(client3, 'create_budget', {
+        jobId: jobWithApprovedBudget.id,
+        kind: 'Change Order',
+        title: 'Unlocked CO',
+        lines: [{ group: 'Framing', name: 'Extra blocking', costCodeId: sampleCode, quantity: 2, unit: 'hr', unitCost: 100, markup: 20 }],
+      });
+      check(!createdBudget.isError && typeof createdBudget.data?.id === 'string', 'create_budget succeeds after reading proposals-and-change-orders');
+
+      // 3) create_invoice gated on progress-billing
+      const refusedInvoice = await callTool(client3, 'create_invoice', { jobId: jobWithApprovedBudget.id });
+      check(
+        refusedInvoice.isError && refusedInvoice.error.includes('progress-billing'),
+        'create_invoice is refused before reading progress-billing',
+      );
+      await callTool(client3, 'read_skill', { name: 'progress-billing' });
+      const createdInvoice = await callTool(client3, 'create_invoice', { jobId: jobWithApprovedBudget.id });
+      check(!createdInvoice.isError && typeof createdInvoice.data?.id === 'string', 'create_invoice succeeds after reading progress-billing');
+
+      // 4) create_bill gated on vendor-bills
+      const refusedBill = await callTool(client3, 'create_bill', {
+        jobId: jobWithApprovedBudget.id,
+        vendorId: sampleVendor,
+        lines: [{ description: 'Lumber drop', costCodeId: sampleCode, amount: 500 }],
+      });
+      check(
+        refusedBill.isError && refusedBill.error.includes('vendor-bills'),
+        'create_bill is refused before reading vendor-bills',
+      );
+      await callTool(client3, 'read_skill', { name: 'vendor-bills' });
+      const createdBill = await callTool(client3, 'create_bill', {
+        jobId: jobWithApprovedBudget.id,
+        vendorId: sampleVendor,
+        lines: [{ description: 'Lumber drop', costCodeId: sampleCode, amount: 500 }],
+      });
+      check(!createdBill.isError && typeof createdBill.data?.id === 'string', 'create_bill succeeds after reading vendor-bills');
+
+      await conn3.transport.terminateSession();
+      await client3.close();
+    }
 
     // ── 4. Performance check: 20 warm calls each to company_overview, read_skill, brief over 127.0.0.1 ──
     const benchTools: Array<{ label: string; name: string; args: Record<string, unknown> }> = [

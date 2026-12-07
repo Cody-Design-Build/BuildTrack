@@ -5,7 +5,6 @@ import type { Session } from '@supabase/supabase-js';
 import { LogOut } from 'lucide-react';
 import { LogoMark } from './LogoMark';
 import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, TEAM_DOMAIN } from '../cloud';
-import { desktop, hasElectronPreloadBridge } from '../desktop';
 import { KEY, fromCloud, withTeamMember } from '../store';
 import { seed } from '../seed';
 import type { Db } from '../data';
@@ -188,64 +187,11 @@ function SignIn() {
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
   // A refused Google sign-in (no invite for that account) comes back in the address.
   const [error, setError] = useState(() => {
     const p = new URLSearchParams(window.location.hash.slice(1) || window.location.search);
     return p.get('error_description')?.replace(/\+/g, ' ') ?? '';
   });
-
-  // Only the standalone Electron window needs loopback browser OAuth handoff; normal browsers
-  // (including Chrome/Arc paired with Local Companion) use native web Google Sign-In directly.
-  const inElectronWindow = hasElectronPreloadBridge();
-  const bridge = desktop();
-  const hasDesktopAuthHandoff = Boolean(bridge?.beginAuthHandoff && bridge?.finishAuthHandoff);
-  const legacyDesktop = inElectronWindow && !hasDesktopAuthHandoff;
-
-  const signInWithGoogle = async () => {
-    if (!inElectronWindow) {
-      signInWeb();
-      return;
-    }
-    if (!bridge?.beginAuthHandoff || !bridge?.finishAuthHandoff) {
-      return;
-    }
-    setGoogleBusy(true);
-    setError('');
-    try {
-      const { port, nonce } = await bridge.beginAuthHandoff();
-      const redirectTo = `${window.location.origin}/desktop-auth?port=${port}&nonce=${encodeURIComponent(nonce)}`;
-      const { data, error: oauthError } = await cloud!.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          skipBrowserRedirect: true,
-          redirectTo,
-          queryParams: { prompt: 'select_account', ...(TEAM_DOMAIN ? { hd: TEAM_DOMAIN } : {}) },
-        },
-      });
-      if (oauthError) throw oauthError;
-      if (!data?.url) throw new Error('Could not start Google sign-in.');
-      const { accessToken, refreshToken } = await bridge.finishAuthHandoff({ authUrl: data.url, nonce });
-      const { error: sessionError } = await cloud!.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      });
-      if (sessionError) throw sessionError;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (msg !== 'Google sign-in was cancelled.') {
-        setError(msg);
-      }
-    } finally {
-      setGoogleBusy(false);
-    }
-  };
-
-  const cancelGoogleSignIn = () => {
-    setGoogleBusy(false);
-    setError('');
-    void bridge?.cancelAuthHandoff?.().catch(() => {});
-  };
 
   const send = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -281,7 +227,7 @@ function SignIn() {
       {!sent ? (
         <form onSubmit={send} className="space-y-3">
           <input className={input} type="email" required autoComplete="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
-          <button type="submit" className={primary} disabled={busy || googleBusy}>{busy ? 'Sending…' : 'Email me a sign-in code'}</button>
+          <button type="submit" className={primary} disabled={busy}>{busy ? 'Sending…' : 'Email me a sign-in code'}</button>
         </form>
       ) : (
         <form onSubmit={verify} className="space-y-3">
@@ -297,10 +243,10 @@ function SignIn() {
             aria-label="Sign-in code"
             autoFocus
           />
-          <button type="submit" className={primary} disabled={busy || googleBusy || code.length < 6}>{busy ? 'Checking…' : 'Sign in'}</button>
+          <button type="submit" className={primary} disabled={busy || code.length < 6}>{busy ? 'Checking…' : 'Sign in'}</button>
           <div className="flex justify-between text-xs text-muted-foreground">
             <button type="button" className="hover:text-foreground" onClick={() => { setSent(false); setCode(''); setError(''); }}>Use a different email</button>
-            <button type="button" className="hover:text-foreground" onClick={() => send()} disabled={busy || googleBusy}>Send a new code</button>
+            <button type="button" className="hover:text-foreground" onClick={() => send()} disabled={busy}>Send a new code</button>
           </div>
         </form>
       )}
@@ -314,31 +260,13 @@ function SignIn() {
           </div>
           <button
             type="button"
-            onClick={signInWithGoogle}
-            disabled={busy || googleBusy || legacyDesktop}
+            onClick={signInWeb}
+            disabled={busy}
             className="flex w-full items-center justify-center gap-2 rounded-md border bg-background px-4 py-2.5 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <GoogleMark /> {googleBusy ? 'Waiting for browser sign-in…' : 'Continue with Google'}
+            <GoogleMark /> Continue with Google
           </button>
-          {googleBusy && (
-            <div className="mt-2 text-center">
-              <button
-                type="button"
-                onClick={cancelGoogleSignIn}
-                className="text-xs text-muted-foreground underline hover:text-foreground"
-              >
-                Cancel Google sign-in
-              </button>
-            </div>
-          )}
-          {legacyDesktop ? (
-            <p className="mt-2 text-center text-xs text-muted-foreground">
-              Sign in with an emailed 6-digit code above, or update BuildTrack Desktop from{' '}
-              <a href="/desktop" className="underline hover:text-foreground">/desktop</a> to use Google Sign-In.
-            </p>
-          ) : (
-            !googleBusy && <p className="mt-1.5 text-center text-xs text-muted-foreground">For @{TEAM_DOMAIN} accounts</p>
-          )}
+          <p className="mt-1.5 text-center text-xs text-muted-foreground">For @{TEAM_DOMAIN} accounts</p>
         </>
       )}
       <p className="mt-5 text-center text-xs text-muted-foreground">BuildTrack is invite-only. Use the email address your invite was sent to.</p>

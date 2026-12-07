@@ -6,7 +6,7 @@ import type {
   SyncedMailMessage,
   SyncedMailThread,
 } from './provider';
-import { evaluateMailRules, extractAutoLinkTarget } from './rules';
+import { classifyMailCandidates, type MailRuleCandidate } from './rules';
 
 export interface MailAccountRef {
   id: string;
@@ -21,7 +21,7 @@ export interface SyncMailAccountResult {
 
 /**
  * Runs an incremental (or initial) mail sync for one account into private `local.db`.
- * Evaluates deterministic `mail_rules` (ignore / auto_link) on ingest, preserves existing
+ * Evaluates deterministic `mail_rules` (keep / ignore / auto_link) on ingest, preserves existing
  * thread links and ignored flags, wakes up `'triaged'` threads back to `'new'` when a newer
  * message arrives (`date > lastTriagedDate`), upserts messages idempotently via
  * ON CONFLICT DO UPDATE, and advances `syncCursor` only after all thread and message rows succeed.
@@ -92,47 +92,29 @@ export async function syncMailAccount(
     const lastDate = prev && prev.lastDate > thread.lastDate ? prev.lastDate : thread.lastDate;
     const threadMessages = messagesByThread.get(thread.threadId) ?? [];
 
-    let matchedIgnore = false;
-    const threadAutoLinks: Array<{ collection: MailLinkCollection; recordId: string }> = [];
-
-    if (rules.length > 0) {
-      if (threadMessages.length > 0) {
-        for (const msg of threadMessages) {
-          const matched = evaluateMailRules(rules, {
+    const candidates: MailRuleCandidate[] =
+      threadMessages.length > 0
+        ? threadMessages.map((msg) => ({
             fromAddr: msg.fromAddr,
             subject,
             listUnsubscribe: msg.listUnsubscribe,
-          });
-          if (!matched) continue;
-          if (matched.action === 'ignore') {
-            matchedIgnore = true;
-            break;
-          }
-          const target = extractAutoLinkTarget(matched);
-          if (target) threadAutoLinks.push(target);
-        }
-      } else {
-        const matched = evaluateMailRules(rules, {
-          fromAddr: '',
-          subject,
-          listUnsubscribe: null,
-        });
-        if (matched?.action === 'ignore') {
-          matchedIgnore = true;
-        } else if (matched) {
-          const target = extractAutoLinkTarget(matched);
-          if (target) threadAutoLinks.push(target);
-        }
-      }
-    }
+          }))
+        : [{ fromAddr: '', subject, listUnsubscribe: null }];
 
-    const ignored = Boolean(prev?.ignored || thread.ignored || matchedIgnore);
+    const classification =
+      rules.length > 0
+        ? classifyMailCandidates(rules, candidates)
+        : { ignored: false, autoLinks: [] };
+
+    const ignored = classification.keptBy
+      ? false
+      : Boolean(prev?.ignored || thread.ignored || classification.ignored);
     let triageStatus: ThreadTriageStatus;
     const lastTriagedDate = prev?.lastTriagedDate ?? null;
 
     if (ignored) {
       triageStatus = 'ignored';
-    } else if (!prev) {
+    } else if (!prev || prev.ignored) {
       triageStatus = 'new';
     } else if (prev.triageStatus === 'queued') {
       triageStatus = 'queued';
@@ -173,7 +155,7 @@ export async function syncMailAccount(
     }
 
     if (!ignored) {
-      for (const link of threadAutoLinks) {
+      for (const link of classification.autoLinks) {
         pendingAutoLinks.push({
           threadId: thread.threadId,
           collection: link.collection,

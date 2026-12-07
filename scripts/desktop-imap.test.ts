@@ -23,7 +23,7 @@ import {
 import { createImapSecretStore, type ImapCredentials } from '../desktop/src/mail/imap-secrets';
 import type { SecretCryptoAdapter } from '../desktop/src/mail/oauth';
 import { emailSourceRef, type MailSyncProgressEvent } from '../desktop/src/mail/provider';
-import { evaluateMailRules } from '../desktop/src/mail/rules';
+import { classifyMailCandidate } from '../desktop/src/mail/rules';
 import { syncMailAccount } from '../desktop/src/mail/sync';
 
 let failures = 0;
@@ -368,7 +368,7 @@ try {
       const provider = createImapProvider({
         credentials: TEST_CREDS,
         shouldIgnoreHeader: (candidate) =>
-          evaluateMailRules(db.listMailRules(), candidate)?.action === 'ignore',
+          classifyMailCandidate(db.listMailRules(), candidate).ignored,
         createImapClient: () => createFakeImapClient({ mailboxes: [inboxBox, sentBox], fetchCalls }),
       });
 
@@ -453,6 +453,137 @@ try {
           newsThread.triageStatus === 'ignored' &&
           spamMsg?.bodyText === '',
         'Ignored messages immediately create ignored threads (ignored=1, triage_status=ignored) with empty bodyText',
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  // ── 2b. Header-first Precedence/Auto-Submitted bulk detection + keep allowlist override ────
+  {
+    const db = openLocalDb(join(root, 'keep-bulk-sync.db'));
+    try {
+      db.addMailRule({
+        matchType: 'list_unsubscribe',
+        matchValue: '*',
+        action: 'ignore',
+      });
+      db.addMailRule({
+        matchType: 'sender_domain',
+        matchValue: 'procore.example',
+        action: 'keep',
+      });
+      db.addMailRule({
+        matchType: 'sender_domain',
+        matchValue: 'procore.example',
+        action: 'auto_link',
+        target: { collection: 'projects', recordId: 'p1' },
+      });
+
+      const fetchCalls: FetchCallRecord[] = [];
+      const inboxBox: FakeMailbox = {
+        path: 'INBOX',
+        uidValidity: 77n,
+        messages: [
+          {
+            uid: 20,
+            headerMsg: {
+              uid: 20,
+              threadId: '1798765432109876600',
+              emailId: 'imap-bulk-20',
+              envelope: {
+                subject: 'Monthly lumber promo',
+                date: new Date('2026-12-02T09:00:00.000Z'),
+                messageId: '<bulk-20@lumberads.example>',
+                from: [{ address: 'sales@lumberads.example' }],
+                to: [{ address: 'dana@codydesignbuild.example' }],
+              },
+              headers: Buffer.from(
+                'Message-ID: <bulk-20@lumberads.example>\r\nPrecedence: bulk\r\n',
+                'utf8',
+              ),
+            },
+            source: Buffer.from('BULK BODY SHOULD NOT BE FETCHED', 'utf8'),
+          },
+          {
+            uid: 21,
+            headerMsg: {
+              uid: 21,
+              threadId: '1798765432109876601',
+              emailId: 'imap-auto-21',
+              envelope: {
+                subject: 'Automated delivery digest',
+                date: new Date('2026-12-02T09:05:00.000Z'),
+                messageId: '<auto-21@noreply-digest.example>',
+                from: [{ address: 'noreply@noreply-digest.example' }],
+                to: [{ address: 'dana@codydesignbuild.example' }],
+              },
+              headers: Buffer.from(
+                'Message-ID: <auto-21@noreply-digest.example>\r\nAuto-Submitted: auto-generated\r\n',
+                'utf8',
+              ),
+            },
+            source: Buffer.from('AUTO BODY SHOULD NOT BE FETCHED', 'utf8'),
+          },
+          {
+            uid: 22,
+            headerMsg: {
+              uid: 22,
+              threadId: '1798765432109876602',
+              emailId: 'imap-keep-22',
+              envelope: {
+                subject: 'Procore Submittal #14 approved',
+                date: new Date('2026-12-02T09:10:00.000Z'),
+                messageId: '<sub-22@procore.example>',
+                from: [{ name: 'Procore', address: 'alerts@procore.example' }],
+                to: [{ address: 'dana@codydesignbuild.example' }],
+              },
+              headers: Buffer.from(
+                'Message-ID: <sub-22@procore.example>\r\nList-Unsubscribe: <https://procore.example/unsub>\r\nPrecedence: bulk\r\n',
+                'utf8',
+              ),
+            },
+            source: Buffer.from(
+              'From: alerts@procore.example\r\nContent-Type: text/plain\r\n\r\nSubmittal #14 is approved for fabrication.',
+              'utf8',
+            ),
+          },
+        ],
+      };
+
+      const provider = createImapProvider({
+        credentials: TEST_CREDS,
+        shouldIgnoreHeader: (candidate) =>
+          classifyMailCandidate(db.listMailRules(), candidate).ignored,
+        createImapClient: () => createFakeImapClient({ mailboxes: [inboxBox], fetchCalls }),
+      });
+
+      await syncMailAccount(db, provider, {
+        id: 'imap:dana@codydesignbuild.example',
+        email: TEST_CREDS.email,
+      });
+
+      const sourceUids = fetchCalls
+        .filter((c) => c.mailbox === 'INBOX' && c.query.source)
+        .flatMap((c) => c.uids);
+      const bulkThread = db.getThread(BigInt('1798765432109876600').toString(16));
+      const autoThread = db.getThread(BigInt('1798765432109876601').toString(16));
+      const keptThread = db.getThread(BigInt('1798765432109876602').toString(16));
+      const keptMsg = db.getMessage('imap-keep-22');
+      const keptLinks = keptThread ? db.listThreadLinks(keptThread.threadId) : [];
+
+      check(
+        sourceUids.length === 1 &&
+          sourceUids[0] === 22 &&
+          bulkThread?.ignored === true &&
+          db.getMessage('imap-bulk-20')?.listUnsubscribe === 'bulk:precedence' &&
+          autoThread?.ignored === true &&
+          db.getMessage('imap-auto-21')?.listUnsubscribe === 'bulk:auto-submitted' &&
+          keptThread?.ignored === false &&
+          keptThread?.triageStatus === 'new' &&
+          keptMsg?.bodyText === 'Submittal #14 is approved for fabrication.' &&
+          keptLinks.some((l) => l.collection === 'projects' && l.recordId === 'p1'),
+        'IMAP header-first sync skips Precedence:bulk & Auto-Submitted bodies, while keep rule downloads body & still runs auto_link',
       );
     } finally {
       db.close();

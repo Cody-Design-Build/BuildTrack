@@ -25,7 +25,7 @@ const PAGES: SettingsPage[] = [
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'plugins', label: 'Plugins', icon: Puzzle, order: 40, component: PluginSettings },
   { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
-  { id: 'desktop', label: 'Desktop', icon: Monitor, order: 55, component: DesktopSettings },
+  { id: 'desktop', label: 'Local Companion', icon: Monitor, order: 55, component: DesktopSettings },
   { id: 'data', label: 'Data', icon: Database, order: 60, component: DataSettings },
 ];
 

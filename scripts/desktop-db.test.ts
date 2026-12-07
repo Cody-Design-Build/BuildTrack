@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { desktop, isDesktop, type DesktopBridge } from '../src/desktop';
+import { desktop, isDesktop, setCompanionBridge } from '../src/desktop';
 import { LocalDbError, openLocalDb } from '../desktop/src/db';
 import {
   createIpcHandlers,
@@ -16,10 +16,12 @@ import {
 } from '../desktop/src/ipc';
 import {
   applyRuleRetroactively,
+  classifyMailCandidate,
   evaluateMailRules,
   extractSenderDomain,
   extractSenderEmail,
   matchesMailRule,
+  resolveBulkUnsubscribeMarker,
 } from '../desktop/src/mail/rules';
 
 let failures = 0;
@@ -65,11 +67,9 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const root = mkdtempSync(join(tmpdir(), 'buildtrack-desktop-test-'));
 
 try {
-  // ---------- Feature detection in browser / non-Electron ----------
-  const g = globalThis as { buildtrackDesktop?: DesktopBridge };
-  const originalBridge = g.buildtrackDesktop;
-  delete g.buildtrackDesktop;
-  check(isDesktop() === false && desktop() === undefined, 'src/desktop.ts returns isDesktop() === false and desktop() === undefined when bridge is absent');
+  // ---------- Feature detection in browser before companion connects ----------
+  setCompanionBridge(undefined);
+  check(isDesktop() === false && desktop() === undefined, 'src/desktop.ts returns isDesktop() === false and desktop() === undefined when companion bridge is absent');
 
   // ---------- Fresh DB creation & POSIX permissions ----------
   const dataDir = join(root, 'private-store');
@@ -293,7 +293,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 55, 'DESKTOP_CHANNELS exposes all 55 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 47, 'DESKTOP_CHANNELS exposes all 47 companion IPC channels');
 
   const defaultProgress = await handlers.getMailSyncProgress();
   check(
@@ -758,6 +758,22 @@ try {
       target: {},
       createdAt: '2026-12-01T00:00:00.000Z',
     };
+    const rKeepVendor = {
+      id: 'r-keep',
+      matchType: 'sender_domain' as const,
+      matchValue: 'vendorportal.example',
+      action: 'keep' as const,
+      target: {},
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const rLinkVendor = {
+      id: 'r-link-vendor',
+      matchType: 'sender_domain' as const,
+      matchValue: 'vendorportal.example',
+      action: 'auto_link' as const,
+      target: { collection: 'jobs', recordId: 'j6' },
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
     check(
       matchesMailRule(rIgnoreDomain, { fromAddr: 'Deals <deals@promo.example>', subject: 'Hi' }) &&
         matchesMailRule(rSubject, { fromAddr: 'a@b.com', subject: 'Window flashing spec' }) &&
@@ -770,8 +786,49 @@ try {
         evaluateMailRules([rAutoLink, rIgnoreDomain], {
           fromAddr: 'Deals <deals@promo.example>',
           subject: 'Sale',
-        })?.id === 'r-ign',
-      'matchesMailRule covers all 4 match types and evaluateMailRules prioritizes ignore over auto_link',
+        })?.id === 'r-ign' &&
+        evaluateMailRules([rUnsub, rLinkVendor, rKeepVendor], {
+          fromAddr: 'Portal <notices@vendorportal.example>',
+          subject: 'Submittal approved',
+          listUnsubscribe: '<https://vendorportal.example/unsub>',
+        })?.id === 'r-keep',
+      'matchesMailRule covers all 4 match types and evaluateMailRules prioritizes keep > ignore > auto_link',
+    );
+
+    const keptClassified = classifyMailCandidate([rUnsub, rLinkVendor, rKeepVendor], {
+      fromAddr: 'Portal <notices@vendorportal.example>',
+      subject: 'Submittal approved',
+      listUnsubscribe: '<https://vendorportal.example/unsub>',
+    });
+    const ignoredClassified = classifyMailCandidate([rUnsub, rAutoLink, rIgnoreDomain], {
+      fromAddr: 'Deals <deals@promo.example>',
+      subject: 'Sale',
+      listUnsubscribe: 'bulk:promotions',
+    });
+    check(
+      !keptClassified.ignored &&
+        keptClassified.keptBy?.id === 'r-keep' &&
+        keptClassified.autoLinks.length === 1 &&
+        keptClassified.autoLinks[0].collection === 'jobs' &&
+        keptClassified.autoLinks[0].recordId === 'j6' &&
+        ignoredClassified.ignored &&
+        ignoredClassified.ignoredBy?.id === 'r-unsub' &&
+        ignoredClassified.autoLinks.length === 0,
+      'classifyMailCandidate keeps allowlisted senders (preserving autoLinks) and mutes unprotected bulk mail',
+    );
+
+    check(
+      resolveBulkUnsubscribeMarker({ listUnsubscribe: '<https://x/unsub>', precedence: 'bulk' }) === '<https://x/unsub>' &&
+        resolveBulkUnsubscribeMarker({ precedence: 'bulk' }) === 'bulk:precedence' &&
+        resolveBulkUnsubscribeMarker({ precedence: 'List' }) === 'bulk:precedence' &&
+        resolveBulkUnsubscribeMarker({ precedence: 'junk' }) === 'bulk:precedence' &&
+        resolveBulkUnsubscribeMarker({ autoSubmitted: 'auto-generated' }) === 'bulk:auto-submitted' &&
+        resolveBulkUnsubscribeMarker({ autoSubmitted: 'no' }) === null &&
+        resolveBulkUnsubscribeMarker({ gmailLabels: ['INBOX', 'CATEGORY_PROMOTIONS'] }) === 'bulk:promotions' &&
+        resolveBulkUnsubscribeMarker({ gmailLabels: ['INBOX', 'CATEGORY_SOCIAL'] }) === 'bulk:social' &&
+        resolveBulkUnsubscribeMarker({ gmailLabels: ['INBOX', 'CATEGORY_FORUMS'] }) === 'bulk:forums' &&
+        resolveBulkUnsubscribeMarker({ gmailLabels: ['INBOX', 'CATEGORY_PERSONAL'] }) === null,
+      'resolveBulkUnsubscribeMarker preserves List-Unsubscribe and maps bulk/auto-submitted/Gmail category signals',
     );
 
     // Retroactive ignore rule via IPC addMailRule ignores matching thread & dismisses its pending proposal
@@ -846,6 +903,97 @@ try {
       (await handlers.listMailRules()).every((r) => r.id !== addedRule.rule.id),
       'IPC deleteMailRule removes persisted rule',
     );
+
+    // Keep rule protects matching threads from retroactive ignore AND restores already-ignored threads
+    reopened.upsertThread({
+      threadId: 'thr-portal-keep',
+      accountId: 'acct-1',
+      subject: 'Procore RFI #42 updated',
+      lastDate: '2026-12-01T17:00:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-portal-keep',
+      sourceRef: 'msg:portal0000000000000001',
+      threadId: 'thr-portal-keep',
+      accountId: 'acct-1',
+      fromAddr: 'Procore <notifications@procore.example>',
+      toAddrs: ['dana@example.com'],
+      ccAddrs: [],
+      date: '2026-12-01T17:00:00.000Z',
+      direction: 'inbound',
+      snippet: 'RFI #42 response posted',
+      bodyText: 'RFI #42 response posted',
+      attachments: [],
+      rfcMessageId: '<rfi-42@procore.example>',
+      listUnsubscribe: '<https://procore.example/unsubscribe>',
+    });
+    reopened.upsertThread({
+      threadId: 'thr-newsletter-mute',
+      accountId: 'acct-1',
+      subject: 'Weekly industry newsletter',
+      lastDate: '2026-12-01T17:05:00.000Z',
+      linkedProjectId: null,
+      linkedJobId: null,
+      ignored: false,
+    });
+    reopened.upsertMessage({
+      messageId: 'msg-newsletter-mute',
+      sourceRef: 'msg:news000000000000000001',
+      threadId: 'thr-newsletter-mute',
+      accountId: 'acct-1',
+      fromAddr: 'Digest <news@industrydigest.example>',
+      toAddrs: ['dana@example.com'],
+      ccAddrs: [],
+      date: '2026-12-01T17:05:00.000Z',
+      direction: 'inbound',
+      snippet: 'Top 10 trends',
+      bodyText: 'Top 10 trends',
+      attachments: [],
+      rfcMessageId: '<digest-1@industrydigest.example>',
+      listUnsubscribe: '<https://industrydigest.example/unsub>',
+    });
+
+    const keepPortal = await handlers.addMailRule({
+      matchType: 'sender_domain',
+      matchValue: 'procore.example',
+      action: 'keep',
+    });
+    const muteNewsletters = await handlers.addMailRule({
+      matchType: 'list_unsubscribe',
+      matchValue: '*',
+      action: 'ignore',
+    });
+    check(
+      keepPortal.rule.action === 'keep' &&
+        muteNewsletters.threadsIgnored === 1 &&
+        reopened.getThread('thr-portal-keep')?.ignored === false &&
+        reopened.getThread('thr-portal-keep')?.triageStatus === 'new' &&
+        reopened.getThread('thr-newsletter-mute')?.ignored === true &&
+        reopened.getThread('thr-newsletter-mute')?.triageStatus === 'ignored',
+      'Existing keep rule protects matching thread from retroactive list_unsubscribe:* ignore rule',
+    );
+
+    // Adding a keep rule after a thread was muted restores it retroactively (and is idempotent)
+    const keepDigest = await handlers.addMailRule({
+      matchType: 'sender_domain',
+      matchValue: 'industrydigest.example',
+      action: 'keep',
+    });
+    const keepDigestAgain = applyRuleRetroactively(reopened, keepDigest.rule);
+    check(
+      keepDigest.threadsUnignored === 1 &&
+        reopened.getThread('thr-newsletter-mute')?.ignored === false &&
+        reopened.getThread('thr-newsletter-mute')?.triageStatus === 'new' &&
+        keepDigestAgain.threadsUnignored === 0,
+      'Adding a keep rule retroactively restores matching muted threads and is idempotent',
+    );
+
+    await handlers.deleteMailRule(keepPortal.rule.id);
+    await handlers.deleteMailRule(muteNewsletters.rule.id);
+    await handlers.deleteMailRule(keepDigest.rule.id);
 
     // IPC validation checks for all new handlers
     check(
@@ -950,86 +1098,54 @@ try {
     }
   }
 
-  // ---------- Desktop auth handoff IPC validation & delegation ----------
-  check(
-    await rejectsWith(
-      () => handlers.beginAuthHandoff(),
-      (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
-    ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: 'abcdef0123456789',
-          }),
-        (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
-      ),
-    'IPC beginAuthHandoff and finishAuthHandoff fail clearly when hooks are not wired',
-  );
-  check(
-    await rejectsWith(() => handlers.finishAuthHandoff('not-an-object'), isValidationError) &&
-      await rejectsWith(
-        () => handlers.finishAuthHandoff({ authUrl: '', nonce: 'abcdef0123456789' }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'http://insecure.example.com/auth',
-            nonce: 'abcdef0123456789',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'javascript:alert(1)',
-            nonce: 'abcdef0123456789',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: '   ',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: 123,
-          }),
-        isValidationError,
-      ),
-    'IPC finishAuthHandoff validates https authUrl and non-empty string nonce',
-  );
+  // ---------- v2 -> v3 SQLite migration test on a real v2-schema database with CHECK(action IN ('ignore','auto_link')) ----------
   {
-    const authHooks = createIpcHandlers(
-      reopened,
-      { version: '1.0.0-test', dbPath },
-      {
-        onBeginAuthHandoff: async () => ({ port: 45123, nonce: 'deadbeef01234567' }),
-        onFinishAuthHandoff: async (input) => ({
-          accessToken: `acc:${input.nonce}`,
-          refreshToken: `ref:${input.authUrl}`,
-        }),
-      },
-    );
-    const started = await authHooks.beginAuthHandoff();
-    const finished = await authHooks.finishAuthHandoff({
-      authUrl: 'https://supabase.example.com/auth/v1/authorize?provider=google',
-      nonce: started.nonce,
-    });
-    check(
-      started.port === 45123 &&
-        started.nonce === 'deadbeef01234567' &&
-        finished.accessToken === 'acc:deadbeef01234567' &&
-        finished.refreshToken === 'ref:https://supabase.example.com/auth/v1/authorize?provider=google',
-      'IPC beginAuthHandoff and finishAuthHandoff delegate validated inputs to hooks',
-    );
+    const v2Dir = join(root, 'v2-upgrade');
+    const v2Path = join(v2Dir, 'local.db');
+    mkdirSync(v2Dir, { recursive: true, mode: 0o700 });
+    const legacyV2 = new DatabaseSync(v2Path);
+    legacyV2.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (1, 'initial_schema', '2026-11-01T00:00:00.000Z');
+      INSERT INTO schema_migrations (version, name, applied_at) VALUES (2, 'triage_v2_rules_links_watermarks', '2026-11-15T00:00:00.000Z');
+      CREATE TABLE mail_accounts (id TEXT PRIMARY KEY, provider TEXT NOT NULL, email TEXT NOT NULL, sync_cursor TEXT, updated_at TEXT NOT NULL);
+      CREATE TABLE mail_threads (thread_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, subject TEXT NOT NULL, last_date TEXT NOT NULL, linked_project_id TEXT, linked_job_id TEXT, ignored INTEGER NOT NULL DEFAULT 0, triage_status TEXT NOT NULL DEFAULT 'new', last_triaged_date TEXT);
+      CREATE TABLE mail_thread_links (thread_id TEXT NOT NULL REFERENCES mail_threads(thread_id) ON DELETE CASCADE, collection TEXT NOT NULL, record_id TEXT NOT NULL, linked_at TEXT NOT NULL, PRIMARY KEY (thread_id, collection, record_id));
+      CREATE TABLE mail_messages (message_id TEXT PRIMARY KEY, source_ref TEXT NOT NULL, thread_id TEXT NOT NULL, account_id TEXT NOT NULL, from_addr TEXT NOT NULL, to_addrs_json TEXT NOT NULL, cc_addrs_json TEXT NOT NULL, date TEXT NOT NULL, direction TEXT NOT NULL, snippet TEXT NOT NULL, body_text TEXT NOT NULL, attachments_json TEXT NOT NULL, rfc_message_id TEXT, list_unsubscribe TEXT);
+      CREATE TABLE triage_items (id TEXT PRIMARY KEY, status TEXT NOT NULL, proposed_by TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES mail_messages(message_id) ON DELETE CASCADE, source_ref TEXT NOT NULL, kind TEXT NOT NULL, target_json TEXT NOT NULL, payload_json TEXT NOT NULL, rationale TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, bucket TEXT NOT NULL DEFAULT 'action', summary TEXT NOT NULL DEFAULT '');
+      CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE mail_rules (
+        id TEXT PRIMARY KEY,
+        match_type TEXT NOT NULL CHECK (match_type IN ('sender_email', 'sender_domain', 'subject_contains', 'list_unsubscribe')),
+        match_value TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('ignore', 'auto_link')),
+        target_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL
+      );
+
+      INSERT INTO mail_rules VALUES ('v2-ign', 'list_unsubscribe', '*', 'ignore', '{}', '2026-11-20T00:00:00.000Z');
+      INSERT INTO mail_rules VALUES ('v2-lnk', 'sender_email', 'insp@county.gov', 'auto_link', '{"collection":"projects","recordId":"p1"}', '2026-11-21T00:00:00.000Z');
+    `);
+    legacyV2.close();
+
+    const upgraded = openLocalDb(v2Path);
+    try {
+      const keepAdded = upgraded.addMailRule({
+        matchType: 'sender_domain',
+        matchValue: 'procore.example',
+        action: 'keep',
+      });
+      const rulesAfter = upgraded.listMailRules();
+      check(
+        rulesAfter.length === 3 &&
+          rulesAfter.some((r) => r.id === 'v2-ign' && r.action === 'ignore') &&
+          rulesAfter.some((r) => r.id === 'v2-lnk' && r.action === 'auto_link' && r.target.recordId === 'p1') &&
+          rulesAfter.some((r) => r.id === keepAdded.id && r.action === 'keep' && r.matchValue === 'procore.example'),
+        'v2 -> v3 migration rebuilds mail_rules preserving existing rows and enabling action=keep',
+      );
+    } finally {
+      upgraded.close();
+    }
   }
 
   // ---------- External URL protocol guard ----------
@@ -1044,15 +1160,11 @@ try {
     'isAllowedExternalUrl blocks non-https and malformed URLs',
   );
 
-  // ---------- Feature detection when bridge is exposed ----------
-  g.buildtrackDesktop = handlers;
-  check(isDesktop() === true && desktop() === handlers && (await desktop()!.ping()).ok === true, 'src/desktop.ts detects and returns globalThis.buildtrackDesktop when present');
-  if (originalBridge === undefined) {
-    delete g.buildtrackDesktop;
-  } else {
-    g.buildtrackDesktop = originalBridge;
-  }
-  check(isDesktop() === false, 'src/desktop.ts returns false again after bridge is removed');
+  // ---------- Feature detection when companion bridge is connected ----------
+  setCompanionBridge(handlers);
+  check(isDesktop() === true && desktop() === handlers && (await desktop()!.ping()).ok === true, 'src/desktop.ts detects and returns active companion bridge when connected');
+  setCompanionBridge(undefined);
+  check(isDesktop() === false, 'src/desktop.ts returns false again after companion bridge disconnects');
 
   reopened.close();
 

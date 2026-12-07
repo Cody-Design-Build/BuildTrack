@@ -1,7 +1,7 @@
-// Settings → Desktop: web visitors get 1-click Desktop installers + teammate share tools;
-// BuildTrack Desktop users connect email privately (IMAP + SMTP default, or optional BYO
-// Google Workspace OAuth), manage their ~/BuildTrack/ Markdown mirror folder, and copy
-// their local 127.0.0.1 MCP server config for Hermes / Claude Code / Codex.
+// Settings → Local Companion: when the tray helper isn't connected, shows 1-click Local Companion
+// installers, pairing helper, and teammate share tools; when connected, configures private local
+// email (IMAP + SMTP default, or optional BYO Google Workspace OAuth), watched folders, company
+// skills sync, optional ~/BuildTrack/ Markdown mirror, and local 127.0.0.1 MCP server config.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -31,6 +31,7 @@ import {
   type MirrorSyncNowResult,
   type SkillsSyncSummary,
 } from '../desktop';
+import { connectLocalCompanion } from '../companion';
 import { useDesktopBridge } from '../useDesktop';
 import { useStore } from '../store';
 import { Field } from '../components/Forms';
@@ -130,11 +131,12 @@ function WebDesktopInstall() {
   const detectedId = useMemo(() => detectDesktopPlatform(), []);
   const { releases, version, releaseUrl } = useLatestDesktopReleases();
   const { copiedKey, copyText } = useCopyState();
+  const [connecting, setConnecting] = useState(false);
 
   return (
     <SettingsCard
-      title={version ? `Install BuildTrack Desktop (v${version})` : 'Install BuildTrack Desktop'}
-      note="Run BuildTrack on your computer to sync email privately in local SQLite, link watched folders, sync company skills, and expose a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
+      title={version ? `Install BuildTrack Local Companion (v${version})` : 'Install BuildTrack Local Companion'}
+      note="BuildTrack Local Companion runs quietly in your menu bar or system tray and pairs with this browser tab for private local SQLite email sync, watched local folders, company skills sync, and a local 127.0.0.1 MCP server for Hermes, Claude Code, and Codex."
     >
       <div className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-2">
@@ -172,6 +174,18 @@ function WebDesktopInstall() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+          <button
+            type="button"
+            className="btn btn-sm primary"
+            disabled={connecting}
+            onClick={() => {
+              setConnecting(true);
+              void connectLocalCompanion('/settings?section=desktop').finally(() => setConnecting(false));
+            }}
+          >
+            {connecting ? <Loader2 className="size-3.5 animate-spin" /> : <Link2 className="size-3.5" />}
+            {connecting ? 'Connecting…' : 'Connect Companion'}
+          </button>
           <button
             type="button"
             className="btn btn-sm"
@@ -404,7 +418,7 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
   const handleDisconnectImap = async () => {
     if (
       !window.confirm(
-        'Disconnect this IMAP + SMTP email account from BuildTrack Desktop? Encrypted credentials will be removed from this computer.',
+        'Disconnect this IMAP + SMTP email account from BuildTrack Local Companion? Encrypted credentials will be removed from this computer.',
       )
     ) {
       return;
@@ -496,7 +510,7 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
   };
 
   const handleDisconnectGmail = async () => {
-    if (!window.confirm('Disconnect Gmail OAuth from BuildTrack Desktop? Local tokens will be removed from this computer.')) {
+    if (!window.confirm('Disconnect Gmail OAuth from BuildTrack Local Companion? Local tokens will be removed from this computer.')) {
       return;
     }
     setGmailAction('disconnect');
@@ -1310,14 +1324,14 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Local MCP server is not running. Restart BuildTrack Desktop to initialize it.
+            Local MCP server is not running. Restart BuildTrack Local Companion from your tray menu to initialize it.
           </p>
         )}
       </SettingsCard>
 
       <SettingsCard
         title="Downloads & Share"
-        note="Share this public link with teammates so they can install BuildTrack Desktop for Mac, Windows, or Linux in one click."
+        note="Share this public link with teammates so they can install BuildTrack Local Companion for Mac, Windows, or Linux in one click."
       >
         <div className="flex flex-wrap items-center gap-2">
           <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs text-foreground">

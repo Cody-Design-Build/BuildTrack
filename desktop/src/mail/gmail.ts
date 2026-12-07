@@ -10,6 +10,7 @@ import {
   type SyncedMailMessage,
   type SyncedMailThread,
 } from './provider';
+import { resolveBulkUnsubscribeMarker } from './rules';
 
 export const GMAIL_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GMAIL_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -412,14 +413,19 @@ export function createGmailProvider(opts: GmailProviderOptions): MailProvider {
     const headers = raw.payload?.headers;
     const rawRfcMessageId = headerLookup(headers, 'message-id');
     const rfcMessageId = rawRfcMessageId || `${raw.id}@gmail.local`;
-    const listUnsubscribe = headerLookup(headers, 'list-unsubscribe') || null;
+    const labels = raw.labelIds ?? [];
+    const listUnsubscribe = resolveBulkUnsubscribeMarker({
+      listUnsubscribe: headerLookup(headers, 'list-unsubscribe'),
+      precedence: headerLookup(headers, 'precedence'),
+      autoSubmitted: headerLookup(headers, 'auto-submitted'),
+      gmailLabels: labels,
+    });
     const fromAddr = headerLookup(headers, 'from');
     const toAddrs = splitAddressList(headerLookup(headers, 'to'));
     const ccAddrs = splitAddressList(headerLookup(headers, 'cc'));
     const subject = headerLookup(headers, 'subject');
     const date = parseIsoDate(headerLookup(headers, 'date'), raw.internalDate);
 
-    const labels = raw.labelIds ?? [];
     const direction: MailDirection =
       labels.includes('SENT') || (ownEmail.length > 0 && extractEmailAddress(fromAddr) === ownEmail)
         ? 'outbound'

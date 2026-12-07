@@ -7,7 +7,62 @@ export interface MailRuleCandidate {
   listUnsubscribe?: string | null;
 }
 
+export interface BulkHeaderSignals {
+  listUnsubscribe?: string | null;
+  precedence?: string | null;
+  autoSubmitted?: string | null;
+  gmailLabels?: readonly string[];
+}
+
+export interface MailRuleClassification {
+  ignored: boolean;
+  keptBy?: LocalMailRule;
+  ignoredBy?: LocalMailRule;
+  autoLinks: Array<{ collection: MailLinkCollection; recordId: string }>;
+}
+
 const VALID_LINK_COLLECTIONS = new Set<string>(['jobs', 'projects', 'tasks', 'people', 'accounts']);
+const BULK_PRECEDENCE_VALUES = new Set(['bulk', 'list', 'junk']);
+const BULK_GMAIL_CATEGORIES: ReadonlyArray<{ label: string; marker: string }> = [
+  { label: 'CATEGORY_PROMOTIONS', marker: 'bulk:promotions' },
+  { label: 'CATEGORY_SOCIAL', marker: 'bulk:social' },
+  { label: 'CATEGORY_FORUMS', marker: 'bulk:forums' },
+];
+
+/**
+ * Resolves the `listUnsubscribe` value persisted on a synced message.
+ * Preserves explicit `List-Unsubscribe` headers verbatim; when absent, falls back to a
+ * deterministic bulk marker (`bulk:precedence`, `bulk:auto-submitted`, `bulk:promotions`,
+ * `bulk:social`, `bulk:forums`) so `list_unsubscribe: *` catches mailing lists and
+ * promotional/bulk mail alike without adding extra DB columns.
+ */
+export function resolveBulkUnsubscribeMarker(signals: BulkHeaderSignals): string | null {
+  const explicit = (signals.listUnsubscribe ?? '').trim();
+  if (explicit) return explicit;
+
+  const precedence = (signals.precedence ?? '').trim().toLowerCase();
+  if (precedence && precedence.split(/[\s,;]+/).some((tok) => BULK_PRECEDENCE_VALUES.has(tok))) {
+    return 'bulk:precedence';
+  }
+
+  const autoSubmitted = (signals.autoSubmitted ?? '').trim().toLowerCase();
+  if (autoSubmitted) {
+    const primary = autoSubmitted.split(';')[0]?.trim() ?? '';
+    if (primary && primary !== 'no') {
+      return 'bulk:auto-submitted';
+    }
+  }
+
+  if (signals.gmailLabels && signals.gmailLabels.length > 0) {
+    for (const { label, marker } of BULK_GMAIL_CATEGORIES) {
+      if (signals.gmailLabels.includes(label)) {
+        return marker;
+      }
+    }
+  }
+
+  return null;
+}
 
 /** Extracts the bare, lowercased email address from a From header (`Name <foo@bar.com>` or `foo@bar.com`). */
 export function extractSenderEmail(fromAddr: string): string {
@@ -55,13 +110,80 @@ export function matchesMailRule(rule: LocalMailRule, candidate: MailRuleCandidat
 }
 
 /**
+ * Classifies one or more candidate messages (e.g. all messages in a thread) against `rules`.
+ * Single source of truth for rule precedence: `'keep'` > `'ignore'` > `'auto_link'`.
+ * When a `'keep'` rule matches, `ignored` is `false` even if an `'ignore'` rule also matches,
+ * and matching `'auto_link'` targets are still returned.
+ */
+export function classifyMailCandidates(
+  rules: readonly LocalMailRule[],
+  candidates: readonly MailRuleCandidate[],
+): MailRuleClassification {
+  let keptBy: LocalMailRule | undefined;
+  let ignoredBy: LocalMailRule | undefined;
+  const autoLinks: Array<{ collection: MailLinkCollection; recordId: string }> = [];
+  const seenLinks = new Set<string>();
+
+  for (const rule of rules) {
+    if (rule.action !== 'keep') continue;
+    if (candidates.some((c) => matchesMailRule(rule, c))) {
+      keptBy = rule;
+      break;
+    }
+  }
+
+  if (!keptBy) {
+    for (const rule of rules) {
+      if (rule.action !== 'ignore') continue;
+      if (candidates.some((c) => matchesMailRule(rule, c))) {
+        ignoredBy = rule;
+        break;
+      }
+    }
+  }
+
+  if (!ignoredBy) {
+    for (const rule of rules) {
+      if (rule.action !== 'auto_link') continue;
+      if (!candidates.some((c) => matchesMailRule(rule, c))) continue;
+      const target = extractAutoLinkTarget(rule);
+      if (!target) continue;
+      const key = `${target.collection}:${target.recordId}`;
+      if (seenLinks.has(key)) continue;
+      seenLinks.add(key);
+      autoLinks.push(target);
+    }
+  }
+
+  return {
+    ignored: Boolean(ignoredBy),
+    ...(keptBy ? { keptBy } : {}),
+    ...(ignoredBy ? { ignoredBy } : {}),
+    autoLinks,
+  };
+}
+
+/** Single-candidate convenience wrapper over `classifyMailCandidates`. */
+export function classifyMailCandidate(
+  rules: readonly LocalMailRule[],
+  candidate: MailRuleCandidate,
+): MailRuleClassification {
+  return classifyMailCandidates(rules, [candidate]);
+}
+
+/**
  * Evaluates a list of mail rules against a candidate message/thread.
- * Prioritizes `'ignore'` rules over `'auto_link'` rules so muted senders are never auto-linked.
+ * Precedence order: `'keep'` > `'ignore'` > `'auto_link'`.
  */
 export function evaluateMailRules(
   rules: readonly LocalMailRule[],
   candidate: MailRuleCandidate,
 ): LocalMailRule | null {
+  for (const rule of rules) {
+    if (rule.action === 'keep' && matchesMailRule(rule, candidate)) {
+      return rule;
+    }
+  }
   for (const rule of rules) {
     if (rule.action === 'ignore' && matchesMailRule(rule, candidate)) {
       return rule;
@@ -87,17 +209,49 @@ export function extractAutoLinkTarget(
 }
 
 /**
- * Retroactively applies a newly added `'ignore'` rule across existing non-ignored threads in `local.db`,
- * marking matching threads ignored (`ignored = 1, triage_status = 'ignored'`) and dismissing any
- * pending triage proposals belonging to those threads.
+ * Retroactively applies a newly added rule across existing threads in `local.db`:
+ * - `'ignore'`: scans non-ignored threads, respects all existing `'keep'` allowlist rules via
+ *   `classifyMailCandidates`, ignores unprotected matching threads, and dismisses their pending proposals.
+ * - `'keep'`: scans ignored threads and restores matching threads back to non-ignored (`triageStatus = 'new'`).
  */
 export function applyRuleRetroactively(
   localDb: LocalDb,
   rule: LocalMailRule,
-): { threadsIgnored: number; proposalsDismissed: number } {
-  if (rule.action !== 'ignore') {
-    return { threadsIgnored: 0, proposalsDismissed: 0 };
+): { threadsIgnored: number; proposalsDismissed: number; threadsUnignored: number } {
+  if (rule.action === 'keep') {
+    const ignoredThreads = localDb.listThreads({
+      includeIgnored: true,
+      triageStatus: 'ignored',
+      limit: 1_000_000,
+    });
+    let threadsUnignored = 0;
+
+    for (const thread of ignoredThreads) {
+      const messages = localDb.listThreadMessages(thread.threadId);
+      const candidates: MailRuleCandidate[] =
+        messages.length > 0
+          ? messages.map((msg) => ({
+              fromAddr: msg.fromAddr,
+              subject: thread.subject,
+              listUnsubscribe: msg.listUnsubscribe,
+            }))
+          : [{ fromAddr: '', subject: thread.subject, listUnsubscribe: null }];
+
+      if (candidates.some((c) => matchesMailRule(rule, c))) {
+        localDb.linkThread(thread.threadId, { ignored: false });
+        threadsUnignored++;
+      }
+    }
+
+    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored };
   }
+
+  if (rule.action !== 'ignore') {
+    return { threadsIgnored: 0, proposalsDismissed: 0, threadsUnignored: 0 };
+  }
+
+  const keepRules = localDb.listMailRules().filter((r) => r.action === 'keep');
+  const effectiveRules: LocalMailRule[] = [...keepRules, rule];
 
   const threads = localDb.listThreads({ includeIgnored: false, limit: 1_000_000 });
   const pendingItems = localDb.listTriageItems({ status: 'pending', limit: 1_000_000 });
@@ -114,22 +268,17 @@ export function applyRuleRetroactively(
 
   for (const thread of threads) {
     const messages = localDb.listThreadMessages(thread.threadId);
-    const matched =
+    const candidates: MailRuleCandidate[] =
       messages.length > 0
-        ? messages.some((msg) =>
-            matchesMailRule(rule, {
-              fromAddr: msg.fromAddr,
-              subject: thread.subject,
-              listUnsubscribe: msg.listUnsubscribe,
-            }),
-          )
-        : matchesMailRule(rule, {
-            fromAddr: '',
+        ? messages.map((msg) => ({
+            fromAddr: msg.fromAddr,
             subject: thread.subject,
-            listUnsubscribe: null,
-          });
+            listUnsubscribe: msg.listUnsubscribe,
+          }))
+        : [{ fromAddr: '', subject: thread.subject, listUnsubscribe: null }];
 
-    if (!matched) continue;
+    const classification = classifyMailCandidates(effectiveRules, candidates);
+    if (!classification.ignored) continue;
 
     localDb.linkThread(thread.threadId, { ignored: true });
     threadsIgnored++;
@@ -144,5 +293,5 @@ export function applyRuleRetroactively(
     }
   }
 
-  return { threadsIgnored, proposalsDismissed };
+  return { threadsIgnored, proposalsDismissed, threadsUnignored: 0 };
 }

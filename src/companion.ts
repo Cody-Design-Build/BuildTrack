@@ -5,7 +5,6 @@
 // and 1-click Companion updates with full real browser tabs.
 import {
   desktop,
-  hasElectronPreloadBridge,
   setCompanionBridge,
   type DesktopBridge,
   type DesktopUpdateState,
@@ -248,8 +247,6 @@ export function createHttpCompanionBridge(
     syncGmailNow: () => call('syncGmailNow'),
     syncMirrorNow: (snapshot) => call('syncMirrorNow', snapshot),
     pushDbSnapshot: (snapshot) => call('pushDbSnapshot', snapshot),
-    beginAuthHandoff: () => Promise.reject(new Error('Browser mode uses native Google Sign-In directly.')),
-    finishAuthHandoff: () => Promise.reject(new Error('Browser mode uses native Google Sign-In directly.')),
     getDesktopUpdateState: () => call('getDesktopUpdateState'),
     checkDesktopUpdate: () => call('checkDesktopUpdate'),
     installDesktopUpdate: () => call('installDesktopUpdate'),
@@ -269,8 +266,6 @@ export function createHttpCompanionBridge(
       opts?.onDisconnect?.();
       return res;
     },
-    openInBrowser: (path) => call('openInBrowser', path),
-    openDesktopWindow: (path) => call('openDesktopWindow', path),
     listLocalRoots: () => call('listLocalRoots'),
     pickAndAddLocalRoot: () => call('pickAndAddLocalRoot'),
     removeLocalRoot: (rootId) => call('removeLocalRoot', rootId),
@@ -297,7 +292,7 @@ let probing = false;
 let lastProbeAt = 0;
 
 async function probeAndConnect(pairing: CompanionPairing): Promise<boolean> {
-  if (probing || hasElectronPreloadBridge()) return false;
+  if (probing) return false;
   probing = true;
   lastProbeAt = Date.now();
   try {
@@ -338,9 +333,9 @@ async function probeAndConnect(pairing: CompanionPairing): Promise<boolean> {
   }
 }
 
-/** Initializes BuildTrack Local Companion discovery in normal browsers (no-op inside Electron). */
+/** Initializes BuildTrack Local Companion discovery in the browser. */
 export function initCompanionBridge(): void {
-  if (typeof window === 'undefined' || hasElectronPreloadBridge()) return;
+  if (typeof window === 'undefined') return;
 
   const fromUrl = absorbCompanionPairingFromUrl();
   const pairing = fromUrl ?? loadSavedCompanionPairing();
@@ -362,51 +357,33 @@ export function initCompanionBridge(): void {
 }
 
 /**
- * Smart "Open Desktop" flow from a normal web browser:
- * 1. If Local Companion is already connected (or answers on saved loopback port), focus Desktop directly.
- * 2. Otherwise try the `buildtrack://open?path=...` protocol handler and watch for OS focus handoff (1.5s).
- * 3. If Desktop isn't installed or didn't open, redirect to `/desktop?download=1&from=open` to download it.
+ * Smart "Connect Companion" flow from the web app:
+ * 1. If Local Companion is already connected (or answers on saved loopback port), we're connected.
+ * 2. Otherwise trigger `buildtrack://open?path=...` so the tray helper pairs this browser tab.
+ * 3. If the Companion isn't installed or didn't respond within 1.5s, redirect to `/desktop?download=1&from=connect`.
  */
-export async function openOrDownloadDesktop(relPath = '/'): Promise<'opened' | 'download'> {
+export async function connectLocalCompanion(relPath = '/'): Promise<'connected' | 'download'> {
   const safePath = relPath.startsWith('/') && !relPath.startsWith('//') ? relPath : '/';
 
-  const existing = desktop();
-  if (existing?.openDesktopWindow) {
-    try {
-      await existing.openDesktopWindow(safePath);
-      return 'opened';
-    } catch {
-      /* fall through to reprobe / protocol launch */
-    }
-  }
+  if (desktop()) return 'connected';
 
   const saved = loadSavedCompanionPairing();
   if (saved) {
     const connected = await probeAndConnect(saved);
-    if (connected) {
-      const reconnected = desktop();
-      if (reconnected?.openDesktopWindow) {
-        try {
-          await reconnected.openDesktopWindow(safePath);
-          return 'opened';
-        } catch {
-          /* fall through */
-        }
-      }
-    }
+    if (connected) return 'connected';
   }
 
-  // Try OS custom protocol handler and detect if the OS/app took focus within 1.5s.
+  // Try OS custom protocol handler and detect if the OS/tray companion responded within 1.5s.
   const deepLink = `buildtrack://open?path=${encodeURIComponent(safePath)}`;
-  const opened = await new Promise<boolean>((resolveOpened) => {
+  const handled = await new Promise<boolean>((resolveHandled) => {
     let settled = false;
-    const done = (didOpen: boolean) => {
+    const done = (didHandle: boolean) => {
       if (settled) return;
       settled = true;
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
       window.clearTimeout(timer);
-      resolveOpened(didOpen);
+      resolveHandled(didHandle);
     };
     const onBlur = () => done(true);
     const onVis = () => {
@@ -418,10 +395,10 @@ export async function openOrDownloadDesktop(relPath = '/'): Promise<'opened' | '
     window.location.href = deepLink;
   });
 
-  if (opened) return 'opened';
+  if (handled) return 'connected';
 
-  // Desktop didn't open (not installed, or an older version without buildtrack:// registered):
+  // Companion didn't respond (not installed, or an older version without buildtrack:// registered):
   // take the user to /desktop with auto-download triggered for their OS.
-  window.location.assign('/desktop?download=1&from=open');
+  window.location.assign('/desktop?download=1&from=connect');
   return 'download';
 }

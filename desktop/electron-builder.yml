@@ -9,10 +9,6 @@ directories:
 files:
   - dist/**
   - package.json
-  - from: ../dist
-    to: web
-    filter:
-      - "**/*"
 mac:
   category: public.app-category.business
   artifactName: "BuildTrack-${version}-mac-${arch}.${ext}"

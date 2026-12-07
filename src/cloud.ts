@@ -16,25 +16,10 @@ import type { Db } from './data';
 import { setSignedInAccount } from './session';
 import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
 import { describeChange } from './core/history/describe';
-import { desktop } from './desktop';
-import { createDesktopAuthStorage } from './desktop-auth-storage';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
-const isDesktopAuthRoute =
-  typeof window !== 'undefined' &&
-  (window.location.pathname === '/desktop-auth' || window.location.pathname === '/desktop-auth/');
-const desktopAuthStorage =
-  typeof window !== 'undefined' ? createDesktopAuthStorage(desktop(), window.localStorage) : undefined;
-export const cloud =
-  url && key
-    ? createClient(url, key, {
-        auth: {
-          detectSessionInUrl: !isDesktopAuthRoute,
-          ...(desktopAuthStorage ? { storage: desktopAuthStorage } : {}),
-        },
-      })
-    : null;
+export const cloud = url && key ? createClient(url, key) : null;
 
 /**
  * The company's Google Workspace domain, if set: Google then offers only that

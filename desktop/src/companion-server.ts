@@ -59,8 +59,6 @@ export const COMPANION_RPC_METHODS = new Set<string>([
   'setLocalSettings',
   'syncSkillsNow',
   'quitCompanion',
-  'openInBrowser',
-  'openDesktopWindow',
   'listLocalRoots',
   'pickAndAddLocalRoot',
   'removeLocalRoot',

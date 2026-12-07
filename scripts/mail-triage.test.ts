@@ -145,6 +145,8 @@ function makeFakeGmailMessage(opts: {
   labelIds?: string[];
   historyId: string;
   listUnsubscribe?: string;
+  precedence?: string;
+  autoSubmitted?: string;
   attachments?: Array<{ name: string; contentType: string; size: number }>;
 }): FakeGmailMessage {
   const headers = [
@@ -153,6 +155,8 @@ function makeFakeGmailMessage(opts: {
     { name: 'To', value: opts.to },
     ...(opts.cc ? [{ name: 'Cc', value: opts.cc }] : []),
     ...(opts.listUnsubscribe ? [{ name: 'List-Unsubscribe', value: opts.listUnsubscribe }] : []),
+    ...(opts.precedence ? [{ name: 'Precedence', value: opts.precedence }] : []),
+    ...(opts.autoSubmitted ? [{ name: 'Auto-Submitted', value: opts.autoSubmitted }] : []),
     { name: 'Subject', value: opts.subject },
     { name: 'Date', value: opts.date },
   ];
@@ -1036,6 +1040,62 @@ try {
         'syncMailAccount preserves triageStatus=triaged when no newer message arrives',
       );
 
+      // Gmail CATEGORY_PROMOTIONS + Precedence: bulk are caught by list_unsubscribe:*,
+      // while a keep allowlist rule overrides ignore AND still allows auto_link
+      localDb.addMailRule({
+        matchType: 'sender_domain',
+        matchValue: 'buildertrend.example',
+        action: 'keep',
+      });
+      localDb.addMailRule({
+        matchType: 'sender_domain',
+        matchValue: 'buildertrend.example',
+        action: 'auto_link',
+        target: { collection: 'jobs', recordId: 'j6' },
+      });
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-10-promo',
+          threadId: 'thr-gmail-promo',
+          rfcMessageId: '<PROMO-010@Shop.Example>',
+          from: 'Tool Deals <deals@shop.example>',
+          to: 'dana@example.com',
+          subject: 'Flash sale on saws',
+          date: '2026-11-30T08:30:00.000Z',
+          bodyText: '20% off today only.',
+          labelIds: ['INBOX', 'CATEGORY_PROMOTIONS'],
+          historyId: '213',
+        }),
+      );
+      fakeGmail.addMessage(
+        makeFakeGmailMessage({
+          id: 'gm-11-kept-portal',
+          threadId: 'thr-kept-portal',
+          rfcMessageId: '<BT-011@Buildertrend.Example>',
+          from: 'Buildertrend <notify@buildertrend.example>',
+          to: 'dana@example.com',
+          subject: 'Client approved tile selection',
+          date: '2026-11-30T08:35:00.000Z',
+          bodyText: 'Harper Household approved tile option B.',
+          listUnsubscribe: '<https://buildertrend.example/unsub>',
+          precedence: 'bulk',
+          historyId: '214',
+        }),
+      );
+      await syncMailAccount(localDb, provider, account);
+      const promoThread = localDb.getThread('thr-gmail-promo')!;
+      const keptPortalThread = localDb.getThread('thr-kept-portal')!;
+      const keptPortalLinks = localDb.listThreadLinks('thr-kept-portal');
+      check(
+        promoThread.ignored === true &&
+          promoThread.triageStatus === 'ignored' &&
+          localDb.getMessage('gm-10-promo')?.listUnsubscribe === 'bulk:promotions' &&
+          keptPortalThread.ignored === false &&
+          keptPortalThread.triageStatus === 'new' &&
+          keptPortalLinks.some((l) => l.collection === 'jobs' && l.recordId === 'j6'),
+        'Gmail CATEGORY_PROMOTIONS is muted by list_unsubscribe:*, while keep overrides ignore and still runs auto_link',
+      );
+
       // proposeTriageItem validates bucket, summary (max 400 chars), and update_waiting_on target.projectId
       const badWaiting = whyNotTriageProposal(localDb, store.db, {
         messageId: 'gm-7',
@@ -1541,6 +1601,21 @@ try {
             badRuleTarget.isError &&
             JSON.stringify(store.db) === cloudSnapshotBeforeLocalTools,
           'mail_rule_add validates input, persists rule, retroactively ignores matching threads and dismisses pending proposals, and mail_rules_list returns it',
+        );
+
+        // mail_rule_add also accepts action: 'keep' and restores matching muted threads
+        const addKeepRes = await callTool(client, 'mail_rule_add', {
+          matchType: 'sender_domain',
+          matchValue: 'bulkpromo.example',
+          action: 'keep',
+        });
+        check(
+          !addKeepRes.isError &&
+            addKeepRes.data?.rule?.action === 'keep' &&
+            addKeepRes.data?.threadsUnignored === 1 &&
+            localDb.getThread('thr-blast-1')?.ignored === false &&
+            localDb.getThread('thr-blast-1')?.triageStatus === 'new',
+          'mail_rule_add supports action: keep and retroactively un-ignores matching muted threads',
         );
       }
 
