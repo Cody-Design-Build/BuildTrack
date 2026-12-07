@@ -8,7 +8,6 @@ import { Placeholder } from './components/Placeholder';
 import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import AgentCode from './pages/AgentCode';
-import DesktopAuth from './pages/DesktopAuth';
 import DesktopDownload from './pages/DesktopDownload';
 import '@fontsource-variable/inter';
 import './index.css';
@@ -95,7 +94,6 @@ createRoot(document.getElementById('root')!).render(
     <AppErrorBoundary>
     {/* standalone public pages shown signed in or not, without the company's data */}
     {window.location.pathname === '/oauth/code' ? <AgentCode /> :
-    window.location.pathname === '/desktop-auth' || window.location.pathname === '/desktop-auth/' ? <DesktopAuth /> :
     window.location.pathname === '/desktop' || window.location.pathname === '/desktop/' ? <DesktopDownload /> : (
     <CloudGate>{(initial) => (
     <StoreProvider initial={initial}>

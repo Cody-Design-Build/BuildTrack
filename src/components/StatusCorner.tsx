@@ -1,10 +1,10 @@
 // The status corner in the top bar: which version is running, whether the shared
-// data is connected, and whether a newer web build or Desktop release is available.
+// data is connected, and whether a newer web build or Local Companion release is available.
 import { useEffect, useState } from 'react';
 import { Download, Globe, Laptop, Loader2, RefreshCw } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
-import { isCompanionMode, type DesktopBridge, type DesktopUpdateState } from '../desktop';
+import { type DesktopBridge, type DesktopUpdateState } from '../desktop';
 import { useDesktopBridge } from '../useDesktop';
 import { cn } from '@/lib/utils';
 import { DEMO } from '../demo';
@@ -62,7 +62,7 @@ function useUpdateAvailable() {
   return available;
 }
 
-/** Tracks BuildTrack Desktop/Companion's in-app release updater when supported by the installed binary. */
+/** Tracks BuildTrack Local Companion's release updater when supported by the installed helper. */
 function useDesktopUpdateState(bridge: DesktopBridge | undefined): DesktopUpdateState | null {
   const [state, setState] = useState<DesktopUpdateState | null>(null);
   useEffect(() => {
@@ -92,14 +92,13 @@ export function StatusCorner() {
   const { status, error } = useCloudStatus();
   const webUpdate = useUpdateAvailable();
   const bridge = useDesktopBridge();
-  const desktopApp = bridge !== undefined;
-  const companion = isCompanionMode();
+  const companionConnected = bridge !== undefined;
   const desktopUpdate = useDesktopUpdateState(bridge);
   const hasDesktopUpdater = Boolean(bridge?.checkDesktopUpdate && bridge?.installDesktopUpdate);
   const mailProgress = useMailSyncProgress();
-  const modeLabel = desktopApp ? (companion ? 'Local companion' : 'Desktop · Local mail') : 'Web';
+  const modeLabel = companionConnected ? 'Local companion' : 'Web';
   const mailSyncPillLabel =
-    desktopApp && mailProgress.active
+    companionConnected && mailProgress.active
       ? mailProgress.total > 0
         ? `Syncing mail ${mailProgress.processed}/${mailProgress.total}`
         : 'Syncing mail…'
@@ -121,7 +120,7 @@ export function StatusCorner() {
   return (
     <div className="ml-auto flex items-center gap-2">
       <DemoLinks />
-      {desktopApp && (desktopUpdateAvailable || desktopUpdateBusy) ? (
+      {companionConnected && (desktopUpdateAvailable || desktopUpdateBusy) ? (
         <button
           type="button"
           disabled={desktopUpdateBusy}
@@ -142,8 +141,8 @@ export function StatusCorner() {
                 ? 'Restarting…'
                 : 'Opening installer…'
               : desktopUpdate?.latestVersion
-                ? `Update v${desktopUpdate.latestVersion}`
-                : 'Update app'}
+                ? `Update Companion v${desktopUpdate.latestVersion}`
+                : 'Update Companion'}
         </button>
       ) : (
         webUpdate && (
@@ -167,7 +166,7 @@ export function StatusCorner() {
             <span
               className={cn(
                 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
-                desktopApp ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                companionConnected ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
               )}
             >
               {mailSyncPillLabel ? (
@@ -177,7 +176,7 @@ export function StatusCorner() {
                 </>
               ) : (
                 <>
-                  {desktopApp ? <Laptop className="size-3" /> : <Globe className="size-3" />}
+                  {companionConnected ? <Laptop className="size-3" /> : <Globe className="size-3" />}
                   <span className="hidden sm:inline">{modeLabel}</span>
                 </>
               )}
@@ -192,12 +191,12 @@ export function StatusCorner() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
             <dt className="text-muted-foreground">Mode</dt>
             <dd className="flex items-center gap-1.5 font-medium text-foreground">
-              {desktopApp ? <Laptop className="size-3.5 text-primary" /> : <Globe className="size-3.5 text-muted-foreground" />}
+              {companionConnected ? <Laptop className="size-3.5 text-primary" /> : <Globe className="size-3.5 text-muted-foreground" />}
               {modeLabel}
             </dd>
-            {desktopApp && (
+            {companionConnected && (
               <>
-                <dt className="text-muted-foreground">Desktop</dt>
+                <dt className="text-muted-foreground">Companion</dt>
                 <dd className="font-mono">v{displayVersion}</dd>
               </>
             )}
@@ -218,11 +217,11 @@ export function StatusCorner() {
           </dl>
           {(status === 'error' || status === 'outdated') && error && <p className="mt-2 break-words text-xs text-destructive">{error}</p>}
 
-          {desktopApp && hasDesktopUpdater ? (
+          {companionConnected && hasDesktopUpdater ? (
             <div className="mt-3 space-y-2 border-t pt-2.5 text-xs">
               {desktopUpdate?.phase === 'available' && (
                 <p className="text-foreground">
-                  Desktop <span className="font-mono font-medium">v{desktopUpdate.latestVersion}</span> is ready to install.
+                  Local Companion <span className="font-mono font-medium">v{desktopUpdate.latestVersion}</span> is ready to install.
                 </p>
               )}
               {desktopUpdate?.phase === 'downloading' && (
@@ -234,7 +233,7 @@ export function StatusCorner() {
               {desktopUpdate?.phase === 'installing' && (
                 <p className="text-muted-foreground">
                   {desktopUpdate.installMode === 'self-replace'
-                    ? 'Replacing AppImage and restarting BuildTrack…'
+                    ? 'Replacing AppImage and restarting BuildTrack Companion…'
                     : 'Opening installer…'}
                 </p>
               )}
@@ -249,7 +248,7 @@ export function StatusCorner() {
               )}
               {desktopUpdate?.phase === 'up-to-date' && (
                 <p className="text-muted-foreground">
-                  {webUpdate ? 'A newer web build is live. Click Update to reload.' : 'BuildTrack Desktop is up to date.'}
+                  {webUpdate ? 'A newer web build is live. Click Update to reload.' : 'BuildTrack Local Companion is up to date.'}
                 </p>
               )}
               <div className="flex flex-wrap items-center gap-2">
@@ -261,7 +260,7 @@ export function StatusCorner() {
                   >
                     <Download className="size-3" />
                     {desktopUpdate.phase === 'error'
-                      ? 'Retry Desktop update'
+                      ? 'Retry Companion update'
                       : `Install v${desktopUpdate.latestVersion}`}
                   </button>
                 ) : (
@@ -276,21 +275,27 @@ export function StatusCorner() {
                     ) : (
                       <RefreshCw className="size-3" />
                     )}
-                    {desktopUpdate?.phase === 'checking' ? 'Checking…' : 'Check for Desktop update'}
+                    {desktopUpdate?.phase === 'checking' ? 'Checking…' : 'Check for Companion update'}
                   </button>
                 )}
               </div>
             </div>
-          ) : desktopApp ? (
+          ) : companionConnected ? (
             <p className="mt-3 text-xs text-muted-foreground">
               {webUpdate ? 'A newer web build is live. Click Update to reload. ' : ''}
-              Update BuildTrack Desktop from{' '}
-              <a href="/desktop" className="underline hover:text-foreground">/desktop</a> to enable 1-click app updates.
+              Update BuildTrack Local Companion from{' '}
+              <a href="/desktop" className="underline hover:text-foreground">/desktop</a> to enable 1-click updates.
             </p>
           ) : (
-            <p className="mt-3 text-xs text-muted-foreground">
-              {webUpdate ? 'A newer version is live. Click Update to load it.' : 'You’re on the latest version.'}
-            </p>
+            <div className="mt-3 space-y-1.5 border-t pt-2.5 text-xs text-muted-foreground">
+              <p>{webUpdate ? 'A newer version is live. Click Update to load it.' : 'You’re on the latest version.'}</p>
+              <p>
+                Need local email or files?{' '}
+                <a href="/desktop" className="font-medium text-foreground underline underline-offset-2">
+                  Get Local Companion
+                </a>
+              </p>
+            </div>
           )}
         </PopoverContent>
       </Popover>

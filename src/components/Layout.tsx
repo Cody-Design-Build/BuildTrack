@@ -3,14 +3,13 @@ import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Download, ExternalLink, HardDrive, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Mail, Laptop, Loader2, type LucideIcon,
+  Building2, HardDrive, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, Mail, Laptop, Loader2, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
-import { desktop, hasElectronPreloadBridge, isCompanionMode } from '../desktop';
-import { openOrDownloadDesktop } from '../companion';
-import { useDesktopBridge, useIsDesktop } from '../useDesktop';
+import { desktop } from '../desktop';
+import { useIsDesktop } from '../useDesktop';
 import { useMailSyncProgress } from './MailSyncStatus';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
@@ -309,20 +308,8 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
 function TopBar({ onMenu }: { onMenu: () => void }) {
   const { db } = useStore();
   const nav = useNavigate();
-  const loc = useLocation();
-  const bridge = useDesktopBridge();
-  const inElectronWindow = hasElectronPreloadBridge();
-  const companionMode = isCompanionMode();
-  const currentPath = `${loc.pathname}${loc.search}` || '/';
-  const [openingDesktop, setOpeningDesktop] = useState(false);
   const [q, setQ] = useState('');
   const input = useRef<HTMLInputElement>(null);
-
-  const handleOpenDesktop = () => {
-    if (openingDesktop) return;
-    setOpeningDesktop(true);
-    void openOrDownloadDesktop(currentPath).finally(() => setOpeningDesktop(false));
-  };
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -361,53 +348,6 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         </kbd>
       </form>
       <div className="ml-auto flex items-center gap-2">
-        {inElectronWindow && bridge?.openInBrowser ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="hidden h-8 gap-1.5 text-xs sm:inline-flex"
-            title="Open this page in your browser with local Email & Files connected"
-            onClick={() => void bridge.openInBrowser?.(currentPath).catch(() => {})}
-          >
-            <ExternalLink className="size-3.5" />
-            <span>Open in browser</span>
-          </Button>
-        ) : companionMode && bridge?.openDesktopWindow ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={openingDesktop}
-            className="hidden h-8 gap-1.5 text-xs sm:inline-flex"
-            title="Switch to the BuildTrack Desktop window"
-            onClick={handleOpenDesktop}
-          >
-            {openingDesktop ? <Loader2 className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}
-            <span>{openingDesktop ? 'Opening…' : 'Open Desktop'}</span>
-          </Button>
-        ) : !bridge ? (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={openingDesktop}
-              className="hidden h-8 gap-1.5 text-xs md:inline-flex"
-              title="Open BuildTrack Desktop (downloads automatically if not installed)"
-              onClick={handleOpenDesktop}
-            >
-              {openingDesktop ? <Loader2 className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}
-              <span>{openingDesktop ? 'Opening Desktop…' : 'Open Desktop'}</span>
-            </Button>
-            <Button variant="outline" size="sm" asChild className="hidden h-8 gap-1.5 text-xs sm:inline-flex">
-              <a href="/desktop">
-                <Download className="size-3.5" />
-                <span>Download Desktop</span>
-              </a>
-            </Button>
-          </>
-        ) : null}
         <StatusCorner />
       </div>
     </header>

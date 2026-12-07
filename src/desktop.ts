@@ -292,21 +292,6 @@ export interface MirrorSyncNowResult {
   workspacePath: string;
 }
 
-export interface DesktopAuthHandoffStart {
-  port: number;
-  nonce: string;
-}
-
-export interface DesktopAuthHandoffInput {
-  authUrl: string;
-  nonce: string;
-}
-
-export interface DesktopAuthHandoffResult {
-  accessToken: string;
-  refreshToken: string;
-}
-
 export type DesktopUpdatePhase =
   | 'idle'
   | 'checking'
@@ -361,7 +346,7 @@ export interface DesktopLocalSettings {
   skillsDir: string;
   lastSkillsSync: SkillsSyncSummary | null;
   companionUrl: string | null;
-  runtimeMode: 'companion' | 'electron';
+  runtimeMode: 'companion';
 }
 
 export interface UpdateLocalSettingsInput {
@@ -473,12 +458,6 @@ export interface DesktopBridge {
   syncGmailNow(): Promise<GmailSyncResult>;
   syncMirrorNow(snapshot: DbSnapshotInput): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: DbSnapshotInput): Promise<{ ok: true }>;
-  beginAuthHandoff(): Promise<DesktopAuthHandoffStart>;
-  finishAuthHandoff(input: DesktopAuthHandoffInput): Promise<DesktopAuthHandoffResult>;
-  cancelAuthHandoff?: () => Promise<{ ok: true }>;
-  authStorageGet?: (key: string) => Promise<string | null>;
-  authStorageSet?: (key: string, value: string) => Promise<{ ok: true }>;
-  authStorageRemove?: (key: string) => Promise<{ ok: true }>;
   getDesktopUpdateState?: () => Promise<DesktopUpdateState>;
   checkDesktopUpdate?: () => Promise<DesktopUpdateState>;
   installDesktopUpdate?: () => Promise<DesktopUpdateState>;
@@ -487,8 +466,6 @@ export interface DesktopBridge {
   setLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings>;
   syncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary>;
   quitCompanion?: () => Promise<{ ok: true }>;
-  openInBrowser?: (path?: string) => Promise<{ ok: true }>;
-  openDesktopWindow?: (path?: string) => Promise<{ ok: true }>;
   listLocalRoots(): Promise<LocalFileRoot[]>;
   pickAndAddLocalRoot(): Promise<PickLocalRootResult>;
   removeLocalRoot(rootId: string): Promise<RemoveLocalRootResult>;
@@ -532,12 +509,6 @@ export const DESKTOP_CHANNELS = {
   syncGmailNow: 'buildtrack:sync-gmail-now',
   syncMirrorNow: 'buildtrack:sync-mirror-now',
   pushDbSnapshot: 'buildtrack:push-db-snapshot',
-  beginAuthHandoff: 'buildtrack:begin-auth-handoff',
-  finishAuthHandoff: 'buildtrack:finish-auth-handoff',
-  cancelAuthHandoff: 'buildtrack:cancel-auth-handoff',
-  authStorageGet: 'buildtrack:auth-storage-get',
-  authStorageSet: 'buildtrack:auth-storage-set',
-  authStorageRemove: 'buildtrack:auth-storage-remove',
   getDesktopUpdateState: 'buildtrack:get-desktop-update-state',
   checkDesktopUpdate: 'buildtrack:check-desktop-update',
   installDesktopUpdate: 'buildtrack:install-desktop-update',
@@ -545,8 +516,6 @@ export const DESKTOP_CHANNELS = {
   setLocalSettings: 'buildtrack:set-local-settings',
   syncSkillsNow: 'buildtrack:sync-skills-now',
   quitCompanion: 'buildtrack:quit-companion',
-  openInBrowser: 'buildtrack:open-in-browser',
-  openDesktopWindow: 'buildtrack:open-desktop-window',
   listLocalRoots: 'buildtrack:list-local-roots',
   pickAndAddLocalRoot: 'buildtrack:pick-and-add-local-root',
   removeLocalRoot: 'buildtrack:remove-local-root',
@@ -579,21 +548,10 @@ export function subscribeDesktopBridge(listener: () => void): () => void {
   };
 }
 
-export function hasElectronPreloadBridge(): boolean {
-  const bridge = (globalThis as { buildtrackDesktop?: unknown }).buildtrackDesktop;
-  return Boolean(bridge && typeof bridge === 'object');
-}
-
-export function isCompanionMode(): boolean {
-  return !hasElectronPreloadBridge() && activeCompanionBridge !== undefined;
-}
-
 export function desktop(): DesktopBridge | undefined {
-  const preload = (globalThis as { buildtrackDesktop?: unknown }).buildtrackDesktop;
-  if (preload && typeof preload === 'object') return preload as DesktopBridge;
   return activeCompanionBridge;
 }
 
 export function isDesktop(): boolean {
-  return desktop() !== undefined;
+  return activeCompanionBridge !== undefined;
 }

@@ -104,8 +104,6 @@ try {
   const companionToken = 'test-companion-secret-token-123456';
   let mirrorEnabled = false;
   let skillsSyncEnabled = true;
-  let openedInBrowserPath: string | undefined;
-  let openedDesktopPath: string | undefined;
 
   const handlers = createIpcHandlers(
     localDb,
@@ -135,8 +133,6 @@ try {
         ...syncCompanySkillsToDir(skillsDir, snap.db, activePlugins),
         syncedAt: new Date().toISOString(),
       }),
-      onOpenInBrowser: (p) => { openedInBrowserPath = p; },
-      onOpenDesktopWindow: (p) => { openedDesktopPath = p; },
     },
   );
 
@@ -194,17 +190,23 @@ try {
     const pong = await bridge.ping();
     check(pong.ok && pong.version === '1.4.1', 'browser HTTP bridge ping round-trips');
 
-    await bridge.openInBrowser!('/jobs/123');
-    await bridge.openDesktopWindow!('/email');
-    check(
-      openedInBrowserPath === '/jobs/123' && openedDesktopPath === '/email',
-      'openInBrowser and openDesktopWindow delegate relative paths over HTTP RPC',
-    );
+    const removedWindowRpc = await fetch(`${companion.url}/rpc/openDesktopWindow`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://app.buildtrack.run',
+        Authorization: `Bearer ${companionToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: '{"args":["/email"]}',
+    });
+    check(removedWindowRpc.status === 404, 'companion server rejects removed openDesktopWindow RPC with 404');
 
     const initialSettings = await bridge.getLocalSettings!();
     check(
-      initialSettings.mirrorEnabled === false && initialSettings.skillsSyncEnabled === true,
-      'local settings default to mirrorEnabled=false and skillsSyncEnabled=true',
+      initialSettings.mirrorEnabled === false &&
+        initialSettings.skillsSyncEnabled === true &&
+        initialSettings.runtimeMode === 'companion',
+      'local settings default to mirrorEnabled=false, skillsSyncEnabled=true, runtimeMode=companion',
     );
 
     const updatedSettings = await bridge.setLocalSettings!({ mirrorEnabled: true });

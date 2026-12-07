@@ -7,9 +7,6 @@ import {
   type ConnectImapInput,
   type ConnectImapResult,
   type DbSnapshotInput,
-  type DesktopAuthHandoffInput,
-  type DesktopAuthHandoffResult,
-  type DesktopAuthHandoffStart,
   type DesktopBridge,
   type DesktopGmailConfig,
   type DesktopImapConfig,
@@ -120,12 +117,6 @@ export interface CreateIpcOptions {
   onSyncGmailNow?: () => Promise<GmailSyncResult>;
   onSyncMirrorNow?: (snapshot: DbSnapshotInput) => Promise<MirrorSyncNowResult>;
   onPushDbSnapshot?: (snapshot: DbSnapshotInput) => Promise<{ ok: true }>;
-  onBeginAuthHandoff?: () => Promise<DesktopAuthHandoffStart> | DesktopAuthHandoffStart;
-  onFinishAuthHandoff?: (input: DesktopAuthHandoffInput) => Promise<DesktopAuthHandoffResult>;
-  onCancelAuthHandoff?: () => Promise<void> | void;
-  onAuthStorageGet?: (key: string) => Promise<string | null> | string | null;
-  onAuthStorageSet?: (key: string, value: string) => Promise<void> | void;
-  onAuthStorageRemove?: (key: string) => Promise<void> | void;
   onGetDesktopUpdateState?: () => Promise<DesktopUpdateState> | DesktopUpdateState;
   onCheckDesktopUpdate?: () => Promise<DesktopUpdateState>;
   onInstallDesktopUpdate?: () => Promise<DesktopUpdateState>;
@@ -133,8 +124,6 @@ export interface CreateIpcOptions {
   onSetLocalSettings?: (patch: UpdateLocalSettingsInput) => Promise<DesktopLocalSettings> | DesktopLocalSettings;
   onSyncSkillsNow?: (snapshot: DbSnapshotInput) => Promise<SkillsSyncSummary> | SkillsSyncSummary;
   onQuitCompanion?: () => Promise<void> | void;
-  onOpenInBrowser?: (path?: string) => Promise<void> | void;
-  onOpenDesktopWindow?: (path?: string) => Promise<void> | void;
   onPickLocalFolder?: () => Promise<string | null>;
   onOpenLocalPath?: (resolvedPath: string) => Promise<void>;
   onRevealLocalPath?: (resolvedPath: string) => Promise<void>;
@@ -430,16 +419,6 @@ function parseDbSnapshotInput(raw: unknown): DbSnapshotInput {
   return { db: obj.db };
 }
 
-function parseDesktopAuthHandoffInput(raw: unknown): DesktopAuthHandoffInput {
-  const obj = assertPlainObject(raw, 'input');
-  const authUrl = assertNonEmptyString(obj.authUrl, 'authUrl');
-  if (!isAllowedExternalUrl(authUrl)) {
-    throw new IpcValidationError('authUrl must be a valid https:// URL');
-  }
-  const nonce = assertNonEmptyString(obj.nonce, 'nonce');
-  return { authUrl, nonce };
-}
-
 export interface DesktopIpcHandlers extends DesktopBridge {
   setWorkspacePath(path: unknown): Promise<{ workspacePath: string }>;
   listTriage(options?: unknown): Promise<LocalTriageItem[]>;
@@ -460,7 +439,6 @@ export interface DesktopIpcHandlers extends DesktopBridge {
   setGmailConfig(input: unknown): Promise<SetGmailConfigResult>;
   syncMirrorNow(snapshot: unknown): Promise<MirrorSyncNowResult>;
   pushDbSnapshot(snapshot: unknown): Promise<{ ok: true }>;
-  finishAuthHandoff(input: unknown): Promise<DesktopAuthHandoffResult>;
 }
 
 export function createIpcHandlers(
@@ -727,72 +705,13 @@ export function createIpcHandlers(
       return { ok: true };
     },
 
-    async beginAuthHandoff(): Promise<DesktopAuthHandoffStart> {
-      if (!hooks?.onBeginAuthHandoff) {
-        throw new Error('Desktop auth handoff is not configured in this desktop runtime.');
-      }
-      return await hooks.onBeginAuthHandoff();
-    },
-
-    async finishAuthHandoff(rawInput: unknown): Promise<DesktopAuthHandoffResult> {
-      const input = parseDesktopAuthHandoffInput(rawInput);
-      if (!hooks?.onFinishAuthHandoff) {
-        throw new Error('Desktop auth handoff is not configured in this desktop runtime.');
-      }
-      return await hooks.onFinishAuthHandoff(input);
-    },
-
-    async cancelAuthHandoff(): Promise<{ ok: true }> {
-      if (hooks?.onCancelAuthHandoff) {
-        await hooks.onCancelAuthHandoff();
-      }
-      return { ok: true };
-    },
-
-    async authStorageGet(rawKey: unknown): Promise<string | null> {
-      const key = assertNonEmptyString(rawKey, 'key');
-      if (key.length > 256) {
-        throw new IpcValidationError('key must be at most 256 characters');
-      }
-      if (!hooks?.onAuthStorageGet) return null;
-      return await hooks.onAuthStorageGet(key);
-    },
-
-    async authStorageSet(rawKey: unknown, rawValue: unknown): Promise<{ ok: true }> {
-      const key = assertNonEmptyString(rawKey, 'key');
-      if (key.length > 256) {
-        throw new IpcValidationError('key must be at most 256 characters');
-      }
-      if (typeof rawValue !== 'string') {
-        throw new IpcValidationError('value must be a string');
-      }
-      if (Buffer.byteLength(rawValue, 'utf8') > 64 * 1024) {
-        throw new IpcValidationError('value exceeds maximum size of 65536 bytes');
-      }
-      if (hooks?.onAuthStorageSet) {
-        await hooks.onAuthStorageSet(key, rawValue);
-      }
-      return { ok: true };
-    },
-
-    async authStorageRemove(rawKey: unknown): Promise<{ ok: true }> {
-      const key = assertNonEmptyString(rawKey, 'key');
-      if (key.length > 256) {
-        throw new IpcValidationError('key must be at most 256 characters');
-      }
-      if (hooks?.onAuthStorageRemove) {
-        await hooks.onAuthStorageRemove(key);
-      }
-      return { ok: true };
-    },
-
     async getDesktopUpdateState(): Promise<DesktopUpdateState> {
       if (hooks?.onGetDesktopUpdateState) {
         return await hooks.onGetDesktopUpdateState();
       }
       return {
         phase: 'idle',
-        currentVersion: runtime.version,
+        currentVersion: info.version,
         latestVersion: null,
         releaseTag: null,
         releaseUrl: null,
@@ -831,7 +750,7 @@ export function createIpcHandlers(
         skillsDir: '',
         lastSkillsSync: null,
         companionUrl: null,
-        runtimeMode: 'electron',
+        runtimeMode: 'companion',
       };
     },
 
@@ -870,36 +789,6 @@ export function createIpcHandlers(
     async quitCompanion(): Promise<{ ok: true }> {
       if (hooks?.onQuitCompanion) {
         await hooks.onQuitCompanion();
-      }
-      return { ok: true };
-    },
-
-    async openInBrowser(rawPath?: unknown): Promise<{ ok: true }> {
-      let path: string | undefined;
-      if (rawPath !== undefined && rawPath !== null && rawPath !== '') {
-        const s = assertNonEmptyString(rawPath, 'path');
-        if (!s.startsWith('/') || s.startsWith('//')) {
-          throw new IpcValidationError('path must be a relative app path starting with "/"');
-        }
-        path = s;
-      }
-      if (hooks?.onOpenInBrowser) {
-        await hooks.onOpenInBrowser(path);
-      }
-      return { ok: true };
-    },
-
-    async openDesktopWindow(rawPath?: unknown): Promise<{ ok: true }> {
-      let path: string | undefined;
-      if (rawPath !== undefined && rawPath !== null && rawPath !== '') {
-        const s = assertNonEmptyString(rawPath, 'path');
-        if (!s.startsWith('/') || s.startsWith('//')) {
-          throw new IpcValidationError('path must be a relative app path starting with "/"');
-        }
-        path = s;
-      }
-      if (hooks?.onOpenDesktopWindow) {
-        await hooks.onOpenDesktopWindow(path);
       }
       return { ok: true };
     },

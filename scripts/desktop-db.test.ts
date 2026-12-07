@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { desktop, isDesktop, type DesktopBridge } from '../src/desktop';
+import { desktop, isDesktop, setCompanionBridge } from '../src/desktop';
 import { LocalDbError, openLocalDb } from '../desktop/src/db';
 import {
   createIpcHandlers,
@@ -65,11 +65,9 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const root = mkdtempSync(join(tmpdir(), 'buildtrack-desktop-test-'));
 
 try {
-  // ---------- Feature detection in browser / non-Electron ----------
-  const g = globalThis as { buildtrackDesktop?: DesktopBridge };
-  const originalBridge = g.buildtrackDesktop;
-  delete g.buildtrackDesktop;
-  check(isDesktop() === false && desktop() === undefined, 'src/desktop.ts returns isDesktop() === false and desktop() === undefined when bridge is absent');
+  // ---------- Feature detection in browser before companion connects ----------
+  setCompanionBridge(undefined);
+  check(isDesktop() === false && desktop() === undefined, 'src/desktop.ts returns isDesktop() === false and desktop() === undefined when companion bridge is absent');
 
   // ---------- Fresh DB creation & POSIX permissions ----------
   const dataDir = join(root, 'private-store');
@@ -293,7 +291,7 @@ try {
   });
 
   const handlers = createIpcHandlers(reopened, { version: '1.0.0-test', dbPath });
-  check(Object.keys(DESKTOP_CHANNELS).length === 55, 'DESKTOP_CHANNELS exposes all 55 desktop IPC channels');
+  check(Object.keys(DESKTOP_CHANNELS).length === 47, 'DESKTOP_CHANNELS exposes all 47 companion IPC channels');
 
   const defaultProgress = await handlers.getMailSyncProgress();
   check(
@@ -950,88 +948,6 @@ try {
     }
   }
 
-  // ---------- Desktop auth handoff IPC validation & delegation ----------
-  check(
-    await rejectsWith(
-      () => handlers.beginAuthHandoff(),
-      (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
-    ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: 'abcdef0123456789',
-          }),
-        (err): err is Error => err instanceof Error && /not configured/i.test(err.message),
-      ),
-    'IPC beginAuthHandoff and finishAuthHandoff fail clearly when hooks are not wired',
-  );
-  check(
-    await rejectsWith(() => handlers.finishAuthHandoff('not-an-object'), isValidationError) &&
-      await rejectsWith(
-        () => handlers.finishAuthHandoff({ authUrl: '', nonce: 'abcdef0123456789' }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'http://insecure.example.com/auth',
-            nonce: 'abcdef0123456789',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'javascript:alert(1)',
-            nonce: 'abcdef0123456789',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: '   ',
-          }),
-        isValidationError,
-      ) &&
-      await rejectsWith(
-        () =>
-          handlers.finishAuthHandoff({
-            authUrl: 'https://auth.example.com/authorize',
-            nonce: 123,
-          }),
-        isValidationError,
-      ),
-    'IPC finishAuthHandoff validates https authUrl and non-empty string nonce',
-  );
-  {
-    const authHooks = createIpcHandlers(
-      reopened,
-      { version: '1.0.0-test', dbPath },
-      {
-        onBeginAuthHandoff: async () => ({ port: 45123, nonce: 'deadbeef01234567' }),
-        onFinishAuthHandoff: async (input) => ({
-          accessToken: `acc:${input.nonce}`,
-          refreshToken: `ref:${input.authUrl}`,
-        }),
-      },
-    );
-    const started = await authHooks.beginAuthHandoff();
-    const finished = await authHooks.finishAuthHandoff({
-      authUrl: 'https://supabase.example.com/auth/v1/authorize?provider=google',
-      nonce: started.nonce,
-    });
-    check(
-      started.port === 45123 &&
-        started.nonce === 'deadbeef01234567' &&
-        finished.accessToken === 'acc:deadbeef01234567' &&
-        finished.refreshToken === 'ref:https://supabase.example.com/auth/v1/authorize?provider=google',
-      'IPC beginAuthHandoff and finishAuthHandoff delegate validated inputs to hooks',
-    );
-  }
-
   // ---------- External URL protocol guard ----------
   check(isAllowedExternalUrl('https://buildtrack.run/docs'), 'isAllowedExternalUrl allows https:// URLs');
   check(
@@ -1044,15 +960,11 @@ try {
     'isAllowedExternalUrl blocks non-https and malformed URLs',
   );
 
-  // ---------- Feature detection when bridge is exposed ----------
-  g.buildtrackDesktop = handlers;
-  check(isDesktop() === true && desktop() === handlers && (await desktop()!.ping()).ok === true, 'src/desktop.ts detects and returns globalThis.buildtrackDesktop when present');
-  if (originalBridge === undefined) {
-    delete g.buildtrackDesktop;
-  } else {
-    g.buildtrackDesktop = originalBridge;
-  }
-  check(isDesktop() === false, 'src/desktop.ts returns false again after bridge is removed');
+  // ---------- Feature detection when companion bridge is connected ----------
+  setCompanionBridge(handlers);
+  check(isDesktop() === true && desktop() === handlers && (await desktop()!.ping()).ok === true, 'src/desktop.ts detects and returns active companion bridge when connected');
+  setCompanionBridge(undefined);
+  check(isDesktop() === false, 'src/desktop.ts returns false again after companion bridge disconnects');
 
   reopened.close();
 
