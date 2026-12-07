@@ -12,8 +12,7 @@ import { uid } from '../../model';
 import { linkOf, useNotable } from '../../notable';
 import { useStoreOf } from '../../store';
 import type { RecordRef } from '../../core/notes/types';
-import { attachStoredFile } from './files';
-import type { FilesDb } from './types';
+import { attachStoredFile, type StoredFilesDb } from '../../core/files/stored';
 
 type TargetTab = 'jobs' | 'projects' | 'contacts';
 
@@ -31,7 +30,7 @@ export function UploadLocalFileDialog({
   file: LocalFilePreview;
   onClose: () => void;
 }) {
-  const { db, update } = useStoreOf<FilesDb>();
+  const { db, update } = useStoreOf<StoredFilesDb>();
   const notable = useNotable();
   const hasProjects = notable.some((n) => n.collection === 'projects');
 

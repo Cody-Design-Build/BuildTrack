@@ -1,31 +1,44 @@
-// The package page, /packages/:id: a draft package put together from one job. Its parts on the left
-// (add a document of the job, a data page, a page, a file of the job; remove; drag or move to
-// reorder; start over from a layout), who it goes to, what to know (warnings), and on the right a
-// live preview of every part. People choose and order parts; there's no text editing here (a
-// one-off page comes from an agent, and is shown and can be removed). Every change goes through the
-// rules in ./packages.ts.
+// The packet page, /packages/:id: a draft packet put together from one job. Its parts on the left
+// (add a document of the job, a data page, a template page, a job file, a directly uploaded
+// PDF/image, a Local Files pick on Desktop, or an inline written Markdown page; edit written
+// pages; remove; drag or move to reorder; start over from a layout), who it goes to, what to know
+// (warnings), and on the right a live preview of every part. Every change goes through the rules
+// in ./packages.ts.
 //
 // The preview draws each part in the sealed frame documents use (DocumentFrame: no scripts, nothing
 // loads but the app's fonts), since a company's templates and the words in records are untrusted. A
 // file part is a card saying it's added when the PDF is made. The frames stay where they are in the
-// page, in a fixed order, and the package's order only places them (CSS `order`): a frame moved in
+// page, in a fixed order, and the packet's order only places them (CSS `order`): a frame moved in
 // the page would load its document again.
 //
 // Mark as sent (./send.ts, then sendPackage in ./packages.ts) keeps a snapshot of every part and,
 // with a server, each recipient's PDF, and moves each document by its kind's rule in one change.
-// After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF, and
-// draws the parts from the snapshot (./snapshot.ts) with the templates it was sent with, so a later
-// edit to the job or the document doesn't change it.
-//
-// Download PDF sends the draft's parts to the PDF function as they are (the server draws its own
-// copy of the data, so a draft the server hasn't seen still works); with no server it prints the
-// documents and pages in one frame, without job files, as a layout's entry does. Loaded only when a
-// package page opens, so micromark stays out of the app's first load.
+// After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF,
+// lets you attach an optional executed / signed copy, and draws the parts from the snapshot
+// (./snapshot.ts) with the templates it was sent with.
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Download, FileText, GripVertical, Printer, Send, Trash2, TriangleAlert, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  Download,
+  FilePlus2,
+  FileText,
+  GripVertical,
+  HardDrive,
+  Loader2,
+  Pencil,
+  Printer,
+  Send,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  X,
+} from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Page';
+import { LocalFilePickerModal } from '../../components/LocalFilePickerModal';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
@@ -36,18 +49,39 @@ import { bundleOf, type BundleState } from '../../core/documents/bundle';
 import { localYmd } from '../../core/documents/model';
 import { describedAs } from '../../core/history/described';
 import { isLinked, type StoredFile } from '../../data';
-import { getFile, MISSING_FILE } from '../../files';
+import { fileSize, getFile, MAX_FILE_BYTES, MISSING_FILE, putFile } from '../../files';
+import { useIsDesktop } from '../../useDesktop';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { fmtDate, meOf, partyName, plural } from '../../model';
+import { fmtDate, meOf, partyName, plural, uid } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
 import { pageFiles, pageTitle } from '../../documents/pages';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import {
-  aboutRef, addPart, deletePackage, fromLayout, movePart, packageAsk, partName, partsOf, partType, recipientWords, removePart, sendPackage, sentDocuments, setRecipients,
-  whyNotAddPart, whyNotDeletePackage, whyNotEditPackage, whyNotSend, type PackageContext,
+  aboutRef,
+  addPart,
+  deletePackage,
+  fromLayout,
+  movePart,
+  packageAsk,
+  partName,
+  partsOf,
+  partType,
+  recipientWords,
+  removePart,
+  sendPackage,
+  sentDocuments,
+  setPackageSignedCopy,
+  setRecipients,
+  updateTextPart,
+  whyNotAddPart,
+  whyNotDeletePackage,
+  whyNotEditPackage,
+  whyNotSend,
+  whyNotUpdateTextPart,
+  type PackageContext,
 } from './packages';
 import { drawPackage, type DrawnPackagePart } from './draw';
 import { drawSnapshot, readSnapshot, type DrawnSnapshotPart } from './snapshot';
@@ -56,7 +90,12 @@ import { PACKAGE_STATUS_COLOR } from './PackageList';
 import type { DocPackage, DocumentsDb, PackageSent, PackageSnapshot } from './types';
 
 const now = () => new Date().toISOString();
-const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+type WrittenPageDraft = {
+  partId?: string;
+  title: string;
+  text: string;
+};
 
 export default function PackagePage() {
   const { id = '' } = useParams();
@@ -64,8 +103,11 @@ export default function PackagePage() {
   const pkg = db.packages.find((p) => p.id === id);
   if (!pkg) {
     return (
-      <Page title="Package not found" crumb="Packages">
-        <p className="text-sm text-muted-foreground">There's no such package. It may have been deleted. <Link className="text-primary hover:underline" to="/money?tab=packages">All packages</Link></p>
+      <Page title="Packet not found" crumb="Packets">
+        <p className="text-sm text-muted-foreground">
+          There&apos;s no such packet. It may have been deleted.{' '}
+          <Link className="text-primary hover:underline" to="/documents?view=packets">All packets</Link>
+        </p>
       </Page>
     );
   }
@@ -79,6 +121,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const navigate = useNavigate();
   const L = useLookups();
   const plugins = usePlugins();
+  const isDesktop = useIsDesktop();
   const attachmentSources = useSlot('attachmentSources');
   const kinds = useMemo(() => documentKinds(plugins), [plugins]);
   const sources = useMemo(() => dataSources(plugins), [plugins]);
@@ -88,9 +131,14 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const bundle = look.bundle;
   const drawn = useMemo(() => (bundle && !pkg.sent ? drawPackage(db, ctx, pkg, bundle, FONTS) : undefined), [db, ctx, pkg, bundle]);
   const [busy, setBusy] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [localPickerOpen, setLocalPickerOpen] = useState(false);
+  const [writtenModal, setWrittenModal] = useState<WrittenPageDraft | null>(null);
   const [problem, setProblem] = useState<string>();
   const [notes, setNotes] = useState<string[]>();
   const [dragging, setDragging] = useState<string>();
+  const fileUploadInput = useRef<HTMLInputElement>(null);
 
   const job = db.jobs.find((j) => j.id === pkg.jobId);
   const about = aboutRef(db, kinds, pkg);
@@ -110,7 +158,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const options: { group: string; items: { key: string; label: string; part: PartSpec }[] }[] = [
     { group: 'Documents of this job', items: docs.map((d) => ({ key: `doc:${d.kind}:${d.id}`, label: `${d.name}${d.title ? ` · ${d.title}` : ''}`, part: { document: { kind: d.kind, id: d.id } } })) },
     { group: 'Data pages', items: dataPages.map((s) => ({ key: `data:${s.id}`, label: s.label, part: { data: s.id } })) },
-    { group: 'Pages', items: pages.map((name) => ({ key: `page:${name}`, label: pageTitle(name), part: { page: name } })) },
+    { group: 'Template pages', items: pages.map((name) => ({ key: `page:${name}`, label: pageTitle(name), part: { page: name } })) },
     { group: 'Files of this job', items: jobFiles.map((u) => ({ key: `file:${u.file.fileId}`, label: [u.file.name, u.label, isLinked(u.file.fileId) && (sourceLabel(u.file.fileId) ?? 'Dropbox')].filter(Boolean).join(' · '), part: { file: u.file } })) },
   ].map((g) => ({ ...g, items: g.items.filter((i) => allowed(i.part)) })).filter((g) => g.items.length);
 
@@ -118,6 +166,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
     const item = options.flatMap((g) => g.items).find((i) => i.key === key);
     if (item) update((d) => addPart(d, ctx, pkg.id, item.part));
   };
+
   const addPickedFiles = (picked: StoredFile[]) => {
     if (!picked.length) return;
     update((d) => {
@@ -127,6 +176,37 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
       return added > 1 ? describedAs(next, `Added ${plural(added, 'file')} to ${pkg.name}`) : next;
     });
   };
+
+  const handleDirectUpload = async (fileList: FileList | null) => {
+    const list = fileList ? [...fileList] : [];
+    if (fileUploadInput.current) fileUploadInput.current.value = '';
+    if (!list.length) return;
+    setUploadingFiles(true);
+    setUploadError('');
+    try {
+      const stored: StoredFile[] = [];
+      for (const file of list) {
+        if (file.size > MAX_FILE_BYTES) {
+          throw new Error(`${file.name} is ${fileSize(file.size)}, which exceeds BuildTrack's ${fileSize(MAX_FILE_BYTES)} limit.`);
+        }
+        const fileId = uid('file');
+        await putFile(fileId, file);
+        stored.push({
+          fileId,
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: file.size,
+          uploaded: now(),
+        });
+      }
+      addPickedFiles(stored);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Could not upload files.');
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
   const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
   const remove = (partId: string) => update((d) => removePart(d, ctx, partId));
   const startFrom = (name: string) => {
@@ -141,14 +221,14 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const markSent = async () => {
     if (sendWhy || !bundle) return;
     const moves = sentDocuments(db, ctx, pkg).map((d) => kinds.find((k) => k.id === d.kind)?.sent ? documentRefs(db, kinds, { jobId: pkg.jobId }).find((r) => r.kind === d.kind && r.id === d.id)?.name : undefined).filter(Boolean);
-    if (!confirm(`Mark ${pkg.name} as sent to ${recipientWords(db, pkg.to)}?${moves.length ? ` ${moves.join(', ')} will be marked as sent.` : ''} The package can't change afterwards.`)) return;
+    if (!confirm(`Mark ${pkg.name} as sent to ${recipientWords(db, pkg.to)}?${moves.length ? ` ${moves.join(', ')} will be marked as sent.` : ''} The packet can't change afterwards.`)) return;
     setBusy(true);
     try {
       const { freeze } = await import('./send');
       const sent: PackageSent = await freeze({ db, ctx, pkg, bundle, numbering: layout?.numbering ?? true, by: meOf(db)?.id ?? '', at: now() });
       const current = latest.current;
       const still = current.packages.find((p) => p.id === pkg.id);
-      const why = still ? whyNotSend(current, ctx, still) : 'The package was deleted.';
+      const why = still ? whyNotSend(current, ctx, still) : 'The packet was deleted.';
       if (why) setProblem(why);
       else update((d) => sendPackage(d as DocumentsDb, ctx, pkg.id, sent));
     } catch (e) {
@@ -160,7 +240,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
-    navigate(job ? jobHref(job.id, 'billing') : '/money?tab=packages', { replace: true });
+    navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
   };
 
   const downloadPdf = () => {
@@ -177,6 +257,15 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
         if (left.length) setNotes(left);
       });
     done.catch((e: unknown) => setProblem(e instanceof Error ? e.message : String(e))).finally(() => setBusy(false));
+  };
+
+  const saveWrittenPage = (title: string, text: string, partId?: string) => {
+    if (partId) {
+      update((d) => updateTextPart(d, partId, title, text));
+    } else {
+      update((d) => addPart(d, ctx, pkg.id, { title: title.trim(), text }));
+    }
+    setWrittenModal(null);
   };
 
   // who it can go to: the job's people and companies, the document's party, and whoever it goes to now
@@ -201,7 +290,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
         {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
       </button>
       <button type="button" className="btn primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}><Send size={14} /> Mark as sent</button>
-      <button type="button" className="btn danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}><Trash2 size={14} /> Delete package</button>
+      <button type="button" className="btn danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}><Trash2 size={14} /> Delete packet</button>
     </>
   );
 
@@ -214,7 +303,7 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
       record={{ collection: 'packages', id: pkg.id }}
       bar={
         <div className="j-bar flex-wrap">
-          <SmartBack fallback={{ to: job ? jobHref(job.id, 'billing') : '/money?tab=packages', label: job ? `${job.name} · Billing` : 'Money · Packages' }} />
+          <SmartBack fallback={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? `${job.name} · Documents` : 'Documents · Packets' }} />
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
         </div>
       }
@@ -222,9 +311,9 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           <section className="card">
-            <div className="card-head"><h2>Package</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
+            <div className="card-head"><h2>Packet</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
             <div className="card-body grid gap-2 text-sm">
-              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={jobHref(job.id, 'billing')}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
+              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={jobHref(job.id, 'documents')}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
               <div><span className="text-muted-foreground">Goes with: </span>{about ? <Link className="text-primary hover:underline" to={about.href}>{about.name}</Link> : <span className="muted">{pkg.about ? 'A document that is gone' : 'No document in particular'}</span>}</div>
               <div className="text-muted-foreground">{layout ? `Started from ${layout.label}. ` : ''}Updated {fmtDate(pkg.updated.slice(0, 10))}. {layout?.numbering === false ? 'Pages are not numbered.' : 'The PDF is numbered "Page N of M" throughout.'}</div>
             </div>
@@ -248,11 +337,12 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
           <section className="card">
             <div className="card-head"><h2>Parts</h2><span className="text-xs text-muted-foreground">{parts.length}</span></div>
             <div className="card-body flex flex-col gap-3">
-              {parts.length === 0 && <p className="text-sm text-muted-foreground">No parts yet. Add the job's documents, pages, data pages and files below{layouts.length ? ', or start from a layout' : ''}.</p>}
+              {parts.length === 0 && <p className="text-sm text-muted-foreground">No parts yet. Add the job&apos;s documents, pages, files, or write a custom page below{layouts.length ? ', or start from a layout' : ''}.</p>}
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
                 {parts.map((p, i) => {
                   const shown = drawn?.parts.find((x) => x.record.id === p.id);
                   const name = shown?.name ?? (pkg.sent ? partName(db, ctx, pkg, p.part) : '…');
+                  const isTextPart = 'text' in p.part;
                   return (
                     <li
                       key={p.id}
@@ -276,6 +366,21 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                       </span>
                       {!locked && (
                         <>
+                          {isTextPart && (
+                            <button
+                              type="button"
+                              className="btn icon-only"
+                              aria-label={`Edit ${name}`}
+                              title="Edit written page"
+                              onClick={() => {
+                                if ('text' in p.part) {
+                                  setWrittenModal({ partId: p.id, title: p.part.title, text: p.part.text });
+                                }
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          )}
                           <button type="button" className="btn icon-only" aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={14} /></button>
                           <button type="button" className="btn icon-only" aria-label={`Move ${name} down`} disabled={i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={14} /></button>
                           <button type="button" className="btn icon-only" aria-label={`Remove ${name}`} onClick={() => remove(p.id)}><X size={14} /></button>
@@ -286,8 +391,8 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                 })}
               </ol>
               {!locked && (
-                <div className="grid gap-2">
-                  <Field label="Add a part">
+                <div className="grid gap-2.5">
+                  <Field label="Add from job or templates">
                     <select value="" onChange={(e) => add(e.target.value)} disabled={!bundle || !options.length}>
                       <option value="">{options.length ? 'Choose a part to add…' : 'Nothing more to add'}</option>
                       {options.map((g) => (
@@ -297,13 +402,47 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                       ))}
                     </select>
                   </Field>
-                  {attachmentSources.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {attachmentSources.map(({ id, label, component: Offer }) => (
-                        <Offer key={id} jobId={pkg.jobId} buttonLabel={`Add from ${label}`} onPick={addPickedFiles} />
-                      ))}
-                    </div>
-                  )}
+
+                  <input
+                    ref={fileUploadInput}
+                    type="file"
+                    accept=".pdf,image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void handleDirectUpload(e.target.files)}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={uploadingFiles}
+                      onClick={() => fileUploadInput.current?.click()}
+                    >
+                      {uploadingFiles ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                      {uploadingFiles ? 'Uploading…' : 'Upload PDF / image…'}
+                    </button>
+                    {isDesktop && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => setLocalPickerOpen(true)}
+                      >
+                        <HardDrive size={14} /> Pick from Local Files…
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setWrittenModal({ title: '', text: '' })}
+                    >
+                      <FilePlus2 size={14} /> + Add written page
+                    </button>
+                    {attachmentSources.map(({ id, label, component: Offer }) => (
+                      <Offer key={id} jobId={pkg.jobId} buttonLabel={`Add from ${label}`} onPick={addPickedFiles} />
+                    ))}
+                  </div>
+                  {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
+
                   {layouts.length > 0 && (
                     <Field label="Start from a layout">
                       <select value="" onChange={(e) => startFrom(e.target.value)}>
@@ -326,19 +465,41 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
               </ul>
             </section>
           )}
-          {!server && !pkg.sent && <p className="text-xs text-muted-foreground">Printed here, a package leaves out job files and page numbers. A downloaded PDF has them.</p>}
+          {!server && !pkg.sent && <p className="text-xs text-muted-foreground">Printed here, a packet leaves out attached files and page numbers. A downloaded PDF has them.</p>}
         </div>
 
         <section aria-label="Preview" className="min-w-0">
           {pkg.sent ? <SentPreview pkg={pkg} sent={pkg.sent} /> : (
             <>
-              {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company's document templates can't be drawn, so this is Standard.</p>}
+              {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company&apos;s document templates can&apos;t be drawn, so this is Standard.</p>}
               {!drawn && <p className="text-sm text-muted-foreground" role="status">Loading the document templates…</p>}
               {drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
             </>
           )}
         </section>
       </div>
+
+      {localPickerOpen && (
+        <LocalFilePickerModal
+          accept="pdf-image"
+          title="Add PDF or image from Local Files"
+          confirmLabel="Add to packet"
+          onPick={(stored) => addPickedFiles([stored])}
+          onClose={() => setLocalPickerOpen(false)}
+        />
+      )}
+
+      {writtenModal && (
+        <WrittenPageModal
+          db={db}
+          ctx={ctx}
+          pkgId={pkg.id}
+          initial={writtenModal}
+          onSave={saveWrittenPage}
+          onClose={() => setWrittenModal(null)}
+        />
+      )}
+
       {problem && (
         <Modal title={server ? "The PDF couldn't be made" : "It couldn't be printed"} onClose={() => setProblem(undefined)}>
           <p role="alert" className="text-sm">{problem}</p>
@@ -355,13 +516,79 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   );
 }
 
+/** Modal to add or edit a written Markdown page inside a draft packet. */
+function WrittenPageModal({
+  db,
+  ctx,
+  pkgId,
+  initial,
+  onSave,
+  onClose,
+}: {
+  db: DocumentsDb;
+  ctx: PackageContext;
+  pkgId: string;
+  initial: WrittenPageDraft;
+  onSave: (title: string, text: string, partId?: string) => void;
+  onClose: () => void;
+}) {
+  const [title, setTitle] = useState(initial.title);
+  const [text, setText] = useState(initial.text);
+  const editing = !!initial.partId;
+  const why = editing
+    ? whyNotUpdateTextPart(db, initial.partId!, title, text)
+    : whyNotAddPart(db, ctx, pkgId, { title: title.trim(), text });
+  const canSave = !why && !!title.trim();
+
+  return (
+    <Modal title={editing ? 'Edit written page' : 'Add written page'} onClose={onClose}>
+      <div className="flex flex-col gap-3">
+        <Field label="Page title">
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="e.g. Cover letter, Exclusions, Scope clarifications"
+            autoFocus
+          />
+        </Field>
+        <Field label="Body (Markdown)">
+          <textarea
+            rows={10}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Write in Markdown. Merge fields like {{customer.name}}, {{job.name}}, and {{today}} are filled automatically."
+            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
+          />
+        </Field>
+        <p className="text-xs text-muted-foreground">
+          Supported merge fields: <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{customer.name}}'}</code>{' '}
+          <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{job.name}}'}</code>{' '}
+          <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{today}}'}</code>
+        </p>
+        {why && title.trim() && <p role="alert" className="text-xs text-destructive">{why}</p>}
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!canSave}
+            onClick={() => onSave(title, text, initial.partId)}
+          >
+            {editing ? 'Save page' : 'Add page'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 /**
- * Each part drawn, in the package's order. The frames are kept in the page in a fixed order (by the
+ * Each part drawn, in the packet's order. The frames are kept in the page in a fixed order (by the
  * part's id) and placed by `order`, so moving a part never moves a frame, which would load it again.
  */
 function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: string[]; bundle: NonNullable<ReturnType<typeof useDocumentBundle>['bundle']> }) {
   const fixed = useMemo(() => [...parts].sort((a, b) => (a.record.id < b.record.id ? -1 : 1)), [parts]);
-  if (!parts.length) return <p className="text-sm text-muted-foreground">The preview shows each part here as it's added.</p>;
+  if (!parts.length) return <p className="text-sm text-muted-foreground">The preview shows each part here as it&apos;s added.</p>;
   return (
     <div className="flex flex-col gap-4">
       {fixed.map((p) => {
@@ -387,7 +614,7 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
         <FileText size={20} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden />
         <div>
           <div className="font-medium">{d.file.name}</div>
-          <div className="text-muted-foreground">{[from && `From ${from}`, d.file.type || 'File', size(d.file.size)].filter(Boolean).join(' · ')}</div>
+          <div className="text-muted-foreground">{[from && `From ${from}`, d.file.type || 'File', fileSize(d.file.size)].filter(Boolean).join(' · ')}</div>
           <div className="text-muted-foreground">
             {sent ? 'Included in the sent PDF.' : from ? `Fetched from ${from} and included when the PDF is made.` : 'Added when the PDF is made.'}
           </div>
@@ -399,7 +626,7 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
     return (
       <div className="flex items-start gap-3 rounded-md border border-[var(--warning)] p-4 text-sm">
         <TriangleAlert size={18} className="mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden />
-        <div>{part.warnings.join(' ') || "This part can't be drawn."} Remove it, or it's left out of the PDF.</div>
+        <div>{part.warnings.join(' ') || "This part can't be drawn."} Remove it, or it&apos;s left out of the PDF.</div>
       </div>
     );
   }
@@ -410,46 +637,158 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
   );
 }
 
-/** Who sent it, to whom and when, and each recipient's copy: its PDF, or why there's none. */
+/** Who sent it, to whom and when, each recipient's PDF copy, and the optional executed / signed copy. */
 function SentCard({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
-  const { db } = useStoreOf<DocumentsDb>();
+  const { db, update } = useStoreOf<DocumentsDb>();
   const [problem, setProblem] = useState('');
+  const [uploadingSigned, setUploadingSigned] = useState(false);
+  const signedInput = useRef<HTMLInputElement>(null);
   const by = db.team.find((t) => t.id === sent.by)?.name;
-  const open = async (file: NonNullable<PackageSent['copies'][number]['pdf']>) => {
+
+  const openFile = async (file: StoredFile, forceDownload = false) => {
     setProblem('');
     const blob = await getFile(file.fileId);
     if (!blob) return setProblem(`${file.name} ${MISSING_FILE}`);
     const url = URL.createObjectURL(blob);
-    const link = Object.assign(window.document.createElement('a'), { href: url, download: file.name, hidden: true });
+    const link = Object.assign(window.document.createElement('a'), {
+      href: url,
+      ...(forceDownload ? { download: file.name } : { target: '_blank', rel: 'noopener' }),
+      hidden: true,
+    });
     window.document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
+
+  const handleSignedUpload = async (file: File | undefined) => {
+    if (signedInput.current) signedInput.current.value = '';
+    if (!file) return;
+    setProblem('');
+    if (file.size > MAX_FILE_BYTES) {
+      setProblem(`${file.name} is ${fileSize(file.size)}, which exceeds BuildTrack's ${fileSize(MAX_FILE_BYTES)} limit.`);
+      return;
+    }
+    setUploadingSigned(true);
+    try {
+      const fileId = uid('file');
+      await putFile(fileId, file);
+      const stored: StoredFile = {
+        fileId,
+        name: file.name,
+        type: file.type || 'application/octet-stream',
+        size: file.size,
+        uploaded: now(),
+      };
+      update((d) => setPackageSignedCopy(d, pkg.id, stored));
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not upload executed copy.');
+    } finally {
+      setUploadingSigned(false);
+    }
+  };
+
+  const removeSignedCopy = () => {
+    if (!pkg.signedCopy) return;
+    if (!confirm(`Remove executed copy ${pkg.signedCopy.name} from ${pkg.name}?`)) return;
+    update((d) => setPackageSignedCopy(d, pkg.id, undefined));
+  };
+
   return (
     <section className="card" aria-label="Sent">
       <div className="card-head"><h2>Sent</h2></div>
-      <div className="card-body grid gap-2 text-sm">
+      <div className="card-body grid gap-3 text-sm">
         <p>Sent {fmtDate(localYmd(sent.at))}{by ? ` by ${by}` : ''} to {recipientWords(db, pkg.to) || 'nobody now'}.</p>
         <ul aria-label="Copies" className="grid gap-1.5">
           {sent.copies.map((c) => (
             <li key={c.to} className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{partyName(db, c.to) || 'Someone deleted'}</span>
               {c.pdf
-                ? <button type="button" className="btn" onClick={() => void open(c.pdf!)}><Download size={14} /> {c.pdf.name}</button>
+                ? <button type="button" className="btn" onClick={() => void openFile(c.pdf!, true)}><Download size={14} /> {c.pdf.name}</button>
                 : <span className="text-muted-foreground">No PDF kept</span>}
             </li>
           ))}
         </ul>
-        {sent.copies.some((c) => !c.pdf) && <p className="text-xs text-muted-foreground">It was marked as sent where there's no PDF service (on this computer, a preview or the demo), so no PDF was kept. What was sent is drawn here from the copy kept when it was marked.</p>}
-        {problem && <p role="alert" className="text-[var(--destructive)]">{problem}</p>}
-        <p className="text-xs text-muted-foreground">Sent packages can't change. Make a new package to send something else.</p>
+        {sent.copies.some((c) => !c.pdf) && (
+          <p className="text-xs text-muted-foreground">
+            It was marked as sent where there&apos;s no PDF service (on this computer, a preview or the demo), so no PDF was kept. What was sent is drawn here from the copy kept when it was marked.
+          </p>
+        )}
+
+        <div className="border-t border-border pt-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Executed / signed copy</span>
+            {pkg.signedCopy && (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--success-strong)]">
+                <CheckCircle2 size={13} /> On file
+              </span>
+            )}
+          </div>
+          <input
+            ref={signedInput}
+            type="file"
+            accept=".pdf,image/*"
+            className="hidden"
+            onChange={(e) => void handleSignedUpload(e.target.files?.[0])}
+          />
+          {pkg.signedCopy ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => void openFile(pkg.signedCopy!)}
+                  className="inline-flex min-w-0 items-center gap-1.5 text-left font-medium text-primary hover:underline"
+                >
+                  <FileText size={14} className="shrink-0" />
+                  <span className="truncate">{pkg.signedCopy.name}</span>
+                </button>
+                <span className="shrink-0 text-xs text-muted-foreground">{fileSize(pkg.signedCopy.size)}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" className="btn" onClick={() => void openFile(pkg.signedCopy!, true)}>
+                  <Download size={13} /> Download
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={uploadingSigned}
+                  onClick={() => signedInput.current?.click()}
+                >
+                  <Upload size={13} /> Replace
+                </button>
+                <button type="button" className="btn danger" onClick={removeSignedCopy}>
+                  <Trash2 size={13} /> Remove
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <p className="text-xs text-muted-foreground">
+                Upload the countersigned PDF or scan once executed so it stays linked to this packet and job.
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={uploadingSigned}
+                  onClick={() => signedInput.current?.click()}
+                >
+                  {uploadingSigned ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  {uploadingSigned ? 'Uploading…' : 'Upload executed copy'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {problem && <p role="alert" className="text-destructive">{problem}</p>}
+        <p className="text-xs text-muted-foreground">Sent packets can&apos;t change. Make a new packet to send something else.</p>
       </div>
     </section>
   );
 }
 
-/** The templates a sent package was drawn with: that version when it's still there, else the active ones (Standard for 'standard'). */
+/** The templates a sent packet was drawn with: that version when it's still there, else the active ones (Standard for 'standard'). */
 function useSentBundle(sent: PackageSent) {
   const { db } = useStoreOf<DocumentsDb>();
   const version = sent.bundle === 'standard' ? undefined : db.documentBundles.find((v) => v.id === sent.bundle);

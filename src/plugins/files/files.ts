@@ -8,19 +8,22 @@ import type { FileUse } from '../sdk';
 import type { Notable, RecordRef } from '../../core/notes/types';
 import { recordOf, sameRef } from '../../core/notes/notes';
 import { describedAs } from '../../core/history/described';
+import {
+  attachStoredFile,
+  isStored,
+  linkId,
+  standaloneStoredFileIds,
+  storedRefId,
+} from '../../core/files/stored';
 import { SLOTS } from '../../colors';
 import { partyName, plural, uid } from '../../model';
 import type { FileLink, FileTag, FileTagging, FilesDb } from './types';
 
 // ── Ids ────────────────────────────────────────────────────────────────────────────────────
 
-/** A stored file's id in this plugin's records. */
-export const storedRefId = (fileId: string) => `stored:${fileId}`;
-export const isStored = (ref: string) => ref.startsWith('stored:');
+export { attachStoredFile, isStored, linkId, standaloneStoredFileIds, storedRefId };
 /** A tag's id on a file: the same file and tag always make the same record. */
 export const taggingId = (file: string, tagId: string) => `${file}|tag:${tagId}`;
-/** A link's id: the same file and record always make the same link. */
-export const linkId = (file: string, to: RecordRef) => `${file}|${to.collection}:${to.id}`;
 /** Every tagging and link of a file has an id starting with this, which is how its History finds them. */
 export const annotationPrefix = (file: string) => `${file}|`;
 export const ANNOTATIONS = ['fileTaggings', 'fileLinks'] as const;
@@ -111,40 +114,6 @@ export function linkFiles(db: FilesDb, notable: Notable[], files: FileSubject[],
   if (!fresh.length) return db;
   const links = fresh.map((f): FileLink => ({ id: linkId(f.id, to), file: f.id, to: { collection: to.collection, id: to.id } }));
   return describedAs({ ...db, fileLinks: [...db.fileLinks, ...links] }, `Linked ${filesWords(fresh)} to ${targetOf(db, notable, to)?.label ?? to.id}`);
-}
-
-/** Attaches a standalone BuildTrack-stored file directly to a notable record (Job, Project, Person, Account, etc.). */
-export function attachStoredFile(db: FilesDb, notable: Notable[], file: StoredFile, to: RecordRef): FilesDb {
-  const ref = storedRefId(file.fileId);
-  const subject: FileSubject = { id: ref, name: file.name };
-  if (whyNotLinkFiles(db, notable, [subject], to)) return db;
-  const haveRef = db.fileRefs.some((r) => r.id === ref);
-  const nextRefs = haveRef
-    ? db.fileRefs
-    : [...db.fileRefs, { id: ref, name: file.name, path: '', size: file.size, modified: file.uploaded }];
-  const id = linkId(ref, to);
-  const haveLink = db.fileLinks.some((l) => l.id === id);
-  const nextLinks = haveLink
-    ? db.fileLinks
-    : [...db.fileLinks, { id, file: ref, to: { collection: to.collection, id: to.id } }];
-  if (nextRefs === db.fileRefs && nextLinks === db.fileLinks) return db;
-  return describedAs(
-    { ...db, fileRefs: nextRefs, fileLinks: nextLinks },
-    `Attached ${file.name} to ${targetOf(db, notable, to)?.label ?? to.id}`,
-  );
-}
-
-/** Raw fileIds of standalone stored files kept in fileRefs and referenced by a link or tag (for filesInUse). */
-export function standaloneStoredFileIds(db: FilesDb): string[] {
-  const ids = new Set<string>();
-  const refs = new Set(db.fileRefs.map((r) => r.id));
-  for (const l of db.fileLinks) {
-    if (isStored(l.file) && refs.has(l.file)) ids.add(l.file.slice('stored:'.length));
-  }
-  for (const t of db.fileTaggings) {
-    if (isStored(t.file) && refs.has(t.file)) ids.add(t.file.slice('stored:'.length));
-  }
-  return [...ids];
 }
 
 /** Unlinks each file from the record. */

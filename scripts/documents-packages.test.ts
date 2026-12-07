@@ -16,11 +16,17 @@ import { STANDARD } from '../src/documents/standard';
 import type { FileUse } from '../src/plugins/sdk';
 import type { StoredFile } from '../src/data';
 import {
-  addPart, customize, deletePackage, fromLayout, movePart, newPackage, packageAsk, partsOf, removePart, setRecipients,
-  whyNotAddPart, whyNotMovePart, whyNotNewPackage, type PackageContext,
+  addPart, customize, deletePackage, fromLayout, movePart, newPackage, packageAsk, partsOf, removePart, resolvePackage, sendPackage, setPackageSignedCopy, setRecipients, updateTextPart,
+  whyNotAddPart, whyNotMovePart, whyNotNewPackage, whyNotSetPackageSignedCopy, whyNotUpdateTextPart, type PackageContext,
 } from '../src/plugins/documents/packages';
+import { setPaymentReceipt, recordPayablePayment } from '../src/core/payable';
+import { billPayable } from '../src/core/money-out/bills';
+import { invoicePayable } from '../src/core/money-in/invoices';
+import documentsBase from '../src/plugins/documents/base';
+import billsBase from '../src/plugins/bills/base';
+import invoicesBase from '../src/plugins/invoices/base';
 import { drawPackage } from '../src/plugins/documents/draw';
-import type { DocumentsDb } from '../src/plugins/documents/types';
+import type { DocumentsDb, PackageSent } from '../src/plugins/documents/types';
 
 let failed = 0;
 function check(what: string, ok: unknown, detail: unknown = '') {
@@ -156,6 +162,95 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   check('recipients are kept once each', to.join() === 'c6', to);
   const changeOrder = standardLayouts()['change-order-agreement'];
   check('a layout for another kind is refused', fromLayout(made, ctx, 'pk-test', changeOrder, at) === made);
+}
+
+// ---- directly uploaded packet files vs other-job files ----
+{
+  const direct = file('fdirect1', 'Uploaded spec.pdf');
+  check('a directly uploaded stored file passes whyNotAddPart', whyNotAddPart(made, ctx, 'pk-test', { file: direct }) === '');
+  const withDirect = addPart(made, ctx, 'pk-test', { file: direct }, 'pp-direct');
+  check('… and addPart adds it to the packet', partsOf(withDirect, 'pk-test').some((p) => p.id === 'pp-direct'));
+  const resolved = resolvePackage(withDirect, ctx, withDirect.packages.find((p) => p.id === 'pk-test')!);
+  const directPart = resolved.parts.find((p) => p.record.id === 'pp-direct');
+  check('… and resolvePackage emits zero warnings for directly uploaded packet files', !!directPart && directPart.warnings.length === 0, directPart?.warnings);
+  check('a file belonging to another job is still refused', whyNotAddPart(made, ctx, 'pk-test', { file: elsewhere }).includes("isn't a file of this job's records"));
+}
+
+// ---- inline written pages (updateTextPart) ----
+{
+  const withPage = addPart(made, ctx, 'pk-test', { title: 'Cover note', text: 'Hello {{customer.name}}' }, 'pp-note');
+  check('updateTextPart updates title and body on a draft written page', (() => {
+    const edited = updateTextPart(withPage, 'pp-note', 'Updated cover note', 'Hi {{customer.name}} — ready to start.');
+    const part = edited.packageParts.find((p) => p.id === 'pp-note')?.part;
+    return !!part && 'text' in part && part.title === 'Updated cover note' && part.text === 'Hi {{customer.name}} — ready to start.' && givenDescription(edited) === 'Edited Updated cover note in Proposal 2-1 - Proposal + contract';
+  })());
+  check('updateTextPart refuses empty title', whyNotUpdateTextPart(withPage, 'pp-note', '   ', 'body').includes('title'));
+  const sentPkg: PackageSent = { at, by: 'u1', bundle: 'standard', copies: [{ to: 'c6' }], snapshot: file('fsnap-text', 'snapshot.json') };
+  const sentDb = sendPackage(withPage, ctx, 'pk-test', sentPkg);
+  check('updateTextPart refuses on a sent packet', whyNotUpdateTextPart(sentDb, 'pp-note', 'Changed', 'Nope').includes('was sent') && updateTextPart(sentDb, 'pp-note', 'Changed', 'Nope') === sentDb);
+}
+
+// ---- executed / signed copy on sent packets (setPackageSignedCopy + filesInUse + fileUses) ----
+{
+  const signedPdf = file('fsigned-pkt', 'Signed Agreement.pdf');
+  const sentCopyPdf = file('fsent-pkt-pdf', 'Proposal 2-1.pdf');
+  check('setPackageSignedCopy refuses on a draft packet', whyNotSetPackageSignedCopy(made, 'pk-test').includes('Mark') && setPackageSignedCopy(made, 'pk-test', signedPdf) === made);
+  const sentPkg: PackageSent = { at, by: 'u1', bundle: 'standard', copies: [{ to: 'c6', pdf: sentCopyPdf }], snapshot: file('fsnap-signed', 'snapshot.json') };
+  const sentDb = sendPackage(made, ctx, 'pk-test', sentPkg);
+  const withSigned = setPackageSignedCopy(sentDb, 'pk-test', signedPdf);
+  const pkg = withSigned.packages.find((p) => p.id === 'pk-test')!;
+  check('setPackageSignedCopy attaches executed copy on a sent packet', pkg.signedCopy?.fileId === 'fsigned-pkt' && givenDescription(withSigned)?.includes('Signed Agreement.pdf'));
+  const inUse = documentsBase.filesInUse!(withSigned);
+  check('documents filesInUse includes executed copy and sent PDF', inUse.includes('fsigned-pkt') && inUse.includes('fsent-pkt-pdf'), inUse);
+  const uses = documentsBase.fileUses!(withSigned);
+  check('documents fileUses exposes Sent packets and Executed packets', uses.some((u) => u.file.fileId === 'fsent-pkt-pdf' && u.kind === 'Sent packets' && u.href === '/packages/pk-test')
+    && uses.some((u) => u.file.fileId === 'fsigned-pkt' && u.kind === 'Executed packets' && u.href === '/packages/pk-test'), uses);
+  const cleared = setPackageSignedCopy(withSigned, 'pk-test', undefined);
+  check('setPackageSignedCopy clears executed copy cleanly', !cleared.packages.find((p) => p.id === 'pk-test')?.signedCopy && !documentsBase.filesInUse!(cleared).includes('fsigned-pkt'));
+}
+
+// ---- optional payment receipts (setPaymentReceipt + bills/invoices filesInUse & fileUses) ----
+{
+  const openBill = db.bills.find((b) => b.status === 'Open')!;
+  const openInvoice = db.invoices.find((i) => i.status === 'Sent')!;
+  const billReceipt = file('frec-bill', 'Check 1048.pdf');
+  const invReceipt = file('frec-inv', 'Wire Receipt.pdf');
+
+  // Record a bill payment with receipt directly
+  let payDb = recordPayablePayment(billPayable, db, {
+    id: 'pay-bill-rec',
+    billId: openBill.id,
+    date: '2026-11-30',
+    amount: 50,
+    method: 'Check',
+    reference: '1048',
+    notes: '',
+    receipt: billReceipt,
+  });
+  check('recordPayablePayment preserves optional receipt on bill payment', payDb.payments.find((p) => p.id === 'pay-bill-rec')?.receipt?.fileId === 'frec-bill');
+  check('bills filesInUse includes bill payment receipt', billsBase.filesInUse!(payDb).includes('frec-bill'));
+  check('bills fileUses exposes bill payment receipt under Payment receipts', billsBase.fileUses!(payDb).some((u) => u.file.fileId === 'frec-bill' && u.kind === 'Payment receipts' && u.jobId === openBill.jobId && u.href === `/bills/${openBill.id}`));
+
+  // Clear receipt on bill payment
+  payDb = setPaymentReceipt(payDb, 'pay-bill-rec', undefined);
+  check('setPaymentReceipt clears receipt on bill payment', !payDb.payments.find((p) => p.id === 'pay-bill-rec')?.receipt && !billsBase.filesInUse!(payDb).includes('frec-bill'));
+
+  // Record an invoice payment without receipt, then attach via setPaymentReceipt
+  payDb = recordPayablePayment(invoicePayable, payDb, {
+    id: 'pay-inv-rec',
+    invoiceId: openInvoice.id,
+    date: '2026-11-30',
+    amount: 100,
+    method: 'ACH',
+    reference: 'WIRE-9',
+    notes: '',
+  });
+  payDb = setPaymentReceipt(payDb, 'pay-inv-rec', invReceipt);
+  check('setPaymentReceipt attaches optional receipt on invoice payment', payDb.payments.find((p) => p.id === 'pay-inv-rec')?.receipt?.fileId === 'frec-inv' && givenDescription(payDb)?.includes('Wire Receipt.pdf'));
+  check('invoices filesInUse includes invoice payment receipt', invoicesBase.filesInUse!(payDb).includes('frec-inv'));
+  check('invoices fileUses exposes invoice payment receipt under Payment receipts', invoicesBase.fileUses!(payDb).some((u) => u.file.fileId === 'frec-inv' && u.kind === 'Payment receipts' && u.jobId === openInvoice.jobId && u.href === `/invoices/${openInvoice.id}`));
+  payDb = setPaymentReceipt(payDb, 'pay-inv-rec', undefined);
+  check('setPaymentReceipt clears receipt on invoice payment', !payDb.payments.find((p) => p.id === 'pay-inv-rec')?.receipt && !invoicesBase.filesInUse!(payDb).includes('frec-inv'));
 }
 
 console.log(failed ? `\n${failed} failed` : '\nAll package checks passed');

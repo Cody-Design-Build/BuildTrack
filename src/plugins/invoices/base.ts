@@ -16,6 +16,14 @@ export default definePluginBase({
   notable: [{ collection: 'invoices', links: (i: Invoice, db) => [...jobRef(i.jobId), ...partyRef(db, i.partyId)], label: (i: Invoice) => invoiceLabel(i), href: (i) => `/invoices/${i.id}` }],
   payable: invoicePayable,
   waiting: { unpaidInvoices },
+  filesInUse: (db) => db.payments.flatMap((p) => (p.invoiceId && p.receipt ? [p.receipt.fileId] : [])),
+  fileUses: (db) =>
+    db.payments.flatMap((p) => {
+      if (!p.invoiceId || !p.receipt) return [];
+      const inv = db.invoices.find((i) => i.id === p.invoiceId);
+      if (!inv) return [];
+      return [{ file: p.receipt, record: { collection: 'invoices', id: inv.id }, kind: 'Payment receipts', jobId: inv.jobId, partyId: inv.partyId, label: `${invoiceLabel(inv)} payment`, href: `/invoices/${inv.id}` }];
+    }),
   documentKinds: [{
     id: 'invoice',
     label: 'Invoice',

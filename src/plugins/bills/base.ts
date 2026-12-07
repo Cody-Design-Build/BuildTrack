@@ -14,7 +14,16 @@ export default definePluginBase({
   costEntries: billCostEntries,
   waiting: { draftBills },
   attachmentKinds: [{ collection: 'bills', label: 'Bills' }],
-  fileUses: (db) => db.bills.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bills', id: b.id }, kind: 'Bills', jobId: b.jobId, partyId: b.vendorId, label: billLabel(b), href: `/bills/${b.id}` }))),
+  filesInUse: (db) => db.payments.flatMap((p) => (p.billId && p.receipt ? [p.receipt.fileId] : [])),
+  fileUses: (db) => [
+    ...db.bills.flatMap((b) => b.attachments.map((file) => ({ file, record: { collection: 'bills', id: b.id }, kind: 'Bills', jobId: b.jobId, partyId: b.vendorId, label: billLabel(b), href: `/bills/${b.id}` }))),
+    ...db.payments.flatMap((p) => {
+      if (!p.billId || !p.receipt) return [];
+      const bill = db.bills.find((b) => b.id === p.billId);
+      if (!bill) return [];
+      return [{ file: p.receipt, record: { collection: 'bills', id: bill.id }, kind: 'Payment receipts', jobId: bill.jobId, partyId: bill.vendorId, label: `${billLabel(bill)} payment`, href: `/bills/${bill.id}` }];
+    }),
+  ],
   documentKinds: [{
     id: 'bill',
     label: 'Bill',

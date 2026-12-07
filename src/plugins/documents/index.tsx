@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { Navigate } from 'react-router-dom';
 import { FileText } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
@@ -7,18 +8,29 @@ import { DownloadPdf } from './DownloadPdf';
 import { SentIn } from './SentIn';
 import type { Job } from '../../data';
 
-// Packages load when someone opens them: the page draws pages (micromark), and the list brings the package rules.
+// Packets and the Documents hub load when someone opens them: the packet page draws pages
+// (micromark), and the lists bring the packet rules.
+const DocumentsPage = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
+const JobDocuments = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.JobDocuments })));
 const PackagePage = lazy(() => import('./PackagePage'));
 const PackageList = lazy(() => import('./PackageList').then((m) => ({ default: m.PackageList })));
 const JobPackages = lazy(() => import('./PackageList').then((m) => ({ default: m.JobPackages })));
 const RecordPackages = lazy(() => import('./PackageList').then((m) => ({ default: m.RecordPackages })));
 const loading = <p className="px-6 text-sm text-muted-foreground" role="status">Loading…</p>;
 
+const LegacyFilesRedirect = () => <Navigate to="/documents?view=attached" replace />;
+
 export default definePlugin({
   ...base,
-  routes: [{ path: '/packages/:id', component: () => <Suspense fallback={loading}><PackagePage /></Suspense> }],
+  nav: [{ to: '/documents', label: 'Documents', icon: FileText, group: 'records', order: 30 }],
+  routes: [
+    { path: '/documents', component: () => <Suspense fallback={loading}><DocumentsPage /></Suspense> },
+    { path: '/files', component: LegacyFilesRedirect },
+    { path: '/packages/:id', component: () => <Suspense fallback={loading}><PackagePage /></Suspense> },
+  ],
+  jobTabs: [{ id: 'documents', label: 'Documents', order: 85, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobDocuments job={job} /></Suspense> }],
   jobBilling: [{ id: 'packages', order: 30, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobPackages job={job} /></Suspense> }],
-  moneyTabs: [{ id: 'packages', label: 'Packages', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> }],
+  moneyTabs: [{ id: 'packages', label: 'Packets', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> }],
   recordActions: [{ id: 'download-pdf', order: 10, component: DownloadPdf }],
   recordSections: [
     { id: 'sent-in', order: 4, component: SentIn },

@@ -5,7 +5,7 @@
 // reason function beside it: '' when the change is allowed, else why not, in words to show; the
 // rule returns the data unchanged when there's a reason. Plain code, no React: the agent server
 // runs it too.
-import { isLinked } from '../../data';
+import { isLinked, type StoredFile } from '../../data';
 import { meOf, partyName } from '../../model';
 import { describedAs } from '../../core/history/described';
 import { documentRefs, findDocument, type DocumentKind, type DocumentRef } from '../../core/documents/kinds';
@@ -57,7 +57,8 @@ export function partName(db: D, ctx: Pick<PackageContext, 'kinds' | 'sources'>, 
 export const partType = (part: PartSpec) =>
   'document' in part ? 'Document' : 'data' in part ? 'Data page' : 'page' in part ? 'Page' : 'text' in part ? 'One-off page' : 'File';
 
-const sameJobFile = (ctx: PackageContext, jobId: string, fileId: string) => ctx.files.some((u) => u.jobId === jobId && u.file.fileId === fileId);
+const otherJobFile = (ctx: PackageContext, jobId: string, fileId: string) =>
+  ctx.files.some((u) => u.file.fileId === fileId && !!u.jobId && u.jobId !== jobId);
 
 // ---------- Editing a draft ----------
 
@@ -92,7 +93,7 @@ function whyNotPart(db: D, ctx: PackageContext, pkg: DocPackage, part: PartSpec)
   if ('data' in part) return ctx.sources.some((s) => s.id === part.data) ? '' : `No feature that's on offers the data "${part.data}".`;
   if ('file' in part) {
     if (isLinked(part.file.fileId)) return `Can't include ${part.file.name}: Dropbox sync is disabled; re-attach this file from Local Files.`;
-    if (!sameJobFile(ctx, pkg.jobId, part.file.fileId)) return `${part.file.name} isn't a file of this job's records: a package's parts come from one job.`;
+    if (otherJobFile(ctx, pkg.jobId, part.file.fileId)) return `${part.file.name} isn't a file of this job's records: a package's parts come from one job.`;
   }
   return '';
 }
@@ -183,6 +184,33 @@ export function removePart(db: D, ctx: Pick<PackageContext, 'kinds' | 'sources'>
   return describedAs(
     { ...db, packageParts: db.packageParts.filter((p) => p.id !== partId) },
     `Removed ${partName(db, ctx, pkg, part.part)} from ${pkg.name}`,
+  );
+}
+
+/** Why a written (one-off) page part can't be edited: missing, not a written page, sent packet, or invalid title/text. */
+export function whyNotUpdateTextPart(db: D, partId: string, title: string, text: string): string {
+  const existing = db.packageParts.find((p) => p.id === partId);
+  if (!existing) return `There's no part "${partId}".`;
+  const locked = whyNotEditPackage(db, existing.packageId);
+  if (locked) return locked;
+  if (!('text' in existing.part)) return `That part isn't a written page and can't be edited here.`;
+  const cleanTitle = title.trim();
+  if (!cleanTitle) return 'Give the page a title.';
+  if (cleanTitle.length > 200) return 'A page title is at most 200 characters.';
+  if (text.length > 20000) return 'A written page is at most 20,000 characters.';
+  return '';
+}
+
+/** Updates a draft written page's title and Markdown body immutably. */
+export function updateTextPart(db: D, partId: string, title: string, text: string): D {
+  if (whyNotUpdateTextPart(db, partId, title, text)) return db;
+  const existing = db.packageParts.find((p) => p.id === partId)!;
+  const pkg = packageOf(db, existing.packageId)!;
+  const nextPart: PartSpec = { title: title.trim(), text };
+  if ('text' in existing.part && existing.part.title === nextPart.title && existing.part.text === nextPart.text) return db;
+  return describedAs(
+    { ...db, packageParts: db.packageParts.map((p) => (p.id === partId ? { ...p, part: nextPart } : p)) },
+    `Edited ${nextPart.title} in ${pkg.name}`,
   );
 }
 
@@ -319,8 +347,7 @@ export function whyNotSend(db: D, ctx: Pick<PackageContext, 'kinds'>, pkg: DocPa
   return whyNotSendDocuments(db, ctx.kinds, sentDocuments(db, ctx, pkg), pkg.to);
 }
 
-/**
- * Marks the package as sent, in one change: each document in it moves by its kind's rule (a draft
+/** Marks the package as sent, in one change: each document in it moves by its kind's rule (a draft
  * proposal reads Sent, a bid package records its vendors and goes Out for bid; a bill never
  * changes), and the package is locked with what `sent` keeps (who, when, the copies and the
  * snapshot). One undo takes it all back. Unchanged when anything refuses.
@@ -332,6 +359,28 @@ export function sendPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, packageId
   return describedAs(
     { ...moved, packages: moved.packages.map((p) => (p.id === packageId ? { ...p, status: 'Sent' as const, sent, updated: sent.at } : p)) },
     `Sent ${pkg.name} to ${recipientWords(db, pkg.to)}`,
+  );
+}
+
+/** Why an executed / signed copy can't be set on this packet: missing or not sent yet. */
+export function whyNotSetPackageSignedCopy(db: D, packageId: string): string {
+  const pkg = packageOf(db, packageId);
+  if (!pkg) return `There's no package "${packageId}".`;
+  if (pkg.status !== 'Sent') return `Mark ${pkg.name} as sent before attaching an executed copy.`;
+  return '';
+}
+
+/** Attaches, replaces, or clears the optional executed / signed copy on a sent packet. */
+export function setPackageSignedCopy(db: D, packageId: string, file: StoredFile | undefined): D {
+  if (whyNotSetPackageSignedCopy(db, packageId)) return db;
+  const pkg = packageOf(db, packageId)!;
+  if (!file && !pkg.signedCopy) return db;
+  const nextPkg: DocPackage = file
+    ? { ...pkg, signedCopy: file }
+    : (({ signedCopy: _old, ...rest }) => rest)(pkg);
+  return describedAs(
+    { ...db, packages: db.packages.map((p) => (p.id === packageId ? nextPkg : p)) },
+    file ? `Attached executed copy ${file.name} to ${pkg.name}` : `Removed executed copy from ${pkg.name}`,
   );
 }
 
@@ -362,8 +411,8 @@ export function resolvePackage(db: D, ctx: PackageContext, pkg: DocPackage): { a
     const found = resolveParts(db, ctx.kinds, ctx.sources, at, [record.part]);
     const extra = 'file' in record.part && isLinked(record.part.file.fileId)
       ? [`${record.part.file.name}: Dropbox sync is disabled; re-attach this file from Local Files.`]
-      : 'file' in record.part && !sameJobFile(ctx, pkg.jobId, record.part.file.fileId)
-      ? [`${record.part.file.name} isn't held by any of this job's records any more; it goes in the PDF only if it's still in the company's files.`] : [];
+      : 'file' in record.part && otherJobFile(ctx, pkg.jobId, record.part.file.fileId)
+      ? [`${record.part.file.name} belongs to another job's record.`] : [];
     return { record, name: partName(db, ctx, pkg, record.part), resolved: found.pages[0], warnings: [...found.warnings, ...extra] };
   });
   return { at, parts, warnings };

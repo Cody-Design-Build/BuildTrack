@@ -80,7 +80,7 @@ const MONEY_TAB_LABELS: Record<string, string> = {
   proposals: 'Money · Proposals & COs',
   invoices: 'Money · Invoices',
   payments: 'Money · Payments',
-  packages: 'Money · Packages',
+  packages: 'Money · Packets',
   bids: 'Money · Bid packages',
   bills: 'Money · Bills',
 };
@@ -92,6 +92,7 @@ const JOB_TAB_LABELS: Record<string, string> = {
   costs: 'Costs',
   schedule: 'Schedule',
   tasks: 'Tasks',
+  documents: 'Documents',
   files: 'Files',
 };
 
@@ -139,7 +140,12 @@ function labelForLocation(
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';
   if (p.startsWith('/bids/')) return 'Bid package';
-  if (p.startsWith('/packages/')) return 'Package';
+  if (p.startsWith('/packages/')) return 'Packet';
+  if (p === '/documents') {
+    const view = sp.get('view');
+    return view === 'packets' || view === 'packages' ? 'Documents · Packets' : view === 'attached' ? 'Documents · Signed & Attached' : 'Documents';
+  }
+  if (p === '/local-files') return 'Local Files';
   if (p === '/tasks') return 'Tasks';
   if (p === '/schedule') return 'Schedule';
   if (p === '/files') return 'Files';

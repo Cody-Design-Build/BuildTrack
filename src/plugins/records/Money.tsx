@@ -2,7 +2,7 @@
 // grouped under Money in (proposals & COs, invoices, payments) and Money out (bid packages, bills),
 // and one New ▾ menu populated by whichever money plugins are on.
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, Plus, Receipt, ReceiptText } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
 import { Stat } from '../../components/Stat';
@@ -403,35 +403,4 @@ export function Money() {
       {ActiveDialog && <ActiveDialog jobId={currentJobId} onClose={() => setCreating(null)} />}
     </div>
   );
-}
-
-/** Legacy /documents route redirects to the matching Money view, preserving filters. */
-export function LegacyDocumentsRedirect() {
-  const [params] = useSearchParams();
-  const kind = params.get('kind');
-  const view = params.get('view');
-  const next = new URLSearchParams();
-  if (view === 'packages') {
-    next.set('tab', 'packages');
-  } else if (kind === 'proposal') {
-    next.set('tab', 'proposals');
-    next.set('kind', 'Proposal');
-  } else if (kind === 'change-order') {
-    next.set('tab', 'proposals');
-    next.set('kind', 'Change Order');
-  } else if (kind === 'invoice') {
-    next.set('tab', 'invoices');
-  } else if (kind === 'bill') {
-    next.set('tab', 'bills');
-  } else if (kind === 'bid-package') {
-    next.set('tab', 'bids');
-  }
-  const job = params.get('job');
-  const q = params.get('q');
-  const status = params.get('status');
-  if (job) next.set('job', job);
-  if (q) next.set('q', q);
-  if (status) next.set('status', status);
-  const qs = next.toString();
-  return <Navigate to={qs ? `/money?${qs}` : '/money'} replace />;
 }
