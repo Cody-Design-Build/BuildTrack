@@ -327,6 +327,13 @@ export interface DesktopUpdateState {
   error: string | null;
 }
 
+export interface SkillFolderPreset {
+  id: string;
+  label: string;
+  agents: string;
+  path: string;
+}
+
 export interface SyncedCompanySkill {
   name: string;
   dirName: string;
@@ -334,13 +341,23 @@ export interface SyncedCompanySkill {
   path: string;
 }
 
-export interface SkillsSyncSummary {
+export interface SkillsSyncTargetSummary {
   skillsDir: string;
   written: number;
   unchanged: number;
   removed: number;
   skippedConflicts: string[];
+}
+
+export interface SkillsSyncSummary {
+  skillsDir: string;
+  skillsDirs?: string[];
+  written: number;
+  unchanged: number;
+  removed: number;
+  skippedConflicts: string[];
   skills: SyncedCompanySkill[];
+  targets?: SkillsSyncTargetSummary[];
   syncedAt: string;
 }
 
@@ -348,6 +365,8 @@ export interface DesktopLocalSettings {
   mirrorEnabled: boolean;
   skillsSyncEnabled: boolean;
   skillsDir: string;
+  skillsDirs: string[];
+  skillPresets: SkillFolderPreset[];
   lastSkillsSync: SkillsSyncSummary | null;
   companionUrl: string | null;
   runtimeMode: 'companion';
@@ -357,7 +376,10 @@ export interface UpdateLocalSettingsInput {
   mirrorEnabled?: boolean;
   skillsSyncEnabled?: boolean;
   skillsDir?: string;
+  skillsDirs?: string[];
 }
+
+export type DesktopLocalSettingsPatch = UpdateLocalSettingsInput;
 
 export type LocalFileKind = 'dir' | 'markdown' | 'image' | 'pdf' | 'text' | 'binary';
 

@@ -1,4 +1,4 @@
-// Safe, manifest-tracked sync of company-governed BuildTrack skills into ~/.agents/skills/.
+// Safe, manifest-tracked sync of company-governed BuildTrack skills into local agent skill folders.
 // Only creates, updates, and removes skill folders tracked in .buildtrack-managed.json —
 // never overwrites or deletes a user's personal skills.
 import { randomBytes } from 'node:crypto';
@@ -21,6 +21,13 @@ export const SKILLS_MANIFEST_FILE = '.buildtrack-managed.json';
 export const SKILLS_MANAGED_BY = 'buildtrack-companion';
 const MANAGED_MARKER = 'managed-by: buildtrack-companion';
 
+export interface SkillFolderPreset {
+  id: string;
+  label: string;
+  agents: string;
+  path: string;
+}
+
 export interface SyncedSkillEntry {
   name: string;
   dirName: string;
@@ -37,6 +44,11 @@ export interface SkillsSyncResult {
   skills: SyncedSkillEntry[];
 }
 
+export interface MultiDirSkillsSyncResult extends SkillsSyncResult {
+  skillsDirs: string[];
+  targets: SkillsSyncResult[];
+}
+
 interface ManagedManifest {
   v: 1;
   managedBy: string;
@@ -47,6 +59,53 @@ interface ManagedManifest {
 
 export function defaultSkillsDir(): string {
   return join(homedir(), '.agents', 'skills');
+}
+
+export function defaultSkillFolderPresets(home = homedir()): SkillFolderPreset[] {
+  return [
+    {
+      id: 'agents',
+      label: 'Shared agents standard',
+      agents: 'Codex, Antigravity, OpenCode',
+      path: join(home, '.agents', 'skills'),
+    },
+    {
+      id: 'claude',
+      label: 'Claude Code',
+      agents: 'Claude Code',
+      path: join(home, '.claude', 'skills'),
+    },
+    {
+      id: 'hermes',
+      label: 'Hermes',
+      agents: 'Hermes Agent',
+      path: join(home, '.hermes', 'skills'),
+    },
+  ];
+}
+
+export function expandHomeDir(raw: string, home = homedir()): string {
+  const trimmed = raw.trim();
+  if (trimmed === '~') return home;
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return join(home, trimmed.slice(2));
+  }
+  return trimmed;
+}
+
+export function normalizeSkillsDirs(dirs: readonly string[], home = homedir()): string[] {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of dirs) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const abs = resolve(expandHomeDir(trimmed, home));
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    normalized.push(abs);
+  }
+  return normalized;
 }
 
 export function skillFolderName(skillName: string): string {
@@ -112,6 +171,23 @@ function readManifest(skillsDir: string): ManagedManifest | null {
   return null;
 }
 
+export function hasExistingManagedSkills(skillsDir: string): boolean {
+  return readManifest(resolve(expandHomeDir(skillsDir))) !== null;
+}
+
+export function resolveDefaultSkillsSyncEnabled(opts: {
+  storedEnabled: string | null;
+  storedSkillsDir: string | null;
+  storedSkillsDirs: string | null;
+  defaultDir?: string;
+}): boolean {
+  if (opts.storedEnabled === '1') return true;
+  if (opts.storedEnabled === '0') return false;
+  if (opts.storedSkillsDirs !== null && opts.storedSkillsDirs.trim().length > 0) return true;
+  if (opts.storedSkillsDir !== null && opts.storedSkillsDir.trim().length > 0) return true;
+  return hasExistingManagedSkills(opts.defaultDir ?? defaultSkillsDir());
+}
+
 function isOwnedByBuildTrack(skillDirPath: string): boolean {
   const mdPath = join(skillDirPath, 'SKILL.md');
   if (!existsSync(mdPath)) return false;
@@ -132,7 +208,7 @@ export function syncCompanySkillsToDir(
   db: Db,
   activePlugins: readonly PluginBase[],
 ): SkillsSyncResult {
-  const root = resolve(skillsDir);
+  const root = resolve(expandHomeDir(skillsDir));
   mkdirSync(root, { recursive: true });
 
   const prev = readManifest(root);
@@ -197,5 +273,44 @@ export function syncCompanySkillsToDir(
     removed,
     skippedConflicts,
     skills: synced.sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+/**
+ * Syncs the company's active BuildTrack skills across multiple normalized local agent skill folders.
+ * Never overwrites or removes any folder not owned by BuildTrack in any target directory.
+ */
+export function syncCompanySkillsToDirs(
+  skillsDirs: readonly string[],
+  db: Db,
+  activePlugins: readonly PluginBase[],
+): MultiDirSkillsSyncResult {
+  const normalizedDirs = normalizeSkillsDirs(skillsDirs);
+  const targets: SkillsSyncResult[] = [];
+  let written = 0;
+  let unchanged = 0;
+  let removed = 0;
+  const conflictSet = new Set<string>();
+
+  for (const dir of normalizedDirs) {
+    const res = syncCompanySkillsToDir(dir, db, activePlugins);
+    targets.push(res);
+    written += res.written;
+    unchanged += res.unchanged;
+    removed += res.removed;
+    for (const conflict of res.skippedConflicts) {
+      conflictSet.add(conflict);
+    }
+  }
+
+  return {
+    skillsDir: normalizedDirs[0] ?? defaultSkillsDir(),
+    skillsDirs: normalizedDirs,
+    written,
+    unchanged,
+    removed,
+    skippedConflicts: Array.from(conflictSet),
+    skills: targets[0]?.skills ?? [],
+    targets,
   };
 }

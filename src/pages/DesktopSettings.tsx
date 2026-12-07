@@ -17,10 +17,12 @@ import {
   Link2,
   Loader2,
   Mail,
+  Plus,
   RefreshCw,
   Server,
   ShieldCheck,
   Unlink,
+  X,
 } from 'lucide-react';
 import {
   type DesktopBridge,
@@ -127,6 +129,14 @@ function formatTimestamp(iso: string | null): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;
   return new Date(ms).toLocaleString();
+}
+
+function normalizePathKey(path: string): string {
+  return path.trim().replace(/[\\/]+$/, '');
+}
+
+function shortenHomePath(path: string): string {
+  return path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, '~');
 }
 
 function WebDesktopInstall() {
@@ -262,7 +272,7 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
 
   // Company Skills Sync & Mirror state
   const [localSettings, setLocalSettings] = useState<DesktopLocalSettings | null>(null);
-  const [skillsDir, setSkillsDir] = useState('');
+  const [customSkillDir, setCustomSkillDir] = useState('');
   const [skillsBusy, setSkillsBusy] = useState(false);
   const [lastSkills, setLastSkills] = useState<SkillsSyncSummary | null>(null);
   const [skillsNotice, setSkillsNotice] = useState<Notice | null>(null);
@@ -308,7 +318,6 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
     if (wsPath) setWorkspacePath(wsPath);
     if (settingsInfo) {
       setLocalSettings(settingsInfo);
-      setSkillsDir(settingsInfo.skillsDir);
       if (settingsInfo.lastSkillsSync) setLastSkills(settingsInfo.lastSkillsSync);
     }
   }, [bridge]);
@@ -529,6 +538,73 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
     } finally {
       setGmailAction(null);
     }
+  };
+
+  const skillsSyncEnabled = localSettings?.skillsSyncEnabled ?? false;
+  const skillPresets = useMemo(() => localSettings?.skillPresets ?? [], [localSettings]);
+  const configuredSkillsDirs = useMemo(
+    () =>
+      localSettings?.skillsDirs ??
+      (localSettings?.skillsDir ? [localSettings.skillsDir] : []),
+    [localSettings],
+  );
+  const configuredSkillsDirKeys = useMemo(
+    () => new Set(configuredSkillsDirs.map(normalizePathKey)),
+    [configuredSkillsDirs],
+  );
+  const presetPathKeys = useMemo(
+    () => new Set(skillPresets.map((p) => normalizePathKey(p.path))),
+    [skillPresets],
+  );
+  const customSkillsDirs = useMemo(
+    () => configuredSkillsDirs.filter((dir) => !presetPathKeys.has(normalizePathKey(dir))),
+    [configuredSkillsDirs, presetPathKeys],
+  );
+
+  const saveSkillsDirs = async (nextDirs: string[], successMessage?: string): Promise<boolean> => {
+    if (!bridge.setLocalSettings) return false;
+    setSkillsBusy(true);
+    setSkillsNotice(null);
+    try {
+      const updated = await bridge.setLocalSettings({ skillsDirs: nextDirs });
+      setLocalSettings(updated);
+      if (updated.lastSkillsSync) setLastSkills(updated.lastSkillsSync);
+      if (successMessage) {
+        setSkillsNotice({ kind: 'ok', text: successMessage });
+      }
+      return true;
+    } catch (err) {
+      setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+      return false;
+    } finally {
+      setSkillsBusy(false);
+    }
+  };
+
+  const handleToggleSkillPreset = async (presetPath: string, enabled: boolean) => {
+    const key = normalizePathKey(presetPath);
+    const nextDirs = enabled
+      ? configuredSkillsDirKeys.has(key)
+        ? configuredSkillsDirs
+        : [...configuredSkillsDirs, presetPath]
+      : configuredSkillsDirs.filter((dir) => normalizePathKey(dir) !== key);
+    await saveSkillsDirs(nextDirs);
+  };
+
+  const handleAddCustomSkillDir = async () => {
+    const trimmed = customSkillDir.trim();
+    if (!trimmed) return;
+    const ok = await saveSkillsDirs(
+      [...configuredSkillsDirs, trimmed],
+      `Added custom skills folder: ${shortenHomePath(trimmed)}`,
+    );
+    if (ok) setCustomSkillDir('');
+  };
+
+  const handleRemoveCustomSkillDir = async (dir: string) => {
+    const key = normalizePathKey(dir);
+    const nextDirs = configuredSkillsDirs.filter((item) => normalizePathKey(item) !== key);
+    await saveSkillsDirs(nextDirs, `Removed skills folder: ${shortenHomePath(dir)}`);
   };
 
   const handleSaveWorkspace = async () => {
@@ -1130,15 +1206,15 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
       </section>
 
       <SettingsCard
-        title="Company Skills on This Computer (~/.agents/skills/)"
-        note="Automatically keeps your company's BuildTrack skills (from Settings → Agents) synced onto this machine so Hermes, Claude Code, and Codex follow company procedures. Only manages BuildTrack skills — never touches your personal skills."
+        title="Local Agent Skills (Optional)"
+        note="Agents connected to BuildTrack MCP already read company skills live with no local files. Turn this on only if you use local CLI agents and want BuildTrack skills discovered automatically on disk. Only manages buildtrack-* folders — never touches your personal skills."
       >
-        <div className="space-y-3">
+        <div className="space-y-4">
           {bridge.setLocalSettings && (
-            <label className="flex items-center gap-2 text-sm text-foreground">
+            <label className="flex items-center gap-2 text-sm font-medium text-foreground">
               <input
                 type="checkbox"
-                checked={localSettings?.skillsSyncEnabled ?? true}
+                checked={skillsSyncEnabled}
                 disabled={skillsBusy}
                 onChange={async (e) => {
                   const enabled = e.target.checked;
@@ -1148,11 +1224,12 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
                     const updated = await bridge.setLocalSettings!({ skillsSyncEnabled: enabled });
                     setLocalSettings(updated);
                     if (updated.lastSkillsSync) setLastSkills(updated.lastSkillsSync);
+                    const folderCount = updated.skillsDirs.length;
                     setSkillsNotice({
                       kind: 'ok',
                       text: enabled
-                        ? `Automatic company skills sync turned on (${updated.skillsDir}).`
-                        : 'Automatic company skills sync paused.',
+                        ? `Local agent skills sync turned on (${folderCount} folder${folderCount === 1 ? '' : 's'}).`
+                        : 'Local disk sync turned off. Connected MCP agents still read company skills live.',
                     });
                   } catch (err) {
                     setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
@@ -1161,77 +1238,151 @@ function DesktopRuntimeSettings({ bridge }: { bridge: DesktopBridge }) {
                   }
                 }}
               />
-              Auto-sync company skills to this computer
+              Sync company skills to local agent folders on this computer
             </label>
           )}
 
-          <Field label="Local skills folder">
-            <input
-              value={skillsDir}
-              onChange={(e) => setSkillsDir(e.target.value)}
-              placeholder="/home/you/.agents/skills"
-              spellCheck={false}
-              className="font-mono text-xs"
-            />
-          </Field>
+          <div
+            className={cn(
+              'space-y-3 rounded-lg border bg-muted/15 p-3 transition-opacity',
+              !skillsSyncEnabled && 'opacity-75',
+            )}
+          >
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-muted-foreground">Agent folder presets</div>
+              <div className="space-y-1.5">
+                {skillPresets.map((item) => {
+                  const checked = configuredSkillsDirKeys.has(normalizePathKey(item.path));
+                  return (
+                    <label
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm transition-colors hover:bg-muted/40"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={skillsBusy || !bridge.setLocalSettings}
+                          onChange={(e) => void handleToggleSkillPreset(item.path, e.target.checked)}
+                        />
+                        <span className="min-w-0">
+                          <span className="font-medium text-foreground">{item.label}</span>
+                          <span className="ml-1.5 text-xs text-muted-foreground">({item.agents})</span>
+                        </span>
+                      </span>
+                      <code
+                        title={item.path}
+                        className="truncate rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                      >
+                        {shortenHomePath(item.path)}
+                      </code>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t pt-3">
+              <div className="text-xs font-medium text-muted-foreground">Custom folders</div>
+              {customSkillsDirs.length > 0 && (
+                <div className="space-y-1.5">
+                  {customSkillsDirs.map((dir) => (
+                    <div
+                      key={dir}
+                      className="flex items-center justify-between gap-2 rounded-md border bg-background px-3 py-1.5"
+                    >
+                      <code
+                        title={dir}
+                        className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                      >
+                        {shortenHomePath(dir)}
+                      </code>
+                      {bridge.setLocalSettings && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={skillsBusy}
+                          onClick={() => void handleRemoveCustomSkillDir(dir)}
+                        >
+                          <X className="size-3.5" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {bridge.setLocalSettings && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    value={customSkillDir}
+                    onChange={(e) => setCustomSkillDir(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && customSkillDir.trim() && !skillsBusy) {
+                        e.preventDefault();
+                        void handleAddCustomSkillDir();
+                      }
+                    }}
+                    placeholder="~/.codex/skills or /path/to/skills"
+                    spellCheck={false}
+                    className="min-w-0 flex-1 font-mono text-xs"
+                    disabled={skillsBusy}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={skillsBusy || !customSkillDir.trim()}
+                    onClick={() => void handleAddCustomSkillDir()}
+                  >
+                    <Plus className="size-3.5" />
+                    Add folder
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-muted-foreground">
-              {lastSkills
-                ? `Synced ${lastSkills.skills.length} company skills (${lastSkills.written} updated · ${lastSkills.unchanged} unchanged${lastSkills.removed ? ` · ${lastSkills.removed} removed` : ''})`
-                : 'Company skills update automatically whenever Settings → Agents changes.'}
+              {skillsSyncEnabled
+                ? lastSkills
+                  ? (() => {
+                      const folderCount = (lastSkills.skillsDirs ?? [lastSkills.skillsDir]).length;
+                      return `Synced ${lastSkills.skills.length} skill${lastSkills.skills.length === 1 ? '' : 's'} to ${folderCount} folder${folderCount === 1 ? '' : 's'} (${lastSkills.written} updated · ${lastSkills.unchanged} unchanged${lastSkills.removed ? ` · ${lastSkills.removed} removed` : ''})`;
+                    })()
+                  : configuredSkillsDirs.length > 0
+                    ? `Will sync company skills to ${configuredSkillsDirs.length} folder${configuredSkillsDirs.length === 1 ? '' : 's'} whenever Settings → Agents changes.`
+                    : 'Select at least one folder above to sync company skills.'
+                : 'Local disk sync is off. Connected MCP agents still read company skills live.'}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {bridge.setLocalSettings && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={skillsBusy || !skillsDir.trim()}
-                  onClick={async () => {
-                    setSkillsBusy(true);
-                    setSkillsNotice(null);
-                    try {
-                      const updated = await bridge.setLocalSettings!({ skillsDir: skillsDir.trim() });
-                      setLocalSettings(updated);
-                      setSkillsDir(updated.skillsDir);
-                      setSkillsNotice({ kind: 'ok', text: `Saved skills folder: ${updated.skillsDir}` });
-                    } catch (err) {
-                      setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
-                    } finally {
-                      setSkillsBusy(false);
-                    }
-                  }}
-                >
-                  Save
-                </button>
-              )}
-              {bridge.syncSkillsNow && (
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={skillsBusy}
-                  onClick={async () => {
-                    setSkillsBusy(true);
-                    setSkillsNotice(null);
-                    try {
-                      const res = await bridge.syncSkillsNow!({ db });
-                      setLastSkills(res);
-                      setSkillsNotice({
-                        kind: 'ok',
-                        text: `Synced ${res.skills.length} company skills into ${res.skillsDir}.`,
-                      });
-                    } catch (err) {
-                      setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
-                    } finally {
-                      setSkillsBusy(false);
-                    }
-                  }}
-                >
-                  <FolderSync className="size-4" />
-                  Sync skills now
-                </button>
-              )}
-            </div>
+            {bridge.syncSkillsNow && (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={skillsBusy || configuredSkillsDirs.length === 0}
+                onClick={async () => {
+                  setSkillsBusy(true);
+                  setSkillsNotice(null);
+                  try {
+                    const res = await bridge.syncSkillsNow!({ db });
+                    setLastSkills(res);
+                    const folderCount = (res.skillsDirs ?? [res.skillsDir]).length;
+                    setSkillsNotice({
+                      kind: 'ok',
+                      text: `Synced ${res.skills.length} skill${res.skills.length === 1 ? '' : 's'} to ${folderCount} folder${folderCount === 1 ? '' : 's'}.`,
+                    });
+                  } catch (err) {
+                    setSkillsNotice({ kind: 'error', text: err instanceof Error ? err.message : String(err) });
+                  } finally {
+                    setSkillsBusy(false);
+                  }
+                }}
+              >
+                <FolderSync className="size-4" />
+                Sync now
+              </button>
+            )}
           </div>
 
           {skillsNotice && (
