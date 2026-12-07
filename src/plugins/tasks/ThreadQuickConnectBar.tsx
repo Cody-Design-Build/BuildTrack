@@ -7,14 +7,14 @@ import {
   Clock,
   ExternalLink,
   FileText,
-  FolderPlus,
-  ListTodo,
   MoreHorizontal,
   Repeat,
   Reply,
   ShieldOff,
   X,
 } from 'lucide-react';
+import { ContactSheet, type SavedContactResult } from '../../components/ContactSheet';
+import { JobForm } from '../../components/Forms';
 import { PartyPicker } from '../../components/Party';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
@@ -112,8 +112,10 @@ export function ThreadQuickConnectBar({
   const [noteKind, setNoteKind] = useState<NoteKind>('email');
   const [noteTargetKey, setNoteTargetKey] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [jobCreateOpen, setJobCreateOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
+  const [contactCreateOpen, setContactCreateOpen] = useState(false);
 
   const [waitingOpen, setWaitingOpen] = useState(false);
   const [waitingSide, setWaitingSide] = useState<WaitingOn['side']>('party');
@@ -126,8 +128,10 @@ export function ThreadQuickConnectBar({
 
   useEffect(() => {
     setNoteOpen(false);
+    setJobCreateOpen(false);
     setTaskOpen(false);
     setProjectOpen(false);
+    setContactCreateOpen(false);
     setWaitingOpen(false);
     setFeedback(null);
     setActionError(null);
@@ -268,6 +272,28 @@ export function ThreadQuickConnectBar({
 
   const handleLinkRecord = async (collection: MailLinkCollection, recordId: string) => {
     await handleLinkRecords([{ collection, recordId }]);
+  };
+
+  const handleContactCreated = (result: SavedContactResult) => {
+    const toLink: { collection: MailLinkCollection; recordId: string }[] = [];
+    if (result.kind === 'person') {
+      toLink.push({ collection: 'people', recordId: result.personId });
+      if (result.accountId) {
+        toLink.push({ collection: 'accounts', recordId: result.accountId });
+      }
+    } else {
+      toLink.push({ collection: 'accounts', recordId: result.accountId });
+    }
+    if (result.jobId && !linkedJobIds.has(result.jobId)) {
+      toLink.push({ collection: 'jobs', recordId: result.jobId });
+    }
+    void handleLinkRecords(toLink);
+    dispatchTriageChanged();
+    setFeedback(
+      result.existed
+        ? `Linked ${result.label} to this thread.`
+        : `Added ${result.label} to CRM and linked to this thread.`,
+    );
   };
 
   const handleUnlinkRecord = async (collection: MailLinkCollection, recordId: string) => {
@@ -481,6 +507,14 @@ export function ThreadQuickConnectBar({
     return opts;
   }, [effectiveLinks, db]);
 
+  const selectedNoteTargetLabel = useMemo(() => {
+    if (!noteTargetKey.includes(':')) return null;
+    const idx = noteTargetKey.indexOf(':');
+    const collection = noteTargetKey.slice(0, idx) as MailLinkCollection;
+    const recordId = noteTargetKey.slice(idx + 1);
+    return resolveLinkMeta(db, collection, recordId).label;
+  }, [db, noteTargetKey]);
+
   return (
     <div className="flex flex-col gap-2.5">
       {/* Row 1: Subject + metadata + primary actions (Reply, Mark triaged, ... overflow, collapse) */}
@@ -646,7 +680,7 @@ export function ThreadQuickConnectBar({
         </div>
       </div>
 
-      {/* Collapsible details: People in thread, Linked in BuildTrack (4 slots), Actions row */}
+      {/* Collapsible details: People in thread, Links (4 slots), Actions row */}
       {detailsExpanded && (
         <div className="flex flex-col gap-2.5">
           {/* People in thread strip */}
@@ -659,7 +693,7 @@ export function ThreadQuickConnectBar({
             onFeedback={setFeedback}
           />
 
-          {/* Dedicated 4-slot Linked in BuildTrack panel */}
+          {/* Dedicated 4-slot Links panel */}
           <ThreadLinkPickers
             db={db}
             effectiveLinks={effectiveLinks}
@@ -667,42 +701,138 @@ export function ThreadQuickConnectBar({
             busy={busy}
             onLinkRecord={handleLinkRecord}
             onUnlinkRecord={handleUnlinkRecord}
+            onCreateJob={() => setJobCreateOpen(true)}
+            onCreateProject={() => setProjectOpen(true)}
+            onCreateTask={() => setTaskOpen(true)}
+            onCreateContact={() => setContactCreateOpen(true)}
           />
 
           {/* Actions row */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2.5 text-xs"
-              onClick={openLogNote}
+            <Popover
+              open={noteOpen}
+              onOpenChange={(o) => (o ? openLogNote() : setNoteOpen(false))}
             >
-              <FileText className="size-3.5" />
-              + Log note
-            </Button>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                >
+                  <FileText className="size-3.5" />
+                  Save note
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-96 max-w-[calc(100vw-2rem)] space-y-2.5 p-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Save note</div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                      {selectedNoteTargetLabel
+                        ? `Saves a shared team note onto ${selectedNoteTargetLabel}'s Notes tab.`
+                        : "Saves a shared team note onto the selected record's Notes tab."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close note form"
+                    onClick={() => setNoteOpen(false)}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
 
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2.5 text-xs"
-              onClick={() => setTaskOpen(true)}
-            >
-              <ListTodo className="size-3.5" />
-              + Create task
-            </Button>
+                {alreadyLoggedNote && (
+                  <div className="rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
+                    This email already has a logged note ({alreadyLoggedNote.date}). Deduplication
+                    will prevent saving a duplicate.
+                  </div>
+                )}
 
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2 text-xs"
-              onClick={() => setProjectOpen(true)}
-            >
-              <FolderPlus className="size-3.5" />
-              + Create project
-            </Button>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    aria-label="Target record"
+                    className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+                    value={noteTargetKey}
+                    onChange={(e) => setNoteTargetKey(e.target.value)}
+                  >
+                    <option value="">Choose record to log on…</option>
+                    {noteTargetOptions.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Note kind"
+                    className="b-input h-8 rounded-md border bg-card px-2 text-xs"
+                    value={noteKind}
+                    onChange={(e) => setNoteKind(e.target.value as NoteKind)}
+                  >
+                    {NOTE_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Textarea
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  rows={3}
+                  placeholder="Write a concise summary (not the raw email body)…"
+                  aria-label="Concise note summary"
+                />
+
+                {noteError && (
+                  <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                    {noteError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span
+                    className={
+                      noteBody.trim().length > MAX_HUMAN_NOTE_CHARS
+                        ? 'text-destructive'
+                        : undefined
+                    }
+                  >
+                    {noteBody.trim().length} / {MAX_HUMAN_NOTE_CHARS} chars
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() => setNoteOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 text-xs"
+                      disabled={
+                        !!alreadyLoggedNote ||
+                        !noteBody.trim() ||
+                        noteBody.trim().length > MAX_HUMAN_NOTE_CHARS
+                      }
+                      onClick={handleSaveNote}
+                    >
+                      Approve &amp; share
+                    </Button>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
 
             {linkedProject && (
               <Popover
@@ -813,110 +943,22 @@ export function ThreadQuickConnectBar({
         </div>
       )}
 
-      {/* Inline + Log note form */}
-      {noteOpen && (
-        <div className="space-y-2.5 rounded-lg border border-border bg-card p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">
-              Log summary note to BuildTrack
-            </span>
-            <button
-              type="button"
-              aria-label="Close note form"
-              onClick={() => setNoteOpen(false)}
-              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-
-          {alreadyLoggedNote && (
-            <div className="rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-xs text-muted-foreground">
-              This email already has a logged note ({alreadyLoggedNote.date}). Deduplication will
-              prevent saving a duplicate.
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <select
-              aria-label="Target record"
-              className="b-input h-8 rounded-md border bg-card px-2 text-xs"
-              value={noteTargetKey}
-              onChange={(e) => setNoteTargetKey(e.target.value)}
-            >
-              <option value="">Choose record to log on…</option>
-              {noteTargetOptions.map((o) => (
-                <option key={o.key} value={o.key}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Note kind"
-              className="b-input h-8 rounded-md border bg-card px-2 text-xs"
-              value={noteKind}
-              onChange={(e) => setNoteKind(e.target.value as NoteKind)}
-            >
-              {NOTE_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <Textarea
-            value={noteBody}
-            onChange={(e) => setNoteBody(e.target.value)}
-            rows={3}
-            placeholder="Write a concise summary (not the raw email body)…"
-            aria-label="Concise note summary"
-          />
-
-          {noteError && (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
-              {noteError}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span
-              className={
-                noteBody.trim().length > MAX_HUMAN_NOTE_CHARS ? 'text-destructive' : undefined
-              }
-            >
-              {noteBody.trim().length} / {MAX_HUMAN_NOTE_CHARS} chars
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-7 text-xs"
-                onClick={() => setNoteOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={
-                  !!alreadyLoggedNote ||
-                  !noteBody.trim() ||
-                  noteBody.trim().length > MAX_HUMAN_NOTE_CHARS
-                }
-                onClick={handleSaveNote}
-              >
-                Approve &amp; share
-              </Button>
-            </div>
-          </div>
-        </div>
+      {jobCreateOpen && (
+        <JobForm
+          presentation="sheet"
+          presetName={cleanSubjectForProjectName(thread.subject)}
+          presetCustomerId={taskPreset.presetPartyId}
+          onClose={() => setJobCreateOpen(false)}
+          onSaved={(jobId) => {
+            void handleLinkRecord('jobs', jobId);
+            setFeedback('Job created and linked to this thread.');
+          }}
+        />
       )}
 
       {taskOpen && (
         <TaskFormCore
+          presentation="sheet"
           presetName={taskPreset.presetName}
           presetJobId={taskPreset.presetJobId}
           presetProjectId={taskPreset.presetProjectId}
@@ -925,11 +967,16 @@ export function ThreadQuickConnectBar({
             setTaskOpen(false);
             dispatchTriageChanged();
           }}
+          onSaved={(taskId) => {
+            void handleLinkRecord('tasks', taskId);
+            setFeedback('Task created and linked to this thread.');
+          }}
         />
       )}
 
       {projectOpen && (
         <ProjectForm
+          presentation="sheet"
           presetName={cleanSubjectForProjectName(thread.subject)}
           presetJobId={taskPreset.presetJobId}
           presetPartyId={taskPreset.presetPartyId}
@@ -938,6 +985,15 @@ export function ThreadQuickConnectBar({
             void handleLinkRecord('projects', newProjectId);
             setFeedback('Project created and linked to this thread.');
           }}
+        />
+      )}
+
+      {contactCreateOpen && (
+        <ContactSheet
+          defaultKind="person"
+          presetJobId={primaryLinkedJobId}
+          onClose={() => setContactCreateOpen(false)}
+          onSaved={handleContactCreated}
         />
       )}
     </div>

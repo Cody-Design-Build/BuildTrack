@@ -53,12 +53,28 @@ function RoleInput({ value, onChange, options, listId, placeholder }: { value: s
   );
 }
 
-export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onClose: () => void; job?: Job; defaultStatus?: JobStatus; presetCustomerId?: string }) {
+export function JobForm({
+  onClose,
+  job,
+  defaultStatus,
+  presetName,
+  presetCustomerId,
+  presentation,
+  onSaved,
+}: {
+  onClose: () => void;
+  job?: Job;
+  defaultStatus?: JobStatus;
+  presetName?: string;
+  presetCustomerId?: string;
+  presentation?: 'modal' | 'sheet';
+  onSaved?: (id: string) => void;
+}) {
   const { db, update } = useStore();
   const L = useLookups();
-  const currentCustomer = job ? L.customers(job.id)[0]?.id ?? '' : presetCustomerId ?? '';
-  const [name, setName] = useState(job?.name ?? '');
-  const [customerId, setCustomerId] = useState(currentCustomer);
+  const currentCustomer = job ? L.customers(job.id)[0]?.id ?? '' : '';
+  const [name, setName] = useState(job?.name ?? presetName ?? '');
+  const [customerId, setCustomerId] = useState(job ? currentCustomer : presetCustomerId ?? '');
   const [pendingPerson, setPendingPerson] = useState<Person | null>(null);
   const [address, setAddress] = useState(job?.address ?? '');
   const [status, setStatus] = useState<JobStatus>(job?.status ?? defaultStatus ?? 'Lead');
@@ -69,16 +85,17 @@ export function JobForm({ onClose, job, defaultStatus, presetCustomerId }: { onC
 
   const save = () => {
     if (why) return;
+    const next = buildJob({ name, address, status, total: Number(total) || 0, start, end }, job);
     update((d) => {
-      const next = buildJob({ name, address, status, total: Number(total) || 0, start, end }, job);
       const withPerson = pendingPerson && pendingPerson.id === customerId ? putPerson(d, pendingPerson) : d;
       return setJobCustomer(putJob(withPerson, next), next.id, customerId, currentCustomer);
     });
+    onSaved?.(next.id);
     onClose();
   };
 
   return (
-    <Modal title={job ? 'Edit Job' : 'New Job'} onClose={onClose}>
+    <Modal title={job ? 'Edit Job' : 'New Job'} onClose={onClose} presentation={presentation}>
       <Field label="Job name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 12 Main St - Kitchen" autoFocus />
       </Field>

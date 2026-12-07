@@ -6,6 +6,7 @@ import { Ellipsis } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 
 /** Page title block with breadcrumb and action buttons (which fold into a menu on phones). */
 export function PageHeaderView({ crumb, title, actions, home }: { crumb: ReactNode; title: string; actions?: ReactNode; home?: boolean }) {
@@ -62,8 +63,38 @@ export function PageView({ header, bar, narrow, plain, className, after, childre
   );
 }
 
-/** A dialog with a title, for BuildTrack's forms. */
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+/** A dialog or right-hand slide-over sheet with a title, for BuildTrack's forms. */
+export function Modal({
+  title,
+  onClose,
+  children,
+  wide,
+  presentation = 'modal',
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  presentation?: 'modal' | 'sheet';
+}) {
+  if (presentation === 'sheet') {
+    return (
+      <Sheet open onOpenChange={(o) => !o && onClose()}>
+        <SheetContent
+          side="right"
+          className={cn(
+            'flex w-full flex-col gap-0 overflow-y-auto p-0 [&>button:last-child]:z-20',
+            wide ? 'sm:max-w-2xl' : 'sm:max-w-lg',
+          )}
+        >
+          <SheetHeader className="sticky top-0 z-10 border-b bg-background/95 px-6 py-4 pr-12 backdrop-blur">
+            <SheetTitle>{title}</SheetTitle>
+          </SheetHeader>
+          <div className="flex flex-col gap-4 px-6 py-5">{children}</div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className={cn('max-h-[calc(100svh-2rem)] gap-0 overflow-y-auto p-0 [&>button:last-child]:z-20', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>

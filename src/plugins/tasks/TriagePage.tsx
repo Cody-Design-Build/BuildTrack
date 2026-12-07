@@ -5,7 +5,6 @@ import {
   Briefcase,
   Building2,
   FolderKanban,
-  Inbox,
   Laptop,
   RefreshCw,
   Settings,
@@ -627,16 +626,6 @@ function DesktopTriageWorkspace() {
             >
               <RefreshCw className={isMailSyncing ? 'size-3.5 animate-spin' : 'size-3.5'} />
               {isMailSyncing ? 'Syncing…' : 'Sync mail'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={loading}
-              onClick={() => void loadData()}
-            >
-              <Inbox className="size-3.5" />
-              Reload
             </Button>
           </>
         }

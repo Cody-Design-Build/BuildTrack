@@ -36,6 +36,7 @@ export function ProjectForm({
   presetName,
   presetJobId,
   presetPartyId,
+  presentation,
   onSaved,
   onDeleted,
 }: {
@@ -44,6 +45,7 @@ export function ProjectForm({
   presetName?: string;
   presetJobId?: string;
   presetPartyId?: string;
+  presentation?: 'modal' | 'sheet';
   onSaved?: (id: string) => void;
   onDeleted?: () => void;
 }) {
@@ -112,7 +114,7 @@ export function ProjectForm({
   };
 
   return (
-    <Modal title={project ? 'Edit Project' : 'New Project'} onClose={onClose}>
+    <Modal title={project ? 'Edit Project' : 'New Project'} onClose={onClose} presentation={presentation}>
       <Field label="Project name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Replace Siding and Windows" autoFocus />
       </Field>

@@ -21,6 +21,8 @@ export interface TaskFormCoreProps {
   presetPartyId?: string;
   presetJobId?: string;
   presetProjectId?: string;
+  presentation?: 'modal' | 'sheet';
+  onSaved?: (id: string) => void;
   extraAction?: ReactNode;
 }
 
@@ -31,6 +33,8 @@ export function TaskFormCore({
   presetPartyId,
   presetJobId,
   presetProjectId,
+  presentation,
+  onSaved,
   extraAction,
 }: TaskFormCoreProps) {
   const { db, update } = useStoreOf<TasksDb>();
@@ -124,29 +128,26 @@ export function TaskFormCore({
 
   const save = () => {
     if (why) return;
-    update((d) =>
-      putTask(
-        d,
-        buildTask(
-          {
-            name,
-            partyId,
-            jobId,
-            projectId,
-            due,
-            type,
-            assignees,
-            waitingOnParty: effectiveWaiting,
-          },
-          task,
-        ),
-      ),
+    const next = buildTask(
+      {
+        name,
+        partyId,
+        jobId,
+        projectId,
+        due,
+        type,
+        assignees,
+        waitingOnParty: effectiveWaiting,
+      },
+      task,
     );
+    update((d) => putTask(d, next));
+    onSaved?.(next.id);
     onClose();
   };
 
   return (
-    <Modal title={task ? 'Edit Task' : 'New Task'} onClose={onClose}>
+    <Modal title={task ? 'Edit Task' : 'New Task'} onClose={onClose} presentation={presentation}>
       {extraAction && <div className="flex items-center justify-end -mt-1">{extraAction}</div>}
       <Field label="What needs doing?">
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
