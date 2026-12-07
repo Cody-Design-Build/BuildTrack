@@ -1,6 +1,15 @@
 // Tests the pure, idempotent Desktop triage execution reducer (src/plugins/tasks/triage-exec.ts).
 // Run with `node scripts/agent-test.mjs scripts/triage-ui.test.ts`.
 import { NOTABLE, seed } from '../src/seed';
+import {
+  COMMON_TRADES,
+  buildTeamMember,
+  putTeamMember,
+  whyNotTeamMember,
+  withTeamMember,
+} from '../src/contacts';
+import { meOf } from '../src/model';
+import { setSignedInAccount } from '../src/session';
 import { putNote } from '../src/core/notes/notes';
 import type { LocalMailMessage, LocalMailThread, LocalTriageItem } from '../src/desktop';
 import type { RecordRef } from '../src/core/notes/types';
@@ -995,6 +1004,102 @@ function makeItem(overrides: Partial<LocalTriageItem> & Pick<LocalTriageItem, 'k
       cleanedLong.length === 80 &&
       cleanedLong === 'A'.repeat(80) &&
       emptySubj === '',
+  );
+}
+
+// ── Team member helpers, email normalization, and seamless login binding ────────────────────
+{
+  const db = seedDb();
+
+  check(
+    'COMMON_TRADES includes expected construction specialties',
+    COMMON_TRADES.includes('Wallpaper') &&
+      COMMON_TRADES.includes('Architecture') &&
+      COMMON_TRADES.includes('Plumbing') &&
+      COMMON_TRADES.length >= 20,
+  );
+
+  const created = buildTeamMember({
+    name: '  Sam Rivera  ',
+    email: '  Sam@CodyDesignBuild.com  ',
+    title: '  Project Manager ',
+    phone: '  (415) 555-0199 ',
+  });
+  check(
+    'buildTeamMember trims fields, computes initials & color, and omits empty optional fields',
+    created.name === 'Sam Rivera' &&
+      created.initials === 'SR' &&
+      created.email === 'Sam@CodyDesignBuild.com' &&
+      created.title === 'Project Manager' &&
+      created.phone === '(415) 555-0199' &&
+      Boolean(created.color) &&
+      created.id.startsWith('t'),
+  );
+
+  const minimal = buildTeamMember({ name: 'Taylor Lee', email: '   ', title: '', phone: '' });
+  check(
+    'buildTeamMember omits blank optional email/title/phone keys',
+    !('email' in minimal) && !('title' in minimal) && !('phone' in minimal) && minimal.initials === 'TL',
+  );
+
+  const withSam = putTeamMember(db, created);
+  check(
+    'putTeamMember appends new member immutably',
+    withSam.team.length === db.team.length + 1 &&
+      withSam.team.some((t) => t.id === created.id) &&
+      !db.team.some((t) => t.id === created.id),
+  );
+
+  // Validation: required name, invalid email, case-insensitive duplicate email, edit without self-conflict
+  check(
+    'whyNotTeamMember enforces name, email format, case-insensitive uniqueness, and allows editing self',
+    Boolean(whyNotTeamMember(withSam, { name: '   ' })) &&
+      Boolean(whyNotTeamMember(withSam, { name: 'Alex', email: 'not-an-email' })) &&
+      Boolean(whyNotTeamMember(withSam, { name: 'Other Sam', email: '  SAM@codydesignbuild.com ' })) &&
+      whyNotTeamMember(withSam, { name: 'Sam Rivera', email: 'sam@codydesignbuild.com' }, created.id) === '' &&
+      whyNotTeamMember(withSam, { name: 'No Email Staff', email: '' }) === '',
+  );
+
+  // Edit existing member updates in place and recomputes initials when name changes
+  const edited = buildTeamMember(
+    { name: 'Samuel Ortiz', email: 'sam@codydesignbuild.com', title: 'Lead PM', phone: '' },
+    created,
+  );
+  const afterEdit = putTeamMember(withSam, edited);
+  check(
+    'buildTeamMember + putTeamMember edits existing member in place, clears emptied optional fields, and updates initials on rename',
+    afterEdit.team.length === withSam.team.length &&
+      edited.id === created.id &&
+      edited.color === created.color &&
+      edited.initials === 'SO' &&
+      edited.title === 'Lead PM' &&
+      !('phone' in edited),
+  );
+
+  // withTeamMember binds seamlessly on first sign-in with zero duplicate (trimmed & case-insensitive)
+  const afterSignInExisting = withTeamMember(withSam, {
+    email: '  sam@CODYDESIGNBUILD.COM ',
+    name: 'Sam Rivera',
+  });
+  const afterSignInNew = withTeamMember(withSam, {
+    email: '  new.hire@codydesignbuild.com ',
+    name: 'Morgan Vance',
+  });
+  check(
+    'withTeamMember skips duplicate on case/whitespace-insensitive email match and appends new accounts',
+    afterSignInExisting === withSam &&
+      afterSignInExisting.team.length === withSam.team.length &&
+      afterSignInNew.team.length === withSam.team.length + 1 &&
+      afterSignInNew.team.some((t) => t.email === 'new.hire@codydesignbuild.com'),
+  );
+
+  // meOf resolves pre-added teammate case-insensitively with whitespace trimming
+  setSignedInAccount({ email: '  sam@codydesignbuild.com ', name: 'Sam Rivera' });
+  const resolvedMe = meOf(withSam);
+  setSignedInAccount(null);
+  check(
+    'meOf matches pre-added teammate by trimmed lowercase email',
+    resolvedMe?.id === created.id,
   );
 }
 

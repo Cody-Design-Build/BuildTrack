@@ -94,7 +94,8 @@ export const pct = (n: number) => (Number.isFinite(n) ? `${Math.round(n * 10) / 
 export function meOf(db: Db): TeamMember | undefined {
   const account = signedInAccount();
   if (!account) return db.team[0];
-  return db.team.find((t) => t.email?.toLowerCase() === account.email);
+  const email = account.email.trim().toLowerCase();
+  return db.team.find((t) => t.email?.trim().toLowerCase() === email);
 }
 
 export function sameDayLabel(iso: string, now = new Date()) {
