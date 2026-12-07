@@ -1,7 +1,8 @@
 // The status corner in the top bar: which version is running, whether the shared
 // data is connected, and whether a newer web build or Local Companion release is available.
 import { useEffect, useState } from 'react';
-import { Download, Globe, Laptop, Loader2, RefreshCw } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Download, Globe, Laptop, Loader2, RefreshCw, Settings } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
 import { type DesktopBridge, type DesktopUpdateState } from '../desktop';
@@ -96,7 +97,7 @@ export function StatusCorner() {
   const desktopUpdate = useDesktopUpdateState(bridge);
   const hasDesktopUpdater = Boolean(bridge?.checkDesktopUpdate && bridge?.installDesktopUpdate);
   const mailProgress = useMailSyncProgress();
-  const modeLabel = companionConnected ? 'Local companion' : 'Web';
+  const modeLabel = companionConnected ? 'Connected on this computer' : 'Browser only';
   const mailSyncPillLabel =
     companionConnected && mailProgress.active
       ? mailProgress.total > 0
@@ -164,6 +165,7 @@ export function StatusCorner() {
           >
             <span className={cn('size-2 rounded-full', DOT[status])} />
             <span
+              title={modeLabel}
               className={cn(
                 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums',
                 companionConnected ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
@@ -174,11 +176,10 @@ export function StatusCorner() {
                   <Loader2 className="size-3 animate-spin" />
                   <span className="hidden sm:inline">{mailSyncPillLabel}</span>
                 </>
+              ) : companionConnected ? (
+                <Laptop className="size-3" />
               ) : (
-                <>
-                  {companionConnected ? <Laptop className="size-3" /> : <Globe className="size-3" />}
-                  <span className="hidden sm:inline">{modeLabel}</span>
-                </>
+                <Globe className="size-3" />
               )}
             </span>
             <span className="hidden font-mono sm:inline">v{displayVersion}</span>
@@ -275,9 +276,16 @@ export function StatusCorner() {
                     ) : (
                       <RefreshCw className="size-3" />
                     )}
-                    {desktopUpdate?.phase === 'checking' ? 'Checking…' : 'Check for Companion update'}
+                    {desktopUpdate?.phase === 'checking' ? 'Checking…' : 'Check for updates'}
                   </button>
                 )}
+                <Link
+                  to="/settings?section=companion"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  <Settings className="size-3" />
+                  Settings
+                </Link>
               </div>
             </div>
           ) : companionConnected ? (

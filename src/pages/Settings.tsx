@@ -25,7 +25,7 @@ const PAGES: SettingsPage[] = [
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'plugins', label: 'Plugins', icon: Puzzle, order: 40, component: PluginSettings },
   { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
-  { id: 'desktop', label: 'Local Companion', icon: Monitor, order: 55, component: DesktopSettings },
+  { id: 'companion', label: 'Local Companion', icon: Monitor, order: 55, component: DesktopSettings },
   { id: 'data', label: 'Data', icon: Database, order: 60, component: DataSettings },
 ];
 
@@ -33,7 +33,9 @@ export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const extra = useSlot('settingsPages');
   const pages = useMemo(() => [...PAGES, ...extra].sort((a, b) => a.order - b.order), [extra]);
-  const page = pages.find((s) => s.id === params.get('section')) ?? PAGES[0];
+  const rawSection = params.get('section');
+  const sectionId = rawSection === 'desktop' ? 'companion' : rawSection;
+  const page = pages.find((s) => s.id === sectionId) ?? PAGES[0];
   const Page = page.component;
   return (
     <div className="page scroll">
