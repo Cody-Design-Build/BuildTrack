@@ -4,12 +4,24 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. desktop-v1.0.0). Leave empty for desktop-v<run_number>."
+        description: "Release tag (e.g. desktop-v1.5.4). Leave empty to auto-bump patch from latest desktop-v* tag."
         required: false
         type: string
   push:
-    tags:
-      - "desktop-v*"
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - "src/desktop.ts"
+      - "src/companion.ts"
+      - "src/mirror/**"
+      - "src/core/mail-state-sync.ts"
+      - "src/agent/**"
+      - "src/skills.ts"
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -18,8 +30,58 @@ jobs:
   bundles:
     name: Build Local Companion JS bundle
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve release tag & version
+        id: version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const { execFileSync } = require("child_process");
+            const fs = require("fs");
+
+            const parseSemver = (raw) => {
+              const m = String(raw || "").trim().match(/^desktop-v(\d+)\.(\d+)\.(\d+)$/);
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+            };
+
+            let tag = (process.env.INPUT_TAG || "").trim();
+            if (!tag && (process.env.REF || "").startsWith("refs/tags/desktop-v")) {
+              tag = (process.env.REF_NAME || "").trim();
+            }
+            if (!tag) {
+              const tags = execFileSync("git", ["tag", "-l", "desktop-v*"], { encoding: "utf8" })
+                .split(/\r?\n/)
+                .map((t) => ({ tag: t.trim(), parts: parseSemver(t) }))
+                .filter((x) => x.parts);
+              tags.sort((a, b) =>
+                a.parts[0] - b.parts[0] ||
+                a.parts[1] - b.parts[1] ||
+                a.parts[2] - b.parts[2]
+              );
+              const latest = tags[tags.length - 1];
+              if (latest) {
+                const [maj, min, pat] = latest.parts;
+                tag = `desktop-v${maj}.${min}.${pat + 1}`;
+              } else {
+                const pkg = JSON.parse(fs.readFileSync("desktop/package.json", "utf8"));
+                tag = `desktop-v${pkg.version}`;
+              }
+            }
+
+            const semverMatch = tag.match(/^(?:desktop-)?v?(\d+\.\d+\.\d+)$/i);
+            const version = semverMatch ? semverMatch[1] : JSON.parse(fs.readFileSync("desktop/package.json", "utf8")).version;
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\nversion=${version}\n`);
+            console.log(`Resolved Companion release: tag=${tag}, version=${version}`);
+          '
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -68,17 +130,14 @@ jobs:
       - name: Stamp desktop version from release tag
         working-directory: desktop
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
+          RELEASE_VERSION: ${{ needs.bundles.outputs.version }}
         run: |
           node -e '
             const fs = require("fs");
-            const rawTag = (process.env.INPUT_TAG || (process.env.REF_NAME && process.env.REF_NAME.startsWith("desktop-v") ? process.env.REF_NAME : "") || "").trim();
-            const m = rawTag.match(/^(?:desktop-)?v?(\d+\.\d+\.\d+)$/i);
+            const version = (process.env.RELEASE_VERSION || "").trim();
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            if (m) {
-              pkg.version = m[1];
+            if (/^\d+\.\d+\.\d+$/.test(version)) {
+              pkg.version = version;
               fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
               console.log("Stamped desktop/package.json version:", pkg.version);
             } else {
@@ -104,7 +163,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [bundles, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -113,22 +172,12 @@ jobs:
           merge-multiple: true
       - name: List release assets
         run: ls -lh release-artifacts
-      - name: Resolve release tag
-        id: tag
-        shell: bash
-        run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            echo "name=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=desktop-v${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          fi
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: BuildTrack Local Companion (${{ steps.tag.outputs.name }})
+          tag_name: ${{ needs.bundles.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: BuildTrack Local Companion (${{ needs.bundles.outputs.tag }})
           generate_release_notes: true
           make_latest: true
           files: |
