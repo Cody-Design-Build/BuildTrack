@@ -9,6 +9,7 @@ import { dataAt, dataSources } from '../core/documents/data';
 import { mergeFields } from '../core/documents/merge';
 import type { PartSpec } from '../core/documents/package';
 import { activeLayouts } from '../core/documents/layout-check';
+import { buildOperationsPulse } from '../core/action-brief';
 import { defineTool, findJob, type AgentContext, type AgentTool } from './sdk';
 
 /** Lists every company has, whatever plugins are on. */
@@ -45,6 +46,33 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         jobs: db.jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, start: j.start, end: j.end })),
         skills: agentSkills(db, plugins).map((s) => ({ name: s.name, description: s.description })),
       }),
+    }),
+
+    defineTool({
+      name: 'operations_pulse',
+      title: 'Operations pulse',
+      description: 'Cross-plugin prioritized action brief across active BuildTrack modules: urgent blockers, waiting-on-us items, stale waiting-on-others follow-ups, overdue/upcoming tasks, schedule slips, overdue/upcoming invoices, unsigned proposals, draft/overdue vendor bills, procurement risks, and a per-job roll-up.',
+      input: z.object({
+        jobId: z.string().optional().describe('Limit the pulse to one job'),
+        mineOnly: z.boolean().default(false).describe('Only return items assigned to or owned by you'),
+        staleDays: z.number().int().min(1).max(60).default(5).describe('Days before a waiting item or unsigned proposal is flagged stale'),
+        horizonDays: z.number().int().min(1).max(60).default(7).describe('Days ahead to look for upcoming tasks, schedule starts, invoices, and procurement needs'),
+      }),
+      run: ({ db, plugins, user }, { jobId, mineOnly, staleDays, horizonDays }) => {
+        if (jobId) findJob(db, jobId);
+        const email = user.email?.trim().toLowerCase();
+        const name = user.name?.trim().toLowerCase();
+        const member =
+          (email ? db.team.find((t) => t.email?.trim().toLowerCase() === email) : undefined) ??
+          (name ? db.team.find((t) => t.name.trim().toLowerCase() === name) : undefined);
+        return buildOperationsPulse(db, plugins, {
+          ...(jobId ? { jobId } : {}),
+          mineOnly,
+          staleDays,
+          horizonDays,
+          ...(member ? { actingUserId: member.id } : {}),
+        });
+      },
     }),
 
     defineTool({

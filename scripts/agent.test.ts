@@ -153,13 +153,43 @@ const client = await connect(store);
 const tools = (await client.listTools()).tools;
 const names = tools.map((t) => t.name);
 console.log(`  tools: ${names.join(', ')}`);
-for (const n of ['company_overview', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
+for (const n of ['company_overview', 'operations_pulse', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
 check(tools.find((t) => t.name === 'job_costs')?.annotations?.readOnlyHint === true, 'read tools are marked read-only');
+check(tools.find((t) => t.name === 'operations_pulse')?.annotations?.readOnlyHint === true, 'operations_pulse is marked read-only');
 check(tools.find((t) => t.name === 'save_skill')?.annotations?.readOnlyHint === false, 'save_skill is not marked read-only');
 
 const overview = await call(client, 'company_overview');
 check(overview.data?.company === 'Acme Design Build Co.', 'company_overview names the company');
 const job = store.db.jobs.find((j) => store.db.budgets.some((b) => b.jobId === j.id && b.status === 'Approved'))!;
+
+const pulse = await call(client, 'operations_pulse');
+check(
+  !pulse.error &&
+    typeof pulse.data?.today === 'string' &&
+    Array.isArray(pulse.data?.needsAction) &&
+    Array.isArray(pulse.data?.waitingOnOthers) &&
+    Array.isArray(pulse.data?.byJob) &&
+    pulse.data.summary?.totalActions === pulse.data.needsAction.length &&
+    pulse.data.activePlugins.includes('buildtrack.tasks') &&
+    pulse.data.activePlugins.includes('buildtrack.procurement'),
+  'operations_pulse returns structured cross-plugin brief with active plugins',
+);
+const jobPulse = await call(client, 'operations_pulse', { jobId: job.id });
+check(
+  !jobPulse.error &&
+    jobPulse.data.byJob.length === 1 &&
+    jobPulse.data.byJob[0].jobId === job.id &&
+    jobPulse.data.needsAction.every((i: { jobId?: string }) => i.jobId === job.id),
+  'operations_pulse filters cleanly by jobId',
+);
+const minePulse = await call(client, 'operations_pulse', { mineOnly: true });
+check(
+  !minePulse.error &&
+    minePulse.data.needsAction.every((i: { assignedToMe: boolean }) => i.assignedToMe) &&
+    minePulse.data.waitingOnOthers.every((i: { assignedToMe: boolean }) => i.assignedToMe),
+  'operations_pulse mineOnly filters to the acting user',
+);
+check((await call(client, 'operations_pulse', { jobId: 'nope' })).error.includes('No job'), 'operations_pulse refuses an unknown jobId');
 
 const costs = await call(client, 'job_costs', { jobId: job.id });
 check(costs.data?.costCodes?.length > 0 && typeof costs.data.totals.projectedProfit === 'number', `job_costs works out ${job.name}`);
@@ -196,6 +226,9 @@ const listing = await skills.list();
 const skillNames = listing.skills.map((s) => s.frontmatter?.name);
 console.log(`  skills: ${skillNames.join(', ')}`);
 check(skillNames.includes('buildtrack-basics') && skillNames.includes('job-costing'), 'serves BuildTrack and plugin skills');
+check(skillNames.includes('operations-radar'), 'serves the built-in operations-radar skill');
+const radarSkill = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'operations-radar')!);
+check(radarSkill.body?.includes('operations_pulse') && radarSkill.body?.includes('mail_unfiled'), 'operations-radar skill reads back verified');
 check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (the history plugin is always on)');
 const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
 check(file.body?.includes('Variance'), 'a skill reads back verified');
@@ -239,12 +272,36 @@ store.db = { ...store.db, plugins: { off: ['buildtrack.tasks'], roles: {} } };
 const noTasks = await connect(store);
 const noTasksNames = (await noTasks.listTools()).tools.map((t) => t.name);
 check(!noTasksNames.includes('create_task') && (await call(noTasks, 'list_records', { collection: 'tasks' })).error !== '', 'Tasks off: its tools are gone and its records hidden');
+const noTasksPulse = await call(noTasks, 'operations_pulse');
+check(
+  !noTasksPulse.error &&
+    !noTasksPulse.data.activePlugins.includes('buildtrack.tasks') &&
+    !noTasksPulse.data.needsAction.some((i: { category: string }) => i.category.startsWith('project_') || i.category.startsWith('task_')) &&
+    !noTasksPulse.data.waitingOnOthers.some((i: { kind: string }) => i.kind === 'project' || i.kind === 'task'),
+  'Tasks off: operations_pulse omits task and project items',
+);
+store.db = { ...store.db, plugins: { off: ['buildtrack.procurement'], roles: {} } };
+const noProcPulse = await call(await connect(store), 'operations_pulse');
+check(
+  !noProcPulse.error &&
+    !noProcPulse.data.activePlugins.includes('buildtrack.procurement') &&
+    !noProcPulse.data.needsAction.some((i: { category: string }) => i.category === 'procurement_risk'),
+  'Procurement off: operations_pulse omits procurement items',
+);
 store.db = { ...store.db, plugins: { off: ['buildtrack.schedule'], roles: {} } };
 const noSchedule = await call(await connect(store), 'document_data', { jobId: job.id });
 check(noSchedule.data && !noSchedule.data.sources.some((s: { id: string }) => s.id === 'schedule_milestones'), 'Schedule off: document_data no longer offers schedule_milestones');
 store.db = { ...store.db, plugins: { off: ['buildtrack.budgets'], roles: {} } };
-const noBudgets = (await (await connect(store)).listTools()).tools.map((t) => t.name);
+const noBudgetsClient = await connect(store);
+const noBudgets = (await noBudgetsClient.listTools()).tools.map((t) => t.name);
 check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it) loses its tools too');
+const noBudgetsPulse = await call(noBudgetsClient, 'operations_pulse');
+check(
+  !noBudgetsPulse.error &&
+    !noBudgetsPulse.data.needsAction.some((i: { category: string }) => i.category === 'proposal_unsigned' || i.category.startsWith('invoice_')) &&
+    !noBudgetsPulse.data.waitingOnOthers.some((i: { kind: string }) => i.kind === 'proposal'),
+  'Budgets off: operations_pulse omits proposals and dependent invoices',
+);
 
 // ── Changing data ──────────────────────────────────────────────────────────────────────────
 {
