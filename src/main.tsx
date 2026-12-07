@@ -9,6 +9,7 @@ import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import AgentCode from './pages/AgentCode';
 import DesktopDownload from './pages/DesktopDownload';
+import { LocalFilesPage } from './pages/local-files/LocalFilesPage';
 import '@fontsource-variable/inter';
 import './index.css';
 import '@fontsource-variable/jetbrains-mono';
@@ -81,6 +82,7 @@ function AppRoutes() {
       {plugins.flatMap((p) => p.routes ?? []).map(({ path, component: Page }) => (
         <Route key={path} path={path} element={<Page />} />
       ))}
+      <Route path="/local-files" element={<LocalFilesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/oauth/consent" element={<AgentConsent />} />
       <Route path="/profile" element={<Placeholder title="Profile" text="Your name, photo and notification preferences." />} />

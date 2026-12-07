@@ -224,7 +224,7 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
   const plugins = usePlugins();
   const desktopConnected = useIsDesktop();
   const hasLocalEmail = desktopConnected && plugins.some((p) => p.id === 'buildtrack.tasks');
-  const hasLocalFiles = desktopConnected && plugins.some((p) => p.id === 'buildtrack.files');
+  const hasLocalFiles = desktopConnected;
   const showLocalSection = hasLocalEmail || hasLocalFiles;
   const pendingTriageCount = useDesktopPendingTriage(hasLocalEmail);
   const mailProgress = useMailSyncProgress();
