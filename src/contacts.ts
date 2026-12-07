@@ -1,8 +1,36 @@
 // People and accounts: built, checked and saved the same way by the contact forms
 // (src/components/Forms.tsx) and agents' tools (src/plugins/contacts/tools.ts). Kernel code, like
 // the forms, because several plugins open them. Pure: no React or browser, so the agent server runs it.
-import { PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Membership, type PaymentMethod, type Person, type TaxIdType } from './data';
-import { colorFor, uid } from './model';
+import { PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Membership, type PaymentMethod, type Person, type TaxIdType, type TeamMember } from './data';
+import { colorFor, initials, uid } from './model';
+
+/** Common construction specialties / trades offered in contact forms. */
+export const COMMON_TRADES = [
+  'Architecture',
+  'Cabinetry',
+  'Carpentry',
+  'Concrete',
+  'Countertops',
+  'Demolition',
+  'Doors & Windows',
+  'Drywall',
+  'Electrical',
+  'Flooring',
+  'Framing',
+  'Glass & Glazing',
+  'HVAC',
+  'Interior Design',
+  'Landscaping',
+  'Masonry & Stone',
+  'Millwork',
+  'Painting',
+  'Permit Expediting',
+  'Plumbing',
+  'Roofing',
+  'Structural Engineering',
+  'Tile',
+  'Wallpaper',
+] as const;
 
 /** Colours new accounts take in turn. */
 export const ACCOUNT_COLORS = ['#0284c7', '#d97706', '#16a34a', '#c026d3', '#e11d48', '#ea580c', '#7c3aed', '#0d9488'];
@@ -161,4 +189,67 @@ export function putPerson(d: Db, p: Person, join?: { accountId: string; title?: 
   if (!isNew || !join?.accountId) return { ...d, people };
   const m: Membership = { id: uid('m'), personId: p.id, accountId: join.accountId, title: (join.title ?? '').trim(), primary: !d.memberships.some((x) => x.accountId === join.accountId) };
   return { ...d, people, memberships: [...d.memberships, m] };
+}
+
+export interface TeamMemberFields {
+  name: string;
+  email?: string;
+  title?: string;
+  phone?: string;
+  initials?: string;
+  color?: string;
+}
+
+/** A new team member (`existing` left out) or `existing` with these changes, tidied. */
+export function buildTeamMember(f: TeamMemberFields, existing?: TeamMember): TeamMember {
+  const name = f.name.trim();
+  const email = cleanOptionalText(f.email, existing?.email);
+  const title = cleanOptionalText(f.title, existing?.title);
+  const phone = cleanOptionalText(f.phone, existing?.phone);
+  const suppliedInitials = f.initials?.trim();
+  const memberInitials = suppliedInitials
+    ? suppliedInitials
+    : existing && existing.name.trim() === name
+      ? existing.initials
+      : initials(name);
+  const next: TeamMember = {
+    id: existing?.id ?? uid('t'),
+    name,
+    initials: memberInitials,
+    color: f.color?.trim() || existing?.color || colorFor(name),
+  };
+  if (email !== undefined) next.email = email;
+  if (title !== undefined) next.title = title;
+  if (phone !== undefined) next.phone = phone;
+  return next;
+}
+
+/** Why a team member can't be saved ('' when it can): needs a name, valid email if given, and unique email. */
+export function whyNotTeamMember(db: Db, f: Pick<TeamMemberFields, 'name' | 'email'>, id?: string): string {
+  if (!f.name.trim()) return 'A team member needs a name.';
+  const email = (f.email ?? '').trim().toLowerCase();
+  if (email) {
+    if (!email.includes('@')) return 'Enter a valid email address.';
+    const dup = db.team.find((t) => t.id !== id && t.email?.trim().toLowerCase() === email);
+    if (dup) return `There's already a team member called "${dup.name}" with this email.`;
+  }
+  return '';
+}
+
+/** Adds the team member, or saves them over the one with their id. */
+export const putTeamMember = (d: Db, member: TeamMember): Db => ({
+  ...d,
+  team: d.team.some((t) => t.id === member.id)
+    ? d.team.map((t) => (t.id === member.id ? member : t))
+    : [...d.team, member],
+});
+
+/** A team member for an account signing in for the first time, if the team doesn't have one. */
+export function withTeamMember(db: Db, account: { email: string; name: string } | null): Db {
+  if (!account) return db;
+  const email = account.email.trim().toLowerCase();
+  if (db.team.some((t) => t.email?.trim().toLowerCase() === email)) return db;
+  const name = account.name.trim();
+  const member: TeamMember = { id: uid('t'), name, initials: initials(name), color: colorFor(name), email };
+  return { ...db, team: [...db.team, member] };
 }

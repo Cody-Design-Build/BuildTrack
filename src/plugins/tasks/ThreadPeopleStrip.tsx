@@ -10,18 +10,16 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { buildPerson, putPerson } from '../../contacts';
+import { ContactCreatorModal, type CreatedContactResult } from '../../components/ContactCreatorModal';
 import { JOB_ROLES, type Job, type JobLink } from '../../data';
 import type { MailLinkCollection } from '../../desktop';
 import { putJobLink, whyNotJobLink } from '../../jobs';
 import { useStoreOf } from '../../store';
 import { jobHref } from '../../urls';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   dispatchTriageChanged,
-  extractEmailAddress,
   splitNameFromEmail,
   type ThreadParticipantSummary,
 } from './triage-helpers';
@@ -81,10 +79,6 @@ function JobSelectOptions({
 function UnknownParticipantChip({
   participant,
   db,
-  activeJobs,
-  completedJobs,
-  sortedAccounts,
-  roleOptions,
   linkedJobId,
   linkedJobIds,
   busy,
@@ -93,238 +87,80 @@ function UnknownParticipantChip({
 }: {
   participant: ThreadParticipantSummary;
   db: TasksDb;
-  activeJobs: readonly Job[];
-  completedJobs: readonly Job[];
-  sortedAccounts: readonly { id: string; name: string }[];
-  roleOptions: readonly string[];
   linkedJobId?: string;
   linkedJobIds: ReadonlySet<string>;
   busy: boolean;
   onLinkRecords: ThreadPeopleStripProps['onLinkRecords'];
   onFeedback: (message: string) => void;
 }) {
-  const { update } = useStoreOf<TasksDb>();
   const [open, setOpen] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
-  const [accountId, setAccountId] = useState('');
-  const [jobId, setJobId] = useState('');
-  const [role, setRole] = useState('Customer');
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) {
-      const parsed = splitNameFromEmail(participant.displayName, participant.email);
-      setFirstName(parsed.firstName);
-      setLastName(parsed.lastName);
-      setEmail(participant.email);
-      setAccountId('');
-      setJobId(linkedJobId && db.jobs.some((j) => j.id === linkedJobId) ? linkedJobId : '');
-      setRole('Customer');
+  const parsed = useMemo(
+    () => splitNameFromEmail(participant.displayName, participant.email),
+    [participant.displayName, participant.email],
+  );
+  const validJobId =
+    linkedJobId && db.jobs.some((j) => j.id === linkedJobId) ? linkedJobId : undefined;
+
+  const handleCreated = (result: CreatedContactResult) => {
+    if (result.kind === 'team') {
+      dispatchTriageChanged();
+      onFeedback(`Added ${result.label} to Team.`);
+      return;
     }
-    setOpen(nextOpen);
-  };
 
-  const fullName = `${firstName} ${lastName}`.trim();
-  const cleanEmail = extractEmailAddress(email);
-  const dupByEmail = cleanEmail
-    ? db.people.find((p) => extractEmailAddress(p.email) === cleanEmail)
-    : undefined;
-  const jobLinkWarn = jobId
-    ? whyNotJobLink(db, { jobId, partyId: '__new__', role })
-    : '';
-  const canSubmit = Boolean(fullName) && !jobLinkWarn && !busy;
-
-  const handleSubmit = () => {
-    if (!canSubmit) return;
-    const person = buildPerson({
-      firstName,
-      lastName,
-      email,
-    });
-    update((d) => {
-      let next = putPerson(
-        d,
-        person,
-        accountId ? { accountId } : undefined,
-      ) as TasksDb;
-      if (jobId && role.trim()) {
-        next = putJobLink(next, {
-          jobId,
-          partyId: person.id,
-          role,
-        }) as TasksDb;
+    const toLink: { collection: MailLinkCollection; recordId: string }[] = [];
+    if (result.kind === 'person') {
+      toLink.push({ collection: 'people', recordId: result.personId });
+      if (result.accountId) {
+        toLink.push({ collection: 'accounts', recordId: result.accountId });
       }
-      return next;
-    });
-
-    const toLink: { collection: MailLinkCollection; recordId: string }[] = [
-      { collection: 'people', recordId: person.id },
-    ];
-    if (jobId && !linkedJobIds.has(jobId)) {
-      toLink.push({ collection: 'jobs', recordId: jobId });
+    } else {
+      toLink.push({ collection: 'accounts', recordId: result.accountId });
+      if (result.personId) {
+        toLink.push({ collection: 'people', recordId: result.personId });
+      }
+    }
+    if (result.jobId && !linkedJobIds.has(result.jobId)) {
+      toLink.push({ collection: 'jobs', recordId: result.jobId });
     }
     void onLinkRecords(toLink);
     dispatchTriageChanged();
 
-    const jobName = jobId ? db.jobs.find((j) => j.id === jobId)?.name : undefined;
+    const jobName = result.jobId ? db.jobs.find((j) => j.id === result.jobId)?.name : undefined;
     onFeedback(
       jobName
-        ? `Added ${fullName} to CRM and linked to ${jobName} (${role.trim()}).`
-        : `Added ${fullName} to CRM and linked to this thread.`,
+        ? `Added ${result.label} to CRM and linked to ${jobName}.`
+        : `Added ${result.label} to CRM and linked to this thread.`,
     );
-    setOpen(false);
   };
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          title={`${participant.email} — Click to add to BuildTrack CRM`}
-          className="inline-flex max-w-64 cursor-pointer items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
-        >
-          <UserPlus className="size-3 shrink-0 text-primary" />
-          <span className="truncate">+ {participant.displayName}</span>
-          <span className="shrink-0 text-[10px] text-muted-foreground/80">· Not in CRM</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 space-y-3 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-semibold text-foreground">Add to CRM</div>
-          <button
-            type="button"
-            aria-label="Close Add to CRM"
-            onClick={() => setOpen(false)}
-            className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-              First name
-            </label>
-            <Input
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              placeholder="First"
-              className="h-8 text-xs"
-              autoFocus
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-              Last name
-            </label>
-            <Input
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              placeholder="Last"
-              className="h-8 text-xs"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-            Email
-          </label>
-          <Input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@example.com"
-            className="h-8 text-xs"
-          />
-          {dupByEmail && (
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Note: {`${dupByEmail.firstName} ${dupByEmail.lastName}`.trim() || dupByEmail.email}{' '}
-              already uses this email.
-            </p>
-          )}
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-            Company (optional)
-          </label>
-          <select
-            aria-label="Company (optional)"
-            className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus:border-ring"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-          >
-            <option value="">None</option>
-            {sortedAccounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-            Permanently link to job (optional)
-          </label>
-          <select
-            aria-label="Permanently link to job"
-            className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus:border-ring"
-            value={jobId}
-            onChange={(e) => setJobId(e.target.value)}
-          >
-            <option value="">None</option>
-            <JobSelectOptions activeJobs={activeJobs} completedJobs={completedJobs} />
-          </select>
-        </div>
-
-        {jobId && (
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-              Role on job
-            </label>
-            <select
-              aria-label="Role on job"
-              className="h-8 w-full rounded-md border border-input bg-card px-2 text-xs text-foreground outline-none focus:border-ring"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-            >
-              {roleOptions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {jobLinkWarn && <p className="text-xs text-destructive">{jobLinkWarn}</p>}
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 text-xs"
-            onClick={() => setOpen(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="h-7 text-xs"
-            disabled={!canSubmit}
-            onClick={handleSubmit}
-          >
-            {jobId ? 'Add & link to job' : 'Add to CRM'}
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        title={`${participant.email} — Click to add to BuildTrack CRM`}
+        onClick={() => setOpen(true)}
+        className="inline-flex max-w-64 cursor-pointer items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <UserPlus className="size-3 shrink-0 text-primary" />
+        <span className="truncate">+ {participant.displayName}</span>
+        <span className="shrink-0 text-[10px] text-muted-foreground/80">· Not in CRM</span>
+      </button>
+      {open && (
+        <ContactCreatorModal
+          defaultKind="person"
+          presetFirstName={parsed.firstName}
+          presetLastName={parsed.lastName}
+          presetName={participant.displayName}
+          presetEmail={participant.email}
+          presetJobId={validJobId}
+          onClose={() => setOpen(false)}
+          onCreated={handleCreated}
+        />
+      )}
+    </>
   );
 }
 
@@ -659,11 +495,6 @@ export function ThreadPeopleStrip({
     return { activeJobs: active, completedJobs: completed };
   }, [db.jobs]);
 
-  const sortedAccounts = useMemo(
-    () => [...db.accounts].sort((a, b) => a.name.localeCompare(b.name)),
-    [db.accounts],
-  );
-
   const roleOptions = useMemo(
     () => [...new Set([...JOB_ROLES, ...db.jobLinks.map((l) => l.role).filter(Boolean)])],
     [db.jobLinks],
@@ -726,10 +557,6 @@ export function ThreadPeopleStrip({
             key={p.email}
             participant={p}
             db={db}
-            activeJobs={activeJobs}
-            completedJobs={completedJobs}
-            sortedAccounts={sortedAccounts}
-            roleOptions={roleOptions}
             linkedJobId={linkedJobId}
             linkedJobIds={linkedJobIds}
             busy={busy}

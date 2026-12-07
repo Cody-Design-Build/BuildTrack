@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Monitor, Palette, Puzzle, Users } from 'lucide-react';
+import { Bot, Building2, Database, Monitor, Palette, Pencil, Plus, Puzzle, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { PluginSettings } from './PluginSettings';
 import { AgentSettings } from './AgentSettings';
@@ -8,10 +8,13 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { DataSettings } from './DataSettings';
 import { DesktopSettings } from './DesktopSettings';
 import { SettingsCard } from './SettingsCard';
-import { PageHeader } from '../components/Layout';
+import { Avatar, PageHeader } from '../components/Layout';
 import { Field } from '../components/Forms';
+import { ContactCreatorModal } from '../components/ContactCreatorModal';
 import { useStore } from '../store';
+import type { TeamMember } from '../data';
 import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
 import { cloud, useCloudStatus } from '../cloud';
 import { signOut } from '../components/CloudGate';
 import { useSlot } from '../plugins/registry';
@@ -70,6 +73,8 @@ function General() {
   const { db, update } = useStore();
   const [name, setName] = useState(db.companyName);
   const [license, setLicense] = useState(db.companyLicense ?? '');
+  const [addingTeam, setAddingTeam] = useState(false);
+  const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
   return (
     <>
       {cloud && <AccountCard />}
@@ -90,14 +95,40 @@ function General() {
           </button>
         </div>
       </SettingsCard>
-      <SettingsCard title="Team">
+      <SettingsCard
+        title="Team"
+        action={
+          <Button type="button" size="sm" variant="outline" onClick={() => setAddingTeam(true)}>
+            <Plus className="size-3.5" /> Add teammate
+          </Button>
+        }
+      >
         {db.team.map((m) => (
-          <div key={m.id} className="list-row">
-            <span className="grow">{m.name}</span>
-            <span className="muted">{m.initials}</span>
+          <div key={m.id} className="list-row items-center gap-3">
+            <Avatar text={m.initials} color={m.color} size={28} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-medium text-foreground">{m.name}</div>
+              {(m.title || m.email) && (
+                <div className="truncate text-xs text-muted-foreground">
+                  {[m.title, m.email].filter(Boolean).join(' · ')}
+                </div>
+              )}
+            </div>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditingMember(m)}>
+              <Pencil className="size-3.5" /> Edit
+            </Button>
           </div>
         ))}
       </SettingsCard>
+      {addingTeam && (
+        <ContactCreatorModal defaultKind="team" onClose={() => setAddingTeam(false)} />
+      )}
+      {editingMember && (
+        <ContactCreatorModal
+          editingTeamMember={editingMember}
+          onClose={() => setEditingMember(null)}
+        />
+      )}
     </>
   );
 }

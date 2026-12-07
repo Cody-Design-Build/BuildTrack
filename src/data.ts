@@ -108,6 +108,8 @@ export interface TeamMember {
   initials: string;
   color: string;
   email?: string; // the account that signs in as this person (shared data only)
+  title?: string;
+  phone?: string;
 }
 
 

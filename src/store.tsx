@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { Db, TeamMember } from './data';
+import type { Db } from './data';
 import { isPreLaunch, readyDb, seed } from './seed';
 import { filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
@@ -7,7 +7,7 @@ import { cloud, useCloudSync } from './cloud';
 import { localHistory, useLocalHistory } from './history-local';
 import { cloudHistory } from './history-cloud';
 import type { HistorySource } from './core/history/source';
-import { uid, initials, colorFor } from './model';
+export { withTeamMember } from './contacts';
 
 export const KEY = 'buildtrack-db-v6';
 
@@ -109,11 +109,4 @@ export function useStore(): Store {
 export function useHistorySource(): HistorySource {
   const { team } = useStore().db;
   return useMemo(() => (cloud ? cloudHistory(team) : localHistory), [team]);
-}
-
-/** A team member for an account signing in for the first time, if the team doesn't have one. */
-export function withTeamMember(db: Db, account: { email: string; name: string } | null): Db {
-  if (!account || db.team.some((t) => t.email?.toLowerCase() === account.email)) return db;
-  const member: TeamMember = { id: uid('t'), name: account.name, initials: initials(account.name), color: colorFor(account.name), email: account.email };
-  return { ...db, team: [...db.team, member] };
 }
