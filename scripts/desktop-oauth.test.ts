@@ -1,4 +1,4 @@
-// Tests BuildTrack Desktop's loopback PKCE OAuth server, mode-0600 local secret store,
+// Tests BuildTrack Local Companion's loopback PKCE OAuth server, mode-0600 local secret store,
 // and auto-refreshing Gmail token getter (desktop/src/mail/oauth.ts).
 // Run with `node scripts/agent-test.mjs scripts/desktop-oauth.test.ts`.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';

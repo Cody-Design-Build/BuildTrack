@@ -1,4 +1,4 @@
-// Confined local filesystem access for BuildTrack Desktop's "On this computer -> Local Files"
+// Confined local filesystem access for BuildTrack Local Companion's "Local Files"
 // browser. Every path is resolved through realpath() and strictly restricted to the user's
 // explicitly watched folders (and optional BuildTrack Mirror folder). Zero writes or deletes.
 import { createHash } from 'node:crypto';

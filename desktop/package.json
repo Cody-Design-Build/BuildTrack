@@ -1,6 +1,6 @@
 {
   "name": "buildtrack-desktop",
-  "description": "BuildTrack Desktop workspace, local job mirror, Gmail triage, and local MCP server",
+  "description": "BuildTrack Local Companion — tray helper for local email triage, watched folders, company skills sync, and local MCP server",
   "author": "BuildTrack <no-reply@buildtrack.run>",
   "homepage": "https://buildtrack.run",
   "private": true,

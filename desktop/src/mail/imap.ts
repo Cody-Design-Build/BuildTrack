@@ -1,4 +1,4 @@
-// Default IMAP + SMTP MailProvider for BuildTrack Desktop.
+// Default IMAP + SMTP MailProvider for BuildTrack Local Companion.
 // Uses imapflow for header-first IMAP sync (evaluating mail_rules before downloading bodies)
 // and nodemailer for human-triggered SMTP replies and RFC 2822 draft composition.
 import { createHash, randomUUID } from 'node:crypto';

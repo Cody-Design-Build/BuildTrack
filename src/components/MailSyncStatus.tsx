@@ -1,4 +1,4 @@
-// Live mail sync progress hook and progress bar card shared across Desktop settings,
+// Live mail sync progress hook and progress bar card shared across Local Companion settings,
 // sidebar, status corner, and Email Triage.
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';

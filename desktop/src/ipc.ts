@@ -1,6 +1,5 @@
 import { isAbsolute, normalize } from 'node:path';
 import {
-  DESKTOP_CHANNELS,
   type AddMailRuleInput,
   type AddMailRuleResult,
   type CandidateThreadMatch,
@@ -62,8 +61,6 @@ import {
   resolveAllowedPath,
 } from './local-files';
 import { applyRuleRetroactively } from './mail/rules';
-
-export { DESKTOP_CHANNELS };
 
 const MAX_LIST_LIMIT = 500;
 const WORKSPACE_PATH_KEY = 'workspacePath';

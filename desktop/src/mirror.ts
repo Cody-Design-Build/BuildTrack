@@ -1,4 +1,4 @@
-// Atomic incremental Markdown mirror writer for BuildTrack Desktop.
+// Atomic incremental Markdown mirror writer for BuildTrack Local Companion.
 // Refuses to touch any non-empty folder without our marker file, skips disk writes when a file's
 // SHA-256 hash is unchanged and it exists on disk, removes stale files, and prunes empty folders.
 import { createHash } from 'node:crypto';

@@ -1,4 +1,4 @@
-// Local loopback HTTP MCP server for BuildTrack Desktop: strictly 127.0.0.1, constant-time bearer
+// Local loopback HTTP MCP server for BuildTrack Local Companion: strictly 127.0.0.1, constant-time bearer
 // token auth stored in a mode-0600 file, session-scoped skill enforcement via SkillGate, and
 // per-request fresh AgentContext loading.
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
