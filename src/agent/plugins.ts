@@ -4,6 +4,7 @@ import type { PluginTools } from './sdk';
 import budgets from '../plugins/budgets/tools';
 import invoices from '../plugins/invoices/tools';
 import bills from '../plugins/bills/tools';
+import expenses from '../plugins/expenses/tools';
 import bids from '../plugins/bids/tools';
 import costing from '../plugins/costing/tools';
 import jobs from '../plugins/jobs/tools';
@@ -14,4 +15,4 @@ import documents from '../plugins/documents/tools';
 import documentTemplates from '../plugins/documents/bundle-tools';
 import procurement from '../plugins/procurement/tools';
 
-export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, budgets, invoices, bills, bids, costing, history, notes, documents, documentTemplates, procurement];
+export const PLUGIN_TOOLS: PluginTools[] = [jobs, contacts, budgets, invoices, bills, expenses, bids, costing, history, notes, documents, documentTemplates, procurement];

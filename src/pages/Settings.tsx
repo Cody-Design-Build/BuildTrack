@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Palette, Users } from 'lucide-react';
+import { Bot, Building2, Database, Hash, Palette, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
+import { CostCodesSettings } from './CostCodesSettings';
 import { DataSettings } from './DataSettings';
 import { SettingsCard } from './SettingsCard';
 import { PageHeader } from '../components/Layout';
@@ -21,6 +22,7 @@ const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
+  { id: 'cost-codes', label: 'Cost codes', icon: Hash, order: 40, component: CostCodesSettings },
   { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
   { id: 'data', label: 'Data', icon: Database, order: 60, component: DataSettings },
 ];

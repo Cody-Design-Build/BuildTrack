@@ -198,8 +198,8 @@ async function toolResults(db: Db, plugins: Plugin[]): Promise<Figures[]> {
   const on = new Set(plugins.map((p) => p.id));
   const out: Figures[] = [];
   for (const tool of [...kernelTools(ctx as never), ...PLUGIN_TOOLS.filter((p) => on.has(p.plugin)).flatMap((p) => p.tools)].filter((t) => !t.writes)) {
-    // list_packages / list_selections / list_orders / operations_pulse were added after the fixture's base (and operations_pulse reuses the pinned money rules)
-    if (tool.name === 'list_packages' || tool.name === 'list_selections' || tool.name === 'list_orders' || tool.name === 'operations_pulse') continue;
+    // list_packages / list_selections / list_orders / operations_pulse / list_expenses were added after the fixture's base (and reuse the pinned money rules)
+    if (tool.name === 'list_packages' || tool.name === 'list_selections' || tool.name === 'list_orders' || tool.name === 'operations_pulse' || tool.name === 'list_expenses') continue;
     const shape = (tool.input as unknown as { shape: Record<string, { isOptional(): boolean }> }).shape;
     const required = Object.keys(shape).filter((k) => !shape[k].isOptional());
     if (required.length > 1 || required.some((k) => !ID_FIELDS[k])) continue;

@@ -3,6 +3,7 @@
 // which only let owners and admins invite or change roles.
 import { z } from 'zod';
 import type { PluginChoices } from '../data';
+import { planCostCodeSync } from '../core/money-in/cost-codes';
 import { activeOf, chosenFor, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { THEME_PACKS } from '../theming/packs';
@@ -200,6 +201,49 @@ export function settingsTools(): AgentTool[] {
       run: async (ctx, { email }) => {
         await ctx.rpc('cancel_invite', { invite_email: email.trim().toLowerCase() });
         return { cancelled: email };
+      },
+    }),
+
+    defineTool({
+      name: 'sync_cost_codes',
+      title: 'Sync cost codes',
+      description: 'Upserts company cost codes (matching by id or normalized number). Defaults to merge/upsert so existing codes not listed are kept. Pass replace: true to also remove omitted codes that are unused; any cost code still referenced by budget lines, bill lines, bid packages, or direct costs cannot be deleted.',
+      input: z.object({
+        costCodes: z.array(z.object({
+          id: z.string().optional().describe('Existing cost code id (optional; matched by normalized number when omitted)'),
+          number: z.string().min(1).describe('Cost code number, e.g. "09" or "09-100"'),
+          name: z.string().min(1).describe('Cost code name, e.g. "Plumbing"'),
+        })).min(1),
+        replace: z.boolean().default(false).describe('When true, removes existing unused cost codes not in the list; defaults to false (merge/upsert)'),
+      }),
+      writes: true,
+      confirm: (ctx, { costCodes, replace }) => {
+        const plan = planCostCodeSync(ctx.db, costCodes, { replace });
+        if (!plan.changed || (plan.updated.length === 0 && plan.removed.length === 0)) return '';
+        const parts: string[] = [];
+        if (plan.added.length) parts.push(`add ${plan.added.length}`);
+        if (plan.updated.length) parts.push(`update ${plan.updated.length}`);
+        if (plan.removed.length) parts.push(`remove ${plan.removed.length}`);
+        return `Sync cost codes for ${ctx.company.name}: ${parts.join(', ')}?`;
+      },
+      run: async (ctx, { costCodes, replace }) => {
+        const plan = planCostCodeSync(ctx.db, costCodes, { replace });
+        if (plan.changed) {
+          const parts: string[] = [];
+          if (plan.added.length) parts.push(`added ${plan.added.length}`);
+          if (plan.updated.length) parts.push(`updated ${plan.updated.length}`);
+          if (plan.removed.length) parts.push(`removed ${plan.removed.length}`);
+          await ctx.save(plan.next, { description: `Synced cost codes (${parts.join(', ')})` });
+        }
+        return {
+          changed: plan.changed,
+          added: plan.added,
+          updated: plan.updated,
+          removed: plan.removed,
+          unchangedCount: plan.unchanged.length,
+          total: plan.next.costCodes.length,
+          costCodes: plan.next.costCodes,
+        };
       },
     }),
   ];
