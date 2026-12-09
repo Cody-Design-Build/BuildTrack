@@ -62,36 +62,4 @@ export default definePluginBase<ProcurementDb>({
     return undefined;
   },
   removeParty: (db, partyId) => removePartyFromProcurement(db, partyId),
-  skills: [
-    {
-      name: 'tracking-procurement',
-      description: 'How Selections and Orders work in BuildTrack Procurement: Partially received vs Received, neededOnSite vs expectedDelivery, no automatic ETA rollup, single-source orderIds links, and at-risk rules. Read before creating or updating selections or orders.',
-      body: `# Tracking procurement (Selections & Orders)
-
-BuildTrack's Procurement plugin tracks two collections:
-
-- **\`selections\`**: specific fixtures, finishes, and materials that must be chosen, ordered, and arrive on site.
-- **\`orders\`**: supplier quotes, POs, shipments, or consolidated orders covering one or more selections.
-
-## Non-negotiable rules
-
-1. **\`Partially received\` ≠ \`Received\`:** Use \`Partially received\` whenever some ordered quantities or components have physically arrived but the selection or order is still incomplete (missing trim, backordered pieces, damaged replacement pending). Only mark \`Received\` once every ordered unit/component is verified against a packing slip or receiving email.
-2. **\`neededOnSite\` and \`expectedDelivery\` are strictly independent:**
-   - \`neededOnSite\` (\`yyyy-mm-dd\`) is the jobsite schedule requirement.
-   - \`expectedDelivery\` (\`yyyy-mm-dd\`) is the supplier's current ETA for the remaining/outstanding portion.
-   - Never copy one into the other. Leave unknown dates blank (\`undefined\`), and put fuzzy delivery windows or ranges (e.g. *"Dec 10–18"*) in \`notes\` instead of inventing a firm date.
-3. **No automatic ETA rollup between Orders and Selections:** \`Order.expectedDelivery\` describes a consolidated order delivery; \`Selection.expectedDelivery\` tracks split shipments or item-level backorders. Updating an Order's ETA never automatically changes linked Selections, and vice versa.
-4. **Single source of truth for Selection ↔ Order links:** Links live only in \`Selection.orderIds: string[]\`. Use \`link_selection_order\` to attach or detach an order cleanly. Read an order's linked selections via \`list_orders\` with \`includeLinkedSelections: true\`.
-5. **At-risk rule:** A selection is flagged At Risk when \`orderStatus\` is not \`Received\` or \`Cancelled\` and any of:
-   - \`orderStatus === "Blocked"\`
-   - both \`neededOnSite\` and \`expectedDelivery\` are set and \`expectedDelivery > neededOnSite\`
-   - \`neededOnSite\` is within 14 days (or past) and \`orderStatus\` is still \`"Not ordered"\` or \`"Order started"\`
-
-## Reconciling receiving & email updates
-
-- Before marking a Selection or Order \`Received\`, verify quantity and completeness against the packing slip, delivery photo, or confirmation email.
-- Record tracking numbers, carrier names, shortage counts, and staged storage locations in \`notes\`.
-`,
-    },
-  ],
 });

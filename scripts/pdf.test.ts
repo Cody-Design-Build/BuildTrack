@@ -21,7 +21,6 @@ import { seed } from '../src/seed';
 import { diffRecords, writeChanges, type AnyDb } from '../src/records';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
-import { allBases } from '../src/plugins/installed';
 import { documentRefs } from '../src/core/documents/kinds';
 import { renderDocument } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
@@ -133,7 +132,7 @@ check(await inlineBundle(STANDARD, () => undefined).then(() => false, (e: Error)
 // ---- Every sample document equals the parity guard's PDF ----
 // The guard's PDF path: the page renderDocument() makes with Inter written in, served over HTTP,
 // in Playwright, print media, page.pdf() with the same options.
-const kinds = activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)).flatMap((p) => p.documentKinds ?? []);
+const kinds = activeOf(PLUGIN_BASES, normalizeChoices(db.plugins)).flatMap((p) => p.documentKinds ?? []);
 const refs = documentRefs(db, kinds);
 const pages = new Map<string, string>();
 const refServer = http.createServer((req, res) => {

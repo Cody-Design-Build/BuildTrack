@@ -132,19 +132,17 @@ export function clientSays(headers: Headers): ClientSays {
   return { ...(label ? { label } : {}), ...(headers.get('x-buildtrack-confirm') === 'flag' ? { yesByFlag: true } : {}) };
 }
 
-/** What a change to one record means for agents: their tools, or their skills, changed. */
+/** What a change to one record means for agents: their tools changed. */
 export function eventsFor(row: { collection?: string; id?: string }): ServerEvent[] {
-  // plugins switched on or off change the tools, the records and the skills on offer
-  // (and so does installing, updating or removing one)
-  if ((row.collection === META && row.id === 'plugins') || row.collection === 'installedPlugins') return [{ kind: 'tools_list_changed' }, { kind: 'resources_list_changed' }];
-  if (row.collection === 'skills' && row.id) return [{ kind: 'resources_list_changed' }, { kind: 'resource_updated', uri: `skill://${row.id}/SKILL.md` }];
+  // plugins switched on or off change the tools and records on offer
+  if (row.collection === META && row.id === 'plugins') return [{ kind: 'tools_list_changed' }];
   return [];
 }
 
 /**
  * Change notifications for agents that keep a `subscriptions/listen` stream open: while one is
  * open, this watches the company's records over Supabase Realtime (as the signed-in person, so
- * the access rules apply) and tells the agent when plugins or skills change. Each Vercel instance
+ * the access rules apply) and tells the agent when plugins change. Each Vercel instance
  * watches for its own streams, so no shared message bus is needed.
  */
 function realtimeBus(sb: SupabaseClient, companyId: string, token: string): ServerEventBus {

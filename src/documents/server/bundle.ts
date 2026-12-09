@@ -18,7 +18,6 @@ import type { Db } from '../../data';
 import { json, loadCompany } from '../../agent/signin';
 import { seed } from '../../seed';
 import { PLUGIN_BASES } from '../../plugins/bases';
-import { allBases } from '../../plugins/installed';
 import { STANDARD } from '../standard';
 import { STANDARD_PAGES } from '../standard/pages';
 import { bundleFiles, fontFiles, KIT } from '../kit/layout';
@@ -78,7 +77,7 @@ function named(db: Db, name: unknown): BundleVersion | 'standard' {
   }
 }
 
-const sourcesOf = (l: Loaded) => ({ offered: dataSources(l.plugins), known: dataSources(allBases(PLUGIN_BASES, l.db)) });
+const sourcesOf = (l: Loaded) => ({ offered: dataSources(l.plugins), known: dataSources(PLUGIN_BASES) });
 const fontId = (name: string) => Object.keys(STANDARD_FONT_FILES).find((id) => STANDARD_FONT_FILES[id].name === name)!;
 
 /** Standard as a kit's files, as Download kit gives it: its pages for the sources that are on. */
@@ -137,7 +136,7 @@ async function list(s: Signed, l: Loaded, t: Record<string, unknown>) {
 
 /** The kinds and samples a kit or its guide is written for: the kinds that are on, samples made from every kind. */
 function kitInput(l: Loaded, company: string) {
-  const every = allBases(PLUGIN_BASES, l.db).flatMap((p) => p.documentKinds ?? []);
+  const every = PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []);
   return { company, kinds: l.plugins.flatMap((p) => p.documentKinds ?? []), sources: dataSources(l.plugins), samples: allSamples(seed(), every) };
 }
 

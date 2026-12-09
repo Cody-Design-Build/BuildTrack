@@ -21,8 +21,8 @@ function expiry(at: string | null) {
 
 const ROLE_HELP: Record<Role, string> = {
   owner: 'Full access, including managing owners and admins',
-  admin: 'Full access, including team, settings, plugins, templates, and agent skills',
-  member: 'Uses jobs, projects, email, and finances; admin settings are read-only',
+  admin: 'Full access, including team, settings, and document templates',
+  member: 'Uses jobs, contacts, documents, procurement, and finances; admin settings are read-only',
 };
 
 function inviteText(company: string, email: string) {

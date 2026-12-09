@@ -1,12 +1,10 @@
 // Procurement plugin domain rules, all 5 invariants, MCP tools end-to-end, and plugin toggle-off behavior.
 // Run with `node scripts/agent-test.mjs scripts/procurement.test.ts`.
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import type { Db } from '../src/data';
 import { ALL_LISTS, readyDb, seed } from '../src/seed';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
-import { allBases } from '../src/plugins/installed';
 import { mcpHandlerFor } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import {
@@ -205,7 +203,7 @@ type Store = { db: Db };
 async function connect(store: Store) {
   const ctx = async (): Promise<AgentContext> => ({
     db: store.db,
-    plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
+    plugins: activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins)),
     company: { id: 'c1', name: store.db.companyName },
     user: { email: 'dana@example.com', name: 'Dana Cole' },
     save: async (next) => void (store.db = next),
@@ -221,10 +219,8 @@ async function connect(store: Store) {
   const transport = new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), { fetch });
   const client = new Client({ name: 'procurement-test', version: '1.0.0' });
   await client.connect(transport);
-  const skills = new SkillsClient(client);
   return {
     client,
-    skills,
     call: async (name: string, args: Record<string, unknown> = {}) => {
       const res = await client.callTool({ name, arguments: args });
       const text = (res.content as { type: string; text?: string }[])[0]?.text ?? '';
@@ -254,10 +250,6 @@ async function runMcpTests() {
   check('MCP exposes all 9 procurement tools when plugin is on',
     PROCUREMENT_TOOLS.every((t) => tools.includes(t)),
     `missing: ${PROCUREMENT_TOOLS.filter((t) => !tools.includes(t)).join(', ')}`);
-
-  const skillList = await mcp.skills.list();
-  check('MCP exposes tracking-procurement skill when plugin is on',
-    skillList.skills.some((s) => s.frontmatter?.name === 'tracking-procurement'));
 
   // list_selections with atRiskOnly
   const listed = await mcp.call('list_selections', { jobId: 'j12', atRiskOnly: true });
@@ -363,12 +355,9 @@ async function runMcpTests() {
 
   const mcpOff = await connect(store);
   const toolsOff = (await mcpOff.client.listTools()).tools.map((t) => t.name);
-  const skillsOff = await mcpOff.skills.list();
 
   check('Toggling buildtrack.procurement off removes all 9 procurement MCP tools',
     PROCUREMENT_TOOLS.every((t) => !toolsOff.includes(t)));
-  check('Toggling buildtrack.procurement off removes tracking-procurement skill',
-    !skillsOff.skills.some((s) => s.frontmatter?.name === 'tracking-procurement'));
   check('Toggling buildtrack.procurement off preserves underlying selections and orders in Db',
     (store.db as ProcurementDb).selections.length === selectionCountBefore &&
     (store.db as ProcurementDb).orders.length === orderCountBefore);

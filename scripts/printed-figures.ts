@@ -28,7 +28,6 @@ import { kernelTools } from '../src/agent/tools';
 import { readRequestScopeFrom } from '../src/session';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
-import { allBases } from '../src/plugins/installed';
 
 /** One figure: where it is, and its text. */
 export interface Figure {
@@ -94,7 +93,7 @@ const user = { email: 'money-check@example.com', name: 'Money check' };
 
 /** Runs `fn` with the company's plugins on, as the agent server does, so contracts (costs/v1, waiting/v1) answer. */
 async function withCompanyPlugins<T>(db: Db, fn: (plugins: Plugin[]) => T | Promise<T>): Promise<T> {
-  const plugins = activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)) as Plugin[];
+  const plugins = activeOf(PLUGIN_BASES, normalizeChoices(db.plugins)) as Plugin[];
   readRequestScopeFrom(() => ({ account: user, plugins }));
   try {
     return await fn(plugins);

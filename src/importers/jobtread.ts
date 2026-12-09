@@ -421,7 +421,7 @@ function parseOrgCompanyNameAndLicense(orgName: string): { companyName: string; 
   return { companyName: trimmed };
 }
 
-/** Builds a clean base Db preserving workspace settings/team/skills/plugins while optionally stripping sample records. */
+/** Builds a clean base Db preserving workspace settings/team/plugins while optionally stripping sample records. */
 function prepareBaseDb(
   baseDb: Partial<Db> | undefined,
   snapshot: JobTreadSnapshot,
@@ -441,10 +441,7 @@ function prepareBaseDb(
     if (!isBaseSample || !stripSample) {
       baseRaw.team = Array.isArray(baseDb.team) ? baseDb.team : [];
     }
-    baseRaw.skills = Array.isArray(baseDb.skills) ? baseDb.skills : [];
     baseRaw.preferences = Array.isArray(baseDb.preferences) ? baseDb.preferences : [];
-    baseRaw.installedPlugins = Array.isArray(baseDb.installedPlugins) ? baseDb.installedPlugins : [];
-    baseRaw.pluginProposals = Array.isArray(baseDb.pluginProposals) ? baseDb.pluginProposals : [];
     baseRaw.documentBundles = Array.isArray(baseDb.documentBundles) ? baseDb.documentBundles : [];
     baseRaw.bundleFiles = Array.isArray(baseDb.bundleFiles) ? baseDb.bundleFiles : [];
     if (baseDb.plugins) baseRaw.plugins = baseDb.plugins;

@@ -2,7 +2,6 @@ import type { Budget, BudgetLine, CostCode, Invoice } from './core/money-in/type
 import type { Bill, Expense } from './core/money-out/types';
 import type { About, Note } from './core/notes/types';
 import type { BundleFile, BundleVersion } from './core/documents/bundle';
-import type { InstalledPlugin, PluginProposal } from './plugins/installed';
 import type { Look, Preferences } from './theming/types';
 
 // The app's data model and the core sample data. Records more than one plugin needs are declared in
@@ -177,22 +176,6 @@ export interface PluginChoices {
   roles: Record<string, string>; // role id → plugin id
 }
 
-/**
- * A company's own version of a skill (Settings → Agents): a changed copy of a plugin's default
- * skill, a default it has turned off, or a skill of its own. See src/skills.ts.
- */
-export interface SkillRecord {
-  id: string; // the skill's name, so there's one record per skill
-  name: string;
-  description: string;
-  body: string; // Markdown
-  plugin?: string; // set when it changes (or turns off) a plugin's default skill
-  off?: boolean; // a default skill the company doesn't want agents to use
-  updated: string; // local date and time
-  updatedBy: string; // who changed it last, e.g. "Dana Cole" or "Dana Cole's agent"
-}
-
-
 /** A saved, immutable workspace backup checkpoint stored in the company's file store (src/files.ts). */
 export interface BackupCheckpoint {
   id: string;
@@ -230,12 +213,6 @@ export interface Db {
   team: TeamMember[];
   /** Each person's saved look and presets (Settings → Appearance), so they follow them between devices. */
   preferences: Preferences[];
-  /** The company's changes to agent skills. */
-  skills: SkillRecord[];
-  /** Plugins the company installed (Settings → Plugins); only owners and admins can change these. */
-  installedPlugins: InstalledPlugin[];
-  /** Plugins proposed for installing, usually written by an agent; an owner or admin installs them. */
-  pluginProposals: PluginProposal[];
   /** The log on jobs, people, companies and documents (src/core/notes/). */
   notes: Note[];
   /** Summaries of where things stand on jobs, people and companies, one per record. */
@@ -261,7 +238,7 @@ type ListName = { [K in keyof Db]-?: Db[K] extends unknown[] ? K : never }[keyof
 const LISTS: Record<ListName, true> = {
   activity: true, costCodes: true, budgets: true, budgetLines: true, expenses: true, invoices: true, payments: true, bills: true,
   people: true, accounts: true, memberships: true, jobLinks: true, jobs: true, team: true,
-  preferences: true, skills: true, installedPlugins: true, pluginProposals: true, notes: true, abouts: true,
+  preferences: true, notes: true, abouts: true,
   documentBundles: true, bundleFiles: true, backupCheckpoints: true,
 };
 /** Every list in Db, by name. A module's own lists aren't here: its base names them (`collections`), see ALL_LISTS in seed.ts. */

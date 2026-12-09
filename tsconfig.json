@@ -18,15 +18,11 @@
     "paths": {
       "@/*": [
         "./src/*"
-      ],
-      "@buildtrack/sdk": [
-        "./src/plugins/sdk-module.ts"
       ]
     }
   },
   "include": [
     "src",
-    "plugins",
     "cli/src"
   ]
 }
