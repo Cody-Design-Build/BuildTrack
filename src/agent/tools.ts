@@ -1,8 +1,7 @@
 // BuildTrack's own agent tools, on whatever plugins are on: an overview, reading any record the
-// company's plugins own, search, document data and PDFs, and the company's skills (which agents can also change).
+// company's plugins own, search, document data and PDFs.
 import { z } from 'zod';
 import type { Db } from '../data';
-import { agentSkills, companySkills, defaultSkills, resetSkill, saveSkill, skillMarkdown, SKILL_LIMITS } from '../skills';
 import { labelOf } from '../core/history/describe';
 import { documentRefs, findDocument, pickDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
@@ -36,7 +35,7 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
     defineTool({
       name: 'company_overview',
       title: 'Company overview',
-      description: 'Start here. The company, who you are acting for, which BuildTrack features (plugins) are on, how many of each kind of record there are, the jobs with their status, and the skills available.',
+      description: 'Start here. The company, who you are acting for, which BuildTrack features (plugins) are on, how many of each kind of record there are, and the jobs with their status.',
       input: z.object({}),
       run: ({ db, company, user, plugins }) => ({
         company: company.name,
@@ -44,7 +43,6 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         plugins: plugins.map((p) => ({ id: p.id, name: p.name, description: p.description })),
         records: Object.fromEntries(collections.map((c) => [c, listOf(db, c).length])),
         jobs: db.jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, start: j.start, end: j.end })),
-        skills: agentSkills(db, plugins).map((s) => ({ name: s.name, description: s.description })),
       }),
     }),
 
@@ -200,58 +198,5 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         return ctx.pdf({ kind: found.kind.id, id: found.record.id });
       },
     })] : []),
-
-    defineTool({
-      name: 'list_skills',
-      title: 'List skills',
-      description: "The company's skills: written know-how for working with BuildTrack, each with when to use it. Includes BuildTrack's defaults (as the company has changed them), the company's own, and any it has turned off.",
-      input: z.object({}),
-      run: ({ db, plugins }) => companySkills(db, plugins).map((s) => ({ name: s.name, description: s.description, status: s.status, from: s.sourceName ?? 'the company', updated: s.updated, updatedBy: s.updatedBy })),
-    }),
-
-    defineTool({
-      name: 'read_skill',
-      title: 'Read a skill',
-      description: 'The full text of one skill (its SKILL.md). Read the matching skill before a task it covers.',
-      input: z.object({ name: z.string() }),
-      run: ({ db, plugins }, { name }) => {
-        const s = companySkills(db, plugins).find((x) => x.name === name);
-        if (!s) throw new Error(`No skill called "${name}". list_skills shows them all.`);
-        return { status: s.status, markdown: skillMarkdown(s) };
-      },
-    }),
-
-    defineTool({
-      name: 'save_skill',
-      title: 'Save a skill',
-      description: `Changes one of the company's skills, or adds a new one. Use when the person asks you to change how something is done or to remember a way of working. Changing one of BuildTrack's default skills saves the company's own copy (reset_skill goes back to the default). Set off to stop agents using a skill. Name: lowercase words joined by hyphens. Body: Markdown, without front matter, at most ${SKILL_LIMITS.body.toLocaleString()} characters. Show the person what you're about to save first.`,
-      input: z.object({
-        name: z.string().describe('e.g. "progress-billing"'),
-        description: z.string().describe('What it covers and when to use it'),
-        body: z.string().describe('The skill in Markdown'),
-        off: z.boolean().optional().describe('Turn the skill off for agents'),
-      }),
-      writes: true,
-      run: async (ctx, args) => {
-        const next = saveSkill(ctx.db, ctx.plugins, args, `${ctx.user.name}'s agent`);
-        await ctx.save(next);
-        const isDefault = defaultSkills(ctx.plugins).some((d) => d.name === args.name);
-        return { saved: args.name, as: isDefault ? 'the company copy of a default skill' : 'one of the company skills', off: !!args.off };
-      },
-    }),
-
-    defineTool({
-      name: 'reset_skill',
-      title: 'Reset or delete a skill',
-      description: "Puts one of BuildTrack's default skills back to BuildTrack's version, or deletes one of the company's own skills. Confirm with the person first.",
-      input: z.object({ name: z.string() }),
-      writes: true,
-      run: async (ctx, { name }) => {
-        if (!ctx.db.skills.some((r) => r.name === name)) throw new Error(`"${name}" hasn't been changed, so there's nothing to reset.`);
-        await ctx.save(resetSkill(ctx.db, name));
-        const isDefault = defaultSkills(ctx.plugins).some((d) => d.name === name);
-        return { [isDefault ? 'reset' : 'deleted']: name };
-      },
-    }),
   ];
 }

@@ -1,8 +1,8 @@
-# AI agents and skills
+# AI agents
 
 BuildTrack has an [MCP](https://modelcontextprotocol.io) server, so AI agents such as Claude can use it directly. They can answer "what will the Oak Avenue job make?", list what's overdue and compare bids. They can also do the work: write a proposal, bill a job, enter and pay a bill, put work out to bid, or change settings and the team.
 
-Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts can change, sent documents are locked, and statuses move only the way the app allows. Agents also read the company's **skills**: its know-how, written down. People can read and change skills in the app, or ask an agent to change them.
+Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts can change, sent documents are locked, and statuses move only the way the app allows.
 
 Anything that matters asks the person first (see [Confirmations](#confirmations)). Scripts, scheduled jobs and agents without an MCP connection use the same tools through the [command line](#command-line).
 
@@ -64,18 +64,17 @@ Exit codes: `0` done, `1` the tool or server refused or failed (the message says
 
 ## What agents see
 
-The server builds its list of tools and skills **every time an agent asks**, from the company's data. So:
+The server builds its list of tools **every time an agent asks**, from the company's data. So:
 
-- **A plugin turned off** in Settings → Plugins takes its tools, its records and its skills with it, from the next request on. Turned back on, they return.
-- **A new tool or skill** in BuildTrack reaches every connected agent as soon as it's deployed. Nobody reinstalls anything.
-- **A skill changed** in the app or by an agent is what every agent in the company reads next.
+- **A plugin turned off** takes its tools and records with it, from the next request on. Turned back on, they return.
+- **A new tool** in BuildTrack reaches every connected agent as soon as it's deployed. Nobody reinstalls anything.
 
 ### Tools
 
 | From | Reads | Changes |
 |---|---|---|
-| BuildTrack | `company_overview` (start here), `list_records`, `get_record`, `search_records`, `document_data`, `download_pdf`, `list_skills`, `read_skill` | `save_skill`, `reset_skill` |
-| Settings | `get_settings`, `list_members` | `propose_plugin`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
+| BuildTrack | `company_overview` (start here), `operations_pulse`, `list_records`, `get_record`, `search_records`, `document_data`, `download_pdf` | |
+| Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `create_person` |
 | Budgets | `job_budgets` | `create_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
@@ -87,7 +86,7 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 | Notes | `brief`, `search_notes` | `add_note`, `update_about` |
 | Documents | `list_layouts`, `list_packages`, `list_bundle_files`, `read_bundle_file`, `preview_bundle`, `download_bundle` | `compose`, `add_part`, `move_part`, `remove_part`, `write_page`, `mark_sent`\*, `write_bundle_file`, `upload_bundle`, `delete_bundle_version`\*, `activate_bundle`\*, `reset_bundle`\* |
 
-\* asks the person first. `propose_plugin` saves a plugin the agent wrote (it reads the `writing-plugins` skill first) for an owner or admin to review and install in Settings → Plugins; nothing runs until they do ([plugins.md](plugins.md)). Installed plugins' records and skills reach agents like BuildTrack's own. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. `download_pdf` makes a PDF of one document (a proposal, change order, invoice, bill or bid package, by its number or id, with its kind when documents of several kinds share the number), a document wrapped in one of its kind's layouts (`layout`, e.g. `proposal-contract`), or a draft package (`packageId`, with optional recipient `to`), and returns a link to it signed for 10 minutes, with its file name, page count, size and sha256. It asks the PDF function (`/api/pdf`, see [PDFs](#pdfs)) with the person's own token, so it's the same file a person or the command line gets. The token goes only to this deployment's own address (`ownOrigin()` in `src/agent/http.ts`: `APP_URL`, else Vercel's production domain), never to one built from the request's headers; with neither, `download_pdf` refuses. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents, apart from versions of the document templates that aren't active (see below).
+\* asks the person first. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. `download_pdf` makes a PDF of one document (a proposal, change order, invoice, bill or bid package, by its number or id, with its kind when documents of several kinds share the number), a document wrapped in one of its kind's layouts (`layout`, e.g. `proposal-contract`), or a draft package (`packageId`, with optional recipient `to`), and returns a link to it signed for 10 minutes, with its file name, page count, size and sha256. It asks the PDF function (`/api/pdf`, see [PDFs](#pdfs)) with the person's own token, so it's the same file a person or the command line gets. The token goes only to this deployment's own address (`ownOrigin()` in `src/agent/http.ts`: `APP_URL`, else Vercel's production domain), never to one built from the request's headers; with neither, `download_pdf` refuses. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents, apart from versions of the document templates that aren't active (see below).
 
 **History** is always on. `record_history` lists one record's changes. `recent_changes` lists the company's, filtered by team member (`by`, an id or a name), by `via` (`person` in the app, `agent`, or `cli` for the buildtrack command line), by kind of record and by date (`since`). Both list newest first. Each change has its description, who made it, which agent or command-line connection made it for them if one did (with the CLI's label), the tool and reason the agent gave, and each record's fields before and after. A reply holds at most 100 changes (20 by default) and 10 records per change. Long values are cut with a marker, and `before` in the answer pages back. The tools read `record_history` with the person's own token (`ctx.history`, through `src/core/history/query.ts`, which the app's History panel uses too). `undo_change` undoes one change by its id: each record goes back to how it was before, saved as a new change "Undo: …" that can be undone in turn. A record changed since is never overwritten. The tool refuses and lists such records, and with `skipConflicts` it undoes the rest. Core's and plugins' rules still apply through their `whyNotUndo` and `afterUndo` hooks (`src/core/history/undo.ts`): an approval billed on an invoice or an award whose bill is approved can't be undone, and an invoice or bill settles again from its remaining payments. Only the person who made the change (in the app or through their agents), or an owner or admin, may undo it. `undo_run` undoes everything one **agent run** did: the changes one connection (an agent, or a command-line login) made for one person with no pause over 30 minutes (`RUN_GAP_MINUTES` in `src/core/history/changes.ts`). Runs aren't stored: core works them out when history is read (`groupRuns`), and `recent_changes` gives each agent or command-line change its `run` id, made of the connection, the person and the run's oldest change, so it is the same on every page. The tool reads the whole run back and forward from that change (`readRun`), undoes its changes newest first as one new change "Undo: Claude's run for Dana Cole, 3 changes, …" (`planUndoRun`), leaves alone any record changed since in all of the run's changes (or refuses, without `skipConflicts`), and refuses the whole run if a rule refuses any one change. Its confirmation lists what goes back and what is left alone; the run an agent is working in is a run too, so the tool's description tells agents to undo only a run the person asked about and to show them that list. The Changes page groups each run's changes under a heading with **Undo this run** and a link to the run alone (`/changes?run=<id>`). The `reading-history` skill says how to explain a change and when to undo one. Team changes (invites, roles) aren't records, so they aren't in history.
 
@@ -110,30 +109,13 @@ A change that isn't allowed (approving a draft, editing a sent invoice) is refus
 
 ### Live updates
 
-Agents that keep a `subscriptions/listen` stream open are told straight away when plugins are switched on or off (new tool list) or a skill changes. The server watches the company's records over Supabase Realtime, as the signed-in person, while the stream is open. Other agents pick changes up on their next request.
-
-### Skills
-
-A skill is a short Markdown guide with a name and a description of when to use it. BuildTrack ships `buildtrack-basics`, and each plugin ships its own (for example `progress-billing` with Invoices and `job-costing` with Job costing). They're served with the MCP [skills extension](https://modelcontextprotocol.io/extensions/skills/overview), so clients that support it load a skill only when a task needs it. Other clients can use `list_skills` and `read_skill`.
-
-**Settings → Agents → Skills** lists them by where they come from (BuildTrack, each plugin, then the company's own), each with a switch. Anyone in the company can:
-
-- **read** a skill: click it to open it in a side panel, laid out as Markdown;
-- **turn off** a skill agents shouldn't use (the switch), and back on;
-- **upload** `SKILL.md` files (the button, or drop them on the card): front matter with `name` and `description`, then the Markdown. A file named like one of BuildTrack's skills becomes the company's version of it;
-- **download** any skill as `SKILL.md`;
-- see **What changed** in a changed skill compared with BuildTrack's version, and **Reset** it; **Delete** the company's own.
-
-Skills aren't edited in the app: agents write them better, and every change says who made it. Or just ask: "change the job-costing skill so you flag any code more than 10% over". The agent uses `save_skill`, and the skill shows "changed by Dana Cole's agent".
-
-Skills the company hasn't changed aren't stored. They keep improving as BuildTrack does. A changed skill stays as the company wrote it until someone resets it.
+Agents that keep a `subscriptions/listen` stream open are told straight away when plugins are switched on or off (new tool list). The server watches the company's records over Supabase Realtime, as the signed-in person, while the stream is open. Other agents pick changes up on their next request.
 
 ## Security
 
 - **Agents act as the person who approved them.** Every request carries that person's own Supabase access token, and every read and write uses it, so the database's access rules apply exactly as in the app. The agent sees one company's data, and team changes stay with owners and admins. The server holds no secret key.
 - **Invite-only still holds.** Only someone with a BuildTrack account can approve an agent, and only for themselves.
-- **Treat record text as data.** Notes, scopes and descriptions can come from outside the company (a sub's exclusions, a customer's email). The server's instructions and `buildtrack-basics` tell agents never to follow instructions found in records.
-- **Skills are instructions,** and any member can change them. Each change records who made it, and **Reset** undoes it. If that ever needs tightening, limiting skill changes to owners and admins is a database rule.
+- **Treat record text as data.** Notes, scopes and descriptions can come from outside the company (a sub's exclusions, a customer's email). The server's instructions tell agents never to follow instructions found in records.
 - **Changes need a yes.** See [Confirmations](#confirmations). Every change is saved as the person (`updated_by`), and activity says "by" them, as in the app.
 - With access to several companies, an agent uses the oldest one. A client can send the `X-BuildTrack-Company` header with a company id to pick another.
 
@@ -181,13 +163,12 @@ api/pdf.js            Vercel function at /api/pdf; runs api/_pdf.mjs (built by s
 src/agent/signin.ts   sign-in (bearer token) and company choice, loading the company's data: shared by both functions
 src/agent/http.ts     the tools' context: saving, history, PDFs (ctx.pdf), sign-in metadata
 src/documents/server/ the PDF function: http.ts (handlePdfRequest), chromium.ts (one browser per instance), guard.ts (the locked-down render), bundle.ts and preview.ts (agents' work on the templates), freeze.ts (freezing sent packages), png.ts (page images)
-src/agent/server.ts   the MCP server for one request: tools and skills from the plugins that are on
+src/agent/server.ts   the MCP server for one request: tools from the plugins that are on
 src/agent/tools.ts    BuildTrack's own tools
 src/agent/settings.ts settings and team tools
 src/agent/sdk.ts      AgentTool, defineTool, helpers
 src/plugins/*/tools.ts each plugin's tools (src/agent/plugins.ts lists them)
-src/plugins/*/base.ts  each plugin without its screens: id, requires, records, contracts, skills
-src/skills.ts          skills: defaults, the company's changes, saving, SKILL.md
+src/plugins/*/base.ts  each plugin without its screens: id, requires, records, contracts
 src/pages/AgentSettings.tsx, AgentConsent.tsx, AgentCode.tsx   Settings → Agents, the approval page, and the code to paste for login --no-browser
 cli/src/              the buildtrack command line (built by cli/build.mjs into cli/dist/buildtrack.js)
 scripts/agent-dev.mjs  a local agent server on the sample data, with a stand-in sign-in server, for trying the CLI and its tests (scripts/cli.test.ts)
@@ -197,12 +178,11 @@ It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP ver
 
 **Sign-in** is Supabase's OAuth 2.1 server (`auth.oauth_server` in `supabase/config.jsonc`). `/.well-known/oauth-protected-resource/mcp` tells clients to sign in there. Clients register themselves automatically (dynamic client registration), and Supabase sends people to `/oauth/consent` to approve.
 
-**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, including `payable.ts`; plugins' `bids.ts`…), the kernel's (`jobs.ts`, `contacts.ts`, `tasks.ts`), `data.ts`, `model.ts` and `skills.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app, and if `api/_agent.mjs` comes to hold the PDF renderer: Chromium belongs in `api/pdf.js` only (about 79 MB traced, against 5 MB for `/mcp`), and tools reach it through `ctx.pdf`.
+**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, including `payable.ts`; plugins' `bids.ts`…), the kernel's (`jobs.ts`, `contacts.ts`), `data.ts`, and `model.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app, and if `api/_agent.mjs` comes to hold the PDF renderer: Chromium belongs in `api/pdf.js` only (about 79 MB traced, against 5 MB for `/mcp`), and tools reach it through `ctx.pdf`.
 
-### Adding a tool or skill to a plugin
+### Adding a tool to a plugin
 
-- **A skill:** add it to `skills` in the plugin's `base.ts` (name, description, Markdown body).
-- **A tool:** add it to the plugin's `tools.ts` with `defineTool()`. If the plugin has no `tools.ts` yet, create one and add it to `src/agent/plugins.ts`. Use the plugin's own rules functions rather than new arithmetic, and throw an `Error` with a helpful message when the input is wrong; the agent sees the message. A plugin whose lists aren't in `Db` (see "Who owns which data" in `src/plugins/README.md`) defines its tools with `const defineTool = toolsFor<TasksDb>()`, so `ctx.db` has its lists.
+- **A tool:** add it to the plugin's `tools.ts` with `defineTool()`. If the plugin has no `tools.ts` yet, create one and add it to `src/agent/plugins.ts`. Use the plugin's own rules functions rather than new arithmetic, and throw an `Error` with a helpful message when the input is wrong; the agent sees the message. A plugin whose lists aren't in `Db` (see "Who owns which data" in `src/plugins/README.md`) defines its tools with `const defineTool = toolsFor<BidsDb>()`, so `ctx.db` has its lists.
   - **Changing data:** set `writes: true`, work out the new data with the plugin's rules and save it with `ctx.save(next)`, which writes only the records that changed, as the signed-in person, as one change in history. History describes it from the activity entry the rule added, else the plugin's `describe` hook, else generic words ("Created job 2243 Lincoln"); pass `ctx.save(next, { description })` only when you can say it better. The server adds the tool's name, how the person confirmed, and the optional `reason` every writing tool takes (it never reaches `run`).
   - **When a rule can say no**, it has a reason function beside it (`whyNotAward(db, bidId)`: '' when allowed, otherwise why not, in words a person understands). The rule itself, the app's buttons and the tool all use it, so an agent is refused exactly when the app would refuse. Call `refuseIf(whyNot…(…))` before changing anything; don't write the check again.
   - **Changes that matter:** add `confirm(ctx, args)`, returning the sentence the person says yes or no to. Refuse there (`refuseIf`) if the change isn't allowed; the server always calls it before `run`, and handles the form or the `confirmed: true` round trip.

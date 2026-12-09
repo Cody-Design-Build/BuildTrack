@@ -9,7 +9,6 @@ import { readyDb } from '../seed';
 import { loadRecords, type Sorts } from '../records';
 import { activeOf, normalizeChoices } from '../plugins/activation';
 import { PLUGIN_BASES } from '../plugins/bases';
-import { allBases } from '../plugins/installed';
 import type { AgentContext } from './sdk';
 
 export interface AgentEnv {
@@ -79,5 +78,5 @@ export async function loadCompany(sb: SupabaseClient, companyId: string) {
   const sorts: Sorts = new Map();
   const stored = await loadRecords(sb, companyId, sorts);
   const db = readyDb(stored);
-  return { db, stored, sorts, plugins: activeOf(allBases(PLUGIN_BASES, db), normalizeChoices(db.plugins)) };
+  return { db, stored, sorts, plugins: activeOf(PLUGIN_BASES, normalizeChoices(db.plugins)) };
 }

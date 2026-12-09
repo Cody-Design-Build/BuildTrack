@@ -1,9 +1,8 @@
 // Tests the agent server end to end on the sample data: a real MCP client connects over HTTP
-// (in-process), lists the tools and skills, runs every tool, and saves a skill.
+// (in-process), lists the tools, and runs every tool.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
-import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
 import type { Db, PluginChoices, StoredFile } from '../src/data';
 import { NOTABLE, readyDb, seed } from '../src/seed';
 import { aboutId, deleteNote, editNote, liveLinks, notesAbout, putAbout, putNote, rollUp, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../src/core/notes/notes';
@@ -12,9 +11,7 @@ import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import type { PluginBase } from '../src/plugins/sdk';
 import type { BidsDb } from '../src/plugins/bids/types';
-import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
 import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata, type AskPdf } from '../src/agent/http';
 import { handlePdfRequest } from '../src/documents/server/http';
 import { packZip } from '../src/documents/kit/zip';
@@ -94,7 +91,7 @@ async function connect(store: Store, o: ConnectOptions = {}) {
     const callPdf = o.ask ?? noPdf;
     return {
       db: store.db,
-      plugins: activeOf(allBases(PLUGIN_BASES, store.db), normalizeChoices(store.db.plugins)),
+      plugins: activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins)),
       company: { id: 'c1', name: store.db.companyName },
       user: o.user ?? USER,
       save: async (next) => void (store.db = next),
@@ -150,10 +147,10 @@ const client = await connect(store);
 const tools = (await client.listTools()).tools;
 const names = tools.map((t) => t.name);
 console.log(`  tools: ${names.join(', ')}`);
-for (const n of ['company_overview', 'operations_pulse', 'list_records', 'get_record', 'search_records', 'list_skills', 'read_skill', 'save_skill', 'reset_skill', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
+for (const n of ['company_overview', 'operations_pulse', 'list_records', 'get_record', 'search_records', 'job_budgets', 'job_billing', 'open_invoices', 'bills_owed', 'bid_comparison', 'job_costs', 'document_data']) check(names.includes(n), `offers ${n}`);
 check(tools.find((t) => t.name === 'job_costs')?.annotations?.readOnlyHint === true, 'read tools are marked read-only');
 check(tools.find((t) => t.name === 'operations_pulse')?.annotations?.readOnlyHint === true, 'operations_pulse is marked read-only');
-check(tools.find((t) => t.name === 'save_skill')?.annotations?.readOnlyHint === false, 'save_skill is not marked read-only');
+check(tools.find((t) => t.name === 'create_job')?.annotations?.readOnlyHint === false, 'write tools are not marked read-only');
 
 const overview = await call(client, 'company_overview');
 check(overview.data?.company === 'Acme Design Build Co.', 'company_overview names the company');
@@ -216,55 +213,12 @@ check((await call(client, 'get_record', { collection: 'jobs', id: job.id })).dat
 check((await call(client, 'search_records', { text: job.name.split(' ')[0] })).data?.results.length > 0, 'search_records finds the job');
 check((await call(client, 'list_records', { collection: 'preferences' })).error !== '', "list_records won't read lists no plugin owns");
 
-// Skills, through the MCP skills extension
-const skills = new SkillsClient(client);
-check(skills.supported, 'the server offers the skills extension');
-const listing = await skills.list();
-const skillNames = listing.skills.map((s) => s.frontmatter?.name);
-console.log(`  skills: ${skillNames.join(', ')}`);
-check(skillNames.includes('buildtrack-basics') && skillNames.includes('job-costing'), 'serves BuildTrack and plugin skills');
-check(skillNames.includes('operations-radar'), 'serves the built-in operations-radar skill');
-const radarSkill = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'operations-radar')!);
-check(radarSkill.body?.includes('operations_pulse') && radarSkill.body?.includes('brief'), 'operations-radar skill reads back verified');
-check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (the history plugin is always on)');
-const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
-check(file.body?.includes('Variance'), 'a skill reads back verified');
-
-// Agents change skills
-const saved = await call(client, 'save_skill', { name: 'job-costing', description: 'Our way of job costing.', body: '# Job costing\n\nAlways flag codes over 10%.' });
-check(!saved.error && store.db.skills?.[0]?.plugin === 'buildtrack.costing' && store.db.skills[0].updatedBy === "Dana Cole's agent", 'save_skill stores the company copy of a default');
-check((await call(client, 'read_skill', { name: 'job-costing' })).data?.markdown.includes('over 10%'), 'the changed skill is what agents read');
-check((await call(client, 'save_skill', { name: 'Bad Name', description: 'x', body: 'y' })).error.includes('lowercase'), 'save_skill refuses a bad name');
-await call(client, 'save_skill', { name: 'our-warranty', description: 'How we handle warranty calls.', body: 'Call within a day.' });
-check((await skills.list()).skills.some((s) => s.frontmatter?.name === 'our-warranty'), "the company's own skill is served to the next request");
-// Settings → Agents → Upload SKILL.md: the file is read, saved like save_skill, and served
-const uploaded = parseSkillMarkdown(`---\nname: punch-lists\ndescription: >\n  How we run punch lists\n  at the end of a job.\n---\n\n# Punch lists\n\nWalk the job with the customer.\n`);
-check(uploaded.name === 'punch-lists' && uploaded.description === 'How we run punch lists at the end of a job.' && uploaded.body.startsWith('# Punch lists'), 'an uploaded SKILL.md is read (folded description)');
-const roundTrip = parseSkillMarkdown(skillMarkdown({ name: 'x-y', description: 'Says "hi": twice', body: 'Body' }));
-check(roundTrip.description === 'Says "hi": twice' && roundTrip.body === 'Body', 'a downloaded SKILL.md reads back the same');
-let notSkill = '';
-try { parseSkillMarkdown('# no front matter'); } catch (e) { notSkill = (e as Error).message; }
-check(notSkill.includes('front matter'), 'a file without front matter is refused with a reason');
-const activePlugins = () => activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins));
-store.db = saveSkill(store.db, activePlugins(), uploaded, 'Dana Cole');
-const servedUpload = (await skills.list()).skills.find((s) => s.frontmatter?.name === 'punch-lists');
-check(servedUpload && (await skills.read(servedUpload)).body?.includes('Walk the job'), 'an uploaded skill is served over MCP and reads back');
-// switching off one of the company's own skills stops agents getting it
-store.db = saveSkill(store.db, activePlugins(), { ...uploaded, off: true }, 'Dana Cole');
-check(!(await skills.list()).skills.some((s) => s.frontmatter?.name === 'punch-lists'), "a company skill that's switched off isn't served");
-check((await call(client, 'list_skills')).data.items.find((s: { name: string }) => s.name === 'punch-lists')?.status === 'off', 'list_skills shows it as off');
-check(lineDiff('a\nb\nc', 'a\nc\nd').map((l) => l.kind[0]).join('') === 'srsa', 'line differences for What changed');
-
-await call(client, 'reset_skill', { name: 'job-costing' });
-check(!store.db.skills?.some((s) => s.name === 'job-costing'), 'reset_skill goes back to the default');
-
-// Turning a plugin off takes its tools, records and skills away on the next request
+// Turning a plugin off takes its tools and records away on the next request
 store.db = { ...store.db, plugins: { off: ['buildtrack.bids'], roles: {} } as PluginChoices };
 const after = await connect(store);
 const afterNames = (await after.listTools()).tools.map((t) => t.name);
 check(!afterNames.includes('bid_comparison') && afterNames.includes('bills_owed'), 'Bids off: bid_comparison is gone, the rest stay');
 check((await call(after, 'list_records', { collection: 'bids' })).error !== '', 'Bids off: its records are hidden');
-check(!(await new SkillsClient(after).list()).skills.some((s) => s.frontmatter?.name === 'bid-leveling'), 'Bids off: its skill is hidden');
 store.db = { ...store.db, plugins: { off: ['buildtrack.procurement'], roles: {} } };
 const noProcPulse = await call(await connect(store), 'operations_pulse');
 check(
@@ -455,14 +409,11 @@ check(
   const toolInfo = (await c.listTools()).tools.find((t) => t.name === 'record_payment');
 
   // history: every change an agent makes says what it did and which tool did it
-  await call(c, 'save_skill', { name: 'our-pricing', description: 'How we price change orders.', body: 'Cost plus 20%.' });
-  await call(c, 'reset_skill', { name: 'our-pricing' });
-  await call(c, 'propose_plugin', { id: 'acme.equipment', name: 'Equipment', description: 'Track tools', code: "import { definePlugin } from '@buildtrack/sdk';\nexport default definePlugin({ id: 'acme.equipment', name: 'Equipment' });", note: '' });
   const made = fake.history.filter((h) => h.change_id !== 'upload');
   const ran = [...new Set(wentAhead.slice(firstCall).filter((n) => writing.has(n)))];
   // team changes go through database functions, not records, so they aren't in history
   const silent = ran.filter((n) => !['invite_member', 'set_member_role'].includes(n) && !made.some((h) => h.context?.tool === n));
-  check(ran.length >= 25 && !silent.length, `every writing tool that went ahead (${ran.length}) left history rows${silent.length ? `; none from ${silent.join(', ')}` : ''}`);
+  check(ran.length >= 22 && !silent.length, `every writing tool that went ahead (${ran.length}) left history rows${silent.length ? `; none from ${silent.join(', ')}` : ''}`);
   const bare = made.filter((h) => !h.description || !h.context?.tool);
   check(made.length && !bare.length, `every history row has a description and its tool${bare.length ? `; not ${bare[0].collection} ${bare[0].record_id}` : ''}`);
   const approved = made.filter((h) => h.context?.tool === 'approve_budget');
@@ -1449,37 +1400,6 @@ check(
   check(signedInAccount() === null && isOn('buildtrack.bids') === false, 'nothing about a request is left behind after it');
 }
 
-// ── Plugins the company installed ─────────────────────────────────────────────────────────
-{
-  const punch: InstalledPlugin = {
-    id: 'acme.punch-list',
-    manifest: {
-      id: 'acme.punch-list', name: 'Punch list', description: 'Items to finish', version: '1.0.0', apiVersion: 1,
-      collections: ['acme.punch-list.items'], reads: ['jobs'],
-      skills: [{ name: 'punch-list', description: 'How the punch list works.', body: '# Punch list' }],
-    },
-    code: 'export default {}', trust: 'sandboxed', installed: '2026-11-27T10:00:00', installedBy: 'Dana Cole',
-  };
-  const s2: Store = { db: { ...store.db, installedPlugins: [punch], ['acme.punch-list.items' as 'jobs']: [{ id: 'p1', jobId: 'j1', text: 'Caulk the tub' }] as never } };
-  const c2 = await connect(s2);
-  const listed = await call(c2, 'list_records', { collection: 'acme.punch-list.items' });
-  check(JSON.stringify(listed.data).includes('Caulk the tub'), "agents can read an installed plugin's records");
-  const skill = await call(c2, 'read_skill', { name: 'punch-list' });
-  check(!skill.error && JSON.stringify(skill.data).includes('# Punch list'), "an installed plugin's skill reaches agents");
-  const settings = await call(c2, 'get_settings');
-  check(settings.data?.plugins?.some((p: { id: string; installedByCompany?: boolean }) => p.id === 'acme.punch-list' && p.installedByCompany), 'get_settings lists installed plugins');
-  // turned off: its records and skill go
-  s2.db = { ...s2.db, plugins: { off: ['acme.punch-list'], roles: {} } };
-  const c3 = await connect(s2);
-  check((await call(c3, 'read_skill', { name: 'punch-list' })).error !== '', "an installed plugin turned off takes its skill with it");
-  const writing = await call(c3, 'read_skill', { name: 'writing-plugins' });
-  check(!writing.error && JSON.stringify(writing.data).includes('propose_plugin'), 'agents get the writing-plugins skill');
-  const prop = await call(c3, 'propose_plugin', { id: 'acme.equipment', name: 'Equipment', description: 'Track tools', code: "import { definePlugin } from '@buildtrack/sdk';\nexport default definePlugin({ id: 'acme.equipment', name: 'Equipment' });", note: 'Asked for by Dana' });
-  check(!prop.error && s2.db.pluginProposals?.[0]?.id === 'acme.equipment' && s2.db.pluginProposals[0].proposedBy === "Dana Cole's agent", 'propose_plugin saves a proposal for an admin to review');
-  check(!(s2.db.installedPlugins ?? []).some((r) => r.id === 'acme.equipment'), 'a proposal is not installed');
-  check((await call(c3, 'propose_plugin', { id: 'x.y', name: 'Bad', description: '', code: 'console.log(1)', note: '' })).error !== '', 'propose_plugin refuses code without a default export');
-}
-
 // ── Agents edit the document templates (src/plugins/documents/bundle-tools.ts, the PDF function's src/documents/server/bundle.ts) ──
 {
   const st = await cloudStore({ ...store.db, plugins: undefined });
@@ -1500,8 +1420,6 @@ check(
   const BUNDLE_TOOLS = ['list_bundle_files', 'read_bundle_file', 'write_bundle_file', 'preview_bundle', 'activate_bundle', 'reset_bundle', 'delete_bundle_version', 'download_bundle', 'upload_bundle'];
   check(BUNDLE_TOOLS.every((n) => offered.some((t) => t.name === n)), 'agents are offered the document template tools');
   check(offered.filter((t) => ['activate_bundle', 'reset_bundle', 'delete_bundle_version'].includes(t.name)).every((t) => t.annotations?.destructiveHint) && offered.find((t) => t.name === 'preview_bundle')?.annotations?.readOnlyHint, 'activating, going back to Standard and deleting may ask first; previewing is read-only');
-  const skill = await call(c, 'read_skill', { name: 'designing-documents' });
-  check(/GUIDE\.md/.test(skill.data?.markdown) && /delete_bundle_version/.test(skill.data.markdown) && /ask before activate_bundle/.test(skill.data.markdown), 'the designing-documents skill gives the working loop, starting from GUIDE.md and ending by deleting abandoned drafts');
 
   const listed = await call(c, 'list_bundle_files', {});
   check(listed.data?.showing === 'Standard' && listed.data.files.some((f: { path: string }) => f.path === 'theme/style.css') && listed.data.versions.length === st.db.documentBundles.length, `with no version active, list_bundle_files shows Standard's ${listed.data?.files?.length} files and the ${st.db.documentBundles.length} version(s) there are`);
@@ -1604,8 +1522,6 @@ check(
     && offered.find((t) => t.name === 'mark_sent')?.annotations?.destructiveHint === true,
     'list_layouts and list_packages are read-only; mark_sent asks first',
   );
-  const skill = await call(c, 'read_skill', { name: 'assembling-packages' });
-  check(/list_layouts/.test(skill.data?.markdown) && /write_page/.test(skill.data.markdown) && /mark_sent/.test(skill.data.markdown), 'the assembling-packages skill guides choosing parts, writing a cover letter and asking before mark_sent');
 
   // list_layouts & list_packages
   const layouts = await call(c, 'list_layouts');
@@ -1703,13 +1619,11 @@ check(
   const m = await connect(st, { modern: true });
   check((await m.listTools()).tools.length === (await (await connect(st)).listTools()).tools.length, 'modern and older clients get the same tools');
   check((await call(m, 'company_overview')).data?.company === st.db.companyName, 'tools work on the modern protocol');
-  check((await new SkillsClient(m).list()).skills.length >= 6, 'skills work on the modern protocol');
 }
 
 // ── Telling connected agents about changes ─────────────────────────────────────────────────
 {
   check(eventsFor({ collection: '$meta', id: 'plugins' }).some((e) => e.kind === 'tools_list_changed'), 'a plugin change means new tools');
-  check(eventsFor({ collection: 'skills', id: 'job-costing' }).some((e) => e.kind === 'resource_updated' && e.uri === 'skill://job-costing/SKILL.md'), 'a skill change updates that skill');
   check(eventsFor({ collection: 'jobs', id: 'j1' }).length === 0, 'other records change nothing for agents');
   const st: Store = { db: { ...store.db, plugins: undefined } };
   const bus = new InMemoryServerEventBus();

@@ -11,7 +11,6 @@ import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
 import type { DocumentKind } from '../core/documents/kinds';
 
-let builtIn: Plugin[] = [];
 let installed: Plugin[] = [];
 let choices: PluginChoices = NO_CHOICES;
 let input: PluginChoices | undefined;
@@ -41,31 +40,8 @@ export function registerPlugins(list: Plugin[]) {
     if (seen.has(p.id)) throw new Error(`Two plugins have the id ${p.id}`);
     seen.add(p.id);
   }
-  builtIn = list;
   installed = list;
   compute();
-}
-
-/** BuildTrack's own plugins (not the ones a company installed). */
-export const builtInPlugins = () => builtIn;
-
-/**
- * The company's installed plugins, once loaded (src/plugins/loader.tsx). They join BuildTrack's
- * own; one with the id of a built-in plugin is ignored.
- */
-export function setLoadedPlugins(list: Plugin[]) {
-  const ids = new Set(builtIn.map((p) => p.id));
-  installed = [...builtIn, ...list.filter((p) => !ids.has(p.id))];
-  compute();
-  listeners.forEach((l) => l());
-}
-
-/** Installed plugins still loading, and ones that failed (id → what went wrong). */
-let status: { loading: string[]; failed: Record<string, string> } = { loading: [], failed: {} };
-export const pluginStatus = () => status;
-export function setPluginStatus(next: typeof status) {
-  status = next;
-  listeners.forEach((l) => l());
 }
 
 export const installedPlugins = () => installed;
@@ -168,11 +144,4 @@ export function filesInUse(db: Db): string[] {
 /** Let core and every installed plugin tidy their records when a person or company is deleted. */
 export function partyRemoved(db: Db, partyId: string): Db {
   return [...CORE_AREAS, ...installed].reduce((d, p) => (p.removeParty ? p.removeParty(d, partyId) : d), db);
-}
-
-export function usePluginStatus() {
-  return useSyncExternalStore(
-    (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => status,
-  );
 }

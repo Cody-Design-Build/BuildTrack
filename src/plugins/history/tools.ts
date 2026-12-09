@@ -8,7 +8,6 @@ import { groupChanges, groupRuns, RUN_GAP_MINUTES, runSpan, type Change } from '
 import type { HistoryFilter, ResolvedEntry } from '../../core/history/source';
 import { changesToUndo, changeToUndo, notUndone, planUndo, planUndoRun, readChange, readRun, runLine, runSummary, runUndoDescription, undoDescription, undoSummary, type UndoActor } from '../../core/history/undo';
 import { PLUGIN_BASES } from '../bases';
-import { allBases } from '../installed';
 import base from './base';
 
 /** Changes per reply: the default and the most. */
@@ -32,7 +31,7 @@ function clip(v: unknown): unknown {
 /** Collections of plugins that are off: agents don't see their records, so not their history either. */
 function hiddenCollections(ctx: AgentContext): Set<string> {
   const readable = new Set(readableCollections(ctx));
-  return new Set(allBases(PLUGIN_BASES, ctx.db).flatMap((p) => p.collections ?? []).filter((c) => !readable.has(c)));
+  return new Set(PLUGIN_BASES.flatMap((p) => p.collections ?? []).filter((c) => !readable.has(c)));
 }
 
 /** The agent server's clock is UTC: times it writes in words say so. */

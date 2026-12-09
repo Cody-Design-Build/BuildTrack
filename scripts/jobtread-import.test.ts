@@ -288,23 +288,13 @@ const CONFIG: JobTreadImportConfig = {
   ],
 };
 
-// Base backup simulating a live company with team/skills/preferences + sample data to strip
+// Base backup simulating a live company with team/preferences + sample data to strip
 const sampleBase = seed();
 const liveBase = {
   ...sampleBase,
   companyName: 'Northstar Builders LLC',
   companyLicense: '5550101',
   team: [{ id: 'u-live-1', name: 'Owner One', initials: 'OO', color: '#ea580c', email: 'owner@northstar.example.com' }],
-  skills: [
-    {
-      id: 'estimating-rules',
-      name: 'estimating-rules',
-      description: 'Custom estimating rules',
-      body: '# Rules',
-      updated: '2026-11-30',
-      updatedBy: 'Owner One',
-    },
-  ],
 };
 
 // 1. Default run (Ring 3 + includeCompletedJobs=true)
@@ -313,7 +303,7 @@ const { db, audit } = res;
 
 check(db.jobs.length === 4 && audit.importedJobs.open.length === 3 && audit.importedJobs.completed.length === 1 && audit.excludedJobs.length === 2, 'imports 3 open jobs + 1 completed history job and excludes Closed-Lost and closed stale-status jobs');
 check(db.budgets.length === 0 && db.budgetLines.length === 0 && db.invoices.length === 0 && db.bills.length === 0 && db.expenses.length === 0, 'Phase 1 imports zero budgets/invoices/bills/expenses');
-check(db.team.length === 1 && db.team[0].id === 'u-live-1' && db.skills.length === 1, 'preserves base backup team and skills while stripping sample records');
+check(db.team.length === 1 && db.team[0].id === 'u-live-1', 'preserves base backup team while stripping sample records');
 
 const mapleJob = db.jobs.find((j) => j.id === 'jt-job-j-open-1')!;
 check(mapleJob.name === 'Maple Ave Kitchen' && mapleJob.address === '100 Maple Ave, Berkeley, CA 94704', 'applies text cleanup to job name and address');

@@ -513,7 +513,7 @@ async function main(): Promise<void> {
   let baseDb: Db | undefined;
   if (opts.baseBackupPath) {
     baseDb = readBackup(readFileSync(opts.baseBackupPath, 'utf8'));
-    console.log(`Loaded base BuildTrack backup ← ${opts.baseBackupPath} (company: ${baseDb.companyName}, team: ${baseDb.team.length}, skills: ${baseDb.skills.length})`);
+    console.log(`Loaded base BuildTrack backup ← ${opts.baseBackupPath} (company: ${baseDb.companyName}, team: ${baseDb.team.length})`);
   }
 
   const result = transformJobTreadSnapshot(snapshot, config, baseDb);

@@ -88,12 +88,12 @@ export interface MoneyAction {
   component: ComponentType<{ jobId?: string; onClose: () => void }>;
 }
 
-/** A page in Settings, beside General, Plugins and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
+/** A page in Settings, beside General and the rest: its entry in Settings' menu (`id` is what appears in ?section=) and what it shows. */
 export interface SettingsPage {
   id: string;
   label: string;
   icon: LucideIcon;
-  order: number; // General is 10, Members 20, Appearance 30, Plugins 40, Agents 50, Data 60
+  order: number; // General is 10, Members 20, Appearance 30, Agents 50, Data 60
   component: ComponentType;
 }
 
@@ -227,27 +227,10 @@ export interface ProjectRef {
   status: string;
 }
 
-// ── Skills ─────────────────────────────────────────────────────────────────────────────────
-
-/**
- * A skill: written know-how an AI agent reads when a task calls for it, e.g. how progress
- * billing works. Plugins ship default skills next to their tools; each company can change them
- * (or add its own) in Settings → Agents, and agents can be asked to change them too. Served to
- * agents over MCP (src/agent/).
- */
-export interface SkillDefault {
-  /** Lowercase words joined by hyphens, e.g. 'progress-billing'. Unique across all plugins. */
-  name: string;
-  /** One or two sentences: what it covers and when to use it. Agents see this before reading the rest. */
-  description: string;
-  /** The skill itself, in Markdown. */
-  body: string;
-}
-
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
 
 export interface Plugin<D extends Db = Db> {
-  id: string; // 'buildtrack.bids'; for your own, use your company's prefix
+  id: string; // 'buildtrack.bids'
   name: string;
   description: string;
   version?: string;
@@ -255,16 +238,15 @@ export interface Plugin<D extends Db = Db> {
   /** Always on (the app doesn't work without it). */
   core?: boolean;
   /**
-   * Plugins with the same role replace each other: only one is on at a time and Settings →
-   * Plugins offers a choice. E.g. two ways of doing job costing.
+   * Plugins with the same role replace each other: only one is on at a time.
+   * E.g. two ways of doing job costing.
    */
   role?: { id: string; label: string };
   /** Plugin ids this one needs. It's turned off while any of them is off. */
   requires?: string[];
   /**
    * The lists this plugin owns. Agents can read them while the plugin is on. A list only this
-   * plugin needs is in its own view of the data (D), not in Db, so nothing else can touch it. An
-   * installed plugin's own lists are named after it: 'acme.punch-list' keeps 'acme.punch-list.items'.
+   * plugin needs is in its own view of the data (D), not in Db, so nothing else can touch it.
    */
   collections?: (keyof D | (string & {}))[];
   /**
@@ -273,16 +255,6 @@ export interface Plugin<D extends Db = Db> {
    * when `one` isn't just `label` less its last s: "tags on files", "tag on a file".
    */
   collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; one?: string; what: string; after?: keyof D & string }[];
-  /**
-   * Installed plugins only: the company's records it reads, and the ones it may change, besides
-   * its own (`collections`). Shown when it's installed; a sandboxed plugin gets nothing else.
-   */
-  reads?: (keyof Db | (string & {}))[];
-  writes?: (keyof Db | (string & {}))[];
-  /** Installed plugins: the plugin kit version it was written for (see kit.ts). */
-  apiVersion?: number;
-  /** Know-how for AI agents using this plugin's data and tools (see SkillDefault). */
-  skills?: SkillDefault[];
 
   nav?: PluginNavItem[];
   routes?: PluginRoute[];
@@ -385,8 +357,8 @@ export interface Plugin<D extends Db = Db> {
 export const definePlugin = (p: Plugin): Plugin => p;
 
 /**
- * Everything about a plugin except its screens: what it is, its data, its contracts and its
- * skills. Each plugin keeps this in its own base.ts, free of React and the browser, so the agent
+ * Everything about a plugin except its screens: what it is, its data, and its contracts.
+ * Each plugin keeps this in its own base.ts, free of React and the browser, so the agent
  * server (src/agent/) can load it too; index.tsx adds the screens on top.
  */
 export type PluginBase<D extends Db = Db> = Omit<
