@@ -1,6 +1,6 @@
 // Manual direct cost entry UI: Job Costs section + add/edit dialog + Money page New action.
 import { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { Modal } from '../../components/Page';
 import { Actions, Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import type { Job } from '../../data';
 import type { Expense } from '../../core/money-out/types';
 import { sortCostCodes } from '../../core/money-in/cost-codes';
 import { createExpense, deleteExpense, sortExpensesByDate, updateExpense, validateExpense } from './expenses';
+import { ExpenseCsvImportDialog } from './ExpenseCsvImportDialog';
 
 function ExpenseDialog({
   expense,
@@ -143,6 +144,7 @@ export function JobExpenses({ job }: { job: Job }) {
   const { db, update } = useStore();
   const L = useLookups();
   const [dialog, setDialog] = useState<'new' | Expense | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const codeMap = useMemo(() => new Map(db.costCodes.map((c) => [c.id, c] as const)), [db.costCodes]);
   const expenses = useMemo(
@@ -167,6 +169,9 @@ export function JobExpenses({ job }: { job: Job }) {
             : 'Receipts, labor, and materials recorded outside vendor bills'}
         </span>
         <span className="grow" />
+        <button type="button" className="btn" onClick={() => setImportOpen(true)}>
+          <Upload size={14} /> Import CSV
+        </button>
         <button type="button" className="btn primary" onClick={() => setDialog('new')}>
           <Plus size={14} /> Add cost
         </button>
@@ -246,6 +251,13 @@ export function JobExpenses({ job }: { job: Job }) {
           jobId={job.id}
           expense={dialog === 'new' ? undefined : dialog}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {importOpen && (
+        <ExpenseCsvImportDialog
+          jobId={job.id}
+          lockJob
+          onClose={() => setImportOpen(false)}
         />
       )}
     </section>

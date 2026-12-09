@@ -1,11 +1,18 @@
 // Agent MCP tools for manual direct costs / expenses (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { defineTool, find, names, usd, type PluginTools } from '../../agent/sdk';
+import { checkCostCode, defineTool, find, findJob, names, usd, type PluginTools } from '../../agent/sdk';
 import type { Db } from '../../data';
 import type { Expense } from '../../core/money-out/types';
-import { round2, todayYmd } from '../../model';
+import { plural, round2, todayYmd } from '../../model';
 import base from './base';
 import { createExpense, deleteExpense, sortExpensesByDate, updateExpense } from './expenses';
+import {
+  buildImportedExpenses,
+  planExpenseCsvImport,
+  planStructuredExpensesImport,
+  type ExpenseCsvImportPlan,
+  type StructuredExpenseImportItem,
+} from './csv-import';
 
 const summarizeExpense = (db: Db, e: Expense) => {
   const n = names(db);
@@ -23,6 +30,57 @@ const summarizeExpense = (db: Db, e: Expense) => {
     ...(e.budgetLineId ? { budgetLineId: e.budgetLineId } : {}),
   };
 };
+
+const importExpenseItemSchema = z.object({
+  jobId: z.string().optional().describe('Job id (overrides top-level jobId)'),
+  job: z.string().optional().describe('Job id or name (for company-wide imports)'),
+  costCodeId: z.string().optional().describe('Cost code id'),
+  costCode: z.string().optional().describe('Cost code number, prefix (e.g. "09 - Plumbing"), or name'),
+  date: z.string().describe('Date (yyyy-mm-dd, mm/dd/yyyy, m/d/yy, or yyyy/mm/dd)'),
+  amount: z.union([z.number(), z.string()]).describe('Dollar amount (number or currency string)'),
+  description: z.string().optional().describe('Expense description or memo'),
+  vendorId: z.string().optional().describe('Optional vendor account id'),
+  vendor: z.string().optional().describe('Optional vendor account name (matched case-insensitively)'),
+});
+
+function buildImportPlan(
+  db: Db,
+  args: {
+    csv?: string;
+    expenses?: StructuredExpenseImportItem[];
+    jobId?: string;
+    defaultCostCodeId?: string;
+    flipSign?: boolean;
+    skipDuplicates?: boolean;
+  },
+): ExpenseCsvImportPlan {
+  const hasCsv = args.csv !== undefined;
+  const hasExpenses = args.expenses !== undefined;
+  if (!hasCsv && !hasExpenses) {
+    throw new Error('Provide either csv text or an expenses array.');
+  }
+  if (hasCsv && hasExpenses) {
+    throw new Error('Provide either csv or expenses, not both.');
+  }
+  if (args.jobId) findJob(db, args.jobId);
+  if (args.defaultCostCodeId) checkCostCode(db, args.defaultCostCodeId);
+
+  const opts = {
+    jobId: args.jobId,
+    defaultCostCodeId: args.defaultCostCodeId,
+    flipSign: args.flipSign ?? false,
+    skipDuplicates: args.skipDuplicates ?? true,
+  };
+
+  const plan = hasCsv
+    ? planExpenseCsvImport(db, args.csv!, opts)
+    : planStructuredExpensesImport(db, args.expenses!, opts);
+
+  if (plan.rows.length === 0) {
+    throw new Error('No direct cost rows found to import.');
+  }
+  return plan;
+}
 
 export default {
   plugin: base.id,
@@ -122,6 +180,94 @@ export default {
         const { db: next, removed } = deleteExpense(ctx.db, expenseId);
         await ctx.save(next);
         return { deleted: true, expense: summarizeExpense(ctx.db, removed) };
+      },
+    }),
+
+    defineTool({
+      name: 'import_expenses',
+      title: 'Import direct costs (CSV or list)',
+      description: 'Bulk imports direct costs (expenses) from either a CSV string or a structured expenses array. Matches cost codes by id, number, leading-number prefix (e.g. "09 - Plumbing"), or name, matches existing vendors by name, skips duplicates by default, and saves the batch atomically.',
+      input: z.object({
+        csv: z.string().optional().describe('CSV text with header row (Date, Amount, Description, Cost Code, optional Vendor/Job)'),
+        expenses: z.array(importExpenseItemSchema).optional().describe('Structured direct costs to import (alternative to csv)'),
+        jobId: z.string().optional().describe('Target or fallback job id when rows do not specify a job'),
+        defaultCostCodeId: z.string().optional().describe('Fallback cost code id when a row has no matched cost code'),
+        flipSign: z.boolean().default(false).describe('Flip amount signs (useful for credit card/bank CSVs where charges are negative)'),
+        skipDuplicates: z.boolean().default(true).describe('Skip rows matching an existing direct cost by job, date, amount, and description'),
+      }),
+      writes: true,
+      confirm: ({ db }, args) => {
+        const plan = buildImportPlan(db, args);
+        if (plan.validCount === 0) {
+          if (plan.duplicateCount > 0 && plan.errorCount === 0 && plan.unmappedCount === 0) {
+            return '';
+          }
+          const parts: string[] = [];
+          if (plan.unmappedCount) parts.push(`${plural(plan.unmappedCount, 'unmapped cost code')}`);
+          if (plan.errorCount) parts.push(`${plural(plan.errorCount, 'error')}`);
+          if (plan.duplicateCount) parts.push(`${plural(plan.duplicateCount, 'duplicate')}`);
+          throw new Error(`No importable direct costs found (${parts.join(', ')}).`);
+        }
+        const n = names(db);
+        const readyJobIds = [...new Set(plan.rows.filter((r) => r.status === 'ready').map((r) => r.jobId))];
+        const where = readyJobIds.length === 1 ? ` on ${n.job(readyJobIds[0])}` : ` across ${plural(readyJobIds.length, 'job')}`;
+        const details = [
+          `${plural(plan.duplicateCount, 'skipped duplicate')}`,
+          `${plural(plan.unmappedCount, 'unmapped cost code')}`,
+        ];
+        if (plan.errorCount > 0) details.push(plural(plan.errorCount, 'error'));
+        return `Import ${plural(plan.validCount, 'direct cost')} totaling ${usd(plan.totalAmount)}${where} (${details.join(', ')})?`;
+      },
+      run: async (ctx, args) => {
+        const plan = buildImportPlan(ctx.db, args);
+        if (plan.validCount === 0) {
+          return {
+            importedCount: 0,
+            totalAmount: 0,
+            duplicateCount: plan.duplicateCount,
+            unmappedCount: plan.unmappedCount,
+            errorCount: plan.errorCount,
+            expenses: [],
+          };
+        }
+        const { db: next, expenses } = buildImportedExpenses(ctx.db, plan);
+        await ctx.save(next, {
+          description: `Imported ${plural(expenses.length, 'direct cost')} (${usd(plan.totalAmount)})`,
+        });
+        return {
+          importedCount: expenses.length,
+          totalAmount: plan.totalAmount,
+          duplicateCount: plan.duplicateCount,
+          unmappedCount: plan.unmappedCount,
+          errorCount: plan.errorCount,
+          expenses: expenses.map((e) => summarizeExpense(next, e)),
+          ...(plan.unmappedCount > 0
+            ? {
+                unmappedRows: plan.rows
+                  .filter((r) => r.status === 'unmapped')
+                  .map((r) => ({
+                    rowIndex: r.rowIndex,
+                    date: r.date,
+                    amount: r.amount,
+                    description: r.description,
+                    rawCostCode: r.rawCostCode,
+                  })),
+              }
+            : {}),
+          ...(plan.errorCount > 0
+            ? {
+                errorRows: plan.rows
+                  .filter((r) => r.status === 'error')
+                  .map((r) => ({
+                    rowIndex: r.rowIndex,
+                    error: r.error,
+                    rawDate: r.rawDate,
+                    rawAmount: r.rawAmount,
+                    rawDescription: r.rawDescription,
+                  })),
+              }
+            : {}),
+        };
       },
     }),
   ],
