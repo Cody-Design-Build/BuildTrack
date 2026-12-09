@@ -25,7 +25,6 @@ BuildTrack already has one shared wrapper (`Modal` in `src/components/Page.tsx` 
 - `src/pages/TeamMemberSheet.tsx` — Add / edit Team member
 - `src/components/HistoryPanel.tsx` — Record History inspector
 - `src/pages/AgentSettings.tsx` — Skill viewer / editor panel
-- `src/plugins/files/FilePanel.tsx` — File inspector panel
 - `src/plugins/tasks/MailDrawer.tsx` — Record Mail drawer
 - `src/plugins/tasks/TriagePage.tsx` — Email Rules panel
 - `src/plugins/tasks/ThreadQuickConnectBar.tsx` — Job, Project, Task creation (`presentation="sheet"`)
@@ -56,7 +55,7 @@ These are genuine interrupts, pickers, launchers, or short confirmations:
 - `src/plugins/budgets/BudgetSigning.tsx` (`Approve Proposal / Change Order`)
 - `src/plugins/budgets/BudgetDetail.tsx` (`New Group` — 1-field prompt)
 - `src/plugins/bids/BidDialogs.tsx` (`Award to sub` confirmation, `Add subcontractors` picker) and `ImportDialog.tsx` (Import lines picker)
-- `src/plugins/files/RecordFiles.tsx` / `Tagging.tsx` / `LocalFilePickerModal.tsx` / `UploadLocalFileDialog.tsx` / `AttachMailFileDialog.tsx` (File/tag pickers)
+- `src/components/LocalFilePickerModal.tsx` / `src/pages/local-files/UploadLocalFileDialog.tsx` / `src/plugins/tasks/AttachMailFileDialog.tsx` (File pickers; retired `src/plugins/files/FilePanel.tsx`, `RecordFiles.tsx`, and `Tagging.tsx` are unreferenced dead code tracked for deletion in `BT-04-T2`)
 - `src/pages/PluginSettings.tsx` (`Install / Update / Remove plugin` security confirmation)
 - `src/plugins/documents/DownloadPdf.tsx` / `PackagePage.tsx` (PDF error/notes alerts)
 - `src/plugins/procurement/PrintSheetDialog.tsx` (Print dialog)
