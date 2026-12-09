@@ -92,7 +92,6 @@ const JOB_TAB_LABELS: Record<string, string> = {
   costs: 'Costs',
   schedule: 'Schedule',
   documents: 'Documents',
-  files: 'Files',
 };
 
 function labelForLocation(
@@ -138,7 +137,6 @@ function labelForLocation(
     return view === 'packets' || view === 'packages' ? 'Documents · Packets' : view === 'attached' ? 'Documents · Signed & Attached' : 'Documents';
   }
   if (p === '/schedule') return 'Schedule';
-  if (p === '/files') return 'Files';
   if (p === '/catalog') return 'Catalog';
   if (p === '/reports') return 'Reports';
   if (p === '/changes') return 'Changes';
