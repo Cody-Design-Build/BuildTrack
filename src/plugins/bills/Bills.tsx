@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { FilePlus2, Receipt } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { Modal } from '../../components/Layout';
+import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
@@ -91,7 +91,7 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
                 {(showVendor || showJob) && (
                   <td className="bt-wrap">
                     {showVendor && <div>{L.party.get(b.vendorId)?.name ?? '—'}</div>}
-                    {showJob && <div className={showVendor ? 'text-xs text-muted-foreground' : ''}><Link to={jobHref(b.jobId, 'costs')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></div>}
+                    {showJob && <div className={showVendor ? 'text-xs text-muted-foreground' : ''}><Link to={jobHref(b.jobId, 'bills')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></div>}
                   </td>
                 )}
                 <td><Pill label={stage} color={BILL_STAGE_COLOR[stage]} /></td>
@@ -111,7 +111,7 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
 
 const byDue = (a: Bill, b: Bill) => (a.due || '9').localeCompare(b.due || '9') || a.created.localeCompare(b.created);
 
-/** Vendor bills & payments made section inside a job's Costs tab. */
+/** Vendor bills & payments made section inside a job's Bills tab. */
 export function JobBills({ job }: { job: Job }) {
   const { db } = useStore();
   const [adding, setAdding] = useState(false);
@@ -210,10 +210,29 @@ export function MoneyBills() {
   );
 }
 
-/** Legacy /bills route redirects to Money → Bills, preserving filters. */
 export default function Bills() {
   const [params] = useSearchParams();
-  const next = new URLSearchParams(params);
-  next.set('tab', 'bills');
-  return <Navigate to={`/money?${next.toString()}`} replace />;
+  const [adding, setAdding] = useState(false);
+  return (
+    <Page
+      title="Bills"
+      plain
+      actions={
+        <Button onClick={() => setAdding(true)}>
+          <FilePlus2 /> New bill
+        </Button>
+      }
+      after={
+        adding && (
+          <NewBillDialog
+            jobId={params.get('job') ?? undefined}
+            vendorId={params.get('vendor') ?? undefined}
+            onClose={() => setAdding(false)}
+          />
+        )
+      }
+    >
+      <MoneyBills />
+    </Page>
+  );
 }

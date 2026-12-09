@@ -1,12 +1,28 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, ChevronDown, ChevronRight, ArrowRight, User, MapPin, Columns3, List, Eye, EyeOff } from 'lucide-react';
+import {
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  ArrowRight,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
+  User,
+  MapPin,
+  Columns3,
+  List,
+  Eye,
+  EyeOff,
+  Layers,
+  CheckCircle2,
+} from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { JobForm } from '../../components/Forms';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money } from '../../model';
+import { money, plural } from '../../model';
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { cn } from '@/lib/utils';
@@ -15,6 +31,77 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusDot } from '../../components/Status';
+import {
+  JOB_STAGE_PRESETS,
+  boardColumns,
+  formatJobSort,
+  groupJobsByStage,
+  nextJobSort,
+  parseJobSort,
+  parseStagePreset,
+  selectJobs,
+  stageStatusesFor,
+  type JobSort,
+  type JobSortField,
+} from './jobs-view';
+
+const HIDE_COMPLETED_KEY = 'buildtrack.jobs.hideCompleted';
+const GROUP_BY_STAGE_KEY = 'buildtrack.jobs.groupByStage';
+
+function readBoolPref(key: string, fallback = false): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    if (v === '1' || v === 'true') return true;
+    if (v === '0' || v === 'false') return false;
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBoolPref(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // storage unavailable
+  }
+}
+
+function SortHeader({
+  label,
+  field,
+  sort,
+  align = 'left',
+  onSort,
+}: {
+  label: string;
+  field: JobSortField;
+  sort: JobSort;
+  align?: 'left' | 'right';
+  onSort: (field: JobSortField) => void;
+}) {
+  const active = sort.field === field;
+  const Icon = active ? (sort.dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <th
+      className={align === 'right' ? 'num' : undefined}
+      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(field)}
+        className={cn(
+          'inline-flex items-center gap-1 font-inherit uppercase tracking-inherit transition-colors hover:text-foreground',
+          align === 'right' && 'ml-auto flex-row-reverse',
+          active ? 'text-foreground' : 'text-muted-foreground',
+        )}
+      >
+        <span>{label}</span>
+        <Icon className={cn('size-3 shrink-0', !active && 'opacity-50')} />
+      </button>
+    </th>
+  );
+}
 
 function JobCard({ job }: { job: Job }) {
   const L = useLookups();
@@ -102,6 +189,8 @@ export default function Jobs() {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const [hideEmpty, setHideEmpty] = useState(false);
+  const [hideCompleted, setHideCompleted] = useState(() => readBoolPref(HIDE_COMPLETED_KEY, false));
+  const [groupByStage, setGroupByStage] = useState(() => readBoolPref(GROUP_BY_STAGE_KEY, false));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
   const [creating, setCreating] = useState<JobStatus | null>(null);
@@ -118,13 +207,15 @@ export default function Jobs() {
     }
   }, [params, setParams]);
 
-  // Old links (/jobs?job=j2&tab=invoices) redirect to real job addresses (/jobs/j2/billing).
   if (legacyJob) {
     return <Navigate to={jobHref(legacyJob, normalizeJobTab(params.get('tab')))} replace />;
   }
 
   const q = params.get('q') ?? '';
   const view: 'kanban' | 'list' = params.get('view') === 'list' ? 'list' : 'kanban';
+  const stage = parseStagePreset(params.get('stage'));
+  const sort = parseJobSort(params.get('sort'));
+
   const setParam = (key: string, value: string) => {
     setParams((p) => {
       if (value) p.set(key, value);
@@ -133,14 +224,66 @@ export default function Jobs() {
     }, { replace: true });
   };
 
-  const needle = q.trim().toLowerCase();
-  const jobs = db.jobs.filter((j) => {
-    if (!needle) return true;
-    const hay = [j.name, j.address, ...L.customers(j.id).map((c) => c.name)].join(' ').toLowerCase();
-    return hay.includes(needle);
+  const toggleHideCompleted = () => {
+    setHideCompleted((prev) => {
+      const next = !prev;
+      writeBoolPref(HIDE_COMPLETED_KEY, next);
+      return next;
+    });
+  };
+
+  const toggleGroupByStage = () => {
+    setGroupByStage((prev) => {
+      const next = !prev;
+      writeBoolPref(GROUP_BY_STAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const handleSort = (field: JobSortField) => {
+    setParam('sort', formatJobSort(nextJobSort(sort, field)));
+  };
+
+  const searchHaystack = (j: Job) => [j.name, j.address, ...L.customers(j.id).map((c) => c.name)].join(' ');
+  const customerName = (id: string) => L.customerName(id);
+
+  const searchMatched = selectJobs(db.jobs, {
+    query: q,
+    stage: 'all',
+    hideCompleted: false,
+    sort,
+    customerName,
+    searchHaystack,
   });
-  const move = (id: string, status: JobStatus) => update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
-  const columns = JOB_STATUSES.filter((s) => !hideEmpty || jobs.some((j) => j.status === s.name));
+
+  const jobs = selectJobs(db.jobs, {
+    query: q,
+    stage,
+    hideCompleted,
+    sort,
+    customerName,
+    searchHaystack,
+  });
+
+  const move = (id: string, status: JobStatus) =>
+    update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
+
+  const columns = boardColumns(jobs, { stage, hideCompleted, hideEmpty });
+  const stageGroups = groupByStage ? groupJobsByStage(jobs, sort.field === 'pipeline' ? sort.dir : 'asc') : [];
+
+  const renderJobRow = (j: Job) => (
+    <tr key={j.id} onClick={() => nav(jobHref(j.id))} className="clickable">
+      <td className="font-medium text-foreground">{j.name}</td>
+      <td className="text-muted-foreground">{L.customerName(j.id)}</td>
+      <td className="text-muted-foreground">{j.address}</td>
+      <td>
+        <Badge variant="outline" className="font-medium">
+          <StatusDot status={j.status} className="size-1.5" /> {j.status}
+        </Badge>
+      </td>
+      <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
+    </tr>
+  );
 
   return (
     <div className="page fill">
@@ -152,23 +295,72 @@ export default function Jobs() {
           </Button>
         }
       />
-      <div className="flex flex-col gap-2 px-4 pb-4 sm:flex-row sm:items-center sm:px-6">
-        <Tabs value={view} onValueChange={(v) => setParam('view', v === 'list' ? 'list' : '')}>
-          <TabsList>
-            <TabsTrigger value="kanban">
-              <Columns3 /> Board
-            </TabsTrigger>
-            <TabsTrigger value="list">
-              <List /> List
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-        <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
-        {view === 'kanban' && (
-          <Button variant="outline" className={cn('sm:ml-auto', hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
-            {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
-          </Button>
-        )}
+      <div className="flex flex-col gap-2 px-4 pb-3 sm:px-6">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Tabs value={view} onValueChange={(v) => setParam('view', v === 'list' ? 'list' : '')}>
+            <TabsList>
+              <TabsTrigger value="kanban">
+                <Columns3 /> Board
+              </TabsTrigger>
+              <TabsTrigger value="list">
+                <List /> List
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <Button
+              variant="outline"
+              className={cn(hideCompleted && 'bg-muted')}
+              aria-pressed={hideCompleted}
+              onClick={toggleHideCompleted}
+            >
+              <CheckCircle2 className="size-4" /> Hide completed
+            </Button>
+            {view === 'kanban' ? (
+              <Button variant="outline" className={cn(hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
+                {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                className={cn(groupByStage && 'bg-muted')}
+                aria-pressed={groupByStage}
+                onClick={toggleGroupByStage}
+              >
+                <Layers className="size-4" /> Group by stage
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Stage filter">
+          {JOB_STAGE_PRESETS.map((preset) => {
+            const active = stage === preset.id;
+            const allowed = new Set(stageStatusesFor(preset.id, hideCompleted));
+            const count = searchMatched.filter((j) => allowed.has(j.status)).length;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setParam('stage', preset.id === 'all' ? '' : preset.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                  active
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <span>{preset.label}</span>
+                <span className={cn('tabular-nums text-[11px]', active ? 'text-primary-foreground/80' : 'text-muted-foreground/80')}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+          <span className="ml-auto text-xs text-muted-foreground tabular-nums">{plural(jobs.length, 'job')}</span>
+        </div>
       </div>
 
       {view === 'kanban' ? (
@@ -217,35 +409,47 @@ export default function Jobs() {
               </div>
             );
           })}
+          {columns.length === 0 && <div className="wt-empty w-full">No jobs match your filters.</div>}
         </div>
       ) : (
         <div className="table-wrap mx-4 mb-4 rounded-xl border bg-card sm:mx-6">
           <table className="grid-table w-full">
             <thead>
               <tr>
-                <th>Job</th>
-                <th>Customer</th>
+                <SortHeader label="Job" field="name" sort={sort} onSort={handleSort} />
+                <SortHeader label="Customer" field="customer" sort={sort} onSort={handleSort} />
                 <th>Address</th>
-                <th>Status</th>
-                <th className="num">Total</th>
+                <SortHeader label="Status" field="pipeline" sort={sort} onSort={handleSort} />
+                <SortHeader label="Total" field="total" sort={sort} align="right" onSort={handleSort} />
               </tr>
             </thead>
             <tbody>
-              {jobs.map((j) => (
-                <tr key={j.id} onClick={() => nav(jobHref(j.id))} className="clickable">
-                  <td className="font-medium text-foreground">{j.name}</td>
-                  <td className="text-muted-foreground">{L.customerName(j.id)}</td>
-                  <td className="text-muted-foreground">{j.address}</td>
-                  <td>
-                    <Badge variant="outline" className="font-medium">
-                      <StatusDot status={j.status} className="size-1.5" /> {j.status}
-                    </Badge>
-                  </td>
-                  <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
-                </tr>
-              ))}
+              {groupByStage
+                ? stageGroups.map((g) => (
+                    <Fragment key={g.status}>
+                      <tr className="bg-muted/60 hover:bg-muted/60">
+                        <td colSpan={5} className="py-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                            <StatusDot status={g.status} />
+                            <span>{g.status}</span>
+                            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-medium tabular-nums">
+                              {g.jobs.length}
+                            </Badge>
+                            {g.total > 0 && (
+                              <span className="ml-auto font-medium tabular-nums text-muted-foreground">
+                                {money(g.total)}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {g.jobs.map(renderJobRow)}
+                    </Fragment>
+                  ))
+                : jobs.map(renderJobRow)}
             </tbody>
           </table>
+          {jobs.length === 0 && <div className="wt-empty">No jobs match your filters.</div>}
         </div>
       )}
       {editing && <JobForm job={editing} onClose={() => setEditing(null)} />}

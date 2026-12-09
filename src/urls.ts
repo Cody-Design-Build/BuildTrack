@@ -21,9 +21,6 @@ export function normalizeJobTab(tab: string | null | undefined): string | undefi
     case 'budgets':
     case 'invoices':
       return 'billing';
-    case 'bids':
-    case 'bills':
-      return 'costs';
     default:
       return tab;
   }

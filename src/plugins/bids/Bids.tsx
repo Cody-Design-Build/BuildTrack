@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ClipboardList, FilePlus2 } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { Modal } from '../../components/Layout';
+import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStoreOf } from '../../store';
@@ -91,7 +91,7 @@ export function PackageTable({ packages, showJob = true, empty = 'No bid package
                   <Link to={`/bids/${p.id}`} className="font-medium text-primary hover:underline"><ClipboardList size={13} className="mr-1 inline" />{p.title || packageLabel(p)}</Link>
                   <div className="text-xs text-muted-foreground">{[packageLabel(p), code && `${code.number} ${code.name}`].filter(Boolean).join(' · ')}</div>
                 </td>
-                {showJob && <td className="bt-wrap"><Link to={jobHref(p.jobId, 'costs')} className="hover:underline">{L.job.get(p.jobId)?.name}</Link></td>}
+                {showJob && <td className="bt-wrap"><Link to={jobHref(p.jobId, 'bids')} className="hover:underline">{L.job.get(p.jobId)?.name}</Link></td>}
                 <td><Pill label={p.status} color={PACKAGE_STATUS_COLOR[p.status]} /></td>
                 <td className={'whitespace-nowrap' + (late ? ' font-medium text-destructive' : '')}>{fmtDate(p.due)}</td>
                 <td className="whitespace-nowrap">
@@ -132,7 +132,7 @@ export function PackageTable({ packages, showJob = true, empty = 'No bid package
 const order: Record<BidPackageStatus, number> = { 'Out for bid': 0, Draft: 1, Awarded: 2, Cancelled: 3 };
 const sortPackages = (a: BidPackage, b: BidPackage) => order[a.status] - order[b.status] || (a.due || '9').localeCompare(b.due || '9');
 
-/** Bid packages section inside a job's Costs tab. */
+/** Bid packages section inside a job's Bids tab. */
 export function JobBids({ job }: { job: Job }) {
   const { db } = useStoreOf<BidsDb>();
   const [adding, setAdding] = useState(false);
@@ -216,10 +216,21 @@ export function MoneyBids() {
   );
 }
 
-/** Legacy /bids route redirects to Money → Bid packages, preserving filters. */
 export default function Bids() {
   const [params] = useSearchParams();
-  const next = new URLSearchParams(params);
-  next.set('tab', 'bids');
-  return <Navigate to={`/money?${next.toString()}`} replace />;
+  const [adding, setAdding] = useState(false);
+  return (
+    <Page
+      title="Bids"
+      plain
+      actions={
+        <Button onClick={() => setAdding(true)}>
+          <FilePlus2 /> New bid package
+        </Button>
+      }
+      after={adding && <NewPackageDialog jobId={params.get('job') ?? undefined} onClose={() => setAdding(false)} />}
+    >
+      <MoneyBids />
+    </Page>
+  );
 }

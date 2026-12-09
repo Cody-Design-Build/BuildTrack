@@ -90,6 +90,8 @@ const JOB_TAB_LABELS: Record<string, string> = {
   log: 'Log',
   billing: 'Billing',
   costs: 'Costs',
+  bids: 'Bids',
+  bills: 'Bills',
   schedule: 'Schedule',
   documents: 'Documents',
 };
@@ -129,7 +131,9 @@ function labelForLocation(
   if (companyMatch) return lookup.partyName(decodeURIComponent(companyMatch[1])) ?? 'Company';
   if (p.startsWith('/budgets/')) return lookup.budgetName(decodeURIComponent(p.slice('/budgets/'.length))) ?? 'Budget';
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
+  if (p === '/bills') return 'Bills';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';
+  if (p === '/bids') return 'Bids';
   if (p.startsWith('/bids/')) return 'Bid package';
   if (p.startsWith('/packages/')) return 'Packet';
   if (p === '/documents') {

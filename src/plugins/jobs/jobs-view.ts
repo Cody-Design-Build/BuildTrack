@@ -1,0 +1,153 @@
+import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
+
+export type JobStagePreset = 'all' | 'precon' | 'active' | 'completed';
+
+export interface StagePresetDef {
+  id: JobStagePreset;
+  label: string;
+  statuses: readonly JobStatus[];
+}
+
+export const JOB_STAGE_PRESETS: readonly StagePresetDef[] = [
+  { id: 'all', label: 'All', statuses: JOB_STATUSES.map((s) => s.name) },
+  { id: 'precon', label: 'Pre-construction', statuses: ['Lead', 'Estimating', 'Negotiating', 'Pre-Construction'] },
+  { id: 'active', label: 'Active', statuses: ['In Progress', 'Punch List'] },
+  { id: 'completed', label: 'Completed', statuses: ['Completed'] },
+];
+
+export type JobSortField = 'pipeline' | 'name' | 'customer' | 'total';
+export type SortDir = 'asc' | 'desc';
+
+export interface JobSort {
+  field: JobSortField;
+  dir: SortDir;
+}
+
+export const DEFAULT_JOB_SORT: JobSort = { field: 'pipeline', dir: 'asc' };
+
+const STATUS_INDEX: Record<JobStatus, number> = Object.fromEntries(
+  JOB_STATUSES.map((s, i) => [s.name, i]),
+) as Record<JobStatus, number>;
+
+export function statusRank(status: JobStatus): number {
+  return STATUS_INDEX[status] ?? JOB_STATUSES.length;
+}
+
+export function parseStagePreset(raw: string | null | undefined): JobStagePreset {
+  switch (raw) {
+    case 'precon':
+    case 'active':
+    case 'completed':
+      return raw;
+    default:
+      return 'all';
+  }
+}
+
+export function stageStatusesFor(preset: JobStagePreset, hideCompleted: boolean): JobStatus[] {
+  const def = JOB_STAGE_PRESETS.find((p) => p.id === preset) ?? JOB_STAGE_PRESETS[0];
+  if (preset === 'completed') return [...def.statuses];
+  return hideCompleted ? def.statuses.filter((s) => s !== 'Completed') : [...def.statuses];
+}
+
+const SORT_FIELDS = new Set<JobSortField>(['pipeline', 'name', 'customer', 'total']);
+
+export function parseJobSort(raw: string | null | undefined): JobSort {
+  if (!raw) return DEFAULT_JOB_SORT;
+  const [rawField, rawDir] = raw.split(':');
+  if (!SORT_FIELDS.has(rawField as JobSortField)) return DEFAULT_JOB_SORT;
+  const field = rawField as JobSortField;
+  const dir: SortDir = rawDir === 'desc' ? 'desc' : 'asc';
+  return { field, dir };
+}
+
+export function formatJobSort(sort: JobSort): string {
+  if (sort.field === DEFAULT_JOB_SORT.field && sort.dir === DEFAULT_JOB_SORT.dir) return '';
+  return sort.dir === 'desc' ? `${sort.field}:desc` : sort.field;
+}
+
+export function nextJobSort(current: JobSort, clicked: JobSortField): JobSort {
+  if (current.field === clicked) {
+    return { field: clicked, dir: current.dir === 'asc' ? 'desc' : 'asc' };
+  }
+  return { field: clicked, dir: clicked === 'total' ? 'desc' : 'asc' };
+}
+
+export function compareJobs(a: Job, b: Job, sort: JobSort, customerName: (jobId: string) => string): number {
+  const mult = sort.dir === 'desc' ? -1 : 1;
+  let cmp = 0;
+  switch (sort.field) {
+    case 'pipeline':
+      cmp = statusRank(a.status) - statusRank(b.status);
+      break;
+    case 'name':
+      cmp = a.name.localeCompare(b.name);
+      break;
+    case 'customer':
+      cmp = (customerName(a.id) || '').localeCompare(customerName(b.id) || '');
+      break;
+    case 'total':
+      cmp = a.total - b.total;
+      break;
+  }
+  if (cmp !== 0) return cmp * mult;
+  return a.name.localeCompare(b.name);
+}
+
+export interface SelectJobsOptions {
+  query?: string;
+  stage?: JobStagePreset;
+  hideCompleted?: boolean;
+  sort?: JobSort;
+  customerName: (jobId: string) => string;
+  searchHaystack?: (job: Job) => string;
+}
+
+export function selectJobs(jobs: readonly Job[], opts: SelectJobsOptions): Job[] {
+  const allowed = new Set(stageStatusesFor(opts.stage ?? 'all', Boolean(opts.hideCompleted)));
+  const needle = (opts.query ?? '').trim().toLowerCase();
+  const sort = opts.sort ?? DEFAULT_JOB_SORT;
+  return jobs
+    .filter((j) => {
+      if (!allowed.has(j.status)) return false;
+      if (!needle) return true;
+      const hay = (opts.searchHaystack ? opts.searchHaystack(j) : `${j.name} ${j.address} ${opts.customerName(j.id)}`).toLowerCase();
+      return hay.includes(needle);
+    })
+    .sort((a, b) => compareJobs(a, b, sort, opts.customerName));
+}
+
+export interface JobStageGroup {
+  status: JobStatus;
+  jobs: Job[];
+  total: number;
+}
+
+export function groupJobsByStage(jobs: readonly Job[], dir: SortDir = 'asc'): JobStageGroup[] {
+  const order = dir === 'desc' ? [...JOB_STATUSES].reverse() : JOB_STATUSES;
+  const byStatus = new Map<JobStatus, Job[]>();
+  for (const job of jobs) {
+    const list = byStatus.get(job.status);
+    if (list) list.push(job);
+    else byStatus.set(job.status, [job]);
+  }
+  const groups: JobStageGroup[] = [];
+  for (const s of order) {
+    const list = byStatus.get(s.name);
+    if (!list || list.length === 0) continue;
+    groups.push({
+      status: s.name,
+      jobs: list,
+      total: list.reduce((sum, j) => sum + j.total, 0),
+    });
+  }
+  return groups;
+}
+
+export function boardColumns(
+  jobs: readonly Job[],
+  opts: { stage: JobStagePreset; hideCompleted: boolean; hideEmpty: boolean },
+) {
+  const allowed = new Set(stageStatusesFor(opts.stage, opts.hideCompleted));
+  return JOB_STATUSES.filter((s) => allowed.has(s.name) && (!opts.hideEmpty || jobs.some((j) => j.status === s.name)));
+}

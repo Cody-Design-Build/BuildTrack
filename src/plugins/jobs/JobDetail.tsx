@@ -38,7 +38,7 @@ function JobBillingTab({ job }: { job: Job }) {
   );
 }
 
-/** Costs tab: money-out numbers on top, followed by budget-vs-actual costing, bid packages and vendor bills. */
+/** Costs tab: money-out numbers on top, followed by budget-vs-actual costing and direct cost sections. */
 function JobCostsTab({ job }: { job: Job }) {
   const { db } = useStore();
   const sections = useSlot('jobCosts');
