@@ -51,7 +51,7 @@ export default function BillDetail() {
 
   const bill = db.bills.find((x) => x.id === id);
   const crumbItems = useJobRecordCrumb(bill?.jobId ?? '', bill ? billLabel(bill) : 'Bill');
-  if (!bill) return <DocNotFound noun="Bill" list="/money?tab=bills" listLabel="bills" />;
+  if (!bill) return <DocNotFound noun="Bill" list="/bills" listLabel="bills" />;
   const job = L.job.get(bill.jobId);
   const vendor = L.party.get(bill.vendorId);
   const editable = isBillEditable(bill);
@@ -73,7 +73,7 @@ export default function BillDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${billLabel(bill)}? This draft will be removed.`)) return;
     update((d) => deleteBill(d, id));
-    nav(jobHref(bill.jobId, 'costs'), { replace: true });
+    nav(jobHref(bill.jobId, 'bills'), { replace: true });
   };
 
   return (
@@ -89,7 +89,7 @@ export default function BillDetail() {
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
       }
-      back={{ to: jobHref(bill.jobId, 'costs'), label: `${job?.name ?? 'Job'} · Costs` }}
+      back={{ to: jobHref(bill.jobId, 'bills'), label: `${job?.name ?? 'Job'} · Bills` }}
       status={
         <>
           <StatusMenu value={bill.status} statuses={BILL_STATUSES} allowed={allowed} colors={BILL_STATUS_COLOR} onSelect={move} hint={hint} />
@@ -124,7 +124,7 @@ export default function BillDetail() {
                 {editable ? <TextCell value={bill.vendorRef} label="Vendor's invoice number" placeholder="From their invoice" onSave={(v) => edit(() => ({ vendorRef: v.trim() }))} /> : <div className="py-1.5">{bill.vendorRef || <span className="muted">—</span>}</div>}
               </Field>
               <Field label="Job">
-                <div className="py-1.5">{job ? <Link to={jobHref(job.id, 'costs')} className="text-primary hover:underline">{job.name}</Link> : '—'}</div>
+                <div className="py-1.5">{job ? <Link to={jobHref(job.id, 'bills')} className="text-primary hover:underline">{job.name}</Link> : '—'}</div>
               </Field>
               <Field label="Title">
                 {editable ? <TextCell value={bill.title} label="Title" placeholder="e.g. Rough electrical — progress 1" onSave={(v) => edit(() => ({ title: v }))} /> : <div className="py-1.5">{bill.title || <span className="muted">Untitled</span>}</div>}

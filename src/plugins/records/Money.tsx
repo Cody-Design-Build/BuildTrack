@@ -269,7 +269,7 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
                           <td className="bt-wrap">
                             <div>{L.party.get(bill.vendorId)?.name || '—'}</div>
                             <div className="text-xs text-muted-foreground">
-                              <Link to={jobHref(bill.jobId, 'costs')} className="hover:underline">{L.job.get(bill.jobId)?.name}</Link>
+                              <Link to={jobHref(bill.jobId, 'bills')} className="hover:underline">{L.job.get(bill.jobId)?.name}</Link>
                             </div>
                           </td>
                           <td className={cn('whitespace-nowrap', stage === 'Overdue' && 'font-medium text-destructive')}>{fmtDate(bill.due)}</td>

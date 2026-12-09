@@ -44,7 +44,7 @@ export default function BidPackageDetail() {
 
   const pkg = db.bidPackages.find((x) => x.id === id);
   const crumbItems = useJobRecordCrumb(pkg?.jobId ?? '', pkg ? packageLabel(pkg) : 'Bid package');
-  if (!pkg) return <DocNotFound noun="Bid package" list="/money?tab=bids" listLabel="bid packages" />;
+  if (!pkg) return <DocNotFound noun="Bid package" list="/bids" listLabel="bid packages" />;
   const job = L.job.get(pkg.jobId);
   const s = packageSummary(db, pkg);
   const open = isPackageOpen(pkg);
@@ -57,7 +57,7 @@ export default function BidPackageDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${packageLabel(pkg)}? This draft and its invite list will be removed.`)) return;
     update((d) => deletePackage(d, pkg.id));
-    nav(jobHref(pkg.jobId, 'costs'), { replace: true });
+    nav(jobHref(pkg.jobId, 'bids'), { replace: true });
   };
   const cancel = () => window.confirm('Cancel this bid package? It stops counting as out for bid. You can reopen it later.') && update((d) => cancelPackage(d, pkg.id));
 
@@ -75,7 +75,7 @@ export default function BidPackageDetail() {
           {pkg.status === 'Cancelled' && <button type="button" className="btn" onClick={() => update((d) => reopenPackage(d, pkg.id))}><RotateCcw size={14} /> Reopen</button>}
         </>
       }
-      back={{ to: jobHref(pkg.jobId, 'costs'), label: `${job?.name ?? 'Job'} · Costs` }}
+      back={{ to: jobHref(pkg.jobId, 'bids'), label: `${job?.name ?? 'Job'} · Bids` }}
       status={
         <>
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />

@@ -293,7 +293,7 @@ export function PaymentsTable<T extends PayableDoc>({ kind, payments, showDoc, s
                     <td className="bt-wrap">
                       {job ? (
                         <>
-                          <Link to={jobHref(job.id, kind.outgoing ? 'costs' : 'billing')} className="hover:underline">{job.name}</Link>
+                          <Link to={jobHref(job.id, kind.outgoing ? 'bills' : 'billing')} className="hover:underline">{job.name}</Link>
                           {L.customerName(job.id) && <div className="text-xs text-muted-foreground">{L.customerName(job.id)}</div>}
                         </>
                       ) : '—'}
