@@ -13,7 +13,6 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import type { PluginBase } from '../src/plugins/sdk';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { FilesDb } from '../src/plugins/files/types';
-import type { TasksDb } from '../src/plugins/tasks/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
@@ -40,7 +39,6 @@ import { z } from 'zod';
 import { todayYmd } from '../src/model';
 import { buildJob, putJob, setJobCustomer, whyNotJobName } from '../src/jobs';
 import { buildAccount, buildPerson, putAccount, putPerson } from '../src/contacts';
-import { buildTask, putTask, setTaskDone } from '../src/plugins/tasks/tasks';
 import { billableBudgets, createInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayments, nextInvoiceNumber, recordPayment, setInvoiceStatus, whyNotCreateInvoice, whyNotInvoiceStatus, whyNotPayInvoice } from '../src/core/money-in/invoices';
 import { billMoney, canMoveBill, createBill, editBill, recordBillPayment, setBillStatus, whyNotMoveBill } from '../src/core/money-out/bills';
 import { approveBudget, budgetLabel, jobRollup, openAlternates, whyNotBudgetStatus } from '../src/core/money-in/budgets';
@@ -170,7 +168,7 @@ check(
     Array.isArray(pulse.data?.waitingOnOthers) &&
     Array.isArray(pulse.data?.byJob) &&
     pulse.data.summary?.totalActions === pulse.data.needsAction.length &&
-    pulse.data.activePlugins.includes('buildtrack.tasks') &&
+    pulse.data.activePlugins.includes('buildtrack.invoices') &&
     pulse.data.activePlugins.includes('buildtrack.procurement'),
   'operations_pulse returns structured cross-plugin brief with active plugins',
 );
@@ -228,7 +226,7 @@ console.log(`  skills: ${skillNames.join(', ')}`);
 check(skillNames.includes('buildtrack-basics') && skillNames.includes('job-costing'), 'serves BuildTrack and plugin skills');
 check(skillNames.includes('operations-radar'), 'serves the built-in operations-radar skill');
 const radarSkill = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'operations-radar')!);
-check(radarSkill.body?.includes('operations_pulse') && radarSkill.body?.includes('mail_unfiled'), 'operations-radar skill reads back verified');
+check(radarSkill.body?.includes('operations_pulse') && radarSkill.body?.includes('brief'), 'operations-radar skill reads back verified');
 check(skillNames.includes('buildtrack-cli'), 'serves the buildtrack-cli skill (the history plugin is always on)');
 const file = await skills.read(listing.skills.find((s) => s.frontmatter?.name === 'job-costing')!);
 check(file.body?.includes('Variance'), 'a skill reads back verified');
@@ -268,18 +266,6 @@ const afterNames = (await after.listTools()).tools.map((t) => t.name);
 check(!afterNames.includes('bid_comparison') && afterNames.includes('bills_owed'), 'Bids off: bid_comparison is gone, the rest stay');
 check((await call(after, 'list_records', { collection: 'bids' })).error !== '', 'Bids off: its records are hidden');
 check(!(await new SkillsClient(after).list()).skills.some((s) => s.frontmatter?.name === 'bid-leveling'), 'Bids off: its skill is hidden');
-store.db = { ...store.db, plugins: { off: ['buildtrack.tasks'], roles: {} } };
-const noTasks = await connect(store);
-const noTasksNames = (await noTasks.listTools()).tools.map((t) => t.name);
-check(!noTasksNames.includes('create_task') && (await call(noTasks, 'list_records', { collection: 'tasks' })).error !== '', 'Tasks off: its tools are gone and its records hidden');
-const noTasksPulse = await call(noTasks, 'operations_pulse');
-check(
-  !noTasksPulse.error &&
-    !noTasksPulse.data.activePlugins.includes('buildtrack.tasks') &&
-    !noTasksPulse.data.needsAction.some((i: { category: string }) => i.category.startsWith('project_') || i.category.startsWith('task_')) &&
-    !noTasksPulse.data.waitingOnOthers.some((i: { kind: string }) => i.kind === 'project' || i.kind === 'task'),
-  'Tasks off: operations_pulse omits task and project items',
-);
 store.db = { ...store.db, plugins: { off: ['buildtrack.procurement'], roles: {} } };
 const noProcPulse = await call(await connect(store), 'operations_pulse');
 check(
@@ -358,8 +344,6 @@ check(
   check(st.db.jobLinks.some((l) => l.jobId === newJob.data?.id && l.role === 'Customer'), 'create_job links the customer');
   check(!(await call(c, 'update_job', { jobId: newJob.data.id, status: 'Estimating' })).error && st.db.jobs.find((j) => j.id === newJob.data.id)?.status === 'Estimating', 'update_job changes the status');
   check(!(await call(c, 'link_to_job', { jobId: newJob.data.id, partyId: acct.data.id, role: 'Subcontractor' })).error, 'link_to_job puts an account on a job');
-  const task = await call(c, 'create_task', { name: 'Measure for glass', jobId: newJob.data.id, assigneeIds: [st.db.team[0].id] });
-  check(!(await call(c, 'complete_task', { taskId: task.data.id })).error && st.db.tasks.find((t) => t.id === task.data.id)?.done, 'create_task and complete_task');
 
   // a proposal from draft to signed
   const bud = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal', title: 'ADU shell', lines: [{ group: 'Framing', name: 'Walls', costCodeId: code, quantity: 10, unit: 'hr', unitCost: 100, markup: 25 }] });
@@ -494,16 +478,16 @@ check(
 
   // saving: one call, and records that keep their place keep their sort number
   const before = { ...fake.calls };
-  await call(c, 'create_task', { name: 'Order glass', jobId: newJob.data.id, reason: 'Glass is on a six-week lead time' });
+  await call(c, 'create_job', { name: 'Glass Annex', reason: 'Glass is on a six-week lead time' });
   check(fake.calls.save_records - before.save_records === 1, 'one tool call saves in one call');
   check(fake.history.at(-1)?.context?.reason === 'Glass is on a six-week lead time' && !JSON.stringify(fake.history.at(-1)?.after).includes('six-week'), 'a reason lands in history, not in the record');
-  const taskRow = fake.of('c1').find((r) => r.collection === 'tasks' && (r.data as { name: string }).name === 'Order glass')!;
-  const lastTask = Math.max(...fake.of('c1').filter((r) => r.collection === 'tasks' && r !== taskRow).map((r) => r.sort));
-  check(taskRow.sort > lastTask && taskRow.origin === 'agent', 'a new record goes at the end of its list, marked as the agent\'s');
-  fake.rows.set(`c1\u0000tasks\u0000${taskRow.id}`, { ...taskRow, sort: 12345 }); // someone reorders it meanwhile
-  await call(c, 'complete_task', { taskId: taskRow.id });
-  const doneRow = fake.row('c1', 'tasks', taskRow.id)!;
-  check((doneRow.data as { done?: boolean }).done && doneRow.sort === 12345, 'a changed record keeps its sort number');
+  const jobRow = fake.of('c1').find((r) => r.collection === 'jobs' && (r.data as { name: string }).name === 'Glass Annex')!;
+  const lastJob = Math.max(...fake.of('c1').filter((r) => r.collection === 'jobs' && r !== jobRow).map((r) => r.sort));
+  check(jobRow.sort > lastJob && jobRow.origin === 'agent', 'a new record goes at the end of its list, marked as the agent\'s');
+  fake.rows.set(`c1\u0000jobs\u0000${jobRow.id}`, { ...jobRow, sort: 12345 }); // someone reorders it meanwhile
+  await call(c, 'update_job', { jobId: jobRow.id, status: 'Estimating' });
+  const updatedRow = fake.row('c1', 'jobs', jobRow.id)!;
+  check((updatedRow.data as { status?: string }).status === 'Estimating' && updatedRow.sort === 12345, 'a changed record keeps its sort number');
   check(toolInfo?.annotations?.destructiveHint === true && JSON.stringify(toolInfo.inputSchema).includes('confirmed'), 'tools that ask first are marked and take confirmed');
   const listedTools = (await c.listTools()).tools;
   const takesReason = (t: (typeof listedTools)[number]) => 'reason' in ((t.inputSchema as { properties?: object }).properties ?? {});
@@ -520,17 +504,17 @@ check(
   fake.by = 'u-dana';
   await call(c, 'update_job', { jobId: job.id, name: 'Renamed in the app' }); // no client id: a person in the app
   fake.clientId = 'claude';
-  const made = await call(c, 'create_task', { name: 'Call the glazier', jobId: job.id, reason: 'Glass is late' });
+  const made = await call(c, 'create_person', { firstName: 'Call', lastName: 'Glazier', reason: 'Glass is late' });
   fake.clientId = 'cli-laptop';
-  const byCli = await call(c, 'create_task', { name: 'Order the glass', jobId: job.id });
+  const byCli = await call(c, 'create_person', { firstName: 'Order', lastName: 'Glass' });
   fake.clientId = 'claude';
   type Out = { id: string; who: string; memberId?: string; via: string; agent?: string; connection?: string; description: string; tool?: string; reason?: string; records: { collection: string; id: string; fields: { field: string; after: unknown }[] }[]; recordsLeftOut?: number };
   const changes = (r: { data: { changes: Out[] } | null }) => r.data?.changes ?? [];
 
-  const own = changes(await call(c, 'record_history', { collection: 'tasks', id: made.data.id }));
-  check(own.length === 1 && own[0].tool === 'create_task' && own[0].reason === 'Glass is late', 'record_history: the change that made the task, with its tool and reason');
+  const own = changes(await call(c, 'record_history', { collection: 'people', id: made.data.id }));
+  check(own.length === 1 && own[0].tool === 'create_person' && own[0].reason === 'Glass is late', 'record_history: the change that made the person, with its tool and reason');
   check(own[0]?.via === 'agent' && own[0].agent === 'Claude' && own[0].who === dana.name && own[0].memberId === dana.id, 'record_history: made by Claude, acting for Dana Cole');
-  check(own[0]?.records[0].fields.some((f) => f.field === 'name' && f.after === 'Call the glazier'), 'record_history: each field before and after');
+  check(own[0]?.records[0].fields.some((f) => f.field === 'firstName' && f.after === 'Call'), 'record_history: each field before and after');
   const jobHistory = changes(await call(c, 'record_history', { collection: 'jobs', id: job.id }));
   check(jobHistory[0]?.via === 'person' && jobHistory[0].tool === 'update_job' && jobHistory.at(-1)?.who === 'Someone', 'record_history on a job: the rename in the app, then the upload nobody signed');
 
@@ -541,8 +525,8 @@ check(
   const byCommandLine = changes(await call(c, 'recent_changes', { via: 'cli' }));
   check(madeIds(byAgents).join() === made.data.id && byAgents[0].agent === 'Claude', "recent_changes via 'agent': only the agent's change, not the CLI's");
   check(madeIds(byCommandLine).join() === byCli.data.id && byCommandLine[0].via === 'cli' && byCommandLine[0].connection === 'laptop' && !byCommandLine[0].agent, "recent_changes via 'cli': only the CLI's change, named after its connection");
-  check(!ids(byPeople).includes('create_task') && ids(byPeople).includes('update_job') && byPeople.every((x) => x.via === 'person'), "recent_changes via 'person': not the agent's or the CLI's change");
-  check(ids(changes(await call(c, 'recent_changes', { by: dana.name.toUpperCase() }))).join() === 'create_task,create_task,update_job', 'recent_changes by name: that member\'s changes, newest first');
+  check(!ids(byPeople).includes('create_person') && ids(byPeople).includes('update_job') && byPeople.every((x) => x.via === 'person'), "recent_changes via 'person': not the agent's or the CLI's change");
+  check(ids(changes(await call(c, 'recent_changes', { by: dana.name.toUpperCase() }))).join() === 'create_person,create_person,update_job', 'recent_changes by name: that member\'s changes, newest first');
   check(changes(await call(c, 'recent_changes', { by: st.db.team[1].id })).length === 0, 'recent_changes by another member: none of these');
   check((await call(c, 'recent_changes', { by: 'Nobody Here' })).error.includes(dana.name), 'recent_changes by an unknown name lists the team');
   const jobsOnly = changes(await call(c, 'recent_changes', { collection: 'jobs' }));
@@ -554,15 +538,15 @@ check(
   const second = await call(c, 'recent_changes', { limit: 1, before: first.data.before });
   check(madeIds(changes(first)).join() === byCli.data.id && madeIds(changes(second)).join() === made.data.id, "recent_changes pages back with the answer's before");
   const last = await lastChanges(fake.client, 'c1', ['claude', 'cli-laptop', 'never-used']);
-  check(last.get('claude')?.description === changes(await call(c, 'record_history', { collection: 'tasks', id: made.data.id }))[0].description && last.get('cli-laptop')?.at !== undefined && !last.has('never-used'), "each connection's last change, from one query, and none for a connection that changed nothing");
+  check(last.get('claude')?.description === changes(await call(c, 'record_history', { collection: 'people', id: made.data.id }))[0].description && last.get('cli-laptop')?.at !== undefined && !last.has('never-used'), "each connection's last change, from one query, and none for a connection that changed nothing");
   check((await call(c, 'recent_changes', { limit: 101 })).error !== '', 'at most 100 changes a reply');
   const upload = changes(await call(c, 'recent_changes', { limit: 100 })).find((x) => x.id === 'upload');
-  check(upload?.records.length === 10 && (upload.recordsLeftOut ?? 0) > 300, `a change of many records lists 10 and counts the rest (${upload?.recordsLeftOut})`);
+  check(upload?.records.length === 10 && (upload.recordsLeftOut ?? 0) > 250, `a change of many records lists 10 and counts the rest (${upload?.recordsLeftOut})`);
   fake.clientId = null;
-  const long = await call(c, 'create_task', { name: 'x'.repeat(5000), jobId: job.id });
-  const reply = await c.callTool({ name: 'record_history', arguments: { collection: 'tasks', id: long.data.id } });
-  const name = (JSON.parse(text(reply)).changes as Out[])[0].records[0].fields.find((f) => f.field === 'name')?.after;
-  check(typeof name === 'string' && name.length < 300 && name.endsWith('[cut: 5000 characters]') && text(reply).length < 3000, 'a long value is cut with a marker');
+  const long = await call(c, 'create_job', { name: 'Long address job', address: 'x'.repeat(5000) });
+  const reply = await c.callTool({ name: 'record_history', arguments: { collection: 'jobs', id: long.data.id } });
+  const addr = (JSON.parse(text(reply)).changes as Out[])[0].records[0].fields.find((f) => f.field === 'address')?.after;
+  check(typeof addr === 'string' && addr.length < 300 && addr.endsWith('[cut: 5000 characters]') && text(reply).length < 3000, 'a long value is cut with a marker');
 
   // History is core: it can't be turned off, and a plugin that is off keeps its records' history hidden
   await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true });
@@ -597,25 +581,25 @@ check(
   const undo = await call(c, 'undo_change', { changeId: 'drop-d2', confirmed: true });
   check(undo.error.startsWith('Nothing to undo') && !fake.row('c1', 'docs', 'd2'), 'undo_change never puts a docs record back');
   const rowsBefore = fake.history.length;
-  await call(c, 'create_task', { name: 'Call the glazier', jobId: store.db.jobs[0].id });
+  await call(c, 'create_job', { name: 'Glazier Annex' });
   const saved = fake.history.slice(rowsBefore);
   check(saved.length > 0 && !saved.some((h) => h.collection === 'docs') && JSON.stringify(fake.row('c1', 'docs', 'd1')?.data) === JSON.stringify(left), 'a save leaves the docs row in the database as it was: not written, not deleted');
 }
 
 // ── Saving through save_records(): batches, admin-only records, an out-of-date database ──────
 {
-  const tasks = Array.from({ length: 1200 }, (_, i) => ({ id: `t${i}`, name: `Task ${i}` }));
+  const items = Array.from({ length: 1200 }, (_, i) => ({ id: `p${i}`, firstName: `Person ${i}` }));
   const big = new FakeSupabase();
-  await writeChanges(big.client, 'c1', diffRecords({}, { tasks } as AnyDb, new Map(), 'test'), { id: 'big', description: 'Many' });
-  check(big.calls.save_records === 3 && big.of('c1').filter((r) => r.collection === 'tasks').length === 1200, 'a save of 1,200 rows makes 3 calls');
-  check(big.history.filter((h) => h.collection === 'tasks').length === 1200 && new Set(big.history.map((h) => h.change_id)).size === 1 && big.history[0].description === 'Many', 'and they share one change id and description');
+  await writeChanges(big.client, 'c1', diffRecords({}, { people: items } as AnyDb, new Map(), 'test'), { id: 'big', description: 'Many' });
+  check(big.calls.save_records === 3 && big.of('c1').filter((r) => r.collection === 'people').length === 1200, 'a save of 1,200 rows makes 3 calls');
+  check(big.history.filter((h) => h.collection === 'people').length === 1200 && new Set(big.history.map((h) => h.change_id)).size === 1 && big.history[0].description === 'Many', 'and they share one change id and description');
 
   const member = new FakeSupabase();
   member.refuse = adminOnly;
-  const mixed: Changes = { upserts: [{ collection: 'tasks', id: 't1', data: { id: 't1' }, sort: 0 }, { collection: 'installedPlugins', id: 'p1', data: { id: 'p1' }, sort: 0 }], deletes: [] };
+  const mixed: Changes = { upserts: [{ collection: 'people', id: 'p1', data: { id: 'p1' }, sort: 0 }, { collection: 'installedPlugins', id: 'pl1', data: { id: 'pl1' }, sort: 0 }], deletes: [] };
   let refused: unknown = null;
   try { await writeChanges(member.client, 'c1', mixed, { id: 'x' }); } catch (e) { refused = e; }
-  check(refused instanceof AdminOnlyRefused && member.row('c1', 'tasks', 't1') && !member.row('c1', 'installedPlugins', 'p1'), 'an admin-only record refused leaves the other rows saved and throws AdminOnlyRefused');
+  check(refused instanceof AdminOnlyRefused && member.row('c1', 'people', 'p1') && !member.row('c1', 'installedPlugins', 'pl1'), 'an admin-only record refused leaves the other rows saved and throws AdminOnlyRefused');
 
   const old = { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.save_records' } }) } as unknown as FakeSupabase['client'];
   let outdated: unknown = null;
@@ -687,7 +671,7 @@ check(
   const dana = { name: 'Dana Cole' };
   const cli = { kind: 'cli', clientId: 'c3', name: 'laptop' } as const;
   check(madeBy({ who: dana, via: { kind: 'person' }, context: null }) === 'Dana Cole · in the app', 'wording: a person, in the app');
-  check(madeBy({ who: dana, via: { kind: 'agent', clientId: 'c1', name: 'Claude' }, context: { tool: 'create_task' } }) === 'Claude for Dana Cole', 'wording: an agent, for the person');
+  check(madeBy({ who: dana, via: { kind: 'agent', clientId: 'c1', name: 'Claude' }, context: { tool: 'create_job' } }) === 'Claude for Dana Cole', 'wording: an agent, for the person');
   check(madeBy({ who: dana, via: cli, context: { label: 'nightly cost report' } }) === 'CLI · laptop for Dana Cole · nightly cost report', 'wording: the CLI with its label');
   check(madeBy({ who: dana, via: cli, context: { confirmed: 'flag' } }) === 'CLI · laptop for Dana Cole · confirmed with --yes', 'wording: the CLI confirmed with --yes');
 }
@@ -760,10 +744,10 @@ check(
   const blocked = undo(renamed, addressChange);
   check(blocked.conflicts.length === 1 && blocked.conflicts[0].key.id === job.id && blocked.conflicts[0].why === 'changed since' && blocked.restored.length === 0, 'a record edited after the change is reported in conflict');
   check(blocked.next === renamed && JSON.stringify(blocked.next.jobs.find((j) => j.id === job.id)) === JSON.stringify(renamed.jobs.find((j) => j.id === job.id)), 'and with conflicts nothing is undone: the record is left byte for byte as it was');
-  const withTask = putTask(moved, buildTask({ name: 'Check the address', jobId: job.id }));
-  const both = changeOf(db0, withTask);
-  const rest = undo(putJob(withTask, { ...withTask.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' }), both, true);
-  check(rest.conflicts.length === 1 && rest.restored.some((k) => k.collection === 'tasks') && rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && rest.next.tasks.length === db0.tasks.length, 'with skipConflicts the rest is undone and the record in conflict keeps its later edit');
+  const withPerson = putPerson(moved, buildPerson({ firstName: 'Check', lastName: 'Address' }));
+  const both = changeOf(db0, withPerson);
+  const rest = undo(putJob(withPerson, { ...withPerson.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' }), both, true);
+  check(rest.conflicts.length === 1 && rest.restored.some((k) => k.collection === 'people') && rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && rest.next.people.length === db0.people.length, 'with skipConflicts the rest is undone and the record in conflict keeps its later edit');
 
   // idempotent; and an undo is a change that can be undone
   check(undo(editPlan.next, addressChange).restored.length === 0 && undo(editPlan.next, addressChange).conflicts.length === 0, 'planUndo run again after applying returns no records to restore');
@@ -870,8 +854,8 @@ check(
   check(pages.length === 2500, 'readChange reads a change of 2,500 rows in pages');
 
   // timing: planUndo on a change of 2,000 records
-  const tasks = Array.from({ length: 2000 }, (_, i) => buildTask({ name: `Task ${i}`, jobId: job.id }));
-  const bigDb = { ...db0, tasks: [...db0.tasks, ...tasks] };
+  const manyPeople = Array.from({ length: 2000 }, (_, i) => buildPerson({ firstName: `Person ${i}` }));
+  const bigDb = { ...db0, people: [...db0.people, ...manyPeople] };
   const bigChange = changeOf(db0, bigDb);
   const t0 = performance.now();
   const bigPlan = undo(bigDb, bigChange);
@@ -968,12 +952,12 @@ check(
   })), (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, x[k]])) : x));
   const owner: UndoActor = { memberId: 'someone-else', accountId: 'u-boss', admin: true };
 
-  // a run of three changes: Claude adds a task, renames a job, then ticks the task off
+  // a run of three changes: Claude adds a person, renames a job, then adds a phone number to the person
   const job = db0.jobs[0];
-  const task = buildTask({ name: 'Order the glass', jobId: job.id });
-  const s1 = putTask(db0, task);
+  const contact = buildPerson({ firstName: 'Sam', lastName: 'Glazier' });
+  const s1 = putPerson(db0, contact);
   const s2 = putJob(s1, { ...job, name: 'Renamed by the agent' });
-  const s3 = setTaskDone(s2, task.id, true);
+  const s3 = putPerson(s2, { ...contact, phone: '555-0199' });
   // around it, in time order (as seq is): an earlier and a later run of Claude's, the CLI meanwhile, and Dana in the app
   const timeline = [
     rowsOf(db0, putJob(db0, { ...job, address: 'earlier' }), 'early', -40),
@@ -1002,7 +986,7 @@ check(
   let longDb = db0;
   const longRows: ResolvedEntry[] = [];
   for (let i = 0; i < 300; i++) {
-    const next = putTask(longDb, buildTask({ name: `Step ${i}`, jobId: job.id }));
+    const next = putPerson(longDb, buildPerson({ firstName: `Step ${i}` }));
     longRows.push(...rowsOf(longDb, next, `long-${i}`, 100 + i));
     longDb = next;
   }
@@ -1022,20 +1006,20 @@ check(
   const run = groupRuns(groupChanges(runRows, s3))[0];
   check(/^Undo: Claude's run for Dana Cole, 3 changes, Nov 28, \d+:\d\d [AP]M–\d+:\d\d [AP]M UTC$/.test(runUndoDescription(run, 'UTC')), `saved as one change: "${runUndoDescription(run, 'UTC')}"`);
   const net = changeToUndo(runRows, s3)!;
-  check(JSON.stringify(runSummary(net, plan)) === JSON.stringify({ restores: ['Removes task Order the glass', `Puts job ${job.name} back as it was`], leaves: [] }), 'the summary names what goes back across the run, as the run left it');
+  check(JSON.stringify(runSummary(net, plan)) === JSON.stringify({ restores: ['Removes person Sam Glazier', `Puts job ${job.name} back as it was`], leaves: [] }), 'the summary names what goes back across the run, as the run left it');
 
   // a conflict in the middle change: that record is left alone, and with skipConflicts the others go back
   const later = putJob(s3, { ...s3.jobs.find((j) => j.id === job.id)!, name: 'Renamed since' });
   const blocked = planUndoRun(later, changes, owner, { skipConflicts: false });
   check(blocked.next === later && !blocked.restored.length && blocked.conflicts.map((c) => c.key.id).join() === job.id, 'a conflict in the middle change stops the run undo and lists that record');
   const rest = planUndoRun(later, changes, owner, { skipConflicts: true });
-  check(rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && !rest.next.tasks.some((t) => t.id === task.id) && rest.restored.every((k) => k.id !== job.id), 'with skipConflicts the record in conflict keeps its later edit and the rest of the run is undone');
-  // someone edits the task between Claude's two changes to it: it is left alone in both, not half undone
-  const s2b = putTask(s2, { ...task, due: '2026-12-01' });
-  const s3b = setTaskDone(s2b, task.id, true);
+  check(rest.next.jobs.find((j) => j.id === job.id)!.name === 'Renamed since' && !rest.next.people.some((p) => p.id === contact.id) && rest.restored.every((k) => k.id !== job.id), 'with skipConflicts the record in conflict keeps its later edit and the rest of the run is undone');
+  // someone edits the person between Claude's two changes to it: it is left alone in both, not half undone
+  const s2b = putPerson(s2, { ...contact, email: 'sam@glass.example' });
+  const s3b = putPerson(s2b, { ...contact, email: 'sam@glass.example', phone: '555-0199' });
   const between = changesToUndo(newestFirst([...rowsOf(db0, s1, 'b1', 0), ...rowsOf(s1, s2, 'b2', 10), ...rowsOf(s2b, s3b, 'b3', 20)]), s3b);
   const half = planUndoRun(s3b, between, owner, { skipConflicts: true });
-  check(half.conflicts.some((c) => c.key.id === task.id) && !half.restored.some((k) => k.id === task.id) && JSON.stringify(half.next.tasks.find((t) => t.id === task.id)) === JSON.stringify(s3b.tasks.find((t) => t.id === task.id)) && half.next.jobs.find((j) => j.id === job.id)!.name === job.name, 'a record changed by someone between two of the run\'s changes is left alone in both; the rest goes back');
+  check(half.conflicts.some((c) => c.key.id === contact.id) && !half.restored.some((k) => k.id === contact.id) && JSON.stringify(half.next.people.find((p) => p.id === contact.id)) === JSON.stringify(s3b.people.find((p) => p.id === contact.id)) && half.next.jobs.find((j) => j.id === job.id)!.name === job.name, 'a record changed by someone between two of the run\'s changes is left alone in both; the rest goes back');
 
   // a rule that refuses one change refuses the whole run, and nothing changes
   const sentBudget = db0.budgets.find((b) => b.status === 'Sent' && b.kind === 'Proposal')!;
@@ -1054,7 +1038,7 @@ check(
   // a long run's summary counts records by kind
   const manyNet = changeToUndo(longRows, longDb)!;
   const manyPlan = planUndoRun(longDb, changesToUndo(longRows, longDb), owner, { skipConflicts: true });
-  check(JSON.stringify(runSummary(manyNet, manyPlan).restores) === JSON.stringify(['Removes 300 tasks']) && norm(manyPlan.next) === norm(db0), 'a long run is summed up by kind ("Removes 300 tasks") and undone whole');
+  check(JSON.stringify(runSummary(manyNet, manyPlan).restores) === JSON.stringify(['Removes 300 people']) && norm(manyPlan.next) === norm(db0), 'a long run is summed up by kind ("Removes 300 people") and undone whole');
 
   // timing: groupRuns on 5,000 changes
   const vias = [claude, cli, person, { kind: 'agent', clientId: 'other', name: 'Other' } as Via];
@@ -1075,9 +1059,9 @@ check(
   const before = st.db;
   const job = before.jobs[2];
   fake.clientId = 'claude';
-  const made = await call(c, 'create_task', { name: 'Call the glazier', jobId: job.id });
+  const made = await call(c, 'create_job', { name: 'Call the glazier' });
   await call(c, 'update_job', { jobId: job.id, name: 'Renamed by Claude' });
-  await call(c, 'complete_task', { taskId: made.data.id });
+  await call(c, 'update_job', { jobId: made.data.id, status: 'Estimating' });
   fake.clientId = null;
   await call(c, 'update_job', { jobId: before.jobs[3].id, notes: 'Dana in the app' });
   type Out = { id: string; via: string; run?: string; description: string };
@@ -1088,12 +1072,12 @@ check(
   check(paged[0]?.run === agents[0].run, 'the same run id on a later page');
   const runId = agents[0].run!;
   const askedFirst = await call(c, 'undo_run', { runId });
-  check(askedFirst.data?.needsConfirmation && askedFirst.data.change.startsWith('Undo this run: Claude for Dana Cole') && askedFirst.data.change.includes('3 changes') && askedFirst.data.change.includes('Removes task Call the glazier') && st.db.tasks.length === before.tasks.length + 1, `undo_run asks first, stating the run and what goes back ("${askedFirst.data?.change}")`);
+  check(askedFirst.data?.needsConfirmation && askedFirst.data.change.startsWith('Undo this run: Claude for Dana Cole') && askedFirst.data.change.includes('3 changes') && askedFirst.data.change.includes('Removes job Call the glazier') && st.db.jobs.length === before.jobs.length + 1, `undo_run asks first, stating the run and what goes back ("${askedFirst.data?.change}")`);
   fake.clientId = 'claude';
   const done = await call(c, 'undo_run', { runId, confirmed: true });
   fake.clientId = null;
   const now = st.db;
-  check(done.data?.changes === 3 && done.data.description.startsWith("Undo: Claude's run for Dana Cole, 3 changes, ") && now.tasks.length === before.tasks.length && now.jobs.find((j) => j.id === job.id)!.name === job.name, 'undo_run with confirmation undoes all three: the task is gone and the job has its name back');
+  check(done.data?.changes === 3 && done.data.description.startsWith("Undo: Claude's run for Dana Cole, 3 changes, ") && now.jobs.length === before.jobs.length && now.jobs.find((j) => j.id === job.id)!.name === job.name, 'undo_run with confirmation undoes all three: the new job is gone and the other job has its name back');
   const undoRows = fake.history.filter((h) => h.description === done.data?.description);
   check(undoRows.length > 0 && new Set(undoRows.map((h) => h.change_id)).size === 1 && undoRows.every((h) => h.context?.tool === 'undo_run'), 'the run undo is one change in history, by undo_run');
   check((await call(c, 'undo_run', { runId, confirmed: true })).error.includes('Nothing to undo') && fake.history.filter((h) => h.description?.startsWith("Undo: Claude's run")).length === undoRows.length, 'undoing the run again (its undo joined it, made through the same connection) has nothing left to undo and saves nothing');
@@ -1103,11 +1087,11 @@ check(
   const askedInForm: string[] = [];
   const form = await connect(st, { modern: true, elicit: 'decline', asked: askedInForm });
   fake.clientId = 'claude';
-  const again = await call(c, 'create_task', { name: 'Second try', jobId: job.id });
+  const again = await call(c, 'create_job', { name: 'Second try' });
   fake.clientId = null;
   const run2 = (((await call(c, 'recent_changes', { limit: 1, via: 'agent' })).data?.changes ?? []) as Out[])[0].run!;
   const declined = await call(form, 'undo_run', { runId: run2 });
-  check(askedInForm[0]?.startsWith('Undo this run: ') && declined.data?.changed === false && st.db.tasks.some((t) => t.id === again.data.id), 'undo_run asks in a form where the client has one; declining changes nothing');
+  check(askedInForm[0]?.startsWith('Undo this run: ') && declined.data?.changed === false && st.db.jobs.some((j) => j.id === again.data.id), 'undo_run asks in a form where the client has one; declining changes nothing');
 }
 
 // ── One rule each: the app and agents refuse the same things, in the same words ─────────────
@@ -1155,9 +1139,6 @@ check(
   check(buildJob({ end: '2027-01-31' }, built).start === built.start && buildJob({ end: '2027-01-31' }, built).id === built.id, 'buildJob changes an existing job in place');
   const linked = setJobCustomer(putJob(st.db, built), built.id, p.id);
   check(linked.jobLinks.some((l) => l.jobId === built.id && l.partyId === p.id && l.role === 'Customer') && setJobCustomer(linked, built.id, '', p.id).jobLinks.every((l) => l.jobId !== built.id), 'setJobCustomer adds and swaps the customer');
-  const t = buildTask({ name: ' Call ', type: ' Site visit ' });
-  check(t.name === 'Call' && t.type === 'Site visit' && t.done === false && t.assignees.length === 0 && t.jobId === '', 'buildTask tidies and fills in a new task');
-  check(setTaskDone(putTask(st.db, t), t.id, true).tasks.find((x) => x.id === t.id)?.done === true, 'setTaskDone ticks it off');
   const acct = buildAccount(st.db, { name: ' Glass Co ', types: ['Supplier'], trade: ' ' });
   const joined = putPerson(putAccount(st.db, acct), buildPerson({ firstName: 'Ann' }), { accountId: acct.id, title: ' Owner ' });
   check(acct.name === 'Glass Co' && acct.trade === undefined && joined.memberships.some((m) => m.accountId === acct.id && m.primary && m.title === 'Owner'), 'buildAccount and putPerson: the first person in an account is its main contact');
@@ -1965,143 +1946,6 @@ check(
   const refusedBidPart = await call(noBidsClient, 'compose', { jobId: bidPkg.jobId, parts: [{ document: { kind: 'bid-package', id: bidPkg.id } }] });
   check(refusedBidAbout.error.includes('No feature') && refusedBidPart.error.includes('No feature'), 'with Documents on and Bids off, composing a bid package is refused');
   await call(noBidsClient, 'set_plugin', { pluginId: 'buildtrack.bids', on: true, confirmed: true });
-}
-
-// ── Projects & tasks tools, skills, brief/dedupe on projects, and undo_run (src/plugins/tasks/tools.ts) ──
-{
-  const st = await cloudStore({ ...store.db, plugins: undefined });
-  const fake = st.cloud!;
-  fake.by = 'u-dana';
-  const db = () => st.db as unknown as TasksDb;
-  const c = await connect(st);
-  const jobA = st.db.jobs[0];
-  const jobB = st.db.jobs[1];
-  const owner = st.db.team[0];
-  const partyA = st.db.people[0];
-  const partyB = st.db.accounts[0];
-
-  // Skills: managing-projects and triaging-email are listed and readable
-  const listedSkills = await call(c, 'list_skills');
-  const skillNames = (listedSkills.data?.items ?? []).map((s: { name: string }) => s.name);
-  check(skillNames.includes('managing-projects') && skillNames.includes('triaging-email'), 'list_skills includes managing-projects and triaging-email');
-  const mpSkill = await call(c, 'read_skill', { name: 'managing-projects' });
-  const teSkill = await call(c, 'read_skill', { name: 'triaging-email' });
-  check(!mpSkill.error && /project_overview/.test(mpSkill.data?.markdown ?? '') && /brief/.test(mpSkill.data?.markdown ?? ''), 'read_skill returns managing-projects playbook');
-  check(!teSkill.error && /untrusted/i.test(teSkill.data?.markdown ?? '') && /source\.ref/.test(teSkill.data?.markdown ?? ''), 'read_skill returns triaging-email playbook');
-
-  // create_project: job-linked and standalone
-  const linkedProj = await call(c, 'create_project', {
-    name: 'Exterior Flashing Closeout',
-    jobId: jobA.id,
-    status: 'Active',
-    ownerId: owner.id,
-    targetDate: '2026-12-20',
-    waitingOn: { side: 'party', partyId: partyB.id, since: '2026-11-28', note: 'Flashing shop drawings' },
-  });
-  check(
-    !linkedProj.error && linkedProj.data?.id && linkedProj.data.jobId === jobA.id && linkedProj.data.status === 'Active'
-    && db().projects.some((p) => p.id === linkedProj.data.id && p.waitingOn?.partyId === partyB.id),
-    `create_project adds a job-linked project (${linkedProj.error || linkedProj.data?.id})`,
-  );
-  const standaloneProj = await call(c, 'create_project', { name: 'Annual Insurance Renewal', status: 'Planned', ownerId: owner.id });
-  check(
-    !standaloneProj.error && standaloneProj.data?.id && standaloneProj.data.jobId === ''
-    && db().projects.some((p) => p.id === standaloneProj.data.id && p.jobId === ''),
-    'create_project adds a standalone project with no jobId',
-  );
-  check((await call(c, 'create_project', { name: 'Bad waiting', waitingOn: { side: 'us', partyId: partyA.id, since: '2026-11-28' } })).error.includes('cannot also name a party'), 'create_project refuses waitingOn side "us" with a partyId');
-
-  // link_to_project, duplicate refusal, and unlink_from_project
-  const link1 = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyA.id, role: 'Customer' });
-  const link2 = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyB.id, role: 'Supplier' });
-  check(!link1.error && !link2.error && db().projectLinks.some((l) => l.id === link1.data.id && l.role === 'Customer'), 'link_to_project links contacts with roles');
-  const dupLink = await call(c, 'link_to_project', { projectId: linkedProj.data.id, partyId: partyA.id, role: 'customer' });
-  check(dupLink.error.includes('already linked'), `link_to_project refuses duplicate (projectId, partyId, role) ("${dupLink.error}")`);
-  const unlinked = await call(c, 'unlink_from_project', { linkId: link2.data.id });
-  check(!unlinked.error && unlinked.data?.removed === link2.data.id && !db().projectLinks.some((l) => l.id === link2.data.id), 'unlink_from_project removes a contact link');
-
-  // create_task with projectId inherits jobId; waitingOnParty validated; update_task works
-  const projTask = await call(c, 'create_task', {
-    name: 'Confirm flashing gauge',
-    projectId: linkedProj.data.id,
-    partyId: partyB.id,
-    waitingOnParty: true,
-    due: '2026-12-05',
-    assigneeIds: [owner.id],
-  });
-  check(
-    !projTask.error && projTask.data?.projectId === linkedProj.data.id && projTask.data.jobId === jobA.id && projTask.data.waitingOnParty === true
-    && db().tasks.find((t) => t.id === projTask.data.id)?.jobId === jobA.id,
-    'create_task with projectId inherits the project jobId and stores waitingOnParty',
-  );
-  check((await call(c, 'create_task', { name: 'Needs party', projectId: linkedProj.data.id, waitingOnParty: true })).error.includes('needs a person or company'), 'create_task refuses waitingOnParty without partyId');
-  const projTaskDone = await call(c, 'create_task', { name: 'Measure window sills', projectId: linkedProj.data.id });
-  const updatedTask = await call(c, 'update_task', { taskId: projTaskDone.data.id, done: true, type: 'Site Visit' });
-  check(!updatedTask.error && updatedTask.data?.done === true && updatedTask.data.type === 'Site Visit', 'update_task edits fields and marks a task done');
-
-  // update_project: cascades jobId to project tasks and clears waitingOn with null
-  const updatedProj = await call(c, 'update_project', { projectId: linkedProj.data.id, jobId: jobB.id, waitingOn: null, status: 'Waiting' });
-  check(
-    !updatedProj.error && updatedProj.data?.jobId === jobB.id && updatedProj.data.waitingOn === undefined && updatedProj.data.cascadedTasks === 2
-    && db().tasks.find((t) => t.id === projTask.data.id)?.jobId === jobB.id
-    && db().projects.find((p) => p.id === linkedProj.data.id)?.waitingOn === undefined,
-    'update_project cascades jobId to project tasks and clears waitingOn when passed null',
-  );
-
-  // add_note on a project + duplicate source.ref refusal + update_about + brief + project_overview
-  const note1 = await call(c, 'add_note', {
-    about: [{ collection: 'projects', id: linkedProj.data.id }],
-    kind: 'email',
-    date: '2026-11-29',
-    body: 'Supplier confirmed 16ga copper flashing ships Dec 3.',
-    source: { kind: 'email', ref: 'msg-flashing-001', label: 'Email from supplier, Nov 29' },
-  });
-  check(!note1.error && note1.data?.note?.id, 'add_note logs an email summary on a project');
-  const dupNote = await call(c, 'add_note', {
-    about: [{ collection: 'projects', id: linkedProj.data.id }],
-    kind: 'email',
-    date: '2026-11-29',
-    body: 'Duplicate email log attempt.',
-    source: { kind: 'email', ref: '  msg-flashing-001  ', label: 'Email from supplier, Nov 29' },
-  });
-  check(dupNote.error.includes('already exists'), `add_note refuses duplicate source.ref ("${dupNote.error}")`);
-  const projBrief = await call(c, 'brief', { about: { collection: 'projects', id: linkedProj.data.id } });
-  check(
-    !projBrief.error && projBrief.data?.record?.id === linkedProj.data.id && projBrief.data.about?.version === 0
-    && projBrief.data.log?.some((e: { id?: string }) => e.id === note1.data.note.id),
-    'brief on a project returns its record, About version, and logged notes',
-  );
-  await call(c, 'update_about', {
-    about: { collection: 'projects', id: linkedProj.data.id },
-    body: 'Copper flashing ships Dec 3. Confirm gauge on arrival.',
-    version: 0,
-    from: [note1.data.note.id],
-  });
-  const ov = await call(c, 'project_overview', { projectId: linkedProj.data.id });
-  check(
-    !ov.error && ov.data?.project?.id === linkedProj.data.id && ov.data.job?.id === jobB.id
-    && ov.data.links?.length === 1 && ov.data.links[0].email === partyA.email && ov.data.links[0].role === 'Customer'
-    && ov.data.openTasks?.length === 1 && ov.data.openTasks[0].id === projTask.data.id
-    && ov.data.completedTasks?.length === 1 && ov.data.completedTasks[0].id === projTaskDone.data.id
-    && ov.data.about?.version === 1 && ov.data.notesCount === 1,
-    'project_overview returns project, linked job, contacts with emails/roles, open & completed tasks, About, and notesCount',
-  );
-
-  // undo_run rolls back a project + task created in one agent run cleanly
-  fake.clientId = 'claude';
-  const runProj = await call(c, 'create_project', { name: 'Temporary Rollback Project', jobId: jobA.id });
-  const runTask = await call(c, 'create_task', { name: 'Temporary Rollback Task', projectId: runProj.data.id });
-  const agentRecent = await call(c, 'recent_changes', { via: 'agent', limit: 10 });
-  const runChange = (agentRecent.data?.changes ?? []).find((ch: { tool?: string; run?: string }) => ch.tool === 'create_task');
-  check(!!runChange?.run, 'project + task created by an agent share a run id');
-  const rolled = await call(c, 'undo_run', { runId: runChange.run, confirmed: true });
-  check(
-    !rolled.error
-    && !db().projects.some((p) => p.id === runProj.data.id)
-    && !db().tasks.some((t) => t.id === runTask.data.id),
-    `undo_run rolls back both the project and its task cleanly (${rolled.error || rolled.data?.description})`,
-  );
-  fake.clientId = null;
 }
 
 // ── The current protocol (2026-07-28) as well as the older one used above ─────────────────

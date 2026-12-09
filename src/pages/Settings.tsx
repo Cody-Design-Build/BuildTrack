@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Monitor, Palette, Puzzle, Users } from 'lucide-react';
+import { Bot, Building2, Database, Palette, Puzzle, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { PluginSettings } from './PluginSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { DataSettings } from './DataSettings';
-import { DesktopSettings } from './DesktopSettings';
 import { SettingsCard } from './SettingsCard';
 import { PageHeader } from '../components/Layout';
 import { Field } from '../components/Forms';
@@ -25,7 +24,6 @@ const PAGES: SettingsPage[] = [
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'plugins', label: 'Plugins', icon: Puzzle, order: 40, component: PluginSettings },
   { id: 'agents', label: 'Agents', icon: Bot, order: 50, component: AgentSettings },
-  { id: 'companion', label: 'Local Companion', icon: Monitor, order: 55, component: DesktopSettings },
   { id: 'data', label: 'Data', icon: Database, order: 60, component: DataSettings },
 ];
 
@@ -33,8 +31,7 @@ export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const extra = useSlot('settingsPages');
   const pages = useMemo(() => [...PAGES, ...extra].sort((a, b) => a.order - b.order), [extra]);
-  const rawSection = params.get('section');
-  const sectionId = rawSection === 'desktop' ? 'companion' : rawSection;
+  const sectionId = params.get('section');
   const page = pages.find((s) => s.id === sectionId) ?? PAGES[0];
   const Page = page.component;
   return (

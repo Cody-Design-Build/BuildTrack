@@ -8,9 +8,7 @@ import { Placeholder } from './components/Placeholder';
 import SettingsPage from './pages/Settings';
 import AgentConsent from './pages/AgentConsent';
 import AgentCode from './pages/AgentCode';
-import DesktopDownload from './pages/DesktopDownload';
 import SharePage from './pages/SharePage';
-import { LocalFilesPage } from './pages/local-files/LocalFilesPage';
 import '@fontsource-variable/inter';
 import './index.css';
 import '@fontsource-variable/plus-jakarta-sans';
@@ -22,9 +20,7 @@ import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
 import '@fontsource/ibm-plex-sans/700.css';
 import { initAppearance } from './appearance';
-import { initCompanionBridge } from './companion';
 import { AppearanceSync } from './components/AppearanceSync';
-import { DesktopMirrorSync } from './components/DesktopSync';
 import { CloudGate } from './components/CloudGate';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { PLUGINS } from './plugins';
@@ -35,7 +31,6 @@ import { NavigationTracker } from './navigation';
 const isShareRoute = window.location.pathname.startsWith('/share/');
 if (!isShareRoute) {
   initAppearance();
-  initCompanionBridge();
 }
 registerPlugins(PLUGINS);
 
@@ -88,7 +83,6 @@ function AppRoutes() {
       {plugins.flatMap((p) => p.routes ?? []).map(({ path, component: Page }) => (
         <Route key={path} path={path} element={<Page />} />
       ))}
-      <Route path="/local-files" element={<LocalFilesPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/oauth/consent" element={<AgentConsent />} />
       <Route path="/profile" element={<Placeholder title="Profile" text="Your name, photo and notification preferences." />} />
@@ -102,8 +96,7 @@ createRoot(document.getElementById('root')!).render(
     <AppErrorBoundary>
     {/* standalone public pages shown signed in or not, without the company's data */}
     {isShareRoute ? <SharePage /> :
-    window.location.pathname === '/oauth/code' ? <AgentCode /> :
-    window.location.pathname === '/desktop' || window.location.pathname === '/desktop/' ? <DesktopDownload /> : (
+    window.location.pathname === '/oauth/code' ? <AgentCode /> : (
     <CloudGate>{(initial) => (
     <StoreProvider initial={initial}>
       <PluginChoicesSync>
@@ -113,7 +106,6 @@ createRoot(document.getElementById('root')!).render(
         <SafeModeBar />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
-        <DesktopMirrorSync />
         <Shell>
           <AppRoutes />
         </Shell>

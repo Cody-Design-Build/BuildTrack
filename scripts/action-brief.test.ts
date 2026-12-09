@@ -1,5 +1,5 @@
 // Tests the cross-plugin action brief engine (src/core/action-brief.ts):
-// active vs disabled plugins, projects/tasks, schedule, exact invoice/budget/bill rules,
+// active vs disabled plugins, schedule, exact invoice/budget/bill rules,
 // procurement at-risk items, mineOnly filtering, jobId filtering, sorting, and byJob roll-up.
 // Run with `npx tsx scripts/action-brief.test.ts` or `node scripts/agent-test.mjs scripts/action-brief.test.ts`.
 import { buildOperationsPulse, daysBetweenYmd } from '../src/core/action-brief';
@@ -9,13 +9,11 @@ import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import type { PluginBase } from '../src/plugins/sdk';
 import type { ProcurementDb } from '../src/plugins/procurement/types';
 import type { ScheduleDb } from '../src/plugins/schedule/types';
-import type { TasksDb } from '../src/plugins/tasks/types';
 
 // Minimal plugin bases matching BuildTrack's ids and dependencies (avoids Vite ?raw imports under tsx).
 const TEST_PLUGINS: PluginBase[] = [
   { id: 'buildtrack.home', name: 'Home', description: '', core: true },
   { id: 'buildtrack.jobs', name: 'Jobs', description: '', core: true },
-  { id: 'buildtrack.tasks', name: 'Tasks', description: '' },
   { id: 'buildtrack.schedule', name: 'Schedule', description: '' },
   { id: 'buildtrack.budgets', name: 'Budgets', description: '' },
   { id: 'buildtrack.invoices', name: 'Invoices', description: '', requires: ['buildtrack.budgets'] },
@@ -29,7 +27,7 @@ const check = (ok: unknown, what: string) => {
   if (!ok) failures++;
 };
 
-type FullDb = TasksDb & ScheduleDb & ProcurementDb;
+type FullDb = ScheduleDb & ProcurementDb;
 
 function makeFixtureDb(): FullDb {
   const base = withEveryList({
@@ -237,22 +235,6 @@ function makeFixtureDb(): FullDb {
 
   return {
     ...base,
-    projects: [
-      { id: 'pr-blocked', name: 'Structural Revision', jobId: 'j1', status: 'Blocked', ownerId: 'u1', waitingOn: { side: 'party', partyId: 'p2', since: '2026-12-01', note: 'Need beam calc' }, targetDate: '2026-12-15', created: '2026-11-01T00:00:00', updated: '2026-12-01T00:00:00' },
-      { id: 'pr-us-fresh', name: 'Tile Layout Signoff', jobId: 'j1', status: 'Active', ownerId: 'u2', waitingOn: { side: 'us', since: '2026-12-05', note: 'Send updated elevation' }, targetDate: '2026-12-20', created: '2026-11-10T00:00:00', updated: '2026-12-05T00:00:00' },
-      { id: 'pr-us-stale', name: 'Electrical Panel Spec', jobId: 'j2', status: 'Active', ownerId: 'u1', waitingOn: { side: 'us', since: '2026-11-30', note: 'Confirm 200A load calc' }, targetDate: '2026-12-18', created: '2026-11-10T00:00:00', updated: '2026-11-30T00:00:00' },
-      { id: 'pr-party-fresh', name: 'Paint Color Pick', jobId: 'j1', status: 'Waiting', ownerId: 'u2', waitingOn: { side: 'party', partyId: 'p1', since: '2026-12-05', note: 'Final swatches' }, targetDate: '2026-12-22', created: '2026-11-20T00:00:00', updated: '2026-12-05T00:00:00' },
-      { id: 'pr-party-stale', name: 'City Permit Comments', jobId: 'j2', status: 'Waiting', ownerId: 'u1', waitingOn: { side: 'party', partyId: 'p2', since: '2026-11-28', note: 'Resubmittal review' }, targetDate: '2026-12-12', created: '2026-11-01T00:00:00', updated: '2026-11-28T00:00:00' },
-      { id: 'pr-done', name: 'Demolition Closeout', jobId: 'j1', status: 'Done', ownerId: 'u1', waitingOn: { side: 'us', since: '2026-11-01', note: 'Old' }, targetDate: '2026-11-10', created: '2026-10-01T00:00:00', updated: '2026-11-10T00:00:00' },
-    ],
-    projectLinks: [],
-    tasks: [
-      { id: 't-overdue', name: 'Inspect footing rebar', partyId: '', jobId: 'j1', due: '2026-12-03', type: 'Field', assignees: ['u1'], done: false },
-      { id: 't-today', name: 'Confirm cabinet delivery window', partyId: 'v1', jobId: 'j1', due: '2026-12-07', type: 'Procurement', assignees: ['u2'], done: false },
-      { id: 't-soon', name: 'Walk framing with architect', partyId: 'p2', jobId: 'j2', due: '2026-12-11', type: 'Meeting', assignees: ['u1'], done: false, waitingOnParty: true },
-      { id: 't-later', name: 'Final punch walk', partyId: 'p1', jobId: 'j1', due: '2026-12-28', type: 'Field', assignees: ['u1'], done: false },
-      { id: 't-done', name: 'Order dumpster', partyId: '', jobId: 'j1', due: '2026-12-01', type: 'Field', assignees: ['u1'], done: true },
-    ],
     scheduleEntries: [
       { id: 'se-slip', jobId: 'j1', name: 'Rough Plumbing', start: '2026-11-25', end: '2026-12-04', crewIds: ['u1'], progress: 70 },
       { id: 'se-upcoming', jobId: 'j2', name: 'Foundation Pour', start: '2026-12-10', end: '2026-12-14', crewIds: ['u2'], progress: 0 },
@@ -284,47 +266,6 @@ check(daysBetweenYmd('2026-11-01', '2026-11-02') === 1, 'daysBetweenYmd stays ex
 const pulse = buildOperationsPulse(db, allPlugins, { today: TODAY, actingUserId: 'u1' });
 const findAction = (id: string) => pulse.needsAction.find((a) => a.id === id);
 const findWait = (id: string) => pulse.waitingOnOthers.find((w) => w.id === id);
-
-// Projects
-const blocked = findAction('project-blocked:pr-blocked');
-check(blocked?.severity === 'urgent' && blocked.category === 'project_blocked' && blocked.assignedToMe === true && blocked.href === '/projects/pr-blocked', 'blocked project is urgent, assignedToMe, links to projectHref');
-
-const usFresh = findAction('project-waiting-us:pr-us-fresh');
-check(usFresh?.severity === 'high' && usFresh.daysAge === 2 && usFresh.assignedToMe === false, 'fresh waiting-on-us project (< staleDays) is high severity');
-
-const usStale = findAction('project-waiting-us:pr-us-stale');
-check(usStale?.severity === 'urgent' && usStale.daysAge === 7 && usStale.assignedToMe === true, 'stale waiting-on-us project (>= staleDays) escalates to urgent');
-
-const partyFreshWait = findWait('wait-project:pr-party-fresh');
-check(partyFreshWait?.waitingOn === 'Maya Harper' && partyFreshWait.daysWaiting === 2 && !findAction('project-stale-wait:pr-party-fresh'), 'fresh waiting-on-party project appears only in waitingOnOthers');
-
-const partyStaleWait = findWait('wait-project:pr-party-stale');
-const partyStaleAction = findAction('project-stale-wait:pr-party-stale');
-check(
-  partyStaleWait?.daysWaiting === 9 &&
-    partyStaleAction?.severity === 'high' &&
-    partyStaleAction.category === 'project_stale_wait' &&
-    partyStaleAction.title === 'Follow up: City Permit Comments' &&
-    partyStaleAction.subtitle.includes('Iris Okafor') &&
-    partyStaleAction.subtitle.includes('9d') &&
-    partyStaleAction.subtitle.includes('Resubmittal review'),
-  'stale waiting-on-party project appears in both waitingOnOthers and needsAction with Follow up title and party/days/note subtitle',
-);
-
-check(!findAction('project-waiting-us:pr-done') && !findAction('project-blocked:pr-done'), 'Done projects are ignored');
-
-// Tasks
-const tOverdue = findAction('task-overdue:t-overdue');
-check(tOverdue?.severity === 'urgent' && tOverdue.daysAge === 4 && tOverdue.assignedToMe === true && tOverdue.href === '/projects?tab=tasks&id=t-overdue', 'overdue task is urgent with positive daysAge and task link');
-
-const tToday = findAction('task-due-soon:t-today');
-check(tToday?.severity === 'high' && tToday.daysAge === 0 && tToday.assignedToMe === false, 'due-today task is high severity with daysAge 0');
-
-const tSoon = findAction('task-due-soon:t-soon');
-const tSoonWait = findWait('wait-task:t-soon');
-check(tSoon?.severity === 'normal' && tSoon.daysAge === -4 && tSoonWait?.kind === 'task' && tSoonWait.waitingOn === 'Iris Okafor', 'due-soon task is normal severity with negative daysAge and waitingOnParty surfaces in waitingOnOthers');
-
-check(!findAction('task-due-soon:t-later') && !findAction('task-overdue:t-done'), 'far-future and completed tasks are excluded');
 
 // Schedule
 const seSlip = findAction('schedule-slipping:se-slip');
@@ -375,13 +316,13 @@ check(
   'procurement flags blocked selection, unordered needed-soon selection, and blocked order while ignoring ordered ones',
 );
 
-// Sorting: urgent before high before normal, then daysAge desc
+// Sorting: high before normal, then daysAge desc
 const severities = pulse.needsAction.map((a) => a.severity);
 const firstHigh = severities.indexOf('high');
 const firstNormal = severities.indexOf('normal');
-check(firstHigh > 0 && firstNormal > firstHigh && !severities.slice(firstHigh).includes('urgent') && !severities.slice(firstNormal).includes('high'), 'needsAction sorted strictly urgent -> high -> normal');
-const urgentItems = pulse.needsAction.filter((a) => a.severity === 'urgent');
-check(urgentItems[0]?.id === 'project-waiting-us:pr-us-stale' && urgentItems[1]?.id === 'project-blocked:pr-blocked' && urgentItems[2]?.id === 'task-overdue:t-overdue', 'urgent items sorted by daysAge desc (7d -> 6d -> 4d)');
+check(firstHigh === 0 && firstNormal > firstHigh && !severities.slice(firstNormal).includes('high'), 'needsAction sorted strictly high -> normal');
+const highItems = pulse.needsAction.filter((a) => a.severity === 'high');
+check(highItems[0]?.id === 'invoice-overdue:inv-overdue' && highItems[1]?.id === 'bill-overdue:bill-overdue' && highItems[2]?.id === 'schedule-slipping:se-slip', 'high items sorted by daysAge desc (6d -> 5d -> 3d)');
 
 // Summary counts match arrays
 check(
@@ -394,11 +335,11 @@ check(
 // 3. mineOnly filtering
 const minePulse = buildOperationsPulse(db, allPlugins, { today: TODAY, actingUserId: 'u1', mineOnly: true });
 check(
-  minePulse.needsAction.length > 0 &&
+  minePulse.needsAction.length === 1 &&
+    minePulse.needsAction[0].id === 'schedule-slipping:se-slip' &&
     minePulse.needsAction.every((a) => a.assignedToMe) &&
-    minePulse.waitingOnOthers.length > 0 &&
     minePulse.waitingOnOthers.every((w) => w.assignedToMe) &&
-    !minePulse.needsAction.some((a) => a.id === 'task-due-soon:t-today' || a.id === 'invoice-overdue:inv-overdue'),
+    !minePulse.needsAction.some((a) => a.id === 'invoice-overdue:inv-overdue'),
   'mineOnly filters needsAction and waitingOnOthers strictly to actingUserId items',
 );
 
@@ -406,11 +347,9 @@ check(
 check(pulse.byJob.length === 2 && !pulse.byJob.some((j) => j.jobId === 'j3'), 'byJob excludes Completed jobs by default');
 check(
   pulse.byJob[0].jobId === 'j1' &&
-    pulse.byJob[0].urgentCount === 2 &&
-    pulse.byJob[0].openTasks === 3 &&
-    pulse.byJob[0].activeProjects === 3 &&
+    pulse.byJob[0].actionCount > pulse.byJob[1].actionCount &&
     pulse.byJob[0].topItems.length === 3,
-  'byJob computes accurate counts, top 3 items, and sorts by urgentCount desc then actionCount desc',
+  'byJob computes accurate counts, top 3 items, and sorts by actionCount desc',
 );
 
 const j2Pulse = buildOperationsPulse(db, allPlugins, { today: TODAY, jobId: 'j2', actingUserId: 'u1' });
@@ -426,15 +365,6 @@ check(
 const withoutProcurement = activeOf(TEST_PLUGINS, normalizeChoices({ off: ['buildtrack.procurement'], roles: {} }));
 const noProcPulse = buildOperationsPulse(db, withoutProcurement, { today: TODAY });
 check(!noProcPulse.needsAction.some((a) => a.category === 'procurement_risk') && !noProcPulse.activePlugins.includes('buildtrack.procurement'), 'procurement off: zero procurement_risk items surfaced');
-
-const withoutTasks = activeOf(TEST_PLUGINS, normalizeChoices({ off: ['buildtrack.tasks'], roles: {} }));
-const noTasksPulse = buildOperationsPulse(db, withoutTasks, { today: TODAY });
-check(
-  !noTasksPulse.needsAction.some((a) => a.category.startsWith('project_') || a.category.startsWith('task_')) &&
-    !noTasksPulse.waitingOnOthers.some((w) => w.kind === 'project' || w.kind === 'task') &&
-    noTasksPulse.byJob.every((j) => j.openTasks === 0 && j.activeProjects === 0),
-  'tasks off: zero project/task actions or waiting items surfaced',
-);
 
 const withoutSchedule = activeOf(TEST_PLUGINS, normalizeChoices({ off: ['buildtrack.schedule'], roles: {} }));
 const noSchedPulse = buildOperationsPulse(db, withoutSchedule, { today: TODAY });

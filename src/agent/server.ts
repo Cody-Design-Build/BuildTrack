@@ -12,8 +12,7 @@ import { agentSkills, skillMarkdown } from '../skills';
 import { PLUGIN_TOOLS } from './plugins';
 import { kernelTools } from './tools';
 import { settingsTools } from './settings';
-import { defineTool, type AgentContext, type AgentTool } from './sdk';
-import { skillContentHash, type SkillGate } from './skill-gate';
+import { type AgentContext, type AgentTool } from './sdk';
 
 // Shared rules ask who is signed in (activity "by") and which plugins are on (contracts, e.g. a bid
 // compared with the budget). Each tool call runs in its own scope with the request's answers, so
@@ -81,46 +80,6 @@ async function confirmation(ctx: AgentContext, tool: AgentTool, args: Record<str
   }) };
 }
 
-const LOCAL_ONLY_INSTRUCTIONS = `BuildTrack Local Companion MCP — runs privately on this computer for local email, triage, and company skills.
-All live company CRM records (jobs, budgets, invoices, tasks, schedules) live on the hosted BuildTrack MCP server (https://app.buildtrack.run/mcp) so agents never act on stale local snapshots.
-Read the matching skill (e.g. triaging-email via read_skill or ack_skill) before calling local write tools.`;
-
-export interface BuildServerOptions {
-  gate?: SkillGate;
-  sessionId?: string;
-  extraTools?: AgentTool[];
-  /** When true, exposes only local extraTools + read-only skill lookup (no CRM tools against a local snapshot). */
-  localOnly?: boolean;
-}
-
-export type GateSession = { gate: SkillGate; sessionId: string };
-
-/** Content hash of an active company skill, or undefined when inactive/missing. */
-function liveSkillHash(ctx: AgentContext, name: string): string | undefined {
-  const skill = agentSkills(ctx.db, ctx.plugins).find((s) => s.name === name);
-  return skill ? skillContentHash(skillMarkdown(skill)) : undefined;
-}
-
-/** Tool registered when a SkillGate is attached so clients with synced SKILL.md files can unlock without re-fetching. */
-function ackSkillTool(gate: SkillGate, sessionId: string): AgentTool {
-  return defineTool({
-    name: 'ack_skill',
-    title: 'Acknowledge a synced skill',
-    description: 'Unlocks gated tools for a skill you already read from a synced SKILL.md on disk by passing its name and 16-character content hash. Refuses if the live company skill changed since sync.',
-    input: z.object({
-      name: z.string().min(1).describe('Skill name, e.g. "managing-projects"'),
-      hash: z.string().min(1).describe('16-character SHA-256 content hash from the synced SKILL.md front matter'),
-    }),
-    run: (ctx, { name, hash }) => {
-      const liveHash = liveSkillHash(ctx, name);
-      if (!liveHash) throw new Error(`No active skill called "${name}". list_skills shows them all.`);
-      const problem = gate.acknowledge(sessionId, name, hash, liveHash);
-      if (problem) throw new Error(problem);
-      return { acknowledged: name, hash: liveHash };
-    },
-  });
-}
-
 /**
  * Runs a tool (asking first where it says to) and turns its result or error into an MCP result.
  * `confirmed` and `reason` are the server's (buildServer adds them), so the tool never sees them.
@@ -131,33 +90,17 @@ export function runTool(
   args: Record<string, unknown>,
   sctx?: ServerContext,
   says: ClientSays = {},
-  gate?: GateSession,
 ): Promise<CallToolResult | InputRequiredResult> {
   const { confirmed: _, ...rest } = args;
   const { reason, ...own } = rest;
   const call: ToolCall = { tool: tool.name, ...(tool.writes && typeof reason === 'string' && reason ? { reason } : {}), ...(tool.writes && says.label ? { label: says.label } : {}) };
   return inScope(ctx, call, async () => {
     try {
-      if (gate && tool.writes) {
-        const refusal = gate.gate.whyNotCall(gate.sessionId, tool.name, (name) => liveSkillHash(ctx, name));
-        if (refusal) return failure(refusal);
-      }
       const asked = await confirmation(ctx, tool, args, sctx);
       if ('answer' in asked) return asked.answer;
       // the flag only says how a yes that was in fact given came about
       if (asked.confirmed) call.confirmed = says.yesByFlag ? 'flag' : asked.confirmed;
       const out = await tool.run(ctx, (tool.writes ? own : rest) as never);
-      if (
-        gate &&
-        tool.name === 'read_skill' &&
-        typeof args.name === 'string' &&
-        out &&
-        typeof out === 'object' &&
-        'markdown' in out &&
-        typeof (out as { markdown?: unknown }).markdown === 'string'
-      ) {
-        gate.gate.markRead(gate.sessionId, args.name, skillContentHash((out as { markdown: string }).markdown));
-      }
       return result(out);
     } catch (e) {
       return failure(e);
@@ -166,7 +109,7 @@ export function runTool(
 }
 
 /** The company's skills as an MCP skills source (skill://<name>/SKILL.md). */
-function skillSource(ctx: AgentContext, gate?: GateSession): SkillSource {
+function skillSource(ctx: AgentContext): SkillSource {
   const files = () => new Map<string, { name: string; md: string }>(agentSkills(ctx.db, ctx.plugins).map((s) => [`skill://${s.name}/SKILL.md`, { name: s.name, md: skillMarkdown(s) }] as const));
   const entry = async (f: { name: string; md: string }) => skillEntry(f.name, { 'SKILL.md': f.md });
   return {
@@ -178,7 +121,6 @@ function skillSource(ctx: AgentContext, gate?: GateSession): SkillSource {
     read: async (uri) => {
       const f = files().get(uri);
       if (!f) return undefined;
-      if (gate) gate.gate.markRead(gate.sessionId, f.name, skillContentHash(f.md));
       return { text: f.md, mimeType: 'text/markdown' };
     },
   };
@@ -195,23 +137,12 @@ function inputOf(tool: AgentTool) {
   return input;
 }
 
-const LOCAL_SKILL_TOOL_NAMES = new Set(['list_skills', 'read_skill']);
-
-export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: BuildServerOptions): McpServer {
+export function buildServer(ctx: AgentContext, says: ClientSays = {}): McpServer {
   const server = new McpServer(
-    { name: 'buildtrack', title: opts?.localOnly ? 'BuildTrack Local Companion' : 'BuildTrack', version: SERVER_VERSION },
-    { instructions: opts?.localOnly ? LOCAL_ONLY_INSTRUCTIONS : INSTRUCTIONS },
+    { name: 'buildtrack', title: 'BuildTrack', version: SERVER_VERSION },
+    { instructions: INSTRUCTIONS },
   );
-  const gate: GateSession | undefined = opts?.gate ? { gate: opts.gate, sessionId: opts.sessionId ?? 'default' } : undefined;
-  const baseTools = opts?.localOnly
-    ? kernelTools(ctx).filter((t) => LOCAL_SKILL_TOOL_NAMES.has(t.name))
-    : toolsFor(ctx);
-  const tools: AgentTool[] = [
-    ...baseTools,
-    ...(gate ? [ackSkillTool(gate.gate, gate.sessionId)] : []),
-    ...(opts?.extraTools ?? []),
-  ];
-  for (const tool of tools) {
+  for (const tool of toolsFor(ctx)) {
     server.registerTool(
       tool.name,
       {
@@ -220,9 +151,9 @@ export function buildServer(ctx: AgentContext, says: ClientSays = {}, opts?: Bui
         inputSchema: inputOf(tool),
         annotations: { title: tool.title, readOnlyHint: !tool.writes, destructiveHint: !!tool.confirm, idempotentHint: !tool.writes, openWorldHint: false },
       },
-      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx, says, gate),
+      (args: unknown, sctx: ServerContext) => runTool(ctx, tool, (args ?? {}) as Record<string, unknown>, sctx, says),
     );
   }
-  new SkillsExtension({ source: skillSource(ctx, gate) }).attach(server);
+  new SkillsExtension({ source: skillSource(ctx) }).attach(server);
   return server;
 }

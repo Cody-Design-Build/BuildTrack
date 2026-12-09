@@ -22,7 +22,7 @@ import { useLookups } from '../../lookups';
 import { fmtDate, money, todayYmd, uid } from '../../model';
 import { projectRefs } from '../registry';
 import { useStoreOf } from '../../store';
-import { jobHref, projectHref } from '../../urls';
+import { jobHref } from '../../urls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -592,13 +592,9 @@ export function ProcurementView({
           <div className="mt-1 flex flex-wrap gap-1">
             <AtRiskBadge selection={s} />
             {proj && (
-              <Link
-                to={projectHref(proj.id)}
-                onClick={(e) => e.stopPropagation()}
-                className="text-[11px] text-primary hover:underline"
-              >
+              <span className="text-[11px] text-muted-foreground">
                 {proj.name}
-              </Link>
+              </span>
             )}
           </div>
         </td>
@@ -817,13 +813,9 @@ export function ProcurementView({
             {o.orderNumber && <span>PO {o.orderNumber}</span>}
             {o.quoteNumber && <span>Quote {o.quoteNumber}</span>}
             {proj && (
-              <Link
-                to={projectHref(proj.id)}
-                onClick={(e) => e.stopPropagation()}
-                className="text-primary hover:underline"
-              >
+              <span className="text-muted-foreground">
                 {proj.name}
-              </Link>
+              </span>
             )}
           </div>
         </td>

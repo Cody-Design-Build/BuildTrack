@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { BadgeCheck, Building2, CreditCard, Eye, EyeOff, FileCheck2, FolderOpen, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
+import { BadgeCheck, Building2, CreditCard, Eye, EyeOff, FileCheck2, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
 import { Page, PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
@@ -33,7 +33,6 @@ function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdi
   const [revealSensitive, setRevealSensitive] = useState(false);
   const hasSensitive = Boolean(account.taxId || account.bankRoutingNumber || account.bankAccountNumber);
   const coi = insuranceStatus(account.insuranceExpiry);
-  const localFilesHref = `/local-files?q=${encodeURIComponent(account.name)}`;
 
   return (
     <Section
@@ -108,15 +107,6 @@ function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdi
           </div>
         </InfoLine>
       )}
-      <div className="border-t border-border/60 px-3 py-2.5">
-        <Link
-          to={localFilesHref}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
-        >
-          <FolderOpen className="size-3.5" />
-          Open W-9 / COI in Local Files
-        </Link>
-      </div>
     </Section>
   );
 }
