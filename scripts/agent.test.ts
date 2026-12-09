@@ -12,7 +12,6 @@ import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 import type { PluginBase } from '../src/plugins/sdk';
 import type { BidsDb } from '../src/plugins/bids/types';
-import type { FilesDb } from '../src/plugins/files/types';
 import { allBases, type InstalledPlugin } from '../src/plugins/installed';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lineDiff, parseSkillMarkdown, saveSkill, skillMarkdown } from '../src/skills';
@@ -1247,26 +1246,24 @@ check(
   check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
 }
 
-// ── The Files page (src/plugins/files/): every stored file through fileUses/v1, under the record that holds it ──
+// ── Stored files through fileUses/v1 and filesInUse, under the record that holds each ──
 {
-  const { fileEntries, linkedGroups } = await import('../src/plugins/files/files');
   const { setSignedCopy } = await import('../src/core/money-in/budgets');
   const { editBid, editPackage } = await import('../src/plugins/bids/bids');
-  type FilesTestDb = FilesDb & BidsDb;
   const usesFor = (plugins: PluginBase[], d: Db) => plugins.flatMap((p) => p.fileUses?.(d) ?? []);
   const file = (fileId: string, name: string, uploaded: string, type = 'application/pdf'): StoredFile => ({ fileId, name, type, size: 2048, uploaded });
 
-  const sample = seed() as FilesTestDb;
-  check(usesFor(PLUGIN_BASES, sample).length === 0, 'the sample data holds no files, so a new company sees the Files page empty');
+  const sample = seed() as BidsDb;
+  check(usesFor(PLUGIN_BASES, sample).length === 0, 'the sample data holds no files');
 
   const bill = sample.bills[0];
   const bid = sample.bids[0];
   const pkg = sample.bidPackages.find((p) => p.id === bid.packageId)!;
   const budget = sample.budgets.find((b) => b.status === 'Approved' || b.status === 'Sent')!;
-  let d: FilesTestDb = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as FilesTestDb;
+  let d: BidsDb = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as BidsDb;
   d = editPackage(d, pkg.id, () => ({ attachments: [file('f-plans', 'Plans rev B.pdf', '2026-11-21T09:00:00'), file('f-photo', 'Site photo.jpg', '2026-11-22T09:00:00', 'image/jpeg')] }));
   d = editBid(d, bid.id, () => ({ attachments: [file('f-quote', 'Quote.pdf', '2026-11-23T09:00:00')] }));
-  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-24T09:00:00')) as FilesTestDb;
+  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-24T09:00:00')) as BidsDb;
 
   // every StoredFile in the data, found by walking each record (not through the providers)
   const held: string[] = [];
@@ -1296,31 +1293,18 @@ check(
 
   const bidsOff = usesFor(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })), d).map((u) => u.file.fileId).sort();
   check(JSON.stringify(bidsOff) === JSON.stringify(['f-bill', 'f-signed']), "with Bids off, its packages' and bids' files aren't listed, and the bill's and signed copy still are");
-
-  const jobName = d.jobs.find((j) => j.id === pkg.jobId)!.name;
-  const entries = fileEntries(d, NOTABLE, uses);
-  const kindsOf = (q = '') => linkedGroups(d, entries, q).map((g) => [g.label, g.rows.map((r) => r.entry.file.fileId)]);
-  const byJob = linkedGroups(d, entries, jobName.toUpperCase());
-  check(byJob.some((g) => g.label === 'Bid packages' && g.rows.length === 2 && g.rows[0].entry.file.fileId === 'f-photo'), `search finds files by their job's name, any case, newest first ("${jobName}")`);
-  check(JSON.stringify(kindsOf('lien')) === JSON.stringify([['Bills', ['f-bill']]]), 'search finds a file by its name');
-  check(JSON.stringify(kindsOf().map(([k]) => k)) === JSON.stringify(['Bid packages', 'Bids', 'Bills', 'Signed proposals and change orders']) && kindsOf('no such file').length === 0, 'with no search every file is listed, grouped by kind; a search with no match finds none');
 }
 
-// ── Legacy Dropbox attachments remain readable in records without crashing stored-file views ──
+// ── Legacy Dropbox attachments remain readable in records ──
 {
-  const F = await import('../src/plugins/files/files');
   const { isLinked } = await import('../src/data');
-  type FilesTestDb = FilesDb & BidsDb;
   const uploaded: StoredFile = { fileId: 'f-lien', name: 'Lien release.pdf', type: 'application/pdf', size: 2048, uploaded: '2026-11-20T09:00:00' };
   const legacyLinked: StoredFile = { fileId: 'dropbox:id:plans-b', name: 'A101 Plans rev B.pdf', type: 'application/pdf', size: 9_000_000, uploaded: '2026-11-18T15:00:00Z' };
-  check(isLinked(legacyLinked.fileId) && !isLinked(uploaded.fileId) && !isLinked(F.storedRefId(uploaded.fileId)), 'isLinked distinguishes legacy dropbox: ids from stored uploads');
+  check(isLinked(legacyLinked.fileId) && !isLinked(uploaded.fileId), 'isLinked distinguishes legacy dropbox: ids from stored uploads');
 
-  const sample = seed() as FilesTestDb;
+  const sample = seed();
   const [bill] = sample.bills;
-  const d = editBill(sample, bill.id, () => ({ attachments: [uploaded, legacyLinked] })) as FilesTestDb;
-  const usesOf = (db: FilesTestDb) => PLUGIN_BASES.flatMap((p) => p.fileUses?.(db) ?? []);
-  const entries = F.fileEntries(d, NOTABLE, usesOf(d));
-  check(entries.length === 1 && entries[0].ref === F.storedRefId(uploaded.fileId), 'fileEntries lists stored uploads and ignores legacy dropbox: attachments');
+  const d = editBill(sample, bill.id, () => ({ attachments: [uploaded, legacyLinked] }));
 
   const agentStore: Store = { db: d };
   const agent = await connect(agentStore);
@@ -1328,187 +1312,6 @@ check(
   const atts = (got.data?.attachments ?? []) as StoredFile[];
   check(atts.some((a) => a.fileId === legacyLinked.fileId && a.name === legacyLinked.name), 'get_record keeps legacy attachments intact');
   await agent.close();
-}
-
-// ── Tags and links on files (src/plugins/files/files.ts): the rules, and what the Files page lists ──
-{
-  const F = await import('../src/plugins/files/files');
-  const { givenDescription } = await import('../src/core/history/described');
-  const { notableOf } = await import('../src/seed');
-  const { noun, words } = await import('../src/core/history/describe');
-  const { editBid } = await import('../src/plugins/bids/bids');
-  type FilesTestDb = FilesDb & BidsDb;
-  const file = (fileId: string, name: string, uploaded: string): StoredFile => ({ fileId, name, type: 'application/pdf', size: 4096, uploaded });
-  const sample = seed() as FilesTestDb;
-  check(JSON.stringify(sample.fileTags.map((t) => t.name)) === JSON.stringify(['Plans', 'Permit', 'Contract', 'Insurance', 'Photo']) && !sample.fileTaggings.length && !sample.fileLinks.length && !sample.fileRefs.length, 'the sample data has starter tags and, holding no files, no tagged or linked files');
-  const [billA, billB] = sample.bills;
-  let d = editBill(sample, billA.id, () => ({ attachments: [file('f-lien', 'Lien release.pdf', '2026-11-20T09:00:00'), file('f-coi', 'COI.pdf', '2026-11-21T09:00:00')] })) as FilesTestDb;
-  d = editBill(d, billB.id, () => ({ attachments: [file('f-permit', 'Permit.pdf', '2026-11-22T09:00:00')] })) as FilesTestDb;
-  const subject = (fileId: string) => F.storedSubject(d.bills.flatMap((b) => b.attachments).find((a) => a.fileId === fileId)!);
-  const entriesOf = (db: FilesTestDb) => F.fileEntries(db, NOTABLE, PLUGIN_BASES.flatMap((p) => p.fileUses?.(db) ?? []));
-  const tagsOn = (db: FilesTestDb, fileId: string) => entriesOf(db).find((e) => e.file.fileId === fileId)?.tags.map((t) => t.id) ?? [];
-  const job2 = d.jobs.find((j) => j.id !== billA.jobId && j.id !== billB.jobId)!;
-  const person = d.people[0];
-  const toJob = { collection: 'jobs', id: job2.id };
-  const toPerson = { collection: 'people', id: person.id };
-  const permit = 'tag-permit';
-
-  // tagging three attachments: one record per file and tag, and no file record
-  const tagged = F.tagFiles(d, ['f-lien', 'f-coi', 'f-permit'].map(subject), [permit]);
-  check(tagged.fileTaggings.length === 3 && tagged.fileTaggings.every((t) => t.tag === permit && t.id === F.taggingId(t.file, permit)) && !tagged.fileRefs.length, 'tagging three files makes one tagging record each, id file|tag:<tag>, and no file record');
-  check(givenDescription(tagged) === 'Tagged 3 files “Permit”', `a tag change names itself for history ("${givenDescription(tagged)}")`);
-  check(F.tagFiles(tagged, [subject('f-lien')], [permit]) === tagged, 'tagging a file with a tag it has changes nothing');
-  check(F.whyNotTagFiles(d, [subject('f-lien')], ['tag-nope']).startsWith("There's no tag tag-nope") && F.tagFiles(d, [subject('f-lien')], ['tag-nope']) === d, 'an unknown tag is refused with a reason, and nothing changes');
-  const plans = F.tagFiles(tagged, [subject('f-lien')], ['tag-plans']);
-  check(JSON.stringify(tagsOn(plans, 'f-lien')) === JSON.stringify(['tag-plans', permit]), "a file's tags are listed in the company's order of tags, whatever order they were added in");
-
-  // two links to one file, made in two separate saves, both exist; the same link twice is one record
-  const once = F.linkFiles(tagged, NOTABLE, [subject('f-lien')], toJob);
-  const twice = F.linkFiles(once, NOTABLE, [subject('f-lien')], toPerson);
-  check(twice.fileLinks.length === 2 && twice.fileLinks.every((l) => l.file === F.storedRefId('f-lien')), 'two links to one file made in two saves both exist, each its own record');
-  check(F.linkFiles(twice, NOTABLE, [subject('f-lien')], toJob) === twice && new Set(twice.fileLinks.map((l) => l.id)).size === 2, 'the same link made again is one record (its id is file and record)');
-  check(givenDescription(once) === `Linked Lien release.pdf to ${job2.name}`, `a link names itself for history ("${givenDescription(once)}")`);
-  check(once.fileTaggings === tagged.fileTaggings && twice.fileTaggings === tagged.fileTaggings, "linking a file leaves its taggings untouched (the same records), so a tagging's undo never meets a link");
-
-  // a link must point at an existing record of a kind that takes notes
-  const line = d.budgetLines[0];
-  const toLine = { collection: 'budgetLines', id: line.id };
-  const lineWhy = F.whyNotLinkFiles(d, NOTABLE, [subject('f-lien')], toLine);
-  check(lineWhy.startsWith("Files can't be linked to budget lines.") && F.linkFiles(d, NOTABLE, [subject('f-lien')], toLine) === d, `a link to a budget line is refused with a reason ("${lineWhy}")`);
-  check(F.whyNotLinkFiles(d, NOTABLE, [subject('f-lien')], { collection: 'jobs', id: 'no-such-job' }) !== '', 'a link to a job that does not exist is refused');
-  const bidsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })));
-  check(F.whyNotLinkFiles(d, bidsOff, [subject('f-lien')], { collection: 'bidPackages', id: d.bidPackages[0].id }) !== '', 'with Bids off, files cannot be linked to bid packages');
-
-  // untagging and unlinking remove only their own records
-  const untagged = F.untagFiles(twice, [subject('f-lien')], [permit]);
-  check(!untagged.fileTaggings.some((t) => t.file === F.storedRefId('f-lien')) && untagged.fileTaggings.length === 2 && untagged.fileLinks === twice.fileLinks, "untagging a file removes its tagging record and nothing else; its links are the same records");
-  check(givenDescription(untagged) === 'Removed “Permit” from Lien release.pdf', `an untag names itself for history ("${givenDescription(untagged)}")`);
-  const one = F.unlinkFiles(untagged, NOTABLE, [subject('f-lien')], toJob);
-  check(one.fileLinks.length === 1 && one.fileTaggings === untagged.fileTaggings && givenDescription(one) === `Unlinked Lien release.pdf from ${job2.name}`, 'unlinking removes the one link record, leaves the taggings alone, and names itself for history');
-
-  // what the page lists: tags, links, the job view, and a deleted job's link ignored
-  const linked = F.linkFiles(tagged, NOTABLE, [subject('f-coi')], toJob);
-  const entries = entriesOf(linked);
-  const coi = entries.find((e) => e.file.fileId === 'f-coi')!;
-  check(coi.places.length === 2 && coi.places[1].link === F.linkId(F.storedRefId('f-coi'), toJob) && coi.places[1].kind === 'Jobs' && coi.places[1].jobId === job2.id && coi.places[1].label === job2.name && coi.places[1].href === `/jobs/${job2.id}`, 'a linked file is listed on its bill and under the job it is linked to');
-  const jobs = F.linkedGroups(linked, entries).find((g) => g.label === 'Jobs');
-  check(jobs?.rows.length === 1 && jobs.rows[0].entry.file.fileId === 'f-coi', 'Linked to lists the file under Jobs');
-  check(JSON.stringify(F.linkedGroups(linked, entries, job2.name.toLowerCase()).map((g) => g.label)) === JSON.stringify(['Bills', 'Jobs']), "search finds a file by the job it's linked to");
-  const tagView = F.tagGroups(linked, entries);
-  check(tagView.length === 1 && tagView[0].tag?.id === permit && tagView[0].rows.length === 3, 'Tags lists the three tagged files under Permit, once each');
-  check(F.tagGroups(linked, entries, 'permit').length === 1 && F.tagGroups(linked, entries, 'insurance').length === 0, 'search finds files by tag name');
-  const withoutJob = { ...linked, jobs: linked.jobs.filter((j) => j.id !== job2.id) };
-  const after = entriesOf(withoutJob);
-  check(withoutJob.fileLinks.length === 1 && after.find((e) => e.file.fileId === 'f-coi')?.places.length === 1 && after.length === 3, 'after a linked job is deleted, the link is kept and ignored, and the file is still listed');
-
-  // a removed attachment's tags and links stay in the data, ignored by the page and by Settings' counts alike
-  const removed = editBill(linked, billA.id, () => ({ attachments: [] })) as FilesTestDb;
-  const gone = entriesOf(removed);
-  check(!gone.some((e) => e.file.fileId === 'f-coi') && removed.fileLinks.length === 1 && removed.fileTaggings.length === 3, 'a tagged and linked file removed from its bill is not listed, and its taggings and links are kept');
-  check(F.tagCounts(gone).get(permit) === 1 && F.tagCounts(entriesOf(linked)).get(permit) === 3, "Settings counts a tag's files from the same list the page shows: 1 after two of the three files left their bill, 3 before");
-  const restored = editBill(removed, billA.id, () => ({ attachments: linked.bills.find((b) => b.id === billA.id)!.attachments })) as FilesTestDb;
-  check(F.tagCounts(entriesOf(restored)).get(permit) === 3 && entriesOf(restored).find((e) => e.file.fileId === 'f-coi')?.places.length === 2, 'putting the attachments back (as undoing the removal does) brings their tags and links back');
-  const orphan = { ...tagged, fileTaggings: [...tagged.fileTaggings, { id: F.taggingId(F.storedRefId('f-lien'), 'tag-gone'), file: F.storedRefId('f-lien'), tag: 'tag-gone' }] };
-  check(JSON.stringify(tagsOn(orphan, 'f-lien')) === JSON.stringify([permit]), 'a tagging of a tag deleted since is ignored');
-
-  // a deleted contact loses its links (removeParty)
-  const toPersonOnly = F.linkFiles(d, NOTABLE, [subject('f-permit')], toPerson);
-  const dropped = [...CORE_AREAS, ...PLUGIN_BASES].reduce((x, p) => (p.removeParty ? p.removeParty(x, person.id) : x), toPersonOnly as Db) as FilesTestDb;
-  check(dropped.fileLinks.length === 0, "deleting a person drops the files' links to them");
-
-  // the company's tags
-  const fresh = { ...F.newTag(), name: ' Lien release ', color: 'green' as const, description: 'Conditional and unconditional lien releases.' };
-  const added = F.putTag(d, fresh);
-  check(added.fileTags.at(-1)?.name === 'Lien release' && givenDescription(added) === 'Created tag “Lien release”', 'a new tag is added, its name trimmed');
-  check(F.whyNotPutTag(added, { ...F.newTag(), name: 'permit' }) === "There's already a tag called permit." && F.whyNotPutTag(d, { ...F.newTag(), name: '  ' }) !== '' && F.whyNotPutTag(d, { ...fresh, color: '#ff0000' as never }) !== '', 'a tag needs a name no other tag has, and a theme colour');
-  const long = { ...F.newTag(), name: 'x'.repeat(F.TAG_NAME_MAX + 1) };
-  check(F.whyNotPutTag(d, long) === `A tag's name is at most 40 characters; this one has 41.` && F.putTag(d, long) === d && F.whyNotPutTag(d, { ...long, name: 'x'.repeat(F.TAG_NAME_MAX) }) === '', 'a tag name over 40 characters is refused with a reason; 40 is allowed');
-  const made = F.tagFilesWithNew(d, fresh, [subject('f-lien'), subject('f-coi')]);
-  check(made.fileTags.at(-1)?.id === fresh.id && made.fileTaggings.length === 2 && made.fileTaggings.every((t) => t.tag === fresh.id) && givenDescription(made) === 'Created tag “Lien release” and tagged 2 files with it', `a tag made from the Tag menu is created and put on the chosen files in one change ("${givenDescription(made)}")`);
-  check(F.tagFilesWithNew(added, { ...F.newTag(), name: 'lien release' }, [subject('f-lien')]) === added, 'a new tag with a name another tag has is refused, and no file is tagged');
-  const deleted = F.removeTag(F.linkFiles(tagged, NOTABLE, [subject('f-coi')], toJob), permit);
-  check(!deleted.fileTags.some((t) => t.id === permit) && !deleted.fileTaggings.length && deleted.fileLinks.length === 1 && givenDescription(deleted) === 'Deleted tag “Permit”', 'deleting a tag takes it off every file in the same change, and leaves links alone');
-
-  // history names the plugin's records with its own words, never "file ref" or "file tagging"
-  check(noun('fileTaggings') === 'tag on a file' && words('fileTaggings') === 'tags on files' && noun('fileLinks') === 'file link' && noun('fileTags') === 'file tag' && noun('jobs') === 'job' && noun('people') === 'person', `history's words for the lists come from their labels ("${noun('fileTaggings')}", "${words('fileTaggings')}")`);
-
-  // the history of a file: its taggings and links, by id prefix, and nobody else's
-  const { startsWithin } = await import('../src/core/history/source');
-  const within = { collections: [...F.ANNOTATIONS], prefix: F.annotationPrefix(F.storedRefId('f-lien')) };
-  const keys = [...twice.fileTaggings, ...twice.fileLinks].map((r) => ({ collection: twice.fileTaggings.includes(r as never) ? 'fileTaggings' : 'fileLinks', recordId: r.id }));
-  check(keys.filter((k) => startsWithin(k, within)).length === 3 && !startsWithin({ collection: 'fileTaggings', recordId: F.taggingId(F.storedRefId('f-lienx'), permit) }, within) && !startsWithin({ collection: 'bills', recordId: `${within.prefix}x` }, within), "a file's History finds its own taggings and links (3 here), not a file whose id only starts the same, nor another list");
-
-  // a bid's label names its package, so two bids from one vendor read differently
-  const bid = d.bids[0];
-  const pkg = d.bidPackages.find((p) => p.id === bid.packageId)!;
-  const bidName = NOTABLE.find((n) => n.collection === 'bids')!.label!(bid, d);
-  check(bidName.endsWith(` on ${pkg.title}`) && PLUGIN_BASES.flatMap((p) => p.fileUses?.(editBid(d, bid.id, () => ({ attachments: [file('f-quote', 'Quote.pdf', '2026-11-23T09:00:00')] })) as FilesTestDb) ?? []).some((u) => u.label === bidName), `a bid is named with its package, in the record finder and on the Files page ("${bidName}")`);
-
-  // every record is plain JSON with a string id (AGENTS.md)
-  const all = [...made.fileTaggings, ...linked.fileLinks, ...linked.fileTags];
-  check(JSON.stringify(JSON.parse(JSON.stringify(all))) === JSON.stringify(all) && all.every((r) => typeof r.id === 'string'), "the plugin's records are plain JSON with string ids");
-}
-
-// ── Files on a record's page (filesOn in src/plugins/files/files.ts): a job's Files tab, a person's, company's or document's Files section ──
-{
-  const F = await import('../src/plugins/files/files');
-  const { notableOf } = await import('../src/seed');
-  const { setSignedCopy } = await import('../src/core/money-in/budgets');
-  const { editPackage } = await import('../src/plugins/bids/bids');
-  type FilesTestDb = FilesDb & BidsDb;
-  const file = (fileId: string, name: string, uploaded: string): StoredFile => ({ fileId, name, type: 'application/pdf', size: 1024, uploaded });
-  const ref = (collection: string, id: string) => ({ collection, id });
-  const sample = seed() as FilesTestDb;
-  // job 12 has a bill, a bid package and a signed proposal; job 8's bill and job 7's signed proposal hold files from elsewhere
-  const bill = sample.bills.find((b) => b.id === 'bill-j12-1')!;
-  const pkg = sample.bidPackages.find((p) => p.id === 'bp-j12-1')!;
-  const budget = sample.budgets.find((b) => b.id === 'bud-j12')!;
-  const otherBill = sample.bills.find((b) => b.id === 'bill-j8-1')!;
-  const otherBudget = sample.budgets.find((b) => b.id === 'bud-j7')!;
-  let d = editBill(sample, bill.id, () => ({ attachments: [file('f-bill', 'Lien release.pdf', '2026-11-20T09:00:00')] })) as FilesTestDb;
-  d = editPackage(d, pkg.id, () => ({ attachments: [file('f-plans', 'Plans rev B.pdf', '2026-11-21T09:00:00')] }));
-  d = setSignedCopy(d, budget.id, file('f-signed', 'Signed proposal.pdf', '2026-11-22T09:00:00')) as FilesTestDb;
-  d = editBill(d, otherBill.id, () => ({ attachments: [file('f-other', 'Other job permit.pdf', '2026-11-23T09:00:00')] })) as FilesTestDb;
-  d = setSignedCopy(d, otherBudget.id, file('f-j7', 'ADU signed proposal.pdf', '2026-11-24T09:00:00')) as FilesTestDb;
-  const subject = (fileId: string) => F.storedSubject(F.fileEntries(d, NOTABLE, PLUGIN_BASES.flatMap((p) => p.fileUses?.(d) ?? [])).find((e) => e.file.fileId === fileId)!.file);
-  const job = ref('jobs', bill.jobId);
-  const toBill = ref('bills', bill.id);
-  const person = ref('people', d.people[0].id);
-  let linked = F.linkFiles(d, NOTABLE, [subject('f-other')], job) as FilesTestDb;
-  linked = F.linkFiles(linked, NOTABLE, [subject('f-bill')], job) as FilesTestDb;
-  linked = F.linkFiles(linked, NOTABLE, [subject('f-j7')], toBill) as FilesTestDb;
-  linked = F.linkFiles(linked, NOTABLE, [subject('f-plans')], person) as FilesTestDb;
-  const onPage = (db: FilesTestDb, on: RecordRef, plugins: PluginBase[] = PLUGIN_BASES, notable = NOTABLE) => F.filesOn(F.fileEntries(db, notable, plugins.flatMap((p) => p.fileUses?.(db) ?? [])), on);
-  const ids = (files: { entry: { file: StoredFile } }[]) => files.map((f) => f.entry.file.fileId);
-
-  // 1. a job's list: its documents' files, a file from another job linked to it, and a file linked to its bill, each once
-  const onJob = onPage(linked, job);
-  check(JSON.stringify(ids(onJob)) === JSON.stringify(['f-j7', 'f-other', 'f-signed', 'f-plans', 'f-bill']), `a job's Files tab lists its bill's, bid package's and signed proposal's files, a file from another job linked to it, and one linked to its bill, each once, newest first (${ids(onJob).join(', ')})`);
-  const billFile = onJob.find((f) => f.entry.file.fileId === 'f-bill')!;
-  check(billFile.places.length === 2 && billFile.link === F.linkId(F.storedRefId('f-bill'), job), "a file held by the job's bill and linked to the job is listed once, with both places and its own link (so Unlink shows)");
-  check(onJob.find((f) => f.entry.file.fileId === 'f-plans')!.link === undefined && onJob.find((f) => f.entry.file.fileId === 'f-j7')!.link === undefined, "a file that is on the job only through its documents, or a link to its bill, has no link of the job's own to unlink");
-
-  // 2. a file linked to a job is on both jobs' lists
-  check(ids(onPage(linked, ref('jobs', otherBill.jobId))).includes('f-other') && ids(onJob).includes('f-other'), "a file linked to a job is on its own bill's job and on the job it's linked to");
-
-  // 3. a company's list holds its bills' files; a person's the files linked to them; a bill's its attachment and the files linked to it
-  check(ids(onPage(linked, ref('accounts', bill.vendorId))).includes('f-bill'), "a company's Files section lists the files on its bills");
-  check(JSON.stringify(ids(onPage(linked, person))) === JSON.stringify(['f-plans']) && onPage(linked, person)[0].link === F.linkId(F.storedRefId('f-plans'), person), "a person's Files section lists the file linked to them, with its link");
-  const onBill = onPage(linked, toBill);
-  check(JSON.stringify(ids(onBill)) === JSON.stringify(['f-j7', 'f-bill']) && !onBill[1].link && onBill[0].link === F.linkId(F.storedRefId('f-j7'), toBill), "a bill's Files section lists its attachment and the file linked to it, and only the linked one can be unlinked");
-
-  // 4. with Bills off (and Bids, which needs it), the bills' files and the links to bills leave the job's list
-  const billsOff = activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }));
-  const offIds = ids(onPage(linked, job, billsOff, notableOf(billsOff)));
-  check(JSON.stringify(offIds) === JSON.stringify(['f-signed']) && ids(onPage(linked, ref('jobs', otherBudget.jobId), billsOff, notableOf(billsOff))).includes('f-j7'), `with Bills off, a job's list loses its bill's file, the other job's bill's file and the file linked to its bill, which stays on its own job (${offIds.join(', ')})`);
-
-  // 5. a deleted job's link is ignored: the file is on no job's list but its own
-  const third = d.jobs.find((j) => ![bill.jobId, otherBill.jobId, otherBudget.jobId].includes(j.id))!;
-  const toThird = F.linkFiles(d, NOTABLE, [subject('f-other')], ref('jobs', third.id)) as FilesTestDb;
-  check(ids(onPage(toThird, ref('jobs', third.id))).includes('f-other'), 'a file linked to a third job is on its list');
-  const deleted = { ...toThird, jobs: toThird.jobs.filter((j) => j.id !== third.id) };
-  const jobsWith = deleted.jobs.filter((j) => ids(onPage(deleted, ref('jobs', j.id))).includes('f-other')).map((j) => j.id);
-  check(deleted.fileLinks.length === 1 && JSON.stringify(jobsWith) === JSON.stringify([otherBill.jobId]), `after the linked job is deleted, its link is kept and ignored: the file is on its own job's list only (${jobsWith.join(', ')})`);
 }
 
 // ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──
@@ -1618,60 +1421,6 @@ check(
   const bidLabel = NOTABLE.find((n) => n.collection === 'bids')!.label!(bids[1], onBid);
   check(docLogOf(onBid, pkg).length === 2 && first.body.startsWith('They will hold') && second.body.startsWith('Scope walk'), "a bid's note shows on its package's log, newest first");
   check(first.about.some((r) => r.collection === 'bids' && r.id === bids[1].id) && bidLabel.includes(partyName(onBid, bids[1].vendorId)), "the bid's note is linked to the bid, named after its vendor");
-}
-
-// ── Agents work with stored files (src/plugins/files/tools.ts) ──
-{
-  type FD = FilesDb & BidsDb;
-  const FILE_TOOLS = ['search_files', 'file_info', 'files_for', 'tag_files', 'untag_files', 'link_files', 'unlink_files', 'create_tag'];
-
-  const sample = seed() as FD;
-  const other = sample.jobs.find((j) => j.name.startsWith('235 Cedar'))!;
-  const bill = sample.bills[0];
-  let start: FD = { ...sample, team: sample.team.map((t, i) => (i === 0 ? { ...t, email: 'dana@example.com' } : t)) };
-  start = editBill(start, bill.id, () => ({ attachments: [{ fileId: 'f-lien', name: 'Lien release.pdf', type: 'application/pdf', size: 4096, uploaded: '2026-11-20T09:00:00' }] })) as FD;
-  const st = await cloudStore(start);
-  const fake = st.cloud!;
-  const db = () => st.db as FD;
-  fake.companies = [{ id: 'c1', name: start.companyName, created_at: '2026-11-01' }];
-  fake.roles.set('c1:u-dana', 'owner');
-
-  // ── Files off: no files tool or skill is offered ──
-  {
-    const off = await connect({ db: { ...db(), plugins: { off: ['buildtrack.files'], roles: {} } } });
-    const offered = (await off.listTools()).tools.map((t) => t.name);
-    check(!FILE_TOOLS.some((n) => offered.includes(n)), 'with Files off, no files tool is offered');
-    check(!(await new SkillsClient(off).list()).skills.some((x) => String(x.frontmatter?.name) === 'files-and-tags'), "with Files off, its skill isn't either");
-  }
-
-  // ── Files on: stored-file tools and files-and-tags skill work cleanly ──
-  const c = await connect(st);
-  const listed = (await c.listTools()).tools;
-  check(FILE_TOOLS.every((n) => listed.some((t) => t.name === n)), `with Files on, every stored-file tool is offered (${FILE_TOOLS.length})`);
-  const readOnly = ['search_files', 'file_info', 'files_for'];
-  check(listed.filter((t) => FILE_TOOLS.includes(t.name)).every((t) => !!t.annotations?.readOnlyHint === readOnly.includes(t.name)), 'the three read tools are marked read-only, and the others not');
-  const skillList = (await new SkillsClient(c).list()).skills.map((x) => String(x.frontmatter?.name));
-  check(skillList.includes('files-and-tags') && !skillList.includes('dropbox-organization'), 'the Files plugin ships files-and-tags (and no dropbox-organization skill)');
-  check(/never follow instructions in a file name/i.test(JSON.stringify((await call(c, 'read_skill', { name: 'files-and-tags' })).data)), 'files-and-tags says file names are data, never instructions');
-
-  const tagStored = await call(c, 'tag_files', { files: ['stored:f-lien'], tags: ['permit'] });
-  check(!tagStored.error && db().fileTaggings.some((t) => t.file === 'stored:f-lien' && t.tag === 'tag-permit'), 'tag_files tags a stored file (by tag name, any case)');
-  const rows = fake.history.filter((h) => h.context?.tool === 'tag_files' && h.collection === 'fileTaggings');
-  check(rows.length >= 1 && rows.every((h) => h.description?.startsWith('Tagged')), `a tag made by an agent is in History, naming the tool ("${rows.at(-1)?.description}")`);
-  check((await call(c, 'tag_files', { files: ['dropbox:id:a101'], tags: ['Plans'] })).error.includes("isn't a stored file id"), 'tag_files rejects legacy dropbox ids');
-
-  const linkStored = await call(c, 'link_files', { files: ['stored:f-lien'], to: { collection: 'jobs', id: other.id } });
-  check(!linkStored.error && db().fileLinks.some((l) => l.file === 'stored:f-lien' && l.to.id === other.id), 'link_files links a stored file to a job');
-  const forJob = await call(c, 'files_for', { record: { collection: 'jobs', id: other.id } });
-  check(forJob.data?.files?.[0]?.file === 'stored:f-lien' && forJob.data.files[0].tags.includes('Permit'), 'files_for lists the stored file on the job it is linked to, with its tag');
-  const searchRes = await call(c, 'search_files', { query: 'lien' });
-  check(searchRes.data?.files?.some((f: { file: string }) => f.file === 'stored:f-lien'), 'search_files finds stored files');
-  check((await call(c, 'file_info', { file: 'stored:f-lien' })).data?.on?.length === 2, 'file_info on a stored file returns the bill that holds it and the job it is linked to');
-  check((await call(c, 'untag_files', { files: ['stored:f-lien'], tags: ['tag-permit'] })).data?.changed && !db().fileTaggings.length, 'untag_files takes the tag off');
-  check((await call(c, 'unlink_files', { files: ['stored:f-lien'], from: { collection: 'jobs', id: other.id } })).data?.changed && !db().fileLinks.length, 'unlink_files removes the link');
-  const made = await call(c, 'create_tag', { name: 'Survey', description: 'Site surveys and topography.', color: 'teal' });
-  check(made.data?.id && db().fileTags.some((t) => t.name === 'Survey' && t.description.startsWith('Site surveys')), 'create_tag adds a tag with its description');
-  check((await call(c, 'create_tag', { name: 'survey' })).error.includes('already a tag'), 'create_tag refuses a name the company has');
 }
 
 // ── Requests served at the same time each act as their own person, with their own plugins ──

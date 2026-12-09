@@ -14,7 +14,6 @@ import { appAddress, login } from './login';
 import type { Connection } from './mcp';
 import { ask, asJson, need, out, remember, say, session, type Command, type Values } from './shell';
 import { DOCUMENT_COMMANDS } from './documents';
-import { FILES_COMMANDS } from './files';
 import pkg from '../package.json';
 
 /** Who this connection acts for, from company_overview and list_members. */
@@ -330,7 +329,6 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   ...DOCUMENT_COMMANDS,
-  ...FILES_COMMANDS,
   logout: {
     usage: 'logout',
     about: 'Removes the sign-in from this machine. The connection keeps access until you disconnect it in BuildTrack, Settings → Agents.',

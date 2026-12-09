@@ -1,7 +1,7 @@
 // What Vite does with an import's `?` suffix, for esbuild: `?raw` gives a file's text (the
 // document templates) and `?inline` a data: URL (Standard's fonts on the server). Used by
 // scripts/build-agent.mjs and scripts/agent-test.mjs, and wherever a script bundles code that
-// reaches the sample data (scripts/files.test.ts, scripts/money-check.mjs).
+// reaches the sample data (scripts/money-check.mjs).
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';

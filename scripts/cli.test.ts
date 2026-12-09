@@ -340,24 +340,6 @@ const activated = await cli(['bundle', 'activate', String(v1?.version), '--yes']
 check(activated.code === 0 && activated.stdout.includes(`Version ${v1?.version} is active`) && (await activeRows()) === 1, 'bundle activate --yes activates it');
 check(!runs.some((r) => /\/object\/sign\/|token=/.test(r.stdout + r.stderr)), 'no command prints a signed link');
 
-// ---------- files ----------
-for (const sub of ['tag', 'link']) {
-  const h = await cli(['files', sub, '--help']);
-  check(h.code === 0 && h.stdout.includes('buildtrack files'), `files ${sub} --help exits 0`);
-}
-const tagged = await cli(['files', 'tag', 'stored:f-permit', 'Plans', 'Permit', '--label', 'tag plans']);
-check(tagged.code === 0 && tagged.stdout.includes('Permit set.pdf'), 'files tag tags a stored file');
-const infoAfterTag = JSON.parse((await cli(['call', 'file_info', '--json', '{"file":"stored:f-permit"}'])).stdout) as { tags?: string[] };
-check(infoAfterTag.tags?.includes('Plans') && infoAfterTag.tags.includes('Permit'), '…and file_info shows its tags');
-const untagged = await cli(['files', 'tag', 'stored:f-permit', 'Permit', '--remove']);
-check(untagged.code === 0 && untagged.stdout.includes('Removed'), 'files tag --remove takes a tag off');
-const lincolnJob = (JSON.parse((await cli(['get', 'jobs', '--json'])).stdout) as { id: string; name: string }[]).find((j) => j.name.startsWith('2243 Lincoln'))!;
-const linked = await cli(['files', 'link', 'stored:f-permit', `jobs/${lincolnJob.id}`]);
-check(linked.code === 0 && linked.stdout.includes('Linked'), 'files link links a stored file to a job');
-const unlinked = await cli(['files', 'link', 'stored:f-permit', `jobs/${lincolnJob.id}`, '--remove']);
-check(unlinked.code === 0 && unlinked.stdout.includes('Unlinked'), 'files link --remove unlinks it');
-check((await cli(['files', 'fly'])).code === 2 && (await cli(['files', 'link', 'stored:f-permit', 'not-a-record'])).code === 2, 'files with an unknown subcommand or bad record exits 2');
-
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');
 const asks = ['call', 'set_company_details', '--json', '{"licenceNumber":"CSLB 1234"}'];

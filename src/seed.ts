@@ -47,12 +47,26 @@ export function isPreLaunch(saved: Record<string, unknown>) {
 
 /**
  * Lists older versions saved that this version doesn't have: `docs` held placeholder documents
- * from before each kind of document had records of its own, and `projects`, `projectLinks`,
- * `tasks` belonged to the retired Tasks plugin. Loading drops an empty one and keeps one that
- * still has rows exactly as saved, so the database's rows are never written back or deleted, and
- * nothing reads them. A backup's copy isn't restored, and undo never puts their records back.
+ * from before each kind of document had records of its own, `projects`, `projectLinks`, `tasks`
+ * belonged to the retired Tasks plugin, and `fileTags`, `fileTaggings`, `fileLinks`, `fileRefs`,
+ * `recordFolders`, `folderTemplates`, `folderIgnores` belonged to the retired Files plugin.
+ * Loading drops an empty one and keeps one that still has rows exactly as saved, so the
+ * database's rows are never written back or deleted, and nothing reads them. A backup's copy
+ * isn't restored, and undo never puts their records back.
  */
-export const RETIRED_LISTS = ['docs', 'projects', 'projectLinks', 'tasks'];
+export const RETIRED_LISTS = [
+  'docs',
+  'projects',
+  'projectLinks',
+  'tasks',
+  'fileTags',
+  'fileTaggings',
+  'fileLinks',
+  'fileRefs',
+  'recordFolders',
+  'folderTemplates',
+  'folderIgnores',
+];
 
 /**
  * Data saved by any version, ready for the app: every list present, and a list the company has
