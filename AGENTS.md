@@ -36,6 +36,18 @@ Local and Preview never touch live data. Only `npm run dev:live` connects your m
 
 If something goes wrong on the live site, roll back in Vercel (Deployments → the previous one → Promote) and fix forward in a new pull request.
 
+## Engineering discipline (`pstack` + `ponytail`) and planning
+
+Core MIT-licensed engineering skills from `pstack` (Lauren Tan) and `ponytail` (Dietrich Gebert) are vendored directly in `.agents/` (licenses in `.agents/licenses/`) so every agent on every machine follows the same bar automatically. Active architectural and product plans live in `docs/plans/README.md`.
+
+- **Before writing code (`ponytail`):** Apply the decision ladder in `.agents/rules/ponytail.md` first. Ask whether the feature needs to exist, whether an existing BuildTrack module already handles it, or whether a standard primitive avoids new code. Subtract before adding.
+- **Planning and architecture (`pstack`):** Check `docs/plans/README.md` before starting non-trivial or cross-plugin work. Use `.agents/skills/architect/SKILL.md` and `.agents/skills/blast-radius/SKILL.md` to map boundaries and failure modes before writing code, and record lasting multi-PR plans in `docs/plans/` with spawnable tasks.
+- **Implementation:** Follow `.agents/skills/poteto-mode/SKILL.md` (and `worker.md` for subagents), `.agents/skills/typescript-best-practices/SKILL.md`, and `.agents/skills/tdd/SKILL.md`: pure domain logic separated from UI, idempotent state transitions, and behavior tests.
+- **Pre-merge verification (tiered):**
+  - **Every UI or form change:** Run a live headless browser check with `.claude/skills/verify-buildtrack/bt.mjs` on sample data to verify layout, popovers/sheets, persistence across reload, and zero console errors.
+  - **Every structural or high-risk PR** (database migrations, RLS access rules, sync protocols, money rules, untrusted HTML/PDF sandboxing, large refactors): Run `.agents/skills/interrogate/SKILL.md` (adversarial review), `.agents/skills/no-comments/SKILL.md`, and `.agents/skills/ponytail-review/SKILL.md` (or `.claude/skills/thermo-nuclear-code-quality-review/SKILL.md`) and fix what they find before merging.
+  - **Prose and docs:** Follow `.agents/skills/unslop/SKILL.md` (short declarative sentences, concrete facts, no filler).
+
 ## Data and the database
 
 - All app data is one `Db` object (`src/data.ts`). In Supabase it's stored as one row per record in the `records` table (`supabase/migrations/`), so **adding a new kind of record needs no database change**.
