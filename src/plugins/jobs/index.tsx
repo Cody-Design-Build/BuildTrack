@@ -6,7 +6,7 @@ import { JobPage } from './JobDetail';
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/jobs', label: 'Jobs', icon: Wrench, group: 'work', order: 10 }],
+  nav: [{ to: '/jobs', label: 'Jobs', icon: Wrench, group: 'operations', order: 10 }],
   routes: [
     { path: '/jobs', component: Jobs },
     { path: '/jobs/:id', component: JobPage },

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { FilePlus2, ReceiptText } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { FilePlus2, Plus, ReceiptText } from 'lucide-react';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
-import { Modal } from '../../components/Layout';
+import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
@@ -261,10 +261,21 @@ export function MoneyPayments() {
   );
 }
 
-/** Legacy /invoices route redirects to Money → Invoices, preserving filters. */
 export default function Invoices() {
   const [params] = useSearchParams();
-  const next = new URLSearchParams(params);
-  next.set('tab', 'invoices');
-  return <Navigate to={`/money?${next.toString()}`} replace />;
+  const [adding, setAdding] = useState(false);
+  return (
+    <Page
+      title="Invoices"
+      plain
+      actions={
+        <Button onClick={() => setAdding(true)}>
+          <Plus /> New Invoice
+        </Button>
+      }
+      after={adding && <NewInvoiceDialog jobId={params.get('job') ?? undefined} onClose={() => setAdding(false)} />}
+    >
+      <MoneyInvoices />
+    </Page>
+  );
 }

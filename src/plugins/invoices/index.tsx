@@ -6,6 +6,7 @@ import InvoiceDetail from './InvoiceDetail';
 
 export default definePlugin({
   ...base,
+  nav: [{ to: '/invoices', label: 'Invoices', icon: ReceiptText, group: 'financials', order: 30 }],
   routes: [
     { path: '/invoices', component: Invoices },
     { path: '/invoices/:id', component: InvoiceDetail },

@@ -65,7 +65,7 @@ export default function BudgetDetail() {
 
   const budget = db.budgets.find((b) => b.id === id);
   const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetLabel(budget) : 'Budget');
-  if (!budget) return <DocNotFound noun="Budget" list="/money?tab=proposals" listLabel="proposals & change orders" />;
+  if (!budget) return <DocNotFound noun="Budget" list="/proposals" listLabel="proposals & change orders" />;
   const job = L.job.get(budget.jobId);
   const party = L.party.get(budget.partyId);
   const shareable = budget.status === 'Sent' || budget.status === 'Approved';

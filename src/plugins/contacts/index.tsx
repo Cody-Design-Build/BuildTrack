@@ -8,7 +8,7 @@ import LegacyAccountsRedirect, { CompanyPage } from './Accounts';
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/contacts', label: 'Contacts', icon: Users, group: 'records', order: 20 }],
+  nav: [{ to: '/contacts', label: 'Contacts', icon: Users, group: 'operations', order: 20 }],
   routes: [
     { path: '/contacts', component: Contacts },
     { path: '/contacts/people/:id', component: PersonPage },

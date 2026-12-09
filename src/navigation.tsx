@@ -76,13 +76,13 @@ export function NavigationTracker() {
 }
 
 const MONEY_TAB_LABELS: Record<string, string> = {
-  overview: 'Money',
-  proposals: 'Money · Proposals & COs',
-  invoices: 'Money · Invoices',
-  payments: 'Money · Payments',
-  packages: 'Money · Packets',
-  bids: 'Money · Bid packages',
-  bills: 'Money · Bills',
+  overview: 'Financials',
+  proposals: 'Financials · Proposals & COs',
+  invoices: 'Financials · Invoices',
+  payments: 'Financials · Payments',
+  packages: 'Financials · Packets',
+  bids: 'Financials · Bid packages',
+  bills: 'Financials · Bills',
 };
 
 const JOB_TAB_LABELS: Record<string, string> = {
@@ -119,7 +119,7 @@ function labelForLocation(
   }
   if (p === '/money') {
     const tab = sp.get('tab') ?? 'overview';
-    return MONEY_TAB_LABELS[tab] ?? 'Money';
+    return MONEY_TAB_LABELS[tab] ?? 'Financials';
   }
   if (p === '/contacts') {
     const tab = sp.get('tab');
@@ -129,7 +129,9 @@ function labelForLocation(
   if (personMatch) return lookup.partyName(decodeURIComponent(personMatch[1])) ?? 'Person';
   const companyMatch = p.match(/^\/contacts\/companies\/([^/]+)$/);
   if (companyMatch) return lookup.partyName(decodeURIComponent(companyMatch[1])) ?? 'Company';
+  if (p === '/proposals' || p === '/budgets') return 'Proposals';
   if (p.startsWith('/budgets/')) return lookup.budgetName(decodeURIComponent(p.slice('/budgets/'.length))) ?? 'Budget';
+  if (p === '/invoices') return 'Invoices';
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
   if (p === '/bills') return 'Bills';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';

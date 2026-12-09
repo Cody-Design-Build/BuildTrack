@@ -5,6 +5,6 @@ import Home from './Home';
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/', label: 'Home', icon: House, group: 'work', order: 0 }],
+  nav: [{ to: '/', label: 'Home', icon: House, group: 'operations', order: 0 }],
   routes: [{ path: '/', component: Home }],
 });
