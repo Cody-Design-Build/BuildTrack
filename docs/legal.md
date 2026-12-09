@@ -1,6 +1,6 @@
 # Privacy policy and terms: before publishing
 
-`docs/privacy.md`, `docs/terms.md` and `docs/dropbox-review.md` are drafts. They are written from what the code does on `main`, but they are not legal advice, and none of them is in force. Nothing in the app links to them. Have a lawyer read them before they go live.
+`docs/privacy.md` and `docs/terms.md` are drafts. They are written from what the code does on `main`, but they are not legal advice, and none of them is in force. Nothing in the app links to them. Have a lawyer read them before they go live.
 
 ## Fill in
 
