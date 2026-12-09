@@ -1,20 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, CheckCircle2, ChevronRight, Inbox } from 'lucide-react';
+import { CheckCircle2, ChevronRight } from 'lucide-react';
 import { buildOperationsPulse, type ActionItem, type ActionSeverity, type WaitingOnOtherItem } from '../../core/action-brief';
 import { STATUS_TONE } from '../../colors';
 import { Pill } from '../../components/Status';
-import { desktop } from '../../desktop';
-import { fmtDate, meOf, money, plural } from '../../model';
+import { fmtDate, meOf, money } from '../../model';
 import { useStore } from '../../store';
-import { useIsDesktop } from '../../useDesktop';
 import { usePlugins } from '../registry';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-const TRIAGE_CHANGED_EVENT = 'buildtrack:triage-changed';
 const DEFAULT_LIMIT = 10;
 
 const SEVERITY_META: Record<ActionSeverity, { label: string; color: string }> = {
@@ -24,34 +21,25 @@ const SEVERITY_META: Record<ActionSeverity, { label: string; color: string }> = 
 };
 
 const WAITING_KIND_LABEL: Record<WaitingOnOtherItem['kind'], string> = {
-  project: 'Project',
-  task: 'Task',
   proposal: 'Proposal',
 };
 
 function formatActionTiming(item: ActionItem): string {
   const { category, daysAge, dueOrSince } = item;
   if (
-    category === 'task_overdue' ||
     category === 'invoice_overdue' ||
     category === 'bill_overdue' ||
     category === 'schedule_slipping'
   ) {
     if (daysAge !== undefined && daysAge > 0) return `${daysAge}d overdue`;
   }
-  if (category === 'task_due_soon' || category === 'invoice_due_soon') {
+  if (category === 'invoice_due_soon') {
     if (daysAge === 0) return 'Due today';
     if (daysAge !== undefined && daysAge < 0) return `Due in ${-daysAge}d`;
   }
   if (category === 'schedule_upcoming') {
     if (daysAge === 0) return 'Starts today';
     if (daysAge !== undefined && daysAge < 0) return `Starts in ${-daysAge}d`;
-  }
-  if (category === 'project_stale_wait') {
-    if (daysAge !== undefined && daysAge > 0) return `${daysAge}d waiting`;
-  }
-  if (category === 'project_waiting_us' || category === 'project_blocked') {
-    if (daysAge !== undefined && daysAge > 0) return `${daysAge}d`;
   }
   if (category === 'proposal_unsigned') {
     if (daysAge !== undefined && daysAge > 0) return `Sent ${daysAge}d ago`;
@@ -66,46 +54,9 @@ function formatActionTiming(item: ActionItem): string {
   return dueOrSince ? fmtDate(dueOrSince) : '';
 }
 
-function useTriageCounts(enabled: boolean): { newThreads: number; pendingProposals: number } {
-  const [counts, setCounts] = useState({ newThreads: 0, pendingProposals: 0 });
-
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const refresh = () => {
-      const bridge = desktop();
-      if (!bridge) return;
-      Promise.all([
-        bridge.listThreads({ triageStatus: 'new', limit: 100 }).catch(() => []),
-        bridge.listTriage({ status: 'pending' }).catch(() => []),
-      ])
-        .then(([threads, proposals]) => {
-          if (!alive) return;
-          setCounts({
-            newThreads: threads.filter((t) => !t.ignored).length,
-            pendingProposals: proposals.length,
-          });
-        })
-        .catch(() => {});
-    };
-
-    refresh();
-    window.addEventListener('focus', refresh);
-    window.addEventListener(TRIAGE_CHANGED_EVENT, refresh);
-    return () => {
-      alive = false;
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener(TRIAGE_CHANGED_EVENT, refresh);
-    };
-  }, [enabled]);
-
-  return enabled ? counts : { newThreads: 0, pendingProposals: 0 };
-}
-
 export function ActionCockpit() {
   const { db } = useStore();
   const activePlugins = usePlugins();
-  const desktopConnected = useIsDesktop();
   const me = meOf(db);
 
   const [mode, setMode] = useState<'action' | 'waiting'>('action');
@@ -120,16 +71,6 @@ export function ActionCockpit() {
       }),
     [db, activePlugins, me, scope],
   );
-
-  const triage = useTriageCounts(desktopConnected);
-  const hasTriageBanner = desktopConnected && (triage.newThreads > 0 || triage.pendingProposals > 0);
-
-  const triageSummary = [
-    triage.newThreads > 0 ? plural(triage.newThreads, 'new thread') : '',
-    triage.pendingProposals > 0 ? plural(triage.pendingProposals, 'queued proposal') : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
 
   const actionItems = pulse.needsAction;
   const waitingItems = pulse.waitingOnOthers;
@@ -187,23 +128,6 @@ export function ActionCockpit() {
           )}
         </div>
       </CardHeader>
-
-      {hasTriageBanner && (
-        <Link
-          to="/triage"
-          className="group flex items-center justify-between gap-3 border-b bg-muted/50 px-5 py-2.5 text-sm text-foreground outline-none transition-colors hover:bg-muted/80 focus-visible:bg-muted/80"
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <Inbox className="size-4 shrink-0 text-primary" />
-            <span className="truncate font-medium">Inbox triage:</span>
-            <span className="truncate text-muted-foreground">{triageSummary}</span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-            Review
-            <ArrowUpRight className="size-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-          </span>
-        </Link>
-      )}
 
       {currentCount === 0 ? (
         <div className="flex flex-col items-center justify-center gap-1.5 px-5 py-10 text-center">

@@ -1,6 +1,6 @@
 // The packet page, /packages/:id: a draft packet put together from one job. Its parts on the left
 // (add a document of the job, a data page, a template page, a job file, a directly uploaded
-// PDF/image, a Local Files pick on Desktop, or an inline written Markdown page; edit written
+// PDF/image, or an inline written Markdown page; edit written
 // pages; remove; drag or move to reorder; start over from a layout), who it goes to, what to know
 // (warnings), and on the right a live preview of every part. Every change goes through the rules
 // in ./packages.ts.
@@ -26,7 +26,6 @@ import {
   FilePlus2,
   FileText,
   GripVertical,
-  HardDrive,
   Loader2,
   Pencil,
   Printer,
@@ -39,7 +38,6 @@ import {
 } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Page';
-import { LocalFilePickerModal } from '../../components/LocalFilePickerModal';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
@@ -52,7 +50,6 @@ import { localYmd } from '../../core/documents/model';
 import { describedAs } from '../../core/history/described';
 import { isLinked, type StoredFile } from '../../data';
 import { fileSize, getFile, MAX_FILE_BYTES, MISSING_FILE, putFile } from '../../files';
-import { useIsDesktop } from '../../useDesktop';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, meOf, partyName, plural, uid } from '../../model';
@@ -123,7 +120,6 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const navigate = useNavigate();
   const L = useLookups();
   const plugins = usePlugins();
-  const isDesktop = useIsDesktop();
   const attachmentSources = useSlot('attachmentSources');
   const kinds = useMemo(() => documentKinds(plugins), [plugins]);
   const sources = useMemo(() => dataSources(plugins), [plugins]);
@@ -135,7 +131,6 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const [busy, setBusy] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  const [localPickerOpen, setLocalPickerOpen] = useState(false);
   const [writtenModal, setWrittenModal] = useState<WrittenPageDraft | null>(null);
   const [problem, setProblem] = useState<string>();
   const [notes, setNotes] = useState<string[]>();
@@ -423,15 +418,6 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
                       {uploadingFiles ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
                       {uploadingFiles ? 'Uploading…' : 'Upload PDF / image…'}
                     </button>
-                    {isDesktop && (
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => setLocalPickerOpen(true)}
-                      >
-                        <HardDrive size={14} /> Pick from Local Files…
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="btn"
@@ -480,16 +466,6 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
           )}
         </section>
       </div>
-
-      {localPickerOpen && (
-        <LocalFilePickerModal
-          accept="pdf-image"
-          title="Add PDF or image from Local Files"
-          confirmLabel="Add to packet"
-          onPick={(stored) => addPickedFiles([stored])}
-          onClose={() => setLocalPickerOpen(false)}
-        />
-      )}
 
       {writtenModal && (
         <WrittenPageModal

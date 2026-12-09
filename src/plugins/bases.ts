@@ -6,7 +6,6 @@ import home from './home/base';
 import jobs from './jobs/base';
 import contacts from './contacts/base';
 import records from './records/base';
-import tasks from './tasks/base';
 import schedule from './schedule/base';
 import budgets from './budgets/base';
 import bids from './bids/base';
@@ -20,4 +19,4 @@ import files from './files/base';
 import documents from './documents/base';
 import procurement from './procurement/base';
 
-export const PLUGIN_BASES: PluginBase[] = [home, jobs, contacts, records, tasks, schedule, budgets, bids, invoices, bills, expenses, costing, history, notes, files, documents, procurement];
+export const PLUGIN_BASES: PluginBase[] = [home, jobs, contacts, records, schedule, budgets, bids, invoices, bills, expenses, costing, history, notes, files, documents, procurement];

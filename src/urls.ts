@@ -13,16 +13,10 @@ export function contactHref(kind: 'person' | 'account', id: string): string {
     : `/contacts/companies/${encodeURIComponent(id)}`;
 }
 
-export function projectHref(id: string): string {
-  return `/projects/${encodeURIComponent(id)}`;
-}
-
 /** Maps legacy job tab ids to their current tab id. */
 export function normalizeJobTab(tab: string | null | undefined): string | undefined {
   if (!tab) return undefined;
   switch (tab) {
-    case 'to-dos':
-      return 'tasks';
     case 'budget':
     case 'budgets':
     case 'invoices':

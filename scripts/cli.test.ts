@@ -122,22 +122,22 @@ check(who.code === 0 && w.person.name === 'Dana Cole' && w.role === 'owner' && w
 check((await cli(['whoami'])).stdout.includes('Connection  laptop'), 'whoami prints for people');
 const tools = await cli(['tools', '--json']);
 const list = JSON.parse(tools.stdout) as { name: string }[];
-check(tools.code === 0 && list.some((t) => t.name === 'company_overview') && list.some((t) => t.name === 'create_task'), 'tools --json lists the server\'s tools');
+check(tools.code === 0 && list.some((t) => t.name === 'company_overview') && list.some((t) => t.name === 'create_job'), 'tools --json lists the server\'s tools');
 check((await cli(['tools'])).stdout.includes('asks first'), 'tools prints which ones ask first');
 
 const overview = await cli(['call', 'company_overview']);
 check(overview.code === 0 && JSON.parse(overview.stdout).company === 'Acme Design Build Co.', 'call runs a reading tool');
 check((await cli(['call', 'no_such_tool'])).code === 1, 'an unknown tool exits 1');
 
-const task = await cli(['call', 'create_task', '--json', '{"name":"Check the plans"}', '--label', 'nightly cost report']);
-const taskId = task.code === 0 ? JSON.parse(task.stdout).id : '';
-const taskRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'tasks' && r.record_id === taskId);
-check(task.code === 0 && taskRow?.context?.label === 'nightly cost report' && taskRow.context.tool === 'create_task', 'call runs a writing tool, and its history row carries the label');
-const envTask = await cli(['call', 'create_task', '--json', '{"name":"Order lumber"}'], { env: { BUILDTRACK_LABEL: 'from the environment' } });
-const envRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'tasks' && r.record_id === JSON.parse(envTask.stdout).id);
+const createdJob = await cli(['call', 'create_job', '--json', '{"name":"Check the plans"}', '--label', 'nightly cost report']);
+const createdJobId = createdJob.code === 0 ? JSON.parse(createdJob.stdout).id : '';
+const jobRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'jobs' && r.record_id === createdJobId);
+check(createdJob.code === 0 && jobRow?.context?.label === 'nightly cost report' && jobRow.context.tool === 'create_job', 'call runs a writing tool, and its history row carries the label');
+const envJob = await cli(['call', 'create_job', '--json', '{"name":"Order lumber"}'], { env: { BUILDTRACK_LABEL: 'from the environment' } });
+const envRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'jobs' && r.record_id === JSON.parse(envJob.stdout).id);
 check(envRow?.context?.label === 'from the environment', 'BUILDTRACK_LABEL labels the run too');
-const long = await cli(['call', 'create_task', '--json', '{"name":"Walk the site"}', '--label', `  Nightly · café ${'x'.repeat(100)}`, '--yes']);
-const longRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'tasks' && r.record_id === JSON.parse(long.stdout).id);
+const long = await cli(['call', 'create_job', '--json', '{"name":"Walk the site"}', '--label', `  Nightly · café ${'x'.repeat(100)}`, '--yes']);
+const longRow = (await dev<HistoryRow[]>('/dev/history')).find((r) => r.collection === 'jobs' && r.record_id === JSON.parse(long.stdout).id);
 check(longRow?.context?.label === `Nightly · café ${'x'.repeat(65)}`, 'a label is trimmed, keeps its accents and is cut to 80 characters');
 check(longRow && !('confirmed' in (longRow.context ?? {})), '--yes on a tool that asks nothing records no confirmation');
 
@@ -147,9 +147,9 @@ const told = async (tool: string, args: object, env?: Record<string, string>) =>
   const r = await cli(['call', tool, '--json', JSON.stringify(args)], { env });
   return r.code === 0 ? (JSON.parse(r.stdout).changes as Told[]) : [];
 };
-const touches = (c: Told, id: string) => c.records.some((r) => r.collection === 'tasks' && r.id === id);
-const [made] = await told('record_history', { collection: 'tasks', id: taskId });
-check(made?.via === 'cli' && made.connection === 'laptop' && made.label === 'nightly cost report' && made.tool === 'create_task' && !made.agent, 'record_history reports a change made by call as via cli, with the connection\'s name and label');
+const touches = (c: Told, id: string) => c.records.some((r) => r.collection === 'jobs' && r.id === id);
+const [made] = await told('record_history', { collection: 'jobs', id: createdJobId });
+check(made?.via === 'cli' && made.connection === 'laptop' && made.label === 'nightly cost report' && made.tool === 'create_job' && !made.agent, 'record_history reports a change made by call as via cli, with the connection\'s name and label');
 
 // an agent that isn't the CLI: its own client, registered without the CLI's address, signed in by hand
 const meta = await dev<{ registration_endpoint: string; authorization_endpoint: string; token_endpoint: string }>('/auth/v1/.well-known/oauth-authorization-server');
@@ -168,14 +168,14 @@ mkdirSync(join(agentHome, 'buildtrack'), { mode: 0o700 });
 const agentCreds: Credentials = { version: 1, url: app, name: 'Claude', clientId: registered.client_id, tokenEndpoint: meta.token_endpoint, accessToken: issued.access_token, refreshToken: issued.refresh_token, expiresAt: new Date(Date.now() + issued.expires_in * 1000).toISOString() };
 writeFileSync(join(agentHome, 'buildtrack/credentials.json'), JSON.stringify(agentCreds), { mode: 0o600 });
 const asAgent = { XDG_CONFIG_HOME: agentHome };
-const agentTask = await cli(['call', 'create_task', '--json', '{"name":"Book the crane"}'], { env: asAgent });
-const agentTaskId = agentTask.code === 0 ? JSON.parse(agentTask.stdout).id : '';
-const [byAgent] = await told('record_history', { collection: 'tasks', id: agentTaskId });
+const agentJob = await cli(['call', 'create_job', '--json', '{"name":"Book the crane"}'], { env: asAgent });
+const agentJobId = agentJob.code === 0 ? JSON.parse(agentJob.stdout).id : '';
+const [byAgent] = await told('record_history', { collection: 'jobs', id: agentJobId });
 check(byAgent?.via === 'agent' && byAgent.agent === 'Claude' && !byAgent.connection, 'a change by a client registered without the CLI\'s address is an agent, by its registered name');
 const viaCli = await told('recent_changes', { via: 'cli', limit: 100 });
 const viaAgent = await told('recent_changes', { via: 'agent', limit: 100 });
-check(viaCli.length >= 3 && viaCli.every((c) => c.via === 'cli') && viaCli.some((c) => touches(c, taskId)) && !viaCli.some((c) => touches(c, agentTaskId)), "recent_changes via 'cli': the CLI's changes, not the agent's");
-check(viaAgent.length === 1 && touches(viaAgent[0], agentTaskId), "recent_changes via 'agent': the agent's change, not the CLI's");
+check(viaCli.length >= 3 && viaCli.every((c) => c.via === 'cli') && viaCli.some((c) => touches(c, createdJobId)) && !viaCli.some((c) => touches(c, agentJobId)), "recent_changes via 'cli': the CLI's changes, not the agent's");
+check(viaAgent.length === 1 && touches(viaAgent[0], agentJobId), "recent_changes via 'agent': the agent's change, not the CLI's");
 rmSync(agentHome, { recursive: true, force: true });
 
 // ---------- get ----------
@@ -251,8 +251,8 @@ const hist = async (...args: string[]) => {
   const r = await cli(['history', ...args, '--json']);
   return r.code === 0 ? (JSON.parse(r.stdout) as Hist).changes : [];
 };
-const ofTask = await cli(['history', '--record', `tasks/${taskId}`]);
-check(ofTask.code === 0 && ofTask.stdout.includes(made.id) && ofTask.stdout.includes('CLI · laptop for Dana Cole · nightly cost report'), 'history --record lists a change made earlier, who made it and how');
+const ofJob = await cli(['history', '--record', `jobs/${createdJobId}`]);
+check(ofJob.code === 0 && ofJob.stdout.includes(made.id) && ofJob.stdout.includes('CLI · laptop for Dana Cole · nightly cost report'), 'history --record lists a change made earlier, who made it and how');
 const byCli = (await hist('--cli', '--limit', '100')).find((c) => c.id === made.id);
 const cliText = await cli(['history', '--cli', '--since', '1h', '--limit', '100']);
 check(!!byCli?.run && cliText.stdout.includes(`run ${byCli.run}`), 'history --cli lists it with its run id');
@@ -260,28 +260,28 @@ check((await hist('--person')).every((c) => c.via === 'person'), 'history --pers
 check((await cli(['history', '--since', 'yesterday'])).code === 2 && (await cli(['history', '--cli', '--agent'])).code === 2, 'a --since it can\'t read, or two of --agent/--cli/--person, exit 2');
 
 // ---------- undo ----------
-const done = await cli(['call', 'complete_task', '--json', JSON.stringify({ taskId })]);
-const [completed] = await hist('--record', `tasks/${taskId}`);
-const isDone = async () => (JSON.parse((await cli(['get', 'tasks', '--where', `id=${taskId}`, '--json'])).stdout) as { done?: boolean }[])[0]?.done === true;
-check(done.code === 0 && (await isDone()), 'a task is ticked off with call');
-const unasked = await cli(['undo', completed.id]);
-check(unasked.code === 1 && (await isDone()) && (await hist('--record', `tasks/${taskId}`))[0].id === completed.id, 'undo without --yes and without a terminal changes nothing and exits 1');
-const undone = await cli(['undo', completed.id, '--yes', '--label', 'put it back']);
-const [undoChange] = await hist('--record', `tasks/${taskId}`);
-check(undone.code === 0 && undone.stdout.includes('Restored:') && !(await isDone()), 'undo <change id> --yes restores the record and says what it restored');
+const updated = await cli(['call', 'update_job', '--json', JSON.stringify({ jobId: createdJobId, status: 'Estimating' })]);
+const [statusChange] = await hist('--record', `jobs/${createdJobId}`);
+const isEstimating = async () => (JSON.parse((await cli(['get', 'jobs', '--where', `id=${createdJobId}`, '--json'])).stdout) as { status?: string }[])[0]?.status === 'Estimating';
+check(updated.code === 0 && (await isEstimating()), 'a job status is updated with call');
+const unasked = await cli(['undo', statusChange.id]);
+check(unasked.code === 1 && (await isEstimating()) && (await hist('--record', `jobs/${createdJobId}`))[0].id === statusChange.id, 'undo without --yes and without a terminal changes nothing and exits 1');
+const undone = await cli(['undo', statusChange.id, '--yes', '--label', 'put it back']);
+const [undoChange] = await hist('--record', `jobs/${createdJobId}`);
+check(undone.code === 0 && undone.stdout.includes('Restored:') && !(await isEstimating()), 'undo <change id> --yes restores the record and says what it restored');
 check(undoChange.description.startsWith('Undo: ') && undoChange.via === 'cli', 'history then shows the "Undo: …" change, made by the CLI');
-check((await cli(['undo'])).code === 2 && (await cli(['undo', completed.id, '--run', 'r'])).code === 2, 'undo with neither or both of a change id and --run exits 2');
+check((await cli(['undo'])).code === 2 && (await cli(['undo', statusChange.id, '--run', 'r'])).code === 2, 'undo with neither or both of a change id and --run exits 2');
 
 // a run of three changes, from a connection of its own
 check((await cli(['login', '--name', 'nightly'])).code === 0, 'a third login for a run of its own');
-const runTasks: string[] = [];
-for (const name of ['Order tile', 'Call the inspector', 'Send the photos']) runTasks.push(JSON.parse((await cli(['call', 'create_task', '--json', JSON.stringify({ name })], { env: { BUILDTRACK_LABEL: 'three tasks' } })).stdout).id);
+const runJobs: string[] = [];
+for (const name of ['Order tile', 'Call the inspector', 'Send the photos']) runJobs.push(JSON.parse((await cli(['call', 'create_job', '--json', JSON.stringify({ name })], { env: { BUILDTRACK_LABEL: 'three jobs' } })).stdout).id);
 const runChanges = (await hist('--cli', '--limit', '100')).filter((c) => c.description.includes('Order tile') || c.description.includes('Call the inspector') || c.description.includes('Send the photos'));
 const runId = runChanges[0]?.run ?? '';
 check(runChanges.length === 3 && runChanges.every((c) => c.run === runId), 'the three changes share one run id');
 const undoRun = await cli(['undo', '--run', runId, '--yes']);
-const left = (JSON.parse((await cli(['get', 'tasks', '--json'])).stdout) as { id: string }[]).filter((t) => runTasks.includes(t.id));
-check(undoRun.code === 0 && left.length === 0 && (await cli(['get', 'tasks', '--where', `id=${taskId}`, '--json'])).stdout.includes(taskId), 'undo --run undoes the three-change run, and nothing else');
+const left = (JSON.parse((await cli(['get', 'jobs', '--json'])).stdout) as { id: string }[]).filter((j) => runJobs.includes(j.id));
+check(undoRun.code === 0 && left.length === 0 && (await cli(['get', 'jobs', '--where', `id=${createdJobId}`, '--json'])).stdout.includes(createdJobId), 'undo --run undoes the three-change run, and nothing else');
 
 // ---------- pdf ----------
 type Doc = { number?: string; kind?: string };
@@ -357,36 +357,6 @@ check(linked.code === 0 && linked.stdout.includes('Linked'), 'files link links a
 const unlinked = await cli(['files', 'link', 'stored:f-permit', `jobs/${lincolnJob.id}`, '--remove']);
 check(unlinked.code === 0 && unlinked.stdout.includes('Unlinked'), 'files link --remove unlinks it');
 check((await cli(['files', 'fly'])).code === 2 && (await cli(['files', 'link', 'stored:f-permit', 'not-a-record'])).code === 2, 'files with an unknown subcommand or bad record exits 2');
-
-// ---------- projects ----------
-const projHelp = await cli(['projects', '--help']);
-check(projHelp.code === 0 && projHelp.stdout.includes('buildtrack projects'), 'projects --help explains the command');
-const projList = await cli(['projects', 'ls', '--json']);
-const allProjects = projList.code === 0 ? (JSON.parse(projList.stdout) as { id: string; name: string; jobId: string; status: string }[]) : [];
-check(projList.code === 0 && allProjects.some((p) => p.name === 'Replace Siding and Windows') && allProjects.some((p) => p.name === 'Workers Comp Audit'), 'projects ls --json returns the sample projects');
-const standaloneList = await cli(['projects', 'ls', '--standalone', '--json']);
-const standaloneProjects = standaloneList.code === 0 ? (JSON.parse(standaloneList.stdout) as { id: string; jobId: string }[]) : [];
-check(standaloneList.code === 0 && standaloneProjects.length >= 1 && standaloneProjects.every((p) => !p.jobId), 'projects ls --standalone returns only standalone projects');
-const createdProj = await cli(['projects', 'create', 'Permit Closeout', '--job', lincolnJob.id, '--status', 'Active', '--owner', 'Dana Cole', '--target', '2026-12-22', '--json']);
-const createdProjData = createdProj.code === 0 ? (JSON.parse(createdProj.stdout) as { id: string; name: string; jobId: string; status: string; targetDate: string }) : null;
-check(
-  createdProj.code === 0 && !!createdProjData?.id && createdProjData.name === 'Permit Closeout' && createdProjData.jobId === lincolnJob.id && createdProjData.status === 'Active' && createdProjData.targetDate === '2026-12-22',
-  'projects create creates a job-linked project with status, owner and target date',
-);
-const firstPerson = (JSON.parse((await cli(['get', 'people', '--json'])).stdout) as { id: string; firstName: string; lastName: string }[])[0];
-const linkedProjContact = await cli(['projects', 'link', createdProjData!.id, `${firstPerson.firstName} ${firstPerson.lastName}`, 'Customer', '--json']);
-check(linkedProjContact.code === 0 && JSON.parse(linkedProjContact.stdout).role === 'Customer', 'projects link links a contact to the project by name');
-const shownProj = await cli(['projects', 'show', 'Permit Closeout', '--json']);
-const shownProjData = shownProj.code === 0 ? (JSON.parse(shownProj.stdout) as { project?: { id: string }; job?: { id: string }; links?: { partyId: string; role: string }[]; brief?: { record?: { id: string } } }) : null;
-check(
-  shownProj.code === 0 && shownProjData?.project?.id === createdProjData?.id && shownProjData?.job?.id === lincolnJob.id
-  && shownProjData?.links?.some((l) => l.partyId === firstPerson.id && l.role === 'Customer')
-  && shownProjData?.brief?.record?.id === createdProjData?.id,
-  'projects show returns project_overview and brief for a project found by name',
-);
-const shownHuman = await cli(['projects', 'show', createdProjData!.id]);
-check(shownHuman.code === 0 && shownHuman.stdout.includes('Permit Closeout') && shownHuman.stdout.includes(lincolnJob.name), 'projects show prints human-readable summary');
-check((await cli(['projects', 'ls', '--job', lincolnJob.id, '--standalone'])).code === 2 && (await cli(['projects', 'fly'])).code === 2, 'projects refuses conflicting flags or an unknown subcommand (exit 2)');
 
 // ---------- Confirmations ----------
 const licence = async () => (await dev<HistoryRow[]>('/dev/history')).filter((r) => r.collection === '$meta' && r.record_id === 'companyLicense' && r.change_id !== 'seed');

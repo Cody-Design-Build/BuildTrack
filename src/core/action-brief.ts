@@ -6,7 +6,7 @@
 import type { Db } from '../data';
 import { partyName, todayYmd } from '../model';
 import type { PluginBase } from '../plugins/sdk';
-import { jobHref, projectHref } from '../urls';
+import { jobHref } from '../urls';
 import { budgetLabel, budgetTotals, linesByBudget } from './money-in/budgets';
 import { invoiceLabel, invoiceMoney, invoicePayable } from './money-in/invoices';
 import { billAmount, billLabel, billMoney, billPayable } from './money-out/bills';
@@ -14,11 +14,6 @@ import { billAmount, billLabel, billMoney, billPayable } from './money-out/bills
 export type ActionSeverity = 'urgent' | 'high' | 'normal';
 
 export type ActionCategory =
-  | 'project_blocked'
-  | 'project_waiting_us'
-  | 'project_stale_wait'
-  | 'task_overdue'
-  | 'task_due_soon'
   | 'schedule_slipping'
   | 'schedule_upcoming'
   | 'invoice_overdue'
@@ -46,7 +41,7 @@ export interface ActionItem {
 
 export interface WaitingOnOtherItem {
   id: string;
-  kind: 'project' | 'task' | 'proposal';
+  kind: 'proposal';
   title: string;
   waitingOn: string;
   note?: string;
@@ -66,8 +61,6 @@ export interface JobPulseSummary {
   urgentCount: number;
   actionCount: number;
   waitingCount: number;
-  openTasks: number;
-  activeProjects: number;
   topItems: string[];
 }
 
@@ -99,34 +92,6 @@ export interface OperationsPulseOptions {
 }
 
 // Structural views of plugin-owned collections (kept here so kernel code never imports plugin files).
-interface ProjectRecord {
-  id: string;
-  name: string;
-  jobId?: string;
-  status: string;
-  ownerId?: string;
-  waitingOn?: {
-    side: 'us' | 'party';
-    partyId?: string;
-    since?: string;
-    note?: string;
-  };
-  targetDate?: string;
-}
-
-interface TaskRecord {
-  id: string;
-  name: string;
-  partyId?: string;
-  jobId?: string;
-  projectId?: string;
-  due?: string;
-  type?: string;
-  assignees?: string[];
-  done?: boolean;
-  waitingOnParty?: boolean;
-}
-
 interface ScheduleEntryRecord {
   id: string;
   jobId: string;
@@ -164,7 +129,6 @@ interface OrderRecord {
 }
 
 const YMD_PREFIX = /^\d{4}-\d{2}-\d{2}/;
-const CLOSED_PROJECT_STATUSES = new Set(['Done', 'Archived']);
 const ORDERED_OR_DONE_SELECTION_STATUSES = new Set(['Ordered', 'Partially received', 'Received', 'Cancelled']);
 const SEVERITY_RANK: Record<ActionSeverity, number> = { urgent: 0, high: 1, normal: 2 };
 
@@ -213,181 +177,16 @@ export function buildOperationsPulse(
   const activeSet = new Set(activePlugins);
 
   const jobs = Array.isArray(db.jobs) ? db.jobs : [];
-  const team = Array.isArray(db.team) ? db.team : [];
   const jobById = new Map(jobs.map((j) => [j.id, j] as const));
-  const teamById = new Map(team.map((m) => [m.id, m] as const));
 
   const jobNameOf = (id: string | undefined): string => (id ? jobById.get(id)?.name ?? '' : '');
   const partyNameOf = (id: string | undefined): string => (id ? partyName(db, id) : '');
-  const teamNameOf = (id: string | undefined): string => (id ? teamById.get(id)?.name ?? '' : '');
   const matchesJob = (id: string | undefined): boolean => !filterJobId || id === filterJobId;
 
   const needsAction: ActionItem[] = [];
   const waitingOnOthers: WaitingOnOtherItem[] = [];
 
-  // 1. Tasks & Projects (buildtrack.tasks)
-  const hasTasks = activeSet.has('buildtrack.tasks');
-  const projects = hasTasks ? readList<ProjectRecord>(db, 'projects') : [];
-  const tasks = hasTasks ? readList<TaskRecord>(db, 'tasks') : [];
-
-  if (hasTasks) {
-    for (const p of projects) {
-      if (CLOSED_PROJECT_STATUSES.has(p.status)) continue;
-      if (!matchesJob(p.jobId)) continue;
-
-      const assignedToMe = Boolean(actingUserId && p.ownerId === actingUserId);
-      const jName = jobNameOf(p.jobId);
-      const ownerName = teamNameOf(p.ownerId);
-      const waitParty = partyNameOf(p.waitingOn?.partyId);
-      const href = projectHref(p.id);
-
-      if (p.status === 'Blocked') {
-        const since = extractYmd(p.waitingOn?.since);
-        const daysAge = since ? daysBetweenYmd(since, today) : undefined;
-        needsAction.push({
-          id: `project-blocked:${p.id}`,
-          severity: 'urgent',
-          category: 'project_blocked',
-          title: p.name,
-          subtitle: joinSubtitle([
-            jName,
-            'Blocked',
-            p.waitingOn?.note,
-            daysAge !== undefined && daysAge > 0 ? `${daysAge}d` : undefined,
-            ownerName && `Owner: ${ownerName}`,
-          ]),
-          ...(p.jobId ? { jobId: p.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          ...(waitParty ? { partyName: waitParty } : {}),
-          ...(since ? { dueOrSince: since } : {}),
-          ...(daysAge !== undefined ? { daysAge } : {}),
-          assignedToMe,
-          href,
-        });
-      } else if (p.waitingOn?.side === 'us') {
-        const since = extractYmd(p.waitingOn.since);
-        const daysAge = since ? daysBetweenYmd(since, today) : undefined;
-        const severity: ActionSeverity = (daysAge ?? 0) >= staleDays ? 'urgent' : 'high';
-        needsAction.push({
-          id: `project-waiting-us:${p.id}`,
-          severity,
-          category: 'project_waiting_us',
-          title: p.name,
-          subtitle: joinSubtitle([
-            jName,
-            daysAge !== undefined && daysAge > 0 ? `Waiting on us (${daysAge}d)` : 'Waiting on us',
-            p.waitingOn.note,
-            ownerName && `Owner: ${ownerName}`,
-          ]),
-          ...(p.jobId ? { jobId: p.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          ...(waitParty ? { partyName: waitParty } : {}),
-          ...(since ? { dueOrSince: since } : {}),
-          ...(daysAge !== undefined ? { daysAge } : {}),
-          assignedToMe,
-          href,
-        });
-      } else if (p.waitingOn?.side === 'party') {
-        const since = extractYmd(p.waitingOn.since);
-        const daysWaiting = since ? daysBetweenYmd(since, today) : undefined;
-        const waitingOn = waitParty || 'External party';
-        waitingOnOthers.push({
-          id: `wait-project:${p.id}`,
-          kind: 'project',
-          title: p.name,
-          waitingOn,
-          ...(p.waitingOn.note ? { note: p.waitingOn.note } : {}),
-          ...(p.jobId ? { jobId: p.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          ...(since ? { since } : {}),
-          ...(daysWaiting !== undefined ? { daysWaiting } : {}),
-          assignedToMe,
-          href,
-        });
-
-        if ((daysWaiting ?? 0) >= staleDays) {
-          needsAction.push({
-            id: `project-stale-wait:${p.id}`,
-            severity: 'high',
-            category: 'project_stale_wait',
-            title: `Follow up: ${p.name}`,
-            subtitle: joinSubtitle([
-              jName,
-              `Waiting on ${waitingOn}${daysWaiting !== undefined ? ` (${daysWaiting}d)` : ''}`,
-              p.waitingOn.note,
-            ]),
-            ...(p.jobId ? { jobId: p.jobId } : {}),
-            ...(jName ? { jobName: jName } : {}),
-            ...(waitParty ? { partyName: waitParty } : {}),
-            ...(since ? { dueOrSince: since } : {}),
-            ...(daysWaiting !== undefined ? { daysAge: daysWaiting } : {}),
-            assignedToMe,
-            href,
-          });
-        }
-      }
-    }
-
-    for (const t of tasks) {
-      if (t.done) continue;
-      if (!matchesJob(t.jobId)) continue;
-
-      const assignedToMe = Boolean(actingUserId && Array.isArray(t.assignees) && t.assignees.includes(actingUserId));
-      const due = extractYmd(t.due);
-      const jName = jobNameOf(t.jobId);
-      const pName = partyNameOf(t.partyId);
-      const href = `/projects?tab=tasks&id=${encodeURIComponent(t.id)}`;
-
-      if (due && due < today) {
-        const daysAge = daysBetweenYmd(due, today);
-        needsAction.push({
-          id: `task-overdue:${t.id}`,
-          severity: 'urgent',
-          category: 'task_overdue',
-          title: t.name,
-          subtitle: joinSubtitle([jName, pName, `Overdue by ${daysAge}d`]),
-          ...(t.jobId ? { jobId: t.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          ...(pName ? { partyName: pName } : {}),
-          dueOrSince: due,
-          daysAge,
-          assignedToMe,
-          href,
-        });
-      } else if (due && due >= today && daysBetweenYmd(today, due) <= horizonDays) {
-        const until = daysBetweenYmd(today, due);
-        needsAction.push({
-          id: `task-due-soon:${t.id}`,
-          severity: due === today ? 'high' : 'normal',
-          category: 'task_due_soon',
-          title: t.name,
-          subtitle: joinSubtitle([jName, pName, until === 0 ? 'Due today' : `Due in ${until}d`]),
-          ...(t.jobId ? { jobId: t.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          ...(pName ? { partyName: pName } : {}),
-          dueOrSince: due,
-          daysAge: until === 0 ? 0 : -until,
-          assignedToMe,
-          href,
-        });
-      }
-
-      if (t.waitingOnParty) {
-        waitingOnOthers.push({
-          id: `wait-task:${t.id}`,
-          kind: 'task',
-          title: t.name,
-          waitingOn: pName || 'External party',
-          ...(t.jobId ? { jobId: t.jobId } : {}),
-          ...(jName ? { jobName: jName } : {}),
-          assignedToMe,
-          href,
-        });
-      }
-    }
-  }
-
-  // 2. Schedule (buildtrack.schedule)
+  // 1. Schedule (buildtrack.schedule)
   if (activeSet.has('buildtrack.schedule')) {
     const entries = readList<ScheduleEntryRecord>(db, 'scheduleEntries');
     for (const entry of entries) {
@@ -720,21 +519,6 @@ export function buildOperationsPulse(
     waitingByJob.set(item.jobId, (waitingByJob.get(item.jobId) ?? 0) + 1);
   }
 
-  const openTasksByJob = new Map<string, number>();
-  const activeProjectsByJob = new Map<string, number>();
-  if (hasTasks) {
-    for (const t of tasks) {
-      if (t.done || !t.jobId) continue;
-      if (mineOnly && !(Array.isArray(t.assignees) && t.assignees.includes(actingUserId!))) continue;
-      openTasksByJob.set(t.jobId, (openTasksByJob.get(t.jobId) ?? 0) + 1);
-    }
-    for (const p of projects) {
-      if (CLOSED_PROJECT_STATUSES.has(p.status) || !p.jobId) continue;
-      if (mineOnly && p.ownerId !== actingUserId) continue;
-      activeProjectsByJob.set(p.jobId, (activeProjectsByJob.get(p.jobId) ?? 0) + 1);
-    }
-  }
-
   const byJob: JobPulseSummary[] = targetJobs
     .map((j) => {
       const jobActions = actionsByJob.get(j.id) ?? [];
@@ -745,8 +529,6 @@ export function buildOperationsPulse(
         urgentCount: jobActions.filter((i) => i.severity === 'urgent').length,
         actionCount: jobActions.length,
         waitingCount: waitingByJob.get(j.id) ?? 0,
-        openTasks: openTasksByJob.get(j.id) ?? 0,
-        activeProjects: activeProjectsByJob.get(j.id) ?? 0,
         topItems: jobActions.slice(0, 3).map((i) => i.title),
       };
     })

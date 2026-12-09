@@ -1,6 +1,6 @@
 # AI agents and skills
 
-BuildTrack has an [MCP](https://modelcontextprotocol.io) server, so AI agents such as Claude can use it directly. They can answer "what will the Oak Avenue job make?", list what's overdue and compare bids. They can also do the work: write a proposal, bill a job, enter and pay a bill, put work out to bid, add a task, or change settings and the team.
+BuildTrack has an [MCP](https://modelcontextprotocol.io) server, so AI agents such as Claude can use it directly. They can answer "what will the Oak Avenue job make?", list what's overdue and compare bids. They can also do the work: write a proposal, bill a job, enter and pay a bill, put work out to bid, or change settings and the team.
 
 Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts can change, sent documents are locked, and statuses move only the way the app allows. Agents also read the company's **skills**: its know-how, written down. People can read and change skills in the app, or ask an agent to change them.
 
@@ -54,10 +54,6 @@ The sign-in is kept in `~/.config/buildtrack/credentials.json` (under `$XDG_CONF
 | `buildtrack bundle activate` | Makes a version the one every document uses (owners and admins); asks first | `buildtrack bundle activate 4` |
 | `buildtrack files tag` | Adds tags to a stored file (`stored:…`), or removes them with `--remove` | `buildtrack files tag stored:f1 Plans` |
 | `buildtrack files link` | Links a stored file to a record (`<collection>/<id>`), or unlinks it with `--remove` | `buildtrack files link stored:f1 jobs/j1` |
-| `buildtrack projects ls` | Lists projects, optionally filtered by job (`--job`), status (`--status`) or standalone only (`--standalone`) | `buildtrack projects ls --status Active` |
-| `buildtrack projects show` | Shows a project's overview (job, contacts, tasks, About) and recent log entries from `brief` | `buildtrack projects show "Workers Comp"` |
-| `buildtrack projects create` | Creates a job-linked (`--job`) or standalone project, with optional status (`--status`), owner (`--owner`) and target date (`--target`) | `buildtrack projects create "Permit closeout" --job 2243` |
-| `buildtrack projects link` | Links a person or company to a project with a role | `buildtrack projects link p1 "Ana Mendes" Supplier` |
 | `buildtrack logout` | Deletes the sign-in from this machine | `buildtrack logout` |
 
 Exit codes: `0` done, `1` the tool or server refused or failed (the message says why), `2` the command was mistyped, `3` not signed in (or the sign-in was disconnected or has ended: run `buildtrack login` again).
@@ -84,7 +80,6 @@ The server builds its list of tools and skills **every time an agent asks**, fro
 | Settings | `get_settings`, `list_members` | `propose_plugin`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `create_person` |
-| Tasks | `project_overview` | `create_project`, `update_project`, `link_to_project`, `unlink_from_project`, `create_task`, `update_task`, `complete_task` |
 | Budgets | `job_budgets` | `create_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
 | Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
 | Bills | `bills_owed` | `create_bill`, `set_bill_status`\*, `record_bill_payment`\* |
