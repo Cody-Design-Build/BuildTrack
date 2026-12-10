@@ -59,7 +59,7 @@ export default function InvoiceDetail() {
 
   const invoice = db.invoices.find((x) => x.id === id);
   const crumbItems = useJobRecordCrumb(invoice?.jobId ?? '', invoice ? invoiceLabel(invoice) : 'Invoice');
-  if (!invoice) return <DocNotFound noun="Invoice" list="/money?tab=invoices" listLabel="invoices" />;
+  if (!invoice) return <DocNotFound noun="Invoice" list="/invoices" listLabel="invoices" />;
   const job = L.job.get(invoice.jobId);
   const party = L.party.get(invoice.partyId);
   const editable = isInvoiceEditable(invoice);

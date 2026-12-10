@@ -22,7 +22,7 @@ const LegacyFilesRedirect = () => <Navigate to="/documents?view=attached" replac
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/documents', label: 'Documents', icon: FileText, group: 'records', order: 30 }],
+  nav: [{ to: '/documents', label: 'Documents', icon: FileText, group: 'operations', order: 30 }],
   routes: [
     { path: '/documents', component: () => <Suspense fallback={loading}><DocumentsPage /></Suspense> },
     { path: '/files', component: LegacyFilesRedirect },

@@ -6,7 +6,7 @@ import { ProcurementPage } from './ProcurementPage';
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/procurement', label: 'Procurement', icon: Package, group: 'work', order: 25 }],
+  nav: [{ to: '/procurement', label: 'Procurement', icon: Package, group: 'operations', order: 40 }],
   routes: [{ path: '/procurement', component: ProcurementPage }],
   jobTabs: [{ id: 'procurement', label: 'Procurement', order: 75, component: JobProcurement }],
   projectSections: [{ id: 'procurement', order: 30, component: ProjectProcurementSection }],

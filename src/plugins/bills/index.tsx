@@ -16,7 +16,7 @@ function JobBillsTab({ job }: { job: Job }) {
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/bills', label: 'Bills', icon: Receipt, group: 'records', order: 35 }],
+  nav: [{ to: '/bills', label: 'Bills', icon: Receipt, group: 'financials', order: 50 }],
   routes: [
     { path: '/bills', component: Bills },
     { path: '/bills/:id', component: BillDetail },

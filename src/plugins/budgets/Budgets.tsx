@@ -1,9 +1,9 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePlus2, FileText, Plus } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Modal } from '../../components/Layout';
+import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
@@ -363,10 +363,26 @@ export function MoneyBudgets() {
   );
 }
 
-/** Legacy /budgets route redirects to Money → Proposals & COs, preserving filters. */
 export default function Budgets() {
   const [params] = useSearchParams();
-  const next = new URLSearchParams(params);
-  next.set('tab', 'proposals');
-  return <Navigate to={`/money?${next.toString()}`} replace />;
+  const [creating, setCreating] = useState<BudgetKind | null>(null);
+  return (
+    <Page
+      title="Proposals & Change Orders"
+      plain
+      actions={
+        <>
+          <Button variant="outline" onClick={() => setCreating('Change Order')}>
+            <Plus /> New Change Order
+          </Button>
+          <Button onClick={() => setCreating('Proposal')}>
+            <Plus /> New Proposal
+          </Button>
+        </>
+      }
+      after={creating && <NewBudgetDialog kind={creating} jobId={params.get('job') ?? undefined} onClose={() => setCreating(null)} />}
+    >
+      <MoneyBudgets />
+    </Page>
+  );
 }

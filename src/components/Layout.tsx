@@ -25,7 +25,7 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const GROUP_LABELS = { work: 'Work', records: 'Records', insights: 'Insights' } as const;
+const GROUP_LABELS = { operations: 'Operations', financials: 'Financials', insights: 'Insights' } as const;
 
 /** The menu: each plugin that's on adds its own entries. */
 function useNavGroups() {

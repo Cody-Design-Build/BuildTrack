@@ -19,7 +19,7 @@ export interface PluginNavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  group: 'work' | 'records' | 'insights';
+  group: 'operations' | 'financials' | 'insights';
   order: number; // lower comes first within its group
 }
 

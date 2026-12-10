@@ -16,7 +16,7 @@ function JobBidsTab({ job }: { job: Job }) {
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/bids', label: 'Bids', icon: ClipboardList, group: 'work', order: 22 }],
+  nav: [{ to: '/bids', label: 'Bids', icon: ClipboardList, group: 'financials', order: 40 }],
   routes: [
     { path: '/bids', component: Bids },
     { path: '/bids/:id', component: BidPackageDetail },

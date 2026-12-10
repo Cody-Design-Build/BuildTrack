@@ -1,4 +1,4 @@
-import { FilePlus2 } from 'lucide-react';
+import { FileCheck2, FilePlus2 } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
 import Budgets, { JobBudgets, MoneyBudgets, NewChangeOrderDialog, NewProposalDialog } from './Budgets';
@@ -7,7 +7,9 @@ import { VendorBudgetLines } from './VendorBudgetLines';
 
 export default definePlugin({
   ...base,
+  nav: [{ to: '/proposals', label: 'Proposals', icon: FileCheck2, group: 'financials', order: 20 }],
   routes: [
+    { path: '/proposals', component: Budgets },
     { path: '/budgets', component: Budgets },
     { path: '/budgets/:id', component: BudgetDetail },
   ],
