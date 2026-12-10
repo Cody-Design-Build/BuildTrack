@@ -29,6 +29,9 @@ export const NEXT_STATUSES: Record<BudgetStatus, BudgetStatus[]> = {
 
 export const budgetLabel = (b: Pick<Budget, 'kind' | 'number'>) => `${b.kind} ${b.number}`;
 
+/** Human-facing display name: leads with the budget's own title, falling back to `Proposal 12-1` when untitled. */
+export const budgetDisplayName = (b: Pick<Budget, 'kind' | 'number' | 'title'>) => b.title.trim() || budgetLabel(b);
+
 /** Lines for every budget, looked up once. */
 export function linesByBudget(db: Db) {
   const m = new Map<string, BudgetLine[]>();
@@ -275,7 +278,7 @@ export function unsignedBudgets(db: Db): WaitingItem[] {
   const byBudget = linesByBudget(db);
   return db.budgets
     .filter((b) => b.status === 'Sent')
-    .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), amount: budgetTotals(byBudget, b).price, href: `/budgets/${b.id}` }));
+    .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), ...(b.title.trim() ? { title: b.title.trim() } : {}), amount: budgetTotals(byBudget, b).price, href: `/budgets/${b.id}` }));
 }
 
 /** scope/v1: the lines of a job's live budgets (not void or declined), budget by budget. */
@@ -285,7 +288,7 @@ export function budgetScopeGroups(db: Db, jobId: string): ScopeGroup[] {
     .filter((b) => b.jobId === jobId && b.status !== 'Void' && b.status !== 'Declined')
     .map((b) => ({
       id: b.id,
-      label: `${budgetLabel(b)}${b.title ? ` · ${b.title}` : ''} · ${b.status}`,
+      label: `${budgetDisplayName(b)} · ${b.status}`,
       lines: (byBudget.get(b.id) ?? []).map((l) => ({ id: l.id, name: l.name, group: l.group, description: l.description, costCodeId: l.costCodeId, quantity: l.quantity, unit: l.unit, cost: moneyRule(b).lineCost(l) })),
     }));
 }

@@ -16,7 +16,7 @@ import {
   markSent, packageLabel, packageSummary, removeBid, reopenPackage, unawardBid, vendorEmail,
 } from './bids';
 import type { Bill } from '../../core/money-out/types';
-import { BILL_STAGE_COLOR, billFromAward, billLabel, billMoney, billStage } from '../../core/money-out/bills';
+import { BILL_STAGE_COLOR, billDisplayName, billFromAward, billMoney, billStage } from '../../core/money-out/bills';
 import { PaidOn } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 import { History } from '../../components/History';
@@ -268,11 +268,12 @@ function AwardBills({ bills }: { bills: Bill[] }) {
             const stage = billStage(db, b, today);
             const m = billMoney(db, b);
             const counts = b.status === 'Open' || b.status === 'Paid';
+            const meta = [b.title.trim() ? `#${b.number}` : '', b.vendorRef && `Ref ${b.vendorRef}`].filter(Boolean).join(' · ');
             return (
               <tr key={b.id} className={b.status === 'Void' ? 'text-muted-foreground' : ''}>
                 <td>
-                  <Link to={`/bills/${b.id}`} className="font-medium text-primary hover:underline"><Receipt size={13} className="mr-1 inline" />{billLabel(b)}</Link>
-                  <div className="text-xs text-muted-foreground">{[b.title || 'Untitled', b.vendorRef && `#${b.vendorRef}`].filter(Boolean).join(' · ')}</div>
+                  <Link to={`/bills/${b.id}`} className="font-medium text-primary hover:underline"><Receipt size={13} className="mr-1 inline" />{billDisplayName(b)}</Link>
+                  {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
                 </td>
                 <td><Pill label={stage} color={BILL_STAGE_COLOR[stage]} /></td>
                 <td className={'whitespace-nowrap' + (stage === 'Overdue' ? ' font-medium text-destructive' : '')}>{fmtDate(b.due)}</td>

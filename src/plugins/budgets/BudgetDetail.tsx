@@ -17,7 +17,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, pct } from '../../model';
 import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
-import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetDisplayName, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { moneyRule } from '../../core/money-in/rules';
 import { scheduleProblem } from '../../core/money-in/schedule';
 import { useCloneBudget } from './Budgets';
@@ -64,7 +64,7 @@ export default function BudgetDetail() {
   const look = useDocumentBundle();
 
   const budget = db.budgets.find((b) => b.id === id);
-  const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetLabel(budget) : 'Budget');
+  const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetDisplayName(budget) : 'Budget');
   if (!budget) return <DocNotFound noun="Budget" list="/proposals" listLabel="proposals & change orders" />;
   const job = L.job.get(budget.jobId);
   const party = L.party.get(budget.partyId);
@@ -113,15 +113,15 @@ export default function BudgetDetail() {
     update((d) => setBudgetStatus(d, id, to));
   };
   const del = () => {
-    if (!window.confirm(`Delete ${budgetLabel(budget)}? This draft and its lines will be removed.`)) return;
+    if (!window.confirm(`Delete ${budgetDisplayName(budget)}? This draft and its lines will be removed.`)) return;
     update((d) => deleteBudget(d, id));
     nav(jobHref(budget.jobId, 'billing'), { replace: true });
   };
   return (
     <DocPage
       crumb={<Breadcrumb items={crumbItems} />}
-      title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
-      docTitle={`${budget.kind} ${budget.number}${budget.title ? ` - ${budget.title}` : ''}`}
+      title={budgetDisplayName(budget)}
+      docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
       actions={
         <>
@@ -134,6 +134,7 @@ export default function BudgetDetail() {
       status={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
+          {budget.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">{budget.kind} #{budget.number}</span>}
           {!editable && (
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
               <Lock size={12} /> Locked · clone to make changes
@@ -172,7 +173,7 @@ export default function BudgetDetail() {
               targetKind="budget"
               targetId={budget.id}
               jobId={budget.jobId}
-              title={`${budgetLabel(budget)}${budget.title ? ` · ${budget.title}` : ''}`}
+              title={budgetDisplayName(budget)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
               defaultAllowSign={budget.status === 'Sent'}
@@ -185,7 +186,7 @@ export default function BudgetDetail() {
                 budgetId: budget.id,
                 pages: [
                   {
-                    title: budgetLabel(budget),
+                    title: budgetDisplayName(budget),
                     html: renderDocument(budgetDocument(db, budget), look.bundle ?? SCREEN, FONTS),
                   },
                 ],

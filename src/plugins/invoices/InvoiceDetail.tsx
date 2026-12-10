@@ -14,9 +14,9 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, fmtDate } from '../../model';
 import { INVOICE_STATUSES, type Invoice, type InvoiceStatus } from '../../core/money-in/types';
-import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
+import { budgetDisplayName, linesByBudget } from '../../core/money-in/budgets';
 import {
-  INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
+  INVOICE_NEXT, INVOICE_STATUS_COLOR, STAGE_COLOR, billableBudgets, deleteInvoice, editInvoice, invoiceDisplayName, invoiceLabel, invoiceMoney, invoicePayable, invoicePayments,
   invoiceStage, invoiceTotals, isInvoiceEditable, setInvoiceStatus, weightedPct, whyNotInvoiceStatus, type InvoiceRow, type InvoiceSection,
 } from '../../core/money-in/invoices';
 import { tone } from '../../colors';
@@ -58,7 +58,7 @@ export default function InvoiceDetail() {
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
   const invoice = db.invoices.find((x) => x.id === id);
-  const crumbItems = useJobRecordCrumb(invoice?.jobId ?? '', invoice ? invoiceLabel(invoice) : 'Invoice');
+  const crumbItems = useJobRecordCrumb(invoice?.jobId ?? '', invoice ? invoiceDisplayName(invoice) : 'Invoice');
   if (!invoice) return <DocNotFound noun="Invoice" list="/invoices" listLabel="invoices" />;
   const job = L.job.get(invoice.jobId);
   const party = L.party.get(invoice.partyId);
@@ -96,7 +96,7 @@ export default function InvoiceDetail() {
     update((d) => setInvoiceStatus(d, id, to));
   };
   const del = () => {
-    if (!window.confirm(`Delete ${invoiceLabel(invoice)}? This draft will be removed.`)) return;
+    if (!window.confirm(`Delete ${invoiceDisplayName(invoice)}? This draft will be removed.`)) return;
     update((d) => deleteInvoice(d, id));
     nav(jobHref(invoice.jobId, 'billing'), { replace: true });
   };
@@ -104,8 +104,8 @@ export default function InvoiceDetail() {
   return (
     <DocPage
       crumb={<Breadcrumb items={crumbItems} />}
-      title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
-      docTitle={`Invoice ${invoice.number}${invoice.title ? ` - ${invoice.title}` : ''}`}
+      title={invoiceDisplayName(invoice)}
+      docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
       actions={
         <>
@@ -118,6 +118,7 @@ export default function InvoiceDetail() {
       status={
         <>
           <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
+          {invoice.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Invoice #{invoice.number}</span>}
           {stage !== invoice.status && <span className="text-xs font-medium" style={{ color: tone(STAGE_COLOR[stage]) }}>{stage}</span>}
           {m.lastPaid && (
             <span className="text-xs font-medium">
@@ -150,7 +151,7 @@ export default function InvoiceDetail() {
               targetKind="invoice"
               targetId={invoice.id}
               jobId={invoice.jobId}
-              title={`${invoiceLabel(invoice)}${invoice.title ? ` · ${invoice.title}` : ''}`}
+              title={invoiceDisplayName(invoice)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
               buildPayload={() => ({
@@ -162,7 +163,7 @@ export default function InvoiceDetail() {
                 invoiceTotal: m.amount,
                 pages: [
                   {
-                    title: invoiceLabel(invoice),
+                    title: invoiceDisplayName(invoice),
                     html: renderDocument(invoiceDocument(db, invoice), look.bundle ?? SCREEN, FONTS),
                   },
                 ],
@@ -233,8 +234,8 @@ export default function InvoiceDetail() {
                 {choices.map((b) => (
                   <label key={b.id} className="flex items-center gap-2 py-0.5 text-sm">
                     <input type="checkbox" checked={invoice.budgetIds.includes(b.id)} onChange={(e) => toggleBudget(b.id, e.target.checked)} />
-                    <span className="font-medium">{budgetLabel(b)}</span>
-                    {b.title && <span className="text-muted-foreground">· {b.title}</span>}
+                    <span className="font-medium">{budgetDisplayName(b)}</span>
+                    {b.title.trim() && <span className="text-muted-foreground">#{b.number}</span>}
                     {b.status !== 'Approved' && <span className="text-xs text-destructive">({b.status.toLowerCase()})</span>}
                   </label>
                 ))}
@@ -277,14 +278,14 @@ function SectionTable({ section: s, editable, setPct }: { section: InvoiceSectio
     <section className="card mb-4">
       <div className="card-head">
         <h2>
-          <Link to={`/budgets/${s.budget.id}`} className="hover:underline">{budgetLabel(s.budget)}</Link>
-          {s.budget.title && <span className="font-normal text-muted-foreground"> · {s.budget.title}</span>}
+          <Link to={`/budgets/${s.budget.id}`} className="hover:underline">{budgetDisplayName(s.budget)}</Link>
+          {s.budget.title.trim() && <span className="font-normal text-muted-foreground"> · #{s.budget.number}</span>}
         </h2>
         <span className="ml-auto mr-2 text-sm">This invoice <b>{fmt(s.thisAmount)}</b></span>
         {editable && (
           <>
             <button type="button" className="btn btn-sm" title="Bill everything that's left" onClick={() => setPct(ids(s.rows), 100)}><CircleCheck size={14} /> Bill to 100%</button>
-            <button type="button" className="icon-btn" title="Bill nothing new on this budget" aria-label={`Reset ${budgetLabel(s.budget)}`} onClick={() => setPct(ids(s.rows), undefined)}><RotateCcw size={14} /></button>
+            <button type="button" className="icon-btn" title="Bill nothing new on this budget" aria-label={`Reset ${budgetDisplayName(s.budget)}`} onClick={() => setPct(ids(s.rows), undefined)}><RotateCcw size={14} /></button>
           </>
         )}
       </div>

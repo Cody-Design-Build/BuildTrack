@@ -177,6 +177,7 @@ export interface WaitingItem {
   id: string;
   partyId: string; // the customer or vendor
   label: string; // e.g. "Invoice 12-3"
+  title?: string; // human title when set, shown ahead of `label` on Home
   amount: number; // what's owed, or the document's total
   href: string;
 }

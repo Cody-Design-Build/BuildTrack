@@ -129,7 +129,7 @@ export default function Home() {
   const leads = db.jobs.filter((j) => ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
   const custOrders = waiting(db, 'unsignedOrders');
   const draftBills = waiting(db, 'draftBills');
-  const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.label, c: money(d.amount), to: d.href }));
+  const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.title?.trim() || d.label, c: money(d.amount), to: d.href }));
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
   const sum = (xs: number[]) => money(total(xs));
   const figures = 2 + (openInvoices ? 1 : 0) + stats.length;

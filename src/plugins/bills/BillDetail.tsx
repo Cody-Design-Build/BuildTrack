@@ -17,7 +17,7 @@ import { useLookups } from '../../lookups';
 import { money, fmtDate, isVendor } from '../../model';
 import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from '../../core/money-out/types';
 import {
-  BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billLabel, billMoney, billPayable, billPayments, billStage, canMoveBill, deleteBill, editBill,
+  BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billDisplayName, billLabel, billMoney, billPayable, billPayments, billStage, canMoveBill, deleteBill, editBill,
   isBillEditable, newBillLine, setBillStatus, tradeCostCode,
 } from '../../core/money-out/bills';
 import { tone } from '../../colors';
@@ -50,7 +50,7 @@ export default function BillDetail() {
   const [view, setView] = useRememberedChoice<View>('buildtrack-bill-view', ['bill', 'document'], 'bill');
 
   const bill = db.bills.find((x) => x.id === id);
-  const crumbItems = useJobRecordCrumb(bill?.jobId ?? '', bill ? billLabel(bill) : 'Bill');
+  const crumbItems = useJobRecordCrumb(bill?.jobId ?? '', bill ? billDisplayName(bill) : 'Bill');
   if (!bill) return <DocNotFound noun="Bill" list="/bills" listLabel="bills" />;
   const job = L.job.get(bill.jobId);
   const vendor = L.party.get(bill.vendorId);
@@ -71,7 +71,7 @@ export default function BillDetail() {
     update((d) => setBillStatus(d, id, to));
   };
   const del = () => {
-    if (!window.confirm(`Delete ${billLabel(bill)}? This draft will be removed.`)) return;
+    if (!window.confirm(`Delete ${billDisplayName(bill)}? This draft will be removed.`)) return;
     update((d) => deleteBill(d, id));
     nav(jobHref(bill.jobId, 'bills'), { replace: true });
   };
@@ -79,8 +79,8 @@ export default function BillDetail() {
   return (
     <DocPage
       crumb={<Breadcrumb items={crumbItems} />}
-      title={`${billLabel(bill)}${bill.title ? ` · ${bill.title}` : ''}`}
-      docTitle={`Bill ${bill.number}${bill.title ? ` - ${bill.title}` : ''}`}
+      title={billDisplayName(bill)}
+      docTitle={bill.title.trim() ? `${bill.title.trim()} (${bill.number})` : billLabel(bill)}
       record={{ collection: 'bills', id: bill.id }}
       actions={
         <>
@@ -93,6 +93,7 @@ export default function BillDetail() {
       status={
         <>
           <StatusMenu value={bill.status} statuses={BILL_STATUSES} allowed={allowed} colors={BILL_STATUS_COLOR} onSelect={move} hint={hint} />
+          {bill.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Bill #{bill.number}</span>}
           {stage !== bill.status && <span className="text-xs font-medium" style={{ color: tone(BILL_STAGE_COLOR[stage]) }}>{stage}</span>}
           {m.lastPaid && <span className="text-xs font-medium">{bill.status === 'Paid' ? `Paid in full ${fmtDate(m.lastPaid)}` : `Last payment ${fmtDate(m.lastPaid)}`}</span>}
           {!editable && bill.status !== 'Void' && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={12} /> Amounts locked</span>}

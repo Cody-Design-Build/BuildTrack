@@ -7,9 +7,9 @@ import type { Db } from '../data';
 import { partyName, todayYmd } from '../model';
 import type { PluginBase } from '../plugins/sdk';
 import { jobHref } from '../urls';
-import { budgetLabel, budgetTotals, linesByBudget } from './money-in/budgets';
-import { invoiceLabel, invoiceMoney, invoicePayable } from './money-in/invoices';
-import { billAmount, billLabel, billMoney, billPayable } from './money-out/bills';
+import { budgetDisplayName, budgetTotals, linesByBudget } from './money-in/budgets';
+import { invoiceDisplayName, invoiceMoney, invoicePayable } from './money-in/invoices';
+import { billAmount, billDisplayName, billMoney, billPayable } from './money-out/bills';
 
 export type ActionSeverity = 'urgent' | 'high' | 'normal';
 
@@ -251,7 +251,7 @@ export function buildOperationsPulse(
 
       const jName = jobNameOf(inv.jobId);
       const pName = partyNameOf(inv.partyId);
-      const label = invoiceLabel(inv);
+      const label = invoiceDisplayName(inv);
       const href = invoicePayable.href(inv);
 
       if (due < today) {
@@ -261,7 +261,7 @@ export function buildOperationsPulse(
           severity: 'high',
           category: 'invoice_overdue',
           title: label,
-          subtitle: joinSubtitle([jName, pName, inv.title, `Overdue by ${daysAge}d`]),
+          subtitle: joinSubtitle([jName, pName, `Overdue by ${daysAge}d`]),
           ...(inv.jobId ? { jobId: inv.jobId } : {}),
           ...(jName ? { jobName: jName } : {}),
           ...(pName ? { partyName: pName } : {}),
@@ -278,7 +278,7 @@ export function buildOperationsPulse(
           severity: 'normal',
           category: 'invoice_due_soon',
           title: label,
-          subtitle: joinSubtitle([jName, pName, inv.title, until === 0 ? 'Due today' : `Due in ${until}d`]),
+          subtitle: joinSubtitle([jName, pName, until === 0 ? 'Due today' : `Due in ${until}d`]),
           ...(inv.jobId ? { jobId: inv.jobId } : {}),
           ...(jName ? { jobName: jName } : {}),
           ...(pName ? { partyName: pName } : {}),
@@ -299,7 +299,7 @@ export function buildOperationsPulse(
       if (!matchesJob(b.jobId)) continue;
 
       const amount = budgetTotals(byBudget, b).price;
-      const label = budgetLabel(b);
+      const label = budgetDisplayName(b);
       const jName = jobNameOf(b.jobId);
       const pName = partyNameOf(b.partyId);
       const sentDate = extractYmd(b.statusDates?.Sent ?? b.updated ?? b.created);
@@ -311,7 +311,6 @@ export function buildOperationsPulse(
         kind: 'proposal',
         title: label,
         waitingOn: pName || 'Customer',
-        ...(b.title ? { note: b.title } : {}),
         ...(b.jobId ? { jobId: b.jobId } : {}),
         ...(jName ? { jobName: jName } : {}),
         ...(sentDate ? { since: sentDate } : {}),
@@ -330,7 +329,6 @@ export function buildOperationsPulse(
           subtitle: joinSubtitle([
             jName,
             pName,
-            b.title,
             daysWaiting !== undefined ? `Unsigned for ${daysWaiting}d` : 'Awaiting signature',
           ]),
           ...(b.jobId ? { jobId: b.jobId } : {}),
@@ -353,7 +351,7 @@ export function buildOperationsPulse(
 
       const jName = jobNameOf(b.jobId);
       const vendor = partyNameOf(b.vendorId);
-      const label = billLabel(b);
+      const label = billDisplayName(b);
       const href = billPayable.href(b);
 
       if (b.status === 'Draft') {
@@ -365,7 +363,7 @@ export function buildOperationsPulse(
           severity: 'normal',
           category: 'bill_draft',
           title: label,
-          subtitle: joinSubtitle([jName, vendor, b.title, 'Draft bill to review']),
+          subtitle: joinSubtitle([jName, vendor, 'Draft bill to review']),
           ...(b.jobId ? { jobId: b.jobId } : {}),
           ...(jName ? { jobName: jName } : {}),
           ...(vendor ? { partyName: vendor } : {}),
@@ -385,7 +383,7 @@ export function buildOperationsPulse(
             severity: 'high',
             category: 'bill_overdue',
             title: label,
-            subtitle: joinSubtitle([jName, vendor, b.title, `Overdue by ${daysAge}d`]),
+            subtitle: joinSubtitle([jName, vendor, `Overdue by ${daysAge}d`]),
             ...(b.jobId ? { jobId: b.jobId } : {}),
             ...(jName ? { jobName: jName } : {}),
             ...(vendor ? { partyName: vendor } : {}),

@@ -28,6 +28,9 @@ export const BILL_NEXT: Record<BillStatus, BillStatus[]> = {
 };
 
 export const billLabel = (b: Pick<Bill, 'number'>) => `Bill ${b.number}`;
+
+/** Human-facing display name: leads with the bill's own title, falling back to `Bill 12-1` when untitled. */
+export const billDisplayName = (b: Pick<Bill, 'number' | 'title'>) => b.title.trim() || billLabel(b);
 export const isBillEditable = (b: Pick<Bill, 'status'>) => b.status === 'Draft';
 
 export const billAmount = (b: Pick<Bill, 'lines'>) => round2(b.lines.reduce((s, l) => s + (Number(l.amount) || 0), 0));
@@ -230,4 +233,4 @@ export function billCostEntries(db: Db, jobId?: string): CostEntry[] {
 
 /** waiting/v1: bills still to be checked and approved. */
 export const draftBills = (db: Db): WaitingItem[] =>
-  db.bills.filter((b) => b.status === 'Draft').map((b) => ({ id: b.id, partyId: b.vendorId, label: billLabel(b), amount: billAmount(b), href: `/bills/${b.id}` }));
+  db.bills.filter((b) => b.status === 'Draft').map((b) => ({ id: b.id, partyId: b.vendorId, label: billLabel(b), ...(b.title.trim() ? { title: b.title.trim() } : {}), amount: billAmount(b), href: `/bills/${b.id}` }));
