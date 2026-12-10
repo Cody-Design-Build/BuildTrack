@@ -3,21 +3,25 @@
 // and one New ▾ menu populated by whichever money plugins are on.
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronDown, Plus, Receipt, ReceiptText } from 'lucide-react';
+import { ChevronDown, Download, Plus, Receipt, ReceiptText, Wallet } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
 import { Stat } from '../../components/Stat';
+import { SearchInput } from '../../components/Detail';
 import { Pill, StatusDot } from '../../components/Status';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { STATUS_TONE, tint } from '../../colors';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { fmtDate, money, pct, plural, todayYmd } from '../../model';
+import { fmtDate, money, pct, plural, round2, todayYmd } from '../../model';
 import { jobHref } from '../../urls';
 import { linesByBudget } from '../../core/money-in/budgets';
 import { STAGE_COLOR, invoiceLabel, invoiceMoney, invoiceStage } from '../../core/money-in/invoices';
 import { BILL_STAGE_COLOR, billLabel, billMoney, billStage, payables } from '../../core/money-out/bills';
 import { jobCosts } from '../../core/costing';
+import { buildTransactionsLedger, transactionKindLabel, transactionsToCsv, type TransactionDirection, type TransactionKind } from '../../core/transactions';
 import { costEntries, isOn, useSlot } from '../registry';
 import { cn } from '@/lib/utils';
 
@@ -109,6 +113,16 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
 
   const showInvoices = isOn('buildtrack.invoices');
   const showBills = isOn('buildtrack.bills');
+  const showExpenses = isOn('buildtrack.expenses');
+
+  const uncodedExpenses = useMemo(
+    () => (showExpenses ? db.expenses.filter((e) => !e.jobId || !e.costCodeId) : []),
+    [db.expenses, showExpenses],
+  );
+  const uncodedTotal = useMemo(
+    () => round2(uncodedExpenses.reduce((s, e) => s + e.amount, 0)),
+    [uncodedExpenses],
+  );
 
   // Owed to you: unpaid sent invoices, oldest due date first
   const owedToYou = useMemo(() => {
@@ -181,6 +195,15 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
           tone={activeTotals.profit < 0 ? 'bad' : undefined}
           sub={activeTotals.contract ? `${pct(activeTotals.margin)} margin across active jobs` : undefined}
         />
+        {uncodedExpenses.length > 0 && (
+          <Stat
+            label="Uncoded expenses"
+            value={money(uncodedTotal)}
+            tone="warn"
+            sub={`${uncodedExpenses.length} ${uncodedExpenses.length === 1 ? 'expense needs' : 'expenses need'} a job or cost code`}
+            to="/expenses?filter=uncoded"
+          />
+        )}
       </div>
 
       {(showInvoices || showBills) && (
@@ -290,6 +313,229 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
   );
 }
 
+const TX_KIND_TONE: Record<TransactionKind, string> = {
+  in: STATUS_TONE.done,
+  bill_payment: STATUS_TONE.info,
+  expense: STATUS_TONE.void,
+};
+
+const UNASSIGNED_JOB = '__unassigned__';
+
+function downloadCsv(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function MoneyTransactions() {
+  const { db } = useStore();
+  const [params, setParams] = useSearchParams();
+  const rawDir = params.get('dir');
+  const dir: 'all' | TransactionDirection = rawDir === 'in' || rawDir === 'out' ? rawDir : 'all';
+  const jobId = params.get('job') ?? '';
+  const q = params.get('q') ?? '';
+
+  const setParam = (key: string, value: string) => {
+    setParams(
+      (p) => {
+        if (value) p.set(key, value);
+        else p.delete(key);
+        return p;
+      },
+      { replace: true },
+    );
+  };
+
+  const ledger = useMemo(() => buildTransactionsLedger(db), [db]);
+
+  const jobs = useMemo(
+    () =>
+      [...db.jobs].sort(
+        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
+      ),
+    [db.jobs],
+  );
+  const hasUncoded = useMemo(() => ledger.rows.some((r) => !r.jobId), [ledger.rows]);
+
+  const filtered = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return ledger.rows.filter((r) => {
+      if (dir !== 'all' && r.direction !== dir) return false;
+      if (jobId === UNASSIGNED_JOB ? r.jobId !== '' : jobId && r.jobId !== jobId) return false;
+      if (!query) return true;
+      const hay = [
+        r.date,
+        transactionKindLabel(r.kind),
+        r.label,
+        r.detail,
+        r.jobName || (r.uncoded ? 'needs coding unassigned' : ''),
+        r.partyName,
+        r.method,
+        r.reference,
+        String(r.amount),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(query);
+    });
+  }, [ledger.rows, dir, jobId, q]);
+
+  const totals = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    for (const r of filtered) {
+      if (r.direction === 'in') totalIn += r.amount;
+      else totalOut += r.amount;
+    }
+    const rIn = round2(totalIn);
+    const rOut = round2(totalOut);
+    return { totalIn: rIn, totalOut: rOut, net: round2(rIn - rOut) };
+  }, [filtered]);
+
+  const inCount = ledger.rows.filter((r) => r.direction === 'in').length;
+  const outCount = ledger.rows.filter((r) => r.direction === 'out').length;
+  const dirPills: { id: 'all' | TransactionDirection; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: ledger.rows.length },
+    { id: 'in', label: 'Money in', count: inCount },
+    { id: 'out', label: 'Money out', count: outCount },
+  ];
+
+  return (
+    <div className="b-wrap flex flex-col gap-4">
+      <div className="b-summary !mb-0 !grid-cols-1 sm:!grid-cols-3">
+        <Stat label="Money in" value={money(totals.totalIn, true)} sub="Customer invoice payments" />
+        <Stat label="Money out" value={money(totals.totalOut, true)} sub="Bill payments and direct expenses" />
+        <Stat
+          label="Net cash"
+          value={money(totals.net, true)}
+          tone={totals.net < 0 ? 'bad' : undefined}
+          sub={plural(filtered.length, 'transaction')}
+        />
+      </div>
+
+      <div className="toolbar b-toolbar !pb-0 flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Cash direction filter">
+          {dirPills.map((p) => {
+            const active = dir === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setParam('dir', p.id === 'all' ? '' : p.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+                  active
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                <span>{p.label}</span>
+                <span className={cn('tabular-nums text-[11px]', active ? 'text-primary-foreground/80' : 'opacity-80')}>
+                  ({p.count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <select
+          className="btn select-btn"
+          value={jobId}
+          onChange={(e) => setParam('job', e.target.value)}
+          aria-label="Job"
+        >
+          <option value="">All jobs</option>
+          {hasUncoded && <option value={UNASSIGNED_JOB}>Needs coding</option>}
+          {jobs.map((j) => (
+            <option key={j.id} value={j.id}>{j.name}</option>
+          ))}
+        </select>
+
+        <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search transactions" />
+        <span className="grow" />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={filtered.length === 0}
+          onClick={() => downloadCsv(`transactions-${todayYmd()}.csv`, transactionsToCsv(filtered))}
+        >
+          <Download className="size-3.5" /> Export CSV
+        </Button>
+      </div>
+
+      <div className="table-wrap">
+        <table className="grid-table bt-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Record</th>
+              <th>Job</th>
+              <th>Customer / Vendor</th>
+              <th>Details</th>
+              <th className="num">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((r) => {
+              const Icon = r.kind === 'in' ? ReceiptText : r.kind === 'bill_payment' ? Receipt : Wallet;
+              const badgeTone = r.kind === 'expense' && r.uncoded ? STATUS_TONE.pending : TX_KIND_TONE[r.kind];
+              return (
+                <tr key={r.id}>
+                  <td className="whitespace-nowrap">{fmtDate(r.date)}</td>
+                  <td className="whitespace-nowrap">
+                    <Badge variant="outline" className="tint" style={tint(badgeTone)}>
+                      {transactionKindLabel(r.kind)}
+                    </Badge>
+                  </td>
+                  <td className="bt-wrap">
+                    <Link to={r.href} className="font-medium text-primary hover:underline">
+                      <Icon size={13} className="mr-1 inline" />
+                      {r.label}
+                    </Link>
+                  </td>
+                  <td className="bt-wrap">
+                    {r.jobId && r.jobName ? (
+                      <Link to={jobHref(r.jobId, r.kind === 'in' ? 'billing' : 'costs')} className="hover:underline">
+                        {r.jobName}
+                      </Link>
+                    ) : r.uncoded ? (
+                      <Link to="/expenses?filter=uncoded" className="text-xs font-medium text-amber-600 hover:underline dark:text-amber-400">
+                        Needs coding
+                      </Link>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
+                  <td className="bt-wrap">{r.partyName || <span className="muted">—</span>}</td>
+                  <td className="bt-wrap text-muted-foreground">{r.detail || <span className="muted">—</span>}</td>
+                  <td
+                    className={cn(
+                      'num font-medium tabular-nums whitespace-nowrap',
+                      r.direction === 'in' ? 'text-[var(--success-strong)]' : 'text-foreground',
+                    )}
+                  >
+                    {r.direction === 'in' ? `+${money(r.amount, true)}` : `-${money(r.amount, true)}`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {filtered.length === 0 && <div className="wt-empty">No transactions match.</div>}
+      </div>
+    </div>
+  );
+}
+
 export function Money() {
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState<string | null>(null);
@@ -303,7 +549,7 @@ export function Money() {
 
   const rawTab = params.get('tab') ?? 'overview';
   const activeTab = allTabs.find((t) => t.id === rawTab);
-  const tabId = activeTab ? activeTab.id : 'overview';
+  const tabId = rawTab === 'transactions' ? 'transactions' : activeTab ? activeTab.id : 'overview';
   const currentJobId = params.get('job') ?? undefined;
 
   const goTab = (next: string) => {
@@ -370,6 +616,9 @@ export function Money() {
         <button type="button" className={'j-tab' + (tabId === 'overview' ? ' active' : '')} onClick={() => goTab('overview')}>
           Overview
         </button>
+        <button type="button" className={'j-tab' + (tabId === 'transactions' ? ' active' : '')} onClick={() => goTab('transactions')}>
+          Transactions
+        </button>
 
         {inTabs.length > 0 && (
           <>
@@ -397,7 +646,7 @@ export function Money() {
       </nav>
 
       <div className="detail">
-        {activeTab ? <activeTab.component /> : <MoneyOverview goTab={goTab} />}
+        {tabId === 'transactions' ? <MoneyTransactions /> : activeTab ? <activeTab.component /> : <MoneyOverview goTab={goTab} />}
       </div>
 
       {ActiveDialog && <ActiveDialog jobId={currentJobId} onClose={() => setCreating(null)} />}

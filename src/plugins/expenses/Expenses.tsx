@@ -13,18 +13,20 @@ import { sortCostCodes } from '../../core/money-in/cost-codes';
 import { createExpense, deleteExpense, sortExpensesByDate, updateExpense, validateExpense } from './expenses';
 import { ExpenseCsvImportDialog } from './ExpenseCsvImportDialog';
 
-function ExpenseDialog({
+export function ExpenseDialog({
   expense,
   jobId: presetJobId = '',
+  allowUncoded = false,
   onClose,
 }: {
   expense?: Expense;
   jobId?: string;
+  allowUncoded?: boolean;
   onClose: () => void;
 }) {
   const { db, update } = useStore();
   const L = useLookups();
-  const fixedJob = !!(presetJobId || expense);
+  const fixedJob = !allowUncoded && !!(presetJobId || expense);
 
   const [jobId, setJobId] = useState(expense?.jobId ?? presetJobId);
   const [date, setDate] = useState(expense?.date ?? todayYmd());
@@ -60,14 +62,21 @@ function ExpenseDialog({
     description,
     budgetLineId: expense?.budgetLineId,
   };
-  const why = validateExpense(db, input);
+  const why = validateExpense(db, input, { allowUncoded });
 
   const save = () => {
     if (why) return;
     if (expense) {
-      update((d) => updateExpense(d, expense.id, { costCodeId, date, amount, vendorId, description }).db);
+      update((d) =>
+        updateExpense(
+          d,
+          expense.id,
+          { ...(allowUncoded ? { jobId } : {}), costCodeId, date, amount, vendorId, description },
+          { allowUncoded },
+        ).db,
+      );
     } else {
-      update((d) => createExpense(d, input).db);
+      update((d) => createExpense(d, input, undefined, { allowUncoded }).db);
     }
     onClose();
   };
@@ -86,7 +95,7 @@ function ExpenseDialog({
       {!fixedJob && (
         <Field label="Job">
           <select value={jobId} onChange={(e) => setJobId(e.target.value)} autoFocus>
-            <option value="">Choose a job…</option>
+            <option value="">{allowUncoded ? 'Unassigned (Needs coding)' : 'Choose a job…'}</option>
             {jobs.map((j) => (
               <option key={j.id} value={j.id}>{j.name}</option>
             ))}
@@ -109,7 +118,7 @@ function ExpenseDialog({
       </div>
       <Field label="Cost code">
         <select value={costCodeId} onChange={(e) => setCostCodeId(e.target.value)}>
-          <option value="">Choose a cost code…</option>
+          <option value="">{allowUncoded ? 'Unassigned (Needs coding)' : 'Choose a cost code…'}</option>
           {costCodes.map((c) => (
             <option key={c.id} value={c.id}>{c.number} {c.name}</option>
           ))}

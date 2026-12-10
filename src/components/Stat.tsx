@@ -5,22 +5,31 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader } from '@/co
 
 /**
  * A headline figure: a label, the value, and an optional line under it (`sub`) and progress bar.
- * `tone="bad"` shows the value in the danger colour. With `to` (and an `icon`) it's a larger card
- * that links somewhere, as on Home.
+ * `tone="bad"` shows the value in the danger colour; `tone="warn"` highlights attention items in amber.
+ * With `to` (and an `icon`) it's a larger card that links somewhere, as on Home.
  */
-export function Stat({ label, value, sub, tone, bar, icon: Icon, to }: {
+export function Stat({ label, value, sub, tone, bar, icon: Icon, to, onClick }: {
   label: string;
   value: string;
   sub?: string;
-  tone?: 'bad';
+  tone?: 'bad' | 'warn';
   bar?: { pct: number; color: string };
   icon?: LucideIcon;
   to?: string;
+  onClick?: () => void;
 }) {
+  const valueTone =
+    tone === 'bad'
+      ? 'text-destructive'
+      : tone === 'warn'
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-foreground';
+  const cardTone = tone === 'warn' ? 'border-amber-500/40 bg-amber-500/5' : '';
+
   if (to) {
     return (
       <Link to={to} className="group outline-none">
-        <Card className="gap-3 py-5 transition-shadow group-hover:shadow-md group-focus-visible:ring-[3px] group-focus-visible:ring-ring/40">
+        <Card className={`gap-3 py-5 transition-shadow group-hover:shadow-md group-focus-visible:ring-[3px] group-focus-visible:ring-ring/40 ${cardTone}`}>
           <CardHeader className="px-5">
             <CardDescription className="font-medium">{label}</CardDescription>
             {Icon && (
@@ -32,17 +41,31 @@ export function Stat({ label, value, sub, tone, bar, icon: Icon, to }: {
             )}
           </CardHeader>
           <CardContent className="px-5">
-            <div className={'truncate text-xl font-semibold tracking-tight tabular-nums sm:text-2xl ' + (tone === 'bad' ? 'text-destructive' : 'text-foreground')}>{value}</div>
+            <div className={`truncate text-xl font-semibold tracking-tight tabular-nums sm:text-2xl ${valueTone}`}>{value}</div>
             {sub && <p className="mt-1 text-xs text-muted-foreground">{sub}</p>}
           </CardContent>
         </Card>
       </Link>
     );
   }
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`card stat text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40 ${cardTone}`}
+      >
+        <span className="stat-label">{label}</span>
+        <b className={tone ? valueTone : undefined}>{value}</b>
+        {bar && <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, bar.pct))}%`, background: bar.color }} /></span>}
+        {sub && <span className="muted small-text">{sub}</span>}
+      </button>
+    );
+  }
   return (
-    <div className="card stat">
+    <div className={`card stat ${cardTone}`}>
       <span className="stat-label">{label}</span>
-      <b className={tone === 'bad' ? 'text-destructive' : undefined}>{value}</b>
+      <b className={tone ? valueTone : undefined}>{value}</b>
       {bar && <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, bar.pct))}%`, background: bar.color }} /></span>}
       {sub && <span className="muted small-text">{sub}</span>}
     </div>
