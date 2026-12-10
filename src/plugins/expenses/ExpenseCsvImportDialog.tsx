@@ -20,6 +20,7 @@ import {
 const STATUS_META: Record<PlannedExpenseStatus, { label: string; tone: string }> = {
   ready: { label: 'Ready', tone: STATUS_TONE.done },
   duplicate: { label: 'Duplicate', tone: STATUS_TONE.void },
+  bill_payment_match: { label: 'Matches bill', tone: STATUS_TONE.alert },
   unmapped: { label: 'Unmapped', tone: STATUS_TONE.pending },
   error: { label: 'Error', tone: STATUS_TONE.alert },
 };
@@ -52,6 +53,7 @@ export function ExpenseCsvImportDialog({
   const [defaultCostCodeId, setDefaultCostCodeId] = useState('');
   const [flipSign, setFlipSign] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [allowUncoded, setAllowUncoded] = useState(!lockJob && !presetJobId);
   const [mappingOverrides, setMappingOverrides] = useState<Partial<ExpenseCsvMapping>>({});
   const [rowCostCodeOverrides, setRowCostCodeOverrides] = useState<Record<number, string>>({});
   const [rowJobOverrides, setRowJobOverrides] = useState<Record<number, string>>({});
@@ -78,6 +80,7 @@ export function ExpenseCsvImportDialog({
         defaultCostCodeId,
         flipSign,
         skipDuplicates,
+        allowUncoded: lockJob ? false : allowUncoded,
         mapping: mappingOverrides,
         rowCostCodeOverrides,
         rowJobOverrides,
@@ -91,6 +94,7 @@ export function ExpenseCsvImportDialog({
       defaultCostCodeId,
       flipSign,
       skipDuplicates,
+      allowUncoded,
       mappingOverrides,
       rowCostCodeOverrides,
       rowJobOverrides,
@@ -242,6 +246,16 @@ export function ExpenseCsvImportDialog({
             />
             <span>Flip signs (negative = cost)</span>
           </label>
+          {!lockJob && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={allowUncoded}
+                onChange={(e) => setAllowUncoded(e.target.checked)}
+              />
+              <span>Allow uncoded rows (send to Needs coding)</span>
+            </label>
+          )}
         </div>
       </div>
 
@@ -257,6 +271,11 @@ export function ExpenseCsvImportDialog({
             <Badge variant="outline" className="tint" style={tint(STATUS_TONE.void)}>
               Duplicates: {plan.duplicateCount}
             </Badge>
+            {plan.billPaymentMatchCount > 0 && (
+              <Badge variant="outline" className="tint" style={tint(STATUS_TONE.alert)}>
+                Matches bill: {plan.billPaymentMatchCount}
+              </Badge>
+            )}
             <Badge variant="outline" className="tint" style={tint(STATUS_TONE.alert)}>
               Errors: {plan.errorCount}
             </Badge>
@@ -288,8 +307,8 @@ export function ExpenseCsvImportDialog({
                         <Badge variant="outline" className="tint" style={tint(meta.tone)}>
                           {meta.label}
                         </Badge>
-                        {row.status === 'error' && row.error && (
-                          <div className="mt-1 max-w-44 whitespace-normal text-[11px] text-destructive">
+                        {(row.status === 'error' || row.status === 'bill_payment_match') && row.error && (
+                          <div className="mt-1 max-w-48 whitespace-normal text-[11px] text-destructive">
                             {row.error}
                           </div>
                         )}
@@ -302,12 +321,13 @@ export function ExpenseCsvImportDialog({
                           <select
                             aria-label={`Job for row ${row.rowIndex}`}
                             value={row.jobId}
+                            disabled={row.status === 'duplicate' || row.status === 'bill_payment_match'}
                             onChange={(e) =>
                               setRowJobOverrides((prev) => ({ ...prev, [row.rowIndex]: e.target.value }))
                             }
-                            className="max-w-40 rounded border border-input bg-background px-1.5 py-1 text-xs"
+                            className="max-w-40 rounded border border-input bg-background px-1.5 py-1 text-xs disabled:opacity-50"
                           >
-                            <option value="">Choose job…</option>
+                            <option value="">{allowUncoded ? 'Unassigned (Needs coding)' : 'Choose job…'}</option>
                             {jobs.map((j) => (
                               <option key={j.id} value={j.id}>{j.name}</option>
                             ))}
@@ -318,13 +338,13 @@ export function ExpenseCsvImportDialog({
                         <select
                           aria-label={`Cost code for row ${row.rowIndex}`}
                           value={row.costCodeId}
-                          disabled={row.status === 'duplicate'}
+                          disabled={row.status === 'duplicate' || row.status === 'bill_payment_match'}
                           onChange={(e) =>
                             setRowCostCodeOverrides((prev) => ({ ...prev, [row.rowIndex]: e.target.value }))
                           }
                           className="max-w-44 rounded border border-input bg-background px-1.5 py-1 text-xs disabled:opacity-50"
                         >
-                          <option value="">Unmapped…</option>
+                          <option value="">{allowUncoded && !lockJob ? 'Unassigned (Needs coding)' : 'Unmapped…'}</option>
                           {costCodes.map((c) => (
                             <option key={c.id} value={c.id}>{c.number} {c.name}</option>
                           ))}

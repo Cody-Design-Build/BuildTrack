@@ -77,6 +77,7 @@ export function NavigationTracker() {
 
 const MONEY_TAB_LABELS: Record<string, string> = {
   overview: 'Financials',
+  transactions: 'Financials · Transactions',
   proposals: 'Financials · Proposals & COs',
   invoices: 'Financials · Invoices',
   payments: 'Financials · Payments',
@@ -135,6 +136,7 @@ function labelForLocation(
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
   if (p === '/bills') return 'Bills';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';
+  if (p === '/expenses') return 'Expenses';
   if (p === '/bids') return 'Bids';
   if (p.startsWith('/bids/')) return 'Bid package';
   if (p.startsWith('/packages/')) return 'Packet';

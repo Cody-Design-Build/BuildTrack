@@ -11,7 +11,7 @@ export default definePluginBase({
   collections: ['expenses'],
   costEntries: (db, jobId): CostEntry[] =>
     db.expenses
-      .filter((e) => !jobId || e.jobId === jobId)
+      .filter((e) => Boolean(e.jobId) && (!jobId || e.jobId === jobId))
       .map((e) => ({
         jobId: e.jobId, costCodeId: e.costCodeId, kind: 'actual', amount: e.amount, paid: e.amount, vendorId: e.vendorId || undefined, date: e.date,
         label: `Expense · ${e.description || e.date}`,

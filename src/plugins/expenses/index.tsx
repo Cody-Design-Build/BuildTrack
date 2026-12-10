@@ -1,11 +1,14 @@
-import { DollarSign, Upload } from 'lucide-react';
+import { DollarSign, Upload, Wallet } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
 import { JobExpenses, NewExpenseDialog } from './Expenses';
 import { MoneyImportExpensesDialog } from './ExpenseCsvImportDialog';
+import { ExpensesPage } from './ExpensesPage';
 
 export default definePlugin({
   ...base,
+  nav: [{ to: '/expenses', label: 'Expenses', icon: Wallet, group: 'financials', order: 60 }],
+  routes: [{ path: '/expenses', component: ExpensesPage }],
   jobCosts: [{ id: 'expenses', order: 20, component: JobExpenses }],
   moneyActions: [
     {

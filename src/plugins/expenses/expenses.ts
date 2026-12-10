@@ -13,9 +13,16 @@ export interface ExpenseInput {
   budgetLineId?: string;
 }
 
-export type ExpensePatch = Partial<Pick<Expense, 'costCodeId' | 'date' | 'vendorId' | 'description' | 'budgetLineId'>> & {
+export type ExpensePatch = Partial<
+  Pick<Expense, 'jobId' | 'costCodeId' | 'date' | 'vendorId' | 'description' | 'budgetLineId'>
+> & {
   amount?: number | string;
 };
+
+export interface ExpenseValidationOptions {
+  /** Allow missing jobId or costCodeId so expenses can land in the Needs coding queue. */
+  allowUncoded?: boolean;
+}
 
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -43,12 +50,27 @@ export function normalizeExpenseAmount(value: number | string): number {
 }
 
 /** Returns '' when the expense input is valid, otherwise a human-readable error message. */
-export function validateExpense(db: Db, input: ExpenseInput): string {
-  if (!input.jobId || !db.jobs.some((j) => j.id === input.jobId)) {
-    return input.jobId ? `No job with id "${input.jobId}".` : 'Choose a job.';
-  }
-  if (!input.costCodeId || !db.costCodes.some((c) => c.id === input.costCodeId)) {
-    return input.costCodeId ? `No cost code with id "${input.costCodeId}".` : 'Choose a cost code.';
+export function validateExpense(
+  db: Db,
+  input: ExpenseInput,
+  opts: ExpenseValidationOptions = {},
+): string {
+  const jobId = (input.jobId ?? '').trim();
+  const costCodeId = (input.costCodeId ?? '').trim();
+  if (opts.allowUncoded) {
+    if (jobId && !db.jobs.some((j) => j.id === jobId)) {
+      return `No job with id "${jobId}".`;
+    }
+    if (costCodeId && !db.costCodes.some((c) => c.id === costCodeId)) {
+      return `No cost code with id "${costCodeId}".`;
+    }
+  } else {
+    if (!jobId || !db.jobs.some((j) => j.id === jobId)) {
+      return jobId ? `No job with id "${jobId}".` : 'Choose a job.';
+    }
+    if (!costCodeId || !db.costCodes.some((c) => c.id === costCodeId)) {
+      return costCodeId ? `No cost code with id "${costCodeId}".` : 'Choose a cost code.';
+    }
   }
   const amount = normalizeExpenseAmount(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
@@ -69,13 +91,18 @@ export function validateExpense(db: Db, input: ExpenseInput): string {
 }
 
 /** Returns a new Db with the validated direct cost appended, plus the created Expense record. */
-export function createExpense(db: Db, input: ExpenseInput, id = uid('exp')): { db: Db; expense: Expense } {
-  const err = validateExpense(db, input);
+export function createExpense(
+  db: Db,
+  input: ExpenseInput,
+  id = uid('exp'),
+  opts: ExpenseValidationOptions = {},
+): { db: Db; expense: Expense } {
+  const err = validateExpense(db, input, opts);
   if (err) throw new Error(err);
   const expense: Expense = {
     id,
-    jobId: input.jobId,
-    costCodeId: input.costCodeId,
+    jobId: (input.jobId ?? '').trim(),
+    costCodeId: (input.costCodeId ?? '').trim(),
     date: input.date.trim(),
     amount: normalizeExpenseAmount(input.amount),
     vendorId: (input.vendorId ?? '').trim(),
@@ -89,11 +116,16 @@ export function createExpense(db: Db, input: ExpenseInput, id = uid('exp')): { d
 }
 
 /** Returns a new Db with an existing direct cost updated immutably, plus the updated Expense record. */
-export function updateExpense(db: Db, expenseId: string, patch: ExpensePatch): { db: Db; expense: Expense } {
+export function updateExpense(
+  db: Db,
+  expenseId: string,
+  patch: ExpensePatch,
+  opts: ExpenseValidationOptions = {},
+): { db: Db; expense: Expense } {
   const existing = db.expenses.find((e) => e.id === expenseId);
   if (!existing) throw new Error(`No direct cost with id "${expenseId}".`);
   const merged: ExpenseInput = {
-    jobId: existing.jobId,
+    jobId: patch.jobId !== undefined ? patch.jobId : existing.jobId,
     costCodeId: patch.costCodeId !== undefined ? patch.costCodeId : existing.costCodeId,
     date: patch.date !== undefined ? patch.date : existing.date,
     amount: patch.amount !== undefined ? patch.amount : existing.amount,
@@ -101,12 +133,12 @@ export function updateExpense(db: Db, expenseId: string, patch: ExpensePatch): {
     description: patch.description !== undefined ? patch.description : existing.description,
     budgetLineId: patch.budgetLineId !== undefined ? patch.budgetLineId : existing.budgetLineId,
   };
-  const err = validateExpense(db, merged);
+  const err = validateExpense(db, merged, opts);
   if (err) throw new Error(err);
   const nextExpense: Expense = {
     id: existing.id,
-    jobId: existing.jobId,
-    costCodeId: merged.costCodeId,
+    jobId: merged.jobId.trim(),
+    costCodeId: merged.costCodeId.trim(),
     date: merged.date.trim(),
     amount: normalizeExpenseAmount(merged.amount),
     vendorId: (merged.vendorId ?? '').trim(),

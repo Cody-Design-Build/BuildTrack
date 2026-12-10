@@ -5,7 +5,9 @@ import type { CostCode } from '../../core/money-in/types';
 import { normalizeCostCodeNumber } from '../../core/money-in/cost-codes';
 import type { Expense } from '../../core/money-out/types';
 import { isVendor, round2, uid } from '../../model';
+import { billLabel } from '../../core/money-out/bills';
 import { createExpense, isValidYmd } from './expenses';
+import { suggestVendorCostCode } from './workbench';
 
 export interface ParsedCsv {
   headers: string[];
@@ -27,11 +29,12 @@ export type CostCodeMatchKind =
   | 'prefix-number'
   | 'normalized-number'
   | 'name'
+  | 'vendor-suggest'
   | 'default'
   | 'override'
   | 'none';
 
-export type PlannedExpenseStatus = 'ready' | 'duplicate' | 'unmapped' | 'error';
+export type PlannedExpenseStatus = 'ready' | 'duplicate' | 'bill_payment_match' | 'unmapped' | 'error';
 
 export interface PlannedExpenseRow {
   /** 1-based data row index (first row after CSV header is 1). */
@@ -39,6 +42,10 @@ export interface PlannedExpenseRow {
   status: PlannedExpenseStatus;
   error?: string;
   isDuplicate: boolean;
+  isBillPaymentMatch: boolean;
+  matchedBillId?: string;
+  matchedBillLabel?: string;
+  matchedPaymentDate?: string;
   unmappedCode: boolean;
   costCodeMatchedBy: CostCodeMatchKind;
   rawDate: string;
@@ -64,8 +71,10 @@ export interface ExpenseCsvImportOptions {
   defaultCostCodeId?: string;
   /** Negate parsed amounts (for bank/card CSVs where expenses are negative). */
   flipSign?: boolean;
-  /** Skip rows matching an existing expense by (jobId, date, amount, description). Defaults to true. */
+  /** Skip rows matching an existing expense or a vendor bill payment within ±5 days. Defaults to true. */
   skipDuplicates?: boolean;
+  /** Allow rows missing Job or Cost code to import into Needs coding. Defaults to true on company-wide import (no jobId / lockJob). */
+  allowUncoded?: boolean;
   /** Explicit column index overrides merged over auto-detected column mapping. */
   mapping?: Partial<ExpenseCsvMapping>;
   /** Per-row costCodeId overrides keyed by 1-based rowIndex. */
@@ -80,9 +89,11 @@ export interface ExpenseCsvImportPlan {
   rows: PlannedExpenseRow[];
   validCount: number;
   duplicateCount: number;
+  billPaymentMatchCount: number;
   errorCount: number;
   unmappedCount: number;
   totalAmount: number;
+  allowUncoded: boolean;
 }
 
 export interface StructuredExpenseImportItem {
@@ -473,6 +484,13 @@ interface RawRowInput {
   explicitVendorId?: string;
 }
 
+function daysBetween(ymdA: string, ymdB: string): number {
+  const a = Date.parse(`${ymdA.slice(0, 10)}T12:00:00Z`);
+  const b = Date.parse(`${ymdB.slice(0, 10)}T12:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return Infinity;
+  return Math.round((a - b) / 86_400_000);
+}
+
 function planExpenseRows(
   db: Db,
   rawRows: readonly RawRowInput[],
@@ -483,6 +501,7 @@ function planExpenseRows(
   const skipDuplicates = opts.skipDuplicates ?? true;
   const flipSign = opts.flipSign ?? false;
   const fallbackJobId = opts.jobId && db.jobs.some((j) => j.id === opts.jobId) ? opts.jobId : '';
+  const allowUncoded = opts.allowUncoded ?? (!opts.lockJob && !fallbackJobId);
   const defaultCostCodeId =
     opts.defaultCostCodeId && db.costCodes.some((c) => c.id === opts.defaultCostCodeId) ? opts.defaultCostCodeId : '';
 
@@ -490,9 +509,24 @@ function planExpenseRows(
     db.expenses.map((e) => expenseDuplicateKey(e.jobId, e.date, e.amount, e.description)),
   );
 
+  const billById = new Map(db.bills.map((b) => [b.id, b] as const));
+  const billPayments = db.payments
+    .filter((p) => Boolean(p.billId))
+    .map((p) => {
+      const bill = billById.get(p.billId!);
+      return {
+        billId: p.billId!,
+        label: bill ? billLabel(bill) : p.billId!,
+        vendorId: bill?.vendorId ?? '',
+        date: p.date,
+        amount: round2(p.amount),
+      };
+    });
+
   const rows: PlannedExpenseRow[] = [];
   let validCount = 0;
   let duplicateCount = 0;
+  let billPaymentMatchCount = 0;
   let errorCount = 0;
   let unmappedCount = 0;
   let totalAmount = 0;
@@ -515,6 +549,8 @@ function planExpenseRows(
     } else if (overrideJob !== undefined) {
       if (overrideJob && db.jobs.some((j) => j.id === overrideJob)) {
         jobId = overrideJob;
+      } else if (!overrideJob && allowUncoded) {
+        jobId = '';
       } else {
         jobError = overrideJob ? `Unknown job "${overrideJob}".` : 'Choose a job.';
       }
@@ -533,7 +569,7 @@ function planExpenseRows(
       }
     } else if (fallbackJobId) {
       jobId = fallbackJobId;
-    } else {
+    } else if (!allowUncoded) {
       jobError = 'Choose a job.';
     }
 
@@ -589,15 +625,38 @@ function planExpenseRows(
         costCodeError = `No cost code with id "${cid}".`;
       }
     } else {
-      const matched = matchCostCode(db.costCodes, rawCostCode, defaultCostCodeId);
-      costCodeId = matched.costCodeId;
-      costCodeMatchedBy = matched.matchedBy;
+      const matched = matchCostCode(db.costCodes, rawCostCode);
+      if (matched.costCodeId) {
+        costCodeId = matched.costCodeId;
+        costCodeMatchedBy = matched.matchedBy;
+      } else if (vendorId) {
+        const suggested = suggestVendorCostCode(db, vendorId);
+        if (suggested) {
+          costCodeId = suggested;
+          costCodeMatchedBy = 'vendor-suggest';
+        }
+      }
+      if (!costCodeId && defaultCostCodeId) {
+        costCodeId = defaultCostCodeId;
+        costCodeMatchedBy = 'default';
+      }
     }
 
     const description = rawDescription;
     const hardError = jobError || dateError || amountError || vendorError || costCodeError;
     const isDuplicate =
       !hardError && amount !== null && existingKeys.has(expenseDuplicateKey(jobId, date, amount, description));
+
+    const billMatch =
+      !hardError && amount !== null && date
+        ? billPayments.find(
+            (bp) =>
+              bp.amount === round2(amount) &&
+              Math.abs(daysBetween(bp.date, date)) <= 5 &&
+              (!vendorId || !bp.vendorId || vendorId === bp.vendorId),
+          )
+        : undefined;
+    const isBillPaymentMatch = Boolean(billMatch);
     const unmappedCode = !costCodeId;
 
     let status: PlannedExpenseStatus;
@@ -609,7 +668,11 @@ function planExpenseRows(
     } else if (isDuplicate && skipDuplicates) {
       status = 'duplicate';
       duplicateCount++;
-    } else if (unmappedCode) {
+    } else if (isBillPaymentMatch && skipDuplicates && billMatch) {
+      status = 'bill_payment_match';
+      error = `Matches ${billMatch.label} payment on ${billMatch.date} — skip to avoid double-counting`;
+      billPaymentMatchCount++;
+    } else if (unmappedCode && !allowUncoded) {
       status = 'unmapped';
       error = rawCostCode ? `Unmatched cost code "${rawCostCode}".` : 'Choose a cost code.';
       unmappedCount++;
@@ -624,6 +687,14 @@ function planExpenseRows(
       status,
       ...(error ? { error } : {}),
       isDuplicate,
+      isBillPaymentMatch,
+      ...(billMatch
+        ? {
+            matchedBillId: billMatch.billId,
+            matchedBillLabel: billMatch.label,
+            matchedPaymentDate: billMatch.date,
+          }
+        : {}),
       unmappedCode,
       costCodeMatchedBy,
       rawDate,
@@ -647,9 +718,11 @@ function planExpenseRows(
     rows,
     validCount,
     duplicateCount,
+    billPaymentMatchCount,
     errorCount,
     unmappedCount,
     totalAmount,
+    allowUncoded,
   };
 }
 
@@ -752,6 +825,7 @@ export function buildImportedExpenses(
         description: row.description,
       },
       id,
+      { allowUncoded: plan.allowUncoded },
     );
     nextDb = created.db;
     expenses.push(created.expense);
