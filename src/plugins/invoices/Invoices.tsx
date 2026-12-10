@@ -12,8 +12,8 @@ import { money, uid, fmtDate, plural } from '../../model';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import type { Invoice } from '../../core/money-in/types';
-import { budgetLabel, linesByBudget } from '../../core/money-in/budgets';
-import { STAGE_COLOR, billableBudgets, createInvoice, invoiceLabel, invoiceMoney, invoicePayable, invoiceStage, jobBilling, type InvoiceStage } from '../../core/money-in/invoices';
+import { budgetDisplayName, linesByBudget } from '../../core/money-in/budgets';
+import { STAGE_COLOR, billableBudgets, createInvoice, invoiceDisplayName, invoiceLabel, invoiceMoney, invoicePayable, invoiceStage, jobBilling, type InvoiceStage } from '../../core/money-in/invoices';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 
@@ -103,12 +103,12 @@ function InvoiceTable({ invoices, showJob }: { invoices: Invoice[]; showJob?: bo
           {invoices.map((i) => {
             const stage = invoiceStage(db, i, byBudget);
             const m = invoiceMoney(db, i, byBudget);
-            const billing = i.budgetIds.map((bid) => db.budgets.find((b) => b.id === bid)).filter((b) => !!b).map((b) => budgetLabel(b)).join(', ');
+            const billing = i.budgetIds.map((bid) => db.budgets.find((b) => b.id === bid)).filter((b) => !!b).map((b) => budgetDisplayName(b)).join(', ');
             return (
               <tr key={i.id} className={i.status === 'Void' ? 'text-muted-foreground' : ''}>
                 <td>
-                  <Link to={`/invoices/${i.id}`} className="font-medium text-primary hover:underline" title={`Billing ${billing}`}><ReceiptText size={13} className="mr-1 inline" />{invoiceLabel(i)}</Link>
-                  <div className="text-xs text-muted-foreground">{i.title || 'Untitled'}</div>
+                  <Link to={`/invoices/${i.id}`} className="font-medium text-primary hover:underline" title={`Billing ${billing}`}><ReceiptText size={13} className="mr-1 inline" />{invoiceDisplayName(i)}</Link>
+                  {i.title.trim() && <div className="text-xs text-muted-foreground">#{i.number}</div>}
                 </td>
                 {showJob && (
                   <td className="bt-wrap">

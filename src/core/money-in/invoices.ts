@@ -48,6 +48,9 @@ export const INVOICE_NEXT: Record<InvoiceStatus, InvoiceStatus[]> = {
 };
 
 export const invoiceLabel = (i: Pick<Invoice, 'number'>) => `Invoice ${i.number}`;
+
+/** Human-facing display name: leads with the invoice's own title, falling back to `Invoice 12-1` when untitled. */
+export const invoiceDisplayName = (i: Pick<Invoice, 'number' | 'title'>) => i.title.trim() || invoiceLabel(i);
 export const isInvoiceEditable = (i: Pick<Invoice, 'status'>) => i.status === 'Draft';
 
 const clampPct = (n: number) => Math.min(100, Math.max(0, n));
@@ -374,5 +377,5 @@ export function unpaidInvoices(db: Db): WaitingItem[] {
   const byBudget = linesByBudget(db);
   return db.invoices
     .filter((i) => i.status === 'Sent')
-    .map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), amount: invoiceMoney(db, i, byBudget).balance, href: `/invoices/${i.id}` }));
+    .map((i) => ({ id: i.id, partyId: i.partyId, label: invoiceLabel(i), ...(i.title.trim() ? { title: i.title.trim() } : {}), amount: invoiceMoney(db, i, byBudget).balance, href: `/invoices/${i.id}` }));
 }

@@ -2,8 +2,8 @@
 // and direct expenses. Pure core logic: zero React and zero plugin imports.
 import type { Db } from '../data';
 import { partyName, round2 } from '../model';
-import { invoiceLabel } from './money-in/invoices';
-import { billLabel } from './money-out/bills';
+import { invoiceDisplayName } from './money-in/invoices';
+import { billDisplayName } from './money-out/bills';
 
 export type TransactionKind = 'in' | 'bill_payment' | 'expense';
 export type TransactionDirection = 'in' | 'out';
@@ -83,7 +83,7 @@ export function buildTransactionsLedger(db: Db): TransactionsLedger {
         partyName: partyId ? partyName(db, partyId) : '',
         costCodeId: '',
         costCodeLabel: '',
-        label: inv ? invoiceLabel(inv) : 'Invoice payment',
+        label: inv ? invoiceDisplayName(inv) : 'Invoice payment',
         detail,
         method: p.method,
         reference: p.reference,
@@ -110,7 +110,7 @@ export function buildTransactionsLedger(db: Db): TransactionsLedger {
         partyName: partyId ? partyName(db, partyId) : '',
         costCodeId: '',
         costCodeLabel: '',
-        label: bill ? billLabel(bill) : 'Bill payment',
+        label: bill ? billDisplayName(bill) : 'Bill payment',
         detail,
         method: p.method,
         reference: p.reference,

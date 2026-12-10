@@ -12,7 +12,7 @@ import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import type { Bill } from '../../core/money-out/types';
-import { BILL_STAGES, BILL_STAGE_COLOR, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from '../../core/money-out/bills';
+import { BILL_STAGES, BILL_STAGE_COLOR, billDisplayName, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from '../../core/money-out/bills';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
 import { Pill } from '../../components/Status';
 
@@ -82,11 +82,12 @@ export function BillTable({ bills, showJob = true, showVendor = true, empty = 'N
             const stage = billStage(db, b, today);
             const m = billMoney(db, b);
             const counts = b.status === 'Open' || b.status === 'Paid';
+            const meta = [b.title.trim() ? `#${b.number}` : '', b.vendorRef && `Ref ${b.vendorRef}`].filter(Boolean).join(' · ');
             return (
               <tr key={b.id} className={b.status === 'Void' ? 'text-muted-foreground' : ''}>
                 <td>
-                  <Link to={`/bills/${b.id}`} className="font-medium text-primary hover:underline"><Receipt size={13} className="mr-1 inline" />{billLabel(b)}</Link>
-                  <div className="text-xs text-muted-foreground">{[b.title || 'Untitled', b.vendorRef && `#${b.vendorRef}`].filter(Boolean).join(' · ')}</div>
+                  <Link to={`/bills/${b.id}`} className="font-medium text-primary hover:underline"><Receipt size={13} className="mr-1 inline" />{billDisplayName(b)}</Link>
+                  {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
                 </td>
                 {(showVendor || showJob) && (
                   <td className="bt-wrap">

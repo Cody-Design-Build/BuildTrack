@@ -13,7 +13,7 @@ import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from '../../core/money-in/types';
 import { useRememberedChoice } from '../../components/DocLayout';
-import { BUDGET_STATUS_COLOR, addBudgets, budgetLabel, budgetTotals, cloneBudget, combinedTotals, createBudget, linesByBudget } from '../../core/money-in/budgets';
+import { BUDGET_STATUS_COLOR, addBudgets, budgetDisplayName, budgetLabel, budgetTotals, cloneBudget, combinedTotals, createBudget, linesByBudget } from '../../core/money-in/budgets';
 import { Pill } from '../../components/Status';
 
 export const StatusPill = ({ status }: { status: BudgetStatus }) => <Pill label={status} color={BUDGET_STATUS_COLOR[status]} />;
@@ -134,7 +134,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
 
   const keyOf: Record<SortKey, (b: Budget) => string | number> = {
     number: (b) => b.number.split('-').map((x) => x.padStart(6, '0')).join('-'),
-    title: (b) => b.title.toLowerCase(),
+    title: (b) => budgetDisplayName(b).toLowerCase(),
     job: (b) => L.job.get(b.jobId)?.name ?? '',
     customer: (b) => L.party.get(b.partyId)?.name ?? '',
     status: (b) => STATUS_ORDER.indexOf(b.status),
@@ -166,7 +166,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
               }))
           : [{ key: 'all', label: null, rows }];
 
-  const labelCols = showJob ? 5 : 4;
+  const labelCols = showJob ? 4 : 3;
   const Th = ({ k, children, className = '' }: { k: SortKey; children: string; className?: string }) => (
     <th className={className} aria-sort={sort.key === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
       <button
@@ -199,8 +199,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
         <table className="grid-table bt-table">
           <thead>
             <tr>
-              <Th k="number">Document</Th>
-              <Th k="title">Title</Th>
+              <Th k="title">Proposal</Th>
               {showJob && <Th k="job">Job</Th>}
               <Th k="customer">To</Th>
               <Th k="status">Status</Th>
@@ -242,8 +241,10 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                   const bt = t(b);
                   return (
                     <tr key={b.id} className={b.status === 'Declined' || b.status === 'Void' ? 'text-muted-foreground' : ''}>
-                      <td className="whitespace-nowrap"><Link to={`/budgets/${b.id}`} className="font-medium text-primary hover:underline"><FileText size={13} className="mr-1 inline" />{budgetLabel(b)}</Link></td>
-                      <td className="bt-wrap">{b.title || <span className="muted">Untitled</span>}</td>
+                      <td className="bt-wrap">
+                        <Link to={`/budgets/${b.id}`} className="font-medium text-primary hover:underline"><FileText size={13} className="mr-1 inline" />{budgetDisplayName(b)}</Link>
+                        {b.title.trim() && <div className="text-xs text-muted-foreground">{b.kind} #{b.number}</div>}
+                      </td>
                       {showJob && <td><Link to={jobHref(b.jobId, 'billing')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></td>}
                       <td>{L.party.get(b.partyId)?.name}</td>
                       <td><StatusPill status={b.status} /></td>
@@ -252,7 +253,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                       <td className="num">{pct(bt.margin)}</td>
                       <td className="whitespace-nowrap">{fmtDate(b.updated)}</td>
                       <td className="center">
-                        <button type="button" className="icon-btn" title="Clone as a new draft" aria-label={`Clone ${budgetLabel(b)}`} onClick={() => clone(b.id)}><Copy size={14} /></button>
+                        <button type="button" className="icon-btn" title="Clone as a new draft" aria-label={`Clone ${budgetDisplayName(b)}`} onClick={() => clone(b.id)}><Copy size={14} /></button>
                       </td>
                     </tr>
                   );

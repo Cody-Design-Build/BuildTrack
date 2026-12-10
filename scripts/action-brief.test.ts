@@ -288,21 +288,33 @@ check(!findAction('invoice-overdue:inv-draft') && !findAction('invoice-overdue:i
 const propStaleWait = findWait('wait-proposal:b-sent-stale');
 const propStaleAct = findAction('proposal-unsigned:b-sent-stale');
 check(
-  propStaleWait?.kind === 'proposal' && propStaleWait.amount === 2500 && propStaleWait.daysWaiting === 8 &&
-    propStaleAct?.severity === 'normal' && propStaleAct.category === 'proposal_unsigned' && propStaleAct.amount === 2500 && propStaleAct.href === '/budgets/b-sent-stale',
-  'stale unsigned change order uses exact budgetTotals ($2,500) and appears in both waitingOnOthers and needsAction',
+  propStaleWait?.kind === 'proposal' && propStaleWait.title === 'Extra Tile Work' && propStaleWait.amount === 2500 && propStaleWait.daysWaiting === 8 &&
+    propStaleAct?.severity === 'normal' && propStaleAct.category === 'proposal_unsigned' && propStaleAct.title === 'Follow up: Extra Tile Work' && propStaleAct.amount === 2500 && propStaleAct.href === '/budgets/b-sent-stale',
+  'stale unsigned change order uses title-first naming ("Follow up: Extra Tile Work") and exact budgetTotals ($2,500)',
 );
 
 const propFreshWait = findWait('wait-proposal:b-sent-fresh');
-check(propFreshWait?.amount === 1200 && propFreshWait.daysWaiting === 2 && !findAction('proposal-unsigned:b-sent-fresh'), 'fresh unsigned proposal appears only in waitingOnOthers');
+check(propFreshWait?.title === 'ADU Shell' && propFreshWait.amount === 1200 && propFreshWait.daysWaiting === 2 && !findAction('proposal-unsigned:b-sent-fresh'), 'fresh unsigned proposal appears only in waitingOnOthers with title-first naming');
+
+// Invoices & Bills lead with title when set
+check(invOver?.title === 'Progress Draw 1', 'overdue invoice leads with its title');
 
 // Bills
 const billDraft = findAction('bill-draft:bill-draft');
 check(billDraft?.severity === 'normal' && billDraft.category === 'bill_draft' && billDraft.amount === 1200 && billDraft.href === '/bills/bill-draft', 'draft vendor bill surfaces as normal bill_draft');
 
 const billOver = findAction('bill-overdue:bill-overdue');
-check(billOver?.severity === 'high' && billOver.category === 'bill_overdue' && billOver.daysAge === 5 && billOver.amount === 600 && billOver.href === '/bills/bill-overdue', 'overdue open vendor bill uses exact billMoney balance ($600)');
+check(billOver?.severity === 'high' && billOver.category === 'bill_overdue' && billOver.title === 'Rough material' && billOver.daysAge === 5 && billOver.amount === 600 && billOver.href === '/bills/bill-overdue', 'overdue open vendor bill uses title-first naming and exact billMoney balance ($600)');
 check(!findAction('bill-overdue:bill-future'), 'non-overdue open vendor bill is excluded');
+
+// Untitled budget falls back cleanly to Proposal <number>
+const untitledDb: FullDb = {
+  ...db,
+  budgets: db.budgets.map((b) => (b.id === 'b-sent-stale' ? { ...b, title: '   ' } : b)),
+};
+const untitledPulse = buildOperationsPulse(untitledDb, allPlugins, { today: TODAY, actingUserId: 'u1' });
+const untitledAct = untitledPulse.needsAction.find((a) => a.id === 'proposal-unsigned:b-sent-stale');
+check(untitledAct?.title === 'Follow up: Change Order 1-2', 'untitled budget falls back cleanly to kind + number');
 
 // Procurement
 const selBlocked = findAction('procurement-selection:sel-blocked');
