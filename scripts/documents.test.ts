@@ -114,6 +114,26 @@ for (const pkg of bidsDb.bidPackages) {
   ].filter(Boolean);
   check(`${doc.name}: document lists every item to price and no amounts`, !problems.length, problems.join('; '));
 }
+{
+  const withItems = bidsDb.bidPackages.find((p) => p.items.length > 0)!;
+  const cases: [string, { quantities: boolean; unit: boolean } | undefined, string[]][] = [
+    ['default', undefined, ['Item', 'Qty', 'Unit', 'Your price']],
+    ['hide qty', { quantities: false, unit: true }, ['Item', 'Unit', 'Your price']],
+    ['hide unit', { quantities: true, unit: false }, ['Item', 'Qty', 'Your price']],
+    ['hide qty & unit', { quantities: false, unit: false }, ['Item', 'Your price']],
+  ];
+  for (const [label, display, expectedCols] of cases) {
+    const d = bidPackageDocument(bidsDb, { ...withItems, display });
+    const tbl = d.body?.kind === 'table' ? d.body : undefined;
+    const cols = tbl?.columns.map((c) => c.label) ?? [];
+    const lines = tbl?.sections.flat().filter((r) => r.kind === 'line') ?? [];
+    const ok =
+      JSON.stringify(cols) === JSON.stringify(expectedCols) &&
+      lines.length === withItems.items.length &&
+      lines.every((r) => r.cells.length === expectedCols.length && r.cells[0] !== undefined && r.cells[r.cells.length - 1] === null);
+    check(`bid package document (${label}): columns [${expectedCols.join(', ')}] and matching cell counts`, ok, `got [${cols.join(', ')}]`);
+  }
+}
 
 // Every kind of document is registered (documents/v1), and the lists show each document once,
 // with the status and amount its own rules give.

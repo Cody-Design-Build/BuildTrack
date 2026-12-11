@@ -66,14 +66,20 @@ export default {
         scope: z.string().optional().describe('The written scope of work'),
         items: z.array(z.object({ description: z.string(), quantity: z.number(), unit: z.string() })).optional(),
         budgetLineIds: z.array(z.string()).optional().describe('Budget lines to copy in as items'),
+        showQty: z.boolean().optional().describe('Show the Qty column on the Bid request document (default true)'),
+        showUnit: z.boolean().optional().describe('Show the Unit column on the Bid request document (default true)'),
       }),
       writes: true,
       run: async (ctx, a) => {
         findJob(ctx.db, a.jobId);
         if (a.costCodeId) checkCostCode(ctx.db, a.costCodeId);
         const id = uid('bp');
+        const display = a.showQty !== undefined || a.showUnit !== undefined
+          ? { quantities: a.showQty ?? true, unit: a.showUnit ?? true }
+          : undefined;
         let next = createPackage(ctx.db, a.jobId, id, {
           title: a.title, scope: a.scope ?? '', costCodeId: a.costCodeId ?? '', ...(a.due ? { due: a.due } : {}),
+          ...(display ? { display } : {}),
           items: (a.items ?? []).map((i) => ({ id: uid('bi'), ...i })),
         });
         if (a.budgetLineIds?.length) next = importItems(next, id, a.budgetLineIds);

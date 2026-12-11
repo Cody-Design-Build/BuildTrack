@@ -14,6 +14,14 @@ export interface BidItem {
   budgetLineId?: string; // where it was imported from, for reference only
 }
 
+/** Optional column visibility for the Bid request document's items table. Missing means both shown. */
+export interface BidPackageDisplay {
+  quantities: boolean;
+  unit: boolean;
+}
+
+export const DEFAULT_BID_DISPLAY: BidPackageDisplay = { quantities: true, unit: true };
+
 /**
  * A scope of work on a job sent to subcontractors for pricing, e.g. "Electrical — whole house".
  * Its cost code is what bids are compared against (the job's budgeted cost for that code) and
@@ -30,6 +38,7 @@ export interface BidPackage {
   scope: string; // the written scope of work subs read
   items: BidItem[];
   attachments: StoredFile[]; // plans, specs, photos
+  display?: BidPackageDisplay; // missing means DEFAULT_BID_DISPLAY
   created: string;
   updated: string;
   statusDates?: Partial<Record<BidPackageStatus, string>>;

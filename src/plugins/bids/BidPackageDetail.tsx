@@ -10,9 +10,9 @@ import { Button } from '@/components/ui/button';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, pct, fmtDate, todayYmd } from '../../model';
-import type { Bid, BidPackage, BidsDb } from './types';
+import { DEFAULT_BID_DISPLAY, type Bid, type BidPackage, type BidsDb } from './types';
 import {
-  BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, inviteEmail, isPackageOpen,
+  BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, editPackage, inviteEmail, isPackageOpen,
   markSent, packageLabel, packageSummary, removeBid, reopenPackage, unawardBid, vendorEmail,
 } from './bids';
 import type { Bill } from '../../core/money-out/types';
@@ -48,6 +48,11 @@ export default function BidPackageDetail() {
   const job = L.job.get(pkg.jobId);
   const s = packageSummary(db, pkg);
   const open = isPackageOpen(pkg);
+  const display = {
+    quantities: pkg.display?.quantities ?? DEFAULT_BID_DISPLAY.quantities,
+    unit: pkg.display?.unit ?? DEFAULT_BID_DISPLAY.unit,
+  };
+  const setDisplay = (patch: Partial<typeof display>) => update((d) => editPackage(d, pkg.id, () => ({ display: { ...display, ...patch } })));
   const sendAll = () => {
     const ids = s.bids.filter((b) => b.status === 'Invited' && !b.invited).map((b) => b.id);
     if (!ids.length) return;
@@ -86,6 +91,18 @@ export default function BidPackageDetail() {
       view={view}
       onView={setView}
       document={bidPackageDocument(db, pkg)}
+      documentOptions={
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={display.quantities} disabled={!open} onChange={(e) => setDisplay({ quantities: e.target.checked })} />
+            Show qty
+          </label>
+          <label className="inline-flex items-center gap-2">
+            <input type="checkbox" checked={display.unit} disabled={!open} onChange={(e) => setDisplay({ unit: e.target.checked })} />
+            Show unit
+          </label>
+        </div>
+      }
     >
       {view === 'bids' && <BidsView pkg={pkg} goScope={() => setView('scope')} />}
       {view === 'scope' && <ScopeView pkg={pkg} />}
