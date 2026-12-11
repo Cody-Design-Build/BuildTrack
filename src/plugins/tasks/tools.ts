@@ -15,7 +15,7 @@ import {
   whyNotProjectLink,
   type ProjectFields,
 } from './projects';
-import { buildTask, putTask, setTaskDone, visibleTasks, whyNotTask } from './tasks';
+import { buildTask, canChangeTaskPrivacy, putTask, setTaskDone, visibleTasks, whyNotTask } from './tasks';
 import base from './base';
 import { PROJECT_STATUSES, type Task, type TasksDb } from './types';
 
@@ -54,6 +54,7 @@ export default {
         const shapeTask = (t: Task) => ({
           ...t,
           ...(t.partyId ? { party: n.party(t.partyId) } : {}),
+          ...(t.createdBy ? { createdByName: ctx.db.team.find((m) => m.id === t.createdBy)?.name ?? t.createdBy } : {}),
           assigneeNames: t.assignees.map((id) => ctx.db.team.find((m) => m.id === id)?.name ?? id),
         });
         const projectTasks = visibleTasks(ctx.db.tasks, meOf(ctx.db)?.id).filter((t) => t.projectId === project.id);
@@ -209,10 +210,10 @@ export default {
       run: async (ctx, a) => {
         if (a.jobId) findJob(ctx.db, a.jobId);
         if (a.partyId) checkParty(ctx.db, a.partyId);
+        const me = meOf(ctx.db);
         let privateFor: string | undefined;
         let assignees = a.assigneeIds;
         if (a.private) {
-          const me = meOf(ctx.db);
           if (!me) throw new Error('Cannot create a private task because your signed-in account has no matching team member profile.');
           privateFor = me.id;
           assignees = [me.id];
@@ -228,6 +229,7 @@ export default {
           type: a.type,
           assignees,
           done: a.done,
+          ...(me ? { createdBy: me.id } : {}),
           ...(privateFor ? { privateFor } : {}),
         });
         refuseIf(whyNotTask(ctx.db, task));
@@ -235,7 +237,13 @@ export default {
         const saved = next.tasks.find((t) => t.id === task.id)!;
         await ctx.save(next);
         const project = saved.projectId ? next.projects.find((p) => p.id === saved.projectId) : undefined;
-        return { ...saved, job: names(next).job(saved.jobId), ...(project ? { project: project.name } : {}) };
+        const createdByName = saved.createdBy ? next.team.find((m) => m.id === saved.createdBy)?.name ?? saved.createdBy : '';
+        return {
+          ...saved,
+          job: names(next).job(saved.jobId),
+          ...(project ? { project: project.name } : {}),
+          ...(createdByName ? { createdByName } : {}),
+        };
       },
     }),
     defineTool({
@@ -261,11 +269,11 @@ export default {
         if (patch.jobId) findJob(ctx.db, patch.jobId);
         if (patch.partyId) checkParty(ctx.db, patch.partyId);
         let privatePatch: { privateFor?: string } = {};
-        if (patch.private === true) {
-          if (!me) throw new Error('Cannot make a task private because your signed-in account has no matching team member profile.');
-          privatePatch = { privateFor: me.id };
-        } else if (patch.private === false) {
-          privatePatch = { privateFor: '' };
+        if (patch.private !== undefined) {
+          if (!canChangeTaskPrivacy(existing, me?.id)) {
+            throw new Error("Only the task's creator can change its privacy setting.");
+          }
+          privatePatch = patch.private ? { privateFor: me!.id } : { privateFor: '' };
         }
         const willBePrivate = patch.private === true || (patch.private === undefined && Boolean(existing.privateFor));
         if (!willBePrivate) {
@@ -290,7 +298,13 @@ export default {
         const saved = nextDb.tasks.find((t) => t.id === nextTask.id)!;
         await ctx.save(nextDb);
         const project = saved.projectId ? nextDb.projects.find((p) => p.id === saved.projectId) : undefined;
-        return { ...saved, job: names(nextDb).job(saved.jobId), ...(project ? { project: project.name } : {}) };
+        const createdByName = saved.createdBy ? nextDb.team.find((m) => m.id === saved.createdBy)?.name ?? saved.createdBy : '';
+        return {
+          ...saved,
+          job: names(nextDb).job(saved.jobId),
+          ...(project ? { project: project.name } : {}),
+          ...(createdByName ? { createdByName } : {}),
+        };
       },
     }),
     defineTool({

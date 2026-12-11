@@ -25,7 +25,7 @@ import {
   whyNotProject,
   whyNotProjectLink,
 } from '../src/plugins/tasks/projects';
-import { buildTask, deleteTask, putTask, setTaskDone, visibleTasks, whyNotTask } from '../src/plugins/tasks/tasks';
+import { buildTask, canChangeTaskPrivacy, deleteTask, putTask, setTaskDone, visibleTasks, whyNotTask } from '../src/plugins/tasks/tasks';
 import type { Project, TasksDb } from '../src/plugins/tasks/types';
 
 let failed = 0;
@@ -423,6 +423,10 @@ const seedDb = () => seed() as TasksDb;
 
   const projRes = await call(userA, 'create_project', { name: 'Privacy Test Project', jobId: 'j6', status: 'Active', ownerId: 'u1' });
   const sharedTaskRes = await call(userA, 'create_task', { name: 'Shared Framing Check', projectId: projRes.data.id, assigneeIds: ['u1', 'u2'] });
+  check('MCP create_task stamps createdBy and returns createdByName',
+    !sharedTaskRes.error &&
+    sharedTaskRes.data?.createdBy === 'u1' &&
+    sharedTaskRes.data?.createdByName === 'Dana Cole');
   const baseCountB = (await call(userB, 'company_overview')).data.records.tasks as number;
 
   const privRes = await call(userA, 'create_task', {
@@ -431,8 +435,10 @@ const seedDb = () => seed() as TasksDb;
     assigneeIds: ['u2'],
     private: true,
   });
-  check('MCP create_task with private=true sets privateFor and assigns only to owner',
+  check('MCP create_task with private=true sets createdBy, privateFor, createdByName, and assigns only to owner',
     !privRes.error &&
+    privRes.data?.createdBy === 'u1' &&
+    privRes.data?.createdByName === 'Dana Cole' &&
     privRes.data?.privateFor === 'u1' &&
     Array.isArray(privRes.data?.assignees) &&
     privRes.data.assignees.length === 1 &&
@@ -486,7 +492,48 @@ const seedDb = () => seed() as TasksDb;
   const shareA = await call(userA, 'update_task', { taskId: privId, private: false, assigneeIds: ['u1', 'u2'] });
   const getBAfterShare = await call(userB, 'get_record', { collection: 'tasks', id: privId });
   check('MCP User A toggling private=false makes task visible to User B',
-    !shareA.error && !shareA.data?.privateFor && !getBAfterShare.error && getBAfterShare.data?.id === privId);
+    !shareA.error && !shareA.data?.privateFor && shareA.data?.createdByName === 'Dana Cole' && !getBAfterShare.error && getBAfterShare.data?.id === privId);
+
+  // Creator-only privacy & createdBy immutability (unit + MCP)
+  const createdByA = buildTask({ name: 'Creator test', createdBy: 'u1', assignees: ['u1', 'u2'] });
+  const editedByBAttempt = buildTask({ name: 'Creator test edited', createdBy: 'u2' }, createdByA);
+  check('buildTask keeps createdBy immutable once set',
+    createdByA.createdBy === 'u1' && editedByBAttempt.createdBy === 'u1');
+
+  check('canChangeTaskPrivacy enforces creator-only and safe legacy rules',
+    !canChangeTaskPrivacy(undefined, undefined) &&
+    canChangeTaskPrivacy(undefined, 'u1') &&
+    canChangeTaskPrivacy(createdByA, 'u1') &&
+    !canChangeTaskPrivacy(createdByA, 'u2') &&
+    !canChangeTaskPrivacy({ createdBy: undefined, privateFor: undefined }, 'u1') &&
+    canChangeTaskPrivacy({ createdBy: undefined, privateFor: 'u1' }, 'u1') &&
+    !canChangeTaskPrivacy({ createdBy: undefined, privateFor: 'u1' }, 'u2'));
+
+  check('whyNotTask rejects unknown createdBy',
+    whyNotTask(db, { name: 'Bad creator', partyId: '', jobId: '', createdBy: 'u999' }).includes('no team member'));
+  check('whyNotTask rejects privateFor !== createdBy when createdBy is set',
+    whyNotTask(db, { name: 'Hijack privacy', partyId: '', jobId: '', createdBy: 'u1', privateFor: 'u2' }).includes("Only the task's creator"));
+  check('whyNotTask allows privateFor === createdBy',
+    whyNotTask(db, { name: 'Owner private', partyId: '', jobId: '', createdBy: 'u1', privateFor: 'u1' }) === '');
+
+  // MCP User B cannot privatize User A's shared task, but can still update normal fields
+  const sharedId = sharedTaskRes.data.id as string;
+  const hijackB = await call(userB, 'update_task', { taskId: sharedId, private: true });
+  check('MCP update_task as User B refuses private=true on User A shared task',
+    hijackB.error.includes("Only the task's creator can change its privacy setting."));
+
+  const normalUpdateB = await call(userB, 'update_task', { taskId: sharedId, due: '2026-12-20', done: true });
+  check('MCP update_task as User B still updates normal fields and preserves createdBy/createdByName',
+    !normalUpdateB.error &&
+    normalUpdateB.data?.due === '2026-12-20' &&
+    normalUpdateB.data?.done === true &&
+    normalUpdateB.data?.createdBy === 'u1' &&
+    normalUpdateB.data?.createdByName === 'Dana Cole');
+
+  const projOverAfter = await call(userA, 'project_overview', { projectId: projRes.data.id });
+  const shapedShared = projOverAfter.data.completedTasks.find((t: { id: string }) => t.id === sharedId);
+  check('MCP project_overview includes createdByName on shaped tasks',
+    shapedShared?.createdBy === 'u1' && shapedShared?.createdByName === 'Dana Cole');
 }
 
 if (failed) {

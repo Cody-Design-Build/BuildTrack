@@ -176,36 +176,44 @@ function ProjectDetail({ project }: { project: Project }) {
             }
           >
             {projectTasks.length === 0 && <Empty>No tasks on this project yet.</Empty>}
-            {projectTasks.map((t) => (
-              <Row key={t.id} className="flex-wrap gap-y-1">
-                <input
-                  type="checkbox"
-                  checked={t.done}
-                  aria-label={t.done ? `Mark ${t.name} not done` : `Mark ${t.name} done`}
-                  onChange={() => update((d) => setTaskDone(d, t.id, !t.done))}
-                />
-                <button
-                  type="button"
-                  className={
-                    'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
-                    (t.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
-                  }
-                  onClick={() => setEditingTask(t)}
-                >
-                  {t.privateFor && <PrivateTaskLock />}
-                  <span className="truncate">{t.name}</span>
-                </button>
-                {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}
-                {t.assignees.length > 0 && (
-                  <span className="inline-flex shrink-0 items-center -space-x-1">
-                    {t.assignees.map((a) => {
-                      const m = L.team.get(a);
-                      return m ? <Avatar key={a} text={m.initials} color={m.color} size={22} title={m.name} /> : null;
-                    })}
-                  </span>
-                )}
-              </Row>
-            ))}
+            {projectTasks.map((t) => {
+              const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
+              return (
+                <Row key={t.id} className="flex-wrap gap-y-1">
+                  <input
+                    type="checkbox"
+                    checked={t.done}
+                    aria-label={t.done ? `Mark ${t.name} not done` : `Mark ${t.name} done`}
+                    onChange={() => update((d) => setTaskDone(d, t.id, !t.done))}
+                  />
+                  <button
+                    type="button"
+                    className={
+                      'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
+                      (t.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
+                    }
+                    onClick={() => setEditingTask(t)}
+                  >
+                    {t.privateFor && <PrivateTaskLock />}
+                    <span className="truncate">{t.name}</span>
+                  </button>
+                  {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}
+                  {creator && (
+                    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" title={`Created by ${creator.name}`}>
+                      by {creator.name.split(/\s+/)[0]}
+                    </span>
+                  )}
+                  {t.assignees.length > 0 && (
+                    <span className="inline-flex shrink-0 items-center -space-x-1">
+                      {t.assignees.map((a) => {
+                        const m = L.team.get(a);
+                        return m ? <Avatar key={a} text={m.initials} color={m.color} size={22} title={m.name} /> : null;
+                      })}
+                    </span>
+                  )}
+                </Row>
+              );
+            })}
           </Section>
 
           <Section title="Contacts" count={links.length}>

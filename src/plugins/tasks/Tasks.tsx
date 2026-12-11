@@ -107,7 +107,8 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     if (view === 'done' && !t.done) return false;
     if (!needle) return true;
     const project = t.projectId ? projectById.get(t.projectId) : undefined;
-    return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type].join(' ').toLowerCase().includes(needle);
+    const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
+    return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type, creator?.name].join(' ').toLowerCase().includes(needle);
   });
   if (sort === 'due') rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const icsDownload = () => downloadIcs('tasks.ics', tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
@@ -160,7 +161,21 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
           className="btn icon-only tb-wide"
           title="Export to spreadsheet"
           aria-label="Export"
-          onClick={() => downloadCsv('tasks.csv', [['Name', 'With', 'Job', 'Project', 'Due', 'Type', 'Done'], ...rows.map((t) => [t.name, L.party.get(t.partyId)?.name ?? '', L.job.get(t.jobId)?.name ?? '', (t.projectId ? projectById.get(t.projectId)?.name : '') ?? '', t.due, t.type, t.done ? 'yes' : 'no'])])}
+          onClick={() =>
+            downloadCsv('tasks.csv', [
+              ['Name', 'With', 'Job', 'Project', 'Due', 'Type', 'Created by', 'Done'],
+              ...rows.map((t) => [
+                t.name,
+                L.party.get(t.partyId)?.name ?? '',
+                L.job.get(t.jobId)?.name ?? '',
+                (t.projectId ? projectById.get(t.projectId)?.name : '') ?? '',
+                t.due,
+                t.type,
+                (t.createdBy ? L.team.get(t.createdBy)?.name : '') ?? '',
+                t.done ? 'yes' : 'no',
+              ]),
+            ])
+          }
         >
           <Upload size={14} />
         </button>
@@ -176,6 +191,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
             <col style={{ width: 150 }} />
             <col style={{ width: 200 }} />
             <col style={{ width: 150 }} />
+            <col style={{ width: 140 }} />
             <col style={{ width: 125 }} />
           </colgroup>
           <thead>
@@ -187,6 +203,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               <th>Job</th>
               <th>Due</th>
               <th>Type</th>
+              <th>Created by</th>
               <th className="center">Assignees</th>
             </tr>
           </thead>
@@ -195,6 +212,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               const who = L.party.get(t.partyId);
               const job = L.job.get(t.jobId);
               const project = t.projectId ? projectById.get(t.projectId) : undefined;
+              const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
               return (
                 <tr key={t.id} className={t.done ? 'done' : ''}>
                   <td className="center">
@@ -232,6 +250,14 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                     <input className="cell-input" type="date" value={t.due} onChange={(e) => setField(t.id, { due: e.target.value })} aria-label="Due date" />
                   </td>
                   <td>{t.type && <span className="type-pill tint" style={tint(typeColor(allTypes, t.type))}>{t.type}</span>}</td>
+                  <td className="ellipsis">
+                    {creator && (
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={`Created by ${creator.name}`}>
+                        <Avatar text={creator.initials} color={creator.color} size={20} title={creator.name} />
+                        <span className="truncate">{creator.name.split(/\s+/)[0]}</span>
+                      </span>
+                    )}
+                  </td>
                   <td className="center">
                     <span className="assignees">
                       {t.assignees.map((a) => {
@@ -244,7 +270,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               );
             })}
             <tr className="filler">
-              <td colSpan={8} />
+              <td colSpan={9} />
             </tr>
           </tbody>
         </table>

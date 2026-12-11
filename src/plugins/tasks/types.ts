@@ -33,6 +33,7 @@ export interface Task {
   type: string;
   assignees: string[];
   done: boolean;
+  createdBy?: string; // team member id of who created the task
   privateFor?: string; // team member id when private; omitted when shared
 }
 

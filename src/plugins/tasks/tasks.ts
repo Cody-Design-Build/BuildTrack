@@ -9,9 +9,23 @@ export type TaskFields = Pick<Task, 'name'> & Partial<Omit<Task, 'id' | 'name'>>
 export const visibleTasks = (tasks: readonly Task[], meId?: string): Task[] =>
   tasks.filter((t) => isVisibleToMe(t, meId));
 
+/** Whether `meId` is allowed to toggle privacy on `task` (or on a new task when `task` is omitted). */
+export function canChangeTaskPrivacy(
+  task: Pick<Task, 'createdBy' | 'privateFor'> | undefined,
+  meId?: string,
+): boolean {
+  const me = meId?.trim();
+  if (!me) return false;
+  if (!task) return true;
+  const creator = task.createdBy?.trim();
+  if (creator) return creator === me;
+  return Boolean(task.privateFor?.trim() && task.privateFor.trim() === me);
+}
+
 /** A new task (`task` left out) or `task` with these changes, tidied. */
 export function buildTask(f: TaskFields, task?: Task): Task {
   const projectId = (f.projectId ?? task?.projectId ?? '').trim();
+  const createdBy = task?.createdBy?.trim() || f.createdBy?.trim() || '';
   const privateFor = ('privateFor' in f ? f.privateFor ?? '' : task?.privateFor ?? '').trim();
   const assignees = privateFor ? [privateFor] : (f.assignees ?? task?.assignees ?? []);
   return {
@@ -24,6 +38,7 @@ export function buildTask(f: TaskFields, task?: Task): Task {
     type: (f.type ?? task?.type ?? '').trim(),
     assignees,
     done: f.done ?? task?.done ?? false,
+    ...(createdBy ? { createdBy } : {}),
     ...(privateFor ? { privateFor } : {}),
   };
 }
@@ -31,12 +46,15 @@ export function buildTask(f: TaskFields, task?: Task): Task {
 /** Why this task can't be saved ('' when allowed). */
 export function whyNotTask(
   d: Db,
-  t: Pick<Task, 'name' | 'projectId' | 'jobId' | 'partyId' | 'privateFor'>,
+  t: Pick<Task, 'name' | 'projectId' | 'jobId' | 'partyId' | 'createdBy' | 'privateFor'>,
 ): string {
   if (!t.name.trim()) return 'A task needs a name.';
   if (t.projectId && !d.projects.some((p) => p.id === t.projectId)) return `There's no project ${t.projectId}.`;
+  const creator = t.createdBy?.trim();
+  if (creator && !d.team.some((m) => m.id === creator)) return `There's no team member ${creator}.`;
   const owner = t.privateFor?.trim();
   if (owner && !d.team.some((m) => m.id === owner)) return `There's no team member ${owner}.`;
+  if (owner && creator && owner !== creator) return "Only the task's creator can mark it private.";
   return '';
 }
 

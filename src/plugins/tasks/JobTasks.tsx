@@ -21,6 +21,7 @@ import type { Task, TasksDb } from './types';
 function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void }) {
   const { update } = useStoreOf<TasksDb>();
   const L = useLookups();
+  const creator = task.createdBy ? L.team.get(task.createdBy) : undefined;
   return (
     <Row className="flex-wrap gap-y-1">
       <input
@@ -42,6 +43,11 @@ function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void })
       </button>
       {task.type && <span className="hidden text-xs text-muted-foreground sm:inline">{task.type}</span>}
       {task.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(task.due)}</span>}
+      {creator && (
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" title={`Created by ${creator.name}`}>
+          by {creator.name.split(/\s+/)[0]}
+        </span>
+      )}
       {task.assignees.length > 0 && (
         <span className="inline-flex shrink-0 items-center -space-x-1">
           {task.assignees.map((a) => {
