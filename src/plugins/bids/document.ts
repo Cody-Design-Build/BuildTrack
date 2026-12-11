@@ -1,14 +1,22 @@
 // A bid package as subs see it: the scope, the items to price (never our budget numbers), the
 // files that come with it and when bids are due. Printed or saved as a PDF to attach to the email.
 import { meOf } from '../../model';
-import { companyOf, longDate, projectOf, type DocumentModel } from '../../core/documents/model';
-import type { BidPackage, BidsDb } from './types';
+import { companyOf, longDate, projectOf, type DocCell, type DocColumn, type DocumentModel } from '../../core/documents/model';
+import { DEFAULT_BID_DISPLAY, type BidPackage, type BidsDb } from './types';
 import { packageLabel } from './bids';
 
 export function bidPackageDocument(db: BidsDb, pkg: BidPackage): DocumentModel {
   const code = db.costCodes.find((c) => c.id === pkg.costCodeId);
   const me = meOf(db);
   const issued = pkg.statusDates?.['Out for bid'] ?? pkg.updated;
+  const showQty = pkg.display?.quantities ?? DEFAULT_BID_DISPLAY.quantities;
+  const showUnit = pkg.display?.unit ?? DEFAULT_BID_DISPLAY.unit;
+  const columns: DocColumn[] = [
+    { label: 'Item', type: 'text' },
+    ...(showQty ? [{ label: 'Qty', type: 'quantity' as const }] : []),
+    ...(showUnit ? [{ label: 'Unit', type: 'note' as const }] : []),
+    { label: 'Your price', type: 'blank' },
+  ];
   return {
     kind: 'bid-package',
     name: packageLabel(pkg),
@@ -29,14 +37,17 @@ export function bidPackageDocument(db: BidsDb, pkg: BidPackage): DocumentModel {
     body: pkg.items.length
       ? {
           kind: 'table',
-          columns: [
-            { label: 'Item', type: 'text' },
-            { label: 'Qty', type: 'quantity' },
-            { label: 'Unit', type: 'note' },
-            { label: 'Your price', type: 'blank' },
-          ],
+          columns,
           sections: [[
-            ...pkg.items.map((i) => ({ kind: 'line' as const, cells: [i.description, i.unit === 'lump' ? '' : String(i.quantity), i.unit === 'lump' ? 'Lump sum' : i.unit, null] })),
+            ...pkg.items.map((i) => {
+              const cells: DocCell[] = [
+                i.description,
+                ...(showQty ? [i.unit === 'lump' ? '' : String(i.quantity)] : []),
+                ...(showUnit ? [i.unit === 'lump' ? 'Lump sum' : i.unit] : []),
+                null,
+              ];
+              return { kind: 'line' as const, cells };
+            }),
             { kind: 'total', label: 'Total bid', cells: [null] },
           ]],
         }
