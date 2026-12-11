@@ -5,10 +5,11 @@ import { Link, useLocation, useNavigate, useNavigationType } from 'react-router-
 import { ArrowLeft } from 'lucide-react';
 import { useLookups } from './lookups';
 import { useStore } from './store';
-import { jobHref, normalizeJobTab } from './urls';
+import { jobHref, normalizeJobTab, projectHref } from './urls';
+import { projectRefs } from './plugins/registry';
 import { cn } from '@/lib/utils';
 
-export { jobHref, normalizeJobTab };
+export { jobHref, normalizeJobTab, projectHref };
 
 // ── In-app navigation trail ────────────────────────────────────────────────────────────────
 
@@ -94,6 +95,7 @@ const JOB_TAB_LABELS: Record<string, string> = {
   bids: 'Bids',
   bills: 'Bills',
   schedule: 'Schedule',
+  tasks: 'Tasks',
   documents: 'Documents',
 };
 
@@ -102,6 +104,7 @@ function labelForLocation(
   lookup: {
     jobName: (id: string) => string | undefined;
     partyName: (id: string) => string | undefined;
+    projectName: (id: string) => string | undefined;
     budgetName: (id: string) => string | undefined;
     invoiceName: (id: string) => string | undefined;
     billName: (id: string) => string | undefined;
@@ -144,6 +147,10 @@ function labelForLocation(
     const view = sp.get('view');
     return view === 'packets' || view === 'packages' ? 'Documents · Packets' : view === 'attached' ? 'Documents · Signed & Attached' : 'Documents';
   }
+  if (p === '/tasks' || p === '/to-dos') return sp.get('tab') === 'projects' ? 'Tasks · Projects' : 'Tasks';
+  if (p === '/projects') return 'Projects';
+  const projectMatch = p.match(/^\/projects\/([^/]+)$/);
+  if (projectMatch) return lookup.projectName(decodeURIComponent(projectMatch[1])) ?? 'Project';
   if (p === '/schedule') return 'Schedule';
   if (p === '/reports') return 'Reports';
   if (p === '/changes') return 'Changes';
@@ -177,6 +184,7 @@ export function useBack(fallback: { to: string; label: string }) {
     const label = labelForLocation(prev, {
       jobName: (id) => L.job.get(id)?.name,
       partyName: (id) => L.party.get(id)?.name,
+      projectName: (id) => projectRefs(db).find((x) => x.id === id)?.name,
       budgetName: (id) => {
         const b = db.budgets.find((x) => x.id === id);
         return b ? `${b.kind} ${b.number}` : undefined;

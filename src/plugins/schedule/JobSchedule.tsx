@@ -5,12 +5,15 @@ import { Plus } from 'lucide-react';
 import { useStoreOf } from '../../store';
 import type { Job } from '../../data';
 import type { ScheduleEntry, ScheduleDb } from './types';
-import { ScheduleEntryForm, ScheduleTable } from './Schedule';
+import { ScheduleEntryForm, ScheduleTable, scheduledProjectItems } from './Schedule';
 
 export function JobSchedule({ job }: { job: Job }) {
   const { db } = useStoreOf<ScheduleDb>();
   const [editing, setEditing] = useState<ScheduleEntry | 'new' | null>(null);
-  const entries = db.scheduleEntries.filter((t) => t.jobId === job.id).sort((a, b) => a.start.localeCompare(b.start));
+  const entries = [
+    ...db.scheduleEntries.filter((t) => t.jobId === job.id),
+    ...scheduledProjectItems(db).filter((t) => t.jobId === job.id),
+  ].sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
   return (
     <div>
       <div className="toolbar j-tab-bar">
