@@ -6,6 +6,11 @@ export function jobHref(id: string, tab?: string): string {
   return tab && tab !== 'overview' ? `${base}/${encodeURIComponent(tab)}` : base;
 }
 
+/** Real address for a project. */
+export function projectHref(id: string): string {
+  return `/projects/${encodeURIComponent(id)}`;
+}
+
 /** Real address for a person or company in Contacts. */
 export function contactHref(kind: 'person' | 'account', id: string): string {
   return kind === 'person'

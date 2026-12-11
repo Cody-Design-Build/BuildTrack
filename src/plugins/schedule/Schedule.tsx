@@ -1,16 +1,38 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Calendar, SquarePen, Eye, ChevronDown, ChevronRight, Search, Maximize, ZoomIn, ZoomOut, Upload, Check, Square, Settings, ChartNoAxesGantt, Link2, Maximize2, Minimize2 } from 'lucide-react';
+import { Plus, Calendar, SquarePen, Eye, ChevronDown, ChevronRight, Search, Maximize, ZoomIn, ZoomOut, Upload, Check, Square, Settings, ChartNoAxesGantt, Link2, Maximize2, Minimize2, FolderKanban } from 'lucide-react';
 import { EditTools } from '../../components/EditTools';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
+import type { Db } from '../../data';
 import { uid } from '../../model';
 import { jobHref } from '../../urls';
+import { projectRefs } from '../registry';
 import type { ScheduleEntry, ScheduleDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
+
+export interface ScheduleItem extends ScheduleEntry {
+  projectHref?: string;
+}
+
+export function scheduledProjectItems(db: Db): ScheduleItem[] {
+  const jobIds = new Set(db.jobs.map((j) => j.id));
+  return projectRefs(db)
+    .filter((p) => p.jobId && jobIds.has(p.jobId) && p.startDate && p.endDate)
+    .map((p) => ({
+      id: `project:${p.id}`,
+      jobId: p.jobId!,
+      name: p.name,
+      start: p.startDate!,
+      end: p.endDate!,
+      crewIds: p.ownerId ? [p.ownerId] : [],
+      progress: p.progress ?? 0,
+      projectHref: p.href ?? `/projects/${encodeURIComponent(p.id)}`,
+    }));
+}
 
 const DAY = 86400000;
 const parse = (s: string) => new Date(s + 'T00:00:00Z').getTime();
@@ -19,7 +41,7 @@ const crewNames = (entry: ScheduleEntry, team: Lookups['team']) =>
   entry.crewIds.map((id) => team.get(id)?.name).filter(Boolean).join(', ');
 
 export function ScheduleTable({ entries, showJob = false, onEdit }: {
-  entries: ScheduleEntry[];
+  entries: ScheduleItem[];
   showJob?: boolean;
   onEdit: (entry: ScheduleEntry) => void;
 }) {
@@ -40,7 +62,17 @@ export function ScheduleTable({ entries, showJob = false, onEdit }: {
         <tbody>
           {entries.map((entry) => (
             <tr key={entry.id}>
-              <td><button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button></td>
+              <td>
+                {entry.projectHref ? (
+                  <Link to={entry.projectHref} className="inline-flex items-center gap-1.5 text-left hover:underline">
+                    <FolderKanban size={13} className="shrink-0 text-muted-foreground" />
+                    <span>{entry.name}</span>
+                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Project</span>
+                  </Link>
+                ) : (
+                  <button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button>
+                )}
+              </td>
               {showJob && <td><Link to={jobHref(entry.jobId, 'schedule')}>{job.get(entry.jobId)?.name}</Link></td>}
               <td className="whitespace-nowrap">{entry.start || '—'}</td>
               <td className="whitespace-nowrap">{entry.end || '—'}</td>
@@ -142,16 +174,17 @@ export default function Schedule() {
   const [creating, setCreating] = useState(false);
 
   const needle = q.trim().toLowerCase();
-  const entriesByJob = new Map<string, ScheduleEntry[]>();
-  for (const entry of db.scheduleEntries) {
+  const combined: ScheduleItem[] = [...db.scheduleEntries, ...scheduledProjectItems(db)];
+  const entriesByJob = new Map<string, ScheduleItem[]>();
+  for (const entry of combined) {
     const job = L.job.get(entry.jobId);
     if (!job || (crewId && !entry.crewIds.includes(crewId))) continue;
-    if (needle && ![job.name, L.customerName(job.id), entry.name, crewNames(entry, L.team)].some((value) => value.toLowerCase().includes(needle))) continue;
+    if (needle && ![job.name, L.customerName(job.id), entry.name, crewNames(entry, L.team), entry.projectHref ? 'project' : ''].some((value) => value.toLowerCase().includes(needle))) continue;
     const entries = entriesByJob.get(job.id) ?? [];
     entries.push(entry);
     entriesByJob.set(job.id, entries);
   }
-  for (const entries of entriesByJob.values()) entries.sort((a, b) => a.start.localeCompare(b.start));
+  for (const entries of entriesByJob.values()) entries.sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
   const jobs = db.jobs.filter((job) => entriesByJob.has(job.id));
   const jobEntries = (id: string) => entriesByJob.get(id) ?? [];
   const allEntries = jobs.flatMap((job) => jobEntries(job.id));
@@ -176,7 +209,7 @@ export default function Schedule() {
     setOpen({});
     setMenu(false);
   };
-  const calendarDownload = () => downloadIcs('schedule.ics', db.scheduleEntries.filter(hasDates).map((entry) => ({
+  const calendarDownload = () => downloadIcs('schedule.ics', combined.filter(hasDates).map((entry) => ({
     title: [L.job.get(entry.jobId)?.name, entry.name].filter(Boolean).join(': '), date: entry.start, end: entry.end,
   })));
   const exportSchedule = () => {
@@ -276,6 +309,7 @@ export default function Schedule() {
           </div>
           {jobs.map((j) => {
             const ts = jobEntries(j.id);
+            const editable = ts.filter((entry) => !entry.projectHref);
             const expanded = isOpen(j.id);
             return (
               <div key={j.id}>
@@ -300,9 +334,10 @@ export default function Schedule() {
                     <input
                       type="checkbox"
                       aria-label="Mark visible schedule entries complete"
-                      checked={ts.every((t) => t.progress === 100)}
+                      disabled={editable.length === 0}
+                      checked={ts.length > 0 && ts.every((t) => t.progress === 100)}
                       onChange={(e) => {
-                        const ids = new Set(ts.map((entry) => entry.id));
+                        const ids = new Set(editable.map((entry) => entry.id));
                         const progress = e.target.checked ? 100 : 0;
                         update((d) => ({ ...d, scheduleEntries: d.scheduleEntries.map((entry) => ids.has(entry.id) ? { ...entry, progress } : entry) }));
                       }}
@@ -313,7 +348,22 @@ export default function Schedule() {
                   ts.map((t) => (
                     <div className="g-row g-task" key={t.id}>
                       <span className="g-cb" />
-                      <button type="button" className="g-name task text-left" onClick={() => setEditing(t)} title={crewNames(t, L.team) || 'Unassigned'}>{t.name}</button>
+                      <button
+                        type="button"
+                        className="g-name task text-left"
+                        onClick={() => (t.projectHref ? go(t.projectHref) : setEditing(t))}
+                        title={t.projectHref ? `Project · ${crewNames(t, L.team) || 'Unassigned'}` : crewNames(t, L.team) || 'Unassigned'}
+                      >
+                        {t.projectHref ? (
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <FolderKanban size={12} className="shrink-0 text-muted-foreground" />
+                            <span className="truncate">{t.name}</span>
+                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">Project</span>
+                          </span>
+                        ) : (
+                          t.name
+                        )}
+                      </button>
                       <span className="g-pct">{t.progress}%</span>
                       <span className="g-done">{t.progress === 100 ? <Check size={12} /> : null}</span>
                     </div>
@@ -356,10 +406,18 @@ export default function Schedule() {
                   {isOpen(j.id) &&
                     ts.map((t) => (
                       <div className="g-brow g-task-b" key={t.id}>
-                        {hasDates(t) && <button type="button" className="g-bar" style={{ left: x(t.start), width: w(t.start, t.end) }} onClick={() => setEditing(t)} title={`${t.name} (${t.progress}%)`}>
-                          <span className="g-prog" style={{ width: `${t.progress}%` }} />
-                          <span className="g-bar-label">{t.name}</span>
-                        </button>}
+                        {hasDates(t) && (
+                          <button
+                            type="button"
+                            className="g-bar"
+                            style={{ left: x(t.start), width: w(t.start, t.end) }}
+                            onClick={() => (t.projectHref ? go(t.projectHref) : setEditing(t))}
+                            title={`${t.projectHref ? 'Project: ' : ''}${t.name} (${t.progress}%)`}
+                          >
+                            <span className="g-prog" style={{ width: `${t.progress}%` }} />
+                            <span className="g-bar-label">{t.projectHref ? `Project · ${t.name}` : t.name}</span>
+                          </button>
+                        )}
                       </div>
                     ))}
                 </div>

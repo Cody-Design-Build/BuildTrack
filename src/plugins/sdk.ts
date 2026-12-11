@@ -219,13 +219,18 @@ export interface FileUse {
 
 /**
  * Contract projectRefs/v1: a lightweight reference to a project, so other plugins can link
- * records to a project without importing the Tasks plugin's files.
+ * records to a project or show scheduled projects without importing the Tasks plugin's files.
  */
 export interface ProjectRef {
   id: string;
   name: string;
   jobId?: string;
   status: string;
+  startDate?: string;
+  endDate?: string;
+  ownerId?: string;
+  progress?: number;
+  href?: string;
 }
 
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
