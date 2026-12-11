@@ -15,13 +15,14 @@ import { tint } from '../../colors';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card';
 import { ProjectForm, ProjectStatusDot, isClosedProject } from './ProjectForm';
-import { TaskForm } from './TaskForm';
+import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { visibleTasks } from './tasks';
 import type { Project, TasksDb } from './types';
 
 function useMyOpenTasks() {
   const { db } = useStoreOf<TasksDb>();
   const me = meOf(db);
-  return db.tasks.filter((t) => !t.done && !!me && t.assignees.includes(me.id));
+  return visibleTasks(db.tasks, me?.id).filter((t) => !t.done && !!me && t.assignees.includes(me.id));
 }
 
 export function JobTaskButton({ job }: { job: Job }) {
@@ -37,7 +38,7 @@ export function JobTaskButton({ job }: { job: Job }) {
 
 export function JobOpenTasks({ job, go }: { job: Job; go: (tab: string) => void }) {
   const { db } = useStoreOf<TasksDb>();
-  const tasks = db.tasks.filter((x) => x.jobId === job.id && !x.done);
+  const tasks = visibleTasks(db.tasks, meOf(db)?.id).filter((x) => x.jobId === job.id && !x.done);
   return (
     <section className="card">
       <div className="card-head">
@@ -47,7 +48,13 @@ export function JobOpenTasks({ job, go }: { job: Job; go: (tab: string) => void 
       <div className="card-body">
         {tasks.length === 0 && <div className="wt-empty">Nothing open</div>}
         {tasks.map((x) => (
-          <Link key={x.id} to={`/tasks?id=${encodeURIComponent(x.id)}`} className="list-row"><span className="grow">{x.name}</span><span className="muted">{x.due}</span></Link>
+          <Link key={x.id} to={`/tasks?id=${encodeURIComponent(x.id)}`} className="list-row">
+            <span className="grow inline-flex min-w-0 items-center gap-1.5">
+              {x.privateFor && <PrivateTaskLock />}
+              <span className="truncate">{x.name}</span>
+            </span>
+            <span className="muted">{x.due}</span>
+          </Link>
         ))}
       </div>
     </section>
@@ -115,14 +122,17 @@ export function PartyProjects({ partyId }: { partyId: string }) {
 export function PartyOpenTasks({ partyId }: { partyId: string }) {
   const { db } = useStoreOf<TasksDb>();
   const [adding, setAdding] = useState(false);
-  const tasks = db.tasks.filter((t) => t.partyId === partyId && !t.done);
+  const tasks = visibleTasks(db.tasks, meOf(db)?.id).filter((t) => t.partyId === partyId && !t.done);
   return (
     <>
       <Section title="Open tasks" count={tasks.length} action={<Button size="sm" variant="ghost" onClick={() => setAdding(true)}><Plus /> Add</Button>}>
         {tasks.length === 0 && <Empty>Nothing open</Empty>}
         {tasks.map((t) => (
           <Row key={t.id}>
-            <Link to={`/tasks?id=${encodeURIComponent(t.id)}`} className="line-clamp-2 text-sm text-foreground hover:text-primary">{t.name}</Link>
+            <Link to={`/tasks?id=${encodeURIComponent(t.id)}`} className="inline-flex min-w-0 items-center gap-1.5 text-sm text-foreground hover:text-primary">
+              {t.privateFor && <PrivateTaskLock />}
+              <span className="line-clamp-2">{t.name}</span>
+            </Link>
             <span className="ml-auto shrink-0 text-xs text-muted-foreground">{t.due}</span>
           </Row>
         ))}
@@ -164,7 +174,10 @@ export function MyOpenTasks() {
               <Hammer className="size-4" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">{t.name}</span>
+              <span className="inline-flex max-w-full items-center gap-1.5 text-sm font-medium leading-snug text-foreground">
+                {t.privateFor && <PrivateTaskLock />}
+                <span className="line-clamp-2">{t.name}</span>
+              </span>
               <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                 {t.jobId ? L.job.get(t.jobId)?.name ?? '' : t.partyId ? L.party.get(t.partyId)?.name ?? '' : 'Task'}
                 {t.due ? ` · due ${t.due}` : ''}

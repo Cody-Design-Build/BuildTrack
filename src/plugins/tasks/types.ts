@@ -33,6 +33,7 @@ export interface Task {
   type: string;
   assignees: string[];
   done: boolean;
+  privateFor?: string; // team member id when private; omitted when shared
 }
 
 /** Core's lists plus Tasks' own, which only this plugin can name. */

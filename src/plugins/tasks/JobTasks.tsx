@@ -7,15 +7,15 @@ import { Avatar } from '../../components/Layout';
 import { Pill } from '../../components/Status';
 import type { Job } from '../../data';
 import { useLookups } from '../../lookups';
-import { fmtDate } from '../../model';
+import { fmtDate, meOf } from '../../model';
 import { useStoreOf } from '../../store';
 import { projectHref } from '../../urls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ProjectForm, formatProjectDates, isClosedProject, projectStatusColor } from './ProjectForm';
-import { TaskForm } from './TaskForm';
-import { setTaskDone } from './tasks';
+import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { setTaskDone, visibleTasks } from './tasks';
 import type { Task, TasksDb } from './types';
 
 function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void }) {
@@ -32,12 +32,13 @@ function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void })
       <button
         type="button"
         className={
-          'min-w-0 flex-1 text-left text-sm hover:text-primary ' +
+          'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
           (task.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
         }
         onClick={() => onEdit(task)}
       >
-        {task.name}
+        {task.privateFor && <PrivateTaskLock />}
+        <span className="truncate">{task.name}</span>
       </button>
       {task.type && <span className="hidden text-xs text-muted-foreground sm:inline">{task.type}</span>}
       {task.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(task.due)}</span>}
@@ -60,10 +61,11 @@ export function JobTasks({ job }: { job: Job }) {
   const [addingTask, setAddingTask] = useState<{ projectId?: string } | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
 
+  const me = meOf(db)?.id;
   const projects = db.projects
     .filter((p) => p.jobId === job.id)
     .sort((a, b) => Number(isClosedProject(a.status)) - Number(isClosedProject(b.status)) || a.name.localeCompare(b.name));
-  const jobTasks = db.tasks.filter((t) => t.jobId === job.id);
+  const jobTasks = visibleTasks(db.tasks, me).filter((t) => t.jobId === job.id);
   const looseTasks = jobTasks
     .filter((t) => !t.projectId)
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999'));

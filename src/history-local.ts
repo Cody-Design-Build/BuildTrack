@@ -3,11 +3,11 @@
 // worked out and described the way a save to the database is (src/records.ts,
 // src/core/history/describe.ts), made by the person using the app. Never used when connected.
 import { useEffect, useRef } from 'react';
-import type { Db } from './data';
+import type { Db, TeamMember } from './data';
 import { cloud } from './cloud';
 import { diffRecords, type AnyDb } from './records';
 import { describeChange, recordChanges } from './core/history/describe';
-import { startsWithin, type HistorySource, type ResolvedEntry } from './core/history/source';
+import { isHistoryEntryVisible, startsWithin, type HistorySource, type ResolvedEntry } from './core/history/source';
 import { meOf } from './model';
 
 const DB_NAME = 'buildtrack-history';
@@ -142,30 +142,34 @@ export function useLocalHistory(db: Db) {
   }, [db]);
 }
 
-export const localHistory: HistorySource = {
-  async list({ record, idsStarting, changeId, by, via, clientId, collection, since, before, after, limit }) {
-    await flush(); // so a change made a moment ago is listed
-    return inStore('readonly', (s) => {
-      const out: ResolvedEntry[] = [];
-      const range = after !== undefined && before !== undefined ? IDBKeyRange.bound(after, before, true, true)
-        : after !== undefined ? IDBKeyRange.lowerBound(after, true) : before !== undefined ? IDBKeyRange.upperBound(before, true) : null;
-      // newest first, or oldest first when reading forward from `after`
-      s.openCursor(range, after === undefined ? 'prev' : 'next').onsuccess = (ev) => {
-        const c = cursorOf<IDBCursorWithValue>(ev);
-        if (!c) return;
-        const { change: _, ...e } = c.value as Stored;
-        if (since && e.at < since) return void (after !== undefined && c.continue());
-        const hit = (!record || (e.collection === record.collection && e.recordId === record.id))
-          && (!idsStarting || startsWithin(e, idsStarting))
-          && (!changeId || e.changeId === changeId)
-          && (!collection || e.collection === collection)
-          && (!by || e.who.memberId === by)
-          && (!via || e.via.kind === via)
-          && (!clientId || e.clientId === clientId);
-        if (hit) out.push(e);
-        if (out.length < limit) c.continue();
-      };
-      return out;
-    });
-  },
-};
+export function localHistory(team: TeamMember[]): HistorySource {
+  return {
+    async list({ record, idsStarting, changeId, by, via, clientId, collection, since, before, after, limit }) {
+      await flush(); // so a change made a moment ago is listed
+      const meId = meOf({ team })?.id;
+      return inStore('readonly', (s) => {
+        const out: ResolvedEntry[] = [];
+        const range = after !== undefined && before !== undefined ? IDBKeyRange.bound(after, before, true, true)
+          : after !== undefined ? IDBKeyRange.lowerBound(after, true) : before !== undefined ? IDBKeyRange.upperBound(before, true) : null;
+        // newest first, or oldest first when reading forward from `after`
+        s.openCursor(range, after === undefined ? 'prev' : 'next').onsuccess = (ev) => {
+          const c = cursorOf<IDBCursorWithValue>(ev);
+          if (!c) return;
+          const { change: _, ...e } = c.value as Stored;
+          if (since && e.at < since) return void (after !== undefined && c.continue());
+          const hit = isHistoryEntryVisible(e, meId)
+            && (!record || (e.collection === record.collection && e.recordId === record.id))
+            && (!idsStarting || startsWithin(e, idsStarting))
+            && (!changeId || e.changeId === changeId)
+            && (!collection || e.collection === collection)
+            && (!by || e.who.memberId === by)
+            && (!via || e.via.kind === via)
+            && (!clientId || e.clientId === clientId);
+          if (hit) out.push(e);
+          if (out.length < limit) c.continue();
+        };
+        return out;
+      });
+    },
+  };
+}

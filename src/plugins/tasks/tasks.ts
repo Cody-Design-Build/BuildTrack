@@ -1,13 +1,19 @@
 // Tasks: built and saved the same way by the task form (TaskForm.tsx) and agents' tools (tools.ts).
 // Pure: no React or browser, so the agent server runs it.
-import { uid } from '../../model';
+import { isVisibleToMe, uid } from '../../model';
 import type { Task, TasksDb as Db } from './types';
 
 export type TaskFields = Pick<Task, 'name'> & Partial<Omit<Task, 'id' | 'name'>>;
 
+/** Tasks visible to `meId`: all shared tasks plus private tasks owned by `meId`. */
+export const visibleTasks = (tasks: readonly Task[], meId?: string): Task[] =>
+  tasks.filter((t) => isVisibleToMe(t, meId));
+
 /** A new task (`task` left out) or `task` with these changes, tidied. */
 export function buildTask(f: TaskFields, task?: Task): Task {
   const projectId = (f.projectId ?? task?.projectId ?? '').trim();
+  const privateFor = ('privateFor' in f ? f.privateFor ?? '' : task?.privateFor ?? '').trim();
+  const assignees = privateFor ? [privateFor] : (f.assignees ?? task?.assignees ?? []);
   return {
     id: task?.id ?? uid('t'),
     name: f.name.trim(),
@@ -16,18 +22,21 @@ export function buildTask(f: TaskFields, task?: Task): Task {
     ...(projectId ? { projectId } : {}),
     due: f.due ?? task?.due ?? '',
     type: (f.type ?? task?.type ?? '').trim(),
-    assignees: f.assignees ?? task?.assignees ?? [],
+    assignees,
     done: f.done ?? task?.done ?? false,
+    ...(privateFor ? { privateFor } : {}),
   };
 }
 
 /** Why this task can't be saved ('' when allowed). */
 export function whyNotTask(
   d: Db,
-  t: Pick<Task, 'name' | 'projectId' | 'jobId' | 'partyId'>,
+  t: Pick<Task, 'name' | 'projectId' | 'jobId' | 'partyId' | 'privateFor'>,
 ): string {
   if (!t.name.trim()) return 'A task needs a name.';
   if (t.projectId && !d.projects.some((p) => p.id === t.projectId)) return `There's no project ${t.projectId}.`;
+  const owner = t.privateFor?.trim();
+  if (owner && !d.team.some((m) => m.id === owner)) return `There's no team member ${owner}.`;
   return '';
 }
 

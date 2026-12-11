@@ -4,11 +4,11 @@ import { Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, Ellips
 import { EditTools } from '../../components/EditTools';
 import { Modal, Avatar } from '../../components/Layout';
 import { Field } from '../../components/Forms';
-import { TaskForm } from './TaskForm';
-import { setTaskDone } from './tasks';
+import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { setTaskDone, visibleTasks } from './tasks';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { meOf } from '../../model';
+import { isVisibleToMe, meOf } from '../../model';
 import { jobHref, projectHref } from '../../urls';
 import type { Task, TasksDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
@@ -32,7 +32,8 @@ function typeColor(types: string[], t: string) {
 
 function TypesModal({ onClose }: { onClose: () => void }) {
   const { db, update } = useStoreOf<TasksDb>();
-  const types = [...new Set(db.tasks.map((t) => t.type).filter(Boolean))];
+  const me = meOf(db)?.id;
+  const types = [...new Set(visibleTasks(db.tasks, me).map((t) => t.type).filter(Boolean))];
   const [draft, setDraft] = useState<Record<string, string>>(Object.fromEntries(types.map((t) => [t, t])));
   return (
     <Modal title="Task Types" onClose={onClose}>
@@ -51,7 +52,12 @@ function TypesModal({ onClose }: { onClose: () => void }) {
           type="button"
           className="btn primary"
           onClick={() => {
-            update((d) => ({ ...d, tasks: d.tasks.map((x) => (x.type && draft[x.type] !== undefined ? { ...x, type: draft[x.type].trim() } : x)) }));
+            update((d) => ({
+              ...d,
+              tasks: d.tasks.map((x) =>
+                isVisibleToMe(x, me) && x.type && draft[x.type] !== undefined ? { ...x, type: draft[x.type].trim() } : x,
+              ),
+            }));
             onClose();
           }}
         >
@@ -75,13 +81,14 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
   const [editing, setEditing] = useState<Task | null>(null);
   const [types, setTypes] = useState(false);
   const me = meOf(db)?.id;
+  const tasks = visibleTasks(db.tasks, me);
 
   useEffect(() => {
     const id = params.get('id');
     const showTypes = params.has('types');
     if (!id && !showTypes) return;
     if (id) {
-      const t = db.tasks.find((x) => x.id === id);
+      const t = visibleTasks(db.tasks, me).find((x) => x.id === id);
       if (t) setEditing(t);
     }
     if (showTypes) setTypes(true);
@@ -89,12 +96,12 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     next.delete('id');
     next.delete('types');
     setParams(next, { replace: true });
-  }, [params, setParams, db.tasks]);
+  }, [params, setParams, db.tasks, me]);
 
   const projectById = new Map(db.projects.map((p) => [p.id, p]));
-  const allTypes = [...new Set(db.tasks.map((t) => t.type).filter(Boolean))];
+  const allTypes = [...new Set(tasks.map((t) => t.type).filter(Boolean))];
   const needle = q.trim().toLowerCase();
-  const rows = db.tasks.filter((t) => {
+  const rows = tasks.filter((t) => {
     if (view === 'mine' && (t.done || !me || !t.assignees.includes(me))) return false;
     if (view === 'open' && t.done) return false;
     if (view === 'done' && !t.done) return false;
@@ -103,7 +110,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type].join(' ').toLowerCase().includes(needle);
   });
   if (sort === 'due') rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
-  const icsDownload = () => downloadIcs('tasks.ics', db.tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
+  const icsDownload = () => downloadIcs('tasks.ics', tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
 
   const setField = (id: string, patch: Partial<Task>) => update((d) => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
   const typesOpen = types || !!showTypesModal;
@@ -199,7 +206,10 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                     <div className="task-meta">
                       {[who?.name, job?.name, project?.name].filter(Boolean).join(' / ') || t.type || 'Task'}
                     </div>
-                    <input className="cell-input" value={t.name} onChange={(e) => setField(t.id, { name: e.target.value })} aria-label="Name" />
+                    <div className="flex items-center gap-1.5">
+                      {t.privateFor && <PrivateTaskLock />}
+                      <input className="cell-input min-w-0 flex-1" value={t.name} onChange={(e) => setField(t.id, { name: e.target.value })} aria-label="Name" />
+                    </div>
                     {project && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <Link

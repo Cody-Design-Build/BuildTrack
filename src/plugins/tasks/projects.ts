@@ -11,13 +11,13 @@ export function projectEndDate(p: Pick<Project, 'endDate' | 'targetDate'>): stri
   return (p.endDate || p.targetDate || '').trim();
 }
 
-/** Completion percent for a project: 100 when Done, else percent of its tasks completed (0 if none). */
+/** Completion percent for a project: 100 when Done, else percent of its shared tasks completed (0 if none). */
 export function projectProgress(
   db: Pick<TasksDb, 'tasks'>,
   project: Pick<Project, 'id' | 'status'>,
 ): number {
   if (project.status === 'Done') return 100;
-  const tasks = db.tasks.filter((t) => t.projectId === project.id);
+  const tasks = db.tasks.filter((t) => t.projectId === project.id && !t.privateFor?.trim());
   if (tasks.length === 0) return 0;
   const done = tasks.filter((t) => t.done).length;
   return Math.round((done / tasks.length) * 100);
