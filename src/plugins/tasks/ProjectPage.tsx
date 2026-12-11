@@ -1,10 +1,13 @@
-// Project detail page (/projects/:id): header with status, schedule dates, owner, linked job,
-// inline tasks and contacts, plus plugin projectSections and RecordSections (About / Notes / Log).
-import { useState } from 'react';
+// Project detail page (/projects/:id): inline-editable project details (name, status, job,
+// owner, start & finish dates), inline tasks and contacts, plus plugin projectSections and
+// RecordSections (About / Notes / Log).
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Briefcase, Calendar, Pencil, Plus, User, X } from 'lucide-react';
-import { Avatar, Page, PageHeader } from '../../components/Layout';
+import { ArrowUpRight, Calendar, Plus, Trash2, X } from 'lucide-react';
+import { TextCell } from '../../components/Cells';
 import { Empty, Row, Section } from '../../components/Detail';
+import { JobPicker } from '../../components/JobPicker';
+import { Avatar, Page, PageHeader } from '../../components/Layout';
 import { PartyLink, PartyPicker, RoleBadge } from '../../components/Party';
 import { RecordSections } from '../../components/RecordSections';
 import { Pill } from '../../components/Status';
@@ -17,9 +20,19 @@ import { jobHref } from '../../urls';
 import { useSlot } from '../registry';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { ProjectForm, formatProjectDates, projectStatusColor } from './ProjectForm';
+import { projectStatusColor } from './ProjectForm';
 import { PrivateTaskLock, TaskForm } from './TaskForm';
-import { buildProject, linkProjectParty, projectLinksFor, putProject, unlinkProjectParty, whyNotProjectLink } from './projects';
+import {
+  buildProject,
+  deleteProject,
+  linkProjectParty,
+  projectEndDate,
+  projectLinksFor,
+  putProject,
+  unlinkProjectParty,
+  whyNotProject,
+  whyNotProjectLink,
+} from './projects';
 import { setTaskDone, visibleTasks } from './tasks';
 import { PROJECT_STATUSES, type Project, type ProjectStatus, type Task, type TasksDb } from './types';
 
@@ -27,25 +40,55 @@ function ProjectDetail({ project }: { project: Project }) {
   const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
   const nav = useNavigate();
-  const [editing, setEditing] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [linkPartyId, setLinkPartyId] = useState('');
   const [linkRole, setLinkRole] = useState('Contact');
+  const savedStart = project.startDate ?? '';
+  const savedFinish = projectEndDate(project);
+  const [startDraft, setStartDraft] = useState(savedStart);
+  const [finishDraft, setFinishDraft] = useState(savedFinish);
+  const [dateError, setDateError] = useState('');
   const projectSections = useSlot('projectSections');
+
+  useEffect(() => {
+    setStartDraft(savedStart);
+    setFinishDraft(savedFinish);
+    setDateError('');
+  }, [savedStart, savedFinish]);
 
   const me = meOf(db)?.id;
   const job = project.jobId ? L.job.get(project.jobId) : undefined;
-  const owner = project.ownerId ? L.team.get(project.ownerId) : undefined;
   const links = projectLinksFor(db, project.id);
   const projectTasks = visibleTasks(db.tasks, me)
     .filter((t) => t.projectId === project.id)
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
   const openTaskCount = projectTasks.filter((t) => !t.done).length;
-  const dates = formatProjectDates(project);
+  const hasSchedule = Boolean(savedStart || savedFinish);
 
   const linkRoles = [...new Set([...JOB_ROLES, 'Contact', ...db.projectLinks.map((l) => l.role)])];
   const whyLink = whyNotProjectLink(db, project.id, linkPartyId, linkRole);
+
+  const savePatch = (patch: Partial<Pick<Project, 'name' | 'jobId' | 'status' | 'ownerId' | 'startDate' | 'endDate'>>) => {
+    const next = buildProject({ name: patch.name ?? project.name, ...patch }, project);
+    const why = whyNotProject(db, next);
+    if (why) return why;
+    update((d) => putProject(d, next));
+    return '';
+  };
+
+  const handleDatesChange = (nextStart: string, nextFinish: string) => {
+    setStartDraft(nextStart);
+    setFinishDraft(nextFinish);
+    const err = savePatch({ startDate: nextStart, endDate: nextFinish });
+    setDateError(err);
+  };
+
+  const remove = () => {
+    if (!confirm(`Delete project "${project.name}"? Its tasks will remain without a project.`)) return;
+    update((d) => deleteProject(d, project.id));
+    nav('/tasks?tab=projects', { replace: true });
+  };
 
   const addLink = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,31 +118,11 @@ function ProjectDetail({ project }: { project: Project }) {
         record={{ collection: 'projects', id: project.id }}
         actions={
           <>
-            <select
-              aria-label="Project status"
-              className="b-input h-9 rounded-md border bg-card px-2.5 text-sm"
-              value={project.status}
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) =>
-                update((d) => putProject(d, buildProject({ name: project.name, status: e.target.value as ProjectStatus }, project)))
-              }
-            >
-              {!isKnownStatus && (
-                <option value={project.status} disabled>
-                  {project.status}
-                </option>
-              )}
-              {PROJECT_STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-            <Button variant="outline" onClick={() => setAddingTask(true)}>
+            <Button onClick={() => setAddingTask(true)}>
               <Plus /> Task
             </Button>
-            <Button onClick={() => setEditing(true)}>
-              <Pencil /> Edit
+            <Button variant="outline" onClick={remove}>
+              <Trash2 /> Delete
             </Button>
           </>
         }
@@ -108,56 +131,144 @@ function ProjectDetail({ project }: { project: Project }) {
       <div className="j-bar">
         <SmartBack fallback={{ to: '/tasks?tab=projects', label: 'Projects' }} />
         <Pill label={project.status} color={projectStatusColor(project.status)} />
+        {hasSchedule && (
+          <Link
+            to={job ? jobHref(job.id, 'schedule') : '/schedule'}
+            className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+          >
+            <Calendar className="size-3.5" />
+            View on Schedule
+            <ArrowUpRight className="size-3.5" />
+          </Link>
+        )}
       </div>
 
       <div className="detail flex flex-col gap-4">
         <Card className="gap-0 py-0">
-          <div className="grid grid-cols-1 gap-4 px-5 py-4 sm:grid-cols-3">
-            <div className="flex items-start gap-2.5">
-              <Briefcase className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0">
-                <div className="text-xs text-muted-foreground">Job</div>
-                {job ? (
-                  <Link to={jobHref(job.id)} className="truncate text-sm font-medium text-primary hover:underline">
-                    {job.name}
+          <div className="grid grid-cols-1 gap-4 px-5 py-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-2">
+              <span className="text-xs font-medium text-muted-foreground">Project name</span>
+              <TextCell
+                value={project.name}
+                label="Project name"
+                placeholder="Project name"
+                className="font-medium"
+                onSave={(v) => {
+                  const trimmed = v.trim();
+                  if (trimmed && trimmed !== project.name) savePatch({ name: trimmed });
+                }}
+              />
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Status</span>
+              <select
+                aria-label="Project status"
+                className="b-input h-9 rounded-md border bg-card px-2.5 text-sm"
+                value={project.status}
+                onChange={(e) => savePatch({ status: e.target.value as ProjectStatus })}
+              >
+                {!isKnownStatus && (
+                  <option value={project.status} disabled>
+                    {project.status}
+                  </option>
+                )}
+                {PROJECT_STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="project-detail-job" className="text-xs font-medium text-muted-foreground">
+                  Job
+                </label>
+                {job && (
+                  <Link to={jobHref(job.id)} className="inline-flex items-center gap-0.5 text-xs text-primary hover:underline">
+                    Open job <ArrowUpRight className="size-3" />
                   </Link>
-                ) : (
-                  <div className="text-sm font-medium text-foreground">Company project</div>
                 )}
               </div>
+              <JobPicker
+                id="project-detail-job"
+                value={project.jobId}
+                onChange={(nextJobId) => savePatch({ jobId: nextJobId })}
+                allowClear
+                placeholder="None (company project)"
+              />
             </div>
 
-            <div className="flex items-start gap-2.5">
-              <User className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0">
-                <div className="text-xs text-muted-foreground">Owner</div>
-                {owner ? (
-                  <div className="mt-0.5 flex items-center gap-2 text-sm font-medium text-foreground">
-                    <Avatar text={owner.initials} color={owner.color} size={20} title={owner.name} />
-                    <span className="truncate">{owner.name}</span>
-                  </div>
-                ) : (
-                  <div className="text-sm text-muted-foreground">Unassigned</div>
-                )}
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">Owner</span>
+              <select
+                aria-label="Project owner"
+                className="b-input h-9 rounded-md border bg-card px-2.5 text-sm"
+                value={project.ownerId}
+                onChange={(e) => savePatch({ ownerId: e.target.value })}
+              >
+                <option value="">Unassigned</option>
+                {db.team.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="project-start-date" className="text-xs font-medium text-muted-foreground">Start date</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    id="project-start-date"
+                    type="date"
+                    className="b-input h-9 min-w-0 flex-1 rounded-md border bg-card px-2 text-sm"
+                    value={startDraft}
+                    onChange={(e) => handleDatesChange(e.target.value, finishDraft)}
+                  />
+                  {startDraft && (
+                    <button
+                      type="button"
+                      className="icon-btn shrink-0"
+                      aria-label="Clear start date"
+                      title="Clear start date"
+                      onClick={() => handleDatesChange('', finishDraft)}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            <div className="flex items-start gap-2.5">
-              <Calendar className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-              <div className="min-w-0">
-                <div className="text-xs text-muted-foreground">Schedule (Start – Finish)</div>
-                <div className="text-sm font-medium text-foreground">
-                  {dates ? (
-                    <Link to={job ? jobHref(job.id, 'schedule') : '/schedule'} className="hover:text-primary hover:underline">
-                      {dates}
-                    </Link>
-                  ) : (
-                    <span className="font-normal text-muted-foreground">Not scheduled</span>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="project-finish-date" className="text-xs font-medium text-muted-foreground">Finish date</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    id="project-finish-date"
+                    type="date"
+                    className="b-input h-9 min-w-0 flex-1 rounded-md border bg-card px-2 text-sm"
+                    value={finishDraft}
+                    onChange={(e) => handleDatesChange(startDraft, e.target.value)}
+                  />
+                  {finishDraft && (
+                    <button
+                      type="button"
+                      className="icon-btn shrink-0"
+                      aria-label="Clear finish date"
+                      title="Clear finish date"
+                      onClick={() => handleDatesChange(startDraft, '')}
+                    >
+                      <X size={13} />
+                    </button>
                   )}
                 </div>
               </div>
             </div>
           </div>
+          {dateError && <p className="border-t px-5 py-2 text-xs text-destructive">{dateError}</p>}
         </Card>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
@@ -192,10 +303,11 @@ function ProjectDetail({ project }: { project: Project }) {
                     {t.privateFor && <PrivateTaskLock />}
                     <span className="truncate">{t.name}</span>
                   </button>
+                  {t.type && <span className="hidden text-xs text-muted-foreground sm:inline">{t.type}</span>}
                   {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}
                   {creator && (
-                    <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground" title={`Created by ${creator.name}`}>
-                      by {creator.name.split(/\s+/)[0]}
+                    <span className="hidden shrink-0 whitespace-nowrap text-xs text-muted-foreground sm:inline" title={`Created by ${creator.name}`}>
+                      by {creator.name.split(' ')[0]}
                     </span>
                   )}
                   {t.assignees.length > 0 && (
@@ -266,7 +378,6 @@ function ProjectDetail({ project }: { project: Project }) {
         </div>
       </div>
 
-      {editing && <ProjectForm project={project} onClose={() => setEditing(false)} onDeleted={() => nav('/tasks?tab=projects')} />}
       {addingTask && <TaskForm presetProjectId={project.id} presetJobId={project.jobId || undefined} onClose={() => setAddingTask(false)} />}
       {editingTask && <TaskForm task={editingTask} onClose={() => setEditingTask(null)} />}
     </div>
