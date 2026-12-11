@@ -345,6 +345,63 @@ body { font-family: X; background: url(${at}/bg.png); }</style><script>fetch('${
   check(!failed.length, `a template's <meta refresh> to about:blank renders the page itself (${refreshes.length} spellings)`, failed.join('; '));
 }
 
+// ---- Every generated document PDF is always US Letter (8.5" x 11", 612 x 792 pt) ----
+{
+  const { browser: b } = await browser();
+  const cases: [string, string][] = [
+    ['no @page rule', '<!doctype html><html><head><meta charset="utf-8"></head><body><h1>Short note</h1></body></html>'],
+    ['custom A4 @page', '<!doctype html><html><head><meta charset="utf-8"><style>@page { size: A4; margin: 0.75in; }</style></head><body><h1>A4 attempt</h1></body></html>'],
+    ['stubby 8.5x4 @page', '<!doctype html><html><head><meta charset="utf-8"><style>@page { size: 8.5in 4in; }</style></head><body><h1>Stubby attempt</h1></body></html>'],
+  ];
+  const off: string[] = [];
+  for (const [label, html] of cases) {
+    const pdf = await renderPdf(b, html);
+    const parsed = await PDFDocument.load(pdf, { updateMetadata: false });
+    const pages = parsed.getPages();
+    for (const [idx, pg] of pages.entries()) {
+      const { width, height } = pg.getSize();
+      if (Math.abs(width - 612) > 1 || Math.abs(height - 792) > 1) {
+        off.push(`${label} p.${idx + 1}: ${width.toFixed(1)}×${height.toFixed(1)}pt`);
+      }
+    }
+  }
+  const bidPkg = db.bidPackages[0];
+  const primaryChecks: [string, { kind: string; id: string }][] = [
+    ['proposal', { kind: 'proposal', id: db.budgets.find((x) => x.kind === 'Proposal')!.id }],
+    ['change-order', { kind: 'change-order', id: db.budgets.find((x) => x.kind === 'Change Order')!.id }],
+    ['invoice', { kind: 'invoice', id: db.invoices[0].id }],
+    ['bill', { kind: 'bill', id: db.bills[0].id }],
+    ['bid-package', { kind: 'bid-package', id: bidPkg.id }],
+  ];
+  for (const [label, docRef] of primaryChecks) {
+    const res = await ask({ document: docRef });
+    const reply = await res.json();
+    const got = stored(reply.sha256);
+    if (!got) { off.push(`${label}: missing`); continue; }
+    const parsed = await PDFDocument.load(got.bytes, { updateMetadata: false });
+    for (const [idx, pg] of parsed.getPages().entries()) {
+      const { width, height } = pg.getSize();
+      if (Math.abs(width - 612) > 1 || Math.abs(height - 792) > 1) off.push(`${label} p.${idx + 1}: ${width.toFixed(1)}×${height.toFixed(1)}pt`);
+    }
+  }
+  const pagePartsRes = await ask({
+    document: { kind: 'proposal', id: db.budgets.find((x) => x.kind === 'Proposal')!.id },
+    parts: [{ page: 'cover-letter' }, { data: 'job_summary' }, { data: 'contract_summary' }],
+    numbering: false,
+  });
+  const pagePartsReply = await pagePartsRes.json();
+  const pagePartsStored = stored(pagePartsReply.sha256);
+  if (!pagePartsStored) off.push('written+data pages: missing');
+  else {
+    const parsed = await PDFDocument.load(pagePartsStored.bytes, { updateMetadata: false });
+    for (const [idx, pg] of parsed.getPages().entries()) {
+      const { width, height } = pg.getSize();
+      if (Math.abs(width - 612) > 1 || Math.abs(height - 792) > 1) off.push(`written+data p.${idx + 1}: ${width.toFixed(1)}×${height.toFixed(1)}pt`);
+    }
+  }
+  check(!off.length, 'every generated document, written page, and data page PDF is always full US Letter (8.5" × 11" / 612 × 792 pt), even without @page or with non-Letter @page', off.join('; '));
+}
+
 // ---- After the browser crashes, requests arriving together share one new browser ----
 {
   const chromiums = () => execFileSync('ps', ['--ppid', String(process.pid), '-o', 'stat=,comm='], { encoding: 'utf8' }).split('\n').filter((l) => /chrom/i.test(l) && !/^\s*Z/.test(l)).length;

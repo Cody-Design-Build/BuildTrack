@@ -17,9 +17,21 @@ import type { Browser } from 'puppeteer-core';
 const withoutPragmas = (html: string) => html.replace(/(?<=[\s/"'])http-equiv(?=\s*=)/gi, 'data-http-equiv');
 
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+const LETTER_DEFAULT = `<style>@page { size: letter; margin: 0.5in; }</style>`;
+const LETTER_SIZE = `<style>@page { size: 8.5in 11in; }</style>`;
 
-/** The page's own @page rule sets the paper; backgrounds print, as in the app's Print / PDF. */
-const PDF_OPTIONS = { preferCSSPageSize: true, printBackground: true, tagged: false, outline: false } as const;
+/** Generated documents always print on full US Letter (8.5" × 11"); CSS @page margins still apply. */
+const PDF_OPTIONS = { format: 'Letter', preferCSSPageSize: true, printBackground: true, tagged: false, outline: false } as const;
+
+function withLetterGuard(html: string): string {
+  const safe = withoutPragmas(html);
+  const withHead = /<head[^>]*>/i.test(safe)
+    ? safe.replace(/<head[^>]*>/i, (head) => head + CSP + LETTER_DEFAULT)
+    : CSP + LETTER_DEFAULT + safe;
+  return /<\/head>/i.test(withHead)
+    ? withHead.replace(/<\/head>/i, (end) => LETTER_SIZE + end)
+    : withHead + LETTER_SIZE;
+}
 
 export async function renderPdf(browser: Browser, html: string): Promise<Uint8Array> {
   const context = await browser.createBrowserContext();
@@ -33,7 +45,7 @@ export async function renderPdf(browser: Browser, html: string): Promise<Uint8Ar
       else if (r.isNavigationRequest()) void r.respond({ status: 204, body: '' });
       else void r.abort('blockedbyclient');
     });
-    await page.setContent(withoutPragmas(html).replace(/<head[^>]*>/i, (head) => head + CSP), { waitUntil: 'load' });
+    await page.setContent(withLetterGuard(html), { waitUntil: 'load' });
     return await page.pdf(PDF_OPTIONS);
   } finally {
     await context.close();
