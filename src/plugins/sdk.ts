@@ -233,6 +233,22 @@ export interface ProjectRef {
   href?: string;
 }
 
+/**
+ * Contract taskRefs/v1: a lightweight reference to a task, so other plugins (such as Schedule)
+ * can display task deadlines without importing the Tasks plugin's files.
+ */
+export interface TaskRef {
+  id: string;
+  name: string;
+  jobId?: string;
+  projectId?: string;
+  due?: string;
+  done: boolean;
+  assignees: string[];
+  privateFor?: string;
+  href: string;
+}
+
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
 
 export interface Plugin<D extends Db = Db> {
@@ -332,6 +348,8 @@ export interface Plugin<D extends Db = Db> {
   fileUses?(db: D): FileUse[];
   /** projectRefs/v1: lightweight references to projects owned by this plugin. */
   projectRefs?(db: D): ProjectRef[];
+  /** taskRefs/v1: lightweight references to tasks owned by this plugin. */
+  taskRefs?(db: D): TaskRef[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.

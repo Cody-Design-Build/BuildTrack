@@ -29,7 +29,7 @@ export default {
     defineTool({
       name: 'project_overview',
       title: 'Project overview',
-      description: 'Everything about one project: its status, owner, start and end dates, progress, linked job (if any), linked contacts with roles and emails, open and completed tasks, About summary (if present), and recent project notes count.',
+      description: 'Everything about one project: its status, owner, start and finish dates, progress, linked job (if any), linked contacts with roles and emails, open and completed tasks, About summary (if present), and recent project notes count.',
       input: z.object({
         projectId: z.string().describe('Project id (list_records with collection "projects" lists them)'),
       }),
@@ -93,14 +93,14 @@ export default {
     defineTool({
       name: 'create_project',
       title: 'Add a project',
-      description: 'Adds a project, either linked to a job (jobId) or standalone (omit jobId), with optional status, owner (team member id), start date, and end date.',
+      description: 'Adds a project, either linked to a job (jobId) or standalone (omit jobId), with optional status, owner (team member id), start date, and finish date.',
       input: z.object({
         name: z.string().min(1),
         jobId: z.string().optional().describe('Job id when this project belongs to a job; omit for a standalone project'),
         status: PROJECT_STATUS.optional().describe('Default Planned'),
         ownerId: z.string().optional().describe('Team member id from collection "team"'),
-        startDate: z.string().optional().describe('yyyy-mm-dd'),
-        endDate: z.string().optional().describe('yyyy-mm-dd'),
+        startDate: z.string().optional().describe('Start date (yyyy-mm-dd)'),
+        endDate: z.string().optional().describe('Finish date (yyyy-mm-dd)'),
       }),
       writes: true,
       run: async (ctx, a) => {
@@ -120,15 +120,15 @@ export default {
     defineTool({
       name: 'update_project',
       title: 'Change a project',
-      description: 'Changes a project\'s name, linked job (cascading jobId to all tasks in the project; empty string "" makes it standalone), status, owner, start date, or end date.',
+      description: 'Changes a project\'s name, linked job (cascading jobId to all tasks in the project; empty string "" makes it standalone), status, owner, start date, or finish date.',
       input: z.object({
         projectId: z.string(),
         name: z.string().optional(),
         jobId: z.string().optional().describe('Job id, or empty string "" to make standalone'),
         status: PROJECT_STATUS.optional(),
         ownerId: z.string().optional().describe('Team member id, or empty string "" to clear'),
-        startDate: z.string().optional().describe('yyyy-mm-dd, or empty string "" to clear'),
-        endDate: z.string().optional().describe('yyyy-mm-dd, or empty string "" to clear'),
+        startDate: z.string().optional().describe('Start date (yyyy-mm-dd), or empty string "" to clear'),
+        endDate: z.string().optional().describe('Finish date (yyyy-mm-dd), or empty string "" to clear'),
       }),
       writes: true,
       run: async (ctx, { projectId, ...patch }) => {

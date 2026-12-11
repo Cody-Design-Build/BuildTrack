@@ -5,7 +5,7 @@
 // sees the same modules. <PluginChoicesSync> in main.tsx passes them in here.
 import { useSyncExternalStore } from 'react';
 import type { Db, PluginChoices } from '../data';
-import type { AttachmentKind, CostEntry, FileUse, Plugin, ProjectRef, ScopeGroup, UploadPlace, UploadTarget, WaitingItem, WaitingList } from './sdk';
+import type { AttachmentKind, CostEntry, FileUse, Plugin, ProjectRef, ScopeGroup, TaskRef, UploadPlace, UploadTarget, WaitingItem, WaitingList } from './sdk';
 import { activeOf, chosenFor, normalizeChoices, NO_CHOICES } from './activation';
 import { requestScope } from '../session';
 import { CORE_AREAS } from '../core/areas';
@@ -112,6 +112,11 @@ export function fileUses(db: Db): FileUse[] {
 /** Every projectRefs/v1 entry from the plugins that are on. */
 export function projectRefs(db: Db): ProjectRef[] {
   return on().flatMap((p) => p.projectRefs?.(db) ?? []);
+}
+
+/** Every taskRefs/v1 entry from the plugins that are on. */
+export function taskRefs(db: Db): TaskRef[] {
+  return on().flatMap((p) => p.taskRefs?.(db) ?? []);
 }
 /** Where files attached at `place` go instead of BuildTrack's own store: the first plugin that's on and gives a target, else undefined (the store). */
 export async function uploadTarget(db: Db, place: UploadPlace): Promise<UploadTarget | undefined> {

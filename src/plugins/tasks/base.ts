@@ -27,6 +27,18 @@ export default definePluginBase<TasksDb>({
         href: projectHref(p.id),
       };
     }),
+  taskRefs: (db) =>
+    db.tasks.map((t) => ({
+      id: t.id,
+      name: t.name,
+      ...(t.jobId ? { jobId: t.jobId } : {}),
+      ...(t.projectId ? { projectId: t.projectId } : {}),
+      ...(t.due ? { due: t.due } : {}),
+      done: t.done,
+      assignees: t.assignees,
+      ...(t.privateFor ? { privateFor: t.privateFor } : {}),
+      href: `/tasks?id=${encodeURIComponent(t.id)}`,
+    })),
   notable: [
     {
       collection: 'projects',
@@ -40,7 +52,7 @@ export default definePluginBase<TasksDb>({
     },
   ],
   collectionNotes: [
-    { key: 'projects', label: 'projects', what: 'Optional projects on a job or standalone, with status, owner, and start/end dates' },
+    { key: 'projects', label: 'projects', what: 'Optional projects on a job or standalone, with status, owner, and start/finish dates' },
     { key: 'projectLinks', label: 'project links', what: 'Each person or company involved in a project, with their role', after: 'projects' },
     { key: 'tasks', label: 'tasks', what: 'Tasks with the person or account involved, job, project, due date, type and assignees', after: 'projectLinks' },
   ],

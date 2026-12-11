@@ -9,6 +9,8 @@ import { isHistoryEntryVisible } from '../src/core/history/source';
 import { ALL_LISTS, readyDb, RETIRED_LISTS, seed } from '../src/seed';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import { registerPlugins, setChoices } from '../src/plugins/registry';
+import { scheduledProjectItems, scheduledTaskItems } from '../src/plugins/schedule/items';
 import { mcpHandlerFor } from '../src/agent/http';
 import type { AgentContext } from '../src/agent/sdk';
 import tasksBase from '../src/plugins/tasks/base';
@@ -118,10 +120,10 @@ const seedDb = () => seed() as TasksDb;
     whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: 'no-user' }).includes('no team member'));
   check('whyNotProject refuses malformed startDate',
     whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: '', startDate: '12/01/2026' }).includes('Start date'));
-  check('whyNotProject refuses malformed endDate',
-    whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: '', endDate: '2026-12' }).includes('End date'));
-  check('whyNotProject refuses endDate < startDate',
-    whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: '', startDate: '2026-12-10', endDate: '2026-12-05' }).includes('before start date'));
+  check('whyNotProject refuses malformed endDate with Finish date message',
+    whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: '', endDate: '2026-12' }) === 'Finish date must be yyyy-mm-dd.');
+  check('whyNotProject refuses endDate < startDate with Finish date message',
+    whyNotProject(db, { name: 'Roofing', jobId: '', status: 'Active', ownerId: '', startDate: '2026-12-10', endDate: '2026-12-05' }) === 'Finish date cannot be before start date.');
   check('whyNotProject allows equal startDate and endDate',
     whyNotProject(db, { name: 'Roofing', jobId: jobA, status: 'Active', ownerId: 'u1', startDate: '2026-12-10', endDate: '2026-12-10' }) === '');
 
@@ -534,6 +536,101 @@ const seedDb = () => seed() as TasksDb;
   const shapedShared = projOverAfter.data.completedTasks.find((t: { id: string }) => t.id === sharedId);
   check('MCP project_overview includes createdByName on shaped tasks',
     shapedShared?.createdBy === 'u1' && shapedShared?.createdByName === 'Dana Cole');
+}
+
+// ── 6. taskRefs contract & Schedule project/task item projections ────────────────────────────
+{
+  registerPlugins(PLUGIN_BASES);
+  setChoices(undefined);
+
+  let d = seedDb();
+  const finishOnlyProj = buildProject({ name: 'Finish-Only Milestone', jobId: 'j6', status: 'Active', ownerId: 'u2', endDate: '2026-12-22' });
+  const startOnlyProj = buildProject({ name: 'Start-Only Kickoff', jobId: '', status: 'Planned', startDate: '2026-12-08' });
+  const undatedProj = buildProject({ name: 'Undated Idea', jobId: 'j6', status: 'Planned' });
+  d = putProject(putProject(putProject(d, finishOnlyProj), startOnlyProj), undatedProj);
+
+  const privDatedTask = buildTask({ name: 'Private Bonus Deadline', jobId: 'j6', due: '2026-12-11', privateFor: 'u1', done: false });
+  const doneTask = buildTask({ name: 'Permit Approved', jobId: 'j6', due: '2026-12-01', assignees: ['u1', 'u2'], done: true });
+  const standaloneDatedTask = buildTask({ name: 'Renew Contractor License', jobId: '', due: '2026-12-19', assignees: ['u1'], done: false });
+  d = putTask(putTask(putTask(d, privDatedTask), doneTask), standaloneDatedTask);
+
+  // taskRefs contract on tasks/base.ts
+  const tRefs = tasksBase.taskRefs?.(d) ?? [];
+  const privRef = tRefs.find((r) => r.id === privDatedTask.id);
+  const doneRef = tRefs.find((r) => r.id === doneTask.id);
+  check('taskRefs exposes due, done, assignees, privateFor, and /tasks?id= href',
+    privRef?.due === '2026-12-11' &&
+    privRef?.privateFor === 'u1' &&
+    privRef?.jobId === 'j6' &&
+    privRef?.href === `/tasks?id=${encodeURIComponent(privDatedTask.id)}` &&
+    doneRef?.done === true &&
+    doneRef?.assignees.length === 2);
+
+  // scheduledProjectItems: span, finish-only, start-only, standalone, undated skipped, jobId filter
+  const allProjItems = scheduledProjectItems(d);
+  const p1Item = allProjItems.find((i) => i.id === 'project:p1');
+  const p2Item = allProjItems.find((i) => i.id === 'project:p2');
+  const finishOnlyItem = allProjItems.find((i) => i.id === `project:${finishOnlyProj.id}`);
+  const startOnlyItem = allProjItems.find((i) => i.id === `project:${startOnlyProj.id}`);
+  check('scheduledProjectItems maps ranged job-linked and standalone projects with itemKind=project',
+    p1Item?.jobId === 'j6' &&
+    p1Item?.start === '2026-11-23' &&
+    p1Item?.end === '2026-12-18' &&
+    p1Item?.itemKind === 'project' &&
+    p1Item?.href === '/projects/p1' &&
+    p2Item?.jobId === '' &&
+    p2Item?.start === '2026-11-26' &&
+    p2Item?.end === '2026-12-15');
+  check('scheduledProjectItems supports finish-only and start-only projects and skips undated ones',
+    finishOnlyItem?.start === '2026-12-22' &&
+    finishOnlyItem?.end === '2026-12-22' &&
+    startOnlyItem?.start === '2026-12-08' &&
+    startOnlyItem?.end === '2026-12-08' &&
+    startOnlyItem?.jobId === '' &&
+    !allProjItems.some((i) => i.id === `project:${undatedProj.id}`));
+  const j6ProjItems = scheduledProjectItems(d, 'j6');
+  check('scheduledProjectItems(db, jobId) filters strictly to that job',
+    j6ProjItems.every((i) => i.jobId === 'j6') &&
+    j6ProjItems.some((i) => i.id === 'project:p1') &&
+    j6ProjItems.some((i) => i.id === `project:${finishOnlyProj.id}`) &&
+    !j6ProjItems.some((i) => i.id === 'project:p2'));
+
+  // scheduledTaskItems: dated included, undated skipped, done=100%, privacy enforced, standalone & jobId filter
+  const tasksForOwner = scheduledTaskItems(d, 'u1');
+  const tasksForOther = scheduledTaskItems(d, 'u2');
+  const tasksForAnon = scheduledTaskItems(d, undefined);
+  const doneItem = tasksForOwner.find((i) => i.id === `task:${doneTask.id}`);
+  const ownerPrivItem = tasksForOwner.find((i) => i.id === `task:${privDatedTask.id}`);
+  const standaloneItem = tasksForOwner.find((i) => i.id === `task:${standaloneDatedTask.id}`);
+  check('scheduledTaskItems maps dated tasks (open=0%, done=100%, standalone included) and skips undated tasks',
+    doneItem?.progress === 100 &&
+    doneItem?.start === '2026-12-01' &&
+    doneItem?.end === '2026-12-01' &&
+    doneItem?.itemKind === 'task' &&
+    doneItem?.href === `/tasks?id=${encodeURIComponent(doneTask.id)}` &&
+    standaloneItem?.jobId === '' &&
+    standaloneItem?.progress === 0 &&
+    tasksForOwner.some((i) => i.id === 'task:t2') &&
+    !tasksForOwner.some((i) => i.id === 'task:t1') &&
+    !tasksForOwner.some((i) => i.id === 'task:t5'));
+  check('scheduledTaskItems includes owner private task and strictly excludes it from other users and undefined meId',
+    ownerPrivItem?.privateFor === 'u1' &&
+    !tasksForOther.some((i) => i.id === `task:${privDatedTask.id}`) &&
+    !tasksForAnon.some((i) => i.id === `task:${privDatedTask.id}`));
+  const j6TasksOwner = scheduledTaskItems(d, 'u1', 'j6');
+  const j6TasksOther = scheduledTaskItems(d, 'u2', 'j6');
+  check('scheduledTaskItems(db, meId, jobId) filters by jobId and still enforces privacy',
+    j6TasksOwner.every((i) => i.jobId === 'j6') &&
+    j6TasksOwner.some((i) => i.id === `task:${doneTask.id}`) &&
+    j6TasksOwner.some((i) => i.id === `task:${privDatedTask.id}`) &&
+    !j6TasksOther.some((i) => i.id === `task:${privDatedTask.id}`) &&
+    j6TasksOther.some((i) => i.id === `task:${doneTask.id}`));
+
+  // Turning Tasks plugin off makes scheduledProjectItems & scheduledTaskItems return empty
+  setChoices({ off: ['buildtrack.tasks'], roles: {} });
+  check('scheduledProjectItems and scheduledTaskItems return empty when Tasks plugin is off',
+    scheduledProjectItems(d).length === 0 && scheduledTaskItems(d, 'u1').length === 0);
+  setChoices(undefined);
 }
 
 if (failed) {
