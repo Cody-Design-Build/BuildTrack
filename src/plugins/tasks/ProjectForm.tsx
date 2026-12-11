@@ -2,6 +2,7 @@
 // Contact pages and Home's QuickAdd menu.
 import { useState } from 'react';
 import { Actions, Field } from '../../components/Forms';
+import { JobPicker } from '../../components/JobPicker';
 import { Modal } from '../../components/Page';
 import { STATUS_TONE, tone } from '../../colors';
 import { useLookups } from '../../lookups';
@@ -73,11 +74,6 @@ export function ProjectForm({
   const [startDate, setStartDate] = useState(project?.startDate ?? '');
   const [endDate, setEndDate] = useState(project ? projectEndDate(project) : '');
 
-  const partyJobs = new Set(presetPartyId ? (L.linksByParty.get(presetPartyId) ?? []).map((l) => l.jobId) : []);
-  const jobs = [...db.jobs].sort(
-    (a, b) => Number(partyJobs.has(b.id)) - Number(partyJobs.has(a.id)) || a.name.localeCompare(b.name),
-  );
-
   const why = whyNotProject(db, { name, jobId, status, ownerId, startDate, endDate });
 
   const save = () => {
@@ -111,17 +107,17 @@ export function ProjectForm({
       <Field label="Project name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Replace Siding and Windows" autoFocus />
       </Field>
-      <Field label="Job">
-        <select value={jobId} onChange={(e) => setJobId(e.target.value)}>
-          <option value="">None (company project)</option>
-          {jobs.map((j) => (
-            <option key={j.id} value={j.id}>
-              {j.name}
-              {partyJobs.has(j.id) ? ' ★' : ''}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <div className="field">
+        <label htmlFor="project-job" className="field-label">Job</label>
+        <JobPicker
+          id="project-job"
+          value={jobId}
+          onChange={setJobId}
+          prioritizePartyId={presetPartyId || undefined}
+          allowClear
+          placeholder="None (standalone project)"
+        />
+      </div>
       <div className="field-row">
         <Field label="Status">
           <select value={status} onChange={(e) => setStatus(e.target.value as ProjectStatus)}>

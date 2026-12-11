@@ -33,11 +33,11 @@ const PROJECT_LINKS: ProjectLink[] = [
 ];
 
 const TASKS: Task[] = [
-  { id: 't1', name: 'Follow up with client about the next steps for the project', partyId: 'c2', jobId: 'j6', projectId: 'p1', due: '', type: 'Project Management', assignees: ['u1'], done: false },
-  { id: 't2', name: 'Make an appointment with clients to be able to walk the project before starting it', partyId: 'c3', jobId: 'j9', due: '2026-12-02', type: 'Site Visit', assignees: ['u1', 'u2'], done: false },
-  { id: 't3', name: 'Make an appointment with clients to be able to walk the project before starting it', partyId: 'c3', jobId: 'j10', due: '2026-12-09', type: 'Site Visit', assignees: ['u1'], done: false },
-  { id: 't4', name: 'Order tile samples', partyId: 'c4', jobId: 'j7', due: '2026-12-04', type: 'Purchasing', assignees: ['u1'], done: false },
-  { id: 't5', name: 'Vendor intake', partyId: 'v1', jobId: '', due: '', type: '', assignees: ['u1', 'u2', 'u3', 'u4'], done: false },
+  { id: 't1', name: 'Follow up with client about the next steps for the project', partyId: 'c2', jobId: 'j6', projectId: 'p1', due: '', type: 'Project Management', assignees: ['u1'], done: false, createdBy: 'u1' },
+  { id: 't2', name: 'Make an appointment with clients to be able to walk the project before starting it', partyId: 'c3', jobId: 'j9', due: '2026-12-02', type: 'Site Visit', assignees: ['u1', 'u2'], done: false, createdBy: 'u1' },
+  { id: 't3', name: 'Make an appointment with clients to be able to walk the project before starting it', partyId: 'c3', jobId: 'j10', due: '2026-12-09', type: 'Site Visit', assignees: ['u1'], done: false, createdBy: 'u1' },
+  { id: 't4', name: 'Order tile samples', partyId: 'c4', jobId: 'j7', due: '2026-12-04', type: 'Purchasing', assignees: ['u1'], done: false, createdBy: 'u1' },
+  { id: 't5', name: 'Vendor intake', partyId: 'v1', jobId: '', due: '', type: '', assignees: ['u1', 'u2', 'u3', 'u4'], done: false, createdBy: 'u1' },
 ];
 
 export function sampleTasks(
@@ -51,11 +51,16 @@ export function sampleTasks(
   const keptProjects = new Set(projects.map((p) => p.id));
   const projectLinks = PROJECT_LINKS.filter((l) => keptProjects.has(l.projectId) && hasParty(l.partyId));
   const tasks = TASKS.filter((t) => (!t.jobId || hasJob(t.jobId)) && (!t.partyId || hasParty(t.partyId))).map((t) => {
-    if (t.projectId && !keptProjects.has(t.projectId)) {
-      const { projectId: _, ...rest } = t;
-      return rest;
+    let next = t;
+    if (next.projectId && !keptProjects.has(next.projectId)) {
+      const { projectId: _, ...rest } = next;
+      next = rest;
     }
-    return t;
+    if (next.createdBy && !hasTeam(next.createdBy)) {
+      const { createdBy: _, ...rest } = next;
+      next = rest;
+    }
+    return next;
   });
   return { projects, projectLinks, tasks };
 }

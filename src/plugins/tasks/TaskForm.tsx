@@ -2,13 +2,15 @@
 import { useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Actions, Field } from '../../components/Forms';
+import { JobPicker } from '../../components/JobPicker';
+import { Avatar } from '../../components/Layout';
 import { Modal } from '../../components/Page';
 import { PartyPicker } from '../../components/Party';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
-import { isClosedProject } from './ProjectForm';
-import { buildTask, deleteTask, putTask, visibleTasks, whyNotTask } from './tasks';
+import { ProjectPicker } from './ProjectPicker';
+import { buildTask, canChangeTaskPrivacy, deleteTask, putTask, visibleTasks, whyNotTask } from './tasks';
 import type { Task, TasksDb } from './types';
 
 export function PrivateTaskLock() {
@@ -53,27 +55,18 @@ export function TaskForm({
   const [type, setType] = useState(task?.type ?? '');
   const [assignees, setAssignees] = useState<string[]>(task?.assignees ?? ([me?.id].filter(Boolean) as string[]));
   const [isPrivate, setIsPrivate] = useState<boolean>(Boolean(task?.privateFor));
-  const effectivePrivateFor = isPrivate && me ? me.id : '';
+  const canTogglePrivate = canChangeTaskPrivacy(task, me?.id);
+  const effectivePrivateFor = canTogglePrivate ? (isPrivate && me ? me.id : '') : (task?.privateFor ?? '');
+  const creator = task?.createdBy ? L.team.get(task.createdBy) : undefined;
+  const effectiveCreatedBy = task ? task.createdBy : me?.id;
 
-  // with a person or account chosen, offer their jobs first
-  const theirs = new Set((L.linksByParty.get(partyId) ?? []).map((l) => l.jobId));
-  const jobs = [...db.jobs].sort((a, b) => Number(theirs.has(b.id)) - Number(theirs.has(a.id)) || a.name.localeCompare(b.name));
-  // prioritize projects matching the chosen job, then open before Done/Archived
-  const projects = [...db.projects].sort((a, b) => {
-    const aMatch = jobId && a.jobId === jobId ? 1 : 0;
-    const bMatch = jobId && b.jobId === jobId ? 1 : 0;
-    if (aMatch !== bMatch) return bMatch - aMatch;
-    const aClosed = isClosedProject(a.status) ? 1 : 0;
-    const bClosed = isClosedProject(b.status) ? 1 : 0;
-    if (aClosed !== bClosed) return aClosed - bClosed;
-    return a.name.localeCompare(b.name);
-  });
   const selectedProject = projectId ? db.projects.find((p) => p.id === projectId) : undefined;
   const why = whyNotTask(db, {
     name,
     projectId: projectId || undefined,
     jobId,
     partyId,
+    createdBy: effectiveCreatedBy,
     privateFor: effectivePrivateFor || undefined,
   });
 
@@ -96,7 +89,8 @@ export function TaskForm({
         due,
         type,
         assignees: effectivePrivateFor ? [effectivePrivateFor] : assignees,
-        privateFor: effectivePrivateFor,
+        ...(!task && me ? { createdBy: me.id } : {}),
+        ...(canTogglePrivate ? { privateFor: effectivePrivateFor } : {}),
       },
       task,
     );
@@ -107,6 +101,12 @@ export function TaskForm({
 
   return (
     <Modal title={task ? 'Edit Task' : 'New Task'} onClose={onClose} presentation={presentation}>
+      {creator && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Avatar text={creator.initials} color={creator.color} size={18} title={creator.name} />
+          <span>Created by {creator.name}</span>
+        </div>
+      )}
       <Field label="What needs doing?">
         <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </Field>
@@ -114,33 +114,32 @@ export function TaskForm({
         <span className="field-label">With (person or account)</span>
         <PartyPicker value={partyId} onChange={setPartyId} placeholder="Nobody in particular" allowClear />
       </div>
-      <Field label="Project">
-        <select value={projectId} onChange={(e) => onProjectChange(e.target.value)}>
-          <option value="">None</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {jobId && p.jobId === jobId ? ' ★' : p.jobId ? ` (${L.job.get(p.jobId)?.name ?? ''})` : ' (Company)'}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="Job">
-        <select value={jobId} onChange={(e) => setJobId(e.target.value)} disabled={!!selectedProject}>
-          <option value="">None</option>
-          {jobs.map((j) => (
-            <option key={j.id} value={j.id}>
-              {j.name}
-              {theirs.has(j.id) ? ' ★' : ''}
-            </option>
-          ))}
-        </select>
+      <div className="field">
+        <label htmlFor="task-project" className="field-label">Project</label>
+        <ProjectPicker
+          id="task-project"
+          value={projectId}
+          onChange={onProjectChange}
+          jobId={jobId || undefined}
+          placeholder="No project (optional)"
+          allowClear
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="task-job" className="field-label">Job</label>
+        <JobPicker
+          id="task-job"
+          value={jobId}
+          onChange={setJobId}
+          prioritizePartyId={partyId || undefined}
+          disabled={Boolean(selectedProject)}
+          placeholder="No job (optional)"
+          allowClear
+        />
         {selectedProject && (
-          <span className="form-note small">
-            Job follows project “{selectedProject.name}”{selectedProject.jobId ? '' : ' (company project)'}.
-          </span>
+          <span className="form-note small">Job follows the selected project.</span>
         )}
-      </Field>
+      </div>
       <div className="field-row">
         <Field label="Due">
           <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
@@ -152,7 +151,7 @@ export function TaskForm({
           </datalist>
         </Field>
       </div>
-      {me && (
+      {canTogglePrivate && (
         <div className="field">
           <label className="check text-sm">
             <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
