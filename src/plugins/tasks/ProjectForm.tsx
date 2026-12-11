@@ -29,13 +29,13 @@ export function projectStatusColor(status: string): string {
 
 export const isClosedProject = (status: string) => status === 'Done' || status === 'Archived';
 
-/** Readable date range for a project's start/end dates (falling back to legacy targetDate). */
+/** Readable date range for a project's start/finish dates (falling back to legacy targetDate). */
 export function formatProjectDates(project: Pick<Project, 'startDate' | 'endDate' | 'targetDate'>): string {
   const start = project.startDate?.trim() ?? '';
   const end = projectEndDate(project);
   if (start && end) return `${fmtDate(start)} – ${fmtDate(end)}`;
   if (start) return `Starts ${fmtDate(start)}`;
-  if (end) return `Ends ${fmtDate(end)}`;
+  if (end) return `Finishes ${fmtDate(end)}`;
   return '';
 }
 
@@ -143,7 +143,7 @@ export function ProjectForm({
         <Field label="Start date">
           <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
         </Field>
-        <Field label="End date">
+        <Field label="Finish date">
           <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
         </Field>
       </div>

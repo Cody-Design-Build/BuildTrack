@@ -35,8 +35,8 @@ export function whyNotProject(
   const start = (input.startDate ?? '').trim();
   const end = projectEndDate(input);
   if (start && !YMD.test(start)) return 'Start date must be yyyy-mm-dd.';
-  if (end && !YMD.test(end)) return 'End date must be yyyy-mm-dd.';
-  if (start && end && end < start) return 'End date cannot be before start date.';
+  if (end && !YMD.test(end)) return 'Finish date must be yyyy-mm-dd.';
+  if (start && end && end < start) return 'Finish date cannot be before start date.';
   return '';
 }
 

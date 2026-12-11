@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ProjectForm, formatProjectDates, projectStatusColor } from './ProjectForm';
 import { PrivateTaskLock, TaskForm } from './TaskForm';
-import { buildProject, linkProjectParty, projectEndDate, projectLinksFor, putProject, unlinkProjectParty, whyNotProjectLink } from './projects';
+import { buildProject, linkProjectParty, projectLinksFor, putProject, unlinkProjectParty, whyNotProjectLink } from './projects';
 import { setTaskDone, visibleTasks } from './tasks';
 import { PROJECT_STATUSES, type Project, type ProjectStatus, type Task, type TasksDb } from './types';
 
@@ -43,7 +43,6 @@ function ProjectDetail({ project }: { project: Project }) {
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
   const openTaskCount = projectTasks.filter((t) => !t.done).length;
   const dates = formatProjectDates(project);
-  const onSchedule = Boolean(job && project.startDate && projectEndDate(project));
 
   const linkRoles = [...new Set([...JOB_ROLES, 'Contact', ...db.projectLinks.map((l) => l.role)])];
   const whyLink = whyNotProjectLink(db, project.id, linkPartyId, linkRole);
@@ -146,16 +145,12 @@ function ProjectDetail({ project }: { project: Project }) {
             <div className="flex items-start gap-2.5">
               <Calendar className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
-                <div className="text-xs text-muted-foreground">Schedule</div>
+                <div className="text-xs text-muted-foreground">Schedule (Start – Finish)</div>
                 <div className="text-sm font-medium text-foreground">
                   {dates ? (
-                    onSchedule && job ? (
-                      <Link to={jobHref(job.id, 'schedule')} className="hover:text-primary hover:underline">
-                        {dates}
-                      </Link>
-                    ) : (
-                      dates
-                    )
+                    <Link to={job ? jobHref(job.id, 'schedule') : '/schedule'} className="hover:text-primary hover:underline">
+                      {dates}
+                    </Link>
                   ) : (
                     <span className="font-normal text-muted-foreground">Not scheduled</span>
                   )}

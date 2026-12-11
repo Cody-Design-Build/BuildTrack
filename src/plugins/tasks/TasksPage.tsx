@@ -5,7 +5,7 @@ import { Plus } from 'lucide-react';
 import { Avatar, PageHeader } from '../../components/Layout';
 import { Empty, SearchInput } from '../../components/Detail';
 import { useLookups } from '../../lookups';
-import { meOf, plural } from '../../model';
+import { fmtDate, meOf, plural } from '../../model';
 import { useStoreOf } from '../../store';
 import { jobHref, projectHref } from '../../urls';
 import { Badge } from '@/components/ui/badge';
@@ -115,7 +115,8 @@ function ProjectsListTab() {
               <TableHead className="pl-5">Project</TableHead>
               <TableHead>Job</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="hidden md:table-cell">Schedule</TableHead>
+              <TableHead className="hidden md:table-cell">Start</TableHead>
+              <TableHead className="hidden md:table-cell">Finish</TableHead>
               <TableHead className="hidden lg:table-cell">Owner</TableHead>
               <TableHead className="hidden pr-5 text-right sm:table-cell">Open tasks</TableHead>
             </TableRow>
@@ -126,6 +127,7 @@ function ProjectsListTab() {
               const owner = p.ownerId ? L.team.get(p.ownerId) : undefined;
               const openCount = openTasksByProject.get(p.id) ?? 0;
               const dates = formatProjectDates(p);
+              const finishDate = projectEndDate(p);
               return (
                 <TableRow key={p.id} className="cursor-pointer" onClick={() => nav(projectHref(p.id))}>
                   <TableCell className="pl-5">
@@ -160,7 +162,10 @@ function ProjectsListTab() {
                     </span>
                   </TableCell>
                   <TableCell className="hidden whitespace-nowrap text-sm text-muted-foreground md:table-cell">
-                    {dates || '—'}
+                    {p.startDate ? fmtDate(p.startDate) : '—'}
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-sm text-muted-foreground md:table-cell">
+                    {finishDate ? fmtDate(finishDate) : '—'}
                   </TableCell>
                   <TableCell className="hidden lg:table-cell">
                     {owner ? (

@@ -891,6 +891,33 @@ svg {
   background: color-mix(in oklab, var(--c-blue) 80%, var(--card));
 }
 
+.g-bar.is-project {
+  background: color-mix(in oklab, var(--c-purple) 26%, var(--card));
+  border-left: 3px solid var(--c-purple);
+}
+
+.g-bar.is-project .g-prog {
+  background: color-mix(in oklab, var(--c-purple) 76%, var(--card));
+}
+
+.g-bar.is-task {
+  background: color-mix(in oklab, var(--c-amber) 32%, var(--card));
+  border-left: 3px solid var(--c-amber);
+}
+
+.g-bar.is-task .g-prog {
+  background: color-mix(in oklab, var(--c-amber) 76%, var(--card));
+}
+
+.g-bar.is-task.is-done {
+  background: color-mix(in oklab, var(--c-green) 26%, var(--card));
+  border-left: 3px solid var(--c-green);
+}
+
+.g-bar.is-task.is-done .g-prog {
+  background: color-mix(in oklab, var(--c-green) 76%, var(--card));
+}
+
 .g-bar-label {
   position: relative;
   padding: 0 6px;
@@ -1202,6 +1229,14 @@ a.list-row:hover .grow {
   border-color: var(--primary);
   color: var(--primary-foreground);
   box-shadow: var(--control-shadow);
+}
+.btn.is-on {
+  background: var(--primary-soft);
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+  color: var(--primary);
+}
+.btn.is-on:hover {
+  background: color-mix(in oklab, var(--primary) 18%, var(--card));
 }
 .btn.danger:hover {
   background: color-mix(in oklch, var(--destructive) 8%, transparent);
@@ -1564,6 +1599,7 @@ a.list-row:hover .grow {
 
 .j-tab-bar {
   padding: 0 0 12px;
+  flex-wrap: wrap;
 }
 
 /* every job tab gets the same gap under the tab bar */
