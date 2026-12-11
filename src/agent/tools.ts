@@ -2,6 +2,7 @@
 // company's plugins own, search, document data and PDFs.
 import { z } from 'zod';
 import type { Db } from '../data';
+import { isVisibleToMe, meOf } from '../model';
 import { labelOf } from '../core/history/describe';
 import { documentRefs, findDocument, pickDocument } from '../core/documents/kinds';
 import { dataAt, dataSources } from '../core/documents/data';
@@ -24,6 +25,8 @@ export function readableCollections(ctx: Pick<AgentContext, 'plugins'>): string[
 }
 
 const listOf = (db: Db, collection: string) => ((db as unknown as Record<string, unknown>)[collection] ?? []) as Record<string, unknown>[];
+const visibleListOf = (db: Db, collection: string, meId?: string) =>
+  listOf(db, collection).filter((r) => isVisibleToMe(r as { privateFor?: string }, meId));
 
 export function kernelTools(ctx: AgentContext): AgentTool[] {
   const collections = readableCollections(ctx);
@@ -37,13 +40,16 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
       title: 'Company overview',
       description: 'Start here. The company, who you are acting for, which BuildTrack features (plugins) are on, how many of each kind of record there are, and the jobs with their status.',
       input: z.object({}),
-      run: ({ db, company, user, plugins }) => ({
-        company: company.name,
-        actingFor: user,
-        plugins: plugins.map((p) => ({ id: p.id, name: p.name, description: p.description })),
-        records: Object.fromEntries(collections.map((c) => [c, listOf(db, c).length])),
-        jobs: db.jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, start: j.start, end: j.end })),
-      }),
+      run: ({ db, company, user, plugins }) => {
+        const meId = meOf(db)?.id;
+        return {
+          company: company.name,
+          actingFor: user,
+          plugins: plugins.map((p) => ({ id: p.id, name: p.name, description: p.description })),
+          records: Object.fromEntries(collections.map((c) => [c, visibleListOf(db, c, meId).length])),
+          jobs: db.jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, start: j.start, end: j.end })),
+        };
+      },
     }),
 
     defineTool({
@@ -84,7 +90,8 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
         offset: z.number().int().min(0).default(0),
       }),
       run: ({ db }, { collection, where, limit, offset }) => {
-        const matches = listOf(db, collection).filter((r) => Object.entries(where ?? {}).every(([k, v]) => r[k] === v));
+        const meId = meOf(db)?.id;
+        const matches = visibleListOf(db, collection, meId).filter((r) => Object.entries(where ?? {}).every(([k, v]) => r[k] === v));
         return { collection, total: matches.length, offset, records: matches.slice(offset, offset + limit) };
       },
     }),
@@ -95,7 +102,8 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
       description: 'One record by its kind and id, with every field.',
       input: z.object({ collection, id: z.string() }),
       run: ({ db }, { collection, id }) => {
-        const r = listOf(db, collection).find((x) => x.id === id);
+        const meId = meOf(db)?.id;
+        const r = visibleListOf(db, collection, meId).find((x) => x.id === id);
         if (!r) throw new Error(`No ${collection} record with id "${id}".`);
         return r;
       },
@@ -107,10 +115,11 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
       description: 'Finds records whose text contains the words given (names, numbers, titles, notes, emails…), across every kind or one. Returns the kind, id and a short label for each, best matches first.',
       input: z.object({ text: z.string().min(1), collection: collection.optional(), limit: z.number().int().min(1).max(100).default(25) }),
       run: ({ db }, { text, collection: only, limit }) => {
+        const meId = meOf(db)?.id;
         const words = text.toLowerCase().split(/\s+/).filter(Boolean);
         const hits: { collection: string; id: string; label: string; score: number }[] = [];
         for (const c of only ? [only] : collections) {
-          for (const r of listOf(db, c)) {
+          for (const r of visibleListOf(db, c, meId)) {
             const label = labelOf(r);
             const all = JSON.stringify(r).toLowerCase();
             if (!words.every((w) => all.includes(w))) continue;

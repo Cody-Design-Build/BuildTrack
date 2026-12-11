@@ -5,7 +5,7 @@ import { Plus } from 'lucide-react';
 import { Avatar, PageHeader } from '../../components/Layout';
 import { Empty, SearchInput } from '../../components/Detail';
 import { useLookups } from '../../lookups';
-import { plural } from '../../model';
+import { meOf, plural } from '../../model';
 import { useStoreOf } from '../../store';
 import { jobHref, projectHref } from '../../urls';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ProjectForm, ProjectStatusDot, formatProjectDates, isClosedProject } from './ProjectForm';
 import { projectEndDate } from './projects';
+import { visibleTasks } from './tasks';
 import { TaskForm } from './TaskForm';
 import { TasksView } from './Tasks';
 import { PROJECT_STATUSES, type ProjectStatus, type TasksDb } from './types';
@@ -30,13 +31,14 @@ function ProjectsListTab() {
   const [q, setQ] = useState('');
   const [showClosed, setShowClosed] = useState(false);
 
+  const me = meOf(db)?.id;
   const openTasksByProject = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const t of db.tasks) {
+    for (const t of visibleTasks(db.tasks, me)) {
       if (!t.done && t.projectId) counts.set(t.projectId, (counts.get(t.projectId) ?? 0) + 1);
     }
     return counts;
-  }, [db.tasks]);
+  }, [db.tasks, me]);
 
   const sortedJobs = useMemo(() => [...db.jobs].sort((a, b) => a.name.localeCompare(b.name)), [db.jobs]);
 
@@ -208,7 +210,8 @@ export default function TasksPage() {
     );
   };
 
-  const openTasksCount = db.tasks.filter((t) => !t.done).length;
+  const me = meOf(db)?.id;
+  const openTasksCount = visibleTasks(db.tasks, me).filter((t) => !t.done).length;
   const activeProjectsCount = db.projects.filter((p) => !isClosedProject(p.status)).length;
 
   return (

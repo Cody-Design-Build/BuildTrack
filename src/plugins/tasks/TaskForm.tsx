@@ -1,5 +1,6 @@
 // Clean modal for creating or editing a Task.
 import { useState } from 'react';
+import { Lock } from 'lucide-react';
 import { Actions, Field } from '../../components/Forms';
 import { Modal } from '../../components/Page';
 import { PartyPicker } from '../../components/Party';
@@ -7,8 +8,16 @@ import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { meOf } from '../../model';
 import { isClosedProject } from './ProjectForm';
-import { buildTask, deleteTask, putTask, whyNotTask } from './tasks';
+import { buildTask, deleteTask, putTask, visibleTasks, whyNotTask } from './tasks';
 import type { Task, TasksDb } from './types';
+
+export function PrivateTaskLock() {
+  return (
+    <span className="inline-flex shrink-0" title="Private — only visible to you">
+      <Lock size={12} className="shrink-0 text-muted-foreground" aria-label="Private task" />
+    </span>
+  );
+}
 
 export interface TaskFormProps {
   onClose: () => void;
@@ -33,6 +42,7 @@ export function TaskForm({
 }: TaskFormProps) {
   const { db, update } = useStoreOf<TasksDb>();
   const L = useLookups();
+  const me = meOf(db);
   const initialProjectId = task?.projectId ?? presetProjectId ?? '';
   const initialProject = initialProjectId ? db.projects.find((p) => p.id === initialProjectId) : undefined;
   const [name, setName] = useState(task?.name ?? presetName ?? '');
@@ -41,7 +51,9 @@ export function TaskForm({
   const [jobId, setJobId] = useState(task?.jobId ?? initialProject?.jobId ?? presetJobId ?? '');
   const [due, setDue] = useState(task?.due ?? '');
   const [type, setType] = useState(task?.type ?? '');
-  const [assignees, setAssignees] = useState<string[]>(task?.assignees ?? ([meOf(db)?.id].filter(Boolean) as string[]));
+  const [assignees, setAssignees] = useState<string[]>(task?.assignees ?? ([me?.id].filter(Boolean) as string[]));
+  const [isPrivate, setIsPrivate] = useState<boolean>(Boolean(task?.privateFor));
+  const effectivePrivateFor = isPrivate && me ? me.id : '';
 
   // with a person or account chosen, offer their jobs first
   const theirs = new Set((L.linksByParty.get(partyId) ?? []).map((l) => l.jobId));
@@ -57,7 +69,13 @@ export function TaskForm({
     return a.name.localeCompare(b.name);
   });
   const selectedProject = projectId ? db.projects.find((p) => p.id === projectId) : undefined;
-  const why = whyNotTask(db, { name, projectId: projectId || undefined, jobId, partyId });
+  const why = whyNotTask(db, {
+    name,
+    projectId: projectId || undefined,
+    jobId,
+    partyId,
+    privateFor: effectivePrivateFor || undefined,
+  });
 
   const onProjectChange = (nextProjectId: string) => {
     setProjectId(nextProjectId);
@@ -77,7 +95,8 @@ export function TaskForm({
         projectId,
         due,
         type,
-        assignees,
+        assignees: effectivePrivateFor ? [effectivePrivateFor] : assignees,
+        privateFor: effectivePrivateFor,
       },
       task,
     );
@@ -129,23 +148,36 @@ export function TaskForm({
         <Field label="Type">
           <input value={type} onChange={(e) => setType(e.target.value)} placeholder="e.g. Site Visit" list="task-types" />
           <datalist id="task-types">
-            {[...new Set(db.tasks.map((t) => t.type).filter(Boolean))].map((t) => <option key={t} value={t} />)}
+            {[...new Set(visibleTasks(db.tasks, me?.id).map((t) => t.type).filter(Boolean))].map((t) => <option key={t} value={t} />)}
           </datalist>
         </Field>
       </div>
-      <Field label="Assigned to">
-        <div className="chips">
-          {db.team.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={'chip' + (assignees.includes(m.id) ? ' on' : '')}
-              onClick={() => setAssignees((a) => (a.includes(m.id) ? a.filter((x) => x !== m.id) : [...a, m.id]))}
-            >
-              {m.name}
-            </button>
-          ))}
+      {me && (
+        <div className="field">
+          <label className="check text-sm">
+            <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
+            <Lock size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>Private — only visible to me</span>
+          </label>
         </div>
+      )}
+      <Field label="Assigned to">
+        {effectivePrivateFor && me ? (
+          <p className="form-note small">Assigned to you only ({me.name})</p>
+        ) : (
+          <div className="chips">
+            {db.team.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={'chip' + (assignees.includes(m.id) ? ' on' : '')}
+                onClick={() => setAssignees((a) => (a.includes(m.id) ? a.filter((x) => x !== m.id) : [...a, m.id]))}
+              >
+                {m.name}
+              </button>
+            ))}
+          </div>
+        )}
       </Field>
       {name.trim() && why && <p className="form-warn">{why}</p>}
       <Actions

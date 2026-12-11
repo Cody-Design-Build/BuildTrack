@@ -5,8 +5,9 @@ import { z } from 'zod';
 import { defineTool, refuseIf, type AgentContext } from '../../agent/sdk';
 import { readableCollections } from '../../agent/tools';
 import { groupChanges, groupRuns, RUN_GAP_MINUTES, runSpan, type Change } from '../../core/history/changes';
-import type { HistoryFilter, ResolvedEntry } from '../../core/history/source';
+import { isHistoryEntryVisible, type HistoryFilter, type ResolvedEntry } from '../../core/history/source';
 import { changesToUndo, changeToUndo, notUndone, planUndo, planUndoRun, readChange, readRun, runLine, runSummary, runUndoDescription, undoDescription, undoSummary, type UndoActor } from '../../core/history/undo';
+import { meOf } from '../../model';
 import { PLUGIN_BASES } from '../bases';
 import base from './base';
 
@@ -65,7 +66,8 @@ async function changes(ctx: AgentContext, filter: Omit<HistoryFilter, 'limit'>, 
   const rows = limit * (filter.record ? 1 : ROWS_PER_CHANGE);
   const read = await ctx.history({ ...filter, limit: rows });
   const full = read.length === rows;
-  const entries = read.filter((e) => !hidden.has(e.collection));
+  const meId = meOf(ctx.db)?.id;
+  const entries = read.filter((e) => !hidden.has(e.collection) && isHistoryEntryVisible(e, meId));
   const oldest = new Map<string, number>();
   for (const e of entries) oldest.set(e.changeId, e.seq);
   let grouped: Change[] = groupChanges(entries, ctx.db);
@@ -109,7 +111,8 @@ async function actorOf(ctx: AgentContext): Promise<UndoActor> {
 
 /** The change, what undoing it does, and in words; or a refusal an agent can act on. */
 async function undoing(ctx: AgentContext, changeId: string, skipConflicts: boolean) {
-  const entries = await readChange({ list: ctx.history }, changeId);
+  const meId = meOf(ctx.db)?.id;
+  const entries = (await readChange({ list: ctx.history }, changeId)).filter((e) => isHistoryEntryVisible(e, meId));
   const change = changeToUndo(entries, ctx.db);
   if (!change) throw new Error(`No change with id "${changeId}". recent_changes and record_history give each change's id.`);
   refuseHidden(ctx, entries, 'change');
@@ -130,7 +133,8 @@ function refuseHidden(ctx: AgentContext, entries: ResolvedEntry[], what: string)
 
 /** The run, what undoing it does, and in words; or a refusal an agent can act on. */
 async function undoingRun(ctx: AgentContext, runId: string, skipConflicts: boolean) {
-  const entries = await readRun({ list: ctx.history }, runId, ctx.db);
+  const meId = meOf(ctx.db)?.id;
+  const entries = (await readRun({ list: ctx.history }, runId, ctx.db)).filter((e) => isHistoryEntryVisible(e, meId));
   const [run] = groupRuns(groupChanges(entries, ctx.db));
   if (!run) throw new Error(`No agent run with id "${runId}". recent_changes gives each agent or command-line change's run.`);
   refuseHidden(ctx, entries, 'run');

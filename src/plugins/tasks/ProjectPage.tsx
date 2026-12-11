@@ -10,7 +10,7 @@ import { RecordSections } from '../../components/RecordSections';
 import { Pill } from '../../components/Status';
 import { JOB_ROLES } from '../../data';
 import { useLookups } from '../../lookups';
-import { fmtDate } from '../../model';
+import { fmtDate, meOf } from '../../model';
 import { Breadcrumb, SmartBack } from '../../navigation';
 import { useStoreOf } from '../../store';
 import { jobHref } from '../../urls';
@@ -18,9 +18,9 @@ import { useSlot } from '../registry';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ProjectForm, formatProjectDates, projectStatusColor } from './ProjectForm';
-import { TaskForm } from './TaskForm';
+import { PrivateTaskLock, TaskForm } from './TaskForm';
 import { buildProject, linkProjectParty, projectEndDate, projectLinksFor, putProject, unlinkProjectParty, whyNotProjectLink } from './projects';
-import { setTaskDone } from './tasks';
+import { setTaskDone, visibleTasks } from './tasks';
 import { PROJECT_STATUSES, type Project, type ProjectStatus, type Task, type TasksDb } from './types';
 
 function ProjectDetail({ project }: { project: Project }) {
@@ -34,10 +34,11 @@ function ProjectDetail({ project }: { project: Project }) {
   const [linkRole, setLinkRole] = useState('Contact');
   const projectSections = useSlot('projectSections');
 
+  const me = meOf(db)?.id;
   const job = project.jobId ? L.job.get(project.jobId) : undefined;
   const owner = project.ownerId ? L.team.get(project.ownerId) : undefined;
   const links = projectLinksFor(db, project.id);
-  const projectTasks = db.tasks
+  const projectTasks = visibleTasks(db.tasks, me)
     .filter((t) => t.projectId === project.id)
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999') || a.name.localeCompare(b.name));
   const openTaskCount = projectTasks.filter((t) => !t.done).length;
@@ -186,12 +187,13 @@ function ProjectDetail({ project }: { project: Project }) {
                 <button
                   type="button"
                   className={
-                    'min-w-0 flex-1 text-left text-sm hover:text-primary ' +
+                    'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
                     (t.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
                   }
                   onClick={() => setEditingTask(t)}
                 >
-                  {t.name}
+                  {t.privateFor && <PrivateTaskLock />}
+                  <span className="truncate">{t.name}</span>
                 </button>
                 {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}
                 {t.assignees.length > 0 && (

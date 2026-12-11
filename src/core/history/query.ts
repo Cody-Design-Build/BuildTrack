@@ -4,7 +4,8 @@
 // history through it, each with its own signed-in client, so the access rules apply.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { TeamMember } from '../../data';
-import { connectionOf, viaOf, whoOf, type HistoryClient, type HistoryFilter, type MemberAccount, type ResolvedEntry } from './source';
+import { meOf } from '../../model';
+import { connectionOf, isHistoryEntryVisible, viaOf, whoOf, type HistoryClient, type HistoryFilter, type MemberAccount, type ResolvedEntry } from './source';
 import type { HistoryEntry } from './types';
 
 interface Row {
@@ -62,22 +63,25 @@ export async function readHistory(sb: SupabaseClient, company: string, team: Tea
   }
   const [m, c, { data, error }] = await Promise.all([members, clients, q]);
   if (error) throw new Error(error.message);
-  return (data as Row[]).map((r) => ({
-    seq: r.seq,
-    collection: r.collection,
-    recordId: r.record_id,
-    op: r.op,
-    before: r.before,
-    after: r.after,
-    at: r.at,
-    by: r.by,
-    clientId: r.client_id,
-    changeId: r.change_id,
-    description: r.description,
-    context: r.context,
-    who: whoOf(r.by, m, team),
-    via: viaOf(r.client_id, c),
-  }));
+  const meId = meOf({ team })?.id;
+  return (data as Row[])
+    .filter((r) => isHistoryEntryVisible(r, meId))
+    .map((r) => ({
+      seq: r.seq,
+      collection: r.collection,
+      recordId: r.record_id,
+      op: r.op,
+      before: r.before,
+      after: r.after,
+      at: r.at,
+      by: r.by,
+      clientId: r.client_id,
+      changeId: r.change_id,
+      description: r.description,
+      context: r.context,
+      who: whoOf(r.by, m, team),
+      via: viaOf(r.client_id, c),
+    }));
 }
 
 /** Rows read back to find each connection's newest change: enough for any one person's connections. */

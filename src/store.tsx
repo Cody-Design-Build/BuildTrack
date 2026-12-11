@@ -108,5 +108,5 @@ export function useStore(): Store {
 /** Where history is read from: the database when connected, otherwise this browser's own (src/history-local.ts). */
 export function useHistorySource(): HistorySource {
   const { team } = useStore().db;
-  return useMemo(() => (cloud ? cloudHistory(team) : localHistory), [team]);
+  return useMemo(() => (cloud ? cloudHistory(team) : localHistory(team)), [team]);
 }

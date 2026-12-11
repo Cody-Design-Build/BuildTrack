@@ -2,6 +2,7 @@
 // (src/history-cloud.ts); in browser-only mode (local, previews, the demo) this browser's own
 // copy (src/history-local.ts). Pure code: the app and the agent server can both use it.
 import type { TeamMember } from '../../data';
+import { isVisibleToMe } from '../../model';
 import type { HistoryEntry } from './types';
 
 /** Who made a change: a team member when known, always a name to show. */
@@ -18,6 +19,17 @@ export type Connection = Exclude<Via, { kind: 'person' }>;
 /** Whether a row is one `idsStarting` asks for. */
 export const startsWithin = (e: { collection: string; recordId: string }, within: NonNullable<HistoryFilter['idsStarting']>) =>
   within.collections.includes(e.collection) && e.recordId.startsWith(within.prefix);
+
+/** Whether a history row is visible to `meId` (private task rows are hidden from other users). */
+export function isHistoryEntryVisible(
+  entry: { collection: string; before: unknown; after: unknown },
+  meId?: string,
+): boolean {
+  if (entry.collection !== 'tasks') return true;
+  const before = entry.before && typeof entry.before === 'object' ? (entry.before as { privateFor?: string }) : null;
+  const after = entry.after && typeof entry.after === 'object' ? (entry.after as { privateFor?: string }) : null;
+  return isVisibleToMe(before, meId) && isVisibleToMe(after, meId);
+}
 
 /** The address every login of the BuildTrack CLI registers as its client_uri (cli/src/login.ts). */
 export const CLI_MARKER = 'https://github.com/Cody-Design-Build/BuildTrack#cli';

@@ -3,6 +3,9 @@
 // Run with `node scripts/agent-test.mjs scripts/tasks.test.ts`.
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Db } from '../src/data';
+import { isVisibleToMe } from '../src/model';
+import { diffRecords, type AnyDb } from '../src/records';
+import { isHistoryEntryVisible } from '../src/core/history/source';
 import { ALL_LISTS, readyDb, RETIRED_LISTS, seed } from '../src/seed';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
@@ -22,7 +25,7 @@ import {
   whyNotProject,
   whyNotProjectLink,
 } from '../src/plugins/tasks/projects';
-import { buildTask, deleteTask, putTask, setTaskDone, whyNotTask } from '../src/plugins/tasks/tasks';
+import { buildTask, deleteTask, putTask, setTaskDone, visibleTasks, whyNotTask } from '../src/plugins/tasks/tasks';
 import type { Project, TasksDb } from '../src/plugins/tasks/types';
 
 let failed = 0;
@@ -308,6 +311,182 @@ const seedDb = () => seed() as TasksDb;
   const offTools = (await offClient.listTools()).tools.map((t) => t.name);
   check('Tasks off: project and task tools are hidden',
     !offTools.includes('project_overview') && !offTools.includes('create_task'));
+}
+
+// ── 5. Private tasks: domain rules, history visibility, data safety, and MCP User A vs User B ──
+{
+  const db = seedDb();
+
+  // buildTask & whyNotTask with privateFor
+  const priv = buildTask({ name: 'Personal review', privateFor: 'u1', assignees: ['u1', 'u2'] });
+  check('buildTask sets privateFor and constrains assignees to owner only',
+    priv.privateFor === 'u1' && priv.assignees.length === 1 && priv.assignees[0] === 'u1');
+  check('whyNotTask accepts privateFor for existing team member', !whyNotTask(db, priv));
+  check('whyNotTask rejects privateFor for unknown team member',
+    whyNotTask(db, { name: 'Ghost', partyId: '', jobId: '', privateFor: 'u999' }).includes('no team member'));
+
+  const renamedPriv = buildTask({ name: 'Personal review updated' }, priv);
+  check('buildTask preserves privateFor when omitted on edit',
+    renamedPriv.privateFor === 'u1' && renamedPriv.assignees.length === 1 && renamedPriv.assignees[0] === 'u1');
+
+  const unprivated = buildTask({ name: 'Now shared', privateFor: '', assignees: ['u1', 'u2'] }, priv);
+  check('buildTask clears privateFor when set to empty string and allows multiple assignees',
+    !('privateFor' in unprivated) && unprivated.assignees.length === 2);
+
+  // isVisibleToMe & visibleTasks
+  const shared = buildTask({ name: 'Team walkthrough', assignees: ['u1', 'u2'] });
+  check('isVisibleToMe shows shared task to everyone and private task only to owner',
+    isVisibleToMe(shared, 'u1') &&
+    isVisibleToMe(shared, 'u2') &&
+    isVisibleToMe(shared, undefined) &&
+    isVisibleToMe(priv, 'u1') &&
+    !isVisibleToMe(priv, 'u2') &&
+    !isVisibleToMe(priv, undefined));
+  check('visibleTasks filters out other users private tasks',
+    visibleTasks([shared, priv], 'u1').length === 2 &&
+    visibleTasks([shared, priv], 'u2').length === 1 &&
+    visibleTasks([shared, priv], 'u2')[0].id === shared.id);
+
+  // projectProgress ignores private tasks; deleteProject detaches private tasks without deleting
+  const proj = buildProject({ name: 'Kitchen Cabinets', jobId: db.jobs[0].id, status: 'Active', ownerId: 'u1' });
+  let d = putProject(db, proj);
+  const s1 = buildTask({ name: 'Order boxes', projectId: proj.id, done: true });
+  const s2 = buildTask({ name: 'Install uppers', projectId: proj.id, done: false });
+  const p1 = buildTask({ name: 'Private margin check', projectId: proj.id, privateFor: 'u1', done: false });
+  const p2 = buildTask({ name: 'Private vendor note', projectId: proj.id, privateFor: 'u2', done: true });
+  d = putTask(putTask(putTask(putTask(d, s1), s2), p1), p2);
+  check('projectProgress ignores private tasks so shared schedule % is unchanged',
+    projectProgress(d, proj) === 50);
+  const afterDelProj = deleteProject(d, proj.id);
+  check('deleteProject detaches projectId from private child tasks without deleting them',
+    afterDelProj.tasks.some((t) => t.id === p1.id && !t.projectId && t.privateFor === 'u1') &&
+    afterDelProj.tasks.some((t) => t.id === p2.id && !t.projectId && t.privateFor === 'u2'));
+
+  // isHistoryEntryVisible
+  check('isHistoryEntryVisible hides private task rows from teammates across before/after states',
+    isHistoryEntryVisible({ collection: 'tasks', before: null, after: priv }, 'u1') &&
+    !isHistoryEntryVisible({ collection: 'tasks', before: null, after: priv }, 'u2') &&
+    !isHistoryEntryVisible({ collection: 'tasks', before: priv, after: shared }, 'u2') &&
+    !isHistoryEntryVisible({ collection: 'tasks', before: shared, after: priv }, 'u2') &&
+    isHistoryEntryVisible({ collection: 'tasks', before: null, after: shared }, 'u2') &&
+    isHistoryEntryVisible({ collection: 'jobs', before: null, after: { id: 'j1' } }, 'u2'));
+
+  // Data-safety invariant: User B saving a shared task never deletes User A's private task
+  const storedBefore = putTask(db, priv);
+  const userBShared = buildTask({ name: 'User B shared task', assignees: ['u2'] });
+  const afterUserBSave = putTask(storedBefore, userBShared);
+  const diffs = diffRecords(storedBefore as unknown as AnyDb, afterUserBSave as unknown as AnyDb, new Map(), 'test');
+  check('User B saving a shared task keeps User A private task intact with zero deletes',
+    afterUserBSave.tasks.some((t) => t.id === priv.id && t.privateFor === 'u1') &&
+    diffs.deletes.length === 0 &&
+    diffs.upserts.some((r) => r.collection === 'tasks' && r.id === userBShared.id));
+
+  // MCP end-to-end: User A vs User B
+  const seeded = seed();
+  seeded.team = seeded.team.map((m) =>
+    m.id === 'u1'
+      ? { ...m, email: 'dana@example.com' }
+      : m.id === 'u2'
+        ? { ...m, email: 'jordan@example.com' }
+        : m,
+  );
+  const store: { db: Db } = { db: seeded };
+  const connectAs = async (user: { email: string; name: string }) => {
+    const fetch = async (url: string | URL, init?: RequestInit) => {
+      const ctx: AgentContext = {
+        db: store.db,
+        plugins: activeOf(PLUGIN_BASES, normalizeChoices(store.db.plugins)),
+        company: { id: 'c1', name: store.db.companyName },
+        user,
+        save: async (next) => void (store.db = next),
+        rpc: async () => null as never,
+        history: async () => [],
+        hasPdf: false,
+        pdf: async () => { throw new Error('no pdf'); },
+        templates: async () => { throw new Error('no pdf'); },
+      };
+      return mcpHandlerFor(ctx).fetch(new Request(url, init));
+    };
+    const client = new Client({ name: 'tasks-privacy-test', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), { fetch }));
+    return client;
+  };
+  const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    const text = (r.content as { text: string }[])[0]?.text ?? '';
+    return { error: r.isError ? text : '', data: r.isError ? null : JSON.parse(text) };
+  };
+
+  const userA = await connectAs({ email: 'dana@example.com', name: 'Dana Cole' });
+  const userB = await connectAs({ email: 'jordan@example.com', name: 'Jordan Ellis' });
+  const outsider = await connectAs({ email: 'ghost@example.com', name: 'Ghost User' });
+
+  const projRes = await call(userA, 'create_project', { name: 'Privacy Test Project', jobId: 'j6', status: 'Active', ownerId: 'u1' });
+  const sharedTaskRes = await call(userA, 'create_task', { name: 'Shared Framing Check', projectId: projRes.data.id, assigneeIds: ['u1', 'u2'] });
+  const baseCountB = (await call(userB, 'company_overview')).data.records.tasks as number;
+
+  const privRes = await call(userA, 'create_task', {
+    name: 'Secret Bonus Review XYZ987',
+    projectId: projRes.data.id,
+    assigneeIds: ['u2'],
+    private: true,
+  });
+  check('MCP create_task with private=true sets privateFor and assigns only to owner',
+    !privRes.error &&
+    privRes.data?.privateFor === 'u1' &&
+    Array.isArray(privRes.data?.assignees) &&
+    privRes.data.assignees.length === 1 &&
+    privRes.data.assignees[0] === 'u1');
+
+  const outsiderPriv = await call(outsider, 'create_task', { name: 'No profile private', private: true });
+  check('MCP create_task with private=true refuses user with no matching team profile',
+    outsiderPriv.error.includes('team member'));
+
+  const privId = privRes.data.id as string;
+  const listA = await call(userA, 'list_records', { collection: 'tasks' });
+  const getA = await call(userA, 'get_record', { collection: 'tasks', id: privId });
+  const searchA = await call(userA, 'search_records', { text: 'XYZ987' });
+  const projOverA = await call(userA, 'project_overview', { projectId: projRes.data.id });
+  check('MCP User A sees own private task in list_records, get_record, search_records, and project_overview',
+    listA.data.records.some((t: { id: string }) => t.id === privId) &&
+    !getA.error && getA.data?.id === privId &&
+    searchA.data.results.some((h: { id: string }) => h.id === privId) &&
+    projOverA.data.openTasks.some((t: { id: string }) => t.id === privId));
+
+  const overviewB = await call(userB, 'company_overview');
+  const listB = await call(userB, 'list_records', { collection: 'tasks' });
+  const getB = await call(userB, 'get_record', { collection: 'tasks', id: privId });
+  const searchB = await call(userB, 'search_records', { text: 'XYZ987' });
+  const projOverB = await call(userB, 'project_overview', { projectId: projRes.data.id });
+  const updateB = await call(userB, 'update_task', { taskId: privId, name: 'Hacked' });
+  const completeB = await call(userB, 'complete_task', { taskId: privId, done: true });
+  check('MCP User B cannot see private task in company_overview, list_records, search_records, or project_overview',
+    overviewB.data.records.tasks === baseCountB &&
+    !listB.data.records.some((t: { id: string }) => t.id === privId) &&
+    searchB.data.results.length === 0 &&
+    !projOverB.data.openTasks.some((t: { id: string }) => t.id === privId) &&
+    projOverB.data.openTasks.some((t: { id: string }) => t.id === sharedTaskRes.data.id));
+  check('MCP User B gets standard not-found error on get_record, update_task, and complete_task',
+    getB.error.includes(`No tasks record with id "${privId}"`) &&
+    updateB.error.includes(`No task with id "${privId}"`) &&
+    completeB.error.includes(`No task with id "${privId}"`));
+
+  // User B creates a shared task; User A's private task must remain intact in store.db
+  const taskByB = await call(userB, 'create_task', { name: 'Jordan Shared Task', jobId: 'j6', assigneeIds: ['u2'] });
+  check('MCP User B write preserves User A private task in underlying db.tasks',
+    !taskByB.error &&
+    (store.db as TasksDb).tasks.some((t) => t.id === privId && t.privateFor === 'u1'));
+
+  // User A can update, complete, and un-private their own private task
+  const updA = await call(userA, 'update_task', { taskId: privId, name: 'Secret Bonus Review Updated XYZ987' });
+  const compA = await call(userA, 'complete_task', { taskId: privId, done: true });
+  check('MCP User A can update and complete own private task while keeping it private',
+    !updA.error && updA.data?.privateFor === 'u1' && !compA.error && compA.data?.done === true);
+
+  const shareA = await call(userA, 'update_task', { taskId: privId, private: false, assigneeIds: ['u1', 'u2'] });
+  const getBAfterShare = await call(userB, 'get_record', { collection: 'tasks', id: privId });
+  check('MCP User A toggling private=false makes task visible to User B',
+    !shareA.error && !shareA.data?.privateFor && !getBAfterShare.error && getBAfterShare.data?.id === privId);
 }
 
 if (failed) {

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { checkParty, find, findJob, names, refuseIf, toolsFor, type PluginTools } from '../../agent/sdk';
 import { aboutId, notesAbout } from '../../core/notes/notes';
+import { meOf } from '../../model';
 import {
   buildProject,
   linkProjectParty,
@@ -14,7 +15,7 @@ import {
   whyNotProjectLink,
   type ProjectFields,
 } from './projects';
-import { buildTask, putTask, setTaskDone, whyNotTask } from './tasks';
+import { buildTask, putTask, setTaskDone, visibleTasks, whyNotTask } from './tasks';
 import base from './base';
 import { PROJECT_STATUSES, type Task, type TasksDb } from './types';
 
@@ -55,7 +56,7 @@ export default {
           ...(t.partyId ? { party: n.party(t.partyId) } : {}),
           assigneeNames: t.assignees.map((id) => ctx.db.team.find((m) => m.id === id)?.name ?? id),
         });
-        const projectTasks = ctx.db.tasks.filter((t) => t.projectId === project.id);
+        const projectTasks = visibleTasks(ctx.db.tasks, meOf(ctx.db)?.id).filter((t) => t.projectId === project.id);
         const openTasks = projectTasks.filter((t) => !t.done).map(shapeTask);
         const completedTasks = projectTasks.filter((t) => t.done).map(shapeTask);
         const about = ctx.db.abouts.find((a) => a.id === aboutId({ collection: 'projects', id: project.id }));
@@ -142,7 +143,7 @@ export default {
         const next = buildProject(fields, existing);
         refuseIf(whyNotProject(ctx.db, next));
         const cascadedTasks = existing.jobId !== next.jobId
-          ? ctx.db.tasks.filter((t) => t.projectId === next.id && t.jobId !== next.jobId).length
+          ? visibleTasks(ctx.db.tasks, meOf(ctx.db)?.id).filter((t) => t.projectId === next.id && t.jobId !== next.jobId).length
           : 0;
         await ctx.save(putProject(ctx.db, next));
         return { ...next, job: names(ctx.db).job(next.jobId), ...(cascadedTasks ? { cascadedTasks } : {}) };
@@ -192,7 +193,7 @@ export default {
     defineTool({
       name: 'create_task',
       title: 'Add a task',
-      description: 'Adds a to-do for the team, optionally in a project (inheriting the project\'s jobId), on a job, about a person or account, with a due date, a type, and assignees (team member ids from collection "team").',
+      description: 'Adds a to-do for the team (or a private task visible only to you when private is true), optionally in a project (inheriting the project\'s jobId), on a job, about a person or account, with a due date, a type, and assignees (team member ids from collection "team").',
       input: z.object({
         name: z.string().min(1),
         projectId: z.string().optional().describe('Project id; when set, jobId is inherited from the project'),
@@ -202,12 +203,22 @@ export default {
         type: z.string().optional().describe('e.g. "Call", "Site visit" (types already in use are in tasks)'),
         assigneeIds: z.array(z.string()).optional(),
         done: z.boolean().optional(),
+        private: z.boolean().optional().describe('When true, only visible to the signed-in team member and assigned only to them'),
       }),
       writes: true,
       run: async (ctx, a) => {
         if (a.jobId) findJob(ctx.db, a.jobId);
         if (a.partyId) checkParty(ctx.db, a.partyId);
-        for (const id of a.assigneeIds ?? []) find(ctx.db.team, id, 'team member', 'list_records with collection "team" lists them.');
+        let privateFor: string | undefined;
+        let assignees = a.assigneeIds;
+        if (a.private) {
+          const me = meOf(ctx.db);
+          if (!me) throw new Error('Cannot create a private task because your signed-in account has no matching team member profile.');
+          privateFor = me.id;
+          assignees = [me.id];
+        } else {
+          for (const id of a.assigneeIds ?? []) find(ctx.db.team, id, 'team member', 'list_records with collection "team" lists them.');
+        }
         const task = buildTask({
           name: a.name,
           projectId: a.projectId,
@@ -215,8 +226,9 @@ export default {
           jobId: a.jobId,
           due: a.due,
           type: a.type,
-          assignees: a.assigneeIds,
+          assignees,
           done: a.done,
+          ...(privateFor ? { privateFor } : {}),
         });
         refuseIf(whyNotTask(ctx.db, task));
         const next = putTask(ctx.db, task);
@@ -229,7 +241,7 @@ export default {
     defineTool({
       name: 'update_task',
       title: 'Change a task',
-      description: 'Changes a task\'s name, project (empty string "" detaches it; linking to a project syncs jobId), job, person or account, due date, type, assignees, or done state.',
+      description: 'Changes a task\'s name, project (empty string "" detaches it; linking to a project syncs jobId), job, person or account, due date, type, assignees, privacy, or done state.',
       input: z.object({
         taskId: z.string(),
         name: z.string().optional(),
@@ -240,13 +252,25 @@ export default {
         type: z.string().optional(),
         assigneeIds: z.array(z.string()).optional(),
         done: z.boolean().optional(),
+        private: z.boolean().optional().describe('Set true to make this task private to you, or false to share it with the team'),
       }),
       writes: true,
       run: async (ctx, { taskId, ...patch }) => {
-        const existing = find(ctx.db.tasks, taskId, 'task', 'list_records with collection "tasks" lists them.');
+        const me = meOf(ctx.db);
+        const existing = find(visibleTasks(ctx.db.tasks, me?.id), taskId, 'task', 'list_records with collection "tasks" lists them.');
         if (patch.jobId) findJob(ctx.db, patch.jobId);
         if (patch.partyId) checkParty(ctx.db, patch.partyId);
-        for (const id of patch.assigneeIds ?? []) find(ctx.db.team, id, 'team member', 'list_records with collection "team" lists them.');
+        let privatePatch: { privateFor?: string } = {};
+        if (patch.private === true) {
+          if (!me) throw new Error('Cannot make a task private because your signed-in account has no matching team member profile.');
+          privatePatch = { privateFor: me.id };
+        } else if (patch.private === false) {
+          privatePatch = { privateFor: '' };
+        }
+        const willBePrivate = patch.private === true || (patch.private === undefined && Boolean(existing.privateFor));
+        if (!willBePrivate) {
+          for (const id of patch.assigneeIds ?? []) find(ctx.db.team, id, 'team member', 'list_records with collection "team" lists them.');
+        }
         const nextTask = buildTask(
           {
             name: patch.name ?? existing.name,
@@ -255,8 +279,9 @@ export default {
             ...(patch.partyId !== undefined ? { partyId: patch.partyId } : {}),
             ...(patch.due !== undefined ? { due: patch.due } : {}),
             ...(patch.type !== undefined ? { type: patch.type } : {}),
-            ...(patch.assigneeIds !== undefined ? { assignees: patch.assigneeIds } : {}),
+            ...(patch.assigneeIds !== undefined && !willBePrivate ? { assignees: patch.assigneeIds } : {}),
             ...(patch.done !== undefined ? { done: patch.done } : {}),
+            ...privatePatch,
           },
           existing,
         );
@@ -275,7 +300,7 @@ export default {
       input: z.object({ taskId: z.string(), done: z.boolean().default(true) }),
       writes: true,
       run: async (ctx, { taskId, done }) => {
-        const t = find(ctx.db.tasks, taskId, 'task');
+        const t = find(visibleTasks(ctx.db.tasks, meOf(ctx.db)?.id), taskId, 'task');
         if (t.done === done) return { ...t, unchanged: true };
         await ctx.save(setTaskDone(ctx.db, taskId, done));
         return { ...t, done };

@@ -91,11 +91,17 @@ export const pct = (n: number) => (Number.isFinite(n) ? `${Math.round(n * 10) / 
  * account's (CloudGate adds one on first sign-in); otherwise the first team member, as the
  * sample data and the demo expect.
  */
-export function meOf(db: Db): TeamMember | undefined {
+export function meOf(db: Pick<Db, 'team'>): TeamMember | undefined {
   const account = signedInAccount();
   if (!account) return db.team[0];
   const email = account.email.trim().toLowerCase();
   return db.team.find((t) => t.email?.trim().toLowerCase() === email);
+}
+
+/** True when a record has no `privateFor` owner, or belongs to `meId`. */
+export function isVisibleToMe(record: { privateFor?: string } | null | undefined, meId?: string): boolean {
+  const owner = typeof record?.privateFor === 'string' ? record.privateFor.trim() : '';
+  return !owner || (Boolean(meId) && owner === meId);
 }
 
 export function sameDayLabel(iso: string, now = new Date()) {
