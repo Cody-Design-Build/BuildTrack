@@ -404,6 +404,13 @@ input:where([type='button'], [type='reset'], [type='submit']),
   .budget-doc .bd-parties > div + div { margin-top: 12px; }
 }
 
+/* Full US Letter sheet (8.5in x 11in at 96dpi) on screen above phone width. */
+@media screen and (min-width: 561px) {
+  .budget-doc {
+    min-height: 1056px; /* 11in at 96dpi */
+  }
+}
+
 /* Printed, the paper is the page: full width, no edge. */
 @media print {
   @page { size: letter; margin: 0.5in; }
@@ -411,6 +418,7 @@ input:where([type='button'], [type='reset'], [type='submit']),
   .bd-page { padding: 0; }
   .bd-page .budget-doc {
     max-width: none;
+    min-height: 0;
     padding: 0;
     box-shadow: none;
     border-radius: 0;

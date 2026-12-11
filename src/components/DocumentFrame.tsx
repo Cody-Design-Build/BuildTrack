@@ -113,11 +113,12 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
   const ref = useRef<HTMLIFrameElement>(null);
   const base = bundle ?? SCREEN;
   const drawn = useRef('');
-  const latest = useRef({ model, page });
-  latest.current = { model, page };
+  const drawnTitle = useRef('');
+  const latest = useRef({ model, page, title });
+  latest.current = { model, page, title };
   /** The body for what's shown now, and the whole page for it. */
-  const bodyOf = (now: typeof latest.current) => (now.page ? now.page.body : documentBody(now.model!, base));
-  const htmlOf = (now: typeof latest.current) => (now.page ? now.page.html(FONTS) : renderDocument(now.model!, base, FONTS));
+  const bodyOf = (now: Pick<typeof latest.current, 'model' | 'page'>) => (now.page ? now.page.body : documentBody(now.model!, base));
+  const htmlOf = (now: Pick<typeof latest.current, 'model' | 'page'>) => (now.page ? now.page.html(FONTS) : renderDocument(now.model!, base, FONTS));
   const [doc, setDoc] = useState<Document>();
   const look = useLookState();
   const keys = useRef(onKeyDown);
@@ -150,6 +151,7 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
     frame.addEventListener('load', loaded);
     frame.srcdoc = htmlOf(latest.current);
     drawn.current = bodyOf(latest.current);
+    drawnTitle.current = latest.current.title;
     return () => {
       frame.removeEventListener('load', loaded);
       fit?.disconnect();
@@ -157,6 +159,8 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
   }, [base, kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Before the browser paints, so an edit shows in the same frame as the rest of the page.
+  // Switching to a different document replaces the body whole so Chromium repaints the entire
+  // paper box (including subpixel glyph edges along the left margin) cleanly.
   useLayoutEffect(() => {
     if (!doc) return;
     const body = bodyOf({ model, page });
@@ -164,8 +168,13 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
     drawn.current = body;
     const next = doc.createElement('body');
     next.innerHTML = body;
-    patch(doc.body, next);
-  }, [doc, base, model, page]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (drawnTitle.current !== title) {
+      drawnTitle.current = title;
+      doc.body.replaceChildren(...next.childNodes);
+    } else {
+      patch(doc.body, next);
+    }
+  }, [doc, base, model, page, title]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (doc && ref.current) matchApp(ref.current, doc);

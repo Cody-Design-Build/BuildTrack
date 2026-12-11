@@ -211,7 +211,7 @@ const { metafile } = await esbuild({
 const fromApp = Object.keys(metafile.inputs).filter((f) => !f.startsWith('node_modules/') && !f.startsWith('scripts/reference/') && f !== '<stdin>');
 check('the reference bundles nothing from the app: only React and scripts/reference/', !fromApp.length, fromApp.join(', '));
 phase('reference bundle');
-const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8">${REFERENCE_CSS.map((f) => `<link rel="stylesheet" href="/assets/${f}">`).join('')}</head><body><div class="bt-doc-col" id="screen"></div><div class="print-only" id="print"></div><script src="/reference.js"></script></body></html>`;
+const referencePage = `<!doctype html><html lang="en"><head><meta charset="utf-8">${REFERENCE_CSS.map((f) => `<link rel="stylesheet" href="/assets/${f}">`).join('')}<style>@media screen and (min-width: 561px) { .budget-doc { min-height: 1056px; } }</style></head><body><div class="bt-doc-col" id="screen"></div><div class="print-only" id="print"></div><script src="/reference.js"></script></body></html>`;
 
 // ---- One server for both: the reference page and its frozen assets, the bundle's pages and fonts ----
 
@@ -272,10 +272,12 @@ async function measure(tab) {
     await document.fonts.ready;
     const { body: b, documentElement: d } = document;
     const name = [...document.querySelectorAll('.bd-company')].map((e) => e.getBoundingClientRect()).find((r) => r.width && r.height);
+    const paper = [...document.querySelectorAll('.budget-doc')].map((e) => e.getBoundingClientRect()).find((r) => r.width && r.height);
     return {
       inter: document.fonts.check('13px "Inter Variable"') && [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded'),
       width: Math.max(b.scrollWidth, d.scrollWidth, b.offsetWidth, d.offsetWidth, b.clientWidth, d.clientWidth),
       height: Math.max(b.scrollHeight, d.scrollHeight, b.offsetHeight, d.offsetHeight, b.clientHeight, d.clientHeight),
+      paperHeight: paper?.height ?? 0,
       name: name && { x: name.left + scrollX, y: name.top + scrollY, width: name.width, height: name.height },
     };
   });
@@ -328,6 +330,11 @@ function differingPixels(a, b) {
   return n;
 }
 
+/** Every page's MediaBox in a PDF is US Letter (612 × 792 pt = 8.5" × 11"). */
+function pdfIsLetter(pdf) {
+  const boxes = [...pdf.toString('latin1').matchAll(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
+  return boxes.length > 0 && boxes.every((m) => Math.abs(Number(m[3]) - Number(m[1]) - 612) < 1 && Math.abs(Number(m[4]) - Number(m[2]) - 792) < 1);
+}
 /** How many pages a PDF has. */
 const pdfPages = (pdf) => pdf.toString('latin1').match(/\/Type \/Page(?!s)/g)?.length ?? 0;
 
@@ -494,6 +501,7 @@ async function appCaptures(browser, base, width) {
   const differing = [];
   const misplaced = [];
   const inlined = [];
+  const stubby = [];
   const expected = PAPER_BOX[width];
   for (const doc of appDocs) {
     const label = `${documentView(doc.model).name} document`;
@@ -501,6 +509,7 @@ async function appCaptures(browser, base, width) {
     await openPage(page, doc.route, 'Document');
     const paper = await framedPaper(page, label).catch(() => null);
     if (!paper) { differing.push(`${doc.id} (no document in the frame${errors.length ? `: ${errors.join('; ')}` : ''})`); continue; }
+    if (paper.height < 1055.99) stubby.push(`${doc.id} (${paper.width}×${paper.height})`);
     const at = paper.inColumn;
     if (!expected || !at || Math.abs(at.left - expected.left) > 0.01 || Math.abs(at.width - expected.width) > 0.01) misplaced.push(`${doc.id} (${at ? `left ${at.left}, width ${at.width}` : 'no content column'})`);
     if (await page.evaluate(() => /url\(\s*['"]?data:/.test(document.querySelector('main iframe').contentDocument.head.innerHTML))) inlined.push(doc.id);
@@ -524,7 +533,7 @@ async function appCaptures(browser, base, width) {
     }
   }
   await context.close();
-  return { differing, misplaced, inlined };
+  return { differing, misplaced, inlined, stubby };
 }
 
 /** Goes to a page by the app's own navigation (no reload) and shows the view named `view`, or the first. */
@@ -909,14 +918,22 @@ phase('capture check');
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-parity-'));
 const results = Object.fromEntries(MODES.map((m) => [m.id, []]));
 const blank = [];
+const stubbyScreen = [];
+const nonLetterPdf = [];
 const glyphFailed = new Set();
 const keepFailed = [];
 const colourFailed = [];
 
 /** How the page draws differently from the reference capture, or null. */
 async function differs(tab, ref, url) {
-  const { bytes } = await captureStandard(tab, url);
-  if (tab.mode.pdf) return samePdf(ref, bytes) ? null : { bytes };
+  const { bytes, state } = await captureStandard(tab, url);
+  if (tab.mode.pdf) {
+    if (!pdfIsLetter(bytes)) nonLetterPdf.push(url);
+    return samePdf(ref, bytes) ? null : { bytes };
+  }
+  if (tab.mode.media === 'screen' && tab.mode.viewport.width > 560 && state.paperHeight < 1055.99) {
+    stubbyScreen.push(`${url} ${tab.mode.id} (${state.paperHeight}px)`);
+  }
   const px = differingPixels(ref, bytes);
   return px ? { bytes, px } : null;
 }
@@ -994,6 +1011,8 @@ check('every file the pages asked for was served, the reference\'s from scripts/
 for (const [id, differing] of Object.entries(results)) {
   check(id === 'pdf' ? `pdf: ${docs.length - differing.length} of ${docs.length} documents byte-identical, the dates Chrome stamps aside` : `${id}: ${docs.length - differing.length} of ${docs.length} documents at 0 differing pixels`, !differing.length, differing.slice(0, 8).join(', '));
 }
+check(`full US Letter sheet on screen: all ${docs.length} documents at 1280 px and 768 px are at least 1056 px (11 in) tall`, !stubbyScreen.length, stubbyScreen.slice(0, 8).join(', '));
+check(`full US Letter PDF: all ${docs.length} documents print at 612 × 792 pt (8.5 × 11 in)`, !nonLetterPdf.length, nonLetterPdf.slice(0, 8).join(', '));
 const expected = docs.filter((d) => hasSubtotal(d.model)).map((d) => d.id);
 const unexpected = [...glyphFailed].filter((id) => !expected.includes(id));
 const caught = expected.filter((id) => glyphFailed.has(id));
@@ -1002,10 +1021,11 @@ check(`control, "subtotal" → "subtotaI" in the template: exactly the ${expecte
 const keepBudgets = keepFailed.filter((id) => ['proposal', 'change-order'].includes(docs.find((d) => d.id === id).kind)).length;
 check(`control, keep inverted in the template: the PDFs of ${keepBudgets} proposals and change orders and ${keepFailed.length - keepBudgets} other documents differ`, keepBudgets > 0);
 check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} documents tried, one of each kind, differ at 768 px (${colourFailed.length} differ)`, colourFailed.length === colourDocs.size);
-for (const [width, { differing, misplaced, inlined }] of Object.entries(app).reverse()) {
+for (const [width, { differing, misplaced, inlined, stubby }] of Object.entries(app).reverse()) {
   check(`app ${width}: ${appDocs.length - differing.length} of ${appDocs.length} sample documents with a page at 0 differing pixels inside the paper, in the app's frame`, appDocs.length > 0 && !differing.length, differing.slice(0, 8).join(', '));
   const box = PAPER_BOX[width];
   check(`app ${width}: in all ${appDocs.length} the paper is where main put it, ${box?.left} px into the page's content column and ${box?.width} px wide (scripts/documents-paper.mjs)`, appDocs.length > 0 && !misplaced.length, misplaced.slice(0, 8).join(', '));
+  check(`app ${width}: in all ${appDocs.length} the paper is at least 1056 px (11 in US Letter) tall`, appDocs.length > 0 && !stubby.length, stubby.slice(0, 8).join(', '));
   check(`app ${width}: nothing is written in as data: on screen, in any of the ${appDocs.length} documents' frames`, !inlined.length, inlined.slice(0, 8).join(', '));
 }
 for (const [what, ok, detail] of prints) check(what, ok, detail);

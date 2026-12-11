@@ -56,8 +56,9 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
     const without = structuredClone(saved);
     delete without[list];
     const back = readyDb(without) as unknown as AnyDb;
-    const others = Object.keys(saved).filter((k) => k !== list && !same(saved[k], back[k]) && !sharedSample(k) && !(RETIRED_LISTS.includes(k) && !holding.includes(k)));
-    if (!Array.isArray(back[list]) || others.length) check(`${file}: loads without its ${list}`, false, !Array.isArray(back[list]) ? 'the list is missing' : `also changed: ${others.join(', ')}`);
+    const others = Object.keys(saved).filter((k) => k !== list && !same(saved[k], back[k]) && !sharedSample(k, list) && !(RETIRED_LISTS.includes(k) && !holding.includes(k)));
+    const lostSaved = Object.keys(saved).filter((k) => k !== list && sharedSample(k, list) && !(saved[k] as { id: string }[]).every((r) => (back[k] as { id: string }[]).some((b) => same(r, b))));
+    if (!Array.isArray(back[list]) || others.length || lostSaved.length) check(`${file}: loads without its ${list}`, false, !Array.isArray(back[list]) ? 'the list is missing' : others.length ? `also changed: ${others.join(', ')}` : `lost saved records in: ${lostSaved.join(', ')}`);
   }
   check(`${file}: loads with any one list missing`, true);
 
@@ -83,9 +84,15 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
   check('and loading them writes nothing back', !upserts.filter((r) => r.collection !== SCHEMA).length && !deletes.length, `${upserts.length} writes, ${deletes.length} deletes`);
 }
 
-/** Lists more than one plugin's samples add to, so a neighbour's missing list tops them up. */
-function sharedSample(list: string) {
-  return list === 'payments' || list === 'costCodes' || list === 'activity';
+/** Lists more than one plugin's samples add to, or a content-addressed pair (documentBundles / bundleFiles) topped up when its partner is missing. */
+function sharedSample(list: string, missing?: string) {
+  return (
+    list === 'payments' ||
+    list === 'costCodes' ||
+    list === 'activity' ||
+    (list === 'bundleFiles' && missing === 'documentBundles') ||
+    (list === 'documentBundles' && missing === 'bundleFiles')
+  );
 }
 
 if (failed) {
