@@ -1,8 +1,8 @@
-// The dialogs on a bid package's Bids view: add subs, email one, enter a bid, award one.
+// The dialogs on a bid package's Bids view: add subs, enter a bid, award one.
 import { changeAttachments } from '../../components/attach';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Award, ClipboardCopy, Send, UserPlus } from 'lucide-react';
+import { Award, UserPlus } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Attachments } from '../../components/Attachments';
@@ -12,7 +12,7 @@ import { useLookups } from '../../lookups';
 import { usePicked } from '@/lib/usePicked';
 import { money, uid, todayYmd, isVendor } from '../../model';
 import type { Bid, BidPackage, BidsDb } from './types';
-import { awardBid, editBid, inviteEmail, inviteVendors, markSent, recordBid, vendorEmail } from './bids';
+import { awardBid, editBid, inviteVendors, recordBid, vendorEmail } from './bids';
 
 /** Pick subs to invite: vendors whose trade matches the package first. */
 export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
@@ -51,30 +51,6 @@ export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () =>
   );
 }
 
-/** For a sub with no email on file: show the message to copy, and mark it sent. */
-export function EmailDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; onClose: () => void }) {
-  const { db, update } = useStoreOf<BidsDb>();
-  const L = useLookups();
-  const e = inviteEmail(db, pkg, bid.vendorId);
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    await navigator.clipboard?.writeText(`Subject: ${e.subject}\n\n${e.body}`).catch(() => {});
-    setCopied(true);
-  };
-  return (
-    <Modal title={`Email ${L.party.get(bid.vendorId)?.name ?? 'sub'}`} onClose={onClose} wide>
-      <p className="form-note">There's no email address on file for this sub. Copy the message into your mail app (or add their email on their account), then mark it sent.</p>
-      <Field label="Subject"><input readOnly value={e.subject} /></Field>
-      <Field label="Message"><textarea readOnly className="min-h-64 w-full" value={e.body} /></Field>
-      <div className="row-end">
-        <span style={{ flex: 1 }} />
-        <Button type="button" variant="outline" onClick={copy}><ClipboardCopy /> {copied ? 'Copied' : 'Copy message'}</Button>
-        <Button type="button" onClick={() => { update((d) => markSent(d, pkg.id, [bid.id])); onClose(); }}><Send /> Mark as sent today</Button>
-      </div>
-    </Modal>
-  );
-}
-
 /** Enter (or correct) a sub's bid as it came back: total, item prices, terms and their quote. */
 export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; onClose: () => void }) {
   const { db, update } = useStoreOf<BidsDb>();
@@ -97,9 +73,19 @@ export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; on
   };
   return (
     <Modal title={`${bid.amount ? 'Edit' : 'Enter'} bid · ${L.party.get(bid.vendorId)?.name ?? ''}`} onClose={onClose} wide>
-      <div className="field-row">
-        <Field label="Total bid">
-          <input type="number" inputMode="decimal" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={itemSum ? `${itemSum} (sum of items)` : ''} autoFocus />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Total bid ($)">
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="0.01"
+            className="tabular-nums"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder={itemSum ? `${itemSum.toFixed(2)} (from items)` : '0.00'}
+            autoFocus
+          />
         </Field>
         <Field label="Received">
           <input type="date" value={received} onChange={(e) => setReceived(e.target.value)} />
@@ -108,29 +94,75 @@ export function BidDialog({ pkg, bid, onClose }: { pkg: BidPackage; bid: Bid; on
           <input type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
         </Field>
       </div>
+
       {pkg.items.length > 0 && (
-        <div className="mb-3">
-          <div className="mb-1 text-sm font-medium">Price per item <span className="font-normal text-muted-foreground">(optional)</span></div>
-          <div className="flex flex-col gap-1">
-            {pkg.items.map((i) => (
-              <label key={i.id} className="flex items-center gap-2 text-sm">
-                <span className="min-w-0 flex-1 truncate">{i.description}</span>
-                <input type="number" inputMode="decimal" min="0" step="0.01" className="w-32 text-right" value={prices[i.id] ?? ''} onChange={(e) => setPrices((p) => ({ ...p, [i.id]: e.target.value }))} aria-label={`Price for ${i.description}`} />
-              </label>
-            ))}
+        <div className="rounded-lg border border-border bg-muted/25 p-3.5">
+          <div className="mb-2.5 flex items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Price per item <span className="font-normal normal-case tracking-normal">(optional)</span>
+            </span>
+            {itemSum > 0 && (
+              <span className="text-xs font-medium tabular-nums text-foreground">Items sum: {money(itemSum, true)}</span>
+            )}
           </div>
-          {mismatch && <p className="mt-1 text-xs text-destructive">The items add up to {money(itemSum, true)}, not {money(Number(amount), true)}. The total is what counts.</p>}
+          <div className="divide-y divide-border/60">
+            {pkg.items.map((i) => {
+              const qtyMeta = i.unit === 'lump' ? 'Lump sum' : `${i.quantity} ${i.unit}`.trim();
+              return (
+                <label key={i.id} className="grid grid-cols-[minmax(0,1fr)_140px] items-center gap-3 py-2 first:pt-0 last:pb-0 text-sm">
+                  <span className="min-w-0">
+                    <span className="block leading-snug text-foreground">{i.description || <span className="text-muted-foreground">Untitled item</span>}</span>
+                    {qtyMeta && <span className="block text-xs text-muted-foreground">{qtyMeta}</span>}
+                  </span>
+                  <div className="relative flex items-center">
+                    <span className="pointer-events-none absolute left-2.5 text-xs text-muted-foreground">$</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      className="h-9 w-full rounded-md border border-input bg-background py-1.5 pl-6 pr-2.5 text-right text-sm tabular-nums outline-none transition-colors focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
+                      value={prices[i.id] ?? ''}
+                      onChange={(e) => setPrices((p) => ({ ...p, [i.id]: e.target.value }))}
+                      aria-label={`Price for ${i.description}`}
+                    />
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+          {mismatch && (
+            <p className="mt-2.5 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+              The item prices add up to {money(itemSum, true)}, not {money(Number(amount), true)}. Total bid is what counts.
+            </p>
+          )}
         </div>
       )}
-      <div className="field-row">
-        <Field label="Includes"><textarea className="min-h-16" value={inclusions} onChange={(e) => setInclusions(e.target.value)} placeholder="e.g. Permit, materials, cleanup" /></Field>
-        <Field label="Excludes"><textarea className="min-h-16" value={exclusions} onChange={(e) => setExclusions(e.target.value)} placeholder="e.g. Fixtures, patch and paint" /></Field>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Includes">
+          <textarea rows={3} value={inclusions} onChange={(e) => setInclusions(e.target.value)} placeholder="e.g. Permit, materials, cleanup" />
+        </Field>
+        <Field label="Excludes">
+          <textarea rows={3} value={exclusions} onChange={(e) => setExclusions(e.target.value)} placeholder="e.g. Fixtures, patch and paint" />
+        </Field>
       </div>
-      <Field label="Notes"><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Can start Jan 11" /></Field>
-      <div className="mb-3">
-        <div className="mb-1 text-sm font-medium">Their quote</div>
-        <Attachments files={live.attachments} place={{ record: { collection: 'bids', id: live.id }, job: live.jobId }} onChange={(change) => update((d) => changeAttachments(d, d.bids.find((b) => b.id === bid.id)?.attachments, change, (next) => editBid(d, bid.id, () => ({ attachments: next }))))} hint="Attach the PDF or photo they sent." />
+
+      <Field label="Notes">
+        <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Can start Jan 11, 2-week lead time" />
+      </Field>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="field-label">Their quote</span>
+        <Attachments
+          files={live.attachments}
+          place={{ record: { collection: 'bids', id: live.id }, job: live.jobId }}
+          onChange={(change) => update((d) => changeAttachments(d, d.bids.find((b) => b.id === bid.id)?.attachments, change, (next) => editBid(d, bid.id, () => ({ attachments: next }))))}
+          hint="Attach the PDF or photo they sent."
+        />
       </div>
+
       <div className="row-end">
         <span style={{ flex: 1 }} />
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
