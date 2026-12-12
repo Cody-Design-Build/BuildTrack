@@ -457,14 +457,20 @@ async function startApp() {
   return s.listen();
 }
 
-/** Waits for a frame on the page to show the document labelled `label`, fitted and in its fonts; its paper's place on the page. */
+/** Waits for every frame on the page to fit and load its fonts, and for the document labelled `label`; its paper's place on the page. */
 function framedPaper(page, label) {
   return page.waitForFunction((label) => {
-    const frame = document.querySelector('main iframe, #root iframe');
-    const doc = frame?.contentDocument;
+    const frames = [...document.querySelectorAll('main iframe, #root iframe')];
+    if (!frames.length) return null;
+    for (const el of frames) {
+      const d = el.contentDocument;
+      if (!d || el.style.visibility || d.fonts.status !== 'loaded' || ![...d.fonts].some((f) => f.status === 'loaded')) return null;
+      if (Math.abs(el.getBoundingClientRect().height - d.documentElement.getBoundingClientRect().height) > 0.01) return null;
+    }
+    const frame = frames[0];
+    const doc = frame.contentDocument;
     const paper = doc?.querySelector('.budget-doc');
-    if (!paper || paper.getAttribute('aria-label') !== label || frame.style.visibility || doc.fonts.status !== 'loaded' || ![...doc.fonts].some((f) => f.status === 'loaded')) return null;
-    if (Math.abs(frame.getBoundingClientRect().height - doc.documentElement.getBoundingClientRect().height) > 0.01) return null;
+    if (!paper || paper.getAttribute('aria-label') !== label) return null;
     const f = frame.getBoundingClientRect(), r = paper.getBoundingClientRect();
     // Its box in the page's content column (inside its padding), to compare with main's (PAPER_BOX).
     const detail = document.querySelector('main .page .detail');
