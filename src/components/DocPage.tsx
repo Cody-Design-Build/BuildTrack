@@ -8,6 +8,7 @@ import { Page, type PageRecord } from './Layout';
 import { SmartBack } from '../navigation';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
+import { useSlot } from '../plugins/registry';
 import type { DocumentModel } from '../core/documents/model';
 // Part of the app's own script, not loaded later: a tab open across a deploy can't then lose it.
 import { DocumentFrame, PrintCopy, printDocument, SCREEN } from './DocumentFrame';
@@ -22,10 +23,12 @@ const PrintContext = createContext<(() => void) | undefined>(undefined);
  */
 export const usePrintDocument = () => useContext(PrintContext);
 
-/** The document a page shows, the title it prints under, and the bundle it's drawn with (undefined while the company's images and fonts load). */
+/** The document a page shows, the title it prints under, its active view, and the bundle it's drawn with (undefined while loading). */
 export interface DocumentOnPage {
   model: DocumentModel;
   title: string;
+  view: string;
+  openDocument: () => void;
   bundle?: Bundle;
 }
 const DocumentContext = createContext<DocumentOnPage | undefined>(undefined);
@@ -87,7 +90,16 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
     return () => window.removeEventListener('keydown', printKey);
   }, []);
   const [printNow] = useState(() => () => print.current());
-  const onPage = useMemo<DocumentOnPage>(() => ({ model: doc, title: tabTitle, bundle: look.bundle }), [doc, tabTitle, look.bundle]);
+  const onViewRef = useRef(onView);
+  onViewRef.current = onView;
+  const [openDocument] = useState(() => () => onViewRef.current('document' as V));
+  const onPage = useMemo<DocumentOnPage>(
+    () => ({ model: doc, title: tabTitle, view, openDocument, bundle: look.bundle }),
+    [doc, tabTitle, view, openDocument, look.bundle],
+  );
+  const workspaces = useSlot('documentWorkspace');
+  const Workspace = workspaces[0]?.component;
+  const paper = look.bundle ? <DocumentFrame model={doc} title={docTitle} bundle={look.bundle} onKeyDown={printKey} /> : null;
   return (
     <PrintContext.Provider value={printNow}>
     <DocumentContext.Provider value={onPage}>
@@ -123,10 +135,14 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       )}
       {children}
       {view === 'document' && (
-        <div className="isolate">
-          {documentOptions}
-          {look.bundle && <DocumentFrame model={doc} title={docTitle} bundle={look.bundle} onKeyDown={printKey} />}
-        </div>
+        Workspace ? (
+          <Workspace collection={record.collection} id={record.id} documentOptions={documentOptions} paper={paper} />
+        ) : (
+          <div className="isolate">
+            {documentOptions}
+            {paper}
+          </div>
+        )
       )}
     </Page>
     </DocumentContext.Provider>

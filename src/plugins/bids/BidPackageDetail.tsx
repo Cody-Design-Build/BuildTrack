@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Award, Ban, FilePlus2, Mail, Pencil, Plus, Receipt, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
+import { Award, Ban, FilePlus2, Pencil, Plus, Receipt, RotateCcw, Send, Trash2, Undo2, UserPlus, X } from 'lucide-react';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
@@ -12,7 +12,7 @@ import { useLookups } from '../../lookups';
 import { money, uid, pct, fmtDate, todayYmd } from '../../model';
 import { DEFAULT_BID_DISPLAY, type Bid, type BidPackage, type BidsDb } from './types';
 import {
-  BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, editPackage, inviteEmail, isPackageOpen,
+  BID_STATUS_COLOR, PACKAGE_STATUS_COLOR, awardBills, bidStatusLabel, cancelPackage, canUnaward, declineBid, deletePackage, editPackage, isPackageOpen,
   markSent, packageLabel, packageSummary, removeBid, reopenPackage, unawardBid, vendorEmail,
 } from './bids';
 import type { Bill } from '../../core/money-out/types';
@@ -24,7 +24,7 @@ import { RecordSections } from '../../components/RecordSections';
 import { STATUS_TONE } from '../../colors';
 import { ScopeView } from './ScopeView';
 import { CompareCard } from './CompareCard';
-import { AwardDialog, BidDialog, EmailDialog, InviteDialog } from './BidDialogs';
+import { AwardDialog, BidDialog, InviteDialog } from './BidDialogs';
 
 type View = 'bids' | 'scope' | 'document';
 const VIEWS: { id: View; label: string }[] = [
@@ -56,7 +56,7 @@ export default function BidPackageDetail() {
   const sendAll = () => {
     const ids = s.bids.filter((b) => b.status === 'Invited' && !b.invited).map((b) => b.id);
     if (!ids.length) return;
-    if (!window.confirm(`Mark the package as sent today to ${ids.length} sub${ids.length === 1 ? '' : 's'}? Use this if you emailed it yourself. The Email button next to each sub does this for you.`)) return;
+    if (!window.confirm(`Mark the package as sent today to ${ids.length} sub${ids.length === 1 ? '' : 's'}?`)) return;
     update((d) => markSent(d, pkg.id, ids));
   };
   const del = () => {
@@ -74,7 +74,7 @@ export default function BidPackageDetail() {
       record={{ collection: 'bidPackages', id: pkg.id }}
       actions={
         <>
-          {open && s.notSent > 0 && <button type="button" className="btn primary" onClick={sendAll}><Send size={14} /> Mark as sent</button>}
+          {open && s.notSent > 0 && <button type="button" className="btn primary" onClick={sendAll}><Send size={14} /> {s.notSent > 1 ? 'Mark all sent' : 'Mark as sent'}</button>}
           {pkg.status === 'Draft' && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
           {pkg.status === 'Out for bid' && <button type="button" className="btn" onClick={cancel}><Ban size={14} /> Cancel</button>}
           {pkg.status === 'Cancelled' && <button type="button" className="btn" onClick={() => update((d) => reopenPackage(d, pkg.id))}><RotateCcw size={14} /> Reopen</button>}
@@ -121,15 +121,8 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
   const [inviting, setInviting] = useState(false);
   const [entering, setEntering] = useState<Bid | null>(null);
   const [awarding, setAwarding] = useState<Bid | null>(null);
-  const [emailing, setEmailing] = useState<Bid | null>(null);
   const priced = s.bids.filter((b) => b.amount > 0 && b.status !== 'Declined').sort((a, b) => a.amount - b.amount);
 
-  const email = (b: Bid) => {
-    const e = inviteEmail(db, pkg, b.vendorId);
-    if (!e.to) return setEmailing(b);
-    window.location.href = e.href;
-    if (!b.invited) update((d) => markSent(d, pkg.id, [b.id]));
-  };
   const unaward = (b: Bid) => {
     if (!canUnaward(db, b.id)) return window.alert('Its bill has been approved, so this award can no longer be undone. Void or change the bill instead.');
     if (window.confirm(`Undo the award to ${L.party.get(b.vendorId)?.name}? Its draft bill will be deleted.`)) update((d) => unawardBid(d, b.id));
@@ -195,8 +188,8 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                         {b.amount > 0 && s.budget > 0 && <div className="text-xs font-normal text-muted-foreground">{vsBudget(b.amount, s.budget)}</div>}
                       </td>
                       <td className="whitespace-nowrap text-right">
-                        {open && b.status === 'Invited' && (
-                          <button type="button" className="btn btn-sm" onClick={() => email(b)} title={b.invited ? 'Email the package again' : 'Opens an email in your mail app and records it as sent'}><Mail size={14} /> {b.invited ? 'Email again' : 'Email'}</button>
+                        {open && b.status === 'Invited' && !b.invited && (
+                          <button type="button" className="btn btn-sm" onClick={() => update((d) => markSent(d, pkg.id, [b.id]))} title="Record this bid request as sent today"><Send size={14} /> Mark sent</button>
                         )}
                         {b.status !== 'Awarded' && pkg.status !== 'Cancelled' && (
                           <button type="button" className="btn btn-sm ml-1" onClick={() => setEntering(b)}>{b.amount > 0 ? <><Pencil size={14} /> Edit bid</> : <><Plus size={14} /> Enter bid</>}</button>
@@ -219,11 +212,6 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                 })}
               </tbody>
             </table>
-          </div>
-        )}
-        {open && s.bids.some((b) => b.status === 'Invited') && (
-          <div className="card-body pt-2 text-xs text-muted-foreground">
-            <b>Email</b> opens a ready-to-send message in your mail app and records the date. Attach the PDF (Print / PDF) and the package's files before sending.
           </div>
         )}
       </section>
@@ -258,7 +246,6 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
       {inviting && <InviteDialog pkg={pkg} onClose={() => setInviting(false)} />}
       {entering && <BidDialog pkg={pkg} bid={entering} onClose={() => setEntering(null)} />}
       {awarding && <AwardDialog pkg={pkg} bid={awarding} onClose={() => setAwarding(null)} />}
-      {emailing && <EmailDialog pkg={pkg} bid={emailing} onClose={() => setEmailing(null)} />}
     </div>
   );
 }

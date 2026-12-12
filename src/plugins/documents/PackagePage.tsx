@@ -16,10 +16,11 @@
 // After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF,
 // lets you attach an optional executed / signed copy, and draws the parts from the snapshot
 // (./snapshot.ts) with the templates it was sent with.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   CheckCircle2,
   Download,
@@ -113,7 +114,17 @@ export default function PackagePage() {
   return <PackageEditor pkg={pkg} />;
 }
 
-function PackageEditor({ pkg }: { pkg: DocPackage }) {
+export interface EmbeddedPackageOptions {
+  onExit: () => void;
+  documentOptions?: ReactNode;
+  onDeleted?: () => void;
+}
+
+export function PackageWorkbench({ pkg, embedded }: { pkg: DocPackage; embedded?: EmbeddedPackageOptions }) {
+  return <PackageEditor pkg={pkg} embedded={embedded} />;
+}
+
+function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: EmbeddedPackageOptions }) {
   const { db, update } = useStoreOf<DocumentsDb>();
   const latest = useRef(db);
   latest.current = db;
@@ -237,7 +248,12 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
-    navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
+    if (embedded) {
+      embedded.onDeleted?.();
+      embedded.onExit();
+    } else {
+      navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
+    }
   };
 
   const downloadPdf = () => {
@@ -291,30 +307,44 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
     </>
   );
 
-  return (
-    <Page
-      className="job-page"
-      title={pkg.name}
-      crumb={<Breadcrumb items={crumbItems} />}
-      actions={actions}
-      record={{ collection: 'packages', id: pkg.id }}
-      bar={
-        <div className="j-bar flex-wrap">
-          <SmartBack fallback={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? `${job.name} · Documents` : 'Documents · Packets' }} />
-          <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
+  const body = (
+    <>
+      {embedded && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3.5 py-2.5">
+          <button type="button" className="btn btn-sm" onClick={embedded.onExit}>
+            <ArrowLeft size={14} /> Single document
+          </button>
+          {embedded.documentOptions && (
+            <div className="[&>div]:mb-0">{embedded.documentOptions}</div>
+          )}
+          <span className="grow" />
+          {!pkg.sent && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn btn-sm" disabled={busy || !bundle} onClick={downloadPdf}>
+                {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
+              </button>
+              <button type="button" className="btn btn-sm primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}>
+                <Send size={14} /> Mark as sent
+              </button>
+              <button type="button" className="btn btn-sm danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}>
+                <Trash2 size={14} /> Delete draft
+              </button>
+            </div>
+          )}
         </div>
-      }
-    >
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
-          <section className="card">
-            <div className="card-head"><h2>Packet</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
-            <div className="card-body grid gap-2 text-sm">
-              <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={jobHref(job.id, 'documents')}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
-              <div><span className="text-muted-foreground">Goes with: </span>{about ? <Link className="text-primary hover:underline" to={about.href}>{about.name}</Link> : <span className="muted">{pkg.about ? 'A document that is gone' : 'No document in particular'}</span>}</div>
-              <div className="text-muted-foreground">{layout ? `Started from ${layout.label}. ` : ''}Updated {fmtDate(pkg.updated.slice(0, 10))}. {layout?.numbering === false ? 'Pages are not numbered.' : 'The PDF is numbered "Page N of M" throughout.'}</div>
-            </div>
-          </section>
+          {!embedded && (
+            <section className="card">
+              <div className="card-head"><h2>Packet</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
+              <div className="card-body grid gap-2 text-sm">
+                <div><span className="text-muted-foreground">Job: </span>{job ? <Link className="text-primary hover:underline" to={jobHref(job.id, 'documents')}>{job.name}</Link> : <span className="muted">Deleted</span>}</div>
+                <div><span className="text-muted-foreground">Goes with: </span>{about ? <Link className="text-primary hover:underline" to={about.href}>{about.name}</Link> : <span className="muted">{pkg.about ? 'A document that is gone' : 'No document in particular'}</span>}</div>
+                <div className="text-muted-foreground">{layout ? `Started from ${layout.label}. ` : ''}Updated {fmtDate(pkg.updated.slice(0, 10))}. {layout?.numbering === false ? 'Pages are not numbered.' : 'The PDF is numbered "Page N of M" throughout.'}</div>
+              </div>
+            </section>
+          )}
 
           {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} about={about} />}
 
@@ -490,6 +520,26 @@ function PackageEditor({ pkg }: { pkg: DocPackage }) {
           <div className="flex justify-end"><button type="button" className="btn" onClick={() => setNotes(undefined)}>Close</button></div>
         </Modal>
       )}
+    </>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <Page
+      className="job-page"
+      title={pkg.name}
+      crumb={<Breadcrumb items={crumbItems} />}
+      actions={actions}
+      record={{ collection: 'packages', id: pkg.id }}
+      bar={
+        <div className="j-bar flex-wrap">
+          <SmartBack fallback={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? `${job.name} · Documents` : 'Documents · Packets' }} />
+          <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
+        </div>
+      }
+    >
+      {body}
     </Page>
   );
 }

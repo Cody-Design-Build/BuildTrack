@@ -1295,6 +1295,8 @@ a.list-row:hover .grow {
   color: var(--muted-foreground);
 }
 .field textarea {
+  height: auto;
+  min-height: 76px;
   padding: 8px 12px;
   resize: vertical;
 }

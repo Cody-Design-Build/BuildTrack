@@ -5,6 +5,7 @@ import { definePlugin } from '../sdk';
 import base from './base';
 import { TemplateSettings } from './TemplateSettings';
 import { DownloadPdf } from './DownloadPdf';
+import { DocumentWorkspace } from './DocumentWorkspace';
 import { SentIn } from './SentIn';
 import type { Job } from '../../data';
 
@@ -32,6 +33,7 @@ export default definePlugin({
   jobBilling: [{ id: 'packages', order: 30, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobPackages job={job} /></Suspense> }],
   moneyTabs: [{ id: 'packages', label: 'Packets', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> }],
   recordActions: [{ id: 'download-pdf', order: 10, component: DownloadPdf }],
+  documentWorkspace: [{ id: 'document-workspace', order: 10, component: DocumentWorkspace }],
   recordSections: [
     { id: 'sent-in', order: 4, component: SentIn },
     { id: 'packages', order: 20, component: ({ collection, id }: { collection: string; id: string }) => <Suspense fallback={null}><RecordPackages collection={collection} id={id} /></Suspense> },

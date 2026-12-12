@@ -5,7 +5,7 @@
 // below, never by reaching into each other's code.
 //
 // To change how something works, change (or replace) its plugin. See src/plugins/README.md.
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { Account, Db, Job, StoredFile } from '../data';
 import type { Payable } from '../core/payable';
@@ -305,6 +305,8 @@ export interface Plugin<D extends Db = Db> {
   recordActions?: PageSlot<{ collection: string; id: string }>[];
   /** Sections on a document's page (a budget, invoice, bill or bid package), beside its Activity; not in its Document view or print. */
   recordSections?: PageSlot<{ collection: string; id: string }>[];
+  /** Unified Document + Packet workspace rendered inside a document page's Document view. */
+  documentWorkspace?: PageSlot<{ collection: string; id: string; documentOptions?: ReactNode; paper: ReactNode }>[];
   /** Figures at the top of Home (render a <Stat>). */
   homeStats?: PageSlot<object>[];
   /** Cards in Home's side column, above Activity. */
@@ -387,7 +389,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'projectSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
+  'nav' | 'routes' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'projectSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'documentWorkspace' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.
