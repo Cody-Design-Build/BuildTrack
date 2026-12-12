@@ -2,15 +2,19 @@
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import type { Job, JobStatus } from '../src/data';
 import {
+  ALL_JOB_STATUSES,
   DEFAULT_JOB_SORT,
+  areAllStatusesVisible,
   boardColumns,
   formatJobSort,
   groupJobsByStage,
   nextJobSort,
   parseJobSort,
   parseStagePreset,
+  parseVisibleStatuses,
   selectJobs,
   stageStatusesFor,
+  toggleJobStatus,
 } from '../src/plugins/jobs/jobs-view';
 
 let failed = 0;
@@ -198,6 +202,19 @@ check(
 // 7. Search filter works with stage and hideCompleted
 const searched = selectJobs(sample, { query: 'elm', customerName });
 check('search matches job address', same(searched.map((j) => j.id), ['j2']));
+
+// 8. Multi-status toggle helpers & filtering
+check('parseVisibleStatuses defaults invalid/missing storage to all statuses in pipeline order', same(parseVisibleStatuses(null), ALL_JOB_STATUSES) && same(parseVisibleStatuses('bad'), ALL_JOB_STATUSES));
+check('parseVisibleStatuses keeps valid statuses in pipeline order and drops unknown values', same(parseVisibleStatuses(['Completed', 'Lead', 'Bogus', 'Lead']), ['Lead', 'Completed']));
+check('parseVisibleStatuses preserves explicit empty array', same(parseVisibleStatuses([]), []));
+const toggledOff = toggleJobStatus(ALL_JOB_STATUSES, 'Completed');
+check('toggleJobStatus turns a status off while keeping pipeline order', !toggledOff.includes('Completed') && toggledOff.length === ALL_JOB_STATUSES.length - 1 && !areAllStatusesVisible(toggledOff));
+const toggledBackOn = toggleJobStatus(toggledOff, 'Completed');
+check('toggleJobStatus turns a status back on in pipeline order', same(toggledBackOn, ALL_JOB_STATUSES) && areAllStatusesVisible(toggledBackOn));
+const filteredByStatuses = selectJobs(sample, { statuses: ['Lead', 'In Progress'], customerName });
+check('selectJobs filters strictly by explicit statuses in pipeline order', same(filteredByStatuses.map((j) => j.id), ['j1', 'j5']));
+const colsByStatuses = boardColumns(filteredByStatuses, { statuses: ['Lead', 'Negotiating', 'In Progress'], hideEmpty: false });
+check('boardColumns respects explicit statuses list', same(colsByStatuses.map((c) => c.name), ['Lead', 'Negotiating', 'In Progress']));
 
 if (failed) {
   console.error(`\n${failed} jobs-view check${failed === 1 ? '' : 's'} failed.`);
