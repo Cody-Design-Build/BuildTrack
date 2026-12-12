@@ -123,8 +123,13 @@ export interface JobStageGroup {
   total: number;
 }
 
-export function groupJobsByStage(jobs: readonly Job[], dir: SortDir = 'asc'): JobStageGroup[] {
+export function groupJobsByStage(
+  jobs: readonly Job[],
+  dir: SortDir = 'asc',
+  includeStatuses?: readonly JobStatus[],
+): JobStageGroup[] {
   const order = dir === 'desc' ? [...JOB_STATUSES].reverse() : JOB_STATUSES;
+  const include = includeStatuses ? new Set(includeStatuses) : undefined;
   const byStatus = new Map<JobStatus, Job[]>();
   for (const job of jobs) {
     const list = byStatus.get(job.status);
@@ -133,8 +138,8 @@ export function groupJobsByStage(jobs: readonly Job[], dir: SortDir = 'asc'): Jo
   }
   const groups: JobStageGroup[] = [];
   for (const s of order) {
-    const list = byStatus.get(s.name);
-    if (!list || list.length === 0) continue;
+    const list = byStatus.get(s.name) ?? [];
+    if (list.length === 0 && !include?.has(s.name)) continue;
     groups.push({
       status: s.name,
       jobs: list,
