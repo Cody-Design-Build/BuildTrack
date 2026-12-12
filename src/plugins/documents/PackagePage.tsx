@@ -20,16 +20,15 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } 
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   CheckCircle2,
   Download,
-  FilePlus2,
   FileText,
   GripVertical,
   Loader2,
   Pencil,
   Printer,
+  RotateCcw,
   Send,
   Share2,
   Trash2,
@@ -38,7 +37,6 @@ import {
   X,
 } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
-import { Field } from '../../components/Page';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
 import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
@@ -57,7 +55,7 @@ import { fmtDate, meOf, partyName, plural, uid } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
-import { pageFiles, pageTitle } from '../../documents/pages';
+import { sendable } from '../../core/documents/sent';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import {
   aboutRef,
@@ -87,15 +85,18 @@ import { drawPackage, type DrawnPackagePart } from './draw';
 import { drawSnapshot, readSnapshot, type DrawnSnapshotPart } from './snapshot';
 import { download, hasPdfServer } from './DownloadPdf';
 import { PACKAGE_STATUS_COLOR } from './PackageList';
+import {
+  buildPartOptions,
+  DisplayOptionsCard,
+  PartsAddControls,
+  recipientCandidates,
+  RecipientsCard,
+  WrittenPageModal,
+  type WrittenPageDraft,
+} from './workspaceParts';
 import type { DocPackage, DocumentsDb, PackageSent, PackageSnapshot } from './types';
 
 const now = () => new Date().toISOString();
-
-type WrittenPageDraft = {
-  partId?: string;
-  title: string;
-  text: string;
-};
 
 export default function PackagePage() {
   const { id = '' } = useParams();
@@ -115,9 +116,9 @@ export default function PackagePage() {
 }
 
 export interface EmbeddedPackageOptions {
-  onExit: () => void;
   documentOptions?: ReactNode;
-  onDeleted?: () => void;
+  onReset: () => void;
+  onSent: (pkgId: string) => void;
 }
 
 export function PackageWorkbench({ pkg, embedded }: { pkg: DocPackage; embedded?: EmbeddedPackageOptions }) {
@@ -140,13 +141,10 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const bundle = look.bundle;
   const drawn = useMemo(() => (bundle && !pkg.sent ? drawPackage(db, ctx, pkg, bundle, FONTS) : undefined), [db, ctx, pkg, bundle]);
   const [busy, setBusy] = useState(false);
-  const [uploadingFiles, setUploadingFiles] = useState(false);
-  const [uploadError, setUploadError] = useState('');
   const [writtenModal, setWrittenModal] = useState<WrittenPageDraft | null>(null);
   const [problem, setProblem] = useState<string>();
   const [notes, setNotes] = useState<string[]>();
   const [dragging, setDragging] = useState<string>();
-  const fileUploadInput = useRef<HTMLInputElement>(null);
 
   const job = db.jobs.find((j) => j.id === pkg.jobId);
   const about = aboutRef(db, kinds, pkg);
@@ -157,18 +155,17 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const layouts = about && bundle ? layoutsFor(bundle, about.kind) : [];
 
   // what can be added: the job's documents, data pages, pages and files, each allowed by the rules
-  const allowed = (part: PartSpec) => !whyNotAddPart(db, ctx, pkg.id, part);
-  const pages = bundle ? Object.keys(pageFiles(bundle).written).sort() : [];
-  const dataPages = bundle ? sources.filter((s) => pageFiles(bundle).data[s.id] !== undefined) : [];
-  const docs = documentRefs(db, kinds, { jobId: pkg.jobId });
-  const jobFiles = [...new Map(files.filter((u) => u.jobId === pkg.jobId).map((u) => [u.file.fileId, u] as const)).values()];
   const sourceLabel = (fileId: string) => attachmentSources.find((s) => fileId.startsWith(s.prefix))?.label;
-  const options: { group: string; items: { key: string; label: string; part: PartSpec }[] }[] = [
-    { group: 'Documents of this job', items: docs.map((d) => ({ key: `doc:${d.kind}:${d.id}`, label: `${d.name}${d.title ? ` · ${d.title}` : ''}`, part: { document: { kind: d.kind, id: d.id } } })) },
-    { group: 'Data pages', items: dataPages.map((s) => ({ key: `data:${s.id}`, label: s.label, part: { data: s.id } })) },
-    { group: 'Template pages', items: pages.map((name) => ({ key: `page:${name}`, label: pageTitle(name), part: { page: name } })) },
-    { group: 'Files of this job', items: jobFiles.map((u) => ({ key: `file:${u.file.fileId}`, label: [u.file.name, u.label, isLinked(u.file.fileId) && (sourceLabel(u.file.fileId) ?? 'Dropbox')].filter(Boolean).join(' · '), part: { file: u.file } })) },
-  ].map((g) => ({ ...g, items: g.items.filter((i) => allowed(i.part)) })).filter((g) => g.items.length);
+  const options = buildPartOptions({
+    db,
+    kinds,
+    sources,
+    files,
+    bundle,
+    jobId: pkg.jobId,
+    attachmentSources,
+    allow: (part: PartSpec) => !whyNotAddPart(db, ctx, pkg.id, part),
+  });
 
   const add = (key: string) => {
     const item = options.flatMap((g) => g.items).find((i) => i.key === key);
@@ -183,36 +180,6 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       const added = next.packageParts.length - d.packageParts.length;
       return added > 1 ? describedAs(next, `Added ${plural(added, 'file')} to ${pkg.name}`) : next;
     });
-  };
-
-  const handleDirectUpload = async (fileList: FileList | null) => {
-    const list = fileList ? [...fileList] : [];
-    if (fileUploadInput.current) fileUploadInput.current.value = '';
-    if (!list.length) return;
-    setUploadingFiles(true);
-    setUploadError('');
-    try {
-      const stored: StoredFile[] = [];
-      for (const file of list) {
-        if (file.size > MAX_FILE_BYTES) {
-          throw new Error(`${file.name} is ${fileSize(file.size)}, which exceeds BuildTrack's ${fileSize(MAX_FILE_BYTES)} limit.`);
-        }
-        const fileId = uid('file');
-        await putFile(fileId, file);
-        stored.push({
-          fileId,
-          name: file.name,
-          type: file.type || 'application/octet-stream',
-          size: file.size,
-          uploaded: now(),
-        });
-      }
-      addPickedFiles(stored);
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Could not upload files.');
-    } finally {
-      setUploadingFiles(false);
-    }
   };
 
   const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
@@ -238,7 +205,10 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       const still = current.packages.find((p) => p.id === pkg.id);
       const why = still ? whyNotSend(current, ctx, still) : 'The packet was deleted.';
       if (why) setProblem(why);
-      else update((d) => sendPackage(d as DocumentsDb, ctx, pkg.id, sent));
+      else {
+        update((d) => sendPackage(d as DocumentsDb, ctx, pkg.id, sent));
+        embedded?.onSent(pkg.id);
+      }
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     } finally {
@@ -248,12 +218,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
-    if (embedded) {
-      embedded.onDeleted?.();
-      embedded.onExit();
-    } else {
-      navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
-    }
+    navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
+  };
+  const resetToDocumentOnly = () => {
+    if (!confirm("Remove the extra packet customizations and reset to just this document? The document itself won't be touched.")) return;
+    update((d) => deletePackage(d, pkg.id));
+    embedded?.onReset();
   };
 
   const downloadPdf = () => {
@@ -281,13 +251,11 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     setWrittenModal(null);
   };
 
-  // who it can go to: the job's people and companies, the document's party, and whoever it goes to now
-  const candidates = [...new Set([...pkg.to, ...(about?.partyId ? [about.partyId] : []), ...(L.linksByJob.get(pkg.jobId) ?? []).map((l) => l.partyId)])]
-    .map((pid) => L.party.get(pid)).filter((p): p is NonNullable<typeof p> => !!p);
-  const roles = (partyId: string) => [...new Set([
-    ...(L.linksByJob.get(pkg.jobId) ?? []).filter((l) => l.partyId === partyId).map((l) => l.role),
-    ...(about?.partyId === partyId ? [`on ${about.name}`] : []),
-  ])];
+  const candidates = recipientCandidates(L, pkg.jobId, pkg.to, about);
+  const canSendEmbedded = sentDocuments(db, ctx, pkg).some((d) => {
+    const k = kinds.find((x) => x.id === d.kind);
+    return !!k && sendable(k);
+  });
   const warnings = drawn ? [...drawn.warnings, ...drawn.parts.flatMap((p) => p.warnings.map((w) => (w.startsWith(`${p.name}:`) ? w : `${p.name}: ${w}`)))] : [];
 
   const onDrop = (e: DragEvent, to: number) => {
@@ -309,32 +277,25 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
   const body = (
     <>
-      {embedded && (
-        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3.5 py-2.5">
-          <button type="button" className="btn btn-sm" onClick={embedded.onExit}>
-            <ArrowLeft size={14} /> Single document
-          </button>
-          {embedded.documentOptions && (
-            <div className="[&>div]:mb-0">{embedded.documentOptions}</div>
-          )}
-          <span className="grow" />
-          {!pkg.sent && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className="btn btn-sm" disabled={busy || !bundle} onClick={downloadPdf}>
-                {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
-              </button>
-              <button type="button" className="btn btn-sm primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}>
-                <Send size={14} /> Mark as sent
-              </button>
-              <button type="button" className="btn btn-sm danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}>
-                <Trash2 size={14} /> Delete draft
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      <div className="grid gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)]">
+      <div className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
+          {embedded && !pkg.sent && (
+            <section className="card">
+              <div className="card-body flex flex-wrap items-center gap-2">
+                <button type="button" className="btn btn-sm primary" disabled={busy || !bundle} onClick={downloadPdf}>
+                  {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
+                </button>
+                {canSendEmbedded && (
+                  <button type="button" className="btn btn-sm" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}>
+                    <Send size={14} /> Mark as sent
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {embedded && !pkg.sent && embedded.documentOptions && <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>}
+
           {!embedded && (
             <section className="card">
               <div className="card-head"><h2>Packet</h2><Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} /></div>
@@ -348,18 +309,13 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
           {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} about={about} />}
 
-          <section className="card">
-            <div className="card-head"><h2>For</h2></div>
-            <div className="card-body grid gap-1.5 text-sm" role="group" aria-label="For">
-              {candidates.length ? candidates.map((p) => (
-                <label key={p.id} className="flex items-center gap-2">
-                  <input type="checkbox" checked={pkg.to.includes(p.id)} disabled={!!locked} onChange={(e) => toggleRecipient(p.id, e.target.checked)} />
-                  <span>{p.name}</span>
-                  <span className="text-xs text-muted-foreground">{[p.kind === 'account' ? 'Company' : 'Person', ...roles(p.id)].join(' · ')}</span>
-                </label>
-              )) : <p className="text-muted-foreground">Nobody is linked to this job yet.</p>}
-            </div>
-          </section>
+          <RecipientsCard
+            parties={candidates.parties}
+            rolesOf={candidates.rolesOf}
+            selected={pkg.to}
+            disabled={!!locked || busy}
+            onToggle={toggleRecipient}
+          />
 
           <section className="card">
             <div className="card-head"><h2>Parts</h2><span className="text-xs text-muted-foreground">{parts.length}</span></div>
@@ -374,101 +330,76 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                     <li
                       key={p.id}
                       aria-label={name}
-                      draggable={!locked}
-                      onDragStart={(e) => { e.dataTransfer.setData('text/plain', p.id); e.dataTransfer.effectAllowed = 'move'; setDragging(p.id); }}
-                      onDragOver={(e) => { if (!locked) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
-                      onDrop={(e) => onDrop(e, i)}
+                      draggable={!locked && !busy}
+                      onDragStart={(e) => { if (locked || busy) return; e.dataTransfer.setData('text/plain', p.id); e.dataTransfer.effectAllowed = 'move'; setDragging(p.id); }}
+                      onDragOver={(e) => { if (!locked && !busy) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
+                      onDrop={(e) => { if (!locked && !busy) onDrop(e, i); }}
                       onDragEnd={() => setDragging(undefined)}
-                      className={'flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
+                      className={'flex items-start gap-1.5 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
                     >
-                      {!locked && <GripVertical size={14} className="shrink-0 cursor-grab text-muted-foreground" aria-hidden />}
-                      <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
+                      {!locked && <GripVertical size={14} className="mt-0.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden />}
+                      <span className="mt-0.5 w-4 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
                       <span className="min-w-0 grow">
                         <span className="block truncate font-medium">{name}</span>
-                        <span className="block text-xs text-muted-foreground">
-                          {shown?.type ?? partType(p.part)}
-                          {'file' in p.part && isLinked(p.part.file.fileId) && ` · ${sourceLabel(p.part.file.fileId) ?? 'Dropbox'}`}
-                          {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
+                        <span className="mt-0.5 flex items-center justify-between gap-1.5">
+                          <span className="min-w-0 truncate text-xs text-muted-foreground">
+                            {shown?.type ?? partType(p.part)}
+                            {'file' in p.part && isLinked(p.part.file.fileId) && ` · ${sourceLabel(p.part.file.fileId) ?? 'Dropbox'}`}
+                            {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
+                          </span>
+                          {!locked && (
+                            <span className="flex shrink-0 items-center gap-0.5">
+                              {isTextPart && (
+                                <button
+                                  type="button"
+                                  className="btn icon-only !h-6 !w-6 !min-h-0"
+                                  aria-label={`Edit ${name}`}
+                                  title="Edit written page"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if ('text' in p.part) {
+                                      setWrittenModal({ partId: p.id, title: p.part.title, text: p.part.text });
+                                    }
+                                  }}
+                                >
+                                  <Pencil size={12} />
+                                </button>
+                              )}
+                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} up`} disabled={busy || i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={12} /></button>
+                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} down`} disabled={busy || i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={12} /></button>
+                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Remove ${name}`} disabled={busy} onClick={() => remove(p.id)}><X size={12} /></button>
+                            </span>
+                          )}
                         </span>
                       </span>
-                      {!locked && (
-                        <>
-                          {isTextPart && (
-                            <button
-                              type="button"
-                              className="btn icon-only"
-                              aria-label={`Edit ${name}`}
-                              title="Edit written page"
-                              onClick={() => {
-                                if ('text' in p.part) {
-                                  setWrittenModal({ partId: p.id, title: p.part.title, text: p.part.text });
-                                }
-                              }}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                          )}
-                          <button type="button" className="btn icon-only" aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={14} /></button>
-                          <button type="button" className="btn icon-only" aria-label={`Move ${name} down`} disabled={i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={14} /></button>
-                          <button type="button" className="btn icon-only" aria-label={`Remove ${name}`} onClick={() => remove(p.id)}><X size={14} /></button>
-                        </>
-                      )}
                     </li>
                   );
                 })}
               </ol>
               {!locked && (
-                <div className="grid gap-2.5">
-                  <Field label="Add from job or templates">
-                    <select value="" onChange={(e) => add(e.target.value)} disabled={!bundle || !options.length}>
-                      <option value="">{options.length ? 'Choose a part to add…' : 'Nothing more to add'}</option>
-                      {options.map((g) => (
-                        <optgroup key={g.group} label={g.group}>
-                          {g.items.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </Field>
-
-                  <input
-                    ref={fileUploadInput}
-                    type="file"
-                    accept=".pdf,image/*"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => void handleDirectUpload(e.target.files)}
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={uploadingFiles}
-                      onClick={() => fileUploadInput.current?.click()}
-                    >
-                      {uploadingFiles ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                      {uploadingFiles ? 'Uploading…' : 'Upload PDF / image…'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setWrittenModal({ title: '', text: '' })}
-                    >
-                      <FilePlus2 size={14} /> + Add written page
-                    </button>
-                    {attachmentSources.map(({ id, label, component: Offer }) => (
-                      <Offer key={id} jobId={pkg.jobId} buttonLabel={`Add from ${label}`} onPick={addPickedFiles} />
-                    ))}
-                  </div>
-                  {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
-
-                  {layouts.length > 0 && (
-                    <Field label="Start from a layout">
-                      <select value="" onChange={(e) => startFrom(e.target.value)}>
-                        <option value="">Choose a layout…</option>
-                        {layouts.map((l) => <option key={l.name} value={l.name}>{l.label}</option>)}
-                      </select>
-                    </Field>
-                  )}
+                <PartsAddControls
+                  jobId={pkg.jobId}
+                  bundleReady={!!bundle}
+                  disabled={busy}
+                  options={options}
+                  layouts={layouts}
+                  attachmentSources={attachmentSources}
+                  onAddOption={add}
+                  onAddFiles={addPickedFiles}
+                  onOpenWrittenPage={() => setWrittenModal({ title: '', text: '' })}
+                  onStartFromLayout={startFrom}
+                />
+              )}
+              {embedded && !pkg.sent && (
+                <div className="border-t border-border pt-2.5">
+                  <button
+                    type="button"
+                    className="btn btn-sm w-full justify-center text-muted-foreground"
+                    disabled={busy || !!whyNotDeletePackage(db, pkg.id)}
+                    onClick={resetToDocumentOnly}
+                  >
+                    <RotateCcw size={14} /> Reset to document only
+                  </button>
                 </div>
               )}
               {locked && <p className="text-sm text-muted-foreground">{locked}</p>}
@@ -499,10 +430,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
       {writtenModal && (
         <WrittenPageModal
-          db={db}
-          ctx={ctx}
-          pkgId={pkg.id}
           initial={writtenModal}
+          validate={(title, text) =>
+            writtenModal.partId
+              ? whyNotUpdateTextPart(db, writtenModal.partId, title, text)
+              : whyNotAddPart(db, ctx, pkg.id, { title: title.trim(), text })
+          }
           onSave={saveWrittenPage}
           onClose={() => setWrittenModal(null)}
         />
@@ -544,78 +477,22 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   );
 }
 
-/** Modal to add or edit a written Markdown page inside a draft packet. */
-function WrittenPageModal({
-  db,
-  ctx,
-  pkgId,
-  initial,
-  onSave,
-  onClose,
-}: {
-  db: DocumentsDb;
-  ctx: PackageContext;
-  pkgId: string;
-  initial: WrittenPageDraft;
-  onSave: (title: string, text: string, partId?: string) => void;
-  onClose: () => void;
-}) {
-  const [title, setTitle] = useState(initial.title);
-  const [text, setText] = useState(initial.text);
-  const editing = !!initial.partId;
-  const why = editing
-    ? whyNotUpdateTextPart(db, initial.partId!, title, text)
-    : whyNotAddPart(db, ctx, pkgId, { title: title.trim(), text });
-  const canSave = !why && !!title.trim();
-
-  return (
-    <Modal title={editing ? 'Edit written page' : 'Add written page'} onClose={onClose}>
-      <div className="flex flex-col gap-3">
-        <Field label="Page title">
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. Cover letter, Exclusions, Scope clarifications"
-            autoFocus
-          />
-        </Field>
-        <Field label="Body (Markdown)">
-          <textarea
-            rows={10}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Write in Markdown. Merge fields like {{customer.name}}, {{job.name}}, and {{today}} are filled automatically."
-            className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
-          />
-        </Field>
-        <p className="text-xs text-muted-foreground">
-          Supported merge fields: <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{customer.name}}'}</code>{' '}
-          <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{job.name}}'}</code>{' '}
-          <code className="rounded bg-muted px-1 py-0.5 text-[11px]">{'{{today}}'}</code>
-        </p>
-        {why && title.trim() && <p role="alert" className="text-xs text-destructive">{why}</p>}
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button
-            type="button"
-            className="btn primary"
-            disabled={!canSave}
-            onClick={() => onSave(title, text, initial.partId)}
-          >
-            {editing ? 'Save page' : 'Add page'}
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
 /**
- * Each part drawn, in the packet's order. The frames are kept in the page in a fixed order (by the
- * part's id) and placed by `order`, so moving a part never moves a frame, which would load it again.
+ * Each part drawn, in the packet's order. The frames are kept in the page in a fixed order (the
+ * document the packet is about first so single-document lookups find it, then by part id) and
+ * placed visually by CSS `order`, so moving a part never moves a frame, which would load it again.
  */
 function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: string[]; bundle: NonNullable<ReturnType<typeof useDocumentBundle>['bundle']> }) {
-  const fixed = useMemo(() => [...parts].sort((a, b) => (a.record.id < b.record.id ? -1 : 1)), [parts]);
+  const fixed = useMemo(
+    () =>
+      [...parts].sort((a, b) => {
+        const aThis = 'document' in a.record.part && a.record.part.document === 'this' ? 0 : 1;
+        const bThis = 'document' in b.record.part && b.record.part.document === 'this' ? 0 : 1;
+        if (aThis !== bThis) return aThis - bThis;
+        return a.record.id < b.record.id ? -1 : 1;
+      }),
+    [parts],
+  );
   if (!parts.length) return <p className="text-sm text-muted-foreground">The preview shows each part here as it&apos;s added.</p>;
   return (
     <div className="flex flex-col gap-4">
@@ -659,7 +536,7 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
     );
   }
   return (
-    <div className="isolate rounded-md bg-muted/40 px-2">
+    <div className="isolate">
       <DocumentFrame page={framed} title={`Part: ${part.name}`} bundle={bundle} />
     </div>
   );
