@@ -14,55 +14,53 @@ import {
   List,
   Eye,
   EyeOff,
-  Layers,
-  CheckCircle2,
-  GripVertical,
 } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { JobForm } from '../../components/Forms';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, plural } from '../../model';
+import { meOf, money, plural } from '../../model';
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusDot } from '../../components/Status';
 import {
-  JOB_STAGE_PRESETS,
+  ALL_JOB_STATUSES,
+  areAllStatusesVisible,
   boardColumns,
   formatJobSort,
-  groupJobsByStage,
   nextJobSort,
   parseJobSort,
-  parseStagePreset,
+  parseVisibleStatuses,
   selectJobs,
-  stageStatusesFor,
+  toggleJobStatus,
   type JobSort,
   type JobSortField,
 } from './jobs-view';
 
-const HIDE_COMPLETED_KEY = 'buildtrack.jobs.hideCompleted';
-const GROUP_BY_STAGE_KEY = 'buildtrack.jobs.groupByStage';
+const STATUS_PREF_PREFIX = 'buildtrack.jobs.visibleStatuses';
 
-function readBoolPref(key: string, fallback = false): boolean {
+function statusPrefKey(userId: string): string {
+  return `${STATUS_PREF_PREFIX}:${userId || 'default'}`;
+}
+
+function readVisibleStatuses(userId: string): JobStatus[] {
   try {
-    const v = localStorage.getItem(key);
-    if (v === '1' || v === 'true') return true;
-    if (v === '0' || v === 'false') return false;
-    return fallback;
+    const raw = localStorage.getItem(statusPrefKey(userId));
+    if (!raw) return [...ALL_JOB_STATUSES];
+    return parseVisibleStatuses(JSON.parse(raw));
   } catch {
-    return fallback;
+    return [...ALL_JOB_STATUSES];
   }
 }
 
-function writeBoolPref(key: string, value: boolean) {
+function writeVisibleStatuses(userId: string, statuses: readonly JobStatus[]) {
   try {
-    localStorage.setItem(key, value ? '1' : '0');
+    localStorage.setItem(statusPrefKey(userId), JSON.stringify(statuses));
   } catch {
     // storage unavailable
   }
@@ -119,55 +117,54 @@ function JobCard({ job }: { job: Job }) {
       <div className="flex items-start gap-2">
         <Link
           to={href}
-          className="min-w-0 flex-1 text-left text-sm font-semibold leading-snug text-foreground outline-none hover:text-primary focus-visible:text-primary"
+          className="min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground hover:text-primary"
         >
           {job.name}
         </Link>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="-mr-1 -mt-1 size-7 text-muted-foreground"
-          aria-label={open ? 'Hide details' : 'Show details'}
+        <button
+          type="button"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
           onClick={() => setOpen((o) => !o)}
+          aria-label={open ? 'Hide details' : 'Show details'}
+          aria-expanded={open}
         >
-          <ChevronDown className={cn('transition-transform', open && 'rotate-180')} />
-        </Button>
+          {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        </button>
       </div>
-      <div className="mt-2 space-y-1 text-[13px] text-muted-foreground">
-        <div className="flex items-center gap-1.5">
-          <User className="size-3.5 shrink-0" />
-          {customer ? (
-            <Link to={customer.href} className="truncate hover:text-foreground hover:underline hover:underline-offset-2">
-              {customer.name}
-            </Link>
-          ) : (
-            <span>—</span>
-          )}
+      {customer && (
+        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <User className="size-3 shrink-0" />
+          <Link to={customer.href} className="truncate hover:text-foreground">
+            {customer.name}
+          </Link>
         </div>
-        <div className="flex items-center gap-1.5">
-          <MapPin className="size-3.5 shrink-0" />
-          <span className="truncate">{job.address || '—'}</span>
+      )}
+      {job.address && (
+        <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <MapPin className="size-3 shrink-0" />
+          <span className="truncate">{job.address}</span>
         </div>
-      </div>
-      <div className="mt-3 flex items-center justify-between">
-        <span className="text-sm font-semibold tabular-nums text-foreground">
-          {job.total ? money(job.total) : <span className="font-normal text-muted-foreground">No total yet</span>}
-        </span>
-        <Link
-          to={href}
-          className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground opacity-0 transition-opacity hover:text-primary focus-visible:opacity-100 group-hover/card:opacity-100"
-        >
-          Open <ArrowRight className="size-3" />
-        </Link>
-      </div>
+      )}
+      {job.total > 0 && (
+        <div className="mt-2.5 flex items-center justify-between border-t pt-2 text-xs">
+          <span className="font-semibold tabular-nums text-foreground">{money(job.total)}</span>
+          <Link
+            to={href}
+            className="inline-flex items-center gap-1 font-medium text-muted-foreground opacity-0 transition-opacity hover:text-primary group-hover/card:opacity-100"
+          >
+            Open <ArrowRight className="size-3" />
+          </Link>
+        </div>
+      )}
       {open && (
-        <div className="mt-3 border-t pt-3">
-          <div className="mb-1.5 text-xs font-medium text-muted-foreground">Status</div>
+        <div className="mt-2.5 border-t pt-2.5" onClick={(e) => e.stopPropagation()}>
           <Select
             value={job.status}
-            onValueChange={(v) => update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === job.id ? { ...j, status: v as JobStatus } : j)) }))}
+            onValueChange={(v) =>
+              update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === job.id ? { ...j, status: v as JobStatus } : j)) }))
+            }
           >
-            <SelectTrigger size="sm" className="w-full">
+            <SelectTrigger className="h-7 text-xs" aria-label="Status">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -189,14 +186,18 @@ export default function Jobs() {
   const L = useLookups();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
+  const userId = meOf(db)?.id ?? 'default';
+  const [visibleStatuses, setVisibleStatuses] = useState<JobStatus[]>(() => readVisibleStatuses(userId));
   const [hideEmpty, setHideEmpty] = useState(false);
-  const [hideCompleted, setHideCompleted] = useState(() => readBoolPref(HIDE_COMPLETED_KEY, false));
-  const [groupByStage, setGroupByStage] = useState(() => readBoolPref(GROUP_BY_STAGE_KEY, true));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
   const [creating, setCreating] = useState<JobStatus | null>(null);
-  const [draggingId, setDraggingId] = useState<string>('');
   const [over, setOver] = useState<string>('');
+
+  // Reload per-user saved status toggles whenever the signed-in user changes.
+  useEffect(() => {
+    setVisibleStatuses(readVisibleStatuses(userId));
+  }, [userId]);
 
   const legacyJob = params.get('job');
   useEffect(() => {
@@ -215,8 +216,9 @@ export default function Jobs() {
 
   const q = params.get('q') ?? '';
   const view: 'list' | 'kanban' = params.get('view') === 'kanban' || params.get('view') === 'board' ? 'kanban' : 'list';
-  const stage = parseStagePreset(params.get('stage'));
   const sort = parseJobSort(params.get('sort'));
+  const allOn = areAllStatusesVisible(visibleStatuses);
+  const visibleSet = new Set(visibleStatuses);
 
   const setParam = (key: string, value: string) => {
     setParams((p) => {
@@ -226,20 +228,18 @@ export default function Jobs() {
     }, { replace: true });
   };
 
-  const toggleHideCompleted = () => {
-    setHideCompleted((prev) => {
-      const next = !prev;
-      writeBoolPref(HIDE_COMPLETED_KEY, next);
+  const handleToggleStatus = (status: JobStatus) => {
+    setVisibleStatuses((prev) => {
+      const next = toggleJobStatus(prev, status);
+      writeVisibleStatuses(userId, next);
       return next;
     });
   };
 
-  const toggleGroupByStage = () => {
-    setGroupByStage((prev) => {
-      const next = !prev;
-      writeBoolPref(GROUP_BY_STAGE_KEY, next);
-      return next;
-    });
+  const handleShowAll = () => {
+    const all = [...ALL_JOB_STATUSES];
+    setVisibleStatuses(all);
+    writeVisibleStatuses(userId, all);
   };
 
   const handleSort = (field: JobSortField) => {
@@ -251,8 +251,7 @@ export default function Jobs() {
 
   const searchMatched = selectJobs(db.jobs, {
     query: q,
-    stage: 'all',
-    hideCompleted: false,
+    statuses: ALL_JOB_STATUSES,
     sort,
     customerName,
     searchHaystack,
@@ -260,12 +259,16 @@ export default function Jobs() {
 
   const jobs = selectJobs(db.jobs, {
     query: q,
-    stage,
-    hideCompleted,
+    statuses: visibleStatuses,
     sort,
     customerName,
     searchHaystack,
   });
+
+  const countByStatus = new Map<JobStatus, number>();
+  for (const j of searchMatched) {
+    countByStatus.set(j.status, (countByStatus.get(j.status) ?? 0) + 1);
+  }
 
   const move = (id: string, status: JobStatus) => {
     if (!id) return;
@@ -274,61 +277,7 @@ export default function Jobs() {
     update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
   };
 
-  const columns = boardColumns(jobs, { stage, hideCompleted, hideEmpty });
-  const allowedStatuses = stageStatusesFor(stage, hideCompleted);
-  const stageGroups = groupByStage
-    ? groupJobsByStage(jobs, sort.field === 'pipeline' ? sort.dir : 'asc', draggingId ? allowedStatuses : undefined)
-    : [];
-
-  const renderJobRow = (j: Job, draggableRow = false) => (
-    <tr
-      key={j.id}
-      draggable={draggableRow}
-      onDragStart={
-        draggableRow
-          ? (e) => {
-              e.dataTransfer.setData('text/plain', j.id);
-              e.dataTransfer.effectAllowed = 'move';
-              setDraggingId(j.id);
-            }
-          : undefined
-      }
-      onDragEnd={
-        draggableRow
-          ? () => {
-              setDraggingId('');
-              setOver('');
-            }
-          : undefined
-      }
-      onClick={() => nav(jobHref(j.id))}
-      className={cn(
-        'group/row clickable',
-        draggableRow && 'cursor-grab active:cursor-grabbing',
-        draggingId === j.id && 'opacity-40',
-      )}
-    >
-      <td className="font-medium text-foreground">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {draggableRow && (
-            <GripVertical
-              className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover/row:text-muted-foreground"
-              aria-hidden
-            />
-          )}
-          <span className="truncate" title={j.name}>{j.name}</span>
-        </div>
-      </td>
-      <td className="text-muted-foreground">{L.customerName(j.id)}</td>
-      <td className="text-muted-foreground">{j.address}</td>
-      <td>
-        <Badge variant="outline" className="font-medium">
-          <StatusDot status={j.status} className="size-1.5" /> {j.status}
-        </Badge>
-      </td>
-      <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
-    </tr>
-  );
+  const columns = boardColumns(jobs, { statuses: visibleStatuses, hideEmpty });
 
   return (
     <div className="page fill">
@@ -340,7 +289,7 @@ export default function Jobs() {
           </Button>
         }
       />
-      <div className="flex flex-col gap-2 px-4 pb-3 sm:px-6">
+      <div className="flex flex-col gap-2.5 px-4 pb-3 sm:px-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Tabs value={view} onValueChange={(v) => setParam('view', v === 'kanban' ? 'kanban' : '')}>
             <TabsList>
@@ -353,58 +302,61 @@ export default function Jobs() {
             </TabsList>
           </Tabs>
           <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <Button
-              variant="outline"
-              className={cn(hideCompleted && 'bg-muted')}
-              aria-pressed={hideCompleted}
-              onClick={toggleHideCompleted}
-            >
-              <CheckCircle2 className="size-4" /> Hide completed
-            </Button>
-            {view === 'kanban' ? (
+          {view === 'kanban' && (
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
               <Button variant="outline" className={cn(hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
                 {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
               </Button>
-            ) : (
-              <Button
-                variant="outline"
-                className={cn(groupByStage && 'bg-muted')}
-                aria-pressed={groupByStage}
-                onClick={toggleGroupByStage}
-              >
-                <Layers className="size-4" /> Group by stage
-              </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Stage filter">
-          {JOB_STAGE_PRESETS.map((preset) => {
-            const active = stage === preset.id;
-            const allowed = new Set(stageStatusesFor(preset.id, hideCompleted));
-            const count = searchMatched.filter((j) => allowed.has(j.status)).length;
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status filter">
+          <button
+            type="button"
+            aria-pressed={allOn}
+            onClick={handleShowAll}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
+              allOn
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-card text-foreground hover:bg-muted',
+            )}
+          >
+            <span>All</span>
+            <span className={cn('tabular-nums text-[11px]', allOn ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+              {searchMatched.length}
+            </span>
+          </button>
+
+          {JOB_STATUSES.map((st) => {
+            const on = visibleSet.has(st.name);
+            const count = countByStatus.get(st.name) ?? 0;
             return (
               <button
-                key={preset.id}
+                key={st.name}
                 type="button"
-                aria-pressed={active}
-                onClick={() => setParam('stage', preset.id === 'all' ? '' : preset.id)}
+                aria-pressed={on}
+                onClick={() => handleToggleStatus(st.name)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-                  active
-                    ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all',
+                  on
+                    ? 'border-border bg-card text-foreground shadow-2xs hover:border-foreground/30'
+                    : 'border-transparent bg-muted/50 text-muted-foreground/60 hover:bg-muted hover:text-muted-foreground',
                 )}
               >
-                <span>{preset.label}</span>
-                <span className={cn('tabular-nums text-[11px]', active ? 'text-primary-foreground/80' : 'text-muted-foreground/80')}>
+                <StatusDot status={st.name} className={cn('size-2', !on && 'opacity-35')} />
+                <span>{st.name}</span>
+                <span className={cn('tabular-nums text-[11px]', on ? 'text-muted-foreground' : 'text-muted-foreground/50')}>
                   {count}
                 </span>
               </button>
             );
           })}
-          <span className="ml-auto text-xs text-muted-foreground tabular-nums">{plural(jobs.length, 'job')}</span>
+
+          <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+            {allOn ? plural(jobs.length, 'job') : `${jobs.length} of ${plural(searchMatched.length, 'job')}`}
+          </span>
         </div>
       </div>
 
@@ -468,77 +420,62 @@ export default function Jobs() {
                 <SortHeader label="Total" field="total" sort={sort} align="right" onSort={handleSort} />
               </tr>
             </thead>
-            {groupByStage ? (
-              stageGroups.map((g) => {
-                const isOver = over === g.status;
-                const isCollapsed = !!collapsed[g.status];
+            <tbody>
+              {jobs.map((j, idx) => {
+                const statusChanged = sort.field === 'pipeline' && idx > 0 && jobs[idx - 1].status !== j.status;
                 return (
-                  <tbody
-                    key={g.status}
-                    data-stage-group={g.status}
-                    className={cn(isOver && 'bg-primary/5')}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (over !== g.status) setOver(g.status);
-                    }}
-                    onDragLeave={(e) => {
-                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver('');
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const droppedId = e.dataTransfer.getData('text/plain') || draggingId;
-                      setOver('');
-                      setDraggingId('');
-                      move(droppedId, g.status);
-                    }}
+                  <tr
+                    key={j.id}
+                    onClick={() => nav(jobHref(j.id))}
+                    className={cn('clickable', statusChanged && 'border-t-2 border-border')}
                   >
-                    <tr className={cn('bg-muted/60 hover:bg-muted/60 transition-colors', isOver && 'bg-primary/15 hover:bg-primary/15')}>
-                      <td colSpan={5} className="py-2">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                          <button
-                            type="button"
-                            className="inline-flex items-center justify-center rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            aria-label={isCollapsed ? `Expand ${g.status}` : `Collapse ${g.status}`}
-                            onClick={() => setCollapsed((c) => ({ ...c, [g.status]: !c[g.status] }))}
-                          >
-                            <ChevronRight className={cn('size-3.5 transition-transform', !isCollapsed && 'rotate-90')} />
-                          </button>
-                          <StatusDot status={g.status} />
-                          <span>{g.status}</span>
-                          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-medium tabular-nums">
-                            {g.jobs.length}
-                          </Badge>
-                          {isOver && (
-                            <span className="text-[11px] font-medium text-primary">Drop to move here</span>
-                          )}
-                          {g.total > 0 && (
-                            <span className="ml-auto font-medium tabular-nums text-muted-foreground">
-                              {money(g.total)}
+                    <td className="font-medium text-foreground">
+                      <span className="block truncate" title={j.name}>{j.name}</span>
+                    </td>
+                    <td className="text-muted-foreground">{L.customerName(j.id)}</td>
+                    <td className="text-muted-foreground">{j.address}</td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <Select value={j.status} onValueChange={(v) => move(j.id, v as JobStatus)}>
+                        <SelectTrigger
+                          className="h-7 w-auto gap-1.5 rounded-full border-border/80 bg-background px-2.5 text-xs font-medium shadow-none hover:bg-muted/60"
+                          aria-label={`Status for ${j.name}`}
+                        >
+                          <SelectValue>
+                            <span className="inline-flex items-center gap-1.5">
+                              <StatusDot status={j.status} className="size-1.5" />
+                              <span>{j.status}</span>
                             </span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                    {!isCollapsed && (
-                      g.jobs.length > 0 ? (
-                        g.jobs.map((j) => renderJobRow(j, true))
-                      ) : (
-                        <tr className="hover:bg-transparent">
-                          <td colSpan={5} className="py-2.5 text-center text-xs text-muted-foreground">
-                            Drop job here to move to {g.status}
-                          </td>
-                        </tr>
-                      )
-                    )}
-                  </tbody>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {JOB_STATUSES.map((st) => (
+                            <SelectItem key={st.name} value={st.name}>
+                              <StatusDot status={st.name} /> {st.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </td>
+                    <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
+                  </tr>
                 );
-              })
-            ) : (
-              <tbody>{jobs.map((j) => renderJobRow(j, false))}</tbody>
-            )}
+              })}
+            </tbody>
           </table>
-          {jobs.length === 0 && <div className="wt-empty">No jobs match your filters.</div>}
+          {jobs.length === 0 && (
+            <div className="wt-empty">
+              {visibleStatuses.length === 0 ? (
+                <span>
+                  All statuses are hidden.{' '}
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={handleShowAll}>
+                    Show all
+                  </button>
+                </span>
+              ) : (
+                'No jobs match your filters.'
+              )}
+            </div>
+          )}
         </div>
       )}
       {editing && <JobForm job={editing} onClose={() => setEditing(null)} />}

@@ -1,5 +1,32 @@
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
 
+export const ALL_JOB_STATUSES: readonly JobStatus[] = JOB_STATUSES.map((s) => s.name);
+
+const VALID_STATUSES = new Set<JobStatus>(ALL_JOB_STATUSES);
+
+export function parseVisibleStatuses(raw: unknown): JobStatus[] {
+  if (!Array.isArray(raw)) return [...ALL_JOB_STATUSES];
+  const picked = new Set<JobStatus>();
+  for (const item of raw) {
+    if (typeof item === 'string' && VALID_STATUSES.has(item as JobStatus)) {
+      picked.add(item as JobStatus);
+    }
+  }
+  return ALL_JOB_STATUSES.filter((s) => picked.has(s));
+}
+
+export function toggleJobStatus(visible: readonly JobStatus[], status: JobStatus): JobStatus[] {
+  const next = new Set(visible);
+  if (next.has(status)) next.delete(status);
+  else next.add(status);
+  return ALL_JOB_STATUSES.filter((s) => next.has(s));
+}
+
+export function areAllStatusesVisible(visible: readonly JobStatus[]): boolean {
+  const set = new Set(visible);
+  return ALL_JOB_STATUSES.every((s) => set.has(s));
+}
+
 export type JobStagePreset = 'all' | 'precon' | 'active' | 'completed';
 
 export interface StagePresetDef {
@@ -96,6 +123,7 @@ export function compareJobs(a: Job, b: Job, sort: JobSort, customerName: (jobId:
 
 export interface SelectJobsOptions {
   query?: string;
+  statuses?: readonly JobStatus[];
   stage?: JobStagePreset;
   hideCompleted?: boolean;
   sort?: JobSort;
@@ -104,7 +132,9 @@ export interface SelectJobsOptions {
 }
 
 export function selectJobs(jobs: readonly Job[], opts: SelectJobsOptions): Job[] {
-  const allowed = new Set(stageStatusesFor(opts.stage ?? 'all', Boolean(opts.hideCompleted)));
+  const allowed = new Set(
+    opts.statuses !== undefined ? opts.statuses : stageStatusesFor(opts.stage ?? 'all', Boolean(opts.hideCompleted)),
+  );
   const needle = (opts.query ?? '').trim().toLowerCase();
   const sort = opts.sort ?? DEFAULT_JOB_SORT;
   return jobs
@@ -151,8 +181,10 @@ export function groupJobsByStage(
 
 export function boardColumns(
   jobs: readonly Job[],
-  opts: { stage: JobStagePreset; hideCompleted: boolean; hideEmpty: boolean },
+  opts: { statuses?: readonly JobStatus[]; stage?: JobStagePreset; hideCompleted?: boolean; hideEmpty: boolean },
 ) {
-  const allowed = new Set(stageStatusesFor(opts.stage, opts.hideCompleted));
+  const allowed = new Set(
+    opts.statuses !== undefined ? opts.statuses : stageStatusesFor(opts.stage ?? 'all', Boolean(opts.hideCompleted)),
+  );
   return JOB_STATUSES.filter((s) => allowed.has(s.name) && (!opts.hideEmpty || jobs.some((j) => j.status === s.name)));
 }
