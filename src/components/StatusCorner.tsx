@@ -1,6 +1,6 @@
-// The status corner in the top bar: which version is running, whether the shared
+// The status corner in the top bar: which build is running, whether the shared
 // data is connected, and whether a newer web build is available.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCloudStatus, type CloudStatus } from '../cloud';
@@ -30,40 +30,61 @@ const LABEL: Record<CloudStatus, string> = {
 };
 const ENV: Record<string, string> = { production: 'Live', preview: 'Preview', development: 'Development', local: 'Local' };
 
+function formatBuildDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}.${m}.${day}`;
+}
+
 /** Notices when the server has a different build from the one running here. */
 function useUpdateAvailable() {
   const [available, setAvailable] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const checkNow = useCallback(async () => {
+    if (__BUILD__.env === 'local' && import.meta.env.DEV) return;
+    setChecking(true);
+    try {
+      const res = await fetch('/version.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const live = (await res.json()) as typeof __BUILD__;
+      if (live.commit && live.commit !== __BUILD__.commit) setAvailable(true);
+    } catch {
+      /* offline: try again later */
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (__BUILD__.env === 'local' && import.meta.env.DEV) return; // the dev server reloads by itself
-    let stop = false;
-    const check = async () => {
-      try {
-        const res = await fetch('/version.json', { cache: 'no-store' });
-        if (!res.ok) return;
-        const live = (await res.json()) as typeof __BUILD__;
-        if (!stop && live.commit !== __BUILD__.commit) setAvailable(true);
-      } catch {
-        /* offline: try again later */
-      }
+    const timer = window.setInterval(() => void checkNow(), CHECK_EVERY);
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') void checkNow();
     };
-    const timer = window.setInterval(check, CHECK_EVERY);
-    const onFocus = () => document.visibilityState === 'visible' && check();
     document.addEventListener('visibilitychange', onFocus);
-    check();
+    void checkNow();
     return () => {
-      stop = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onFocus);
     };
-  }, []);
-  return available;
+  }, [checkNow]);
+
+  return { available, checking, checkNow };
 }
 
 export function StatusCorner() {
   const { status, error } = useCloudStatus();
-  const webUpdate = useUpdateAvailable();
+  const { available: webUpdate, checking, checkNow } = useUpdateAvailable();
   const env = DEMO ? 'Demo' : ENV[__BUILD__.env] ?? __BUILD__.env;
-  const displayVersion = __BUILD__.version;
+  const buildDate = formatBuildDate(__BUILD__.built);
+  const hasCommit = !!__BUILD__.commit && __BUILD__.commit !== 'unknown';
+  const badgeLabel = hasCommit
+    ? (buildDate ? `${buildDate} · ${__BUILD__.commit}` : __BUILD__.commit)
+    : `v${__BUILD__.version}`;
 
   return (
     <div className="ml-auto flex items-center gap-2">
@@ -81,23 +102,29 @@ export function StatusCorner() {
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={`Version ${displayVersion}, ${LABEL[status]}`}
+            aria-label={`Build ${badgeLabel}, ${LABEL[status]}`}
             className="inline-flex h-8 items-center gap-2 rounded-md border bg-card px-2.5 text-xs text-muted-foreground shadow-xs hover:text-foreground"
           >
             <span className={cn('size-2 rounded-full', DOT[status])} />
-            <span className="hidden font-mono sm:inline">v{displayVersion}</span>
+            <span className="hidden font-mono sm:inline">{badgeLabel}</span>
             {(DEMO || __BUILD__.env !== 'production') && (
               <span className="rounded bg-muted px-1 font-medium uppercase tracking-wide text-[10px]">{env}</span>
             )}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 text-sm">
+        <PopoverContent align="end" className="w-80 text-sm">
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-            <dt className="text-muted-foreground">Web build</dt>
+            <dt className="text-muted-foreground">Build</dt>
             <dd className="font-mono">
               {__BUILD__.commit}
               {__BUILD__.branch && __BUILD__.branch !== 'main' ? ` · ${__BUILD__.branch}` : ''}
             </dd>
+            {__BUILD__.message && (
+              <>
+                <dt className="text-muted-foreground">Latest</dt>
+                <dd className="text-xs leading-snug text-foreground">{__BUILD__.message}</dd>
+              </>
+            )}
             <dt className="text-muted-foreground">Built</dt>
             <dd>{new Date(__BUILD__.built).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</dd>
             <dt className="text-muted-foreground">Running</dt>
@@ -109,9 +136,29 @@ export function StatusCorner() {
             </dd>
           </dl>
           {(status === 'error' || status === 'outdated') && error && <p className="mt-2 break-words text-xs text-destructive">{error}</p>}
-          <p className="mt-3 border-t pt-2.5 text-xs text-muted-foreground">
-            {webUpdate ? 'A newer version is live. Click Update to load it.' : 'You’re on the latest version.'}
-          </p>
+          <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
+            <span>{webUpdate ? 'A newer build is live.' : 'You’re on the latest build.'}</span>
+            {webUpdate ? (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="font-medium text-primary hover:underline"
+              >
+                Reload
+              </button>
+            ) : (
+              !(__BUILD__.env === 'local' && import.meta.env.DEV) && (
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={() => void checkNow()}
+                  className="font-medium text-primary hover:underline disabled:opacity-50"
+                >
+                  {checking ? 'Checking…' : 'Check now'}
+                </button>
+              )
+            )}
+          </div>
         </PopoverContent>
       </Popover>
     </div>
