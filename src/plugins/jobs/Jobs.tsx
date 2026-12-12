@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -16,6 +16,7 @@ import {
   EyeOff,
   Layers,
   CheckCircle2,
+  GripVertical,
 } from 'lucide-react';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
@@ -190,10 +191,11 @@ export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const [hideEmpty, setHideEmpty] = useState(false);
   const [hideCompleted, setHideCompleted] = useState(() => readBoolPref(HIDE_COMPLETED_KEY, false));
-  const [groupByStage, setGroupByStage] = useState(() => readBoolPref(GROUP_BY_STAGE_KEY, false));
+  const [groupByStage, setGroupByStage] = useState(() => readBoolPref(GROUP_BY_STAGE_KEY, true));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
   const [creating, setCreating] = useState<JobStatus | null>(null);
+  const [draggingId, setDraggingId] = useState<string>('');
   const [over, setOver] = useState<string>('');
 
   const legacyJob = params.get('job');
@@ -212,7 +214,7 @@ export default function Jobs() {
   }
 
   const q = params.get('q') ?? '';
-  const view: 'kanban' | 'list' = params.get('view') === 'list' ? 'list' : 'kanban';
+  const view: 'list' | 'kanban' = params.get('view') === 'kanban' || params.get('view') === 'board' ? 'kanban' : 'list';
   const stage = parseStagePreset(params.get('stage'));
   const sort = parseJobSort(params.get('sort'));
 
@@ -265,15 +267,58 @@ export default function Jobs() {
     searchHaystack,
   });
 
-  const move = (id: string, status: JobStatus) =>
+  const move = (id: string, status: JobStatus) => {
+    if (!id) return;
+    const current = db.jobs.find((j) => j.id === id);
+    if (!current || current.status === status) return;
     update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
+  };
 
   const columns = boardColumns(jobs, { stage, hideCompleted, hideEmpty });
-  const stageGroups = groupByStage ? groupJobsByStage(jobs, sort.field === 'pipeline' ? sort.dir : 'asc') : [];
+  const allowedStatuses = stageStatusesFor(stage, hideCompleted);
+  const stageGroups = groupByStage
+    ? groupJobsByStage(jobs, sort.field === 'pipeline' ? sort.dir : 'asc', draggingId ? allowedStatuses : undefined)
+    : [];
 
-  const renderJobRow = (j: Job) => (
-    <tr key={j.id} onClick={() => nav(jobHref(j.id))} className="clickable">
-      <td className="font-medium text-foreground">{j.name}</td>
+  const renderJobRow = (j: Job, draggableRow = false) => (
+    <tr
+      key={j.id}
+      draggable={draggableRow}
+      onDragStart={
+        draggableRow
+          ? (e) => {
+              e.dataTransfer.setData('text/plain', j.id);
+              e.dataTransfer.effectAllowed = 'move';
+              setDraggingId(j.id);
+            }
+          : undefined
+      }
+      onDragEnd={
+        draggableRow
+          ? () => {
+              setDraggingId('');
+              setOver('');
+            }
+          : undefined
+      }
+      onClick={() => nav(jobHref(j.id))}
+      className={cn(
+        'group/row clickable',
+        draggableRow && 'cursor-grab active:cursor-grabbing',
+        draggingId === j.id && 'opacity-40',
+      )}
+    >
+      <td className="font-medium text-foreground">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {draggableRow && (
+            <GripVertical
+              className="size-3.5 shrink-0 text-muted-foreground/40 transition-colors group-hover/row:text-muted-foreground"
+              aria-hidden
+            />
+          )}
+          <span className="truncate" title={j.name}>{j.name}</span>
+        </div>
+      </td>
       <td className="text-muted-foreground">{L.customerName(j.id)}</td>
       <td className="text-muted-foreground">{j.address}</td>
       <td>
@@ -297,13 +342,13 @@ export default function Jobs() {
       />
       <div className="flex flex-col gap-2 px-4 pb-3 sm:px-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Tabs value={view} onValueChange={(v) => setParam('view', v === 'list' ? 'list' : '')}>
+          <Tabs value={view} onValueChange={(v) => setParam('view', v === 'kanban' ? 'kanban' : '')}>
             <TabsList>
-              <TabsTrigger value="kanban">
-                <Columns3 /> Board
-              </TabsTrigger>
               <TabsTrigger value="list">
                 <List /> List
+              </TabsTrigger>
+              <TabsTrigger value="kanban">
+                <Columns3 /> Board
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -423,31 +468,75 @@ export default function Jobs() {
                 <SortHeader label="Total" field="total" sort={sort} align="right" onSort={handleSort} />
               </tr>
             </thead>
-            <tbody>
-              {groupByStage
-                ? stageGroups.map((g) => (
-                    <Fragment key={g.status}>
-                      <tr className="bg-muted/60 hover:bg-muted/60">
-                        <td colSpan={5} className="py-2">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                            <StatusDot status={g.status} />
-                            <span>{g.status}</span>
-                            <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-medium tabular-nums">
-                              {g.jobs.length}
-                            </Badge>
-                            {g.total > 0 && (
-                              <span className="ml-auto font-medium tabular-nums text-muted-foreground">
-                                {money(g.total)}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                      {g.jobs.map(renderJobRow)}
-                    </Fragment>
-                  ))
-                : jobs.map(renderJobRow)}
-            </tbody>
+            {groupByStage ? (
+              stageGroups.map((g) => {
+                const isOver = over === g.status;
+                const isCollapsed = !!collapsed[g.status];
+                return (
+                  <tbody
+                    key={g.status}
+                    data-stage-group={g.status}
+                    className={cn(isOver && 'bg-primary/5')}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (over !== g.status) setOver(g.status);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver('');
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const droppedId = e.dataTransfer.getData('text/plain') || draggingId;
+                      setOver('');
+                      setDraggingId('');
+                      move(droppedId, g.status);
+                    }}
+                  >
+                    <tr className={cn('bg-muted/60 hover:bg-muted/60 transition-colors', isOver && 'bg-primary/15 hover:bg-primary/15')}>
+                      <td colSpan={5} className="py-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                          <button
+                            type="button"
+                            className="inline-flex items-center justify-center rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            aria-label={isCollapsed ? `Expand ${g.status}` : `Collapse ${g.status}`}
+                            onClick={() => setCollapsed((c) => ({ ...c, [g.status]: !c[g.status] }))}
+                          >
+                            <ChevronRight className={cn('size-3.5 transition-transform', !isCollapsed && 'rotate-90')} />
+                          </button>
+                          <StatusDot status={g.status} />
+                          <span>{g.status}</span>
+                          <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-medium tabular-nums">
+                            {g.jobs.length}
+                          </Badge>
+                          {isOver && (
+                            <span className="text-[11px] font-medium text-primary">Drop to move here</span>
+                          )}
+                          {g.total > 0 && (
+                            <span className="ml-auto font-medium tabular-nums text-muted-foreground">
+                              {money(g.total)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {!isCollapsed && (
+                      g.jobs.length > 0 ? (
+                        g.jobs.map((j) => renderJobRow(j, true))
+                      ) : (
+                        <tr className="hover:bg-transparent">
+                          <td colSpan={5} className="py-2.5 text-center text-xs text-muted-foreground">
+                            Drop job here to move to {g.status}
+                          </td>
+                        </tr>
+                      )
+                    )}
+                  </tbody>
+                );
+              })
+            ) : (
+              <tbody>{jobs.map((j) => renderJobRow(j, false))}</tbody>
+            )}
           </table>
           {jobs.length === 0 && <div className="wt-empty">No jobs match your filters.</div>}
         </div>

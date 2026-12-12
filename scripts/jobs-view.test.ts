@@ -187,6 +187,14 @@ check(
   reverseGroups[0].status === 'Completed' && reverseGroups[reverseGroups.length - 1].status === 'Lead',
 );
 
+const withEmptyGroups = groupJobsByStage(defaultOrdered, 'asc', stageStatusesFor('all', false));
+check(
+  'groupJobsByStage includes empty drop-target statuses when includeStatuses is passed',
+  withEmptyGroups.some((g) => g.status === 'Negotiating' && g.jobs.length === 0 && g.total === 0) &&
+    withEmptyGroups.length === stageStatusesFor('all', false).length,
+  withEmptyGroups.map((g) => `${g.status}:${g.jobs.length}`).join(', '),
+);
+
 // 7. Search filter works with stage and hideCompleted
 const searched = selectJobs(sample, { query: 'elm', customerName });
 check('search matches job address', same(searched.map((j) => j.id), ['j2']));
