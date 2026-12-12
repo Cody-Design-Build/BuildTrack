@@ -20,10 +20,15 @@ const git = (cmd: string) => {
     return '';
   }
 };
+const commitMessage = (process.env.VERCEL_GIT_COMMIT_MESSAGE || git('git log -1 --pretty=%s'))
+  .split(/\r?\n/)[0]
+  ?.trim()
+  .slice(0, 120) || '';
 const build = {
   version: pkg.version,
   commit: (process.env.VERCEL_GIT_COMMIT_SHA || git('git rev-parse HEAD')).slice(0, 7) || 'unknown',
   branch: process.env.VERCEL_GIT_COMMIT_REF || git('git rev-parse --abbrev-ref HEAD'),
+  message: commitMessage,
   env: process.env.VERCEL_ENV || 'local', // production | preview | development | local
   built: new Date().toISOString(),
 };
