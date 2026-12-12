@@ -212,7 +212,7 @@ export default function Jobs() {
   }
 
   const q = params.get('q') ?? '';
-  const view: 'kanban' | 'list' = params.get('view') === 'list' ? 'list' : 'kanban';
+  const view: 'list' | 'kanban' = params.get('view') === 'kanban' || params.get('view') === 'board' ? 'kanban' : 'list';
   const stage = parseStagePreset(params.get('stage'));
   const sort = parseJobSort(params.get('sort'));
 
@@ -297,13 +297,13 @@ export default function Jobs() {
       />
       <div className="flex flex-col gap-2 px-4 pb-3 sm:px-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <Tabs value={view} onValueChange={(v) => setParam('view', v === 'list' ? 'list' : '')}>
+          <Tabs value={view} onValueChange={(v) => setParam('view', v === 'kanban' ? 'kanban' : '')}>
             <TabsList>
-              <TabsTrigger value="kanban">
-                <Columns3 /> Board
-              </TabsTrigger>
               <TabsTrigger value="list">
                 <List /> List
+              </TabsTrigger>
+              <TabsTrigger value="kanban">
+                <Columns3 /> Board
               </TabsTrigger>
             </TabsList>
           </Tabs>
