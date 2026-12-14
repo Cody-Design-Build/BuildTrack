@@ -201,7 +201,7 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
             value={money(uncodedTotal)}
             tone="warn"
             sub={`${uncodedExpenses.length} ${uncodedExpenses.length === 1 ? 'expense needs' : 'expenses need'} a job or cost code`}
-            to="/expenses?filter=uncoded"
+            to="/money?tab=expenses&filter=uncoded"
           />
         )}
       </div>
@@ -508,7 +508,7 @@ function MoneyTransactions() {
                         {r.jobName}
                       </Link>
                     ) : r.uncoded ? (
-                      <Link to="/expenses?filter=uncoded" className="text-xs font-medium text-amber-600 hover:underline dark:text-amber-400">
+                      <Link to="/money?tab=expenses&filter=uncoded" className="text-xs font-medium text-amber-600 hover:underline dark:text-amber-400">
                         Needs coding
                       </Link>
                     ) : (
@@ -567,7 +567,7 @@ export function Money() {
   return (
     <div className="page scroll job-page">
       <PageHeader
-        title="Money"
+        title="Financials"
         actions={
           allActions.length > 0 && (
             <DropdownMenu>
@@ -612,7 +612,7 @@ export function Money() {
         }
       />
 
-      <nav className="j-tabs flex-wrap items-center" aria-label="Money views">
+      <nav className="j-tabs items-center !gap-0.5 [&_.j-tab]:px-2.5" aria-label="Financials views">
         <button type="button" className={'j-tab' + (tabId === 'overview' ? ' active' : '')} onClick={() => goTab('overview')}>
           Overview
         </button>
@@ -622,8 +622,8 @@ export function Money() {
 
         {inTabs.length > 0 && (
           <>
-            <span className="mx-1.5 h-4 w-px bg-border" aria-hidden="true" />
-            <span className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money in</span>
+            <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+            <span className="shrink-0 whitespace-nowrap px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money in</span>
             {inTabs.map((t) => (
               <button key={t.id} type="button" className={'j-tab' + (tabId === t.id ? ' active' : '')} onClick={() => goTab(t.id)}>
                 {t.label}
@@ -634,8 +634,8 @@ export function Money() {
 
         {outTabs.length > 0 && (
           <>
-            <span className="mx-1.5 h-4 w-px bg-border" aria-hidden="true" />
-            <span className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money out</span>
+            <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+            <span className="shrink-0 whitespace-nowrap px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money out</span>
             {outTabs.map((t) => (
               <button key={t.id} type="button" className={'j-tab' + (tabId === t.id ? ' active' : '')} onClick={() => goTab(t.id)}>
                 {t.label}

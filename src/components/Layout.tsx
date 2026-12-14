@@ -25,15 +25,19 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const GROUP_LABELS = { operations: 'Operations', financials: 'Financials', insights: 'Insights' } as const;
-
-/** The menu: each plugin that's on adds its own entries. */
+/** The menu: each plugin that's on adds its own entries, split into primary operations and secondary tools. */
 function useNavGroups() {
   const plugins = usePlugins();
   const items = plugins.flatMap((p) => p.nav ?? []).sort((a, b) => a.order - b.order);
-  return (Object.keys(GROUP_LABELS) as (keyof typeof GROUP_LABELS)[])
-    .map((g) => ({ label: GROUP_LABELS[g], items: items.filter((i) => i.group === g) }))
-    .filter((g) => g.items.length > 0);
+  const primary = items.filter((i) => i.group === 'operations');
+  const secondary = [
+    ...items.filter((i) => i.group === 'financials'),
+    ...items.filter((i) => i.group === 'insights'),
+  ];
+  return [
+    { id: 'primary', items: primary },
+    { id: 'secondary', items: secondary },
+  ].filter((g) => g.items.length > 0);
 }
 
 const LOWER: NavItem[] = [{ to: '/settings', label: 'Settings', icon: Settings }];
@@ -153,12 +157,10 @@ function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse
         <Logo markOnly={collapsed} />
       </div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
-        {groups.map((g) => (
-          <div key={g.label} className="mb-4">
-            {collapsed ? (
-              <div className="mx-auto mb-2 h-px w-6 bg-sidebar-border first:hidden" />
-            ) : (
-              <div className="mb-1 px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">{g.label}</div>
+        {groups.map((g, idx) => (
+          <div key={g.id}>
+            {idx > 0 && (
+              <div className={cn('h-px bg-sidebar-border', collapsed ? 'mx-auto my-2.5 w-6' : 'mx-2.5 my-3')} />
             )}
             <div className="flex flex-col gap-0.5">
               {g.items.map((item) => (

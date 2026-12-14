@@ -13,6 +13,7 @@ import type { Job } from '../../data';
 // (micromark), and the lists bring the packet rules.
 const DocumentsPage = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
 const JobDocuments = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.JobDocuments })));
+const AttachedFilesLedger = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.AttachedFilesLedger })));
 const PackagePage = lazy(() => import('./PackagePage'));
 const PackageList = lazy(() => import('./PackageList').then((m) => ({ default: m.PackageList })));
 const JobPackages = lazy(() => import('./PackageList').then((m) => ({ default: m.JobPackages })));
@@ -23,7 +24,6 @@ const LegacyFilesRedirect = () => <Navigate to="/documents?view=attached" replac
 
 export default definePlugin({
   ...base,
-  nav: [{ to: '/documents', label: 'Documents', icon: FileText, group: 'operations', order: 30 }],
   routes: [
     { path: '/documents', component: () => <Suspense fallback={loading}><DocumentsPage /></Suspense> },
     { path: '/files', component: LegacyFilesRedirect },
@@ -31,7 +31,10 @@ export default definePlugin({
   ],
   jobTabs: [{ id: 'documents', label: 'Documents', order: 85, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobDocuments job={job} /></Suspense> }],
   jobBilling: [{ id: 'packages', order: 30, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobPackages job={job} /></Suspense> }],
-  moneyTabs: [{ id: 'packages', label: 'Packets', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> }],
+  moneyTabs: [
+    { id: 'packages', label: 'Packets', flow: 'in', order: 35, component: () => <Suspense fallback={loading}><PackageList /></Suspense> },
+    { id: 'attached', label: 'Files', flow: 'in', order: 38, component: () => <Suspense fallback={loading}><div className="b-wrap"><AttachedFilesLedger /></div></Suspense> },
+  ],
   recordActions: [{ id: 'download-pdf', order: 10, component: DownloadPdf }],
   documentWorkspace: [{ id: 'document-workspace', order: 10, component: DocumentWorkspace }],
   recordSections: [
