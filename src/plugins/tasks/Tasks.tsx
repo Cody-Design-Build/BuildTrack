@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, EllipsisVertical, Settings, List, FolderKanban } from 'lucide-react';
+import { Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, Settings, List, FolderKanban } from 'lucide-react';
 import { EditTools } from '../../components/EditTools';
 import { Modal, Avatar } from '../../components/Layout';
 import { Field } from '../../components/Forms';
@@ -8,11 +8,12 @@ import { PrivateTaskLock, TaskForm } from './TaskForm';
 import { setTaskDone, visibleTasks } from './tasks';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
-import { isVisibleToMe, meOf } from '../../model';
+import { fmtDate, isVisibleToMe, meOf } from '../../model';
 import { jobHref, projectHref } from '../../urls';
 import type { Task, TasksDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 import { tint, tone } from '../../colors';
+import { cn } from '@/lib/utils';
 
 const VIEWS = {
   mine: 'My Incomplete Tasks',
@@ -183,28 +184,16 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
       </div>
       <div className="table-wrap">
         <table className="grid-table task-table">
-          <colgroup>
-            <col style={{ width: 50 }} />
-            <col style={{ width: 300 }} />
-            <col style={{ width: 150 }} />
-            <col style={{ width: 150 }} />
-            <col style={{ width: 150 }} />
-            <col style={{ width: 200 }} />
-            <col style={{ width: 150 }} />
-            <col style={{ width: 140 }} />
-            <col style={{ width: 125 }} />
-          </colgroup>
           <thead>
             <tr>
-              <th className="center">✓</th>
-              <th>Name</th>
-              <th>With</th>
-              <th>Address</th>
-              <th>Job</th>
-              <th>Due</th>
-              <th>Type</th>
-              <th>Created by</th>
-              <th className="center">Assignees</th>
+              <th className="center w-11">✓</th>
+              <th className="min-w-[260px]">Task</th>
+              <th className="w-[170px]">Job</th>
+              <th className="w-[140px]">With</th>
+              <th className="w-[134px]">Due</th>
+              <th className="w-[144px]">Type</th>
+              <th className="hidden w-[112px] xl:table-cell">Created by</th>
+              <th className="center w-[92px]">Assignees</th>
             </tr>
           </thead>
           <tbody>
@@ -213,25 +202,42 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               const job = L.job.get(t.jobId);
               const project = t.projectId ? projectById.get(t.projectId) : undefined;
               const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
+              const mobileMeta = [who?.name, job?.name, t.due ? fmtDate(t.due) : ''].filter(Boolean).join(' · ');
               return (
-                <tr key={t.id} className={t.done ? 'done' : ''}>
+                <tr key={t.id} className={cn('clickable', t.done && 'done')} onClick={() => setEditing(t)}>
                   <td className="center">
-                    <button type="button" className="check-btn" aria-label={t.done ? 'Mark not done' : 'Mark done'} onClick={() => update((d) => setTaskDone(d, t.id, !t.done))}>
-                      {t.done ? <CircleCheck size={14} /> : <Circle size={14} />}
+                    <button
+                      type="button"
+                      className="check-btn"
+                      aria-label={t.done ? 'Mark not done' : 'Mark done'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        update((d) => setTaskDone(d, t.id, !t.done));
+                      }}
+                    >
+                      {t.done ? <CircleCheck size={15} /> : <Circle size={15} />}
                     </button>
                   </td>
                   <td className="name-cell">
                     <div className="task-meta">
-                      {[who?.name, job?.name, project?.name].filter(Boolean).join(' / ') || t.type || 'Task'}
+                      {mobileMeta || t.type || 'Task'}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {t.privateFor && <PrivateTaskLock />}
-                      <input className="cell-input min-w-0 flex-1" value={t.name} onChange={(e) => setField(t.id, { name: e.target.value })} aria-label="Name" />
-                    </div>
+                    <button
+                      type="button"
+                      className="task-name-btn inline-flex w-full items-start gap-1.5 text-left text-sm font-medium leading-snug text-foreground whitespace-normal break-words transition-colors hover:text-primary"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing(t);
+                      }}
+                    >
+                      {t.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
+                      <span>{t.name}</span>
+                    </button>
                     {project && (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <Link
                           to={projectHref(project.id)}
+                          onClick={(e) => e.stopPropagation()}
                           className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-foreground hover:bg-primary/10 hover:text-primary"
                         >
                           <FolderKanban className="size-3 shrink-0 text-muted-foreground" />
@@ -239,18 +245,38 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                         </Link>
                       </div>
                     )}
-                    <button type="button" className="row-more" aria-label="Edit task" onClick={() => setEditing(t)}>
-                      <EllipsisVertical size={14} />
-                    </button>
                   </td>
-                  <td className="ellipsis">{who && <Link className="cyan" to={who.href}>{who.name}</Link>}</td>
-                  <td className="ellipsis text-muted-foreground">{job?.address}</td>
-                  <td className="ellipsis">{job && <Link className="cyan" to={jobHref(job.id)}>{job.name}</Link>}</td>
+                  <td className="whitespace-normal break-words">
+                    {job ? (
+                      <Link className="cyan" to={jobHref(job.id)} onClick={(e) => e.stopPropagation()}>
+                        {job.name}
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td className="whitespace-normal break-words">
+                    {who ? (
+                      <Link className="cyan" to={who.href} onClick={(e) => e.stopPropagation()}>
+                        {who.name}
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <input
+                      className="cell-input"
+                      type="date"
+                      value={t.due}
+                      onChange={(e) => setField(t.id, { due: e.target.value })}
+                      aria-label="Due date"
+                    />
+                  </td>
                   <td>
-                    <input className="cell-input" type="date" value={t.due} onChange={(e) => setField(t.id, { due: e.target.value })} aria-label="Due date" />
+                    {t.type && <span className="type-pill tint" style={tint(typeColor(allTypes, t.type))}>{t.type}</span>}
                   </td>
-                  <td>{t.type && <span className="type-pill tint" style={tint(typeColor(allTypes, t.type))}>{t.type}</span>}</td>
-                  <td className="ellipsis">
+                  <td className="hidden xl:table-cell">
                     {creator && (
                       <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" title={`Created by ${creator.name}`}>
                         <Avatar text={creator.initials} color={creator.color} size={20} title={creator.name} />
@@ -262,7 +288,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                     <span className="assignees">
                       {t.assignees.map((a) => {
                         const m = L.team.get(a);
-                        return m ? <Avatar key={a} text={m.initials} color={m.color} size={26} title={m.name} /> : null;
+                        return m ? <Avatar key={a} text={m.initials} color={m.color} size={24} title={m.name} /> : null;
                       })}
                     </span>
                   </td>
@@ -270,13 +296,13 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               );
             })}
             <tr className="filler">
-              <td colSpan={9} />
+              <td colSpan={8} />
             </tr>
           </tbody>
         </table>
         {rows.length === 0 && <div className="wt-empty">No tasks here. Use “+ Task” to add one.</div>}
       </div>
-      {editing && <TaskForm task={editing} onClose={() => setEditing(null)} />}
+      {editing && <TaskForm task={editing} presentation="sheet" onClose={() => setEditing(null)} />}
       {typesOpen && <TypesModal onClose={closeTypes} />}
     </>
   );

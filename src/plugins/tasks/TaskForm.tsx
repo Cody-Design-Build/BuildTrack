@@ -108,7 +108,18 @@ export function TaskForm({
         </div>
       )}
       <Field label="What needs doing?">
-        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        <textarea
+          rows={2}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !why) {
+              e.preventDefault();
+              save();
+            }
+          }}
+          autoFocus
+        />
       </Field>
       <div className="field">
         <span className="field-label">With (person or account)</span>

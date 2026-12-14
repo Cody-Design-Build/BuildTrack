@@ -33,13 +33,13 @@ function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void })
       <button
         type="button"
         className={
-          'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
+          'inline-flex min-w-0 flex-1 items-start gap-1.5 text-left text-sm leading-snug hover:text-primary ' +
           (task.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
         }
         onClick={() => onEdit(task)}
       >
-        {task.privateFor && <PrivateTaskLock />}
-        <span className="truncate">{task.name}</span>
+        {task.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
+        <span className="whitespace-normal break-words">{task.name}</span>
       </button>
       {task.type && <span className="hidden text-xs text-muted-foreground sm:inline">{task.type}</span>}
       {task.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(task.due)}</span>}
@@ -144,7 +144,7 @@ export function JobTasks({ job }: { job: Job }) {
           onClose={() => setAddingTask(null)}
         />
       )}
-      {editingTask && <TaskForm task={editingTask} onClose={() => setEditingTask(null)} />}
+      {editingTask && <TaskForm task={editingTask} presentation="sheet" onClose={() => setEditingTask(null)} />}
     </div>
   );
 }

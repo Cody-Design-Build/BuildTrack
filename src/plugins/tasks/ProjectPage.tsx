@@ -295,13 +295,13 @@ function ProjectDetail({ project }: { project: Project }) {
                   <button
                     type="button"
                     className={
-                      'inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm hover:text-primary ' +
+                      'inline-flex min-w-0 flex-1 items-start gap-1.5 text-left text-sm leading-snug hover:text-primary ' +
                       (t.done ? 'text-muted-foreground line-through' : 'font-medium text-foreground')
                     }
                     onClick={() => setEditingTask(t)}
                   >
-                    {t.privateFor && <PrivateTaskLock />}
-                    <span className="truncate">{t.name}</span>
+                    {t.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
+                    <span className="whitespace-normal break-words">{t.name}</span>
                   </button>
                   {t.type && <span className="hidden text-xs text-muted-foreground sm:inline">{t.type}</span>}
                   {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}
@@ -379,7 +379,7 @@ function ProjectDetail({ project }: { project: Project }) {
       </div>
 
       {addingTask && <TaskForm presetProjectId={project.id} presetJobId={project.jobId || undefined} onClose={() => setAddingTask(false)} />}
-      {editingTask && <TaskForm task={editingTask} onClose={() => setEditingTask(null)} />}
+      {editingTask && <TaskForm task={editingTask} presentation="sheet" onClose={() => setEditingTask(null)} />}
     </div>
   );
 }
