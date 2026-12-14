@@ -8,7 +8,8 @@ import {
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
-import { usePlugins, useSlot } from '../plugins/registry';
+import { useSlot } from '../plugins/registry';
+import { useRenderedSidebar, useVisibleSidebarItems } from './useSidebarNav';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { signOut } from './CloudGate';
 import { LogoMark } from './LogoMark';
@@ -25,25 +26,11 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-/** The menu: each plugin that's on adds its own entries, split into primary operations and secondary tools. */
-function useNavGroups() {
-  const plugins = usePlugins();
-  const items = plugins.flatMap((p) => p.nav ?? []).sort((a, b) => a.order - b.order);
-  const primary = items.filter((i) => i.group === 'operations');
-  const secondary = [
-    ...items.filter((i) => i.group === 'financials'),
-    ...items.filter((i) => i.group === 'insights'),
-  ];
-  return [
-    { id: 'primary', items: primary },
-    { id: 'secondary', items: secondary },
-  ].filter((g) => g.items.length > 0);
-}
-
 const LOWER: NavItem[] = [{ to: '/settings', label: 'Settings', icon: Settings }];
 
 function useNav(): NavItem[] {
-  return [...useNavGroups().flatMap((g) => g.items), ...LOWER];
+  const visible = useVisibleSidebarItems();
+  return [...visible, ...LOWER];
 }
 
 export function Logo({ markOnly }: { markOnly?: boolean }) {
@@ -150,25 +137,26 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
 }
 
 function SidebarBody({ collapsed, onCollapse }: { collapsed: boolean; onCollapse?: () => void }) {
-  const groups = useNavGroups();
+  const entries = useRenderedSidebar();
   return (
     <div className="flex h-full flex-col">
       <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border px-4', collapsed && 'justify-center px-0')}>
         <Logo markOnly={collapsed} />
       </div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
-        {groups.map((g, idx) => (
-          <div key={g.id}>
-            {idx > 0 && (
-              <div className={cn('h-px bg-sidebar-border', collapsed ? 'mx-auto my-2.5 w-6' : 'mx-2.5 my-3')} />
-            )}
-            <div className="flex flex-col gap-0.5">
-              {g.items.map((item) => (
-                <SideLink key={item.to} item={item} collapsed={collapsed} end={item.to === '/'} />
-              ))}
-            </div>
-          </div>
-        ))}
+        <div className="flex flex-col gap-0.5">
+          {entries.map((entry) =>
+            entry.kind === 'divider' ? (
+              <div
+                key={entry.id}
+                role="separator"
+                className={cn('h-px bg-sidebar-border', collapsed ? 'mx-auto my-2.5 w-6' : 'mx-2.5 my-2.5')}
+              />
+            ) : (
+              <SideLink key={entry.item.to} item={entry.item} collapsed={collapsed} end={entry.item.to === '/'} />
+            ),
+          )}
+        </div>
       </nav>
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-sidebar-border px-3 py-3">
         {LOWER.map((item) => (
