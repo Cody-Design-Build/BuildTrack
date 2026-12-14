@@ -42,6 +42,14 @@ function downloadCsv(filename: string, content: string) {
 }
 
 export function ExpensesPage() {
+  return <ExpensesWorkbench embedded={false} />;
+}
+
+export function MoneyExpenses() {
+  return <ExpensesWorkbench embedded />;
+}
+
+function ExpensesWorkbench({ embedded }: { embedded: boolean }) {
   const { db, update } = useStore();
   const L = useLookups();
   const [params, setParams] = useSearchParams();
@@ -56,9 +64,10 @@ export function ExpensesPage() {
   const setParam = (key: string, value: string) => {
     setParams(
       (p) => {
-        if (value) p.set(key, value);
-        else p.delete(key);
-        return p;
+        const next = new URLSearchParams(p);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
       },
       { replace: true },
     );
@@ -268,28 +277,15 @@ export function ExpensesPage() {
     { id: 'coded', label: 'Coded', count: codedCount },
   ];
 
-  return (
-    <Page
-      title="Expenses"
-      plain
-      actions={
-        <>
-          <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
-            <Upload className="size-4" /> Import CSV
-          </Button>
-          <Button type="button" variant="outline" onClick={handleExportCsv} disabled={filtered.length === 0}>
-            <Download className="size-4" /> Export CSV
-          </Button>
-        </>
-      }
-      after={
-        <>
-          {importOpen && <ExpenseCsvImportDialog onClose={() => setImportOpen(false)} />}
-          {editing && <ExpenseDialog expense={editing} allowUncoded onClose={() => setEditing(null)} />}
-          {splitting && <SplitExpenseDialog expense={splitting} onClose={() => setSplitting(null)} />}
-        </>
-      }
-    >
+  const dialogs = (
+    <>
+      {importOpen && <ExpenseCsvImportDialog onClose={() => setImportOpen(false)} />}
+      {editing && <ExpenseDialog expense={editing} allowUncoded onClose={() => setEditing(null)} />}
+      {splitting && <SplitExpenseDialog expense={splitting} onClose={() => setSplitting(null)} />}
+    </>
+  );
+
+  const body = (
       <div className="b-wrap flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
           Direct spending already paid (card swipes, supply runs, payroll CSVs). For vendor invoices you owe, enter a Bill so you don’t double-count.
@@ -386,6 +382,17 @@ export function ExpensesPage() {
           </select>
 
           <SearchInput compact value={q} onChange={(v) => setParam('q', v)} placeholder="Search expenses" />
+          {embedded && (
+            <>
+              <span className="grow" />
+              <Button type="button" variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+                <Upload className="size-3.5" /> Import CSV
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={handleExportCsv} disabled={filtered.length === 0}>
+                <Download className="size-3.5" /> Export CSV
+              </Button>
+            </>
+          )}
         </div>
 
         {selectedActiveIds.size > 0 && (
@@ -652,6 +659,34 @@ export function ExpensesPage() {
           )}
         </div>
       </div>
+  );
+
+  if (embedded) {
+    return (
+      <>
+        {body}
+        {dialogs}
+      </>
+    );
+  }
+
+  return (
+    <Page
+      title="Expenses"
+      plain
+      actions={
+        <>
+          <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload className="size-4" /> Import CSV
+          </Button>
+          <Button type="button" variant="outline" onClick={handleExportCsv} disabled={filtered.length === 0}>
+            <Download className="size-4" /> Export CSV
+          </Button>
+        </>
+      }
+      after={dialogs}
+    >
+      {body}
     </Page>
   );
 }

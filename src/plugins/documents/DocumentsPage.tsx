@@ -394,7 +394,7 @@ function AllDocumentsView({ job }: { job?: Job }) {
   );
 }
 
-function AttachedFilesLedger({ job }: { job?: Job }) {
+export function AttachedFilesLedger({ job }: { job?: Job }) {
   const { db } = useStoreOf<DocumentsDb>();
   const L = useLookups();
   const [params, setParams] = useSearchParams();
