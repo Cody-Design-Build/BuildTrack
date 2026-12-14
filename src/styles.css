@@ -529,13 +529,25 @@ svg {
 }
 
 .task-table {
-  width: 1415px;
+  width: 100%;
   min-width: 0;
+  table-layout: auto;
 }
 
+.task-table tbody tr:not(.filler) td {
+  vertical-align: top;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.task-table tr.done .task-name-btn,
 .task-table tr.done .cell-input {
   text-decoration: line-through;
   color: var(--faint);
+}
+
+.task-table .type-pill {
+  max-width: 136px;
 }
 
 .check-btn {
@@ -558,7 +570,6 @@ svg {
 
 .name-cell {
   position: relative;
-  padding-right: 28px !important;
 }
 
 .cell-input {
@@ -1511,7 +1522,7 @@ a.list-row:hover .grow {
   }
 
   .task-table tbody tr:not(.filler) td {
-    height: 57px;
+    height: auto;
   }
 
   .task-table .check-btn {
