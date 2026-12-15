@@ -9,6 +9,8 @@ export interface ScheduleEntry {
   end: string;
   crewIds: string[];
   progress: number;
+  /** Optional explicit display order within a job (0, 1, 2, …). */
+  sort?: number;
 }
 
 /** Core's lists plus the schedule's own, which only this plugin can name. */

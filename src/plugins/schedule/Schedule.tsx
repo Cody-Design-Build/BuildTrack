@@ -1,18 +1,28 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Calendar, SquarePen, Eye, ChevronDown, ChevronRight, Search, Maximize, ZoomIn, ZoomOut, Upload, Check, Square, Settings, ChartNoAxesGantt, Link2, Maximize2, Minimize2, FolderKanban, SquareCheck, Lock } from 'lucide-react';
+import { Plus, Calendar, SquarePen, Eye, ChevronDown, ChevronRight, Search, Maximize, ZoomIn, ZoomOut, Upload, Check, Square, Settings, ChartNoAxesGantt, Link2, Maximize2, Minimize2, FolderKanban, SquareCheck, Lock, GripVertical, ArrowUp, ArrowDown } from 'lucide-react';
 import { EditTools } from '../../components/EditTools';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
-import { meOf, uid } from '../../model';
+import { meOf, todayYmd, uid } from '../../model';
 import { jobHref } from '../../urls';
 import { usePlugins } from '../registry';
 import type { ScheduleEntry, ScheduleDb } from './types';
 import { downloadCsv, downloadIcs } from '../../lib/downloads';
 import { scheduledProjectItems, scheduledTaskItems, type ScheduleItem } from './items';
+import { GanttBar } from './GanttBar';
+import {
+  DAY_MS,
+  hasScheduleDates,
+  isEditableEntry,
+  nextScheduleSort,
+  parseYmd,
+  sortScheduleItems,
+  timelineBounds,
+} from './rules';
 
 export { scheduledProjectItems, scheduledTaskItems, type ScheduleItem } from './items';
 
@@ -70,25 +80,25 @@ export function ScheduleLayerToggles({
   );
 }
 
-function itemBarColor(entry: ScheduleItem): string {
+export function itemBarColor(entry: ScheduleItem): string {
   if (entry.itemKind === 'project') return 'var(--c-purple)';
   if (entry.itemKind === 'task') return entry.progress === 100 ? 'var(--c-green)' : 'var(--c-amber)';
   return 'var(--info)';
 }
 
-function itemGanttClass(entry: ScheduleItem): string {
+export function itemGanttClass(entry: ScheduleItem): string {
   if (entry.itemKind === 'project') return 'g-bar is-project';
   if (entry.itemKind === 'task') return entry.progress === 100 ? 'g-bar is-task is-done' : 'g-bar is-task';
   return 'g-bar';
 }
 
-function itemLabel(entry: ScheduleItem): string {
+export function itemLabel(entry: ScheduleItem): string {
   if (entry.itemKind === 'project') return `Project · ${entry.name}`;
   if (entry.itemKind === 'task') return `Task · ${entry.name}`;
   return entry.name;
 }
 
-function itemTitle(entry: ScheduleItem): string {
+export function itemTitle(entry: ScheduleItem): string {
   if (entry.itemKind === 'project') return `Project: ${entry.name} (${entry.progress}%)`;
   if (entry.itemKind === 'task') {
     const priv = entry.privateFor ? ' (Private)' : '';
@@ -97,23 +107,34 @@ function itemTitle(entry: ScheduleItem): string {
   return `${entry.name} (${entry.progress}%)`;
 }
 
-const DAY = 86400000;
-const parse = (s: string) => new Date(s + 'T00:00:00Z').getTime();
-const hasDates = (entry: ScheduleEntry) => Number.isFinite(parse(entry.start)) && Number.isFinite(parse(entry.end));
-const crewNames = (entry: ScheduleEntry, team: Lookups['team']) =>
+export const crewNames = (entry: ScheduleEntry, team: Lookups['team']) =>
   entry.crewIds.map((id) => team.get(id)?.name).filter(Boolean).join(', ');
 
-export function ScheduleTable({ entries, showJob = false, onEdit }: {
+export function ScheduleTable({
+  entries,
+  showJob = false,
+  onEdit,
+  onReorder,
+  onMove,
+}: {
   entries: ScheduleItem[];
   showJob?: boolean;
   onEdit: (entry: ScheduleEntry) => void;
+  onReorder?: (fromId: string, toId: string) => void;
+  onMove?: (entryId: string, delta: -1 | 1) => void;
 }) {
   const { job, team } = useLookups();
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const editableIds = entries.filter(isEditableEntry).map((e) => e.id);
+  const reorderable = Boolean(onReorder || onMove) && editableIds.length > 1;
+
   return (
     <div className="table-wrap">
       <table className="grid-table j-table" aria-label={showJob ? 'Job and crew schedule' : 'Job schedule'}>
         <thead>
           <tr>
+            {reorderable && <th className="w-16" aria-label="Order" />}
             <th>Scheduled work</th>
             {showJob && <th>Job</th>}
             <th>Start</th>
@@ -123,43 +144,112 @@ export function ScheduleTable({ entries, showJob = false, onEdit }: {
           </tr>
         </thead>
         <tbody>
-          {entries.map((entry) => (
-            <tr key={entry.id}>
-              <td>
-                {entry.itemKind === 'project' && entry.href ? (
-                  <Link to={entry.href} className="inline-flex items-center gap-1.5 text-left hover:underline">
-                    <FolderKanban size={13} className="shrink-0 text-muted-foreground" />
-                    <span>{entry.name}</span>
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Project</span>
-                  </Link>
-                ) : entry.itemKind === 'task' && entry.href ? (
-                  <Link to={entry.href} className="inline-flex items-center gap-1.5 text-left hover:underline">
-                    <SquareCheck size={13} className="shrink-0 text-muted-foreground" />
-                    {entry.privateFor && <Lock size={12} className="shrink-0 text-muted-foreground" aria-label="Private task" />}
-                    <span>{entry.name}</span>
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Task</span>
-                  </Link>
-                ) : (
-                  <button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button>
+          {entries.map((entry) => {
+            const canReorder = reorderable && isEditableEntry(entry);
+            const editIdx = canReorder ? editableIds.indexOf(entry.id) : -1;
+            const isDragging = dragId === entry.id;
+            const isOver = overId === entry.id && dragId !== null && dragId !== entry.id;
+            return (
+              <tr
+                key={entry.id}
+                draggable={canReorder && Boolean(onReorder)}
+                onDragStart={(e) => {
+                  if (!canReorder || !onReorder) return;
+                  setDragId(entry.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', entry.id);
+                }}
+                onDragOver={(e) => {
+                  if (!canReorder || !onReorder || !dragId) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (overId !== entry.id) setOverId(entry.id);
+                }}
+                onDrop={(e) => {
+                  if (!canReorder || !onReorder) return;
+                  e.preventDefault();
+                  const from = dragId || e.dataTransfer.getData('text/plain');
+                  setDragId(null);
+                  setOverId(null);
+                  if (from && from !== entry.id) onReorder(from, entry.id);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setOverId(null);
+                }}
+                className={isDragging ? 'opacity-50' : isOver ? 'g-drop-row' : undefined}
+              >
+                {reorderable && (
+                  <td className="whitespace-nowrap">
+                    {canReorder ? (
+                      <div className="inline-flex items-center gap-0.5 text-muted-foreground">
+                        {onReorder && (
+                          <span className="cursor-grab p-0.5 active:cursor-grabbing" title="Drag to reorder" aria-hidden="true">
+                            <GripVertical size={13} />
+                          </span>
+                        )}
+                        {onMove && (
+                          <>
+                            <button
+                              type="button"
+                              className="inline-flex size-5 items-center justify-center rounded hover:bg-muted hover:text-foreground disabled:opacity-30"
+                              disabled={editIdx <= 0}
+                              onClick={() => onMove(entry.id, -1)}
+                              aria-label={`Move ${entry.name} up`}
+                            >
+                              <ArrowUp size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="inline-flex size-5 items-center justify-center rounded hover:bg-muted hover:text-foreground disabled:opacity-30"
+                              disabled={editIdx < 0 || editIdx >= editableIds.length - 1}
+                              onClick={() => onMove(entry.id, 1)}
+                              aria-label={`Move ${entry.name} down`}
+                            >
+                              <ArrowDown size={12} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </td>
                 )}
-              </td>
-              {showJob && (
                 <td>
-                  {entry.jobId ? (
-                    <Link to={jobHref(entry.jobId, 'schedule')}>{job.get(entry.jobId)?.name}</Link>
+                  {entry.itemKind === 'project' && entry.href ? (
+                    <Link to={entry.href} className="inline-flex items-center gap-1.5 text-left hover:underline">
+                      <FolderKanban size={13} className="shrink-0 text-muted-foreground" />
+                      <span>{entry.name}</span>
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Project</span>
+                    </Link>
+                  ) : entry.itemKind === 'task' && entry.href ? (
+                    <Link to={entry.href} className="inline-flex items-center gap-1.5 text-left hover:underline">
+                      <SquareCheck size={13} className="shrink-0 text-muted-foreground" />
+                      {entry.privateFor && <Lock size={12} className="shrink-0 text-muted-foreground" aria-label="Private task" />}
+                      <span>{entry.name}</span>
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Task</span>
+                    </Link>
                   ) : (
-                    <span className="text-muted-foreground">Standalone</span>
+                    <button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button>
                   )}
                 </td>
-              )}
-              <td className="whitespace-nowrap">{entry.start || '—'}</td>
-              <td className="whitespace-nowrap">{entry.end || '—'}</td>
-              <td>{crewNames(entry, team) || 'Unassigned'}</td>
-              <td className="num">
-                <span className="bar-track j-mini"><span className="bar-fill" style={{ width: `${entry.progress}%`, background: itemBarColor(entry) }} /></span> {entry.progress}%
-              </td>
-            </tr>
-          ))}
+                {showJob && (
+                  <td>
+                    {entry.jobId ? (
+                      <Link to={jobHref(entry.jobId, 'schedule')}>{job.get(entry.jobId)?.name}</Link>
+                    ) : (
+                      <span className="text-muted-foreground">Standalone</span>
+                    )}
+                  </td>
+                )}
+                <td className="whitespace-nowrap">{entry.start || '—'}</td>
+                <td className="whitespace-nowrap">{entry.end || '—'}</td>
+                <td>{crewNames(entry, team) || 'Unassigned'}</td>
+                <td className="num">
+                  <span className="bar-track j-mini"><span className="bar-fill" style={{ width: `${entry.progress}%`, background: itemBarColor(entry) }} /></span> {entry.progress}%
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
       {entries.length === 0 && <div className="wt-empty">No schedule entries found.</div>}
@@ -178,19 +268,27 @@ export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: Sch
   const canSave = !!(name.trim() && start && end && db.jobs.some((job) => job.id === jobId));
   const save = () => {
     if (!canSave) return;
-    const next: ScheduleEntry = {
-      id: entry?.id ?? uid('k'),
-      jobId,
-      name: name.trim(),
-      start,
-      end: end < start ? start : end,
-      crewIds,
-      progress: Math.max(0, Math.min(100, Number(progress) || 0)),
-    };
-    update((d) => ({
-      ...d,
-      scheduleEntries: entry ? d.scheduleEntries.map((item) => (item.id === entry.id ? next : item)) : [...d.scheduleEntries, next],
-    }));
+    update((d) => {
+      const sort = entry
+        ? entry.jobId === jobId
+          ? entry.sort
+          : nextScheduleSort(d.scheduleEntries, jobId)
+        : nextScheduleSort(d.scheduleEntries, jobId);
+      const next: ScheduleEntry = {
+        id: entry?.id ?? uid('k'),
+        jobId,
+        name: name.trim(),
+        start,
+        end: end < start ? start : end,
+        crewIds,
+        progress: Math.max(0, Math.min(100, Number(progress) || 0)),
+        ...(sort !== undefined ? { sort } : {}),
+      };
+      return {
+        ...d,
+        scheduleEntries: entry ? d.scheduleEntries.map((item) => (item.id === entry.id ? next : item)) : [...d.scheduleEntries, next],
+      };
+    });
     onClose();
   };
   return (
@@ -277,7 +375,9 @@ export default function Schedule() {
       entriesByGroup.set(STANDALONE_GROUP_ID, entries);
     }
   }
-  for (const entries of entriesByGroup.values()) entries.sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
+  for (const [gid, entries] of entriesByGroup.entries()) {
+    entriesByGroup.set(gid, sortScheduleItems(entries));
+  }
 
   interface ScheduleGroup {
     id: string;
@@ -306,28 +406,27 @@ export default function Schedule() {
   }
 
   const allEntries = groups.flatMap((group) => group.entries);
-  const datedEntries = allEntries.filter(hasDates);
-  const from = datedEntries.length ? Math.min(...datedEntries.map((entry) => parse(entry.start))) - 2 * DAY : parse('2026-11-01');
-  const to = datedEntries.length ? Math.max(...datedEntries.map((entry) => parse(entry.end))) + 14 * DAY : from + 90 * DAY;
-  const days = Array.from({ length: list ? 0 : Math.max(60, Math.round((to - from) / DAY)) }, (_, i) => new Date(from + i * DAY));
-  const months: { label: string; count: number }[] = [];
-  for (const d of days) {
-    const label = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }).toUpperCase();
-    const last = months[months.length - 1];
-    if (last && last.label === label) last.count++;
-    else months.push({ label, count: 1 });
-  }
-  const x = (date: string) => ((parse(date) - from) / DAY) * zoom;
-  const w = (a: string, b: string) => ((parse(b) - parse(a)) / DAY + 1) * zoom;
+  const bounds = timelineBounds(allEntries, todayYmd(), 60);
+  const from = bounds.from;
+  const days = list ? [] : bounds.days;
+  const months = list ? [] : bounds.months;
+  const x = (date: string) => ((parseYmd(date) - from) / DAY_MS) * zoom;
+  const w = (a: string, b: string) => ((parseYmd(b) - parseYmd(a)) / DAY_MS + 1) * zoom;
   const pct = (ts: ScheduleEntry[]) => (ts.length ? Math.round(ts.reduce((s, t) => s + t.progress, 0) / ts.length) : 0);
-  const todayX = x('2026-11-26');
+  const todayX = x(todayYmd());
   const isOpen = (groupId: string) => open[groupId] ?? mode === 'entries';
+  const updateEntryDates = (entryId: string, start: string, end: string) => {
+    update((d) => ({
+      ...d,
+      scheduleEntries: d.scheduleEntries.map((e) => (e.id === entryId ? { ...e, start, end } : e)),
+    }));
+  };
   const setExpansion = (next: typeof mode) => {
     setMode(next);
     setOpen({});
     setMenu(false);
   };
-  const calendarDownload = () => downloadIcs('schedule.ics', combined.filter(hasDates).map((entry) => ({
+  const calendarDownload = () => downloadIcs('schedule.ics', combined.filter(hasScheduleDates).map((entry) => ({
     title: [entry.jobId ? L.job.get(entry.jobId)?.name : '', entry.name].filter(Boolean).join(': '), date: entry.start, end: entry.end,
   })));
   const exportSchedule = () => {
@@ -534,9 +633,9 @@ export default function Schedule() {
             </div>
             {groups.map((g) => {
               const ts = g.entries;
-              const scheduled = ts.filter(hasDates);
-              const s = scheduled[0]?.start;
-              const e = scheduled.reduce((m, t) => (t.end > m ? t.end : m), s ?? '');
+              const scheduled = ts.filter(hasScheduleDates);
+              const s = scheduled.reduce((min, t) => (!min || t.start < min ? t.start : min), '');
+              const e = scheduled.reduce((max, t) => (!max || t.end > max ? t.end : max), '');
               return (
                 <div key={g.id}>
                   <div className="g-brow g-job-b">
@@ -545,17 +644,18 @@ export default function Schedule() {
                   {isOpen(g.id) &&
                     ts.map((t) => (
                       <div className="g-brow g-task-b" key={t.id}>
-                        {hasDates(t) && (
-                          <button
-                            type="button"
+                        {hasScheduleDates(t) && (
+                          <GanttBar
+                            entry={t}
+                            from={from}
+                            zoom={zoom}
                             className={itemGanttClass(t)}
-                            style={{ left: x(t.start), width: w(t.start, t.end) }}
-                            onClick={() => (t.href ? go(t.href) : setEditing(t))}
+                            label={itemLabel(t)}
                             title={itemTitle(t)}
-                          >
-                            <span className="g-prog" style={{ width: `${t.progress}%` }} />
-                            <span className="g-bar-label">{itemLabel(t)}</span>
-                          </button>
+                            editable={isEditableEntry(t)}
+                            onClick={() => (t.href ? go(t.href) : setEditing(t))}
+                            onDatesChange={updateEntryDates}
+                          />
                         )}
                       </div>
                     ))}
