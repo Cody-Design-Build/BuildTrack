@@ -337,7 +337,7 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
             <Field label="License #">
               <input value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} placeholder="e.g. CSLB #1042876" />
             </Field>
-            <Field label="Preferred payment">
+            <Field label="Preferred payment type">
               <select value={preferredPaymentMethod} onChange={(e) => setPreferredPaymentMethod(e.target.value as PaymentMethod | '')}>
                 <option value="">Not set</option>
                 {PAYMENT_METHODS.map((m) => (
@@ -360,10 +360,10 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
             </Field>
           </div>
           <div className="field-row">
-            <Field label="Bank routing #">
+            <Field label="Bank routing number">
               <input value={bankRoutingNumber} onChange={(e) => setBankRoutingNumber(e.target.value)} placeholder="9-digit routing #" autoComplete="off" />
             </Field>
-            <Field label="Bank account #">
+            <Field label="Bank account number">
               <input value={bankAccountNumber} onChange={(e) => setBankAccountNumber(e.target.value)} placeholder="Account number" autoComplete="off" />
             </Field>
           </div>
