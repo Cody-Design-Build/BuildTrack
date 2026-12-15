@@ -15,6 +15,7 @@ import {
   buildAccount,
   buildPerson,
   findContactMatchesForEmail,
+  isVendorAccount,
   putAccount,
   putPerson,
   splitName,
@@ -23,7 +24,9 @@ import {
 import {
   ACCOUNT_TYPES,
   JOB_ROLES,
+  PAYMENT_METHODS,
   type Account,
+  type PaymentMethod,
   type Job,
   type Person,
 } from '../data';
@@ -375,6 +378,13 @@ export function ContactSheet({
   const [companyTypes, setCompanyTypes] = useState<string[]>(presetCompanyTypes ?? []);
   const [companyTrade, setCompanyTrade] = useState('');
   const [companyAddress, setCompanyAddress] = useState('');
+  const [preferredPaymentMethod, setPreferredPaymentMethod] = useState<PaymentMethod | ''>('');
+  const [bankRoutingNumber, setBankRoutingNumber] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [showPaymentFields, setShowPaymentFields] = useState(() =>
+    isVendorAccount({ types: presetCompanyTypes ?? [] }),
+  );
+  const paymentFieldsVisible = showPaymentFields || isVendorAccount({ types: companyTypes });
 
   const showMatchSection = Boolean(cleanPresetEmail || (presetName ?? '').trim());
 
@@ -582,6 +592,13 @@ export function ContactSheet({
       phone,
       address: companyAddress,
       notes,
+      ...(paymentFieldsVisible
+        ? {
+            preferredPaymentMethod,
+            bankRoutingNumber,
+            bankAccountNumber,
+          }
+        : {}),
     });
 
     update((d) => {
@@ -1043,6 +1060,51 @@ export function ContactSheet({
                     placeholder="Street address"
                   />
                 </Field>
+
+                {paymentFieldsVisible ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-muted/25 p-3">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Payment &amp; Banking
+                    </div>
+                    <Field label="Preferred payment type">
+                      <select
+                        value={preferredPaymentMethod}
+                        onChange={(e) => setPreferredPaymentMethod(e.target.value as PaymentMethod | '')}
+                      >
+                        <option value="">Not set</option>
+                        {PAYMENT_METHODS.map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <div className="field-row">
+                      <Field label="Bank routing number">
+                        <input
+                          value={bankRoutingNumber}
+                          onChange={(e) => setBankRoutingNumber(e.target.value)}
+                          placeholder="9-digit routing #"
+                          autoComplete="off"
+                        />
+                      </Field>
+                      <Field label="Bank account number">
+                        <input
+                          value={bankAccountNumber}
+                          onChange={(e) => setBankAccountNumber(e.target.value)}
+                          placeholder="Account number"
+                          autoComplete="off"
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="text-left text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    onClick={() => setShowPaymentFields(true)}
+                  >
+                    + Add payment &amp; banking details
+                  </button>
+                )}
 
                 <JobLinkFields
                   jobId={jobId}

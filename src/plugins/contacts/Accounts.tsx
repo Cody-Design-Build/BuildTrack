@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { BadgeCheck, Building2, CreditCard, Eye, EyeOff, FileCheck2, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
+import { BadgeCheck, Building2, CreditCard, FileCheck2, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
 import { Page, PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
 import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
@@ -10,7 +10,7 @@ import { contactHref, jobHref } from '../../urls';
 import { useSlot } from '../registry';
 import { PartyDocuments } from './PartyDocuments';
 import { useLookups, personName } from '../../lookups';
-import { hasAccountComplianceData, isVendorAccount, maskSensitiveNumber } from '../../contacts';
+import { hasAccountComplianceData, isVendorAccount } from '../../contacts';
 import { fmtDate } from '../../model';
 import type { Account, JobLink, Membership } from '../../data';
 import { cn } from '@/lib/utils';
@@ -30,35 +30,37 @@ function insuranceStatus(expiry: string | undefined): { label: string; tone: 'ok
 }
 
 function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdit: () => void }) {
-  const [revealSensitive, setRevealSensitive] = useState(false);
-  const hasSensitive = Boolean(account.taxId || account.bankRoutingNumber || account.bankAccountNumber);
   const coi = insuranceStatus(account.insuranceExpiry);
 
   return (
     <Section
       title="Payment & Compliance"
       action={
-        <div className="flex items-center gap-1">
-          {hasSensitive && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setRevealSensitive((v) => !v)}
-              title={revealSensitive ? 'Hide tax & bank numbers' : 'Reveal tax & bank numbers'}
-            >
-              {revealSensitive ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-              {revealSensitive ? 'Hide' : 'Show'}
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" onClick={onEdit}>
-            <Pencil className="size-3.5" /> Edit
-          </Button>
-        </div>
+        <Button size="sm" variant="ghost" onClick={onEdit}>
+          <Pencil className="size-3.5" /> Edit
+        </Button>
       }
     >
-      <InfoLine icon={CreditCard} empty="Preferred payment not set">
-        {account.preferredPaymentMethod}
+      <InfoLine icon={CreditCard} empty="Preferred payment type not set">
+        {account.preferredPaymentMethod && (
+          <span>
+            <span className="text-muted-foreground">Preferred: </span>
+            <span className="font-medium text-foreground">{account.preferredPaymentMethod}</span>
+          </span>
+        )}
       </InfoLine>
+      {(account.bankRoutingNumber || account.bankAccountNumber) && (
+        <InfoLine icon={Landmark} empty="">
+          <div className="space-y-0.5 font-mono text-xs select-all">
+            {account.bankRoutingNumber && (
+              <div><span className="font-sans text-muted-foreground">Routing #: </span>{account.bankRoutingNumber}</div>
+            )}
+            {account.bankAccountNumber && (
+              <div><span className="font-sans text-muted-foreground">Account #: </span>{account.bankAccountNumber}</div>
+            )}
+          </div>
+        </InfoLine>
+      )}
       <InfoLine icon={BadgeCheck} empty="No license # on file">
         {account.licenseNumber && <span className="font-mono text-xs">{account.licenseNumber}</span>}
       </InfoLine>
@@ -89,22 +91,10 @@ function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdi
       </InfoLine>
       {(account.taxId || account.taxIdType) && (
         <InfoLine icon={Building2} empty="">
-          <span className="font-mono text-xs">
+          <span className="font-mono text-xs select-all">
             {account.taxIdType ? `${account.taxIdType}: ` : ''}
-            {account.taxId ? (revealSensitive ? account.taxId : maskSensitiveNumber(account.taxId)) : 'Not set'}
+            {account.taxId || 'Not set'}
           </span>
-        </InfoLine>
-      )}
-      {(account.bankRoutingNumber || account.bankAccountNumber) && (
-        <InfoLine icon={Landmark} empty="">
-          <div className="space-y-0.5 font-mono text-xs">
-            {account.bankRoutingNumber && (
-              <div>Routing: {revealSensitive ? account.bankRoutingNumber : maskSensitiveNumber(account.bankRoutingNumber)}</div>
-            )}
-            {account.bankAccountNumber && (
-              <div>Account: {revealSensitive ? account.bankAccountNumber : maskSensitiveNumber(account.bankAccountNumber)}</div>
-            )}
-          </div>
         </InfoLine>
       )}
     </Section>
