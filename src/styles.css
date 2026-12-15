@@ -892,6 +892,196 @@ svg {
   overflow: hidden;
   text-align: left;
   z-index: 1;
+  user-select: none;
+  touch-action: none;
+}
+
+.g-bar.is-draggable {
+  cursor: grab;
+}
+
+.g-bar.is-draggable:hover {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+.g-bar.is-dragging {
+  cursor: grabbing;
+  overflow: visible;
+  z-index: 10;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--primary);
+}
+
+.g-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 3;
+}
+
+.g-handle-start {
+  left: 0;
+}
+
+.g-handle-end {
+  right: 0;
+}
+
+.g-bar.is-draggable:hover .g-handle::after,
+.g-bar.is-dragging .g-handle::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--foreground) 55%, transparent);
+}
+
+.g-handle-start::after {
+  left: 2px;
+}
+
+.g-handle-end::after {
+  right: 2px;
+}
+
+.g-drag-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: var(--radius);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+/* Job-scoped Gantt card */
+.g-job-gantt {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 10px);
+  background: var(--card);
+  max-height: 70vh;
+}
+
+.g-job-gantt .g-left {
+  flex: 0 0 360px;
+  border-bottom: 0;
+}
+
+.g-job-gantt .g-row {
+  height: 36px;
+  min-height: 36px;
+}
+
+.g-job-gantt .g-headrow {
+  height: 64px;
+  min-height: 64px;
+}
+
+.g-job-gantt .g-days {
+  position: sticky;
+  top: 32px;
+  z-index: 2;
+}
+
+.g-job-gantt .g-brow {
+  height: 36px;
+}
+
+.g-job-gantt .g-bar {
+  top: 7px;
+  height: 22px;
+}
+
+.g-bar.is-draggable .g-bar-label {
+  padding: 0 10px;
+  line-height: 22px;
+  pointer-events: none;
+}
+
+.g-job-gantt .g-overall-b .g-jobbar {
+  top: 16px;
+  height: 4px;
+}
+
+.g-grip-col {
+  width: 28px;
+  justify-content: center;
+  color: var(--faint);
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.g-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  color: var(--muted-foreground);
+}
+
+.g-grip:active {
+  cursor: grabbing;
+}
+
+.g-job-name {
+  padding-left: 8px !important;
+  overflow: hidden;
+}
+
+.g-reorder-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding-right: 4px;
+  opacity: 0.45;
+  transition: opacity 0.12s;
+  flex-shrink: 0;
+}
+
+.g-job-row:hover .g-reorder-btns,
+.g-job-row:focus-within .g-reorder-btns {
+  opacity: 1;
+}
+
+.g-reorder-btns button {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--muted-foreground);
+}
+
+.g-reorder-btns button:hover:not(:disabled) {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.g-reorder-btns button:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.g-row.is-row-dragging {
+  opacity: 0.45;
+}
+
+.g-drop-row,
+tr.g-drop-row td {
+  box-shadow: inset 0 2px 0 0 var(--primary);
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
 }
 
 .g-prog {
