@@ -5,7 +5,9 @@ import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
 import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
+import { JobPicker } from '../../components/JobPicker';
 import { Button } from '@/components/ui/button';
+import { sortCostCodes } from '../../core/money-in/cost-codes';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural } from '../../model';
@@ -23,32 +25,36 @@ export function NewPackageDialog({ jobId: presetJob = '', onClose }: { jobId?: s
   const [jobId, setJobId] = useState(presetJob);
   const [title, setTitle] = useState('');
   const [costCodeId, setCostCodeId] = useState('');
-  const jobs = db.jobs.filter((j) => j.status !== 'Completed').sort((a, b) => a.name.localeCompare(b.name));
+  const [due, setDue] = useState('');
+  const costCodes = sortCostCodes(db.costCodes);
   const create = () => {
     if (!jobId) return;
     const id = uid('bp');
     const code = db.costCodes.find((c) => c.id === costCodeId);
-    update((d) => createPackage(d, jobId, id, { title: title.trim() || (code ? code.name : ''), costCodeId }));
+    update((d) => createPackage(d, jobId, id, { title: title.trim() || (code ? code.name : ''), costCodeId, ...(due ? { due } : {}) }));
     onClose();
     nav(`/bids/${id}?view=scope`);
   };
   return (
     <Modal title="New bid package" onClose={onClose}>
-      <p className="form-note">A bid package is a scope of work you send to subcontractors for pricing, like "Electrical — whole house". You'll write the scope, add files and choose who to send it to next.</p>
+      <p className="form-note">A bid package is a scope of work you send to subcontractors for pricing, like "Electrical — whole house". Next you'll write the scope, attach plans, and invite subs.</p>
       {!presetJob && (
-        <Field label="Job">
-          <select value={jobId} onChange={(e) => setJobId(e.target.value)} autoFocus>
-            <option value="">Choose a job…</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        <div className="field">
+          <label htmlFor="new-bp-job" className="field-label">Job</label>
+          <JobPicker id="new-bp-job" value={jobId} onChange={setJobId} placeholder="Choose a job…" />
+        </div>
+      )}
+      <div className="field-row">
+        <Field label="Trade (cost code)">
+          <select value={costCodeId} onChange={(e) => setCostCodeId(e.target.value)} autoFocus={!!presetJob}>
+            <option value="">Choose…</option>
+            {costCodes.map((c) => <option key={c.id} value={c.id}>{c.number} {c.name}</option>)}
           </select>
         </Field>
-      )}
-      <Field label="Trade (cost code)">
-        <select value={costCodeId} onChange={(e) => setCostCodeId(e.target.value)} autoFocus={!!presetJob}>
-          <option value="">Choose…</option>
-          {db.costCodes.map((c) => <option key={c.id} value={c.id}>{c.number} {c.name}</option>)}
-        </select>
-      </Field>
+        <Field label="Bids due (optional)">
+          <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+        </Field>
+      </div>
       <Field label="Title">
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Electrical — rough and finish" />
       </Field>
