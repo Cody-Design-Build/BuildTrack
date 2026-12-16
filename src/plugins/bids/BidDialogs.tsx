@@ -2,7 +2,7 @@
 import { changeAttachments } from '../../components/attach';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Award, UserPlus } from 'lucide-react';
+import { Award, Search, UserPlus } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Attachments } from '../../components/Attachments';
@@ -14,36 +14,103 @@ import { money, uid, todayYmd, isVendor } from '../../model';
 import type { Bid, BidPackage, BidsDb } from './types';
 import { awardBid, editBid, inviteVendors, recordBid, vendorEmail } from './bids';
 
-/** Pick subs to invite: vendors whose trade matches the package first. */
+/** Pick subs to invite: searchable list with trade-matching vendors surfaced first. */
 export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
   const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
-  const trade = db.costCodes.find((c) => c.id === pkg.costCodeId)?.name.toLowerCase() ?? '';
+  const [q, setQ] = useState('');
+  const tradeName = db.costCodes.find((c) => c.id === pkg.costCodeId)?.name ?? '';
+  const trade = tradeName.toLowerCase();
   const already = new Set(db.bids.filter((b) => b.packageId === pkg.id).map((b) => b.vendorId));
   const onJob = new Set((L.linksByJob.get(pkg.jobId) ?? []).map((l) => l.partyId));
   const matches = (t?: string) => !!trade && !!t && (t.toLowerCase() === trade || trade.includes(t.toLowerCase()) || t.toLowerCase().includes(trade));
-  const vendors = db.accounts.filter((a) => isVendor(a) && !already.has(a.id))
-    .sort((a, b) => Number(matches(b.trade)) - Number(matches(a.trade)) || a.name.localeCompare(b.name));
-  const [picked, toggle] = usePicked(() => vendors.filter((v) => matches(v.trade)).map((v) => v.id));
+  const allVendors = db.accounts
+    .filter((a) => isVendor(a) && !already.has(a.id))
+    .sort((a, b) => Number(matches(b.trade)) - Number(matches(a.trade)) || Number(onJob.has(b.id)) - Number(onJob.has(a.id)) || a.name.localeCompare(b.name));
+  const matchingVendors = allVendors.filter((v) => matches(v.trade));
+  const [picked, toggle] = usePicked(() => (matchingVendors.length <= 5 ? matchingVendors.map((v) => v.id) : []));
+  const needle = q.trim().toLowerCase();
+  const filtered = needle
+    ? allVendors.filter((v) => {
+        const hay = [v.name, v.trade ?? '', vendorEmail(db, v.id)].join(' ').toLowerCase();
+        return hay.includes(needle);
+      })
+    : allVendors;
+
   return (
     <Modal title="Add subcontractors" onClose={onClose}>
-      {vendors.length === 0 && <p className="form-note">Every vendor is already on this package. Add more under Accounts with the Vendor or Subcontractor type.</p>}
-      <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto">
-        {vendors.map((v) => (
-          <label key={v.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60">
-            <input type="checkbox" checked={picked.has(v.id)} onChange={() => toggle(v.id)} />
-            <span className="font-medium">{v.name}</span>
-            {v.trade && <span className="text-muted-foreground">· {v.trade}</span>}
-            {matches(v.trade) && <span className="text-xs text-[var(--success-strong)]">matches trade</span>}
-            {onJob.has(v.id) && <span className="text-xs text-muted-foreground">on this job</span>}
-            <span className="ml-auto text-xs text-muted-foreground">{vendorEmail(db, v.id) || 'no email'}</span>
-          </label>
-        ))}
-      </div>
+      {allVendors.length === 0 ? (
+        <p className="form-note">
+          Every vendor is already on this package. Add more under Contacts → Companies with the Vendor or Subcontractor type.
+        </p>
+      ) : (
+        <>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              className="b-input h-9 w-full pl-9 text-sm"
+              placeholder="Search subcontractors by name, trade, or email…"
+              aria-label="Search subcontractors"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoFocus
+            />
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              {filtered.length} vendor{filtered.length === 1 ? '' : 's'}
+              {tradeName && matchingVendors.length > 0 && !needle ? ` · ${matchingVendors.length} matching ${tradeName}` : ''}
+            </span>
+            {picked.size > 0 && <span className="font-medium text-foreground">{picked.size} selected</span>}
+          </div>
+          <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border p-1">
+            {filtered.length === 0 ? (
+              <div className="px-3 py-6 text-center text-sm text-muted-foreground">No subcontractors match “{q}”.</div>
+            ) : (
+              filtered.map((v) => {
+                const email = vendorEmail(db, v.id);
+                const isMatch = matches(v.trade);
+                return (
+                  <label
+                    key={v.id}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm hover:bg-muted/60"
+                  >
+                    <input type="checkbox" checked={picked.has(v.id)} onChange={() => toggle(v.id)} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-foreground">{v.name}</span>
+                        {v.trade && <span className="text-xs text-muted-foreground">· {v.trade}</span>}
+                        {isMatch && (
+                          <span className="rounded-full bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success-strong)]">
+                            Matches trade
+                          </span>
+                        )}
+                        {onJob.has(v.id) && (
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            On job
+                          </span>
+                        )}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">{email || 'No email on file'}</span>
+                    </span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
       <div className="row-end">
         <span style={{ flex: 1 }} />
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="button" disabled={picked.size === 0} onClick={() => { update((d) => inviteVendors(d, pkg.id, [...picked])); onClose(); }}>
+        <Button
+          type="button"
+          disabled={picked.size === 0}
+          onClick={() => {
+            update((d) => inviteVendors(d, pkg.id, [...picked]));
+            onClose();
+          }}
+        >
           <UserPlus /> Add {picked.size || ''} sub{picked.size === 1 ? '' : 's'}
         </Button>
       </div>
