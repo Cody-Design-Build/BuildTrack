@@ -815,6 +815,10 @@ svg {
 
 .g-left {
   flex: 0 0 354px;
+  width: 354px;
+  min-width: 354px;
+  max-width: 354px;
+  overflow: hidden;
   position: sticky;
   left: 0;
   z-index: 5;
@@ -827,6 +831,8 @@ svg {
   display: flex;
   align-items: stretch;
   min-height: 32px;
+  min-width: 0;
+  overflow: hidden;
   border-bottom: 1px solid var(--border);
 }
 
@@ -847,9 +853,16 @@ svg {
 .g-name {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   padding: 0 8px;
   font-size: 12px;
   color: var(--text);
+}
+
+.g-name > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .g-pct {
@@ -1284,13 +1297,33 @@ svg {
   overflow: visible;
 }
 
+.g-dep-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+  cursor: pointer;
+  outline: none;
+}
+
+.g-dep-hit:focus {
+  outline: none;
+}
+
 .g-dep-path {
   fill: none;
   stroke: color-mix(in oklab, var(--muted-foreground) 72%, var(--border));
   stroke-width: 1.5;
   stroke-linejoin: round;
   stroke-linecap: round;
-  transition: stroke 0.12s, stroke-opacity 0.12s;
+  pointer-events: none;
+  transition: stroke 0.12s, stroke-opacity 0.12s, stroke-width 0.12s;
+}
+
+.g-dep-group:hover .g-dep-path {
+  stroke: var(--primary);
+  stroke-width: 2.25;
+  stroke-opacity: 1;
 }
 
 .g-dep-path.is-free {
@@ -1302,6 +1335,174 @@ svg {
   stroke: var(--primary);
   stroke-width: 2;
   stroke-opacity: 1;
+}
+
+.g-dep-path.is-selected {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  stroke-dasharray: none;
+  stroke-opacity: 1;
+}
+
+.g-edge-pop {
+  position: absolute;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius);
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+  z-index: 30;
+  white-space: nowrap;
+}
+
+.g-edge-pop-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.g-edge-pop-del {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: calc(var(--radius) * 0.7);
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--c-red) 14%, var(--card));
+  color: var(--c-red);
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.g-edge-pop-del:hover {
+  background: var(--c-red);
+  color: #fff;
+}
+
+/* Schedule entry Links editor */
+.sched-links-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sched-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 6px 4px 10px;
+  border-radius: calc(var(--radius) * 0.75);
+  background: var(--muted);
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.sched-link-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.sched-link-remove {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.sched-link-remove:hover {
+  background: color-mix(in oklab, var(--c-red) 14%, var(--card));
+  color: var(--c-red);
+}
+
+/* Floating non-blocking Undo/Redo toast */
+.bt-undo-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 8px 10px 8px 14px;
+  border-radius: calc(var(--radius) * 1.1);
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  animation: bt-pop 0.14s ease-out;
+}
+
+@media (max-width: 640px) {
+  .bt-undo-toast {
+    bottom: calc(var(--tabs-h, 60px) + 12px);
+    right: 12px;
+  }
+}
+
+.bt-undo-toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-undo-toast-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: calc(var(--radius) * 0.75);
+  background: color-mix(in oklab, var(--background) 18%, transparent);
+  color: var(--background);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.12s;
+}
+
+.bt-undo-toast-btn:hover {
+  background: color-mix(in oklab, var(--background) 28%, transparent);
+}
+
+.bt-undo-toast-close {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: color-mix(in oklab, var(--background) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.bt-undo-toast-close:hover {
+  color: var(--background);
+  background: color-mix(in oklab, var(--background) 16%, transparent);
 }
 
 .g-dep-preview {
@@ -1343,6 +1544,10 @@ svg {
 
 .g-job-gantt .g-left {
   flex: 0 0 360px;
+  width: 360px;
+  min-width: 360px;
+  max-width: 360px;
+  overflow: hidden;
   border-bottom: 0;
 }
 
@@ -2253,8 +2458,12 @@ a.list-row:hover .grow {
     display: block !important;
   }
 
-  .g-left {
+  .g-left,
+  .g-job-gantt .g-left {
     flex-basis: 30px;
+    width: 30px;
+    min-width: 30px;
+    max-width: 30px;
     overflow: hidden;
   }
 

@@ -25,15 +25,21 @@ import {
   GripVertical,
   ArrowUp,
   ArrowDown,
+  ChevronsUpDown,
+  Trash2,
 } from 'lucide-react';
 import type { Slot } from '../../colors';
+import { Button } from '@/components/ui/button';
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { EditTools } from '../../components/EditTools';
+import { JobPicker } from '../../components/JobPicker';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
-import { meOf, todayYmd, uid } from '../../model';
+import { fmtDate, meOf, todayYmd, uid } from '../../model';
 import { jobHref } from '../../urls';
 import { usePlugins } from '../registry';
 import type { ScheduleEntry, ScheduleDb } from './types';
@@ -44,6 +50,8 @@ import {
   DependencyArrowsSvg,
   DragDependencySwitch,
   LinkDragHint,
+  SelectedEdgePopover,
+  sameEdge,
   useChartLinkDrag,
   useDragDependencyMode,
   type BarGeometry,
@@ -61,6 +69,7 @@ import {
   jobScheduleGroupNames,
   nextScheduleSort,
   parseYmd,
+  removeScheduleDependency,
   removeScheduleEntry,
   sanitizeDependencies,
   scheduleBarColorSlot,
@@ -372,6 +381,81 @@ export function ScheduleTable({
   );
 }
 
+function ScheduleLinkPicker({
+  choices,
+  onPick,
+}: {
+  choices: readonly ScheduleEntry[];
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch('');
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Add schedule dependency link"
+          disabled={choices.length === 0}
+          className="h-9 w-full justify-between bg-card px-3 font-normal"
+        >
+          <span className="truncate text-muted-foreground">
+            {choices.length > 0 ? 'Add link — select entry this follows…' : 'No other schedule entries on this job to link'}
+          </span>
+          <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-72 p-0" align="start">
+        <Command>
+          <CommandInput placeholder="Search schedule entries…" value={search} onValueChange={setSearch} />
+          <CommandList>
+            <CommandEmpty>No matching schedule entries.</CommandEmpty>
+            <CommandGroup>
+              {choices.map((cand) => {
+                const groupTag = cleanGroupName(cand.group);
+                const dateSpan =
+                  cand.start && cand.end
+                    ? cand.start === cand.end
+                      ? fmtDate(cand.start)
+                      : `${fmtDate(cand.start)} – ${fmtDate(cand.end)}`
+                    : '';
+                return (
+                  <CommandItem
+                    key={cand.id}
+                    value={`${cand.name} ${groupTag}`}
+                    onSelect={() => {
+                      onPick(cand.id);
+                      setOpen(false);
+                      setSearch('');
+                    }}
+                  >
+                    <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                      <span className="truncate font-medium">{cand.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {[groupTag, dateSpan].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                  </CommandItem>
+                );
+              })}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function ScheduleEntryForm({
   entry,
   onClose,
@@ -399,18 +483,23 @@ export function ScheduleEntryForm({
     () => sortScheduleItems(db.scheduleEntries.filter((e) => e.jobId === jobId)),
     [db.scheduleEntries, jobId],
   );
+  const jobEntryById = useMemo(() => new Map(jobEntries.map((e) => [e.id, e] as const)), [jobEntries]);
   const existingGroups = useMemo(() => jobScheduleGroupNames(db.scheduleEntries, jobId), [db.scheduleEntries, jobId]);
   const selfId = entry?.id ?? '__new__';
 
-  // Other entries on this job that can safely be selected as Finish-to-Start predecessors
-  const predecessorChoices = useMemo(() => {
+  // Valid unlinked entries on this job that can be added as Finish-to-Start predecessors
+  const availablePredecessors = useMemo(() => {
     const simulated = jobEntries.map((e) => (e.id === selfId ? { ...e, dependsOn } : e));
     return jobEntries.filter((candidate) => {
-      if (candidate.id === selfId) return false;
-      if (dependsOn.includes(candidate.id)) return true;
+      if (candidate.id === selfId || dependsOn.includes(candidate.id)) return false;
       return !wouldCreateDependencyCycle(simulated, selfId, candidate.id);
     });
   }, [jobEntries, selfId, dependsOn]);
+
+  const linkedPredecessors = useMemo(
+    () => dependsOn.map((id) => jobEntryById.get(id)).filter((item): item is ScheduleEntry => Boolean(item)),
+    [dependsOn, jobEntryById],
+  );
 
   const handleJobChange = (nextJobId: string) => {
     setJobId(nextJobId);
@@ -422,45 +511,49 @@ export function ScheduleEntryForm({
   const canSave = !!(name.trim() && start && end && db.jobs.some((job) => job.id === jobId));
   const save = () => {
     if (!canSave) return;
-    update((d) => {
-      const id = entry?.id ?? uid('k');
-      const sort = entry
-        ? entry.jobId === jobId
-          ? entry.sort
-          : nextScheduleSort(d.scheduleEntries, jobId)
-        : nextScheduleSort(d.scheduleEntries, jobId);
-      const cleanedGroup = cleanGroupName(group);
-      const sameJob = d.scheduleEntries.filter((e) => e.jobId === jobId);
-      const validDeps = sanitizeDependencies(sameJob, id, dependsOn);
-      const next: ScheduleEntry = {
-        id,
-        jobId,
-        name: name.trim(),
-        start,
-        end: end < start ? start : end,
-        crewIds,
-        progress: Math.max(0, Math.min(100, Number(progress) || 0)),
-        ...(sort !== undefined ? { sort } : {}),
-        ...(cleanedGroup ? { group: cleanedGroup } : {}),
-        ...(validDeps.length > 0 ? { dependsOn: validDeps } : {}),
-      };
-      // If an existing entry moved to a different job, scrub references to it from its old job
-      let list = d.scheduleEntries;
-      if (entry && entry.jobId !== jobId) {
-        list = list.map((item) => {
-          if (!item.dependsOn?.includes(entry.id)) return item;
-          const remaining = item.dependsOn.filter((dep) => dep !== entry.id);
-          const updated = { ...item };
-          if (remaining.length) updated.dependsOn = remaining;
-          else delete updated.dependsOn;
-          return updated;
-        });
-      }
-      return {
-        ...d,
-        scheduleEntries: entry ? list.map((item) => (item.id === entry.id ? next : item)) : [...list, next],
-      };
-    });
+    const trimmed = name.trim();
+    update(
+      (d) => {
+        const id = entry?.id ?? uid('k');
+        const sort = entry
+          ? entry.jobId === jobId
+            ? entry.sort
+            : nextScheduleSort(d.scheduleEntries, jobId)
+          : nextScheduleSort(d.scheduleEntries, jobId);
+        const cleanedGroup = cleanGroupName(group);
+        const sameJob = d.scheduleEntries.filter((e) => e.jobId === jobId);
+        const validDeps = sanitizeDependencies(sameJob, id, dependsOn);
+        const next: ScheduleEntry = {
+          id,
+          jobId,
+          name: trimmed,
+          start,
+          end: end < start ? start : end,
+          crewIds,
+          progress: Math.max(0, Math.min(100, Number(progress) || 0)),
+          ...(sort !== undefined ? { sort } : {}),
+          ...(cleanedGroup ? { group: cleanedGroup } : {}),
+          ...(validDeps.length > 0 ? { dependsOn: validDeps } : {}),
+        };
+        // If an existing entry moved to a different job, scrub references to it from its old job
+        let list = d.scheduleEntries;
+        if (entry && entry.jobId !== jobId) {
+          list = list.map((item) => {
+            if (!item.dependsOn?.includes(entry.id)) return item;
+            const remaining = item.dependsOn.filter((dep) => dep !== entry.id);
+            const updated = { ...item };
+            if (remaining.length) updated.dependsOn = remaining;
+            else delete updated.dependsOn;
+            return updated;
+          });
+        }
+        return {
+          ...d,
+          scheduleEntries: entry ? list.map((item) => (item.id === entry.id ? next : item)) : [...list, next],
+        };
+      },
+      { label: entry ? `Updated ${trimmed}` : `Added ${trimmed}` },
+    );
     onClose();
   };
 
@@ -471,13 +564,7 @@ export function ScheduleEntryForm({
       </Field>
       <div className="field-row">
         <Field label="Job">
-          <select value={jobId} onChange={(e) => handleJobChange(e.target.value)}>
-            {db.jobs.map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.name}
-              </option>
-            ))}
-          </select>
+          <JobPicker value={jobId} onChange={handleJobChange} allowClear={false} placeholder="Select a job…" />
         </Field>
         <Field label="Group / Phase (optional)">
           <input
@@ -493,20 +580,6 @@ export function ScheduleEntryForm({
           </datalist>
         </Field>
       </div>
-      {existingGroups.length > 0 && (
-        <div className="chips" style={{ marginTop: -6, marginBottom: 8 }}>
-          {existingGroups.map((g) => (
-            <button
-              key={g}
-              type="button"
-              className={`chip${cleanGroupName(group) === g ? ' on' : ''}`}
-              onClick={() => setGroup(cleanGroupName(group) === g ? '' : g)}
-            >
-              {g}
-            </button>
-          ))}
-        </div>
-      )}
       <div className="field-row">
         <Field label="Start">
           <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
@@ -522,31 +595,39 @@ export function ScheduleEntryForm({
           />
         </Field>
       </div>
-      {predecessorChoices.length > 0 && (
-        <fieldset className="field">
-          <legend className="field-label">Follows (Finish-to-Start)</legend>
-          <div className="chips">
-            {predecessorChoices.map((cand) => {
-              const selected = dependsOn.includes(cand.id);
-              return (
+      <fieldset className="field">
+        <legend className="field-label">Links</legend>
+        <div className="sched-links-editor">
+          {linkedPredecessors.map((pred) => {
+            const dateSpan =
+              pred.start && pred.end
+                ? pred.start === pred.end
+                  ? fmtDate(pred.start)
+                  : `${fmtDate(pred.start)} – ${fmtDate(pred.end)}`
+                : '';
+            return (
+              <div key={pred.id} className="sched-link-row">
+                <span className="sched-link-tag">Follows</span>
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{pred.name}</span>
+                {dateSpan && <span className="shrink-0 text-xs text-muted-foreground">{dateSpan}</span>}
                 <button
-                  key={cand.id}
                   type="button"
-                  className={`chip${selected ? ' on' : ''}`}
-                  aria-pressed={selected}
-                  onClick={() =>
-                    setDependsOn((ids) =>
-                      ids.includes(cand.id) ? ids.filter((id) => id !== cand.id) : [...ids, cand.id],
-                    )
-                  }
+                  className="sched-link-remove"
+                  aria-label={`Remove link to ${pred.name}`}
+                  title={`Remove link to ${pred.name}`}
+                  onClick={() => setDependsOn((ids) => ids.filter((id) => id !== pred.id))}
                 >
-                  {cand.name}
+                  <Trash2 size={13} />
                 </button>
-              );
-            })}
-          </div>
-        </fieldset>
-      )}
+              </div>
+            );
+          })}
+          <ScheduleLinkPicker
+            choices={availablePredecessors}
+            onPick={(id) => setDependsOn((ids) => (ids.includes(id) ? ids : [...ids, id]))}
+          />
+        </div>
+      </fieldset>
       <fieldset className="field">
         <legend className="field-label">Crew</legend>
         <div className="chips">
@@ -573,7 +654,10 @@ export function ScheduleEntryForm({
             type="button"
             className="btn danger"
             onClick={() => {
-              update((d) => ({ ...d, scheduleEntries: removeScheduleEntry(d.scheduleEntries, entry.id) }));
+              update(
+                (d) => ({ ...d, scheduleEntries: removeScheduleEntry(d.scheduleEntries, entry.id) }),
+                { label: `Deleted ${entry.name}`, toast: true },
+              );
               onClose();
             }}
           >
@@ -617,6 +701,7 @@ export default function Schedule() {
     deltaDays: number;
   } | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<DependencyEdge | null>(null);
   const layers = useScheduleLayerToggles();
 
   const me = meOf(db);
@@ -710,10 +795,27 @@ export default function Schedule() {
   }, [db.scheduleEntries, dragPreview, depMode]);
 
   const handleLinkCommit = (predecessorId: string, successorId: string) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
-    }));
+    const pred = db.scheduleEntries.find((e) => e.id === predecessorId);
+    const succ = db.scheduleEntries.find((e) => e.id === successorId);
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
+      }),
+      { label: `Linked ${succ?.name ?? 'entry'} after ${pred?.name ?? 'entry'}`, toast: true },
+    );
+  };
+
+  const handleRemoveEdge = (edge: DependencyEdge) => {
+    const pred = db.scheduleEntries.find((e) => e.id === edge.fromId);
+    const succ = db.scheduleEntries.find((e) => e.id === edge.toId);
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: removeScheduleDependency(d.scheduleEntries, edge.fromId, edge.toId),
+      }),
+      { label: `Removed link: ${succ?.name ?? 'entry'} after ${pred?.name ?? 'entry'}`, toast: true },
+    );
   };
 
   const { linkDrag, startLinkDrag, linkStateFor } = useChartLinkDrag({
@@ -735,10 +837,20 @@ export default function Schedule() {
   const isOpen = (groupId: string) => open[groupId] ?? mode === 'entries';
 
   const commitDrag = (jobId: string) => (entryId: string, dragMode: BarDragMode, deltaDays: number) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: applyDragCascadeToEntries(d.scheduleEntries, jobId, entryId, dragMode, deltaDays, depMode),
-    }));
+    const entry = db.scheduleEntries.find((e) => e.id === entryId);
+    const jobOnly = db.scheduleEntries.filter((e) => e.jobId === jobId);
+    const cascaded = computeDragCascade(jobOnly, entryId, dragMode, deltaDays, depMode);
+    const linkedCount = Math.max(0, cascaded.size - 1);
+    const verb = dragMode === 'move' ? 'Moved' : 'Resized';
+    const deltaTag = deltaDays > 0 ? `+${deltaDays}d` : `${deltaDays}d`;
+    const suffix = linkedCount > 0 ? ` (+${linkedCount} linked)` : '';
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: applyDragCascadeToEntries(d.scheduleEntries, jobId, entryId, dragMode, deltaDays, depMode),
+      }),
+      { label: `${verb} ${entry?.name ?? 'schedule entry'} (${deltaTag})${suffix}`, toast: true },
+    );
   };
 
   // Compute SVG arrow positions & edges for currently expanded rows on the company-wide Gantt
@@ -1139,8 +1251,21 @@ export default function Schedule() {
                 height={canvasHeight}
                 depMode={depMode}
                 activeIds={activeIds}
+                selectedEdge={selectedEdge}
+                onSelectEdge={(edge) => setSelectedEdge((cur) => (sameEdge(cur, edge) ? null : edge))}
+                entryNameById={entryNameById}
                 linkDrag={linkDrag}
                 markerPrefix="sched"
+              />
+              <SelectedEdgePopover
+                edge={selectedEdge && edges.some((e) => sameEdge(e, selectedEdge)) ? selectedEdge : null}
+                positions={barPositions}
+                entryNameById={entryNameById}
+                onRemove={(edge) => {
+                  handleRemoveEdge(edge);
+                  setSelectedEdge(null);
+                }}
+                onClear={() => setSelectedEdge(null)}
               />
               <LinkDragHint linkDrag={linkDrag} entryNameById={entryNameById} />
               {groups.map((g) => {

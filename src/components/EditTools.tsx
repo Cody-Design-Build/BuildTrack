@@ -4,7 +4,7 @@ import { useStore } from '../store';
 
 /** Shared editing controls for the Tasks and Schedule toolbars. */
 export function EditTools({ onDownload, extra }: { onDownload?: () => void; extra?: { label: string; run: () => void }[] }) {
-  const { undo, redo, revert, canUndo, canRedo } = useStore();
+  const { undo, redo, revert, canUndo, canRedo, undoLabel, redoLabel } = useStore();
   const [more, setMore] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -12,6 +12,8 @@ export function EditTools({ onDownload, extra }: { onDownload?: () => void; extr
     document.addEventListener('click', close);
     return () => document.removeEventListener('click', close);
   }, []);
+  const undoTitle = undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)';
+  const redoTitle = redoLabel ? `Redo: ${redoLabel} (Ctrl+Shift+Z)` : 'Redo (Ctrl+Shift+Z)';
   return (
     <>
       {onDownload && (
@@ -20,8 +22,8 @@ export function EditTools({ onDownload, extra }: { onDownload?: () => void; extr
         </button>
       )}
       <div className="btn-group tb-mid">
-        <button type="button" className="btn icon-only" title="Undo" aria-label="Undo" onClick={undo} disabled={!canUndo}><Undo2 size={14} /></button>
-        <button type="button" className="btn icon-only" title="Redo" aria-label="Redo" onClick={redo} disabled={!canRedo}><Redo2 size={14} /></button>
+        <button type="button" className="btn icon-only" title={undoTitle} aria-label="Undo" onClick={undo} disabled={!canUndo}><Undo2 size={14} /></button>
+        <button type="button" className="btn icon-only" title={redoTitle} aria-label="Redo" onClick={redo} disabled={!canRedo}><Redo2 size={14} /></button>
         <button type="button" className="btn icon-only" title="Discard all changes" aria-label="Discard all changes" onClick={() => canUndo && confirm('Discard all changes made since the page was opened?') && revert()} disabled={!canUndo}><Ban size={14} /></button>
       </div>
       <button type="button" className="btn saved" disabled title="Changes save automatically">

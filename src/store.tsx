@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Db } from './data';
 import { isPreLaunch, readyDb, seed } from './seed';
 import { filesInUse } from './plugins/registry';
@@ -7,6 +7,7 @@ import { cloud, useCloudSync } from './cloud';
 import { localHistory, useLocalHistory } from './history-local';
 import { cloudHistory } from './history-cloud';
 import type { HistorySource } from './core/history/source';
+import { applyDbPatch, diffDbPatch, type DbPatch } from './core/undo';
 export { withTeamMember } from './contacts';
 
 export const KEY = 'buildtrack-db-v6';
@@ -34,28 +35,75 @@ export function loadLocal(): Db {
   return seed();
 }
 
+export interface UpdateOptions {
+  label?: string;
+  toast?: boolean;
+}
+
+export interface UndoToastNotice {
+  id: number;
+  label: string;
+  kind: 'change' | 'undo' | 'redo';
+}
+
 interface Store {
   db: Db;
-  update: (fn: (db: Db) => Db) => void;
+  update: (fn: (db: Db) => Db, options?: string | UpdateOptions) => void;
   reset: () => void;
   undo: () => void;
   redo: () => void;
   revert: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
+  toast: UndoToastNotice | null;
+  dismissToast: () => void;
 }
 
 const Ctx = createContext<Store | null>(null);
 
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return true;
+  return false;
+}
+
 /** `initial` is the team's shared data when connected to Supabase; otherwise this browser's copy is used. */
 export function StoreProvider({ children, initial }: { children: ReactNode; initial?: Db }) {
-  const [hist, setHist] = useState<{ past: Db[]; now: Db; future: Db[] }>(() => ({ past: [], now: initial ?? loadLocal(), future: [] }));
+  const [hist, setHist] = useState<{ past: DbPatch[]; now: Db; future: DbPatch[] }>(() => ({
+    past: [],
+    now: initial ?? loadLocal(),
+    future: [],
+  }));
+  const [toast, setToast] = useState<UndoToastNotice | null>(null);
+  const toastSeqRef = useRef(0);
   const db = hist.now;
+
+  const pushToast = useCallback((label: string, kind: UndoToastNotice['kind']) => {
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, label, kind });
+  }, []);
+
+  const dismissToast = useCallback(() => setToast(null), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
   // Changes made by teammates: merged into the current data, not added to undo.
-  const applyRemote = useCallback((fn: (db: Db) => Db) => setHist((h) => {
-    const now = fn(h.now);
-    return now === h.now ? h : { ...h, now };
-  }), []);
+  // Because undo/redo apply record-level patches, remote edits on untouched records survive undo intact.
+  const applyRemote = useCallback(
+    (fn: (db: Db) => Db) =>
+      setHist((h) => {
+        const now = fn(h.now);
+        return now === h.now ? h : { ...h, now };
+      }),
+    [],
+  );
   useCloudSync(db, applyRemote, fromCloud);
   useLocalHistory(db);
   useEffect(() => {
@@ -76,17 +124,126 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
       .catch((e) => console.warn('File clean-up or upload failed', e));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
   const update = useCallback(
-    (fn: (db: Db) => Db) => setHist((h) => ({ past: [...h.past.slice(-49), h.now], now: fn(h.now), future: [] })),
-    [],
+    (fn: (db: Db) => Db, options?: string | UpdateOptions) => {
+      const label = typeof options === 'string' ? options : options?.label;
+      const showToast = typeof options === 'object' && Boolean(options?.toast) && Boolean(label);
+      let didChange = false;
+      setHist((h) => {
+        const next = fn(h.now);
+        const patch = diffDbPatch(h.now, next, label);
+        if (!patch) return h;
+        didChange = true;
+        return { past: [...h.past.slice(-49), patch], now: next, future: [] };
+      });
+      if (showToast && didChange && label) {
+        pushToast(label, 'change');
+      }
+    },
+    [pushToast],
   );
-  const reset = useCallback(() => setHist((h) => ({ past: [...h.past, h.now], now: seed(), future: [] })), []);
-  const undo = useCallback(() => setHist((h) => (h.past.length ? { past: h.past.slice(0, -1), now: h.past[h.past.length - 1], future: [h.now, ...h.future] } : h)), []);
-  const redo = useCallback(() => setHist((h) => (h.future.length ? { past: [...h.past, h.now], now: h.future[0], future: h.future.slice(1) } : h)), []);
-  const revert = useCallback(() => setHist((h) => (h.past.length ? { past: [], now: h.past[0], future: [] } : h)), []);
+
+  const reset = useCallback(() => {
+    setHist((h) => {
+      const next = seed();
+      const patch = diffDbPatch(h.now, next, 'Reset sample data');
+      if (!patch) return h;
+      return { past: [...h.past.slice(-49), patch], now: next, future: [] };
+    });
+  }, []);
+
+  const undo = useCallback(() => {
+    let undoneLabel: string | undefined;
+    let didUndo = false;
+    setHist((h) => {
+      if (h.past.length === 0) return h;
+      const patch = h.past[h.past.length - 1];
+      didUndo = true;
+      undoneLabel = patch.label;
+      return {
+        past: h.past.slice(0, -1),
+        now: applyDbPatch(h.now, patch, 'undo'),
+        future: [patch, ...h.future.slice(0, 49)],
+      };
+    });
+    if (didUndo) {
+      pushToast(undoneLabel ? `Undid: ${undoneLabel}` : 'Undid last change', 'undo');
+    }
+  }, [pushToast]);
+
+  const redo = useCallback(() => {
+    let redoneLabel: string | undefined;
+    let didRedo = false;
+    setHist((h) => {
+      if (h.future.length === 0) return h;
+      const patch = h.future[0];
+      didRedo = true;
+      redoneLabel = patch.label;
+      return {
+        past: [...h.past.slice(-49), patch],
+        now: applyDbPatch(h.now, patch, 'redo'),
+        future: h.future.slice(1),
+      };
+    });
+    if (didRedo) {
+      pushToast(redoneLabel ? `Redid: ${redoneLabel}` : 'Redid change', 'redo');
+    }
+  }, [pushToast]);
+
+  const revert = useCallback(() => {
+    setHist((h) => {
+      if (h.past.length === 0) return h;
+      let cur = h.now;
+      for (let i = h.past.length - 1; i >= 0; i--) {
+        cur = applyDbPatch(cur, h.past[i], 'undo');
+      }
+      return { past: [], now: cur, future: [] };
+    });
+    setToast(null);
+  }, []);
+
+  // Global Ctrl+Z / Cmd+Z (undo) and Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y (redo)
+  // Skips text inputs, contenteditable fields, and open modal dialogs so native text undo works normally.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey) return;
+      if (isEditableKeyboardTarget(e.target) || document.querySelector('[role="dialog"]')) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (key === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undo, redo]);
+
+  const undoLabel = hist.past.length ? (hist.past[hist.past.length - 1].label ?? null) : null;
+  const redoLabel = hist.future.length ? (hist.future[0].label ?? null) : null;
+
   const value = useMemo(
-    () => ({ db, update, reset, undo, redo, revert, canUndo: hist.past.length > 0, canRedo: hist.future.length > 0 }),
-    [db, update, reset, undo, redo, revert, hist.past.length, hist.future.length],
+    () => ({
+      db,
+      update,
+      reset,
+      undo,
+      redo,
+      revert,
+      canUndo: hist.past.length > 0,
+      canRedo: hist.future.length > 0,
+      undoLabel,
+      redoLabel,
+      toast,
+      dismissToast,
+    }),
+    [db, update, reset, undo, redo, revert, hist.past.length, hist.future.length, undoLabel, redoLabel, toast, dismissToast],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -96,7 +253,10 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
  * (see Db in src/data.ts). The same store: changes keep every list the view doesn't mention.
  */
 export function useStoreOf<D extends Db>() {
-  return useStore() as unknown as Omit<Store, 'db' | 'update'> & { db: D; update: (fn: (db: D) => D) => void };
+  return useStore() as unknown as Omit<Store, 'db' | 'update'> & {
+    db: D;
+    update: (fn: (db: D) => D, options?: string | UpdateOptions) => void;
+  };
 }
 
 export function useStore(): Store {
