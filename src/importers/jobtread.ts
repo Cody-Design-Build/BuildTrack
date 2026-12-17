@@ -5,6 +5,7 @@
 // Company-specific cleanup/override rules come from an external config object (never hardcoded here).
 
 import type { Account, Db, Job, JobLink, JobStatus, Membership, PaymentMethod, Person, TaxIdType } from '../data';
+import { isJobActive } from '../jobs';
 import { ACCOUNT_COLORS, splitName } from '../contacts';
 import { colorFor } from '../model';
 import { ALL_LISTS, readyDb } from '../seed';
@@ -1183,7 +1184,7 @@ export function transformJobTreadSnapshot(
       return {
         ...job,
         total: totalCents / 100,
-        projectedCost: job.status === 'Completed' ? job.projectedCost : costCents / 100,
+        projectedCost: !isJobActive(job) ? job.projectedCost : costCents / 100,
       };
     });
 

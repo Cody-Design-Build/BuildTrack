@@ -34,7 +34,7 @@ export default {
     defineTool({
       name: 'update_job',
       title: 'Change a job',
-      description: "Changes a job's status, name, address, dates or percent complete.",
+      description: "Changes a job's status, name, address, dates, percent complete, or closes/reopens it.",
       input: z.object({
         jobId: z.string(),
         status: STATUS.optional(),
@@ -43,6 +43,8 @@ export default {
         start: z.string().optional(),
         end: z.string().optional(),
         progress: z.number().min(0).max(100).optional(),
+        closed: z.boolean().optional().describe('Set true to close the job (hides from active lists/alerts without changing pipeline status) or false to reopen it'),
+        closedReason: z.string().optional().describe('Optional reason when closing the job (cleared automatically on reopen)'),
       }),
       writes: true,
       run: async (ctx, { jobId, ...patch }) => {

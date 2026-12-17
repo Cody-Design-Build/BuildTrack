@@ -99,6 +99,9 @@ export interface Job {
   start: string; // yyyy-mm-dd
   end: string;
   progress: number; // 0..100
+  closed?: boolean;
+  closedAt?: string; // yyyy-mm-dd
+  closedReason?: string;
 }
 
 export interface TeamMember {

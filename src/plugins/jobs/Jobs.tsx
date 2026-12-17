@@ -20,10 +20,12 @@ import { PageHeader } from '../../components/Layout';
 import { JobForm } from '../../components/Forms';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { meOf, money, plural } from '../../model';
+import { fmtDate, meOf, money, plural } from '../../model';
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
+import { isJobClosed, isJobOpen } from '../../jobs';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -34,10 +36,12 @@ import {
   boardColumns,
   formatJobSort,
   nextJobSort,
+  parseClosedFilter,
   parseJobSort,
   parseVisibleStatuses,
   selectJobs,
   toggleJobStatus,
+  type JobClosedFilter,
   type JobSort,
   type JobSortField,
 } from './jobs-view';
@@ -102,15 +106,25 @@ function SortHeader({
   );
 }
 
+function closedMeta(job: Job): string {
+  const parts = [job.closedAt ? `Closed ${fmtDate(job.closedAt)}` : 'Closed', job.closedReason?.trim()].filter(Boolean);
+  return parts.join(' · ');
+}
+
 function JobCard({ job }: { job: Job }) {
   const L = useLookups();
   const { update } = useStore();
   const [open, setOpen] = useState(false);
   const customer = L.customers(job.id)[0];
   const href = jobHref(job.id);
+  const closed = isJobClosed(job);
+  const meta = closed ? closedMeta(job) : '';
   return (
     <div
-      className="group/card shrink-0 cursor-grab rounded-lg border bg-card p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing"
+      className={cn(
+        'group/card shrink-0 cursor-grab rounded-lg border bg-card p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing',
+        closed && 'border-dashed bg-muted/35 opacity-85',
+      )}
       draggable
       onDragStart={(e) => e.dataTransfer.setData('text/plain', job.id)}
     >
@@ -121,6 +135,11 @@ function JobCard({ job }: { job: Job }) {
         >
           {job.name}
         </Link>
+        {closed && (
+          <Badge variant="secondary" className="shrink-0 text-[10px] font-medium text-muted-foreground" title={meta}>
+            Closed
+          </Badge>
+        )}
         <button
           type="button"
           className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -131,6 +150,11 @@ function JobCard({ job }: { job: Job }) {
           {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         </button>
       </div>
+      {closed && (job.closedAt || job.closedReason) && (
+        <div className="mt-1 truncate text-[11px] text-muted-foreground" title={meta}>
+          {meta}
+        </div>
+      )}
       {customer && (
         <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
           <User className="size-3 shrink-0" />
@@ -216,6 +240,7 @@ export default function Jobs() {
 
   const q = params.get('q') ?? '';
   const view: 'list' | 'kanban' = params.get('view') === 'kanban' || params.get('view') === 'board' ? 'kanban' : 'list';
+  const closedFilter: JobClosedFilter = parseClosedFilter(params.get('closed'));
   const sort = parseJobSort(params.get('sort'));
   const allOn = areAllStatusesVisible(visibleStatuses);
   const visibleSet = new Set(visibleStatuses);
@@ -246,20 +271,29 @@ export default function Jobs() {
     setParam('sort', formatJobSort(nextJobSort(sort, field)));
   };
 
-  const searchHaystack = (j: Job) => [j.name, j.address, ...L.customers(j.id).map((c) => c.name)].join(' ');
+  const searchHaystack = (j: Job) => [j.name, j.address, ...L.customers(j.id).map((c) => c.name), j.closedReason ?? ''].join(' ');
   const customerName = (id: string) => L.customerName(id);
 
-  const searchMatched = selectJobs(db.jobs, {
+  const allSearchMatched = selectJobs(db.jobs, {
     query: q,
     statuses: ALL_JOB_STATUSES,
+    closedFilter: 'all',
     sort,
     customerName,
     searchHaystack,
   });
+  const openCount = allSearchMatched.filter(isJobOpen).length;
+  const closedCount = allSearchMatched.length - openCount;
+
+  const searchMatched =
+    closedFilter === 'all'
+      ? allSearchMatched
+      : allSearchMatched.filter(closedFilter === 'closed' ? isJobClosed : isJobOpen);
 
   const jobs = selectJobs(db.jobs, {
     query: q,
     statuses: visibleStatuses,
+    closedFilter,
     sort,
     customerName,
     searchHaystack,
@@ -302,8 +336,19 @@ export default function Jobs() {
             </TabsList>
           </Tabs>
           <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
+          <Tabs
+            value={closedFilter}
+            onValueChange={(v) => setParam('closed', v === 'open' ? '' : v)}
+            aria-label="Job state filter"
+          >
+            <TabsList>
+              <TabsTrigger value="open">Open ({openCount})</TabsTrigger>
+              <TabsTrigger value="closed">Closed ({closedCount})</TabsTrigger>
+              <TabsTrigger value="all">All</TabsTrigger>
+            </TabsList>
+          </Tabs>
           {view === 'kanban' && (
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" className={cn(hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
                 {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
               </Button>
@@ -423,14 +468,32 @@ export default function Jobs() {
             <tbody>
               {jobs.map((j, idx) => {
                 const statusChanged = sort.field === 'pipeline' && idx > 0 && jobs[idx - 1].status !== j.status;
+                const closed = isJobClosed(j);
+                const meta = closed ? closedMeta(j) : '';
                 return (
                   <tr
                     key={j.id}
                     onClick={() => nav(jobHref(j.id))}
-                    className={cn('clickable', statusChanged && 'border-t-2 border-border')}
+                    className={cn(
+                      'clickable',
+                      statusChanged && 'border-t-2 border-border',
+                      closed && 'bg-muted/25 text-muted-foreground',
+                    )}
                   >
                     <td className="font-medium text-foreground">
-                      <span className="block truncate" title={j.name}>{j.name}</span>
+                      <div className="flex items-center gap-2">
+                        <span className={cn('truncate', closed && 'text-muted-foreground')} title={j.name}>{j.name}</span>
+                        {closed && (
+                          <Badge variant="secondary" className="shrink-0 text-[10px] font-medium text-muted-foreground" title={meta}>
+                            Closed
+                          </Badge>
+                        )}
+                      </div>
+                      {closed && (j.closedAt || j.closedReason) && (
+                        <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground" title={meta}>
+                          {meta}
+                        </span>
+                      )}
                     </td>
                     <td className="text-muted-foreground">{L.customerName(j.id)}</td>
                     <td className="text-muted-foreground">{j.address}</td>
@@ -469,6 +532,15 @@ export default function Jobs() {
                   All statuses are hidden.{' '}
                   <button type="button" className="font-medium text-primary hover:underline" onClick={handleShowAll}>
                     Show all
+                  </button>
+                </span>
+              ) : closedFilter === 'closed' && closedCount === 0 ? (
+                'No closed jobs.'
+              ) : closedFilter === 'open' && closedCount > 0 && openCount === 0 ? (
+                <span>
+                  No open jobs match.{' '}
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => setParam('closed', 'closed')}>
+                    View {plural(closedCount, 'closed job')}
                   </button>
                 </span>
               ) : (

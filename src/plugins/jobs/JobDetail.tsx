@@ -1,17 +1,19 @@
 import { useState, type ComponentType } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { Pencil, Plus, MapPin, Calendar } from 'lucide-react';
-import { Page, PageHeader } from '../../components/Layout';
-import { JobForm, JobLinkForm } from '../../components/Forms';
+import { Archive, Calendar, MapPin, Pencil, Plus, RotateCcw } from 'lucide-react';
+import { Modal, Page, PageHeader } from '../../components/Layout';
+import { Field, JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
 import { Breadcrumb, SmartBack } from '../../navigation';
 import { jobHref, normalizeJobTab } from '../../urls';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
-import { money, pct } from '../../model';
+import { fmtDate, money, pct } from '../../model';
 import { JOB_STATUSES, type JobLink, type Job, type JobStatus } from '../../data';
+import { buildJob, isJobClosed, putJob } from '../../jobs';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobCosts } from '../../core/costing';
 import { tint } from '../../colors';
@@ -184,10 +186,53 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   );
 }
 
+function CloseJobDialog({ job, onClose }: { job: Job; onClose: () => void }) {
+  const { update } = useStore();
+  const [reason, setReason] = useState(job.closedReason ?? '');
+
+  const confirmClose = () => {
+    const next = buildJob({ closed: true, closedReason: reason }, job);
+    update((d) => putJob(d, next), { label: `Closed job ${job.name}`, toast: true });
+    onClose();
+  };
+
+  return (
+    <Modal title="Close job" onClose={onClose}>
+      <p className="form-note">
+        Closing hides <strong>{job.name}</strong> from the active Jobs list, pickers, reports, and action alerts without changing its{' '}
+        <strong>{job.status}</strong> stage or deleting any budgets, notes, tasks, or documents. You can reopen it anytime.
+      </p>
+      <Field label="Reason (optional)">
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Lost bid, client paused, duplicate"
+          autoFocus
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              confirmClose();
+            }
+          }}
+        />
+      </Field>
+      <div className="row-end">
+        <span style={{ flex: 1 }} />
+        <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+        <Button type="button" onClick={confirmClose}>
+          <Archive className="size-4" /> Close job
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
 export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: string }) {
+  const { update } = useStore();
   const L = useLookups();
   const nav = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [closing, setClosing] = useState(false);
   const actions = useSlot('jobActions');
   const tabs = useJobTabs();
   const normalized = normalizeJobTab(tabParam);
@@ -195,6 +240,12 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const go = (t: string) => nav(jobHref(job.id, t), { replace: true });
   const status = JOB_STATUSES.find((s) => s.name === job.status);
   const customer = L.customers(job.id)[0];
+  const closed = isJobClosed(job);
+
+  const reopen = () => {
+    const next = buildJob({ closed: false }, job);
+    update((d) => putJob(d, next), { label: `Reopened job ${job.name}`, toast: true });
+  };
 
   // Redirect legacy tab addresses (e.g. /jobs/j2/invoices → /jobs/j2/billing).
   if (tabParam && normalized && normalized !== tabParam) {
@@ -218,6 +269,11 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
         actions={
           <>
             {tab.id !== 'schedule' && actions.map(({ id, component: C }) => <C key={id} job={job} />)}
+            {!closed && (
+              <button type="button" className="btn" onClick={() => setClosing(true)}>
+                <Archive size={14} /> Close Job
+              </button>
+            )}
             <button type="button" className="btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit Job</button>
           </>
         }
@@ -225,7 +281,34 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
       <div className="j-bar">
         <SmartBack fallback={{ to: '/jobs', label: 'All jobs' }} />
         <span className="j-status-pill tint" style={tint(status?.color)}>{job.status}</span>
+        {closed && (
+          <Badge variant="secondary" className="text-xs font-medium text-muted-foreground">
+            Closed
+          </Badge>
+        )}
       </div>
+      {closed && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/60 px-4 py-2.5 sm:px-6"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <Archive className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 text-sm">
+              <div className="font-medium text-foreground">
+                This job is closed{job.closedAt ? ` (${fmtDate(job.closedAt)})` : ''}
+                {job.closedReason ? ` · ${job.closedReason}` : ''}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Hidden from active lists, pickers, reports, and alerts. All budgets, notes, tasks, and documents remain readable.
+              </p>
+            </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={reopen} className="shrink-0">
+            <RotateCcw className="size-3.5" /> Reopen Job
+          </Button>
+        </div>
+      )}
       <nav className="j-tabs" aria-label="Job sections">
         {tabs.map((t) => (
           <button key={t.id} type="button" className={'j-tab' + (t.id === tab.id ? ' active' : '')} onClick={() => go(t.id)}>
@@ -237,6 +320,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
         {tab.component ? <tab.component job={job} /> : <Overview job={job} go={go} />}
       </div>
       {editing && <JobForm job={job} onClose={() => setEditing(false)} />}
+      {closing && <CloseJobDialog job={job} onClose={() => setClosing(false)} />}
     </div>
   );
 }

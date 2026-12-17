@@ -296,6 +296,32 @@ check(
   const newJob = await call(c, 'create_job', { name: 'Pine Street ADU', customerId: person.data.id });
   check(st.db.jobLinks.some((l) => l.jobId === newJob.data?.id && l.role === 'Customer'), 'create_job links the customer');
   check(!(await call(c, 'update_job', { jobId: newJob.data.id, status: 'Estimating' })).error && st.db.jobs.find((j) => j.id === newJob.data.id)?.status === 'Estimating', 'update_job changes the status');
+  const closedRes = await call(c, 'update_job', { jobId: newJob.data.id, closed: true, closedReason: 'Client went with another GC' });
+  const closedOverview = await call(c, 'company_overview');
+  const closedOverviewJob = (closedOverview.data?.jobs as Array<{ id: string; status: string; closed: boolean; closedAt?: string; closedReason?: string }> | undefined)?.find((j) => j.id === newJob.data.id);
+  check(
+    !closedRes.error &&
+      closedRes.data?.closed === true &&
+      closedRes.data?.status === 'Estimating' &&
+      closedRes.data?.closedAt === todayYmd() &&
+      closedRes.data?.closedReason === 'Client went with another GC' &&
+      closedOverviewJob?.closed === true &&
+      closedOverviewJob?.closedAt === todayYmd() &&
+      closedOverviewJob?.closedReason === 'Client went with another GC',
+    'update_job closes a job without changing status and company_overview reports closed metadata',
+  );
+  const reopenedRes = await call(c, 'update_job', { jobId: newJob.data.id, closed: false });
+  const reopenedOverview = await call(c, 'company_overview');
+  const reopenedOverviewJob = (reopenedOverview.data?.jobs as Array<{ id: string; closed: boolean; closedAt?: string; closedReason?: string }> | undefined)?.find((j) => j.id === newJob.data.id);
+  check(
+    !reopenedRes.error &&
+      !reopenedRes.data?.closed &&
+      !('closedAt' in (reopenedRes.data ?? {})) &&
+      !('closedReason' in (reopenedRes.data ?? {})) &&
+      reopenedOverviewJob?.closed === false &&
+      !('closedAt' in (reopenedOverviewJob ?? {})),
+    'update_job reopens a job, clearing closedAt/closedReason, and company_overview reflects closed=false',
+  );
   check(!(await call(c, 'link_to_job', { jobId: newJob.data.id, partyId: acct.data.id, role: 'Subcontractor' })).error, 'link_to_job puts an account on a job');
 
   // a proposal from draft to signed

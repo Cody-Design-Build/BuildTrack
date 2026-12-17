@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { STATUS_TONE, tint } from '../../colors';
 import { useStore } from '../../store';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { fmtDate, money, plural } from '../../model';
 import { sortCostCodes } from '../../core/money-in/cost-codes';
 import {
@@ -60,10 +61,10 @@ export function ExpenseCsvImportDialog({
 
   const jobs = useMemo(
     () =>
-      [...db.jobs].sort(
-        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
-      ),
-    [db.jobs],
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === presetJobId || j.id === jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, presetJobId, jobId],
   );
   const costCodes = useMemo(() => sortCostCodes(db.costCodes), [db.costCodes]);
   const accountMap = useMemo(() => new Map(db.accounts.map((a) => [a.id, a.name] as const)), [db.accounts]);

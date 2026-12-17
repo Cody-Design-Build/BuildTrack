@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react';
 import { Avatar, PageHeader } from '../../components/Layout';
 import { Empty, SearchInput } from '../../components/Detail';
 import { useLookups } from '../../lookups';
+import { isJobActive, isJobClosed, isJobOpen } from '../../jobs';
 import { fmtDate, meOf, plural } from '../../model';
 import { useStoreOf } from '../../store';
 import { jobHref, projectHref } from '../../urls';
@@ -40,15 +41,26 @@ function ProjectsListTab() {
     return counts;
   }, [db.tasks, me]);
 
-  const sortedJobs = useMemo(() => [...db.jobs].sort((a, b) => a.name.localeCompare(b.name)), [db.jobs]);
+  const sortedJobs = useMemo(
+    () =>
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobFilter)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobFilter],
+  );
 
   const needle = q.trim().toLowerCase();
   const includeClosed = showClosed || (status !== 'all' && isClosedProject(status));
 
   const projects = useMemo(() => {
+    const isProjectClosedOrOnClosedJob = (p: (typeof db.projects)[number]) => {
+      if (isClosedProject(p.status)) return true;
+      const job = p.jobId ? L.job.get(p.jobId) : undefined;
+      return Boolean(job && isJobClosed(job));
+    };
     return db.projects
       .filter((p) => {
-        if (!includeClosed && isClosedProject(p.status)) return false;
+        if (!includeClosed && isProjectClosedOrOnClosedJob(p) && jobFilter !== p.jobId) return false;
         if (jobFilter === '__standalone__' && p.jobId) return false;
         if (jobFilter !== 'all' && jobFilter !== '__standalone__' && p.jobId !== jobFilter) return false;
         if (status !== 'all' && p.status !== status) return false;
@@ -58,7 +70,7 @@ function ProjectsListTab() {
         return [p.name, p.status, job, owner].join(' ').toLowerCase().includes(needle);
       })
       .sort((a, b) => {
-        const closedDiff = Number(isClosedProject(a.status)) - Number(isClosedProject(b.status));
+        const closedDiff = Number(isProjectClosedOrOnClosedJob(a)) - Number(isProjectClosedOrOnClosedJob(b));
         if (closedDiff !== 0) return closedDiff;
         const aDate = a.startDate || projectEndDate(a) || '9999';
         const bDate = b.startDate || projectEndDate(b) || '9999';

@@ -1,6 +1,8 @@
 // Pure unit tests for Jobs Board & List filtering, sorting, presets, and stage grouping.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import type { Job, JobStatus } from '../src/data';
+import { buildJob, isJobActive, isJobClosed, isJobOpen } from '../src/jobs';
+import { todayYmd } from '../src/model';
 import {
   ALL_JOB_STATUSES,
   DEFAULT_JOB_SORT,
@@ -9,6 +11,7 @@ import {
   formatJobSort,
   groupJobsByStage,
   nextJobSort,
+  parseClosedFilter,
   parseJobSort,
   parseStagePreset,
   parseVisibleStatuses,
@@ -215,6 +218,103 @@ const filteredByStatuses = selectJobs(sample, { statuses: ['Lead', 'In Progress'
 check('selectJobs filters strictly by explicit statuses in pipeline order', same(filteredByStatuses.map((j) => j.id), ['j1', 'j5']));
 const colsByStatuses = boardColumns(filteredByStatuses, { statuses: ['Lead', 'Negotiating', 'In Progress'], hideEmpty: false });
 check('boardColumns respects explicit statuses list', same(colsByStatuses.map((c) => c.name), ['Lead', 'Negotiating', 'In Progress']));
+
+// 9. buildJob close/reopen lifecycle & canonical helpers
+const openJob = buildJob({ name: '697 Rhode Island - Remodel', address: '697 Rhode Island St', status: 'Estimating' });
+check(
+  'new job defaults to open with no closed fields',
+  isJobOpen(openJob) && !isJobClosed(openJob) && isJobActive(openJob) && !('closed' in openJob) && !('closedAt' in openJob) && !('closedReason' in openJob),
+);
+
+const closedEstimating = buildJob({ closed: true, closedReason: '  Client paused project  ' }, openJob);
+check(
+  'closing a job stamps closed=true, today closedAt, trimmed closedReason, and preserves status',
+  isJobClosed(closedEstimating) &&
+    !isJobOpen(closedEstimating) &&
+    !isJobActive(closedEstimating) &&
+    closedEstimating.status === 'Estimating' &&
+    closedEstimating.closedAt === todayYmd() &&
+    closedEstimating.closedReason === 'Client paused project',
+);
+
+const closedWithCustomDate = buildJob({ closed: true, closedAt: '2026-10-15', closedReason: 'Lost bid' }, openJob);
+const reclosedIdempotent = buildJob({ closed: true }, closedWithCustomDate);
+check(
+  're-closing an already closed job is idempotent and preserves closedAt and closedReason',
+  reclosedIdempotent.closed === true &&
+    reclosedIdempotent.closedAt === '2026-10-15' &&
+    reclosedIdempotent.closedReason === 'Lost bid',
+);
+
+const editedWhileClosed = buildJob({ name: '697 Rhode Island - Updated' }, closedWithCustomDate);
+check(
+  'editing another field on a closed job preserves closed state and metadata',
+  editedWhileClosed.name === '697 Rhode Island - Updated' &&
+    editedWhileClosed.closed === true &&
+    editedWhileClosed.closedAt === '2026-10-15' &&
+    editedWhileClosed.closedReason === 'Lost bid',
+);
+
+const reopenedJob = buildJob({ closed: false }, closedEstimating);
+check(
+  'reopening a job clears closed, closedAt, and closedReason while preserving status',
+  isJobOpen(reopenedJob) &&
+    !isJobClosed(reopenedJob) &&
+    isJobActive(reopenedJob) &&
+    reopenedJob.status === 'Estimating' &&
+    !('closed' in reopenedJob) &&
+    !('closedAt' in reopenedJob) &&
+    !('closedReason' in reopenedJob),
+);
+
+const completedOpenJob = buildJob({ name: 'Done Bath', status: 'Completed' });
+check(
+  'isJobActive is false for Completed open jobs, while isJobOpen remains true',
+  isJobOpen(completedOpenJob) && !isJobClosed(completedOpenJob) && !isJobActive(completedOpenJob),
+);
+
+// 10. Open / Closed / All filtering in jobs-view
+check(
+  'parseClosedFilter defaults unknown/null to open and accepts closed/all',
+  parseClosedFilter(null) === 'open' &&
+    parseClosedFilter('bogus') === 'open' &&
+    parseClosedFilter('closed') === 'closed' &&
+    parseClosedFilter('all') === 'all',
+);
+
+const closedSampleJob: Job = {
+  ...makeJob('j8', '697 Rhode Island - Remodel', 'Estimating', 0, '697 Rhode Island St'),
+  closed: true,
+  closedAt: '2026-11-20',
+  closedReason: 'Went with another GC',
+};
+const withClosedSample: Job[] = [...sample, closedSampleJob];
+
+const openDefault = selectJobs(withClosedSample, { customerName });
+check(
+  'selectJobs hides closed jobs by default (open filter)',
+  !openDefault.some((j) => j.id === 'j8') && openDefault.length === sample.length,
+  `got ${openDefault.length}`,
+);
+
+const closedOnly = selectJobs(withClosedSample, { closedFilter: 'closed', customerName });
+check(
+  'selectJobs with closedFilter="closed" returns only closed jobs regardless of pipeline status',
+  same(closedOnly.map((j) => j.id), ['j8']) && closedOnly[0].status === 'Estimating',
+  closedOnly.map((j) => j.id).join(', '),
+);
+
+const allIncludingClosed = selectJobs(withClosedSample, { closedFilter: 'all', customerName });
+check(
+  'selectJobs with closedFilter="all" returns both open and closed jobs',
+  allIncludingClosed.some((j) => j.id === 'j8') && allIncludingClosed.length === sample.length + 1,
+);
+
+const closedReasonSearch = selectJobs(withClosedSample, { closedFilter: 'all', query: 'another gc', customerName });
+check(
+  'selectJobs search matches closedReason on closed jobs',
+  same(closedReasonSearch.map((j) => j.id), ['j8']),
+);
 
 if (failed) {
   console.error(`\n${failed} jobs-view check${failed === 1 ? '' : 's'} failed.`);

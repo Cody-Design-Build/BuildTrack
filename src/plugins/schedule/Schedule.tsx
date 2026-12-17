@@ -39,6 +39,7 @@ import { PageHeader, Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { useStoreOf } from '../../store';
 import { useLookups, type Lookups } from '../../lookups';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { fmtDate, meOf, todayYmd, uid } from '../../model';
 import { jobHref } from '../../urls';
 import { usePlugins } from '../registry';
@@ -470,7 +471,7 @@ export function ScheduleEntryForm({
   const { db, update } = useStoreOf<ScheduleDb>();
   const groupListId = useId();
   const defaultStart = todayYmd();
-  const [jobId, setJobId] = useState(entry?.jobId ?? presetJobId ?? db.jobs[0]?.id ?? '');
+  const [jobId, setJobId] = useState(entry?.jobId ?? presetJobId ?? db.jobs.find(isJobActive)?.id ?? db.jobs[0]?.id ?? '');
   const [name, setName] = useState(entry?.name ?? '');
   const [group, setGroup] = useState(entry?.group ?? presetGroup ?? '');
   const [start, setStart] = useState(entry?.start ?? defaultStart);
@@ -765,7 +766,7 @@ export default function Schedule() {
   };
 
   const groups: ScheduleGroup[] = db.jobs
-    .filter((job) => entriesByGroup.has(job.id))
+    .filter((job) => isJobOpen(job) && entriesByGroup.has(job.id))
     .map((job) => {
       const entries = entriesByGroup.get(job.id)!;
       return {

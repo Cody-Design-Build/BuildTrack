@@ -1,13 +1,16 @@
 import { PageHeader } from '../../components/Layout';
 import { useStore } from '../../store';
-import { money } from '../../model';
+import { isJobActive, isJobOpen } from '../../jobs';
+import { money, plural } from '../../model';
 import { JOB_STATUSES } from '../../data';
 import { tone } from '../../colors';
 import { JobsProfitTable } from './Money';
 
 export function Reports() {
   const { db } = useStore();
-  const active = db.jobs.filter((j) => j.status !== 'Completed');
+  const openJobs = db.jobs.filter(isJobOpen);
+  const closedCount = db.jobs.length - openJobs.length;
+  const active = openJobs.filter(isJobActive);
   return (
     <div className="page scroll">
       <PageHeader title="Reports" />
@@ -20,14 +23,17 @@ export function Reports() {
         </div>
         <JobsProfitTable />
         <section className="card">
-          <div className="card-head"><h2>Jobs by status</h2></div>
+          <div className="card-head">
+            <h2>Jobs by status</h2>
+            {closedCount > 0 && <span className="text-xs text-muted-foreground">{plural(closedCount, 'closed job')} hidden</span>}
+          </div>
           <div className="card-body">
             {JOB_STATUSES.map((s) => {
-              const n = db.jobs.filter((j) => j.status === s.name).length;
+              const n = openJobs.filter((j) => j.status === s.name).length;
               return (
                 <div key={s.name} className="bar-row">
                   <span className="bar-label">{s.name}</span>
-                  <span className="bar-track"><span className="bar-fill" style={{ width: `${(n / Math.max(1, db.jobs.length)) * 100}%`, background: tone(s.color) }} /></span>
+                  <span className="bar-track"><span className="bar-fill" style={{ width: `${(n / Math.max(1, openJobs.length)) * 100}%`, background: tone(s.color) }} /></span>
                   <span className="bar-n">{n}</span>
                 </div>
               );

@@ -7,6 +7,7 @@
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus, CostCode, CostType } from '../core/money-in/types';
 import { EXACT, NEW_BUDGET_RULE } from '../core/money-in/rules';
 import type { Db } from '../data';
+import { isJobActive } from '../jobs';
 import type { AuditEntry, TextReplacementRule } from './jobtread';
 
 export interface JobTreadCostCode {
@@ -333,8 +334,8 @@ export function transformJobTreadBudgets(params: {
       audit.skippedBudgets.push({ id: doc.id, name: label, detail: 'Job not in imported job set' });
       continue;
     }
-    if (scope === 'open' && btJob.status === 'Completed') {
-      audit.skippedBudgets.push({ id: doc.id, name: label, detail: 'Completed job excluded by budgetsJobScope=open' });
+    if (scope === 'open' && !isJobActive(btJob)) {
+      audit.skippedBudgets.push({ id: doc.id, name: label, detail: 'Closed/completed job excluded by budgetsJobScope=open' });
       continue;
     }
 
