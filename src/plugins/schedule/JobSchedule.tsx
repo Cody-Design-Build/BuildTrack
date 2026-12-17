@@ -1,11 +1,12 @@
 // The Schedule tab on a job: interactive Gantt chart (default) and List view,
-// with collapsible phase groups, Finish-to-Start dependency arrows + Free/Push/Shift global drag switch,
-// theme-aware status/group color coding, clean bar label overflow, and drag-and-drop / arrow reordering.
+// with collapsible phase groups + above-bar group progress, hover drag-to-link dependencies,
+// Free/Push/Shift global drag switch, always-right bar labels, and clear purpose-grouped toolbar.
 import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   ChartNoAxesGantt,
   Check,
   ChevronDown,
@@ -31,12 +32,15 @@ import { GanttBar } from './GanttBar';
 import {
   DependencyArrowsSvg,
   DragDependencySwitch,
+  LinkDragHint,
+  useChartLinkDrag,
   useDragDependencyMode,
   type BarGeometry,
   type DependencyEdge,
 } from './ScheduleDeps';
 import {
   DAY_MS,
+  addScheduleDependency,
   applyDragCascadeToEntries,
   buildJobScheduleSections,
   cleanGroupName,
@@ -97,6 +101,7 @@ function JobGantt({
   jobId,
   jobName,
   entries,
+  allScheduleEntries,
   zoom,
   depMode,
   collapsed,
@@ -104,6 +109,7 @@ function JobGantt({
   onEdit,
   onAddInGroup,
   onDragCommit,
+  onLinkCommit,
   onToggleDone,
   onReorder,
   onMove,
@@ -111,6 +117,7 @@ function JobGantt({
   jobId: string;
   jobName: string;
   entries: ScheduleItem[];
+  allScheduleEntries: readonly ScheduleEntry[];
   zoom: number;
   depMode: DragDependencyMode;
   collapsed: Record<string, boolean>;
@@ -118,6 +125,7 @@ function JobGantt({
   onEdit: (entry: ScheduleEntry) => void;
   onAddInGroup: (groupName: string) => void;
   onDragCommit: (entryId: string, mode: BarDragMode, deltaDays: number) => void;
+  onLinkCommit: (predecessorId: string, successorId: string) => void;
   onToggleDone: (entry: ScheduleEntry) => void;
   onReorder: (fromId: string, toId: string) => void;
   onMove: (entryId: string, delta: -1 | 1) => void;
@@ -125,6 +133,7 @@ function JobGantt({
   const L = useLookups();
   const go = useNavigate();
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [dragRowId, setDragRowId] = useState<string | null>(null);
   const [overRowId, setOverRowId] = useState<string | null>(null);
   const [dragPreview, setDragPreview] = useState<{
@@ -137,6 +146,13 @@ function JobGantt({
   const today = todayYmd();
   const editableEntries = useMemo(() => entries.filter(isEditableEntry), [entries]);
   const reorderable = editableEntries.length > 1;
+  const entryNameById = useMemo(() => new Map(entries.map((e) => [e.id, e.name] as const)), [entries]);
+
+  const { linkDrag, startLinkDrag, linkStateFor } = useChartLinkDrag({
+    canvasRef,
+    allEntries: allScheduleEntries,
+    onLinkCommit,
+  });
 
   const dragOverrides = useMemo(() => {
     if (!dragPreview) return undefined;
@@ -198,7 +214,7 @@ function JobGantt({
     const neighbors = new Set<string>();
     if (dragOverrides) {
       for (const id of dragOverrides.keys()) active.add(id);
-    } else if (hoveredId) {
+    } else if (hoveredId && !linkDrag) {
       active.add(hoveredId);
       for (const edge of edgeList) {
         if (edge.fromId === hoveredId) neighbors.add(edge.toId);
@@ -212,7 +228,7 @@ function JobGantt({
       linkedNeighborIds: neighbors,
       canvasHeight: baseTop + renderedRows.length * rowH,
     };
-  }, [renderedRows, editableEntries, dragOverrides, from, zoom, hoveredId]);
+  }, [renderedRows, editableEntries, dragOverrides, from, zoom, hoveredId, linkDrag]);
 
   if (entries.length === 0) {
     return (
@@ -223,7 +239,7 @@ function JobGantt({
   }
 
   return (
-    <div className="gantt g-job-gantt" ref={scrollerRef}>
+    <div className={`gantt g-job-gantt${linkDrag ? ' is-linking' : ''}`} ref={scrollerRef}>
       <div className="g-left">
         <div className="g-row g-headrow">
           <span className="g-grip-col" aria-hidden="true">
@@ -414,7 +430,7 @@ function JobGantt({
       </div>
 
       <div className="g-right">
-        <div className="g-canvas" style={{ width: days.length * zoom }}>
+        <div className="g-canvas" ref={canvasRef} style={{ width: days.length * zoom }}>
           <div className="g-months">
             {months.map((m) => (
               <span key={m.label} style={{ width: m.count * zoom }}>
@@ -443,43 +459,54 @@ function JobGantt({
             height={canvasHeight}
             depMode={depMode}
             activeIds={activeIds}
+            linkDrag={linkDrag}
             markerPrefix={`job-${jobId}`}
           />
+          <LinkDragHint linkDrag={linkDrag} entryNameById={entryNameById} />
 
           <div className="g-brow g-overall-b">
             {overallStart && (
               <span
                 className="g-jobbar"
                 style={{ left: x(overallStart), width: w(overallStart, overallEnd) }}
-                title={`${jobName}: ${overallStart} to ${overallEnd}`}
-              />
+                title={`${jobName}: ${overallStart} to ${overallEnd} (${overallPct}%)`}
+              >
+                <span className="g-jobbar-fill" style={{ width: `${overallPct}%` }} />
+              </span>
             )}
           </div>
 
           {renderedRows.map((row) => {
             if (row.kind === 'group') {
               const { section } = row;
-              const groupBarStyle = {
+              const groupSummaryStyle = {
                 left: section.start ? x(section.start) : 0,
                 width: section.start && section.end ? w(section.start, section.end) : 0,
                 '--bar-c': `var(--c-${section.colorSlot})`,
               } as CSSProperties;
               return (
-                <div className="g-brow g-group-b" key={section.key}>
+                <div className="g-brow g-group-b" key={section.key} data-group-summary={section.key}>
                   {section.start && section.end && (
-                    <span
-                      className="g-group-bar"
-                      style={groupBarStyle}
-                      title={`${section.name}: ${section.start} to ${section.end} (${section.progress}%)`}
+                    <div
+                      className="g-group-summary"
+                      style={groupSummaryStyle}
+                      title={`${section.name}: ${section.start} to ${section.end} (${section.progress}% complete)`}
                     >
-                      <span className="g-group-bar-fill" style={{ width: `${section.progress}%` }} />
-                    </span>
+                      <span className="g-group-summary-label">
+                        <span>{section.name}</span>
+                        {section.progress > 0 && <span className="g-group-summary-pct">{section.progress}%</span>}
+                      </span>
+                      <span className="g-group-bar">
+                        <span className="g-group-bar-fill" style={{ width: `${section.progress}%` }} />
+                      </span>
+                    </div>
                   )}
                 </div>
               );
             }
 
             const { item: t, section } = row;
+            const editable = isEditableEntry(t);
             const colorSlot = scheduleBarColorSlot(t, today, section.grouped ? section.colorSlot : undefined);
             const override = dragOverrides?.get(t.id);
             return (
@@ -493,14 +520,16 @@ function JobGantt({
                     colorSlot={colorSlot}
                     label={itemLabel(t)}
                     title={itemTitle(t, today)}
-                    editable={isEditableEntry(t)}
+                    editable={editable}
                     overrideDates={override}
                     isCascading={Boolean(override && dragPreview?.entryId !== t.id)}
                     isLinkedHighlight={linkedNeighborIds.has(t.id)}
+                    linkState={linkStateFor(t.id, editable)}
                     onClick={() => (t.href ? go(t.href) : onEdit(t))}
                     onDragPreview={(entryId, mode, deltaDays) => setDragPreview({ entryId, mode, deltaDays })}
                     onDragCommit={onDragCommit}
                     onDragEnd={() => setDragPreview(null)}
+                    onLinkStart={editable ? startLinkDrag : undefined}
                     onHoverChange={setHoveredId}
                   />
                 )}
@@ -559,6 +588,13 @@ export function JobSchedule({ job }: { job: Job }) {
     }));
   };
 
+  const handleLinkCommit = (predecessorId: string, successorId: string) => {
+    update((d) => ({
+      ...d,
+      scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
+    }));
+  };
+
   const toggleDone = (entry: ScheduleEntry) => {
     const progress = entry.progress === 100 ? 0 : 100;
     update((d) => ({
@@ -585,67 +621,84 @@ export function JobSchedule({ job }: { job: Job }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="toolbar j-tab-bar !pb-0">
-        <button type="button" className="btn" onClick={() => setEditing({ mode: 'new' })}>
+      <div className="sched-toolbar-bar j-tab-bar" role="toolbar" aria-label="Job schedule controls">
+        <button type="button" className="btn primary" onClick={() => setEditing({ mode: 'new' })}>
           <Plus size={14} /> Schedule Entry
         </button>
-        <div className="btn-group" role="group" aria-label="Schedule view">
-          <button
-            type="button"
-            className={`btn${view === 'gantt' ? ' is-on' : ''}`}
-            aria-pressed={view === 'gantt'}
-            onClick={() => setView('gantt')}
-          >
-            <ChartNoAxesGantt size={14} /> Gantt
-          </button>
-          <button
-            type="button"
-            className={`btn${view === 'list' ? ' is-on' : ''}`}
-            aria-pressed={view === 'list'}
-            onClick={() => setView('list')}
-          >
-            <List size={14} /> List
-          </button>
-        </div>
-        {view === 'gantt' && <DragDependencySwitch mode={depMode} onChange={setDepMode} />}
-        <ScheduleLayerToggles {...layers} />
-        {view === 'gantt' && hasAnyGroupedName && (
-          <button
-            type="button"
-            className="btn"
-            onClick={toggleAllGroups}
-            title={allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
-          >
-            {allCollapsed ? <ChevronsUpDown size={14} /> : <ChevronsDownUp size={14} />}
-            {allCollapsed ? 'Expand groups' : 'Collapse groups'}
-          </button>
-        )}
-        {view === 'gantt' && (
-          <div className="btn-group">
+
+        <span className="sched-bar-sep" aria-hidden="true" />
+
+        <div className="sched-ctrl-group">
+          <span className="sched-ctrl-label" id="job-sched-view-label">
+            View
+          </span>
+          <div className="sched-seg" role="group" aria-labelledby="job-sched-view-label">
             <button
               type="button"
-              className="btn icon-only"
-              aria-label="Zoom out"
-              title="Zoom out"
-              onClick={() => setZoom((z) => Math.max(12, z - 6))}
+              className={`sched-seg-btn${view === 'gantt' ? ' is-on' : ''}`}
+              aria-pressed={view === 'gantt'}
+              onClick={() => setView('gantt')}
             >
-              <ZoomOut size={14} />
+              <ChartNoAxesGantt size={13} /> Gantt
             </button>
             <button
               type="button"
-              className="btn icon-only"
-              aria-label="Zoom in"
-              title="Zoom in"
-              onClick={() => setZoom((z) => Math.min(60, z + 6))}
+              className={`sched-seg-btn${view === 'list' ? ' is-on' : ''}`}
+              aria-pressed={view === 'list'}
+              onClick={() => setView('list')}
             >
-              <ZoomIn size={14} />
+              <List size={13} /> List
             </button>
           </div>
+        </div>
+
+        {view === 'gantt' && <DragDependencySwitch mode={depMode} onChange={setDepMode} />}
+
+        {(layers.hasProjects || layers.hasTasks) && (
+          <>
+            <span className="sched-bar-sep" aria-hidden="true" />
+            <ScheduleLayerToggles {...layers} />
+          </>
         )}
-        <span className="grow" />
-        <Link to="/schedule" className="btn">
-          See all jobs on the schedule
-        </Link>
+
+        <div className="sched-utils">
+          {view === 'gantt' && hasAnyGroupedName && (
+            <button
+              type="button"
+              className="btn sched-util-btn"
+              onClick={toggleAllGroups}
+              title={allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
+            >
+              {allCollapsed ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
+              {allCollapsed ? 'Expand groups' : 'Collapse groups'}
+            </button>
+          )}
+          {view === 'gantt' && (
+            <div className="btn-group sched-zoom-group" role="group" aria-label="Timeline zoom">
+              <button
+                type="button"
+                className="btn icon-only"
+                aria-label="Zoom out"
+                title="Zoom out"
+                onClick={() => setZoom((z) => Math.max(12, z - 6))}
+              >
+                <ZoomOut size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn icon-only"
+                aria-label="Zoom in"
+                title="Zoom in"
+                onClick={() => setZoom((z) => Math.min(60, z + 6))}
+              >
+                <ZoomIn size={14} />
+              </button>
+            </div>
+          )}
+          <Link to="/schedule" className="sched-all-link" title="Open the company-wide schedule across all jobs">
+            All jobs <ArrowUpRight size={13} />
+          </Link>
+        </div>
       </div>
 
       {view === 'gantt' ? (
@@ -653,6 +706,7 @@ export function JobSchedule({ job }: { job: Job }) {
           jobId={job.id}
           jobName={job.name}
           entries={entries}
+          allScheduleEntries={db.scheduleEntries}
           zoom={zoom}
           depMode={depMode}
           collapsed={collapsed}
@@ -660,6 +714,7 @@ export function JobSchedule({ job }: { job: Job }) {
           onEdit={(entry) => setEditing(entry)}
           onAddInGroup={(groupName) => setEditing({ mode: 'new', group: groupName })}
           onDragCommit={handleDragCommit}
+          onLinkCommit={handleLinkCommit}
           onToggleDone={toggleDone}
           onReorder={handleReorder}
           onMove={handleMove}

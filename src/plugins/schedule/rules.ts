@@ -293,6 +293,69 @@ export function removeScheduleEntry(allEntries: readonly ScheduleEntry[], entryI
     });
 }
 
+export type LinkValidationReason = 'missing' | 'cross-job' | 'self' | 'duplicate' | 'cycle';
+
+export type LinkValidation = { ok: true } | { ok: false; reason: LinkValidationReason };
+
+/** Checks whether adding `successorId` follows `predecessorId` (Finish-to-Start) is valid on the same job. */
+export function canLinkScheduleEntries(
+  allEntries: readonly Pick<ScheduleEntry, 'id' | 'jobId' | 'dependsOn'>[],
+  predecessorId: string,
+  successorId: string,
+): LinkValidation {
+  if (!predecessorId || !successorId) return { ok: false, reason: 'missing' };
+  if (predecessorId === successorId) return { ok: false, reason: 'self' };
+  const pred = allEntries.find((e) => e.id === predecessorId);
+  const succ = allEntries.find((e) => e.id === successorId);
+  if (!pred || !succ) return { ok: false, reason: 'missing' };
+  if (!pred.jobId || pred.jobId !== succ.jobId) return { ok: false, reason: 'cross-job' };
+  if (succ.dependsOn?.includes(predecessorId)) return { ok: false, reason: 'duplicate' };
+  const sameJob = allEntries.filter((e) => e.jobId === pred.jobId);
+  if (wouldCreateDependencyCycle(sameJob, successorId, predecessorId)) {
+    return { ok: false, reason: 'cycle' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Adds a Finish-to-Start dependency (`successorId` follows `predecessorId`) immutably without altering dates.
+ * Returns the original array items unchanged when invalid (missing, cross-job, self, duplicate, or cycle).
+ */
+export function addScheduleDependency(
+  allEntries: readonly ScheduleEntry[],
+  predecessorId: string,
+  successorId: string,
+): ScheduleEntry[] {
+  const verdict = canLinkScheduleEntries(allEntries, predecessorId, successorId);
+  if (!verdict.ok) return [...allEntries];
+  return allEntries.map((e) => {
+    if (e.id !== successorId) return e;
+    return {
+      ...e,
+      dependsOn: [...(e.dependsOn ?? []), predecessorId],
+    };
+  });
+}
+
+/** Removes a Finish-to-Start dependency (`successorId` no longer follows `predecessorId`) immutably. */
+export function removeScheduleDependency(
+  allEntries: readonly ScheduleEntry[],
+  predecessorId: string,
+  successorId: string,
+): ScheduleEntry[] {
+  let changed = false;
+  const next = allEntries.map((e) => {
+    if (e.id !== successorId || !e.dependsOn?.includes(predecessorId)) return e;
+    changed = true;
+    const filtered = e.dependsOn.filter((id) => id !== predecessorId);
+    const updated = { ...e };
+    if (filtered.length > 0) updated.dependsOn = filtered;
+    else delete updated.dependsOn;
+    return updated;
+  });
+  return changed ? next : [...allEntries];
+}
+
 /**
  * Computes date overrides `{ start, end }` for the dragged bar AND any downstream linked entries
  * according to the global `depMode` (`'free' | 'push' | 'shift'`).

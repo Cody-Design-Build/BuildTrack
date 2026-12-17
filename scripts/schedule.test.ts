@@ -2,12 +2,15 @@
 // collapsible groups, theme color slots, and line-item reordering (src/plugins/schedule/rules.ts).
 import type { ScheduleItem } from '../src/plugins/schedule/items';
 import {
+  addScheduleDependency,
   applyBarDrag,
   applyDragCascadeToEntries,
   buildJobScheduleSections,
+  canLinkScheduleEntries,
   computeDragCascade,
   moveScheduleEntryBy,
   nextScheduleSort,
+  removeScheduleDependency,
   removeScheduleEntry,
   renameScheduleGroup,
   reorderScheduleEntries,
@@ -207,6 +210,41 @@ const makeEntry = (overrides: Partial<ScheduleEntry> & Pick<ScheduleEntry, 'id' 
   check(
     afterDelete.length === 2 && !afterDelete.find((x) => x.id === 'c')?.dependsOn,
     'removeScheduleEntry strips deleted entry ID from dependent entries',
+  );
+
+  // Direct chart drag-to-link validation & immutable mutations
+  const otherJob = makeEntry({ id: 'x', jobId: 'j2', name: 'Other Job', start: '2026-11-01', end: '2026-11-03' });
+  const pool = [...chain, otherJob];
+  check(canLinkScheduleEntries(pool, 'a', 'a').ok === false, 'canLinkScheduleEntries rejects self-link');
+  check(canLinkScheduleEntries(pool, 'a', 'b').ok === false, 'canLinkScheduleEntries rejects duplicate link');
+  check(canLinkScheduleEntries(pool, 'c', 'a').ok === false, 'canLinkScheduleEntries rejects cycle');
+  check(canLinkScheduleEntries(pool, 'a', 'x').ok === false, 'canLinkScheduleEntries rejects cross-job link');
+  check(canLinkScheduleEntries(pool, 'a', 'c').ok === true, 'canLinkScheduleEntries allows valid same-job link');
+
+  const linked = addScheduleDependency(pool, 'a', 'c');
+  const linkedC = linked.find((e) => e.id === 'c')!;
+  check(
+    linkedC.dependsOn?.includes('a') === true &&
+      linkedC.dependsOn?.includes('b') === true &&
+      linkedC.start === c.start &&
+      linkedC.end === c.end,
+    'addScheduleDependency appends predecessor without altering dates',
+  );
+  check(
+    linked.find((e) => e.id === 'a') === a && linked.find((e) => e.id === 'x') === otherJob,
+    'addScheduleDependency preserves untouched records by reference',
+  );
+
+  const unlinked = removeScheduleDependency(linked, 'a', 'c');
+  const unlinkedC = unlinked.find((e) => e.id === 'c')!;
+  check(
+    unlinkedC.dependsOn?.length === 1 && unlinkedC.dependsOn[0] === 'b',
+    'removeScheduleDependency removes only the targeted predecessor',
+  );
+  const fullyUnlinked = removeScheduleDependency(unlinked, 'b', 'c');
+  check(
+    fullyUnlinked.find((e) => e.id === 'c')?.dependsOn === undefined,
+    'removeScheduleDependency deletes dependsOn when last predecessor is removed',
   );
 }
 

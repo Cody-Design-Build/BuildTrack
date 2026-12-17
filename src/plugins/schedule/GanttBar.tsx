@@ -1,10 +1,15 @@
-// Interactive Gantt bar: drag body to move dates, drag left/right edges to resize start/finish,
-// live cascade previews for linked downstream bars, theme-aware color slots, and clean label overflow.
+// Interactive Gantt bar:
+// - Drag body to move dates; drag inner left/right edges to resize start/finish; click to edit.
+// - Hover reveals circular Finish-to-Start link handles just outside both ends for drag-to-link.
+// - Labels always render cleanly to the right of the bar (never clipped inside) with space for connectors.
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { Check } from 'lucide-react';
 import type { Slot } from '../../colors';
 import { fmtDate } from '../../model';
 import type { ScheduleItem } from './items';
 import { applyBarDrag, DAY_MS, parseYmd, type BarDragMode } from './rules';
+
+export type BarLinkVisualState = 'source-start' | 'source-end' | 'valid-target' | 'hover-valid' | 'hover-invalid';
 
 export interface GanttBarProps {
   entry: ScheduleItem;
@@ -18,10 +23,12 @@ export interface GanttBarProps {
   overrideDates?: { start: string; end: string };
   isCascading?: boolean;
   isLinkedHighlight?: boolean;
+  linkState?: BarLinkVisualState | null;
   onClick: () => void;
   onDragPreview?: (entryId: string, mode: BarDragMode, deltaDays: number) => void;
   onDragCommit?: (entryId: string, mode: BarDragMode, deltaDays: number) => void;
   onDragEnd?: () => void;
+  onLinkStart?: (entryId: string, side: 'start' | 'end', e: ReactPointerEvent) => void;
   onHoverChange?: (entryId: string | null) => void;
 }
 
@@ -44,10 +51,12 @@ export function GanttBar({
   overrideDates,
   isCascading = false,
   isLinkedHighlight = false,
+  linkState = null,
   onClick,
   onDragPreview,
   onDragCommit,
   onDragEnd,
+  onLinkStart,
   onHoverChange,
 }: GanttBarProps) {
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -106,6 +115,22 @@ export function GanttBar({
   }, [Boolean(drag)]);
 
   const canDrag = editable && Boolean(onDragCommit);
+  const canLink = editable && Boolean(onLinkStart);
+
+  const beginLink = (side: 'start' | 'end') => (e: ReactPointerEvent) => {
+    if (!canLink || e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    skipClickRef.current = true;
+    const clearSkip = () => {
+      window.setTimeout(() => {
+        skipClickRef.current = false;
+      }, 0);
+    };
+    window.addEventListener('pointerup', clearSkip, { once: true });
+    window.addEventListener('pointercancel', clearSkip, { once: true });
+    onLinkStart!(entry.id, side, e);
+  };
 
   const startDrag = (mode: BarDragMode) => (e: ReactPointerEvent) => {
     if (!canDrag || e.button !== 0) return;
@@ -122,7 +147,7 @@ export function GanttBar({
   const left = ((parseYmd(preview.start) - from) / DAY_MS) * zoom;
   const width = Math.max(zoom, ((parseYmd(preview.end) - parseYmd(preview.start)) / DAY_MS + 1) * zoom);
   const isDragging = Boolean(drag?.moved);
-  const fitsInside = width >= Math.max(92, Math.ceil(label.length * 6.8) + 26);
+  const isComplete = entry.progress === 100;
 
   const rangeBadge =
     preview.start === preview.end ? fmtDate(preview.start) : `${fmtDate(preview.start)} – ${fmtDate(preview.end)}`;
@@ -138,20 +163,23 @@ export function GanttBar({
       role="button"
       tabIndex={0}
       data-entry-id={entry.id}
+      data-editable={editable ? 'true' : 'false'}
       data-color-slot={colorSlot}
-      data-label-pos={fitsInside ? 'inside' : 'outside'}
+      data-label-pos="outside"
       className={[
         className,
         canDrag ? 'is-draggable' : '',
+        canLink ? 'is-linkable' : '',
         isDragging ? 'is-dragging' : '',
         isCascading && !isDragging ? 'is-cascading' : '',
         isLinkedHighlight ? 'is-linked' : '',
-        entry.progress === 100 ? 'is-complete' : '',
+        isComplete ? 'is-complete' : '',
+        linkState ? `is-link-${linkState}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
       style={barStyle}
-      title={canDrag ? `${title} · Drag to move, drag edges to resize, click to edit` : title}
+      title={canDrag ? `${title} · Drag bar to move, drag edges to resize, drag outer dots to link, click to edit` : title}
       aria-label={title}
       onPointerDown={startDrag('move')}
       onPointerEnter={() => onHoverChange?.(entry.id)}
@@ -169,9 +197,11 @@ export function GanttBar({
     >
       <span className="g-bar-pill">
         <span className="g-prog" style={{ width: `${entry.progress}%` }} />
-        {fitsInside && <span className="g-bar-label is-inside">{label}</span>}
       </span>
-      {!fitsInside && <span className="g-bar-label is-outside">{label}</span>}
+      <span className="g-bar-label is-outside">
+        {isComplete && <Check size={12} className="g-bar-check" aria-hidden="true" />}
+        <span>{label}</span>
+      </span>
       {canDrag && (
         <>
           <span
@@ -186,6 +216,32 @@ export function GanttBar({
             data-handle="end"
             aria-label={`Resize finish of ${entry.name}`}
             onPointerDown={startDrag('resize-end')}
+            onClick={(e) => e.stopPropagation()}
+          />
+        </>
+      )}
+      {canLink && (
+        <>
+          <span
+            className={`g-link-handle g-link-start${linkState === 'source-start' ? ' is-active' : ''}`}
+            data-link-handle="start"
+            data-entry-id={entry.id}
+            role="button"
+            tabIndex={-1}
+            aria-label={`Link predecessor before ${entry.name}`}
+            title={`Drag to link a predecessor before ${entry.name}`}
+            onPointerDown={beginLink('start')}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <span
+            className={`g-link-handle g-link-end${linkState === 'source-end' ? ' is-active' : ''}`}
+            data-link-handle="end"
+            data-entry-id={entry.id}
+            role="button"
+            tabIndex={-1}
+            aria-label={`Link successor after ${entry.name}`}
+            title={`Drag to link work that follows ${entry.name}`}
+            onPointerDown={beginLink('end')}
             onClick={(e) => e.stopPropagation()}
           />
         </>

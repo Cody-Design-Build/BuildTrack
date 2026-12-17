@@ -217,7 +217,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
         record={{ collection: 'jobs', id: job.id }}
         actions={
           <>
-            {actions.map(({ id, component: C }) => <C key={id} job={job} />)}
+            {tab.id !== 'schedule' && actions.map(({ id, component: C }) => <C key={id} job={job} />)}
             <button type="button" className="btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit Job</button>
           </>
         }
