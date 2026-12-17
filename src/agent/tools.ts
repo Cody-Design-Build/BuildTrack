@@ -2,6 +2,7 @@
 // company's plugins own, search, document data and PDFs.
 import { z } from 'zod';
 import type { Db } from '../data';
+import { isJobClosed } from '../jobs';
 import { isVisibleToMe, meOf } from '../model';
 import { labelOf } from '../core/history/describe';
 import { documentRefs, findDocument, pickDocument } from '../core/documents/kinds';
@@ -47,7 +48,16 @@ export function kernelTools(ctx: AgentContext): AgentTool[] {
           actingFor: user,
           plugins: plugins.map((p) => ({ id: p.id, name: p.name, description: p.description })),
           records: Object.fromEntries(collections.map((c) => [c, visibleListOf(db, c, meId).length])),
-          jobs: db.jobs.map((j) => ({ id: j.id, name: j.name, status: j.status, start: j.start, end: j.end })),
+          jobs: db.jobs.map((j) => ({
+            id: j.id,
+            name: j.name,
+            status: j.status,
+            closed: isJobClosed(j),
+            ...(j.closedAt ? { closedAt: j.closedAt } : {}),
+            ...(j.closedReason ? { closedReason: j.closedReason } : {}),
+            start: j.start,
+            end: j.end,
+          })),
         };
       },
     }),

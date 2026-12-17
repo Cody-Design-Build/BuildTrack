@@ -11,6 +11,7 @@ import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
+import { isJobActive, isJobOpen } from '../../jobs';
 import type { Bill } from '../../core/money-out/types';
 import { BILL_STAGES, BILL_STAGE_COLOR, billDisplayName, billLabel, billMoney, billPayable, billStage, createBill, jobPayables, payables, type BillStage } from '../../core/money-out/bills';
 import { PaidOn, PaymentsTable } from '../../components/Payments';
@@ -26,7 +27,9 @@ export function NewBillDialog({ jobId: presetJob = '', vendorId: presetVendor = 
   // vendors on the chosen job first, then every other vendor
   const onJob = new Set((L.linksByJob.get(jobId) ?? []).map((l) => l.partyId));
   const vendors = db.accounts.filter(isVendor).sort((a, b) => Number(onJob.has(b.id)) - Number(onJob.has(a.id)) || a.name.localeCompare(b.name));
-  const jobs = [...db.jobs].sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name));
+  const jobs = db.jobs
+    .filter((j) => isJobOpen(j) || j.id === jobId)
+    .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
   const create = () => {
     if (!jobId || !vendorId) return;
     const id = uid('bill');

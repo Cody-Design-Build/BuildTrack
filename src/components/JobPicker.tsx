@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 import type { Job } from '../data';
+import { isJobActive, isJobClosed } from '../jobs';
 import { useLookups } from '../lookups';
 import { useStore } from '../store';
 import { StatusDot } from './Status';
@@ -10,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
-export const isActiveJob = (j: Pick<Job, 'status'>) => j.status !== 'Completed';
+export const isActiveJob = isJobActive;
 
 export function JobPicker({
   value,
@@ -33,37 +34,40 @@ export function JobPicker({
   const { db } = useStore();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [showCompleted, setShowCompleted] = useState(false);
+  const [showInactive, setShowInactive] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const chosen = value ? L.job.get(value) : undefined;
   const linkedJobIds = new Set(prioritizePartyId ? (L.linksByParty.get(prioritizePartyId) ?? []).map((l) => l.jobId) : []);
   const allJobs = [...db.jobs].sort((a, b) => a.name.localeCompare(b.name));
-  const completedCount = allJobs.filter((j) => !isActiveJob(j)).length;
-  const visibleJobs = showCompleted ? allJobs : allJobs.filter((j) => isActiveJob(j) || j.id === value);
+  const inactiveCount = allJobs.filter((j) => !isJobActive(j)).length;
+  const visibleJobs = showInactive ? allJobs : allJobs.filter((j) => isJobActive(j) || j.id === value);
 
   const linked = visibleJobs
     .filter((j) => linkedJobIds.has(j.id))
-    .sort((a, b) => Number(!isActiveJob(a)) - Number(!isActiveJob(b)) || a.name.localeCompare(b.name));
-  const active = visibleJobs.filter((j) => !linkedJobIds.has(j.id) && isActiveJob(j));
-  const completed = visibleJobs.filter((j) => !linkedJobIds.has(j.id) && !isActiveJob(j));
+    .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
+  const active = visibleJobs.filter((j) => !linkedJobIds.has(j.id) && isJobActive(j));
+  const inactive = visibleJobs.filter((j) => !linkedJobIds.has(j.id) && !isJobActive(j));
 
   const pick = (jobId: string) => {
     onChange(jobId);
     setOpen(false);
     setSearch('');
-    setShowCompleted(false);
+    setShowInactive(false);
   };
 
   const renderJobItem = (j: Job) => {
     const customer = L.customerName(j.id);
+    const closed = isJobClosed(j);
     return (
-      <CommandItem key={j.id} value={`${j.name} ${j.address} ${customer} ${j.status} ${j.id}`} onSelect={() => pick(j.id)}>
+      <CommandItem key={j.id} value={`${j.name} ${j.address} ${customer} ${j.status} ${closed ? 'closed' : ''} ${j.id}`} onSelect={() => pick(j.id)}>
         <StatusDot status={j.status} className="mt-1 self-start" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate font-medium">{j.name}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{j.status}</span>
+            <span className={cn('truncate font-medium', closed && 'text-muted-foreground')}>{j.name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {closed ? `Closed · ${j.status}` : j.status}
+            </span>
           </div>
           {customer && <div className="truncate text-xs text-muted-foreground">{customer}</div>}
         </div>
@@ -82,7 +86,7 @@ export function JobPicker({
         setOpen(nextOpen);
         if (!nextOpen) {
           setSearch('');
-          setShowCompleted(false);
+          setShowInactive(false);
         }
       }}
     >
@@ -100,7 +104,9 @@ export function JobPicker({
             <span className="flex min-w-0 items-center gap-2">
               <StatusDot status={chosen.status} />
               <span className="truncate">{chosen.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{chosen.status}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {isJobClosed(chosen) ? `Closed · ${chosen.status}` : chosen.status}
+              </span>
             </span>
           ) : (
             <span className="truncate text-muted-foreground">{placeholder}</span>
@@ -131,22 +137,22 @@ export function JobPicker({
           <CommandList>
             <CommandEmpty>No matching jobs.</CommandEmpty>
             {linked.length > 0 && <CommandGroup heading="Linked to contact">{linked.map(renderJobItem)}</CommandGroup>}
-            {linked.length > 0 && (active.length > 0 || completed.length > 0) && <CommandSeparator />}
+            {linked.length > 0 && (active.length > 0 || inactive.length > 0) && <CommandSeparator />}
             {active.length > 0 && <CommandGroup heading="Active jobs">{active.map(renderJobItem)}</CommandGroup>}
-            {active.length > 0 && completed.length > 0 && <CommandSeparator />}
-            {completed.length > 0 && <CommandGroup heading="Completed jobs">{completed.map(renderJobItem)}</CommandGroup>}
+            {active.length > 0 && inactive.length > 0 && <CommandSeparator />}
+            {inactive.length > 0 && <CommandGroup heading="Closed & completed jobs">{inactive.map(renderJobItem)}</CommandGroup>}
           </CommandList>
-          {completedCount > 0 && (
+          {inactiveCount > 0 && (
             <div className="border-t p-1">
               <button
                 type="button"
                 className="flex w-full items-center justify-center rounded-sm px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                 onClick={() => {
-                  setShowCompleted((s) => !s);
+                  setShowInactive((s) => !s);
                   inputRef.current?.focus();
                 }}
               >
-                {showCompleted ? 'Hide completed jobs' : `Show completed jobs (${completedCount})`}
+                {showInactive ? 'Hide closed & completed jobs' : `Show closed & completed jobs (${inactiveCount})`}
               </button>
             </div>
           )}

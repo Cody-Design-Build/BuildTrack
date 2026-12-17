@@ -4,6 +4,7 @@
 // Pure TypeScript: zero React, browser globals, or plugin-folder imports, so both the browser
 // app (Home cockpit) and the MCP agent server (`operations_pulse`) run the exact same rules.
 import type { Db } from '../data';
+import { isJobActive, isJobClosed } from '../jobs';
 import { partyName, todayYmd } from '../model';
 import type { PluginBase } from '../plugins/sdk';
 import { jobHref } from '../urls';
@@ -181,7 +182,15 @@ export function buildOperationsPulse(
 
   const jobNameOf = (id: string | undefined): string => (id ? jobById.get(id)?.name ?? '' : '');
   const partyNameOf = (id: string | undefined): string => (id ? partyName(db, id) : '');
-  const matchesJob = (id: string | undefined): boolean => !filterJobId || id === filterJobId;
+  const isClosedJobId = (id: string | undefined): boolean => {
+    if (!id) return false;
+    const job = jobById.get(id);
+    return Boolean(job && isJobClosed(job));
+  };
+  const matchesJob = (id: string | undefined): boolean => {
+    if (isClosedJobId(id)) return false;
+    return !filterJobId || id === filterJobId;
+  };
 
   const needsAction: ActionItem[] = [];
   const waitingOnOthers: WaitingOnOtherItem[] = [];
@@ -501,7 +510,7 @@ export function buildOperationsPulse(
   // Per-job roll-up
   const targetJobs = filterJobId
     ? jobs.filter((j) => j.id === filterJobId)
-    : jobs.filter((j) => j.status !== 'Completed');
+    : jobs.filter(isJobActive);
 
   const actionsByJob = new Map<string, ActionItem[]>();
   for (const item of filteredActions) {

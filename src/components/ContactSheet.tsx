@@ -30,7 +30,7 @@ import {
   type Job,
   type Person,
 } from '../data';
-import { putJobLink, whyNotJobLink } from '../jobs';
+import { isJobActive, isJobOpen, putJobLink, whyNotJobLink } from '../jobs';
 import { personName } from '../lookups';
 import { useStore } from '../store';
 import { cn } from '@/lib/utils';
@@ -409,13 +409,13 @@ export function ContactSheet({
 
   const { activeJobs, completedJobs } = useMemo(() => {
     const active = db.jobs
-      .filter((j) => j.status !== 'Completed')
+      .filter((j) => isJobActive(j))
       .sort((a, b) => a.name.localeCompare(b.name));
     const completed = db.jobs
-      .filter((j) => j.status === 'Completed')
+      .filter((j) => (isJobOpen(j) && j.status === 'Completed') || (j.id === jobId && !isJobActive(j)))
       .sort((a, b) => a.name.localeCompare(b.name));
     return { activeJobs: active, completedJobs: completed };
-  }, [db.jobs]);
+  }, [db.jobs, jobId]);
 
   const sortedAccounts = useMemo(
     () => [...db.accounts].sort((a, b) => a.name.localeCompare(b.name)),

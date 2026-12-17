@@ -12,14 +12,40 @@ export interface JobFields {
   start: string; // yyyy-mm-dd; '' for today
   end: string; // '' for the start date
   progress: number;
+  closed?: boolean;
+  closedAt?: string; // yyyy-mm-dd
+  closedReason?: string;
 }
+
+/** Whether a job has been explicitly closed, independent of its pipeline stage. */
+export const isJobClosed = (j: Pick<Job, 'closed'>): boolean => Boolean(j.closed);
+
+/** Whether a job is open (not explicitly closed). */
+export const isJobOpen = (j: Pick<Job, 'closed'>): boolean => !j.closed;
+
+/** Whether a job is active for pickers, operational rollups, and active lists (open and not Completed). */
+export const isJobActive = (j: Pick<Job, 'status' | 'closed'>): boolean => !j.closed && j.status !== 'Completed';
 
 /** A new job (`job` left out) or `job` with these changes. Dates default to today, in local time like every stored date. */
 export function buildJob(fields: Partial<JobFields>, job?: Job): Job {
   const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<JobFields>;
   const j: Job = { id: uid('j'), name: '', address: '', status: 'Lead', total: 0, projectedCost: 0, start: '', end: '', progress: 0, ...job, ...set };
   const start = j.start || todayYmd();
-  return { ...j, name: j.name.trim(), address: j.address.trim(), start, end: j.end || start };
+  const next: Job = { ...j, name: j.name.trim(), address: j.address.trim(), start, end: j.end || start };
+  const nextClosed = fields.closed !== undefined ? Boolean(fields.closed) : Boolean(job?.closed);
+  if (nextClosed) {
+    next.closed = true;
+    const rawClosedAt = fields.closedAt !== undefined ? fields.closedAt.trim() : (job?.closedAt?.trim() ?? '');
+    next.closedAt = rawClosedAt || todayYmd();
+    const rawReason = fields.closedReason !== undefined ? fields.closedReason.trim() : (job?.closedReason?.trim() ?? '');
+    if (rawReason) next.closedReason = rawReason;
+    else delete next.closedReason;
+  } else {
+    delete next.closed;
+    delete next.closedAt;
+    delete next.closedReason;
+  }
+  return next;
 }
 
 /** Why a job can't be saved with this name ('' when it can): it needs one, and no other job may have it. */

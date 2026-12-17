@@ -11,6 +11,7 @@ import { useLookups } from '../../lookups';
 import { fmtDate, money, uid, pct } from '../../model';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { BUDGET_KINDS, BUDGET_STATUSES, type Budget, type BudgetKind, type BudgetStatus } from '../../core/money-in/types';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { BUDGET_STATUS_COLOR, addBudgets, budgetDisplayName, budgetLabel, budgetTotals, cloneBudget, combinedTotals, createBudget, linesByBudget } from '../../core/money-in/budgets';
@@ -50,7 +51,9 @@ export function NewBudgetDialog({ kind, jobId: presetJob = '', onClose }: { kind
   const { db } = useStore();
   const newBudget = useNewBudget();
   const [jobId, setJobId] = useState(presetJob);
-  const jobs = [...db.jobs].sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name));
+  const jobs = db.jobs
+    .filter((j) => isJobOpen(j) || j.id === jobId)
+    .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
   const create = () => {
     if (!jobId) return;
     onClose();

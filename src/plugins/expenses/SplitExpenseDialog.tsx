@@ -5,6 +5,7 @@ import { Modal } from '../../components/Page';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { fmtDate, money, round2 } from '../../model';
 import type { Expense } from '../../core/money-out/types';
 import { sortCostCodes } from '../../core/money-in/cost-codes';
@@ -50,10 +51,10 @@ export function SplitExpenseDialog({ expense, onClose }: { expense: Expense; onC
 
   const jobs = useMemo(
     () =>
-      [...db.jobs].sort(
-        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
-      ),
-    [db.jobs],
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === expense.jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, expense.jobId],
   );
   const costCodes = useMemo(() => sortCostCodes(db.costCodes), [db.costCodes]);
   const vendorName = expense.vendorId ? L.party.get(expense.vendorId)?.name : '';

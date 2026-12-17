@@ -11,6 +11,7 @@ import { useLookups } from '../../lookups';
 import { money, uid, fmtDate, plural } from '../../model';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
+import { isJobActive, isJobOpen } from '../../jobs';
 import type { Invoice } from '../../core/money-in/types';
 import { budgetDisplayName, linesByBudget } from '../../core/money-in/budgets';
 import { STAGE_COLOR, billableBudgets, createInvoice, invoiceDisplayName, invoiceLabel, invoiceMoney, invoicePayable, invoiceStage, jobBilling, type InvoiceStage } from '../../core/money-in/invoices';
@@ -36,8 +37,8 @@ export function NewInvoiceDialog({ jobId: presetJob = '', onClose }: { jobId?: s
   const { db } = useStore();
   const newInvoice = useNewInvoice();
   const billableJobs = db.jobs
-    .filter((j) => billableBudgets(db, j.id).length > 0)
-    .sort((a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name));
+    .filter((j) => (isJobOpen(j) || j.id === presetJob) && billableBudgets(db, j.id).length > 0)
+    .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
   const [jobId, setJobId] = useState(billableJobs.some((j) => j.id === presetJob) ? presetJob : '');
   const create = () => {
     if (!jobId) return;

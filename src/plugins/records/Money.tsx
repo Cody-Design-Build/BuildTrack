@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { STATUS_TONE, tint } from '../../colors';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { fmtDate, money, pct, plural, round2, todayYmd } from '../../model';
 import { jobHref } from '../../urls';
 import { linesByBudget } from '../../core/money-in/budgets';
@@ -31,7 +32,7 @@ export function JobsProfitTable() {
   const L = useLookups();
   const rows = useMemo(() => {
     return db.jobs
-      .filter((j) => j.status !== 'Completed')
+      .filter(isJobActive)
       .map((job) => {
         const c = jobCosts(costEntries(db, job.id), db.costCodes);
         const contract = c.price || job.total;
@@ -152,7 +153,7 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
     let contract = 0;
     let projected = 0;
     for (const j of db.jobs) {
-      if (j.status === 'Completed') continue;
+      if (!isJobActive(j)) continue;
       const c = jobCosts(costEntries(db, j.id), db.costCodes);
       contract += c.price || j.total;
       projected += c.projected;
@@ -356,10 +357,10 @@ function MoneyTransactions() {
 
   const jobs = useMemo(
     () =>
-      [...db.jobs].sort(
-        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
-      ),
-    [db.jobs],
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobId],
   );
   const hasUncoded = useMemo(() => ledger.rows.some((r) => !r.jobId), [ledger.rows]);
 

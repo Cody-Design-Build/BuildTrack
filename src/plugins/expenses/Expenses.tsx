@@ -8,6 +8,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, isVendor, money, plural, todayYmd } from '../../model';
 import type { Job } from '../../data';
+import { isJobActive, isJobOpen } from '../../jobs';
 import type { Expense } from '../../core/money-out/types';
 import { sortCostCodes } from '../../core/money-in/cost-codes';
 import { createExpense, deleteExpense, sortExpensesByDate, updateExpense, validateExpense } from './expenses';
@@ -37,10 +38,10 @@ export function ExpenseDialog({
 
   const jobs = useMemo(
     () =>
-      [...db.jobs].sort(
-        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
-      ),
-    [db.jobs],
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobId],
   );
   const costCodes = useMemo(() => sortCostCodes(db.costCodes), [db.costCodes]);
   const onJob = useMemo(() => new Set((L.linksByJob.get(jobId) ?? []).map((l) => l.partyId)), [L, jobId]);

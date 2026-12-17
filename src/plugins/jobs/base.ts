@@ -38,6 +38,13 @@ export default definePluginBase({
   notable: [{ collection: 'jobs', about: true, label: (j: Job) => j.name, href: (j) => jobHref(j.id) }],
   // a job link has no name of its own: say who it puts on which job
   describe: (e, db) => {
+    if (e.collection === 'jobs' && e.op === 'update') {
+      const a = e.before as Job | null;
+      const b = e.after as Job | null;
+      if (a && b && Boolean(a.closed) !== Boolean(b.closed)) {
+        return `${b.closed ? 'Closed' : 'Reopened'} job ${b.name}`;
+      }
+    }
     if (e.collection !== 'jobLinks') return undefined;
     const l = (e.after ?? e.before) as JobLink;
     const who = partyName(db, l.partyId) || 'someone';

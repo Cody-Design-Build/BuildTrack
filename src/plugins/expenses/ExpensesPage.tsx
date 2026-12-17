@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { STATUS_TONE, tint } from '../../colors';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { fmtDate, isVendor, money, plural, round2, todayYmd, uid } from '../../model';
 import { cn } from '@/lib/utils';
 import type { Expense } from '../../core/money-out/types';
@@ -94,10 +95,10 @@ function ExpensesWorkbench({ embedded }: { embedded: boolean }) {
 
   const jobs = useMemo(
     () =>
-      [...db.jobs].sort(
-        (a, b) => Number(a.status === 'Completed') - Number(b.status === 'Completed') || a.name.localeCompare(b.name),
-      ),
-    [db.jobs],
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobFilter)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobFilter],
   );
   const costCodes = useMemo(() => sortCostCodes(db.costCodes), [db.costCodes]);
   const vendors = useMemo(
@@ -587,6 +588,9 @@ function ExpensesWorkbench({ embedded }: { embedded: boolean }) {
                         )}
                       >
                         <option value="">Unassigned</option>
+                        {e.jobId && !jobs.some((j) => j.id === e.jobId) && L.job.get(e.jobId) && (
+                          <option value={e.jobId}>{L.job.get(e.jobId)!.name} (Closed)</option>
+                        )}
                         {jobs.map((j) => (
                           <option key={j.id} value={j.id}>{j.name}</option>
                         ))}

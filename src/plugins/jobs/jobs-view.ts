@@ -1,4 +1,12 @@
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
+import { isJobClosed, isJobOpen } from '../../jobs';
+
+export type JobClosedFilter = 'open' | 'closed' | 'all';
+
+export function parseClosedFilter(raw: string | null | undefined): JobClosedFilter {
+  if (raw === 'closed' || raw === 'all') return raw;
+  return 'open';
+}
 
 export const ALL_JOB_STATUSES: readonly JobStatus[] = JOB_STATUSES.map((s) => s.name);
 
@@ -126,6 +134,7 @@ export interface SelectJobsOptions {
   statuses?: readonly JobStatus[];
   stage?: JobStagePreset;
   hideCompleted?: boolean;
+  closedFilter?: JobClosedFilter;
   sort?: JobSort;
   customerName: (jobId: string) => string;
   searchHaystack?: (job: Job) => string;
@@ -135,13 +144,18 @@ export function selectJobs(jobs: readonly Job[], opts: SelectJobsOptions): Job[]
   const allowed = new Set(
     opts.statuses !== undefined ? opts.statuses : stageStatusesFor(opts.stage ?? 'all', Boolean(opts.hideCompleted)),
   );
+  const closedFilter = opts.closedFilter ?? 'open';
   const needle = (opts.query ?? '').trim().toLowerCase();
   const sort = opts.sort ?? DEFAULT_JOB_SORT;
   return jobs
     .filter((j) => {
+      if (closedFilter === 'open' && isJobClosed(j)) return false;
+      if (closedFilter === 'closed' && isJobOpen(j)) return false;
       if (!allowed.has(j.status)) return false;
       if (!needle) return true;
-      const hay = (opts.searchHaystack ? opts.searchHaystack(j) : `${j.name} ${j.address} ${opts.customerName(j.id)}`).toLowerCase();
+      const hay = (
+        opts.searchHaystack ? opts.searchHaystack(j) : `${j.name} ${j.address} ${opts.customerName(j.id)} ${j.closedReason ?? ''}`
+      ).toLowerCase();
       return hay.includes(needle);
     })
     .sort((a, b) => compareJobs(a, b, sort, opts.customerName));

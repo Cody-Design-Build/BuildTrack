@@ -6,7 +6,7 @@ import { useStore } from '../store';
 import { useLookups, personName } from '../lookups';
 import { uid } from '../model';
 import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type PaymentMethod, type Person, type TaxIdType } from '../data';
-import { buildJob, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../jobs';
+import { buildJob, isJobActive, isJobOpen, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../jobs';
 import { buildAccount, buildPerson, hasAccountComplianceData, isVendorAccount, newPerson, putAccount, putPerson, whyNotAccountName } from '../contacts';
 import { Button } from '@/components/ui/button';
 
@@ -532,7 +532,10 @@ export function JobLinkForm({ jobId, partyId, link, onClose }: { jobId?: string;
         <Field label="Job">
           <select value={jid} onChange={(e) => setJid(e.target.value)}>
             <option value="">Choose a job</option>
-            {[...db.jobs].sort((a, b) => a.name.localeCompare(b.name)).map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+            {db.jobs
+              .filter((j) => isJobOpen(j) || j.id === jid)
+              .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name))
+              .map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
           </select>
         </Field>
       )}

@@ -15,6 +15,7 @@ import { fmtDate, meOf, plural, uid } from '../../model';
 import { jobHref } from '../../urls';
 import { STATUS_TONE } from '../../colors';
 import type { Job } from '../../data';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { documentRefs } from '../../core/documents/kinds';
 import { documentKinds, usePlugins } from '../registry';
 import { aboutRef, newPackage, partsOf, whyNotNewPackage } from './packages';
@@ -144,7 +145,10 @@ export function PackageList({ job, hideNewButton }: { job?: Job; hideNewButton?:
         {!job && (
           <select className="btn select-btn" value={jobId} onChange={(e) => set('job', e.target.value)} aria-label="Job">
             <option value="">All jobs</option>
-            {[...db.jobs].sort((a, b) => a.name.localeCompare(b.name)).map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+            {db.jobs
+              .filter((j) => isJobOpen(j) || j.id === jobId)
+              .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name))
+              .map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
           </select>
         )}
         {!job && (
@@ -279,7 +283,10 @@ export function NewPackageDialog({ jobId: initial, onClose }: { jobId: string; o
       <Field label="Job">
         <select value={jobId} onChange={(e) => { setJobId(e.target.value); setAbout(''); }} autoFocus>
           <option value="">Choose a job…</option>
-          {[...db.jobs].sort((a, b) => a.name.localeCompare(b.name)).map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+          {db.jobs
+            .filter((j) => isJobOpen(j) || j.id === jobId)
+            .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name))
+            .map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
         </select>
       </Field>
       {jobId && (

@@ -8,6 +8,7 @@ import { RecordSections } from '../../components/RecordSections';
 import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import { fmtDate, money } from '../../model';
+import { isJobActive, isJobOpen } from '../../jobs';
 import { useLookups } from '../../lookups';
 import { projectRefs } from '../registry';
 import { useStoreOf } from '../../store';
@@ -92,7 +93,13 @@ export function SelectionModal({
   const [notes, setNotes] = useState(selection?.notes ?? '');
   const [addOrderId, setAddOrderId] = useState('');
 
-  const jobs = useMemo(() => [...db.jobs].sort((a, b) => a.name.localeCompare(b.name)), [db.jobs]);
+  const jobs = useMemo(
+    () =>
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobId],
+  );
   const visibleProjects = useMemo(
     () => projects.filter((p) => !jobId || !p.jobId || p.jobId === jobId).sort((a, b) => a.name.localeCompare(b.name)),
     [projects, jobId],
@@ -497,7 +504,13 @@ export function OrderModal({
   const [notes, setNotes] = useState(order?.notes ?? '');
   const [addSelectionId, setAddSelectionId] = useState('');
 
-  const jobs = useMemo(() => [...db.jobs].sort((a, b) => a.name.localeCompare(b.name)), [db.jobs]);
+  const jobs = useMemo(
+    () =>
+      db.jobs
+        .filter((j) => isJobOpen(j) || j.id === jobId)
+        .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name)),
+    [db.jobs, jobId],
+  );
   const visibleProjects = useMemo(
     () => projects.filter((p) => !jobId || !p.jobId || p.jobId === jobId).sort((a, b) => a.name.localeCompare(b.name)),
     [projects, jobId],

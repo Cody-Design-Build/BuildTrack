@@ -1,6 +1,7 @@
 // Budget rules, core's: the Budgets screens and tools, Invoices, Bids and job costing all use them.
 import { meOf, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
+import { isJobClosed } from '../../jobs';
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus, PaymentStep } from './types';
 import { addUp, LEGACY, moneyRule, NEW_BUDGET_RULE, type Totals } from './rules';
 import { whyNotSchedule } from './schedule';
@@ -276,8 +277,13 @@ export function budgetCostEntries(db: Db, jobId?: string): CostEntry[] {
 /** waiting/v1: proposals and change orders sent to the customer and not yet signed. */
 export function unsignedBudgets(db: Db): WaitingItem[] {
   const byBudget = linesByBudget(db);
+  const jobById = new Map(db.jobs.map((j) => [j.id, j] as const));
   return db.budgets
-    .filter((b) => b.status === 'Sent')
+    .filter((b) => {
+      if (b.status !== 'Sent') return false;
+      const job = jobById.get(b.jobId);
+      return !(job && isJobClosed(job));
+    })
     .map((b) => ({ id: b.id, partyId: b.partyId, label: budgetLabel(b), ...(b.title.trim() ? { title: b.title.trim() } : {}), amount: budgetTotals(byBudget, b).price, href: `/budgets/${b.id}` }));
 }
 

@@ -4,6 +4,7 @@ import { Maximize, RefreshCw, Plus, Settings, FileText, Wrench, Receipt, Target 
 import { Stat } from '../../components/Stat';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
+import { isJobOpen } from '../../jobs';
 import { meOf, money, sameDayLabel, timeLabel } from '../../model';
 import { jobHref } from '../../urls';
 import { useSlot, waiting } from '../registry';
@@ -123,10 +124,10 @@ export default function Home() {
     })
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  const activeCustomerJobs = db.jobs.filter((j) => ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && j.total > 0);
+  const activeCustomerJobs = db.jobs.filter((j) => isJobOpen(j) && ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && j.total > 0);
   // Documents waiting on someone come from the plugins that know about them (waiting/v1)
   const openInvoices = waiting(db, 'unpaidInvoices');
-  const leads = db.jobs.filter((j) => ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
+  const leads = db.jobs.filter((j) => isJobOpen(j) && ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
   const custOrders = waiting(db, 'unsignedOrders');
   const draftBills = waiting(db, 'draftBills');
   const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.title?.trim() || d.label, c: money(d.amount), to: d.href }));

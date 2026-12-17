@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 import { useLookups } from '../../lookups';
+import { isJobClosed } from '../../jobs';
 import { useStoreOf } from '../../store';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -33,17 +34,22 @@ export function ProjectPicker({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const chosen = value ? db.projects.find((p) => p.id === value) : undefined;
+  const isClosed = (p: Project) => {
+    if (isClosedProject(p.status)) return true;
+    const job = p.jobId ? L.job.get(p.jobId) : undefined;
+    return Boolean(job && isJobClosed(job));
+  };
   const allProjects = [...db.projects].sort((a, b) => a.name.localeCompare(b.name));
-  const closedCount = allProjects.filter((p) => isClosedProject(p.status)).length;
-  const visibleProjects = showClosed ? allProjects : allProjects.filter((p) => !isClosedProject(p.status) || p.id === value);
+  const closedCount = allProjects.filter(isClosed).length;
+  const visibleProjects = showClosed ? allProjects : allProjects.filter((p) => !isClosed(p) || p.id === value);
 
   const onJob = jobId
     ? visibleProjects
         .filter((p) => p.jobId === jobId)
-        .sort((a, b) => Number(isClosedProject(a.status)) - Number(isClosedProject(b.status)) || a.name.localeCompare(b.name))
+        .sort((a, b) => Number(isClosed(a)) - Number(isClosed(b)) || a.name.localeCompare(b.name))
     : [];
-  const otherActive = visibleProjects.filter((p) => (!jobId || p.jobId !== jobId) && !isClosedProject(p.status));
-  const otherClosed = visibleProjects.filter((p) => (!jobId || p.jobId !== jobId) && isClosedProject(p.status));
+  const otherActive = visibleProjects.filter((p) => (!jobId || p.jobId !== jobId) && !isClosed(p));
+  const otherClosed = visibleProjects.filter((p) => (!jobId || p.jobId !== jobId) && isClosed(p));
 
   const pick = (projectId: string) => {
     onChange(projectId);
@@ -53,7 +59,8 @@ export function ProjectPicker({
   };
 
   const renderProjectItem = (p: Project) => {
-    const jobName = p.jobId ? L.job.get(p.jobId)?.name ?? '' : '';
+    const job = p.jobId ? L.job.get(p.jobId) : undefined;
+    const jobName = job ? (isJobClosed(job) ? `${job.name} (Closed)` : job.name) : '';
     const sub = jobName || 'Standalone';
     return (
       <CommandItem key={p.id} value={`${p.name} ${sub} ${p.status} ${p.id}`} onSelect={() => pick(p.id)}>

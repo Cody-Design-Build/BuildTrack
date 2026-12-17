@@ -3,6 +3,7 @@
 // procurement at-risk items, mineOnly filtering, jobId filtering, sorting, and byJob roll-up.
 // Run with `npx tsx scripts/action-brief.test.ts` or `node scripts/agent-test.mjs scripts/action-brief.test.ts`.
 import { buildOperationsPulse, daysBetweenYmd } from '../src/core/action-brief';
+import { unsignedBudgets } from '../src/core/money-in/budgets';
 import type { Db } from '../src/data';
 import { withEveryList } from '../src/data';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
@@ -398,7 +399,36 @@ const withoutBills = activeOf(TEST_PLUGINS, normalizeChoices({ off: ['buildtrack
 const noBillsPulse = buildOperationsPulse(db, withoutBills, { today: TODAY });
 check(!noBillsPulse.needsAction.some((a) => a.category.startsWith('bill_')), 'bills off: zero bill items surfaced');
 
-// 6. Missing optional plugin arrays on legacy Db do not throw
+// 6. Closed jobs are excluded from needsAction, waitingOnOthers, byJob, and unsignedBudgets
+const dbWithClosedJ1: FullDb = {
+  ...db,
+  jobs: db.jobs.map((j) =>
+    j.id === 'j1'
+      ? { ...j, closed: true, closedAt: '2026-12-06', closedReason: 'Client cancelled' }
+      : j,
+  ),
+};
+const closedPulse = buildOperationsPulse(dbWithClosedJ1, allPlugins, { today: TODAY, actingUserId: 'u1' });
+check(
+  !closedPulse.needsAction.some((a) => a.jobId === 'j1') &&
+    !closedPulse.waitingOnOthers.some((w) => w.jobId === 'j1') &&
+    !closedPulse.byJob.some((b) => b.jobId === 'j1') &&
+    closedPulse.byJob.some((b) => b.jobId === 'j2') &&
+    closedPulse.needsAction.some((a) => a.jobId === 'j2'),
+  'closing a job suppresses all its alerts (schedule, proposals, invoices, bills, procurement) and removes it from byJob while keeping open jobs intact',
+);
+const closedTargetedPulse = buildOperationsPulse(dbWithClosedJ1, allPlugins, { today: TODAY, jobId: 'j1', actingUserId: 'u1' });
+check(
+  closedTargetedPulse.needsAction.length === 0 && closedTargetedPulse.waitingOnOthers.length === 0,
+  'operations_pulse scoped to a closed job suppresses alerts on that job',
+);
+const waitingUnsigned = unsignedBudgets(dbWithClosedJ1);
+check(
+  !waitingUnsigned.some((w) => w.id === 'b-sent-stale') && waitingUnsigned.some((w) => w.id === 'b-sent-fresh'),
+  'unsignedBudgets excludes sent proposals belonging to closed jobs',
+);
+
+// 7. Missing optional plugin arrays on legacy Db do not throw
 const bareDb = withEveryList({ companyName: 'Legacy Co.' } as unknown as Db);
 const barePulse = buildOperationsPulse(bareDb, allPlugins, { today: TODAY });
 check(barePulse.summary.totalActions === 0 && barePulse.summary.waitingOnOthers === 0 && barePulse.byJob.length === 0, 'handles Db missing optional plugin arrays cleanly');
