@@ -216,6 +216,14 @@ svg {
   padding: 0 24px 12px;
 }
 
+.sched-toolbar {
+  flex-wrap: wrap;
+}
+
+.sched-toolbar .search-box {
+  min-width: 160px;
+}
+
 .menu-wrap {
   position: relative;
 }
@@ -648,7 +656,7 @@ svg {
   flex: 0 0 354px;
   position: sticky;
   left: 0;
-  z-index: 3;
+  z-index: 5;
   background: var(--card);
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
@@ -801,7 +809,7 @@ svg {
   font-weight: 700;
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 4;
 }
 
 .g-months span {
@@ -887,27 +895,56 @@ svg {
   position: absolute;
   top: 6px;
   height: 20px;
-  background: color-mix(in oklab, var(--c-blue) 30%, var(--card));
   border-radius: var(--radius);
-  overflow: hidden;
+  overflow: visible;
   text-align: left;
-  z-index: 1;
+  z-index: 2;
   user-select: none;
   touch-action: none;
+  --bar-c: var(--c-blue);
+}
+
+.g-bar-pill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  border-radius: inherit;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--bar-c) 22%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--bar-c) 40%, var(--border));
+  border-left: 3px solid var(--bar-c);
+  box-sizing: border-box;
+  transition: box-shadow 0.12s, background-color 0.12s, border-color 0.12s;
 }
 
 .g-bar.is-draggable {
   cursor: grab;
 }
 
-.g-bar.is-draggable:hover {
+.g-bar.is-draggable:hover .g-bar-pill {
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+.g-bar.is-linked .g-bar-pill {
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--primary) 70%, transparent);
+}
+
+.g-bar.is-cascading {
+  z-index: 6;
+}
+
+.g-bar.is-cascading .g-bar-pill {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 0 1.5px var(--primary);
 }
 
 .g-bar.is-dragging {
   cursor: grabbing;
   overflow: visible;
   z-index: 10;
+}
+
+.g-bar.is-dragging .g-bar-pill {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--primary);
 }
 
@@ -917,7 +954,7 @@ svg {
   bottom: 0;
   width: 8px;
   cursor: ew-resize;
-  z-index: 3;
+  z-index: 4;
 }
 
 .g-handle-start {
@@ -940,7 +977,7 @@ svg {
 }
 
 .g-handle-start::after {
-  left: 2px;
+  left: 3px;
 }
 
 .g-handle-end::after {
@@ -965,6 +1002,48 @@ svg {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
+/* SVG Finish-to-Start dependency connectors */
+.g-deps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+
+.g-dep-path {
+  fill: none;
+  stroke: color-mix(in oklab, var(--muted-foreground) 72%, var(--border));
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  transition: stroke 0.12s, stroke-opacity 0.12s;
+}
+
+.g-dep-path.is-free {
+  stroke-dasharray: 4 3;
+  stroke-opacity: 0.42;
+}
+
+.g-dep-path.is-active {
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-opacity: 1;
+}
+
+.g-dep-head {
+  fill: color-mix(in oklab, var(--muted-foreground) 78%, var(--border));
+}
+
+.g-dep-head.is-free {
+  fill: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
+}
+
+.g-dep-head.is-active {
+  fill: var(--primary);
+}
+
 /* Job-scoped Gantt card */
 .g-job-gantt {
   border: 1px solid var(--border);
@@ -986,12 +1065,13 @@ svg {
 .g-job-gantt .g-headrow {
   height: 64px;
   min-height: 64px;
+  z-index: 6;
 }
 
 .g-job-gantt .g-days {
   position: sticky;
   top: 32px;
-  z-index: 2;
+  z-index: 4;
 }
 
 .g-job-gantt .g-brow {
@@ -1003,15 +1083,125 @@ svg {
   height: 22px;
 }
 
-.g-bar.is-draggable .g-bar-label {
-  padding: 0 10px;
-  line-height: 22px;
-  pointer-events: none;
-}
-
 .g-job-gantt .g-overall-b .g-jobbar {
   top: 16px;
   height: 4px;
+}
+
+/* Collapsible schedule groups */
+.g-group-row {
+  background: color-mix(in oklab, var(--muted) 55%, var(--card));
+}
+
+.g-group-toggle {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+}
+
+.g-group-toggle:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.g-group-name {
+  gap: 6px;
+  font-size: 12px;
+  overflow: hidden;
+  padding-left: 8px !important;
+}
+
+.g-group-count {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.g-group-actions {
+  padding-right: 4px;
+  flex-shrink: 0;
+}
+
+.g-group-add {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  opacity: 0.65;
+  transition: opacity 0.12s, background-color 0.12s, color 0.12s;
+}
+
+.g-group-row:hover .g-group-add,
+.g-group-add:focus-visible {
+  opacity: 1;
+}
+
+.g-group-add:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.g-group-b {
+  background: color-mix(in oklab, var(--muted) 28%, transparent);
+}
+
+.g-group-bar {
+  position: absolute;
+  top: 14px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 24%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--bar-c, var(--c-blue)) 46%, var(--border));
+  box-sizing: border-box;
+  z-index: 2;
+}
+
+.g-group-bar-fill {
+  display: block;
+  height: 100%;
+  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 78%, var(--card));
+}
+
+.g-job-row.is-in-group .g-job-name {
+  padding-left: 16px !important;
+}
+
+.g-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.g-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.g-pill-badge.is-late {
+  background: color-mix(in oklab, var(--c-red) 16%, var(--card));
+  color: var(--c-red);
 }
 
 .g-grip-col {
@@ -1089,43 +1279,40 @@ tr.g-drop-row td {
   left: 0;
   top: 0;
   bottom: 0;
-  background: color-mix(in oklab, var(--c-blue) 80%, var(--card));
+  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 46%, var(--card));
 }
 
-.g-bar.is-project {
-  background: color-mix(in oklab, var(--c-purple) 26%, var(--card));
-  border-left: 3px solid var(--c-purple);
-}
-
-.g-bar.is-project .g-prog {
-  background: color-mix(in oklab, var(--c-purple) 76%, var(--card));
-}
-
-.g-bar.is-task {
-  background: color-mix(in oklab, var(--c-amber) 32%, var(--card));
-  border-left: 3px solid var(--c-amber);
-}
-
-.g-bar.is-task .g-prog {
-  background: color-mix(in oklab, var(--c-amber) 76%, var(--card));
-}
-
-.g-bar.is-task.is-done {
-  background: color-mix(in oklab, var(--c-green) 26%, var(--card));
-  border-left: 3px solid var(--c-green);
-}
-
-.g-bar.is-task.is-done .g-prog {
-  background: color-mix(in oklab, var(--c-green) 76%, var(--card));
+.g-bar.is-complete .g-prog {
+  background: color-mix(in oklab, var(--bar-c, var(--c-green)) 48%, var(--card));
 }
 
 .g-bar-label {
-  position: relative;
-  padding: 0 6px;
   font-size: 12px;
-  line-height: 20px;
-  color: var(--text-dark);
+  font-weight: 500;
+  color: var(--foreground);
   white-space: nowrap;
+  pointer-events: none;
+}
+
+.g-bar-label.is-inside {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  padding: 0 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1;
+}
+
+.g-bar-label.is-outside {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+  line-height: 16px;
+  text-shadow: 0 0 6px var(--card), 0 0 2px var(--card);
+  z-index: 3;
 }
 
 /* ---------- Account pages, cards and forms ---------- */

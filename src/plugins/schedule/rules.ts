@@ -1,5 +1,7 @@
 // Pure domain rules for the Schedule plugin: UTC date math, Gantt bar dragging/resizing,
-// timeline bounds, and per-job line-item reordering (zero React imports).
+// Finish-to-Start dependency cascading (Free / Push / Shift), collapsible groups,
+// theme-aware status/group color slots, and per-job line-item reordering (zero React imports).
+import type { Slot } from '../../colors';
 import type { ScheduleItem } from './items';
 import type { ScheduleEntry } from './types';
 
@@ -7,6 +9,18 @@ export const DAY_MS = 86_400_000;
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type BarDragMode = 'move' | 'resize-start' | 'resize-end';
+export type DragDependencyMode = 'free' | 'push' | 'shift';
+
+/** Harmonious theme color slots used for schedule groups (each theme defines its own shades in CSS). */
+export const GROUP_COLOR_SLOTS: readonly Slot[] = [
+  'blue',
+  'teal',
+  'purple',
+  'orange',
+  'cyan',
+  'amber',
+  'pink',
+] as const;
 
 export function parseYmd(s: string): number {
   if (!YMD_RE.test(s)) return NaN;
@@ -73,6 +87,10 @@ export function isEditableEntry(item: Pick<ScheduleItem, 'itemKind'>): boolean {
   return !item.itemKind || item.itemKind === 'entry';
 }
 
+export function cleanGroupName(raw?: string): string {
+  return (raw ?? '').trim().replace(/\s+/g, ' ');
+}
+
 function compareByDateThenName(a: Pick<ScheduleEntry, 'start' | 'name'>, b: Pick<ScheduleEntry, 'start' | 'name'>): number {
   return a.start.localeCompare(b.start) || a.name.localeCompare(b.name);
 }
@@ -104,7 +122,8 @@ export function sortScheduleItems<T extends ScheduleItem>(items: readonly T[]): 
 /**
  * Reorders `fromEntryId` to the position of `toEntryId` within `jobId`, assigning clean sequential
  * `sort` values (0, 1, 2, …) to every schedule entry on that job.
- * Untouched entries on other jobs keep their exact object references.
+ * When dragging an entry onto another entry in a different group, also updates its `group` to match
+ * the target row so cross-group drag-and-drop works intuitively.
  */
 export function reorderScheduleEntries(
   allEntries: readonly ScheduleEntry[],
@@ -118,6 +137,7 @@ export function reorderScheduleEntries(
   const toIdx = jobEntries.findIndex((e) => e.id === toEntryId);
   if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return [...allEntries];
 
+  const targetGroup = cleanGroupName(jobEntries[toIdx].group);
   const reordered = [...jobEntries];
   const [moved] = reordered.splice(fromIdx, 1);
   reordered.splice(toIdx, 0, moved);
@@ -126,14 +146,23 @@ export function reorderScheduleEntries(
   let changed = false;
   const next = allEntries.map((entry) => {
     const nextSort = sortById.get(entry.id);
-    if (nextSort === undefined || entry.sort === nextSort) return entry;
+    if (nextSort === undefined) return entry;
+    const isMoved = entry.id === fromEntryId;
+    const currentGroup = cleanGroupName(entry.group);
+    const groupChanged = isMoved && currentGroup !== targetGroup;
+    if (entry.sort === nextSort && !groupChanged) return entry;
     changed = true;
-    return { ...entry, sort: nextSort };
+    const updated: ScheduleEntry = { ...entry, sort: nextSort };
+    if (groupChanged) {
+      if (targetGroup) updated.group = targetGroup;
+      else delete updated.group;
+    }
+    return updated;
   });
   return changed ? next : [...allEntries];
 }
 
-/** Moves one schedule entry up (`delta = -1`) or down (`delta = +1`) within its job. */
+/** Moves one schedule entry up (`delta = -1`) or down (`delta = +1`) within its job (or within its group when grouped). */
 export function moveScheduleEntryBy(
   allEntries: readonly ScheduleEntry[],
   jobId: string,
@@ -141,10 +170,48 @@ export function moveScheduleEntryBy(
   delta: -1 | 1,
 ): ScheduleEntry[] {
   const jobEntries = sortScheduleItems(allEntries.filter((e) => e.jobId === jobId));
-  const idx = jobEntries.findIndex((e) => e.id === entryId);
+  const current = jobEntries.find((e) => e.id === entryId);
+  if (!current) return [...allEntries];
+  const myGroup = cleanGroupName(current.group);
+  const hasGroups = jobEntries.some((e) => cleanGroupName(e.group) !== '');
+  const scope = hasGroups ? jobEntries.filter((e) => cleanGroupName(e.group) === myGroup) : jobEntries;
+  const idx = scope.findIndex((e) => e.id === entryId);
   const targetIdx = idx + delta;
-  if (idx < 0 || targetIdx < 0 || targetIdx >= jobEntries.length) return [...allEntries];
-  return reorderScheduleEntries(allEntries, jobId, entryId, jobEntries[targetIdx].id);
+  if (idx < 0 || targetIdx < 0 || targetIdx >= scope.length) return [...allEntries];
+  return reorderScheduleEntries(allEntries, jobId, entryId, scope[targetIdx].id);
+}
+
+/** Renames a group across every entry on `jobId`. Passing empty `newName` ungroups them. */
+export function renameScheduleGroup(
+  allEntries: readonly ScheduleEntry[],
+  jobId: string,
+  oldName: string,
+  newName: string,
+): ScheduleEntry[] {
+  const from = cleanGroupName(oldName);
+  const to = cleanGroupName(newName);
+  if (!from || from === to) return [...allEntries];
+  return allEntries.map((e) => {
+    if (e.jobId !== jobId || cleanGroupName(e.group) !== from) return e;
+    const next = { ...e };
+    if (to) next.group = to;
+    else delete next.group;
+    return next;
+  });
+}
+
+/** Returns existing distinct group names on a job in display order. */
+export function jobScheduleGroupNames(entries: readonly ScheduleEntry[], jobId: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const e of sortScheduleItems(entries.filter((x) => x.jobId === jobId))) {
+    const g = cleanGroupName(e.group);
+    if (g && !seen.has(g)) {
+      seen.add(g);
+      out.push(g);
+    }
+  }
+  return out;
 }
 
 /**
@@ -156,6 +223,322 @@ export function nextScheduleSort(allEntries: readonly ScheduleEntry[], jobId: st
   const numbered = jobEntries.filter((e) => typeof e.sort === 'number');
   if (numbered.length === 0) return undefined;
   return Math.max(...numbered.map((e) => e.sort!)) + 1;
+}
+
+// ── Finish-to-Start Dependencies ─────────────────────────────────────────────────────────────
+
+/** Returns true if adding `entryId depends on predecessorId` would create a cycle (or self-loop). */
+export function wouldCreateDependencyCycle(
+  jobEntries: readonly Pick<ScheduleEntry, 'id' | 'dependsOn'>[],
+  entryId: string,
+  predecessorId: string,
+): boolean {
+  if (!entryId || !predecessorId || entryId === predecessorId) return true;
+  const byId = new Map(jobEntries.map((e) => [e.id, e] as const));
+  // If `entryId` is already an ancestor of `predecessorId`, linking entryId -> predecessorId makes a cycle.
+  const visited = new Set<string>();
+  const stack = [predecessorId];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur === entryId) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const node = byId.get(cur);
+    for (const dep of node?.dependsOn ?? []) {
+      if (!visited.has(dep)) stack.push(dep);
+    }
+  }
+  return false;
+}
+
+/** Keeps only valid, non-cyclic predecessor IDs on the same job. */
+export function sanitizeDependencies(
+  jobEntries: readonly Pick<ScheduleEntry, 'id' | 'dependsOn'>[],
+  entryId: string,
+  candidateIds: readonly string[],
+): string[] {
+  const validIds = new Set(jobEntries.map((e) => e.id));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  // Simulate incrementally so multiple new edges can't form a cycle together
+  const simulated = jobEntries.map((e) =>
+    e.id === entryId ? { ...e, dependsOn: [] as string[] } : e,
+  );
+  if (!validIds.has(entryId)) {
+    simulated.push({ id: entryId, dependsOn: [] });
+  }
+  for (const rawId of candidateIds) {
+    const id = rawId.trim();
+    if (!id || id === entryId || seen.has(id) || !validIds.has(id)) continue;
+    if (wouldCreateDependencyCycle(simulated, entryId, id)) continue;
+    seen.add(id);
+    out.push(id);
+    const self = simulated.find((e) => e.id === entryId);
+    if (self) self.dependsOn = [...out];
+  }
+  return out;
+}
+
+/** Deletes a schedule entry and cleans its ID out of any other entry's `dependsOn` list. */
+export function removeScheduleEntry(allEntries: readonly ScheduleEntry[], entryId: string): ScheduleEntry[] {
+  return allEntries
+    .filter((e) => e.id !== entryId)
+    .map((e) => {
+      if (!e.dependsOn?.includes(entryId)) return e;
+      const filtered = e.dependsOn.filter((d) => d !== entryId);
+      const next = { ...e };
+      if (filtered.length > 0) next.dependsOn = filtered;
+      else delete next.dependsOn;
+      return next;
+    });
+}
+
+/**
+ * Computes date overrides `{ start, end }` for the dragged bar AND any downstream linked entries
+ * according to the global `depMode` (`'free' | 'push' | 'shift'`).
+ */
+export function computeDragCascade(
+  jobEntries: readonly ScheduleEntry[],
+  entryId: string,
+  mode: BarDragMode,
+  deltaDays: number,
+  depMode: DragDependencyMode,
+): Map<string, { start: string; end: string }> {
+  const overrides = new Map<string, { start: string; end: string }>();
+  const target = jobEntries.find((e) => e.id === entryId);
+  if (!target || !hasScheduleDates(target)) return overrides;
+
+  const moved = applyBarDrag(target, mode, deltaDays);
+  overrides.set(entryId, moved);
+
+  if (depMode === 'free' || (moved.start === target.start && moved.end === target.end)) {
+    return overrides;
+  }
+
+  // Build adjacency: predecessorId -> dependent entries
+  const childrenOf = new Map<string, ScheduleEntry[]>();
+  for (const e of jobEntries) {
+    for (const pred of e.dependsOn ?? []) {
+      const list = childrenOf.get(pred) ?? [];
+      list.push(e);
+      childrenOf.set(pred, list);
+    }
+  }
+
+  if (depMode === 'shift') {
+    const shiftDelta = Math.round((parseYmd(moved.end) - parseYmd(target.end)) / DAY_MS);
+    if (shiftDelta === 0) return overrides;
+    const visited = new Set<string>([entryId]);
+    const queue: string[] = [entryId];
+    while (queue.length > 0) {
+      const curId = queue.shift()!;
+      for (const child of childrenOf.get(curId) ?? []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        if (hasScheduleDates(child)) {
+          overrides.set(child.id, applyBarDrag(child, 'move', shiftDelta));
+        }
+        queue.push(child.id);
+      }
+    }
+    return overrides;
+  }
+
+  // depMode === 'push': push overlapping downstream dependents forward (Finish-to-Start, next day)
+  const queue: string[] = [entryId];
+  const maxSteps = Math.max(20, jobEntries.length * jobEntries.length + 10);
+  let steps = 0;
+
+  while (queue.length > 0 && steps < maxSteps) {
+    steps += 1;
+    const parentId = queue.shift()!;
+    const parentOrig = jobEntries.find((e) => e.id === parentId);
+    if (!parentOrig) continue;
+    const parentDates = overrides.get(parentId) ?? { start: parentOrig.start, end: parentOrig.end };
+    if (!hasScheduleDates(parentDates)) continue;
+    const minChildStartMs = parseYmd(parentDates.end) + DAY_MS;
+
+    for (const child of childrenOf.get(parentId) ?? []) {
+      if (child.id === entryId || !hasScheduleDates(child)) continue;
+      const curDates = overrides.get(child.id) ?? { start: child.start, end: child.end };
+      const curStartMs = parseYmd(curDates.start);
+      if (curStartMs < minChildStartMs) {
+        const pushDays = Math.round((minChildStartMs - curStartMs) / DAY_MS);
+        overrides.set(child.id, applyBarDrag(curDates, 'move', pushDays));
+        queue.push(child.id);
+      }
+    }
+  }
+
+  return overrides;
+}
+
+/** Applies a drag + dependency cascade immutably onto `allEntries`. */
+export function applyDragCascadeToEntries(
+  allEntries: readonly ScheduleEntry[],
+  jobId: string,
+  entryId: string,
+  mode: BarDragMode,
+  deltaDays: number,
+  depMode: DragDependencyMode,
+): ScheduleEntry[] {
+  const jobEntries = allEntries.filter((e) => e.jobId === jobId);
+  const overrides = computeDragCascade(jobEntries, entryId, mode, deltaDays, depMode);
+  if (overrides.size === 0) return [...allEntries];
+  let changed = false;
+  const next = allEntries.map((e) => {
+    const patch = overrides.get(e.id);
+    if (!patch || (e.start === patch.start && e.end === patch.end)) return e;
+    changed = true;
+    return { ...e, start: patch.start, end: patch.end };
+  });
+  return changed ? next : [...allEntries];
+}
+
+// ── Collapsible Group Sections & Theme-Aware Colors ──────────────────────────────────────────
+
+export interface ScheduleGroupSection {
+  key: string;
+  name: string;
+  grouped: boolean;
+  colorSlot: Slot;
+  items: ScheduleItem[];
+  start: string;
+  end: string;
+  progress: number;
+}
+
+export function groupColorSlot(groupIndex: number): Slot {
+  return GROUP_COLOR_SLOTS[groupIndex % GROUP_COLOR_SLOTS.length];
+}
+
+/**
+ * Organizes a job's ordered schedule items into collapsible phase sections.
+ * - If no entry uses `group`, returns a single flat ungrouped section (`grouped: false`).
+ * - If any entry uses `group`, groups entries by group name (preserving first-seen order),
+ *   assigns each group a theme-aware color slot, and places any ungrouped entries/overlays
+ *   into a clean trailing section if present.
+ */
+export function buildJobScheduleSections(
+  orderedItems: readonly ScheduleItem[],
+  dateOverrides?: ReadonlyMap<string, { start: string; end: string }>,
+): ScheduleGroupSection[] {
+  const hasAnyGroup = orderedItems.some((i) => isEditableEntry(i) && cleanGroupName(i.group) !== '');
+  const spanOf = (items: readonly ScheduleItem[]) => {
+    let start = '';
+    let end = '';
+    for (const item of items) {
+      const dates = dateOverrides?.get(item.id) ?? item;
+      if (!hasScheduleDates(dates)) continue;
+      if (!start || dates.start < start) start = dates.start;
+      if (!end || dates.end > end) end = dates.end;
+    }
+    const progress = items.length ? Math.round(items.reduce((s, i) => s + i.progress, 0) / items.length) : 0;
+    return { start, end, progress };
+  };
+
+  if (!hasAnyGroup) {
+    return [
+      {
+        key: '__all__',
+        name: '',
+        grouped: false,
+        colorSlot: 'blue',
+        items: [...orderedItems],
+        ...spanOf(orderedItems),
+      },
+    ];
+  }
+
+  const byGroup = new Map<string, ScheduleItem[]>();
+  const ungrouped: ScheduleItem[] = [];
+  const overlays: ScheduleItem[] = [];
+
+  for (const item of orderedItems) {
+    if (!isEditableEntry(item)) {
+      overlays.push(item);
+      continue;
+    }
+    const g = cleanGroupName(item.group);
+    if (!g) {
+      ungrouped.push(item);
+      continue;
+    }
+    const list = byGroup.get(g) ?? [];
+    list.push(item);
+    byGroup.set(g, list);
+  }
+
+  const sections: ScheduleGroupSection[] = [];
+  let idx = 0;
+  for (const [name, items] of byGroup.entries()) {
+    sections.push({
+      key: `group:${name}`,
+      name,
+      grouped: true,
+      colorSlot: groupColorSlot(idx),
+      items,
+      ...spanOf(items),
+    });
+    idx += 1;
+  }
+
+  if (ungrouped.length > 0) {
+    sections.push({
+      key: '__ungrouped__',
+      name: 'General',
+      grouped: true,
+      colorSlot: 'gray',
+      items: ungrouped,
+      ...spanOf(ungrouped),
+    });
+  }
+
+  if (overlays.length > 0) {
+    sections.push({
+      key: '__overlays__',
+      name: 'Projects & Tasks',
+      grouped: true,
+      colorSlot: 'purple',
+      items: overlays,
+      ...spanOf(overlays),
+    });
+  }
+
+  return sections;
+}
+
+export type ScheduleBarState = 'done' | 'late' | 'active' | 'project' | 'task-open' | 'task-done';
+
+export function scheduleBarState(
+  item: Pick<ScheduleItem, 'itemKind' | 'progress' | 'start' | 'end'>,
+  today: string,
+): ScheduleBarState {
+  if (item.itemKind === 'project') return 'project';
+  if (item.itemKind === 'task') return item.progress === 100 ? 'task-done' : 'task-open';
+  if (item.progress === 100) return 'done';
+  if (hasScheduleDates(item) && today && item.end < today) return 'late';
+  return 'active';
+}
+
+/**
+ * Picks the theme-aware color slot (`var(--c-<slot>)`) for a schedule bar:
+ * - Done (100%): green
+ * - Late (incomplete & past finish date): red
+ * - Active / scheduled: group's theme color slot when grouped, else blue
+ * - Projects: purple · Tasks: amber (open) / green (done)
+ */
+export function scheduleBarColorSlot(
+  item: Pick<ScheduleItem, 'itemKind' | 'progress' | 'start' | 'end'>,
+  today: string,
+  groupSlot?: Slot,
+): Slot {
+  const state = scheduleBarState(item, today);
+  if (state === 'done' || state === 'task-done') return 'green';
+  if (state === 'late') return 'red';
+  if (state === 'project') return 'purple';
+  if (state === 'task-open') return 'amber';
+  return groupSlot && groupSlot !== 'gray' ? groupSlot : 'blue';
 }
 
 /** Computes timeline start/end epoch ms and day list for a set of items. */
@@ -171,7 +554,7 @@ export function timelineBounds(
     ? Math.min(...dated.map((e) => parseYmd(e.start))) - 3 * DAY_MS
     : baseFrom;
   const to = dated.length
-    ? Math.max(...dated.map((e) => parseYmd(e.end))) + 14 * DAY_MS
+    ? Math.max(...dated.map((e) => parseYmd(e.end))) + 18 * DAY_MS
     : from + 60 * DAY_MS;
   const count = Math.max(minDays, Math.round((to - from) / DAY_MS));
   const days = Array.from({ length: count }, (_, i) => new Date(from + i * DAY_MS));

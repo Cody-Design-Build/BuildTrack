@@ -1,6 +1,32 @@
-import { useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Calendar, SquarePen, Eye, ChevronDown, ChevronRight, Search, Maximize, ZoomIn, ZoomOut, Upload, Check, Square, Settings, ChartNoAxesGantt, Link2, Maximize2, Minimize2, FolderKanban, SquareCheck, Lock, GripVertical, ArrowUp, ArrowDown } from 'lucide-react';
+import {
+  Plus,
+  Calendar,
+  SquarePen,
+  Eye,
+  ChevronDown,
+  ChevronRight,
+  Search,
+  Maximize,
+  ZoomIn,
+  ZoomOut,
+  Upload,
+  Check,
+  Square,
+  Settings,
+  ChartNoAxesGantt,
+  Link2,
+  Maximize2,
+  Minimize2,
+  FolderKanban,
+  SquareCheck,
+  Lock,
+  GripVertical,
+  ArrowUp,
+  ArrowDown,
+} from 'lucide-react';
+import type { Slot } from '../../colors';
 import { EditTools } from '../../components/EditTools';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { PageHeader, Modal } from '../../components/Layout';
@@ -15,13 +41,32 @@ import { downloadCsv, downloadIcs } from '../../lib/downloads';
 import { scheduledProjectItems, scheduledTaskItems, type ScheduleItem } from './items';
 import { GanttBar } from './GanttBar';
 import {
+  DependencyArrowsSvg,
+  DragDependencySwitch,
+  useDragDependencyMode,
+  type BarGeometry,
+  type DependencyEdge,
+} from './ScheduleDeps';
+import {
   DAY_MS,
+  applyDragCascadeToEntries,
+  buildJobScheduleSections,
+  cleanGroupName,
+  computeDragCascade,
   hasScheduleDates,
   isEditableEntry,
+  jobScheduleGroupNames,
   nextScheduleSort,
   parseYmd,
+  removeScheduleEntry,
+  sanitizeDependencies,
+  scheduleBarColorSlot,
+  scheduleBarState,
+  shiftYmd,
   sortScheduleItems,
   timelineBounds,
+  wouldCreateDependencyCycle,
+  type BarDragMode,
 } from './rules';
 
 export { scheduledProjectItems, scheduledTaskItems, type ScheduleItem } from './items';
@@ -80,15 +125,17 @@ export function ScheduleLayerToggles({
   );
 }
 
-export function itemBarColor(entry: ScheduleItem): string {
-  if (entry.itemKind === 'project') return 'var(--c-purple)';
-  if (entry.itemKind === 'task') return entry.progress === 100 ? 'var(--c-green)' : 'var(--c-amber)';
-  return 'var(--info)';
+export function itemBarColor(entry: ScheduleItem, today = todayYmd(), groupSlot?: Slot): string {
+  return `var(--c-${scheduleBarColorSlot(entry, today, groupSlot)})`;
 }
 
-export function itemGanttClass(entry: ScheduleItem): string {
-  if (entry.itemKind === 'project') return 'g-bar is-project';
-  if (entry.itemKind === 'task') return entry.progress === 100 ? 'g-bar is-task is-done' : 'g-bar is-task';
+export function itemGanttClass(entry: ScheduleItem, today = todayYmd()): string {
+  const state = scheduleBarState(entry, today);
+  if (state === 'project') return 'g-bar is-project';
+  if (state === 'task-done') return 'g-bar is-task is-done';
+  if (state === 'task-open') return 'g-bar is-task';
+  if (state === 'done') return 'g-bar is-done';
+  if (state === 'late') return 'g-bar is-late';
   return 'g-bar';
 }
 
@@ -98,13 +145,16 @@ export function itemLabel(entry: ScheduleItem): string {
   return entry.name;
 }
 
-export function itemTitle(entry: ScheduleItem): string {
+export function itemTitle(entry: ScheduleItem, today = todayYmd()): string {
   if (entry.itemKind === 'project') return `Project: ${entry.name} (${entry.progress}%)`;
   if (entry.itemKind === 'task') {
     const priv = entry.privateFor ? ' (Private)' : '';
     return `Task${priv}: ${entry.name} (${entry.progress === 100 ? 'Done' : 'Open'})`;
   }
-  return `${entry.name} (${entry.progress}%)`;
+  const state = scheduleBarState(entry, today);
+  const tag = state === 'done' ? 'Done' : state === 'late' ? 'Late' : `${entry.progress}%`;
+  const groupTag = cleanGroupName(entry.group) ? ` · ${cleanGroupName(entry.group)}` : '';
+  return `${entry.name}${groupTag} (${tag})`;
 }
 
 export const crewNames = (entry: ScheduleEntry, team: Lookups['team']) =>
@@ -128,6 +178,26 @@ export function ScheduleTable({
   const [overId, setOverId] = useState<string | null>(null);
   const editableIds = entries.filter(isEditableEntry).map((e) => e.id);
   const reorderable = Boolean(onReorder || onMove) && editableIds.length > 1;
+  const today = todayYmd();
+
+  const entryById = useMemo(() => new Map(entries.map((e) => [e.id, e] as const)), [entries]);
+  const groupColorByKey = useMemo(() => {
+    const map = new Map<string, Slot>();
+    const byJob = new Map<string, ScheduleItem[]>();
+    for (const item of entries) {
+      const list = byJob.get(item.jobId || '__none__') ?? [];
+      list.push(item);
+      byJob.set(item.jobId || '__none__', list);
+    }
+    for (const [jid, list] of byJob.entries()) {
+      for (const sec of buildJobScheduleSections(list)) {
+        if (sec.grouped && sec.key.startsWith('group:')) {
+          map.set(`${jid}:${sec.name}`, sec.colorSlot);
+        }
+      }
+    }
+    return map;
+  }, [entries]);
 
   return (
     <div className="table-wrap">
@@ -149,6 +219,13 @@ export function ScheduleTable({
             const editIdx = canReorder ? editableIds.indexOf(entry.id) : -1;
             const isDragging = dragId === entry.id;
             const isOver = overId === entry.id && dragId !== null && dragId !== entry.id;
+            const groupName = cleanGroupName(entry.group);
+            const groupSlot = groupName ? groupColorByKey.get(`${entry.jobId || '__none__'}:${groupName}`) : undefined;
+            const state = scheduleBarState(entry, today);
+            const depNames = (entry.dependsOn ?? [])
+              .map((id) => entryById.get(id)?.name)
+              .filter((n): n is string => Boolean(n));
+
             return (
               <tr
                 key={entry.id}
@@ -229,7 +306,23 @@ export function ScheduleTable({
                       <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">Task</span>
                     </Link>
                   ) : (
-                    <button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>{entry.name}</button>
+                    <div className="inline-flex flex-wrap items-center gap-1.5">
+                      <button type="button" className="text-left hover:underline" onClick={() => onEdit(entry)}>
+                        {entry.name}
+                      </button>
+                      {groupName && (
+                        <span className="g-pill-badge">
+                          <span className="g-dot" style={{ background: `var(--c-${groupSlot ?? 'blue'})` }} />
+                          {groupName}
+                        </span>
+                      )}
+                      {depNames.length > 0 && (
+                        <span className="g-pill-badge is-dep" title={`Follows: ${depNames.join(', ')}`}>
+                          <Link2 size={10} /> {depNames.length === 1 ? `After ${depNames[0]}` : `${depNames.length} links`}
+                        </span>
+                      )}
+                      {state === 'late' && <span className="g-pill-badge is-late">Late</span>}
+                    </div>
                   )}
                 </td>
                 {showJob && (
@@ -245,7 +338,13 @@ export function ScheduleTable({
                 <td className="whitespace-nowrap">{entry.end || '—'}</td>
                 <td>{crewNames(entry, team) || 'Unassigned'}</td>
                 <td className="num">
-                  <span className="bar-track j-mini"><span className="bar-fill" style={{ width: `${entry.progress}%`, background: itemBarColor(entry) }} /></span> {entry.progress}%
+                  <span className="bar-track j-mini">
+                    <span
+                      className="bar-fill"
+                      style={{ width: `${entry.progress}%`, background: itemBarColor(entry, today, groupSlot) }}
+                    />
+                  </span>{' '}
+                  {entry.progress}%
                 </td>
               </tr>
             );
@@ -257,25 +356,68 @@ export function ScheduleTable({
   );
 }
 
-export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: ScheduleEntry; onClose: () => void; presetJobId?: string }) {
+export function ScheduleEntryForm({
+  entry,
+  onClose,
+  presetJobId,
+  presetGroup,
+}: {
+  entry?: ScheduleEntry;
+  onClose: () => void;
+  presetJobId?: string;
+  presetGroup?: string;
+}) {
   const { db, update } = useStoreOf<ScheduleDb>();
+  const groupListId = useId();
+  const defaultStart = todayYmd();
   const [jobId, setJobId] = useState(entry?.jobId ?? presetJobId ?? db.jobs[0]?.id ?? '');
   const [name, setName] = useState(entry?.name ?? '');
-  const [start, setStart] = useState(entry?.start ?? '2026-11-30');
-  const [end, setEnd] = useState(entry?.end ?? '2026-12-04');
+  const [group, setGroup] = useState(entry?.group ?? presetGroup ?? '');
+  const [start, setStart] = useState(entry?.start ?? defaultStart);
+  const [end, setEnd] = useState(entry?.end ?? shiftYmd(defaultStart, 4));
   const [progress, setProgress] = useState(String(entry?.progress ?? 0));
   const [crewIds, setCrewIds] = useState(entry?.crewIds ?? []);
+  const [dependsOn, setDependsOn] = useState<string[]>(entry?.dependsOn ?? []);
+
+  const jobEntries = useMemo(
+    () => sortScheduleItems(db.scheduleEntries.filter((e) => e.jobId === jobId)),
+    [db.scheduleEntries, jobId],
+  );
+  const existingGroups = useMemo(() => jobScheduleGroupNames(db.scheduleEntries, jobId), [db.scheduleEntries, jobId]);
+  const selfId = entry?.id ?? '__new__';
+
+  // Other entries on this job that can safely be selected as Finish-to-Start predecessors
+  const predecessorChoices = useMemo(() => {
+    const simulated = jobEntries.map((e) => (e.id === selfId ? { ...e, dependsOn } : e));
+    return jobEntries.filter((candidate) => {
+      if (candidate.id === selfId) return false;
+      if (dependsOn.includes(candidate.id)) return true;
+      return !wouldCreateDependencyCycle(simulated, selfId, candidate.id);
+    });
+  }, [jobEntries, selfId, dependsOn]);
+
+  const handleJobChange = (nextJobId: string) => {
+    setJobId(nextJobId);
+    if (nextJobId !== jobId) {
+      setDependsOn([]);
+    }
+  };
+
   const canSave = !!(name.trim() && start && end && db.jobs.some((job) => job.id === jobId));
   const save = () => {
     if (!canSave) return;
     update((d) => {
+      const id = entry?.id ?? uid('k');
       const sort = entry
         ? entry.jobId === jobId
           ? entry.sort
           : nextScheduleSort(d.scheduleEntries, jobId)
         : nextScheduleSort(d.scheduleEntries, jobId);
+      const cleanedGroup = cleanGroupName(group);
+      const sameJob = d.scheduleEntries.filter((e) => e.jobId === jobId);
+      const validDeps = sanitizeDependencies(sameJob, id, dependsOn);
       const next: ScheduleEntry = {
-        id: entry?.id ?? uid('k'),
+        id,
         jobId,
         name: name.trim(),
         start,
@@ -283,27 +425,112 @@ export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: Sch
         crewIds,
         progress: Math.max(0, Math.min(100, Number(progress) || 0)),
         ...(sort !== undefined ? { sort } : {}),
+        ...(cleanedGroup ? { group: cleanedGroup } : {}),
+        ...(validDeps.length > 0 ? { dependsOn: validDeps } : {}),
       };
+      // If an existing entry moved to a different job, scrub references to it from its old job
+      let list = d.scheduleEntries;
+      if (entry && entry.jobId !== jobId) {
+        list = list.map((item) => {
+          if (!item.dependsOn?.includes(entry.id)) return item;
+          const remaining = item.dependsOn.filter((dep) => dep !== entry.id);
+          const updated = { ...item };
+          if (remaining.length) updated.dependsOn = remaining;
+          else delete updated.dependsOn;
+          return updated;
+        });
+      }
       return {
         ...d,
-        scheduleEntries: entry ? d.scheduleEntries.map((item) => (item.id === entry.id ? next : item)) : [...d.scheduleEntries, next],
+        scheduleEntries: entry ? list.map((item) => (item.id === entry.id ? next : item)) : [...list, next],
       };
     });
     onClose();
   };
+
   return (
     <Modal title={entry ? 'Edit Schedule Entry' : 'New Schedule Entry'} onClose={onClose}>
-      <Field label="Scheduled work"><input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></Field>
-      <Field label="Job">
-        <select value={jobId} onChange={(e) => setJobId(e.target.value)}>
-          {db.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-        </select>
+      <Field label="Scheduled work">
+        <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       </Field>
       <div className="field-row">
-        <Field label="Start"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-        <Field label="Finish"><input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
-        <Field label="% done"><input inputMode="numeric" value={progress} onChange={(e) => setProgress(e.target.value.replace(/\D/g, ''))} /></Field>
+        <Field label="Job">
+          <select value={jobId} onChange={(e) => handleJobChange(e.target.value)}>
+            {db.jobs.map((j) => (
+              <option key={j.id} value={j.id}>
+                {j.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Group / Phase (optional)">
+          <input
+            list={groupListId}
+            value={group}
+            onChange={(e) => setGroup(e.target.value)}
+            placeholder="e.g. Pre-Construction, Rough-In"
+          />
+          <datalist id={groupListId}>
+            {existingGroups.map((g) => (
+              <option key={g} value={g} />
+            ))}
+          </datalist>
+        </Field>
       </div>
+      {existingGroups.length > 0 && (
+        <div className="chips" style={{ marginTop: -6, marginBottom: 8 }}>
+          {existingGroups.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={`chip${cleanGroupName(group) === g ? ' on' : ''}`}
+              onClick={() => setGroup(cleanGroupName(group) === g ? '' : g)}
+            >
+              {g}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="field-row">
+        <Field label="Start">
+          <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+        </Field>
+        <Field label="Finish">
+          <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </Field>
+        <Field label="% done">
+          <input
+            inputMode="numeric"
+            value={progress}
+            onChange={(e) => setProgress(e.target.value.replace(/\D/g, ''))}
+          />
+        </Field>
+      </div>
+      {predecessorChoices.length > 0 && (
+        <fieldset className="field">
+          <legend className="field-label">Follows (Finish-to-Start)</legend>
+          <div className="chips">
+            {predecessorChoices.map((cand) => {
+              const selected = dependsOn.includes(cand.id);
+              return (
+                <button
+                  key={cand.id}
+                  type="button"
+                  className={`chip${selected ? ' on' : ''}`}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    setDependsOn((ids) =>
+                      ids.includes(cand.id) ? ids.filter((id) => id !== cand.id) : [...ids, cand.id],
+                    )
+                  }
+                >
+                  {cand.name}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+      )}
       <fieldset className="field">
         <legend className="field-label">Crew</legend>
         <div className="chips">
@@ -313,7 +540,11 @@ export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: Sch
               type="button"
               className={`chip${crewIds.includes(member.id) ? ' on' : ''}`}
               aria-pressed={crewIds.includes(member.id)}
-              onClick={() => setCrewIds((ids) => ids.includes(member.id) ? ids.filter((id) => id !== member.id) : [...ids, member.id])}
+              onClick={() =>
+                setCrewIds((ids) =>
+                  ids.includes(member.id) ? ids.filter((id) => id !== member.id) : [...ids, member.id],
+                )
+              }
             >
               {member.name}
             </button>
@@ -321,10 +552,25 @@ export function ScheduleEntryForm({ entry, onClose, presetJobId }: { entry?: Sch
         </div>
       </fieldset>
       <div className="row-end">
-        {entry && <button type="button" className="btn danger" onClick={() => { update((d) => ({ ...d, scheduleEntries: d.scheduleEntries.filter((t) => t.id !== entry.id) })); onClose(); }}>Delete</button>}
+        {entry && (
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() => {
+              update((d) => ({ ...d, scheduleEntries: removeScheduleEntry(d.scheduleEntries, entry.id) }));
+              onClose();
+            }}
+          >
+            Delete
+          </button>
+        )}
         <span style={{ flex: 1 }} />
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        <button type="button" className="btn primary" onClick={save} disabled={!canSave}>Save</button>
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button type="button" className="btn primary" onClick={save} disabled={!canSave}>
+          Save
+        </button>
       </div>
     </Modal>
   );
@@ -342,15 +588,24 @@ export default function Schedule() {
   const go = useNavigate();
   // Opens on the Gantt chart; remembers Gantt or List per browser.
   const [view, setView] = useRememberedChoice('bt-schedule-view', ['gantt', 'list'] as const, 'gantt');
+  const [depMode, setDepMode] = useDragDependencyMode();
   const list = view === 'list';
   const setList = (on: boolean) => setView(on ? 'list' : 'gantt');
   const [zoom, setZoom] = useState(25);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<ScheduleEntry | null>(null);
   const [creating, setCreating] = useState(false);
+  const [dragPreview, setDragPreview] = useState<{
+    jobId: string;
+    entryId: string;
+    mode: BarDragMode;
+    deltaDays: number;
+  } | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const layers = useScheduleLayerToggles();
 
   const me = meOf(db);
+  const today = todayYmd();
   const needle = q.trim().toLowerCase();
   const combined: ScheduleItem[] = [
     ...db.scheduleEntries,
@@ -364,12 +619,24 @@ export default function Schedule() {
     if (entry.jobId) {
       const job = L.job.get(entry.jobId);
       if (!job) continue;
-      if (needle && ![job.name, L.customerName(job.id), entry.name, crewNames(entry, L.team), kindWord].some((value) => value.toLowerCase().includes(needle))) continue;
+      if (
+        needle &&
+        ![job.name, L.customerName(job.id), entry.name, entry.group ?? '', crewNames(entry, L.team), kindWord].some((value) =>
+          value.toLowerCase().includes(needle),
+        )
+      )
+        continue;
       const entries = entriesByGroup.get(job.id) ?? [];
       entries.push(entry);
       entriesByGroup.set(job.id, entries);
     } else {
-      if (needle && !['general', 'standalone', entry.name, crewNames(entry, L.team), kindWord].some((value) => value.toLowerCase().includes(needle))) continue;
+      if (
+        needle &&
+        !['general', 'standalone', entry.name, crewNames(entry, L.team), kindWord].some((value) =>
+          value.toLowerCase().includes(needle),
+        )
+      )
+        continue;
       const entries = entriesByGroup.get(STANDALONE_GROUP_ID) ?? [];
       entries.push(entry);
       entriesByGroup.set(STANDALONE_GROUP_ID, entries);
@@ -385,16 +652,31 @@ export default function Schedule() {
     sub: string;
     jobId?: string;
     entries: ScheduleItem[];
+    groupSlots: Map<string, Slot>;
   }
+  const buildGroupSlots = (items: ScheduleItem[]) => {
+    const map = new Map<string, Slot>();
+    for (const sec of buildJobScheduleSections(items)) {
+      if (sec.grouped && sec.key.startsWith('group:')) {
+        map.set(sec.name, sec.colorSlot);
+      }
+    }
+    return map;
+  };
+
   const groups: ScheduleGroup[] = db.jobs
     .filter((job) => entriesByGroup.has(job.id))
-    .map((job) => ({
-      id: job.id,
-      name: job.name,
-      sub: [L.customerName(job.id), job.address].filter(Boolean).join(' / '),
-      jobId: job.id,
-      entries: entriesByGroup.get(job.id)!,
-    }));
+    .map((job) => {
+      const entries = entriesByGroup.get(job.id)!;
+      return {
+        id: job.id,
+        name: job.name,
+        sub: [L.customerName(job.id), job.address].filter(Boolean).join(' / '),
+        jobId: job.id,
+        entries,
+        groupSlots: buildGroupSlots(entries),
+      };
+    });
   const standaloneEntries = entriesByGroup.get(STANDALONE_GROUP_ID);
   if (standaloneEntries?.length) {
     groups.push({
@@ -402,40 +684,89 @@ export default function Schedule() {
       name: 'General / Standalone',
       sub: 'Not linked to a job',
       entries: standaloneEntries,
+      groupSlots: new Map(),
     });
   }
 
+  const dragOverrides = useMemo(() => {
+    if (!dragPreview) return undefined;
+    const jobEntries = db.scheduleEntries.filter((e) => e.jobId === dragPreview.jobId);
+    return computeDragCascade(jobEntries, dragPreview.entryId, dragPreview.mode, dragPreview.deltaDays, depMode);
+  }, [db.scheduleEntries, dragPreview, depMode]);
+
   const allEntries = groups.flatMap((group) => group.entries);
-  const bounds = timelineBounds(allEntries, todayYmd(), 60);
+  const bounds = timelineBounds(allEntries, today, 60);
   const from = bounds.from;
   const days = list ? [] : bounds.days;
   const months = list ? [] : bounds.months;
   const x = (date: string) => ((parseYmd(date) - from) / DAY_MS) * zoom;
-  const w = (a: string, b: string) => ((parseYmd(b) - parseYmd(a)) / DAY_MS + 1) * zoom;
+  const w = (a: string, b: string) => Math.max(zoom, ((parseYmd(b) - parseYmd(a)) / DAY_MS + 1) * zoom);
   const pct = (ts: ScheduleEntry[]) => (ts.length ? Math.round(ts.reduce((s, t) => s + t.progress, 0) / ts.length) : 0);
-  const todayX = x(todayYmd());
+  const todayX = x(today);
   const isOpen = (groupId: string) => open[groupId] ?? mode === 'entries';
-  const updateEntryDates = (entryId: string, start: string, end: string) => {
+
+  const commitDrag = (jobId: string) => (entryId: string, dragMode: BarDragMode, deltaDays: number) => {
     update((d) => ({
       ...d,
-      scheduleEntries: d.scheduleEntries.map((e) => (e.id === entryId ? { ...e, start, end } : e)),
+      scheduleEntries: applyDragCascadeToEntries(d.scheduleEntries, jobId, entryId, dragMode, deltaDays, depMode),
     }));
   };
+
+  // Compute SVG arrow positions & edges for currently expanded rows on the company-wide Gantt
+  const { barPositions, edges, canvasHeight, activeIds } = useMemo(() => {
+    const pos = new Map<string, BarGeometry>();
+    const edgeList: DependencyEdge[] = [];
+    let yCursor = 64; // .g-months (32) + .g-days (32)
+    for (const g of groups) {
+      yCursor += 70; // .g-job-b
+      if (isOpen(g.id)) {
+        for (const t of g.entries) {
+          const dates = dragOverrides?.get(t.id) ?? t;
+          if (hasScheduleDates(dates)) {
+            const left = ((parseYmd(dates.start) - from) / DAY_MS) * zoom;
+            const width = Math.max(zoom, ((parseYmd(dates.end) - parseYmd(dates.start)) / DAY_MS + 1) * zoom);
+            pos.set(t.id, { id: t.id, left, right: left + width, centerY: yCursor + 16 });
+          }
+          for (const pred of t.dependsOn ?? []) {
+            edgeList.push({ fromId: pred, toId: t.id });
+          }
+          yCursor += 32; // .g-task-b
+        }
+      }
+    }
+    const active = new Set<string>();
+    if (dragOverrides) {
+      for (const id of dragOverrides.keys()) active.add(id);
+    } else if (hoveredId) {
+      active.add(hoveredId);
+    }
+    return { barPositions: pos, edges: edgeList, canvasHeight: yCursor, activeIds: active };
+  }, [groups, open, mode, dragOverrides, from, zoom, hoveredId]);
+
   const setExpansion = (next: typeof mode) => {
     setMode(next);
     setOpen({});
     setMenu(false);
   };
-  const calendarDownload = () => downloadIcs('schedule.ics', combined.filter(hasScheduleDates).map((entry) => ({
-    title: [entry.jobId ? L.job.get(entry.jobId)?.name : '', entry.name].filter(Boolean).join(': '), date: entry.start, end: entry.end,
-  })));
+  const calendarDownload = () =>
+    downloadIcs(
+      'schedule.ics',
+      combined.filter(hasScheduleDates).map((entry) => ({
+        title: [entry.jobId ? L.job.get(entry.jobId)?.name : '', entry.name].filter(Boolean).join(': '),
+        date: entry.start,
+        end: entry.end,
+      })),
+    );
   const exportSchedule = () => {
     const selectedGroups = new Set(groups.filter((group) => sel[group.id]).map((group) => group.id));
-    const entries = allEntries.filter((entry) => list || !selectedGroups.size || selectedGroups.has(entry.jobId || STANDALONE_GROUP_ID));
+    const entries = allEntries.filter(
+      (entry) => list || !selectedGroups.size || selectedGroups.has(entry.jobId || STANDALONE_GROUP_ID),
+    );
     downloadCsv('schedule.csv', [
-      ['Job', 'Scheduled work', 'Start', 'Finish', 'Crew', 'Progress (%)'],
+      ['Job', 'Group', 'Scheduled work', 'Start', 'Finish', 'Crew', 'Progress (%)'],
       ...entries.map((entry) => [
         entry.jobId ? (L.job.get(entry.jobId)?.name ?? '') : 'Standalone',
+        cleanGroupName(entry.group),
         entry.name,
         entry.start,
         entry.end,
@@ -451,7 +782,9 @@ export default function Schedule() {
         title="Schedule"
         actions={
           <>
-            <button type="button" className="btn" onClick={() => setCreating(true)}><Plus size={14} /> Schedule Entry</button>
+            <button type="button" className="btn" onClick={() => setCreating(true)}>
+              <Plus size={14} /> Schedule Entry
+            </button>
             <button type="button" className="btn" onClick={calendarDownload}>
               <Calendar size={14} /> Calendar URL
             </button>
@@ -459,45 +792,113 @@ export default function Schedule() {
         }
       />
       <div className="toolbar sched-toolbar">
-        {!list && <div className="menu-wrap">
-          <button type="button" className="btn view-btn wide" onClick={() => setMenu((m) => !m)}>
-            <Eye size={14} /> <span className="grow">{mode === 'timelines' ? 'Project Timelines' : 'Expanded Schedule'}</span> <ChevronDown size={14} />
+        {!list && (
+          <div className="menu-wrap">
+            <button type="button" className="btn view-btn wide" onClick={() => setMenu((m) => !m)}>
+              <Eye size={14} /> <span className="grow">{mode === 'timelines' ? 'Project Timelines' : 'Expanded Schedule'}</span>{' '}
+              <ChevronDown size={14} />
+            </button>
+            {menu && (
+              <div className="dropdown">
+                <button type="button" className={mode === 'timelines' ? 'on' : ''} onClick={() => setExpansion('timelines')}>
+                  Project Timelines
+                </button>
+                <button type="button" className={mode === 'entries' ? 'on' : ''} onClick={() => setExpansion('entries')}>
+                  Expanded Schedule
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {!list && (
+          <button
+            type="button"
+            className="btn icon-only"
+            aria-label={mode === 'entries' ? 'Collapse all jobs' : 'Open all jobs'}
+            onClick={() => setExpansion(mode === 'entries' ? 'timelines' : 'entries')}
+          >
+            <Settings size={14} />
           </button>
-          {menu && (
-            <div className="dropdown">
-              <button type="button" className={mode === 'timelines' ? 'on' : ''} onClick={() => setExpansion('timelines')}>Project Timelines</button>
-              <button type="button" className={mode === 'entries' ? 'on' : ''} onClick={() => setExpansion('entries')}>Expanded Schedule</button>
-            </div>
-          )}
-        </div>}
-        {!list && <button type="button" className="btn icon-only" aria-label={mode === 'entries' ? 'Collapse all jobs' : 'Open all jobs'} onClick={() => setExpansion(mode === 'entries' ? 'timelines' : 'entries')}>
-          <Settings size={14} />
-        </button>}
+        )}
         <div className="menu-wrap">
           <button type="button" className="btn view-btn gantt-btn" onClick={() => setKindMenu((m) => !m)}>
             <ChartNoAxesGantt size={14} /> {list ? 'List' : 'Gantt'} <ChevronDown size={14} />
           </button>
           {kindMenu && (
             <div className="dropdown">
-              <button type="button" className={!list ? 'on' : ''} onClick={() => { setList(false); setKindMenu(false); }}>Gantt</button>
-              <button type="button" className={list ? 'on' : ''} onClick={() => { setList(true); setKindMenu(false); }}>List</button>
+              <button
+                type="button"
+                className={!list ? 'on' : ''}
+                onClick={() => {
+                  setList(false);
+                  setKindMenu(false);
+                }}
+              >
+                Gantt
+              </button>
+              <button
+                type="button"
+                className={list ? 'on' : ''}
+                onClick={() => {
+                  setList(true);
+                  setKindMenu(false);
+                }}
+              >
+                List
+              </button>
             </div>
           )}
         </div>
+        {!list && <DragDependencySwitch mode={depMode} onChange={setDepMode} />}
         <ScheduleLayerToggles {...layers} />
         <label className="search-box tb-wide">
           <Search size={16} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search schedule" />
         </label>
-        <select className="btn min-w-0 max-w-40" aria-label="Filter by crew member" value={crewId} onChange={(e) => setCrewId(e.target.value)}>
+        <select
+          className="btn min-w-0 max-w-40"
+          aria-label="Filter by crew member"
+          value={crewId}
+          onChange={(e) => setCrewId(e.target.value)}
+        >
           <option value="">All crew</option>
-          {db.team.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+          {db.team.map((member) => (
+            <option key={member.id} value={member.id}>
+              {member.name}
+            </option>
+          ))}
         </select>
-        <button type="button" className="btn icon-only tb-wide" aria-label="Full screen" title="Full screen" onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}><Maximize size={14} /></button>
-        {!list && <div className="btn-group tb-wide">
-          <button type="button" className="btn icon-only" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom((z) => Math.max(8, z - 6))}><ZoomOut size={14} /></button>
-          <button type="button" className="btn icon-only" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom((z) => Math.min(60, z + 6))}><ZoomIn size={14} /></button>
-        </div>}
+        <button
+          type="button"
+          className="btn icon-only tb-wide"
+          aria-label="Full screen"
+          title="Full screen"
+          onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}
+        >
+          <Maximize size={14} />
+        </button>
+        {!list && (
+          <div className="btn-group tb-wide">
+            <button
+              type="button"
+              className="btn icon-only"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={() => setZoom((z) => Math.max(8, z - 6))}
+            >
+              <ZoomOut size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn icon-only"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={() => setZoom((z) => Math.min(60, z + 6))}
+            >
+              <ZoomIn size={14} />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className="btn icon-only tb-wide"
@@ -509,162 +910,258 @@ export default function Schedule() {
         </button>
         <EditTools
           onDownload={calendarDownload}
-          extra={list ? undefined : [{ label: 'Zoom in', run: () => setZoom((z) => Math.min(60, z + 6)) }, { label: 'Zoom out', run: () => setZoom((z) => Math.max(8, z - 6)) }]}
+          extra={
+            list
+              ? undefined
+              : [
+                  { label: 'Zoom in', run: () => setZoom((z) => Math.min(60, z + 6)) },
+                  { label: 'Zoom out', run: () => setZoom((z) => Math.max(8, z - 6)) },
+                ]
+          }
         />
       </div>
 
-      {list ? <ScheduleTable entries={allEntries} showJob onEdit={setEditing} /> : groups.length === 0 ? (
+      {list ? (
+        <ScheduleTable entries={allEntries} showJob onEdit={setEditing} />
+      ) : groups.length === 0 ? (
         <div className="wt-empty">No schedule entries found.</div>
       ) : (
-      <div className="gantt">
-        <div className="g-left">
-          <div className="g-row g-headrow">
-            <span className="g-cb"><SquarePen size={12} /></span>
-            <span className="g-name">NAME</span>
-            <span className="g-pct">%</span>
-            <span className="g-done"><Check size={12} /></span>
-          </div>
-          <div className="g-row g-overall">
-            <span className="g-cb">
-              <input type="checkbox" aria-label="Select all jobs" checked={groups.length > 0 && groups.every((g) => sel[g.id])} onChange={(e) => setSel(Object.fromEntries(groups.map((g) => [g.id, e.target.checked])))} />
-            </span>
-            <span className="g-name bold">Overall</span>
-            <span className="g-pct">{pct(allEntries)}%</span>
-            <span className="g-done"><Square size={12} /></span>
-          </div>
-          {groups.map((g) => {
-            const ts = g.entries;
-            const editable = ts.filter((entry) => !entry.itemKind || entry.itemKind === 'entry');
-            const expanded = isOpen(g.id);
-            return (
-              <div key={g.id}>
-                <div className="g-row g-job">
-                  <span className="g-cb">
-                    <input type="checkbox" aria-label={`Select ${g.name}`} checked={!!sel[g.id]} onChange={(e) => setSel((x) => ({ ...x, [g.id]: e.target.checked }))} />
-                  </span>
-                  <button type="button" className="g-exp" aria-label="Schedule entries" aria-expanded={expanded} onClick={() => setOpen((o) => ({ ...o, [g.id]: !expanded }))}>
-                    {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  </button>
-                  <span className="g-name">
-                    <b>{g.name}</b>
-                    {g.sub && <span className="g-sub">{g.sub}</span>}
-                  </span>
-                  <span className="g-tools">
-                    {g.jobId && <button type="button" title="Open job" aria-label="Open job" onClick={() => go(jobHref(g.jobId!))}><Link2 size={12} /></button>}
-                    <button type="button" title="Show schedule entries" aria-label="Show schedule entries" onClick={() => setOpen((o) => ({ ...o, [g.id]: true }))}><Maximize2 size={12} /></button>
-                    <button type="button" title="Hide schedule entries" aria-label="Hide schedule entries" onClick={() => setOpen((o) => ({ ...o, [g.id]: false }))}><Minimize2 size={12} /></button>
-                  </span>
-                  <span className="g-pct">{pct(ts)}%</span>
-                  <span className="g-done">
-                    <input
-                      type="checkbox"
-                      aria-label="Mark visible schedule entries complete"
-                      disabled={editable.length === 0}
-                      checked={editable.length > 0 && editable.every((t) => t.progress === 100)}
-                      onChange={(e) => {
-                        const ids = new Set(editable.map((entry) => entry.id));
-                        const progress = e.target.checked ? 100 : 0;
-                        update((d) => ({ ...d, scheduleEntries: d.scheduleEntries.map((entry) => ids.has(entry.id) ? { ...entry, progress } : entry) }));
-                      }}
-                    />
-                  </span>
-                </div>
-                {expanded &&
-                  ts.map((t) => (
-                    <div className="g-row g-task" key={t.id}>
-                      <span className="g-cb" />
-                      <button
-                        type="button"
-                        className="g-name task text-left"
-                        onClick={() => (t.href ? go(t.href) : setEditing(t))}
-                        title={
-                          t.itemKind === 'project'
-                            ? `Project · ${crewNames(t, L.team) || 'Unassigned'}`
-                            : t.itemKind === 'task'
-                              ? `Task${t.privateFor ? ' (Private)' : ''} · ${crewNames(t, L.team) || 'Unassigned'}`
-                              : crewNames(t, L.team) || 'Unassigned'
-                        }
-                      >
-                        {t.itemKind === 'project' ? (
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <FolderKanban size={12} className="shrink-0 text-muted-foreground" />
-                            <span className="truncate">{t.name}</span>
-                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">Project</span>
-                          </span>
-                        ) : t.itemKind === 'task' ? (
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <SquareCheck size={12} className="shrink-0 text-muted-foreground" />
-                            {t.privateFor && <Lock size={11} className="shrink-0 text-muted-foreground" aria-label="Private task" />}
-                            <span className="truncate">{t.name}</span>
-                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">Task</span>
-                          </span>
-                        ) : (
-                          t.name
-                        )}
-                      </button>
-                      <span className="g-pct">{t.progress}%</span>
-                      <span className="g-done">{t.progress === 100 ? <Check size={12} /> : null}</span>
-                    </div>
-                  ))}
-              </div>
-            );
-          })}
-        </div>
-        <div className="g-right">
-          <div className="g-canvas" style={{ width: days.length * zoom }}>
-            <div className="g-months">
-              {months.map((m) => (
-                <span key={m.label} style={{ width: m.count * zoom }}>{m.label}</span>
-              ))}
+        <div className="gantt">
+          <div className="g-left">
+            <div className="g-row g-headrow">
+              <span className="g-cb">
+                <SquarePen size={12} />
+              </span>
+              <span className="g-name">NAME</span>
+              <span className="g-pct">%</span>
+              <span className="g-done">
+                <Check size={12} />
+              </span>
             </div>
-            <div className="g-days">
-              {days.map((d) => (
-                <span key={d.getTime()} style={{ width: zoom }} className={d.getUTCDay() === 0 ? 'week' : ''}>
-                  <b>{zoom >= 18 ? d.getUTCDate() : ''}</b>
-                  {zoom >= 18 ? 'SMTWTFS'[d.getUTCDay()] : ''}
-                </span>
-              ))}
-            </div>
-            <div className="g-lines">
-              {days.map((d, i) => (
-                <span key={i} style={{ left: i * zoom }} className={d.getUTCDay() === 0 ? 'week' : ''} />
-              ))}
-              {todayX >= 0 && todayX < days.length * zoom && <span className="g-today" style={{ left: todayX }} />}
+            <div className="g-row g-overall">
+              <span className="g-cb">
+                <input
+                  type="checkbox"
+                  aria-label="Select all jobs"
+                  checked={groups.length > 0 && groups.every((g) => sel[g.id])}
+                  onChange={(e) => setSel(Object.fromEntries(groups.map((g) => [g.id, e.target.checked])))}
+                />
+              </span>
+              <span className="g-name bold">Overall</span>
+              <span className="g-pct">{pct(allEntries)}%</span>
+              <span className="g-done">
+                <Square size={12} />
+              </span>
             </div>
             {groups.map((g) => {
               const ts = g.entries;
-              const scheduled = ts.filter(hasScheduleDates);
-              const s = scheduled.reduce((min, t) => (!min || t.start < min ? t.start : min), '');
-              const e = scheduled.reduce((max, t) => (!max || t.end > max ? t.end : max), '');
+              const editable = ts.filter((entry) => !entry.itemKind || entry.itemKind === 'entry');
+              const expanded = isOpen(g.id);
               return (
                 <div key={g.id}>
-                  <div className="g-brow g-job-b">
-                    {s && <span className="g-jobbar" style={{ left: x(s), width: w(s, e) }} title={g.name} />}
+                  <div className="g-row g-job">
+                    <span className="g-cb">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${g.name}`}
+                        checked={!!sel[g.id]}
+                        onChange={(e) => setSel((x) => ({ ...x, [g.id]: e.target.checked }))}
+                      />
+                    </span>
+                    <button
+                      type="button"
+                      className="g-exp"
+                      aria-label="Schedule entries"
+                      aria-expanded={expanded}
+                      onClick={() => setOpen((o) => ({ ...o, [g.id]: !expanded }))}
+                    >
+                      {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </button>
+                    <span className="g-name">
+                      <b>{g.name}</b>
+                      {g.sub && <span className="g-sub">{g.sub}</span>}
+                    </span>
+                    <span className="g-tools">
+                      {g.jobId && (
+                        <button type="button" title="Open job" aria-label="Open job" onClick={() => go(jobHref(g.jobId!))}>
+                          <Link2 size={12} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="Show schedule entries"
+                        aria-label="Show schedule entries"
+                        onClick={() => setOpen((o) => ({ ...o, [g.id]: true }))}
+                      >
+                        <Maximize2 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Hide schedule entries"
+                        aria-label="Hide schedule entries"
+                        onClick={() => setOpen((o) => ({ ...o, [g.id]: false }))}
+                      >
+                        <Minimize2 size={12} />
+                      </button>
+                    </span>
+                    <span className="g-pct">{pct(ts)}%</span>
+                    <span className="g-done">
+                      <input
+                        type="checkbox"
+                        aria-label="Mark visible schedule entries complete"
+                        disabled={editable.length === 0}
+                        checked={editable.length > 0 && editable.every((t) => t.progress === 100)}
+                        onChange={(e) => {
+                          const ids = new Set(editable.map((entry) => entry.id));
+                          const progress = e.target.checked ? 100 : 0;
+                          update((d) => ({
+                            ...d,
+                            scheduleEntries: d.scheduleEntries.map((entry) => (ids.has(entry.id) ? { ...entry, progress } : entry)),
+                          }));
+                        }}
+                      />
+                    </span>
                   </div>
-                  {isOpen(g.id) &&
-                    ts.map((t) => (
-                      <div className="g-brow g-task-b" key={t.id}>
-                        {hasScheduleDates(t) && (
-                          <GanttBar
-                            entry={t}
-                            from={from}
-                            zoom={zoom}
-                            className={itemGanttClass(t)}
-                            label={itemLabel(t)}
-                            title={itemTitle(t)}
-                            editable={isEditableEntry(t)}
+                  {expanded &&
+                    ts.map((t) => {
+                      const groupSlot = g.groupSlots.get(cleanGroupName(t.group));
+                      const colorSlot = scheduleBarColorSlot(t, today, groupSlot);
+                      return (
+                        <div className="g-row g-task" key={t.id}>
+                          <span className="g-cb" />
+                          <button
+                            type="button"
+                            className="g-name task text-left"
                             onClick={() => (t.href ? go(t.href) : setEditing(t))}
-                            onDatesChange={updateEntryDates}
-                          />
-                        )}
-                      </div>
-                    ))}
+                            title={
+                              t.itemKind === 'project'
+                                ? `Project · ${crewNames(t, L.team) || 'Unassigned'}`
+                                : t.itemKind === 'task'
+                                  ? `Task${t.privateFor ? ' (Private)' : ''} · ${crewNames(t, L.team) || 'Unassigned'}`
+                                  : `${itemTitle(t, today)} · ${crewNames(t, L.team) || 'Unassigned'}`
+                            }
+                          >
+                            {t.itemKind === 'project' ? (
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <FolderKanban size={12} className="shrink-0 text-muted-foreground" />
+                                <span className="truncate">{t.name}</span>
+                                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  Project
+                                </span>
+                              </span>
+                            ) : t.itemKind === 'task' ? (
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <SquareCheck size={12} className="shrink-0 text-muted-foreground" />
+                                {t.privateFor && <Lock size={11} className="shrink-0 text-muted-foreground" aria-label="Private task" />}
+                                <span className="truncate">{t.name}</span>
+                                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                  Task
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <span className="g-dot shrink-0" style={{ background: `var(--c-${colorSlot})` }} />
+                                <span className="truncate">{t.name}</span>
+                                {t.dependsOn && t.dependsOn.length > 0 && (
+                                  <Link2 size={10} className="shrink-0 text-muted-foreground" aria-label="Has dependencies" />
+                                )}
+                              </span>
+                            )}
+                          </button>
+                          <span className="g-pct">{t.progress}%</span>
+                          <span className="g-done">{t.progress === 100 ? <Check size={12} /> : null}</span>
+                        </div>
+                      );
+                    })}
                 </div>
               );
             })}
           </div>
+          <div className="g-right">
+            <div className="g-canvas" style={{ width: days.length * zoom }}>
+              <div className="g-months">
+                {months.map((m) => (
+                  <span key={m.label} style={{ width: m.count * zoom }}>
+                    {m.label}
+                  </span>
+                ))}
+              </div>
+              <div className="g-days">
+                {days.map((d) => (
+                  <span key={d.getTime()} style={{ width: zoom }} className={d.getUTCDay() === 0 ? 'week' : ''}>
+                    <b>{zoom >= 18 ? d.getUTCDate() : ''}</b>
+                    {zoom >= 18 ? 'SMTWTFS'[d.getUTCDay()] : ''}
+                  </span>
+                ))}
+              </div>
+              <div className="g-lines">
+                {days.map((d, i) => (
+                  <span key={i} style={{ left: i * zoom }} className={d.getUTCDay() === 0 ? 'week' : ''} />
+                ))}
+                {todayX >= 0 && todayX < days.length * zoom && <span className="g-today" style={{ left: todayX }} />}
+              </div>
+              <DependencyArrowsSvg
+                edges={edges}
+                positions={barPositions}
+                width={days.length * zoom}
+                height={canvasHeight}
+                depMode={depMode}
+                activeIds={activeIds}
+                markerPrefix="sched"
+              />
+              {groups.map((g) => {
+                const ts = g.entries;
+                const scheduled = ts
+                  .map((t) => dragOverrides?.get(t.id) ?? t)
+                  .filter(hasScheduleDates);
+                const s = scheduled.reduce((min, t) => (!min || t.start < min ? t.start : min), '');
+                const e = scheduled.reduce((max, t) => (!max || t.end > max ? t.end : max), '');
+                return (
+                  <div key={g.id}>
+                    <div className="g-brow g-job-b">
+                      {s && <span className="g-jobbar" style={{ left: x(s), width: w(s, e) }} title={g.name} />}
+                    </div>
+                    {isOpen(g.id) &&
+                      ts.map((t) => {
+                        const groupSlot = g.groupSlots.get(cleanGroupName(t.group));
+                        const colorSlot = scheduleBarColorSlot(t, today, groupSlot);
+                        const override = dragOverrides?.get(t.id);
+                        return (
+                          <div className="g-brow g-task-b" key={t.id}>
+                            {hasScheduleDates(t) && (
+                              <GanttBar
+                                entry={t}
+                                from={from}
+                                zoom={zoom}
+                                className={itemGanttClass(t, today)}
+                                colorSlot={colorSlot}
+                                label={itemLabel(t)}
+                                title={itemTitle(t, today)}
+                                editable={isEditableEntry(t) && Boolean(g.jobId)}
+                                overrideDates={override}
+                                isCascading={Boolean(override && dragPreview?.entryId !== t.id)}
+                                isLinkedHighlight={Boolean(hoveredId && hoveredId !== t.id && activeIds.has(t.id))}
+                                onClick={() => (t.href ? go(t.href) : setEditing(t))}
+                                onDragPreview={
+                                  g.jobId
+                                    ? (entryId, dragMode, deltaDays) =>
+                                        setDragPreview({ jobId: g.jobId!, entryId, mode: dragMode, deltaDays })
+                                    : undefined
+                                }
+                                onDragCommit={g.jobId ? commitDrag(g.jobId) : undefined}
+                                onDragEnd={() => setDragPreview(null)}
+                                onHoverChange={setHoveredId}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </div>
       )}
       {creating && <ScheduleEntryForm onClose={() => setCreating(false)} />}
       {editing && <ScheduleEntryForm entry={editing} onClose={() => setEditing(null)} />}
