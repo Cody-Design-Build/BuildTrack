@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { StatusCorner } from './StatusCorner';
 import { DemoNotice } from './DemoNotice';
+import { UndoToast } from './UndoToast';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2, Settings, LogOut, PanelLeftClose, PanelLeftOpen, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
@@ -322,6 +323,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <main className="main flex-1 pb-[var(--tabs-h)] sm:pb-0">{children}</main>
       </div>
       <BottomTabs />
+      <UndoToast />
       <DemoNotice />
     </div>
   );

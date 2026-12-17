@@ -1,9 +1,9 @@
 // Shared UI helpers for Gantt Finish-to-Start dependencies:
 // - Labeled 3-way global drag mode switch (Free / Push / Shift), remembered per browser
 // - Drag-to-link pointer state machine (`useChartLinkDrag`) with live validation & snap preview
-// - SVG orthogonal connector arrows + live drag-to-link rubber-band preview
+// - Selectable & deletable SVG orthogonal connector arrows + floating Remove link popover
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { ArrowRightToLine, Link2, Unlink } from 'lucide-react';
+import { ArrowRightToLine, Link2, Trash2, Unlink } from 'lucide-react';
 import { useRememberedChoice } from '../../components/DocLayout';
 import type { BarLinkVisualState } from './GanttBar';
 import {
@@ -74,6 +74,10 @@ export interface BarGeometry {
 export interface DependencyEdge {
   fromId: string;
   toId: string;
+}
+
+export function sameEdge(a: DependencyEdge | null | undefined, b: DependencyEdge | null | undefined): boolean {
+  return Boolean(a && b && a.fromId === b.fromId && a.toId === b.toId);
 }
 
 export interface LinkDragState {
@@ -212,7 +216,7 @@ export function useChartLinkDrag({
   return { linkDrag, startLinkDrag, linkStateFor };
 }
 
-function buildConnectorPath(from: BarGeometry, to: BarGeometry): string {
+function buildConnectorGeometry(from: BarGeometry, to: BarGeometry): { d: string; midX: number; midY: number } {
   const x1 = from.right;
   const y1 = from.centerY;
   const x2 = to.left - 3;
@@ -221,13 +225,21 @@ function buildConnectorPath(from: BarGeometry, to: BarGeometry): string {
 
   if (x2 >= x1 + stub + 4) {
     const midX = x1 + Math.min(10, (x2 - x1) / 2);
-    return `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+    return {
+      d: `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`,
+      midX: (midX + x2) / 2,
+      midY: y2,
+    };
   }
 
   const exitX = x1 + stub;
   const entryX = x2 - stub;
   const midY = y1 === y2 ? y1 + 14 : (y1 + y2) / 2;
-  return `M ${x1} ${y1} H ${exitX} V ${midY} H ${entryX} V ${y2} H ${x2}`;
+  return {
+    d: `M ${x1} ${y1} H ${exitX} V ${midY} H ${entryX} V ${y2} H ${x2}`,
+    midX: (exitX + entryX) / 2,
+    midY,
+  };
 }
 
 export function LinkDragHint({
@@ -283,6 +295,78 @@ export function LinkDragHint({
   );
 }
 
+/** Floating action pill for a selected dependency arrow, with click-to-remove and Delete/Backspace/Escape keys. */
+export function SelectedEdgePopover({
+  edge,
+  positions,
+  entryNameById,
+  onRemove,
+  onClear,
+}: {
+  edge: DependencyEdge | null;
+  positions: ReadonlyMap<string, BarGeometry>;
+  entryNameById: ReadonlyMap<string, string>;
+  onRemove: (edge: DependencyEdge) => void;
+  onClear: () => void;
+}) {
+  useEffect(() => {
+    if (!edge) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [role="dialog"]')) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        onRemove(edge);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClear();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest?.('.g-edge-pop') || target?.closest?.('.g-dep-hit')) return;
+      onClear();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [edge, onRemove, onClear]);
+
+  if (!edge) return null;
+  const from = positions.get(edge.fromId);
+  const to = positions.get(edge.toId);
+  if (!from || !to) return null;
+
+  const { midX, midY } = buildConnectorGeometry(from, to);
+  const fromName = entryNameById.get(edge.fromId) ?? 'Predecessor';
+  const toName = entryNameById.get(edge.toId) ?? 'Successor';
+
+  return (
+    <div
+      className="g-edge-pop"
+      style={{ left: Math.max(80, midX), top: Math.max(68, midY - 34) }}
+      role="toolbar"
+      aria-label={`Selected link: ${toName} follows ${fromName}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <span className="g-edge-pop-label" title={`${toName} follows ${fromName}`}>
+        {fromName} → {toName}
+      </span>
+      <button
+        type="button"
+        className="g-edge-pop-del"
+        title="Remove link (Delete or Backspace)"
+        aria-label={`Remove link from ${fromName} to ${toName}`}
+        onClick={() => onRemove(edge)}
+      >
+        <Trash2 size={12} /> Remove
+      </button>
+    </div>
+  );
+}
+
 export function DependencyArrowsSvg({
   edges,
   positions,
@@ -290,6 +374,9 @@ export function DependencyArrowsSvg({
   height,
   depMode,
   activeIds,
+  selectedEdge,
+  onSelectEdge,
+  entryNameById,
   linkDrag,
   markerPrefix,
 }: {
@@ -299,6 +386,9 @@ export function DependencyArrowsSvg({
   height: number;
   depMode: DragDependencyMode;
   activeIds?: ReadonlySet<string>;
+  selectedEdge?: DependencyEdge | null;
+  onSelectEdge?: (edge: DependencyEdge) => void;
+  entryNameById?: ReadonlyMap<string, string>;
   linkDrag?: LinkDragState | null;
   markerPrefix: string;
 }) {
@@ -323,7 +413,7 @@ export function DependencyArrowsSvg({
     if (targetGeom && linkDrag.verdict?.ok) {
       const [fromGeom, toGeom] =
         linkDrag.sourceSide === 'end' ? [sourceGeom, targetGeom] : [targetGeom, sourceGeom];
-      previewPath = buildConnectorPath(fromGeom, toGeom);
+      previewPath = buildConnectorGeometry(fromGeom, toGeom).d;
     } else {
       const endX = linkDrag.pointerX;
       const endY = linkDrag.pointerY;
@@ -341,7 +431,6 @@ export function DependencyArrowsSvg({
       width={width}
       height={height}
       viewBox={`0 0 ${width} ${height}`}
-      aria-hidden="true"
     >
       <defs>
         <marker
@@ -392,21 +481,43 @@ export function DependencyArrowsSvg({
       {visibleEdges.map((edge) => {
         const from = positions.get(edge.fromId)!;
         const to = positions.get(edge.toId)!;
-        const isActive = Boolean(activeIds && (activeIds.has(edge.fromId) || activeIds.has(edge.toId)));
+        const { d } = buildConnectorGeometry(from, to);
+        const isSelected = sameEdge(selectedEdge, edge);
+        const isActive = isSelected || Boolean(activeIds && (activeIds.has(edge.fromId) || activeIds.has(edge.toId)));
         const markerUrl = isActive
           ? `url(#${activeMarkerId})`
           : depMode === 'free'
             ? `url(#${freeMarkerId})`
             : `url(#${normalMarkerId})`;
+        const fromName = entryNameById?.get(edge.fromId) ?? edge.fromId;
+        const toName = entryNameById?.get(edge.toId) ?? edge.toId;
         return (
-          <path
-            key={`${edge.fromId}->${edge.toId}`}
-            d={buildConnectorPath(from, to)}
-            className={`g-dep-path${depMode === 'free' ? ' is-free' : ''}${isActive ? ' is-active' : ''}`}
-            markerEnd={markerUrl}
-            data-dep-from={edge.fromId}
-            data-dep-to={edge.toId}
-          />
+          <g key={`${edge.fromId}->${edge.toId}`} className={`g-dep-group${isSelected ? ' is-selected' : ''}`}>
+            {onSelectEdge && (
+              <path
+                d={d}
+                className="g-dep-hit"
+                role="button"
+                tabIndex={-1}
+                aria-label={`Select link: ${toName} follows ${fromName}`}
+                data-dep-hit-from={edge.fromId}
+                data-dep-hit-to={edge.toId}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectEdge(edge);
+                }}
+              >
+                <title>{`${fromName} → ${toName} (click to select or remove)`}</title>
+              </path>
+            )}
+            <path
+              d={d}
+              className={`g-dep-path${depMode === 'free' ? ' is-free' : ''}${isActive ? ' is-active' : ''}${isSelected ? ' is-selected' : ''}`}
+              markerEnd={markerUrl}
+              data-dep-from={edge.fromId}
+              data-dep-to={edge.toId}
+            />
+          </g>
         );
       })}
       {previewPath && (

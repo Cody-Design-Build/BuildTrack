@@ -39,7 +39,7 @@ export function TaskForm({
   presetPartyId,
   presetJobId,
   presetProjectId,
-  presentation,
+  presentation = 'sheet',
   onSaved,
 }: TaskFormProps) {
   const { db, update } = useStoreOf<TasksDb>();

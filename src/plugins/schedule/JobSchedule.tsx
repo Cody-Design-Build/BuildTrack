@@ -19,7 +19,9 @@ import {
   List,
   Lock,
   Plus,
+  Redo2,
   SquareCheck,
+  Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -33,6 +35,8 @@ import {
   DependencyArrowsSvg,
   DragDependencySwitch,
   LinkDragHint,
+  SelectedEdgePopover,
+  sameEdge,
   useChartLinkDrag,
   useDragDependencyMode,
   type BarGeometry,
@@ -49,6 +53,7 @@ import {
   isEditableEntry,
   moveScheduleEntryBy,
   parseYmd,
+  removeScheduleDependency,
   reorderScheduleEntries,
   scheduleBarColorSlot,
   sortScheduleItems,
@@ -110,6 +115,7 @@ function JobGantt({
   onAddInGroup,
   onDragCommit,
   onLinkCommit,
+  onRemoveEdge,
   onToggleDone,
   onReorder,
   onMove,
@@ -126,6 +132,7 @@ function JobGantt({
   onAddInGroup: (groupName: string) => void;
   onDragCommit: (entryId: string, mode: BarDragMode, deltaDays: number) => void;
   onLinkCommit: (predecessorId: string, successorId: string) => void;
+  onRemoveEdge: (edge: DependencyEdge) => void;
   onToggleDone: (entry: ScheduleEntry) => void;
   onReorder: (fromId: string, toId: string) => void;
   onMove: (entryId: string, delta: -1 | 1) => void;
@@ -142,6 +149,7 @@ function JobGantt({
     deltaDays: number;
   } | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<DependencyEdge | null>(null);
 
   const today = todayYmd();
   const editableEntries = useMemo(() => entries.filter(isEditableEntry), [entries]);
@@ -459,8 +467,21 @@ function JobGantt({
             height={canvasHeight}
             depMode={depMode}
             activeIds={activeIds}
+            selectedEdge={selectedEdge}
+            onSelectEdge={(edge) => setSelectedEdge((cur) => (sameEdge(cur, edge) ? null : edge))}
+            entryNameById={entryNameById}
             linkDrag={linkDrag}
             markerPrefix={`job-${jobId}`}
+          />
+          <SelectedEdgePopover
+            edge={selectedEdge && edges.some((e) => sameEdge(e, selectedEdge)) ? selectedEdge : null}
+            positions={barPositions}
+            entryNameById={entryNameById}
+            onRemove={(edge) => {
+              onRemoveEdge(edge);
+              setSelectedEdge(null);
+            }}
+            onClear={() => setSelectedEdge(null)}
           />
           <LinkDragHint linkDrag={linkDrag} entryNameById={entryNameById} />
 
@@ -543,7 +564,7 @@ function JobGantt({
 }
 
 export function JobSchedule({ job }: { job: Job }) {
-  const { db, update } = useStoreOf<ScheduleDb>();
+  const { db, update, undo, redo, canUndo, canRedo, undoLabel, redoLabel } = useStoreOf<ScheduleDb>();
   const [editing, setEditing] = useState<ScheduleEntry | { mode: 'new'; group?: string } | null>(null);
   const [view, setView] = useRememberedChoice('bt-job-schedule-view', VIEWS, 'gantt');
   const [depMode, setDepMode] = useDragDependencyMode();
@@ -582,42 +603,85 @@ export function JobSchedule({ job }: { job: Job }) {
   };
 
   const handleDragCommit = (entryId: string, mode: BarDragMode, deltaDays: number) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: applyDragCascadeToEntries(d.scheduleEntries, job.id, entryId, mode, deltaDays, depMode),
-    }));
+    const entry = db.scheduleEntries.find((e) => e.id === entryId);
+    const jobOnly = db.scheduleEntries.filter((e) => e.jobId === job.id);
+    const cascaded = computeDragCascade(jobOnly, entryId, mode, deltaDays, depMode);
+    const linkedCount = Math.max(0, cascaded.size - 1);
+    const verb = mode === 'move' ? 'Moved' : 'Resized';
+    const deltaTag = deltaDays > 0 ? `+${deltaDays}d` : `${deltaDays}d`;
+    const suffix = linkedCount > 0 ? ` (+${linkedCount} linked)` : '';
+    const label = `${verb} ${entry?.name ?? 'schedule entry'} (${deltaTag})${suffix}`;
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: applyDragCascadeToEntries(d.scheduleEntries, job.id, entryId, mode, deltaDays, depMode),
+      }),
+      { label, toast: true },
+    );
   };
 
   const handleLinkCommit = (predecessorId: string, successorId: string) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
-    }));
+    const pred = db.scheduleEntries.find((e) => e.id === predecessorId);
+    const succ = db.scheduleEntries.find((e) => e.id === successorId);
+    const label = `Linked ${succ?.name ?? 'entry'} after ${pred?.name ?? 'entry'}`;
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
+      }),
+      { label, toast: true },
+    );
+  };
+
+  const handleRemoveEdge = (edge: DependencyEdge) => {
+    const pred = db.scheduleEntries.find((e) => e.id === edge.fromId);
+    const succ = db.scheduleEntries.find((e) => e.id === edge.toId);
+    const label = `Removed link: ${succ?.name ?? 'entry'} after ${pred?.name ?? 'entry'}`;
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: removeScheduleDependency(d.scheduleEntries, edge.fromId, edge.toId),
+      }),
+      { label, toast: true },
+    );
   };
 
   const toggleDone = (entry: ScheduleEntry) => {
     const progress = entry.progress === 100 ? 0 : 100;
-    update((d) => ({
-      ...d,
-      scheduleEntries: d.scheduleEntries.map((e) => (e.id === entry.id ? { ...e, progress } : e)),
-    }));
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: d.scheduleEntries.map((e) => (e.id === entry.id ? { ...e, progress } : e)),
+      }),
+      { label: progress === 100 ? `Marked ${entry.name} complete` : `Reopened ${entry.name}`, toast: true },
+    );
   };
 
   const handleReorder = (fromId: string, toId: string) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: reorderScheduleEntries(d.scheduleEntries, job.id, fromId, toId),
-    }));
+    const moved = db.scheduleEntries.find((e) => e.id === fromId);
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: reorderScheduleEntries(d.scheduleEntries, job.id, fromId, toId),
+      }),
+      { label: `Reordered ${moved?.name ?? 'schedule'}`, toast: true },
+    );
   };
 
   const handleMove = (entryId: string, delta: -1 | 1) => {
-    update((d) => ({
-      ...d,
-      scheduleEntries: moveScheduleEntryBy(d.scheduleEntries, job.id, entryId, delta),
-    }));
+    const moved = db.scheduleEntries.find((e) => e.id === entryId);
+    update(
+      (d) => ({
+        ...d,
+        scheduleEntries: moveScheduleEntryBy(d.scheduleEntries, job.id, entryId, delta),
+      }),
+      { label: `Reordered ${moved?.name ?? 'schedule'}`, toast: true },
+    );
   };
 
   const hasAnyGroupedName = entries.some((e) => isEditableEntry(e) && cleanGroupName(e.group) !== '');
+  const undoTitle = undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)';
+  const redoTitle = redoLabel ? `Redo: ${redoLabel} (Ctrl+Shift+Z)` : 'Redo (Ctrl+Shift+Z)';
 
   return (
     <div className="flex flex-col gap-3">
@@ -662,6 +726,28 @@ export function JobSchedule({ job }: { job: Job }) {
         )}
 
         <div className="sched-utils">
+          <div className="btn-group sched-undo-group" role="group" aria-label="Undo and redo">
+            <button
+              type="button"
+              className="btn icon-only"
+              aria-label="Undo"
+              title={undoTitle}
+              disabled={!canUndo}
+              onClick={undo}
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn icon-only"
+              aria-label="Redo"
+              title={redoTitle}
+              disabled={!canRedo}
+              onClick={redo}
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
           {view === 'gantt' && hasAnyGroupedName && (
             <button
               type="button"
@@ -715,6 +801,7 @@ export function JobSchedule({ job }: { job: Job }) {
           onAddInGroup={(groupName) => setEditing({ mode: 'new', group: groupName })}
           onDragCommit={handleDragCommit}
           onLinkCommit={handleLinkCommit}
+          onRemoveEdge={handleRemoveEdge}
           onToggleDone={toggleDone}
           onReorder={handleReorder}
           onMove={handleMove}
