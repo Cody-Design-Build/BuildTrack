@@ -224,6 +224,167 @@ svg {
   min-width: 160px;
 }
 
+/* Purpose-grouped schedule toolbar */
+.sched-toolbar-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding-bottom: 0;
+}
+
+.sched-toolbar-bar.toolbar {
+  padding: 0 24px 12px;
+}
+
+.sched-bar-sep {
+  width: 1px;
+  height: 28px;
+  background: var(--border);
+  align-self: flex-end;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.sched-ctrl-group {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sched-ctrl-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 12px;
+  color: var(--muted-foreground);
+  padding-left: 2px;
+  user-select: none;
+}
+
+.sched-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: var(--control-h, 36px);
+  border-radius: calc(var(--radius) * 0.85);
+  background: var(--muted);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.sched-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: calc(var(--control-h, 36px) - 6px);
+  padding: 0 10px;
+  border-radius: calc(var(--radius) * 0.65);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  transition: background-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+
+.sched-seg-btn:hover {
+  color: var(--foreground);
+}
+
+.sched-seg-btn.is-on {
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px color-mix(in oklab, var(--border) 75%, transparent);
+}
+
+.sched-layers {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h, 36px);
+}
+
+.sched-layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.sched-layer-chip:hover {
+  border-color: color-mix(in oklab, var(--foreground) 30%, var(--border));
+  color: var(--foreground);
+}
+
+.sched-layer-chip.is-on {
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+  color: var(--foreground);
+}
+
+.sched-layer-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid color-mix(in oklab, var(--muted-foreground) 55%, var(--border));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+
+.sched-layer-chip.is-on .sched-layer-check {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.sched-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.sched-util-btn {
+  font-size: 12.5px;
+}
+
+.sched-all-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--control-h, 36px);
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  border-radius: var(--radius);
+  white-space: nowrap;
+  transition: color 0.12s, background-color 0.12s;
+}
+
+.sched-all-link:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+
 .menu-wrap {
   position: relative;
 }
@@ -886,9 +1047,16 @@ svg {
 .g-jobbar {
   position: absolute;
   top: 21px;
-  height: 4px;
-  background: color-mix(in oklab, var(--c-blue) 30%, var(--card));
-  border-radius: 2px;
+  height: 5px;
+  background: color-mix(in oklab, var(--c-blue) 28%, var(--card));
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.g-jobbar-fill {
+  display: block;
+  height: 100%;
+  background: var(--c-green);
 }
 
 .g-bar {
@@ -911,8 +1079,8 @@ svg {
   align-items: center;
   border-radius: inherit;
   overflow: hidden;
-  background: color-mix(in oklab, var(--bar-c) 22%, var(--card));
-  border: 1px solid color-mix(in oklab, var(--bar-c) 40%, var(--border));
+  background: color-mix(in oklab, var(--bar-c) 32%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--bar-c) 58%, var(--border));
   border-left: 3px solid var(--bar-c);
   box-sizing: border-box;
   transition: box-shadow 0.12s, background-color 0.12s, border-color 0.12s;
@@ -923,7 +1091,7 @@ svg {
 }
 
 .g-bar.is-draggable:hover .g-bar-pill {
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--primary) 60%, transparent);
 }
 
 .g-bar.is-linked .g-bar-pill {
@@ -948,11 +1116,23 @@ svg {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18), 0 0 0 2px var(--primary);
 }
 
+.g-bar.is-link-hover-valid {
+  z-index: 8;
+}
+
+.g-bar.is-link-hover-valid .g-bar-pill {
+  box-shadow: 0 0 0 2px var(--primary), 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+
+.g-bar.is-link-hover-invalid .g-bar-pill {
+  box-shadow: 0 0 0 2px var(--c-red);
+}
+
 .g-handle {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 8px;
+  width: 7px;
   cursor: ew-resize;
   z-index: 4;
 }
@@ -984,6 +1164,73 @@ svg {
   right: 2px;
 }
 
+/* Circular Finish-to-Start hover link handles outside both bar ends */
+.g-link-handle {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: crosshair;
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.g-link-start {
+  left: -16px;
+}
+
+.g-link-end {
+  right: -16px;
+}
+
+.g-link-handle::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--bar-c, var(--c-blue));
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bar-c, var(--c-blue)) 70%, var(--border));
+  transition: transform 0.12s, background-color 0.12s, box-shadow 0.12s;
+}
+
+.g-bar.is-linkable:hover .g-link-handle,
+.g-bar.is-linkable:focus-within .g-link-handle,
+.g-bar.is-link-source-start .g-link-start,
+.g-bar.is-link-source-end .g-link-end,
+.g-bar.is-link-valid-target .g-link-handle,
+.g-bar.is-link-hover-valid .g-link-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.g-bar.is-dragging .g-link-handle {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.g-link-handle:hover::before,
+.g-link-handle.is-active::before,
+.g-bar.is-link-hover-valid .g-link-handle::before {
+  transform: scale(1.25);
+  background: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 35%, transparent);
+}
+
+.gantt.is-linking {
+  cursor: crosshair;
+}
+
+.gantt.is-linking .g-bar.is-draggable {
+  cursor: crosshair;
+}
+
 .g-drag-tip {
   position: absolute;
   left: 50%;
@@ -1000,6 +1247,31 @@ svg {
   pointer-events: none;
   z-index: 20;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.g-link-hint {
+  position: fixed;
+  padding: 3px 9px;
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.g-link-hint.is-ok {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.g-link-hint.is-bad {
+  background: var(--c-red);
+  color: #fff;
 }
 
 /* SVG Finish-to-Start dependency connectors */
@@ -1032,6 +1304,19 @@ svg {
   stroke-opacity: 1;
 }
 
+.g-dep-preview {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.g-dep-preview.is-invalid {
+  stroke: var(--c-red);
+}
+
 .g-dep-head {
   fill: color-mix(in oklab, var(--muted-foreground) 78%, var(--border));
 }
@@ -1042,6 +1327,10 @@ svg {
 
 .g-dep-head.is-active {
   fill: var(--primary);
+}
+
+.g-dep-head.is-bad {
+  fill: var(--c-red);
 }
 
 /* Job-scoped Gantt card */
@@ -1079,16 +1368,16 @@ svg {
 }
 
 .g-job-gantt .g-bar {
-  top: 7px;
-  height: 22px;
+  top: 9px;
+  height: 18px;
 }
 
 .g-job-gantt .g-overall-b .g-jobbar {
   top: 16px;
-  height: 4px;
+  height: 5px;
 }
 
-/* Collapsible schedule groups */
+/* Collapsible schedule groups + above-bar progress summary */
 .g-group-row {
   background: color-mix(in oklab, var(--muted) 55%, var(--card));
 }
@@ -1154,25 +1443,67 @@ svg {
 }
 
 .g-group-b {
-  background: color-mix(in oklab, var(--muted) 28%, transparent);
+  background: color-mix(in oklab, var(--muted) 26%, transparent);
+}
+
+.g-group-summary {
+  position: absolute;
+  top: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+}
+
+.g-job-summary {
+  position: absolute;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  --bar-c: var(--c-blue);
+}
+
+.g-group-summary-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--foreground);
+  white-space: nowrap;
+  text-shadow: 0 0 6px var(--card), 0 0 2px var(--card);
+}
+
+.g-group-summary-pct {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
 }
 
 .g-group-bar {
-  position: absolute;
-  top: 14px;
-  height: 8px;
-  border-radius: 4px;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 24%, var(--card));
-  border: 1px solid color-mix(in oklab, var(--bar-c, var(--c-blue)) 46%, var(--border));
+  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 32%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--bar-c, var(--c-blue)) 44%, var(--border));
   box-sizing: border-box;
-  z-index: 2;
 }
 
 .g-group-bar-fill {
   display: block;
   height: 100%;
-  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 78%, var(--card));
+  background: var(--c-green);
+  border-radius: inherit;
+  transition: width 0.15s;
 }
 
 .g-job-row.is-in-group .g-job-name {
@@ -1279,14 +1610,17 @@ tr.g-drop-row td {
   left: 0;
   top: 0;
   bottom: 0;
-  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 46%, var(--card));
+  background: color-mix(in oklab, var(--bar-c, var(--c-blue)) 80%, var(--card));
 }
 
 .g-bar.is-complete .g-prog {
-  background: color-mix(in oklab, var(--bar-c, var(--c-green)) 48%, var(--card));
+  background: var(--bar-c, var(--c-green));
 }
 
 .g-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
   font-weight: 500;
   color: var(--foreground);
@@ -1294,25 +1628,34 @@ tr.g-drop-row td {
   pointer-events: none;
 }
 
-.g-bar-label.is-inside {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  padding: 0 9px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1;
+.g-bar-check {
+  color: var(--c-green);
+  flex-shrink: 0;
 }
 
 .g-bar-label.is-outside {
   position: absolute;
-  left: calc(100% + 14px);
+  left: calc(100% + 12px);
   top: 50%;
   transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 4px;
   line-height: 16px;
   text-shadow: 0 0 6px var(--card), 0 0 2px var(--card);
   z-index: 3;
+  transition: background-color 0.12s, box-shadow 0.12s;
+}
+
+.g-bar.is-linkable .g-bar-label.is-outside {
+  left: calc(100% + 20px);
+}
+
+.g-bar:hover .g-bar-label.is-outside,
+.g-bar.is-dragging .g-bar-label.is-outside,
+.g-bar.is-link-hover-valid .g-bar-label.is-outside {
+  background: color-mix(in oklab, var(--card) 94%, transparent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1), 0 0 0 1px color-mix(in oklab, var(--border) 80%, transparent);
+  text-shadow: none;
 }
 
 /* ---------- Account pages, cards and forms ---------- */

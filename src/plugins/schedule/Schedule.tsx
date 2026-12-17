@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Plus,
@@ -14,9 +14,9 @@ import {
   Upload,
   Check,
   Square,
-  Settings,
   ChartNoAxesGantt,
   Link2,
+  List,
   Maximize2,
   Minimize2,
   FolderKanban,
@@ -43,12 +43,15 @@ import { GanttBar } from './GanttBar';
 import {
   DependencyArrowsSvg,
   DragDependencySwitch,
+  LinkDragHint,
+  useChartLinkDrag,
   useDragDependencyMode,
   type BarGeometry,
   type DependencyEdge,
 } from './ScheduleDeps';
 import {
   DAY_MS,
+  addScheduleDependency,
   applyDragCascadeToEntries,
   buildJobScheduleSections,
   cleanGroupName,
@@ -100,27 +103,40 @@ export function ScheduleLayerToggles({
 }: ReturnType<typeof useScheduleLayerToggles>) {
   if (!hasProjects && !hasTasks) return null;
   return (
-    <div className="btn-group" role="group" aria-label="Show on schedule">
-      {hasProjects && (
-        <button
-          type="button"
-          className={`btn${showProjects ? ' is-on' : ''}`}
-          aria-pressed={showProjects}
-          onClick={toggleProjects}
-        >
-          <FolderKanban size={14} /> Projects
-        </button>
-      )}
-      {hasTasks && (
-        <button
-          type="button"
-          className={`btn${showTasks ? ' is-on' : ''}`}
-          aria-pressed={showTasks}
-          onClick={toggleTasks}
-        >
-          <SquareCheck size={14} /> Tasks
-        </button>
-      )}
+    <div className="sched-ctrl-group">
+      <span className="sched-ctrl-label" id="sched-show-layers-label">
+        Show
+      </span>
+      <div className="sched-layers" role="group" aria-labelledby="sched-show-layers-label">
+        {hasProjects && (
+          <button
+            type="button"
+            className={`sched-layer-chip${showProjects ? ' is-on' : ''}`}
+            aria-pressed={showProjects}
+            title="Show or hide dated Projects on the timeline"
+            onClick={toggleProjects}
+          >
+            <span className="sched-layer-check" aria-hidden="true">
+              {showProjects && <Check size={10} strokeWidth={3} />}
+            </span>
+            <FolderKanban size={12} /> Projects
+          </button>
+        )}
+        {hasTasks && (
+          <button
+            type="button"
+            className={`sched-layer-chip${showTasks ? ' is-on' : ''}`}
+            aria-pressed={showTasks}
+            title="Show or hide dated Tasks on the timeline"
+            onClick={toggleTasks}
+          >
+            <span className="sched-layer-check" aria-hidden="true">
+              {showTasks && <Check size={10} strokeWidth={3} />}
+            </span>
+            <SquareCheck size={12} /> Tasks
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -579,18 +595,17 @@ export function ScheduleEntryForm({
 export default function Schedule() {
   const { db, update } = useStoreOf<ScheduleDb>();
   const L = useLookups();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState('');
   const [crewId, setCrewId] = useState('');
   const [mode, setMode] = useState<'timelines' | 'entries'>('timelines');
   const [menu, setMenu] = useState(false);
-  const [kindMenu, setKindMenu] = useState(false);
   const [sel, setSel] = useState<Record<string, boolean>>({});
   const go = useNavigate();
   // Opens on the Gantt chart; remembers Gantt or List per browser.
   const [view, setView] = useRememberedChoice('bt-schedule-view', ['gantt', 'list'] as const, 'gantt');
   const [depMode, setDepMode] = useDragDependencyMode();
   const list = view === 'list';
-  const setList = (on: boolean) => setView(on ? 'list' : 'gantt');
   const [zoom, setZoom] = useState(25);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<ScheduleEntry | null>(null);
@@ -694,7 +709,21 @@ export default function Schedule() {
     return computeDragCascade(jobEntries, dragPreview.entryId, dragPreview.mode, dragPreview.deltaDays, depMode);
   }, [db.scheduleEntries, dragPreview, depMode]);
 
+  const handleLinkCommit = (predecessorId: string, successorId: string) => {
+    update((d) => ({
+      ...d,
+      scheduleEntries: addScheduleDependency(d.scheduleEntries, predecessorId, successorId),
+    }));
+  };
+
+  const { linkDrag, startLinkDrag, linkStateFor } = useChartLinkDrag({
+    canvasRef,
+    allEntries: db.scheduleEntries,
+    onLinkCommit: handleLinkCommit,
+  });
+
   const allEntries = groups.flatMap((group) => group.entries);
+  const entryNameById = useMemo(() => new Map(allEntries.map((e) => [e.id, e.name] as const)), [allEntries]);
   const bounds = timelineBounds(allEntries, today, 60);
   const from = bounds.from;
   const days = list ? [] : bounds.days;
@@ -737,11 +766,11 @@ export default function Schedule() {
     const active = new Set<string>();
     if (dragOverrides) {
       for (const id of dragOverrides.keys()) active.add(id);
-    } else if (hoveredId) {
+    } else if (hoveredId && !linkDrag) {
       active.add(hoveredId);
     }
     return { barPositions: pos, edges: edgeList, canvasHeight: yCursor, activeIds: active };
-  }, [groups, open, mode, dragOverrides, from, zoom, hoveredId]);
+  }, [groups, open, mode, dragOverrides, from, zoom, hoveredId, linkDrag]);
 
   const setExpansion = (next: typeof mode) => {
     setMode(next);
@@ -782,7 +811,7 @@ export default function Schedule() {
         title="Schedule"
         actions={
           <>
-            <button type="button" className="btn" onClick={() => setCreating(true)}>
+            <button type="button" className="btn primary" onClick={() => setCreating(true)}>
               <Plus size={14} /> Schedule Entry
             </button>
             <button type="button" className="btn" onClick={calendarDownload}>
@@ -791,12 +820,36 @@ export default function Schedule() {
           </>
         }
       />
-      <div className="toolbar sched-toolbar">
+      <div className="toolbar sched-toolbar sched-toolbar-bar" role="toolbar" aria-label="Schedule controls">
+        <div className="sched-ctrl-group">
+          <span className="sched-ctrl-label" id="company-sched-view-label">
+            View
+          </span>
+          <div className="sched-seg" role="group" aria-labelledby="company-sched-view-label">
+            <button
+              type="button"
+              className={`sched-seg-btn${!list ? ' is-on' : ''}`}
+              aria-pressed={!list}
+              onClick={() => setView('gantt')}
+            >
+              <ChartNoAxesGantt size={13} /> Gantt
+            </button>
+            <button
+              type="button"
+              className={`sched-seg-btn${list ? ' is-on' : ''}`}
+              aria-pressed={list}
+              onClick={() => setView('list')}
+            >
+              <List size={13} /> List
+            </button>
+          </div>
+        </div>
+
         {!list && (
           <div className="menu-wrap">
-            <button type="button" className="btn view-btn wide" onClick={() => setMenu((m) => !m)}>
-              <Eye size={14} /> <span className="grow">{mode === 'timelines' ? 'Project Timelines' : 'Expanded Schedule'}</span>{' '}
-              <ChevronDown size={14} />
+            <button type="button" className="btn view-btn" onClick={() => setMenu((m) => !m)}>
+              <Eye size={13} /> <span>{mode === 'timelines' ? 'Project Timelines' : 'Expanded Schedule'}</span>{' '}
+              <ChevronDown size={13} />
             </button>
             {menu && (
               <div className="dropdown">
@@ -810,49 +863,25 @@ export default function Schedule() {
             )}
           </div>
         )}
+
         {!list && (
-          <button
-            type="button"
-            className="btn icon-only"
-            aria-label={mode === 'entries' ? 'Collapse all jobs' : 'Open all jobs'}
-            onClick={() => setExpansion(mode === 'entries' ? 'timelines' : 'entries')}
-          >
-            <Settings size={14} />
-          </button>
+          <>
+            <span className="sched-bar-sep" aria-hidden="true" />
+            <DragDependencySwitch mode={depMode} onChange={setDepMode} />
+          </>
         )}
-        <div className="menu-wrap">
-          <button type="button" className="btn view-btn gantt-btn" onClick={() => setKindMenu((m) => !m)}>
-            <ChartNoAxesGantt size={14} /> {list ? 'List' : 'Gantt'} <ChevronDown size={14} />
-          </button>
-          {kindMenu && (
-            <div className="dropdown">
-              <button
-                type="button"
-                className={!list ? 'on' : ''}
-                onClick={() => {
-                  setList(false);
-                  setKindMenu(false);
-                }}
-              >
-                Gantt
-              </button>
-              <button
-                type="button"
-                className={list ? 'on' : ''}
-                onClick={() => {
-                  setList(true);
-                  setKindMenu(false);
-                }}
-              >
-                List
-              </button>
-            </div>
-          )}
-        </div>
-        {!list && <DragDependencySwitch mode={depMode} onChange={setDepMode} />}
-        <ScheduleLayerToggles {...layers} />
+
+        {(layers.hasProjects || layers.hasTasks) && (
+          <>
+            <span className="sched-bar-sep" aria-hidden="true" />
+            <ScheduleLayerToggles {...layers} />
+          </>
+        )}
+
+        <span className="sched-bar-sep tb-wide" aria-hidden="true" />
+
         <label className="search-box tb-wide">
-          <Search size={16} />
+          <Search size={15} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search schedule" />
         </label>
         <select
@@ -868,57 +897,60 @@ export default function Schedule() {
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          className="btn icon-only tb-wide"
-          aria-label="Full screen"
-          title="Full screen"
-          onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}
-        >
-          <Maximize size={14} />
-        </button>
-        {!list && (
-          <div className="btn-group tb-wide">
-            <button
-              type="button"
-              className="btn icon-only"
-              aria-label="Zoom out"
-              title="Zoom out"
-              onClick={() => setZoom((z) => Math.max(8, z - 6))}
-            >
-              <ZoomOut size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn icon-only"
-              aria-label="Zoom in"
-              title="Zoom in"
-              onClick={() => setZoom((z) => Math.min(60, z + 6))}
-            >
-              <ZoomIn size={14} />
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          className="btn icon-only tb-wide"
-          aria-label="Export"
-          title="Export to spreadsheet"
-          onClick={exportSchedule}
-        >
-          <Upload size={14} />
-        </button>
-        <EditTools
-          onDownload={calendarDownload}
-          extra={
-            list
-              ? undefined
-              : [
-                  { label: 'Zoom in', run: () => setZoom((z) => Math.min(60, z + 6)) },
-                  { label: 'Zoom out', run: () => setZoom((z) => Math.max(8, z - 6)) },
-                ]
-          }
-        />
+
+        <div className="sched-utils">
+          <button
+            type="button"
+            className="btn icon-only tb-wide"
+            aria-label="Full screen"
+            title="Full screen"
+            onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}
+          >
+            <Maximize size={14} />
+          </button>
+          {!list && (
+            <div className="btn-group tb-wide" role="group" aria-label="Timeline zoom">
+              <button
+                type="button"
+                className="btn icon-only"
+                aria-label="Zoom out"
+                title="Zoom out"
+                onClick={() => setZoom((z) => Math.max(8, z - 6))}
+              >
+                <ZoomOut size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn icon-only"
+                aria-label="Zoom in"
+                title="Zoom in"
+                onClick={() => setZoom((z) => Math.min(60, z + 6))}
+              >
+                <ZoomIn size={14} />
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="btn icon-only tb-wide"
+            aria-label="Export"
+            title="Export to spreadsheet"
+            onClick={exportSchedule}
+          >
+            <Upload size={14} />
+          </button>
+          <EditTools
+            onDownload={calendarDownload}
+            extra={
+              list
+                ? undefined
+                : [
+                    { label: 'Zoom in', run: () => setZoom((z) => Math.min(60, z + 6)) },
+                    { label: 'Zoom out', run: () => setZoom((z) => Math.max(8, z - 6)) },
+                  ]
+            }
+          />
+        </div>
       </div>
 
       {list ? (
@@ -926,7 +958,7 @@ export default function Schedule() {
       ) : groups.length === 0 ? (
         <div className="wt-empty">No schedule entries found.</div>
       ) : (
-        <div className="gantt">
+        <div className={`gantt${linkDrag ? ' is-linking' : ''}`}>
           <div className="g-left">
             <div className="g-row g-headrow">
               <span className="g-cb">
@@ -1078,7 +1110,7 @@ export default function Schedule() {
             })}
           </div>
           <div className="g-right">
-            <div className="g-canvas" style={{ width: days.length * zoom }}>
+            <div className="g-canvas" ref={canvasRef} style={{ width: days.length * zoom }}>
               <div className="g-months">
                 {months.map((m) => (
                   <span key={m.label} style={{ width: m.count * zoom }}>
@@ -1107,8 +1139,10 @@ export default function Schedule() {
                 height={canvasHeight}
                 depMode={depMode}
                 activeIds={activeIds}
+                linkDrag={linkDrag}
                 markerPrefix="sched"
               />
+              <LinkDragHint linkDrag={linkDrag} entryNameById={entryNameById} />
               {groups.map((g) => {
                 const ts = g.entries;
                 const scheduled = ts
@@ -1116,13 +1150,29 @@ export default function Schedule() {
                   .filter(hasScheduleDates);
                 const s = scheduled.reduce((min, t) => (!min || t.start < min ? t.start : min), '');
                 const e = scheduled.reduce((max, t) => (!max || t.end > max ? t.end : max), '');
+                const groupPct = pct(ts);
                 return (
                   <div key={g.id}>
                     <div className="g-brow g-job-b">
-                      {s && <span className="g-jobbar" style={{ left: x(s), width: w(s, e) }} title={g.name} />}
+                      {s && (
+                        <div
+                          className="g-job-summary"
+                          style={{ left: x(s), width: w(s, e) }}
+                          title={`${g.name}: ${s} to ${e} (${groupPct}% complete)`}
+                        >
+                          <span className="g-group-summary-label">
+                            <span>{g.name}</span>
+                            {groupPct > 0 && <span className="g-group-summary-pct">{groupPct}%</span>}
+                          </span>
+                          <span className="g-group-bar">
+                            <span className="g-group-bar-fill" style={{ width: `${groupPct}%` }} />
+                          </span>
+                        </div>
+                      )}
                     </div>
                     {isOpen(g.id) &&
                       ts.map((t) => {
+                        const editable = isEditableEntry(t) && Boolean(g.jobId);
                         const groupSlot = g.groupSlots.get(cleanGroupName(t.group));
                         const colorSlot = scheduleBarColorSlot(t, today, groupSlot);
                         const override = dragOverrides?.get(t.id);
@@ -1137,10 +1187,11 @@ export default function Schedule() {
                                 colorSlot={colorSlot}
                                 label={itemLabel(t)}
                                 title={itemTitle(t, today)}
-                                editable={isEditableEntry(t) && Boolean(g.jobId)}
+                                editable={editable}
                                 overrideDates={override}
                                 isCascading={Boolean(override && dragPreview?.entryId !== t.id)}
                                 isLinkedHighlight={Boolean(hoveredId && hoveredId !== t.id && activeIds.has(t.id))}
+                                linkState={linkStateFor(t.id, editable)}
                                 onClick={() => (t.href ? go(t.href) : setEditing(t))}
                                 onDragPreview={
                                   g.jobId
@@ -1150,6 +1201,7 @@ export default function Schedule() {
                                 }
                                 onDragCommit={g.jobId ? commitDrag(g.jobId) : undefined}
                                 onDragEnd={() => setDragPreview(null)}
+                                onLinkStart={editable ? startLinkDrag : undefined}
                                 onHoverChange={setHoveredId}
                               />
                             )}
