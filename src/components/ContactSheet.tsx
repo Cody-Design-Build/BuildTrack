@@ -370,6 +370,7 @@ export function ContactSheet({
   // Person tab state
   const [firstName, setFirstName] = useState(initialSplit.firstName);
   const [lastName, setLastName] = useState(initialSplit.lastName);
+  const [isEmployee, setIsEmployee] = useState(false);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [titleAtCompany, setTitleAtCompany] = useState('');
 
@@ -550,6 +551,7 @@ export function ContactSheet({
     if (kind === 'person') {
       const targetAccountId = selectedAccountId || undefined;
       const person = buildPerson({
+        isEmployee,
         firstName,
         lastName,
         email,
@@ -895,6 +897,9 @@ export function ContactSheet({
                   </Field>
                 </div>
 
+                <label className="check">
+                  <input type="checkbox" checked={isEmployee} onChange={(e) => setIsEmployee(e.target.checked)} /> Employee of our company
+                </label>
                 {dupPersonByName && (
                   <p className="form-note small">
                     There&apos;s already a person called {personName(dupPersonByName)}.
