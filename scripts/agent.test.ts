@@ -293,6 +293,19 @@ check(
   check((await call(c, 'create_account', { name: 'brightwater glass', types: ['Vendor'] })).error.includes('already'), 'create_account refuses a duplicate');
   const person = await call(c, 'create_person', { firstName: 'Rita', lastName: 'Moss', accountId: acct.data.id, title: 'Estimator' });
   check(st.db.memberships.some((m) => m.personId === person.data?.id && m.accountId === acct.data.id), 'create_person joins them to the account');
+  const teamSize = st.db.team.length;
+  const hire = await call(c, 'create_person', { firstName: 'Verify', lastName: 'Crew', isEmployee: true });
+  check(hire.data?.isEmployee === true, 'create_person can mark an employee');
+  check(!person.data?.isEmployee, 'ordinary contacts default to unmarked');
+  await call(c, 'set_person_employee', { personId: person.data.id, isEmployee: true });
+  const employees = await call(c, 'list_records', { collection: 'people', where: { isEmployee: true } });
+  check(employees.data.records.some((p: { id: string }) => p.id === person.data.id), 'existing employees are filterable');
+  await call(c, 'set_person_employee', { personId: person.data.id, isEmployee: false });
+  check(st.db.people.find(p => p.id === person.data.id)?.isEmployee === false &&
+    st.db.memberships.some(m => m.personId === person.data.id && m.accountId === acct.data.id && m.title === 'Estimator') &&
+    st.db.team.length === teamSize, 'employee designation preserves affiliations and does not grant access');
+  check((await call(c, 'set_person_employee', { personId: 'missing', isEmployee: true })).error, 'employee designation requires a known person');
+
   const newJob = await call(c, 'create_job', { name: 'Pine Street ADU', customerId: person.data.id });
   check(st.db.jobLinks.some((l) => l.jobId === newJob.data?.id && l.role === 'Customer'), 'create_job links the customer');
   check(!(await call(c, 'update_job', { jobId: newJob.data.id, status: 'Estimating' })).error && st.db.jobs.find((j) => j.id === newJob.data.id)?.status === 'Estimating', 'update_job changes the status');

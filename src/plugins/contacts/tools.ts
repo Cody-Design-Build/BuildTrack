@@ -87,6 +87,7 @@ export default {
       description: 'Adds a person, optionally as part of an account (with their title there, e.g. "Estimator").',
       input: z.object({
         firstName: z.string().min(1),
+        isEmployee: z.boolean().optional().describe('Mark an employee of your company. No sign-in or payroll changes.'),
         lastName: z.string().optional(),
         email: z.string().optional(),
         phone: z.string().optional(),
@@ -102,6 +103,18 @@ export default {
         const person = buildPerson(fields);
         await ctx.save(putPerson(ctx.db, person, accountId ? { accountId, title } : undefined));
         return person;
+      },
+    }),
+    defineTool({
+      name: 'set_person_employee',
+      title: 'Set employee designation',
+      description: 'Mark or unmark an existing contact as an employee of your company. Leaves account links, sign-in access and payroll alone.',
+      input: z.object({ personId: z.string().min(1), isEmployee: z.boolean() }),
+      writes: true,
+      run: async (ctx, { personId, isEmployee }) => {
+        const person = find(ctx.db.people, personId, 'person');
+        if (person.isEmployee !== isEmployee) await ctx.save(putPerson(ctx.db, { ...person, isEmployee }));
+        return { personId, isEmployee };
       },
     }),
   ],

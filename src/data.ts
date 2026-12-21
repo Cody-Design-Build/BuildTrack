@@ -15,6 +15,7 @@ import type { Look, Preferences } from './theming/types';
 // Documents, tasks and activity point at a "party": the id of a person or an account.
 
 export interface Person {
+  isEmployee?: boolean;
   id: string;
   firstName: string;
   lastName: string;

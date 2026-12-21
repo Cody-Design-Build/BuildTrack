@@ -166,6 +166,7 @@ export function buildPerson(f: PersonFields, person?: Person): Person {
   const lastName = (f.lastName ?? '').trim();
   return {
     id: person?.id ?? uid('p'),
+    isEmployee: f.isEmployee ?? person?.isEmployee ?? false,
     firstName,
     lastName,
     email: (f.email ?? '').trim(),

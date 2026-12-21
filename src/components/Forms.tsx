@@ -165,6 +165,7 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
   const [email, setEmail] = useState(person?.email ?? '');
   const [phone, setPhone] = useState(person?.phone ?? '');
   const [address, setAddress] = useState(person?.address ?? '');
+  const [isEmployee, setIsEmployee] = useState(person?.isEmployee ?? false);
   const [notes, setNotes] = useState(person?.notes ?? '');
   // a new person can be placed in an account straight away
   const [accountId, setAccountId] = useState(presetAccountId ?? '');
@@ -174,7 +175,7 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
 
   const save = () => {
     if (!full) return;
-    const next = buildPerson({ firstName, lastName, email, phone, address, notes }, person);
+    const next = buildPerson({ firstName, lastName, email, phone, address, notes, isEmployee }, person);
     update((d) => putPerson(d, next, !person && accountId ? { accountId, title } : undefined));
     onSaved?.(next.id);
     onClose();
@@ -202,6 +203,9 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
       <Field label="Address">
         <input value={address} onChange={(e) => setAddress(e.target.value)} />
       </Field>
+      <label className="check">
+        <input type="checkbox" checked={isEmployee} onChange={(e) => setIsEmployee(e.target.checked)} /> Employee of our company
+      </label>
       {!person && (
         <div className="field-row">
           <div className="field">

@@ -66,7 +66,7 @@ export default function Contacts() {
     .filter((p) => {
       if (!needle) return true;
       const orgs = (L.accountsOf.get(p.id) ?? []).map((m) => `${L.account.get(m.accountId)?.name} ${m.title}`).join(' ');
-      return [personName(p), p.email, p.phone, orgs].join(' ').toLowerCase().includes(needle);
+      return [personName(p), p.email, p.phone, orgs, p.isEmployee ? 'Employee' : ''].join(' ').toLowerCase().includes(needle);
     })
     .sort((a, b) => personName(a).localeCompare(personName(b)));
 
@@ -168,7 +168,12 @@ export default function Contacts() {
                     const jobs = new Set((L.linksByParty.get(p.id) ?? []).map((l) => l.jobId)).size;
                     return (
                       <TableRow key={p.id} className="cursor-pointer" onClick={() => nav(partyHref('person', p.id))}>
-                        <TableCell className="pl-5"><PartyLink id={p.id} size={28} /></TableCell>
+                        <TableCell className="pl-5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <PartyLink id={p.id} size={28} />
+                            {p.isEmployee && <RoleBadge role="Employee" />}
+                          </div>
+                        </TableCell>
                         <TableCell className="max-w-72">
                           <div className="flex flex-col gap-0.5">
                             {ms.length === 0 && <span className="text-muted-foreground">—</span>}
