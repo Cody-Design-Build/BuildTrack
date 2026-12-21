@@ -3,11 +3,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, Plus, User } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
 import { ContactSheet, type ContactKind } from '../../components/ContactSheet';
-import { PartyLink, RoleBadge } from '../../components/Party';
+import { PartyLink, RoleBadge, VendorStandingBadge } from '../../components/Party';
 import { Empty, SearchInput } from '../../components/Detail';
 import { useStore } from '../../store';
 import { useLookups, personName, partyHref } from '../../lookups';
+import { isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { plural } from '../../model';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -27,6 +29,7 @@ export default function Contacts() {
   const q = params.get('q') ?? '';
   const role = params.get('role') ?? 'all';
   const type = params.get('type') ?? 'all';
+  const standing = params.get('standing') ?? 'all';
 
   useEffect(() => {
     const n = params.get('new');
@@ -51,7 +54,10 @@ export default function Contacts() {
     setParams((p) => {
       p.set('tab', next);
       if (next !== 'people') p.delete('role');
-      if (next !== 'companies') p.delete('type');
+      if (next !== 'companies') {
+        p.delete('type');
+        p.delete('standing');
+      }
       return p;
     }, { replace: true });
   };
@@ -74,12 +80,19 @@ export default function Contacts() {
   const counts = new Map<string, number>();
   for (const a of db.accounts) for (const t of a.types) counts.set(t, (counts.get(t) ?? 0) + 1);
   const typeTabs = [...counts.keys()].sort((a, b) => (counts.get(b)! - counts.get(a)!) || a.localeCompare(b)).slice(0, 5);
+  const preferredCount = db.accounts.filter(isPreferredVendor).length;
+  const doNotUseCount = db.accounts.filter(isDoNotUseVendor).length;
   const companies = db.accounts
     .filter((a) => type === 'all' || a.types.includes(type))
     .filter((a) => {
+      if (standing === 'preferred') return isPreferredVendor(a);
+      if (standing === 'do-not-use') return isDoNotUseVendor(a);
+      return true;
+    })
+    .filter((a) => {
       if (!needle) return true;
       const members = (L.membersOf.get(a.id) ?? []).map((m) => L.party.get(m.personId)?.name).join(' ');
-      return [a.name, a.email, a.phone, a.trade, a.types.join(' '), members].join(' ').toLowerCase().includes(needle);
+      return [a.name, a.email, a.phone, a.trade, a.vendorStanding ?? '', a.types.join(' '), members].join(' ').toLowerCase().includes(needle);
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -119,12 +132,27 @@ export default function Contacts() {
           )}
 
           {tab === 'companies' && (
-            <Tabs value={type} onValueChange={(v) => setParam('type', v === 'all' ? '' : v)}>
-              <TabsList>
-                <TabsTrigger value="all">All</TabsTrigger>
-                {typeTabs.map((t) => <TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
-              </TabsList>
-            </Tabs>
+            <>
+              <Tabs value={type} onValueChange={(v) => setParam('type', v === 'all' ? '' : v)}>
+                <TabsList>
+                  <TabsTrigger value="all">All</TabsTrigger>
+                  {typeTabs.map((t) => <TabsTrigger key={t} value={t}>{t}</TabsTrigger>)}
+                </TabsList>
+              </Tabs>
+              {(preferredCount > 0 || doNotUseCount > 0 || standing !== 'all') && (
+                <Tabs value={standing} onValueChange={(v) => setParam('standing', v === 'all' ? '' : v)}>
+                  <TabsList>
+                    <TabsTrigger value="all">Any standing</TabsTrigger>
+                    <TabsTrigger value="preferred">
+                      Preferred <span className="ml-1 text-xs text-muted-foreground tabular-nums">{preferredCount}</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="do-not-use">
+                      Do Not Use <span className="ml-1 text-xs text-muted-foreground tabular-nums">{doNotUseCount}</span>
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              )}
+            </>
           )}
 
           <SearchInput
@@ -219,10 +247,17 @@ export default function Contacts() {
                     const main = ms.find((m) => m.primary) ?? ms[0];
                     const jobs = new Set((L.linksByParty.get(a.id) ?? []).map((l) => l.jobId)).size;
                     return (
-                      <TableRow key={a.id} className="cursor-pointer" onClick={() => nav(partyHref('account', a.id))}>
+                      <TableRow
+                        key={a.id}
+                        className={cn('cursor-pointer', isDoNotUseVendor(a) && 'bg-destructive/5')}
+                        onClick={() => nav(partyHref('account', a.id))}
+                      >
                         <TableCell className="pl-5">
                           <div className="flex flex-col">
-                            <PartyLink id={a.id} size={28} />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <PartyLink id={a.id} size={28} />
+                              <VendorStandingBadge standing={a.vendorStanding} />
+                            </div>
                             {a.trade && <span className="pl-9 text-xs text-muted-foreground">{a.trade}</span>}
                           </div>
                         </TableCell>

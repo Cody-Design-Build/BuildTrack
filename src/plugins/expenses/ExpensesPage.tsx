@@ -12,6 +12,7 @@ import { STATUS_TONE, tint } from '../../colors';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { isJobActive, isJobOpen } from '../../jobs';
+import { compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { fmtDate, isVendor, money, plural, round2, todayYmd, uid } from '../../model';
 import { cn } from '@/lib/utils';
 import type { Expense } from '../../core/money-out/types';
@@ -103,6 +104,10 @@ function ExpensesWorkbench({ embedded }: { embedded: boolean }) {
   const costCodes = useMemo(() => sortCostCodes(db.costCodes), [db.costCodes]);
   const vendors = useMemo(
     () => db.accounts.filter(isVendor).sort((a, b) => a.name.localeCompare(b.name)),
+    [db.accounts],
+  );
+  const quickAddVendors = useMemo(
+    () => db.accounts.filter((a) => isVendor(a) && !isDoNotUseVendor(a)).sort(compareVendorsByStanding),
     [db.accounts],
   );
   const codeMap = useMemo(() => new Map(db.costCodes.map((c) => [c.id, c] as const)), [db.costCodes]);
@@ -517,8 +522,8 @@ function ExpensesWorkbench({ embedded }: { embedded: boolean }) {
                     className="w-full min-w-32 max-w-44 rounded border border-input bg-background px-2 py-1 text-xs"
                   >
                     <option value="">No vendor</option>
-                    {vendors.map((v) => (
-                      <option key={v.id} value={v.id}>{v.name}</option>
+                    {quickAddVendors.map((v) => (
+                      <option key={v.id} value={v.id}>{v.name}{isPreferredVendor(v) ? ' ★' : ''}</option>
                     ))}
                   </select>
                 </td>

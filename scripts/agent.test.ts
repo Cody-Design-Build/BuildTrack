@@ -1525,6 +1525,70 @@ check(
   await call(noBidsClient, 'set_plugin', { pluginId: 'buildtrack.bids', on: true, confirmed: true });
 }
 
+// ── Vendor standing (Preferred / Do Not Use) ──────────────────────────────────────────────
+{
+  const { buildAccount, compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } = await import('../src/contacts');
+  const { whyNotInvite } = await import('../src/plugins/bids/bids');
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  const c = await connect(st);
+
+  // Domain helpers & buildAccount transitions
+  const pref = buildAccount(st.db, { name: 'Alpha Preferred Co', types: ['Subcontractor'], trade: 'Electrical', vendorStanding: 'Preferred' });
+  const dnu = buildAccount(st.db, { name: 'Beta Blocked Co', types: ['Subcontractor'], trade: 'Electrical', vendorStanding: 'Do Not Use' });
+  const std = buildAccount(st.db, { name: 'Gamma Standard Co', types: ['Subcontractor'], trade: 'Electrical' });
+  check(isPreferredVendor(pref) && !isDoNotUseVendor(pref) && pref.vendorStanding === 'Preferred', 'buildAccount sets vendorStanding: Preferred');
+  check(isDoNotUseVendor(dnu) && !isPreferredVendor(dnu) && dnu.vendorStanding === 'Do Not Use', 'buildAccount sets vendorStanding: Do Not Use');
+  check(!isPreferredVendor(std) && !isDoNotUseVendor(std) && std.vendorStanding === undefined, 'buildAccount omits vendorStanding for standard accounts');
+  const preserved = buildAccount(st.db, { name: pref.name, types: pref.types, phone: '555-1234' }, pref);
+  check(preserved.vendorStanding === 'Preferred', 'unrelated edits preserve existing vendorStanding');
+  const cleared = buildAccount(st.db, { name: dnu.name, types: dnu.types, vendorStanding: '' }, dnu);
+  check(cleared.vendorStanding === undefined && !isDoNotUseVendor(cleared), 'empty string clears vendorStanding back to standard');
+  const ordered = [std, dnu, pref].sort(compareVendorsByStanding);
+  check(ordered[0].id === pref.id && ordered[1].id === std.id && ordered[2].id === dnu.id, 'compareVendorsByStanding ranks Preferred first, Standard middle, Do Not Use last');
+
+  // MCP create_account & update_account with vendorStanding + list_records filter
+  const created = await call(c, 'create_account', {
+    name: 'Beacon Electric Test',
+    types: ['Vendor', 'Subcontractor'],
+    trade: 'Electrical',
+    vendorStanding: 'Preferred',
+  });
+  const newId = created.data?.id as string;
+  check(!created.error && newId && st.db.accounts.find((a) => a.id === newId)?.vendorStanding === 'Preferred', 'create_account sets vendorStanding: Preferred');
+
+  const listedPref = await call(c, 'list_records', { collection: 'accounts', where: { vendorStanding: 'Preferred' } });
+  check(listedPref.data?.records?.some((r: { id: string }) => r.id === newId), 'list_records filters accounts by vendorStanding: Preferred');
+
+  const markedDnu = await call(c, 'update_account', { id: newId, vendorStanding: 'Do Not Use' });
+  check(!markedDnu.error && st.db.accounts.find((a) => a.id === newId)?.vendorStanding === 'Do Not Use', 'update_account changes vendorStanding to Do Not Use');
+  check(
+    fake.history.some((h) => h.record_id === newId && h.description.includes('Marked Beacon Electric Test as Do Not Use')),
+    'vendorStanding change writes a clear history description',
+  );
+
+  // Bidding refuses Do Not Use vendors (pure helper & MCP invite_vendors)
+  const openPkg = (st.db as unknown as BidsDb).bidPackages.find((p) => p.status === 'Draft' || p.status === 'Out for bid')!;
+  const whyBlocked = whyNotInvite(st.db as unknown as BidsDb, openPkg.id, [newId]);
+  check(whyBlocked.includes('Do Not Use') && whyBlocked.includes('Beacon Electric Test'), `whyNotInvite refuses Do Not Use vendors ("${whyBlocked}")`);
+  const bidsBefore = (st.db as unknown as BidsDb).bids.length;
+  const blockedInvite = await call(c, 'invite_vendors', { packageId: openPkg.id, vendorIds: [newId] });
+  check(blockedInvite.error.includes('Do Not Use') && (st.db as unknown as BidsDb).bids.length === bidsBefore, 'MCP invite_vendors refuses Do Not Use vendors and creates no bids');
+
+  // Clearing vendorStanding allows inviting again, and bid_comparison surfaces vendorStanding
+  const restored = await call(c, 'update_account', { id: newId, vendorStanding: '' });
+  check(!restored.error && st.db.accounts.find((a) => a.id === newId)?.vendorStanding === undefined, 'update_account clears vendorStanding with empty string');
+  const promoted = await call(c, 'update_account', { id: newId, vendorStanding: 'Preferred' });
+  check(!promoted.error && st.db.accounts.find((a) => a.id === newId)?.vendorStanding === 'Preferred', 'update_account sets vendorStanding back to Preferred');
+  const allowedInvite = await call(c, 'invite_vendors', { packageId: openPkg.id, vendorIds: [newId] });
+  check(!allowedInvite.error && (st.db as unknown as BidsDb).bids.length === bidsBefore + 1, 'MCP invite_vendors succeeds once vendor is Preferred');
+  const cmp = await call(c, 'bid_comparison', { packageId: openPkg.id });
+  check(
+    cmp.data?.bids?.some((b: { vendor?: string; vendorStanding?: string }) => b.vendor === 'Beacon Electric Test' && b.vendorStanding === 'Preferred'),
+    'bid_comparison includes vendorStanding on invited bids',
+  );
+}
+
 // ── The current protocol (2026-07-28) as well as the older one used above ─────────────────
 {
   const st: Store = { db: { ...store.db, plugins: undefined } };

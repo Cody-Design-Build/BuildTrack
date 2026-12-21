@@ -29,6 +29,9 @@ export interface Person {
 export const TAX_ID_TYPES = ['EIN', 'SSN'] as const;
 export type TaxIdType = (typeof TAX_ID_TYPES)[number];
 
+export const VENDOR_STANDINGS = ['Preferred', 'Do Not Use'] as const;
+export type VendorStanding = (typeof VENDOR_STANDINGS)[number];
+
 export interface Account {
   id: string;
   name: string;
@@ -39,6 +42,7 @@ export interface Account {
   notes: string;
   color: string;
   trade?: string; // e.g. "Tile"
+  vendorStanding?: VendorStanding; // omitted = standard; 'Preferred' | 'Do Not Use'
   // Vendor payout, tax & compliance fields (all optional for backwards compatibility)
   licenseNumber?: string; // e.g. CSLB Lic. #
   preferredPaymentMethod?: PaymentMethod;
@@ -328,6 +332,7 @@ export function coreSample(): Partial<Db> {
         phone: '(650) 555-0186',
         email: 'sales@example.com',
         trade: 'Tile',
+        vendorStanding: 'Preferred',
         licenseNumber: 'CA-984321',
         preferredPaymentMethod: 'ACH',
         taxIdType: 'EIN',
@@ -355,6 +360,7 @@ export function coreSample(): Partial<Db> {
       }),
       acc('v4', ['Vendor', 'Subcontractor'], 'Summit Electric', '#0284c7', {
         trade: 'Electrical',
+        vendorStanding: 'Preferred',
         licenseNumber: 'CA-915620',
         preferredPaymentMethod: 'ACH',
         taxIdType: 'EIN',
@@ -393,6 +399,12 @@ export function coreSample(): Partial<Db> {
         phone: '(650) 555-0177',
         trade: 'Drywall',
         preferredPaymentMethod: 'Check',
+      }),
+      acc('v9', ['Vendor', 'Subcontractor'], 'Apex Hauling Co.', '#dc2626', {
+        phone: '(415) 555-0199',
+        trade: 'Demolition',
+        vendorStanding: 'Do Not Use',
+        notes: 'Repeated no-shows on demolition schedules.',
       }),
       acc('a1', ['Architect'], 'Lumen Architecture', '#7c3aed', { phone: '(415) 555-0190', email: 'studio@example.com', address: '18 Brannan Street' }),
     ],

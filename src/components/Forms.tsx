@@ -5,7 +5,7 @@ import { PartyPicker } from './Party';
 import { useStore } from '../store';
 import { useLookups, personName } from '../lookups';
 import { uid } from '../model';
-import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type PaymentMethod, type Person, type TaxIdType } from '../data';
+import { ACCOUNT_TYPES, JOB_ROLES, JOB_STATUSES, PAYMENT_METHODS, TAX_ID_TYPES, VENDOR_STANDINGS, type Account, type Db, type Job, type JobLink, type JobStatus, type Membership, type PaymentMethod, type Person, type TaxIdType, type VendorStanding } from '../data';
 import { buildJob, isJobActive, isJobOpen, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../jobs';
 import { buildAccount, buildPerson, hasAccountComplianceData, isVendorAccount, newPerson, putAccount, putPerson, whyNotAccountName } from '../contacts';
 import { Button } from '@/components/ui/button';
@@ -248,6 +248,7 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
   const [email, setEmail] = useState(account?.email ?? '');
   const [address, setAddress] = useState(account?.address ?? '');
   const [notes, setNotes] = useState(account?.notes ?? '');
+  const [vendorStanding, setVendorStanding] = useState<VendorStanding | ''>(account?.vendorStanding ?? '');
   const [licenseNumber, setLicenseNumber] = useState(account?.licenseNumber ?? '');
   const [preferredPaymentMethod, setPreferredPaymentMethod] = useState<PaymentMethod | ''>(account?.preferredPaymentMethod ?? '');
   const [taxIdType, setTaxIdType] = useState<TaxIdType | ''>(account?.taxIdType ?? '');
@@ -283,7 +284,11 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
           insuranceExpiry,
         }
       : {};
-    const next = buildAccount(db, { name, types, phone, email, address, notes, trade, ...complianceFields }, account);
+    const next = buildAccount(
+      db,
+      { name, types, phone, email, address, notes, trade, vendorStanding, ...complianceFields },
+      account,
+    );
     update((d) => putAccount(d, next));
     onSaved?.(next.id);
     onClose();
@@ -321,6 +326,16 @@ export function AccountForm({ account, presetTypes, onClose, onSaved }: { accoun
       <Field label="Trade (optional)">
         <input value={trade} onChange={(e) => setTrade(e.target.value)} placeholder="e.g. Electrical, Tile" />
       </Field>
+      {(isVendorAccount({ types }) || Boolean(vendorStanding)) && (
+        <Field label="Vendor standing">
+          <select value={vendorStanding} onChange={(e) => setVendorStanding(e.target.value as VendorStanding | '')}>
+            <option value="">Standard</option>
+            {VENDOR_STANDINGS.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </Field>
+      )}
       <div className="field-row">
         <Field label="Main phone">
           <input value={phone} onChange={(e) => setPhone(e.target.value)} />

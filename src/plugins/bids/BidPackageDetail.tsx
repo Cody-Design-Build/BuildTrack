@@ -56,6 +56,7 @@ import {
 import type { Bill } from '../../core/money-out/types';
 import { BILL_STAGE_COLOR, billDisplayName, billFromAward, billMoney, billStage } from '../../core/money-out/bills';
 import { PaidOn } from '../../components/Payments';
+import { VendorStandingBadge } from '../../components/Party';
 import { Pill } from '../../components/Status';
 import { History } from '../../components/History';
 import { RecordSections } from '../../components/RecordSections';
@@ -446,7 +447,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                   return (
                     <tr key={b.id}>
                       <td className="bt-wrap">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {v ? (
                             <Link to={v.href} className="font-medium text-foreground hover:text-primary">
                               {v.name}
@@ -454,6 +455,7 @@ function BidsView({ pkg, goScope }: { pkg: BidPackage; goScope: () => void }) {
                           ) : (
                             '—'
                           )}
+                          <VendorStandingBadge standing={L.account.get(b.vendorId)?.vendorStanding} className="py-0 text-[10px]" />
                           {b.attachments.length > 0 && (
                             <span
                               className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"

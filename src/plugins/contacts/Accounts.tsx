@@ -1,18 +1,19 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { BadgeCheck, Building2, CreditCard, FileCheck2, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
+import { BadgeCheck, Ban, Building2, CreditCard, FileCheck2, Landmark, Mail, MapPin, Pencil, Phone, Plus, ShieldCheck, StickyNote, Star, UserPlus, Wrench } from 'lucide-react';
 import { Page, PageHeader } from '../../components/Layout';
 import { AccountForm, JobForm, JobLinkForm, MembershipForm } from '../../components/Forms';
-import { PartyAvatar, PartyLink, RoleBadge } from '../../components/Party';
+import { PartyAvatar, PartyLink, RoleBadge, VendorStandingBadge } from '../../components/Party';
 import { Empty, InfoLine, Row, Section } from '../../components/Detail';
 import { Breadcrumb, SmartBack } from '../../navigation';
 import { contactHref, jobHref } from '../../urls';
 import { useSlot } from '../registry';
 import { PartyDocuments } from './PartyDocuments';
+import { useStore } from '../../store';
 import { useLookups, personName } from '../../lookups';
-import { hasAccountComplianceData, isVendorAccount } from '../../contacts';
+import { buildAccount, hasAccountComplianceData, isDoNotUseVendor, isVendorAccount, putAccount } from '../../contacts';
 import { fmtDate } from '../../model';
-import type { Account, JobLink, Membership } from '../../data';
+import type { Account, JobLink, Membership, VendorStanding } from '../../data';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -102,6 +103,7 @@ function PaymentComplianceSection({ account, onEdit }: { account: Account; onEdi
 }
 
 export function CompanyDetail({ account }: { account: Account }) {
+  const { update } = useStore();
   const L = useLookups();
   const party = L.party.get(account.id)!;
   const [editing, setEditing] = useState(false);
@@ -116,6 +118,16 @@ export function CompanyDetail({ account }: { account: Account }) {
   const actions = useSlot('partyActions');
   const partySections = useSlot('partySections');
   const sections = useSlot('accountSections');
+  const showStanding = isVendorAccount(account) || Boolean(account.vendorStanding);
+  const setStanding = (next: VendorStanding | '') => {
+    if ((account.vendorStanding ?? '') === next) return;
+    update((d) =>
+      putAccount(
+        d,
+        buildAccount(d, { name: account.name, types: account.types, vendorStanding: next }, account),
+      ),
+    );
+  };
 
   return (
     <div className="page scroll">
@@ -143,6 +155,25 @@ export function CompanyDetail({ account }: { account: Account }) {
       />
       <div className="detail">
         <SmartBack fallback={{ to: '/contacts?tab=companies', label: 'Contacts · Companies' }} className="mb-4" />
+        {isDoNotUseVendor(account) && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm"
+          >
+            <div className="flex items-start gap-2.5">
+              <Ban className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <div>
+                <div className="font-semibold text-destructive">Do Not Use</div>
+                <p className="text-xs text-muted-foreground">
+                  This vendor is on your Do Not Use list — blocked from bid invites and hidden from active vendor pickers.
+                </p>
+              </div>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => setStanding('')}>
+              Remove from Do Not Use
+            </Button>
+          </div>
+        )}
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           <div className="flex min-w-0 flex-col gap-4">
             <Card className="items-center gap-3 px-5 py-6 text-center">
@@ -154,7 +185,46 @@ export function CompanyDetail({ account }: { account: Account }) {
               <div className="flex flex-wrap justify-center gap-1.5">
                 {account.types.length === 0 && <span className="text-sm text-muted-foreground">No type set</span>}
                 {account.types.map((t) => <RoleBadge key={t} role={t} />)}
+                <VendorStandingBadge standing={account.vendorStanding} />
               </div>
+              {showStanding && (
+                <div className="mt-1 w-full border-t border-border pt-3">
+                  <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Vendor standing
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-md border border-border bg-muted/40 p-1" role="group" aria-label="Vendor standing">
+                    {(
+                      [
+                        { value: '', label: 'Standard' },
+                        { value: 'Preferred', label: 'Preferred' },
+                        { value: 'Do Not Use', label: 'Do Not Use' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (account.vendorStanding ?? '') === opt.value;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setStanding(opt.value)}
+                          className={cn(
+                            'rounded px-2 py-1 text-xs font-medium transition-colors',
+                            active && opt.value === 'Do Not Use'
+                              ? 'bg-destructive text-destructive-foreground shadow-xs'
+                              : active && opt.value === 'Preferred'
+                                ? 'bg-[var(--warning-soft)] text-[var(--warning-strong)] shadow-xs'
+                                : active
+                                  ? 'bg-background text-foreground shadow-xs'
+                                  : 'text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </Card>
             <Section title="Details">
               <InfoLine icon={Phone} empty="No phone">{account.phone && <a className="hover:text-primary" href={`tel:${account.phone}`}>{account.phone}</a>}</InfoLine>

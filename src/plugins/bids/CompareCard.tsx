@@ -3,6 +3,7 @@ import { useLookups } from '../../lookups';
 import { money, fmtDate } from '../../model';
 import { cn } from '@/lib/utils';
 import { Pill } from '../../components/Status';
+import { VendorStandingBadge } from '../../components/Party';
 import type { Bid, BidPackage } from './types';
 import { BID_STATUS_COLOR } from './bids';
 
@@ -33,12 +34,18 @@ export function CompareCard({ pkg, bids, budget, onAward }: { pkg: BidPackage; b
           <thead>
             <tr>
               <th />
-              {bids.map((b) => (
-                <th key={b.id} className="num">
-                  {L.party.get(b.vendorId)?.name}
-                  <div className="font-normal normal-case"><Pill label={b.status} color={BID_STATUS_COLOR[b.status]} /></div>
-                </th>
-              ))}
+              {bids.map((b) => {
+                const standing = L.account.get(b.vendorId)?.vendorStanding;
+                return (
+                  <th key={b.id} className="num">
+                    {L.party.get(b.vendorId)?.name}
+                    <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1 font-normal normal-case">
+                      <VendorStandingBadge standing={standing} className="py-0 text-[10px]" />
+                      <Pill label={b.status} color={BID_STATUS_COLOR[b.status]} />
+                    </div>
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>

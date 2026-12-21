@@ -1,7 +1,7 @@
 // Agent tools for people and accounts (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { defineTool, find, refuseIf, type PluginTools } from '../../agent/sdk';
-import { ACCOUNT_TYPES, PAYMENT_METHODS, TAX_ID_TYPES } from '../../data';
+import { ACCOUNT_TYPES, PAYMENT_METHODS, TAX_ID_TYPES, VENDOR_STANDINGS } from '../../data';
 import { buildAccount, buildPerson, putAccount, putPerson, whyNotAccountName } from '../../contacts';
 import base from './base';
 
@@ -30,6 +30,7 @@ export default {
         phone: z.string().optional(),
         address: z.string().optional(),
         trade: z.string().optional().describe('For subcontractors and suppliers, e.g. "Tile"'),
+        vendorStanding: z.enum(VENDOR_STANDINGS).optional().describe('Vendor standing: "Preferred" (go-to sub) or "Do Not Use" (blocked from bidding/pickers). Omit for standard.'),
         notes: z.string().optional(),
         ...complianceInput,
       }),
@@ -44,7 +45,7 @@ export default {
     defineTool({
       name: 'update_account',
       title: 'Update a company or household',
-      description: 'Updates contact, trade, payment, tax, or compliance fields on an existing account. Only fields passed are changed; pass an empty string to clear an optional text field.',
+      description: 'Updates contact, trade, vendor standing ("Preferred", "Do Not Use", or "" to reset to standard), payment, tax, or compliance fields on an existing account. Only fields passed are changed; pass an empty string to clear an optional text field.',
       input: z.object({
         id: z.string().min(1).describe('Account id'),
         name: z.string().min(1).optional(),
@@ -53,6 +54,7 @@ export default {
         phone: z.string().optional(),
         address: z.string().optional(),
         trade: z.string().optional(),
+        vendorStanding: z.union([z.enum(VENDOR_STANDINGS), z.literal('')]).optional().describe('"Preferred", "Do Not Use", or "" to clear back to standard'),
         notes: z.string().optional(),
         licenseNumber: z.string().optional(),
         preferredPaymentMethod: z.union([z.enum(PAYMENT_METHODS), z.literal('')]).optional(),

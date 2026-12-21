@@ -1,10 +1,11 @@
 // Shared pieces for showing and choosing "parties": a person or an account.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Check, ChevronsUpDown, Plus, User, X } from 'lucide-react';
+import { Ban, Building2, Check, ChevronsUpDown, Plus, Star, User, X } from 'lucide-react';
 import { useStore } from '../store';
 import { useLookups, personName, type Party } from '../lookups';
 import { initials } from '../model';
+import type { VendorStanding } from '../data';
 import { Avatar } from './Layout';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -50,6 +51,31 @@ export function RoleBadge({ role, className }: { role: string; className?: strin
   return (
     <Badge variant="outline" className={cn('font-medium', ROLE_COLOR[role] ? 'tint' : 'text-muted-foreground', className)} style={ROLE_COLOR[role] ? tint(ROLE_COLOR[role]) : undefined}>
       {role}
+    </Badge>
+  );
+}
+
+/** Visual indicator for a vendor's standing (Preferred or Do Not Use). */
+export function VendorStandingBadge({ standing, className }: { standing?: VendorStanding; className?: string }) {
+  if (!standing) return null;
+  if (standing === 'Preferred') {
+    return (
+      <Badge
+        variant="secondary"
+        className={cn(
+          'gap-1 border-transparent bg-[var(--warning-soft)] font-medium text-[var(--warning-strong)]',
+          className,
+        )}
+      >
+        <Star className="size-3 fill-current" />
+        Preferred
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="destructive" className={cn('gap-1 font-medium', className)}>
+      <Ban className="size-3" />
+      Do Not Use
     </Badge>
   );
 }

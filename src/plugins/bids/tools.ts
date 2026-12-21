@@ -44,11 +44,14 @@ export default {
             const low = prices.reduce<(typeof prices)[number] | null>((m, x) => (!m || x.price < m.price ? x : m), null);
             return { item: it, prices, lowest: low?.vendor ?? null };
           }),
-          bids: s.bids.map((b) => ({
-            id: b.id, vendor: n.party(b.vendorId), status: b.status, amount: b.amount, vsBudget: s.budget ? round2(b.amount - s.budget) : null,
-            received: b.received, validUntil: b.validUntil, expired: !!b.validUntil && b.validUntil < today,
-            inclusions: b.inclusions, exclusions: b.exclusions, notes: b.notes,
-          })),
+          bids: s.bids.map((b) => {
+            const standing = db.accounts.find((a) => a.id === b.vendorId)?.vendorStanding;
+            return {
+              id: b.id, vendor: n.party(b.vendorId), ...(standing ? { vendorStanding: standing } : {}), status: b.status, amount: b.amount, vsBudget: s.budget ? round2(b.amount - s.budget) : null,
+              received: b.received, validUntil: b.validUntil, expired: !!b.validUntil && b.validUntil < today,
+              inclusions: b.inclusions, exclusions: b.exclusions, notes: b.notes,
+            };
+          }),
           awarded: { total: s.awardedTotal, billed: s.billed, paid: s.paid },
         };
       },
