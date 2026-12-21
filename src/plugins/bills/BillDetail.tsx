@@ -15,6 +15,7 @@ import { PaymentForm, PaymentsTable } from '../../components/Payments';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, fmtDate, isVendor } from '../../model';
+import { compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { BILL_STATUSES, type Bill, type BillLine, type BillStatus } from '../../core/money-out/types';
 import {
   BILL_NEXT, BILL_STAGE_COLOR, BILL_STATUS_COLOR, billDisplayName, billLabel, billMoney, billPayable, billPayments, billStage, canMoveBill, deleteBill, editBill,
@@ -115,7 +116,14 @@ export default function BillDetail() {
               <Field label="Vendor">
                 {editable ? (
                   <select className="b-input" value={bill.vendorId} onChange={(e) => edit(() => ({ vendorId: e.target.value }))}>
-                    {db.accounts.filter((a) => isVendor(a) || a.id === bill.vendorId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    {db.accounts
+                      .filter((a) => (isVendor(a) && !isDoNotUseVendor(a)) || a.id === bill.vendorId)
+                      .sort(compareVendorsByStanding)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}{isPreferredVendor(a) ? ' ★' : isDoNotUseVendor(a) ? ' (Do Not Use)' : ''}
+                        </option>
+                      ))}
                   </select>
                 ) : (
                   <div className="py-1.5">{vendor ? <Link to={vendor.href} className="text-primary hover:underline">{vendor.name}</Link> : '—'}</div>

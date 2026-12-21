@@ -10,6 +10,7 @@
 // can be checked before it's approved to pay. More bills can be made against the same award
 // (progress billing), and the package shows awarded vs billed vs paid.
 import { addDays, meOf, localIso, money, round2, uid, nextDocNumber, todayYmd } from '../../model';
+import { isDoNotUseVendor } from '../../contacts';
 import type { Activity } from '../../data';
 import type { Bid, BidItem, BidPackage, BidPackageStatus, BidStatus, BidsDb as Db } from './types';
 import type { CostEntry } from '../sdk';
@@ -145,13 +146,21 @@ export function importItems(d: Db, packageId: string, lineIds: string[]): Db {
 const NO_PACKAGE = 'That bid package no longer exists.';
 const NO_BID = 'That bid no longer exists.';
 
-/** Why these subs can't be invited ('' when they can): only open packages take invites, and only subs not on it yet. */
+/** Why these subs can't be invited ('' when they can): only open packages take invites, only subs not on it yet, and never Do Not Use vendors. */
 export function whyNotInvite(d: Db, packageId: string, vendorIds: string[]): string {
   const p = d.bidPackages.find((x) => x.id === packageId);
   if (!p) return NO_PACKAGE;
   if (!isPackageOpen(p)) return `${packageLabel(p)} is ${p.status}; only open packages take new invites.`;
   const have = new Set(packageBids(d, packageId).map((b) => b.vendorId));
-  return vendorIds.some((v) => !have.has(v)) ? '' : 'Those subcontractors are already invited.';
+  const fresh = vendorIds.filter((v) => !have.has(v));
+  if (!fresh.length) return 'Those subcontractors are already invited.';
+  const blocked = fresh
+    .map((id) => d.accounts.find((a) => a.id === id))
+    .filter((a): a is NonNullable<typeof a> => !!a && isDoNotUseVendor(a));
+  if (blocked.length) {
+    return `Can't invite ${blocked.map((a) => a.name).join(', ')}: marked Do Not Use.`;
+  }
+  return '';
 }
 
 /** Adds subs to a package's invite list (not sent yet). Subs already on it are skipped. */

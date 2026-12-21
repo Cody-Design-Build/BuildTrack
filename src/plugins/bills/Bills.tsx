@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { money, uid, todayYmd, fmtDate, plural, isVendor } from '../../model';
+import { isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { jobHref } from '../../urls';
 import type { Job } from '../../data';
 import { isJobActive, isJobOpen } from '../../jobs';
@@ -24,9 +25,16 @@ export function NewBillDialog({ jobId: presetJob = '', vendorId: presetVendor = 
   const nav = useNavigate();
   const [jobId, setJobId] = useState(presetJob);
   const [vendorId, setVendorId] = useState(presetVendor);
-  // vendors on the chosen job first, then every other vendor
+  // vendors on the chosen job first, then preferred, then every other active vendor (Do Not Use hidden unless preset)
   const onJob = new Set((L.linksByJob.get(jobId) ?? []).map((l) => l.partyId));
-  const vendors = db.accounts.filter(isVendor).sort((a, b) => Number(onJob.has(b.id)) - Number(onJob.has(a.id)) || a.name.localeCompare(b.name));
+  const vendors = db.accounts
+    .filter((a) => isVendor(a) && (!isDoNotUseVendor(a) || a.id === vendorId))
+    .sort(
+      (a, b) =>
+        Number(onJob.has(b.id)) - Number(onJob.has(a.id)) ||
+        Number(isPreferredVendor(b)) - Number(isPreferredVendor(a)) ||
+        a.name.localeCompare(b.name),
+    );
   const jobs = db.jobs
     .filter((j) => isJobOpen(j) || j.id === jobId)
     .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
@@ -49,7 +57,7 @@ export function NewBillDialog({ jobId: presetJob = '', vendorId: presetVendor = 
       <Field label="Vendor">
         <select value={vendorId} onChange={(e) => setVendorId(e.target.value)} autoFocus={!!presetJob && !presetVendor}>
           <option value="">Choose a vendor…</option>
-          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}{v.trade ? ` · ${v.trade}` : ''}{onJob.has(v.id) ? ' (on this job)' : ''}</option>)}
+          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}{isPreferredVendor(v) ? ' ★' : isDoNotUseVendor(v) ? ' (Do Not Use)' : ''}{v.trade ? ` · ${v.trade}` : ''}{onJob.has(v.id) ? ' (on this job)' : ''}</option>)}
         </select>
       </Field>
       {vendors.length === 0 && <p className="form-note small">No vendors yet. Add a company with the Vendor or Subcontractor type first.</p>}

@@ -1,7 +1,7 @@
 // People and accounts: built, checked and saved the same way by the contact forms
 // (src/components/Forms.tsx) and agents' tools (src/plugins/contacts/tools.ts). Kernel code, like
 // the forms, because several plugins open them. Pure: no React or browser, so the agent server runs it.
-import { PAYMENT_METHODS, TAX_ID_TYPES, type Account, type Db, type Membership, type PaymentMethod, type Person, type TaxIdType, type TeamMember } from './data';
+import { PAYMENT_METHODS, TAX_ID_TYPES, VENDOR_STANDINGS, type Account, type Db, type Membership, type PaymentMethod, type Person, type TaxIdType, type TeamMember, type VendorStanding } from './data';
 import { colorFor, initials, uid } from './model';
 
 /** Common construction specialties / trades offered in contact forms. */
@@ -39,6 +39,21 @@ const VENDOR_TYPES = new Set(['vendor', 'subcontractor', 'supplier']);
 
 export const isVendorAccount = (account: Pick<Account, 'types'>): boolean =>
   account.types.some((t) => VENDOR_TYPES.has(t.trim().toLowerCase()));
+
+export const isPreferredVendor = (account: Pick<Account, 'vendorStanding'>): boolean =>
+  account.vendorStanding === 'Preferred';
+
+export const isDoNotUseVendor = (account: Pick<Account, 'vendorStanding'>): boolean =>
+  account.vendorStanding === 'Do Not Use';
+
+/** Sort rank for vendor lists and pickers: Preferred (0) → Standard (1) → Do Not Use (2). */
+export const vendorStandingRank = (account: Pick<Account, 'vendorStanding'>): number =>
+  account.vendorStanding === 'Preferred' ? 0 : account.vendorStanding === 'Do Not Use' ? 2 : 1;
+
+export const compareVendorsByStanding = (
+  a: Pick<Account, 'name' | 'vendorStanding'>,
+  b: Pick<Account, 'name' | 'vendorStanding'>,
+): number => vendorStandingRank(a) - vendorStandingRank(b) || a.name.localeCompare(b.name);
 
 export function hasAccountComplianceData(account: Partial<Account>): boolean {
   return Boolean(
@@ -85,6 +100,15 @@ function cleanTaxIdType(
   return (TAX_ID_TYPES as readonly string[]).includes(next) ? next : fallback;
 }
 
+function cleanVendorStanding(
+  next: VendorStanding | '' | undefined,
+  fallback: VendorStanding | undefined,
+): VendorStanding | undefined {
+  if (next === undefined) return fallback;
+  if (next === '') return undefined;
+  return (VENDOR_STANDINGS as readonly string[]).includes(next) ? next : fallback;
+}
+
 export type AccountFields = Pick<Account, 'name' | 'types'> &
   Partial<
     Pick<
@@ -102,6 +126,7 @@ export type AccountFields = Pick<Account, 'name' | 'types'> &
       | 'insuranceExpiry'
     >
   > & {
+    vendorStanding?: VendorStanding | '';
     preferredPaymentMethod?: PaymentMethod | '';
     taxIdType?: TaxIdType | '';
   };
@@ -120,6 +145,7 @@ export function buildAccount(db: Db, f: AccountFields, account?: Account): Accou
     color: account?.color ?? ACCOUNT_COLORS[db.accounts.length % ACCOUNT_COLORS.length],
   };
 
+  const vendorStanding = cleanVendorStanding(f.vendorStanding, account?.vendorStanding);
   const licenseNumber = cleanOptionalText(f.licenseNumber, account?.licenseNumber);
   const preferredPaymentMethod = cleanPaymentMethod(f.preferredPaymentMethod, account?.preferredPaymentMethod);
   const taxIdType = cleanTaxIdType(f.taxIdType, account?.taxIdType);
@@ -129,6 +155,7 @@ export function buildAccount(db: Db, f: AccountFields, account?: Account): Accou
   const w9OnFile = f.w9OnFile !== undefined ? f.w9OnFile : account?.w9OnFile;
   const insuranceExpiry = cleanOptionalText(f.insuranceExpiry, account?.insuranceExpiry);
 
+  if (vendorStanding !== undefined) next.vendorStanding = vendorStanding;
   if (licenseNumber !== undefined) next.licenseNumber = licenseNumber;
   if (preferredPaymentMethod !== undefined) next.preferredPaymentMethod = preferredPaymentMethod;
   if (taxIdType !== undefined) next.taxIdType = taxIdType;

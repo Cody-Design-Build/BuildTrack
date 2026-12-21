@@ -9,6 +9,7 @@ import { Pill } from '../../components/Status';
 import { STATUS_TONE } from '../../colors';
 import { fmtDate, money } from '../../model';
 import { isJobActive, isJobOpen } from '../../jobs';
+import { compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { useLookups } from '../../lookups';
 import { projectRefs } from '../registry';
 import { useStoreOf } from '../../store';
@@ -106,12 +107,14 @@ export function SelectionModal({
   );
   const suppliers = useMemo(
     () =>
-      [...db.accounts].sort((a, b) => {
-        const av = a.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
-        const bv = b.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
-        return av - bv || a.name.localeCompare(b.name);
-      }),
-    [db.accounts],
+      db.accounts
+        .filter((a) => !isDoNotUseVendor(a) || a.id === supplierId)
+        .sort((a, b) => {
+          const av = a.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
+          const bv = b.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
+          return av - bv || compareVendorsByStanding(a, b);
+        }),
+    [db.accounts, supplierId],
   );
 
   const areaSuggestions = useMemo(
@@ -316,7 +319,7 @@ export function SelectionModal({
             <option value="">Not linked (use text below)</option>
             {suppliers.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {a.name}{isPreferredVendor(a) ? ' ★' : isDoNotUseVendor(a) ? ' (Do Not Use)' : ''}
               </option>
             ))}
           </select>
@@ -517,12 +520,14 @@ export function OrderModal({
   );
   const suppliers = useMemo(
     () =>
-      [...db.accounts].sort((a, b) => {
-        const av = a.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
-        const bv = b.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
-        return av - bv || a.name.localeCompare(b.name);
-      }),
-    [db.accounts],
+      db.accounts
+        .filter((a) => !isDoNotUseVendor(a) || a.id === supplierId)
+        .sort((a, b) => {
+          const av = a.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
+          const bv = b.types.some((t) => t === 'Vendor' || t === 'Subcontractor') ? 0 : 1;
+          return av - bv || compareVendorsByStanding(a, b);
+        }),
+    [db.accounts, supplierId],
   );
   const people = useMemo(
     () =>
@@ -659,7 +664,7 @@ export function OrderModal({
             <option value="">Not linked (use text below)</option>
             {suppliers.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {a.name}{isPreferredVendor(a) ? ' ★' : isDoNotUseVendor(a) ? ' (Do Not Use)' : ''}
               </option>
             ))}
           </select>

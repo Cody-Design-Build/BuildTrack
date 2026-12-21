@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, isVendor, money, plural, todayYmd } from '../../model';
+import { isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import type { Job } from '../../data';
 import { isJobActive, isJobOpen } from '../../jobs';
 import type { Expense } from '../../core/money-out/types';
@@ -48,9 +49,14 @@ export function ExpenseDialog({
   const vendors = useMemo(
     () =>
       db.accounts
-        .filter(isVendor)
-        .sort((a, b) => Number(onJob.has(b.id)) - Number(onJob.has(a.id)) || a.name.localeCompare(b.name)),
-    [db.accounts, onJob],
+        .filter((a) => isVendor(a) && (!isDoNotUseVendor(a) || a.id === vendorId))
+        .sort(
+          (a, b) =>
+            Number(onJob.has(b.id)) - Number(onJob.has(a.id)) ||
+            Number(isPreferredVendor(b)) - Number(isPreferredVendor(a)) ||
+            a.name.localeCompare(b.name),
+        ),
+    [db.accounts, onJob, vendorId],
   );
   const missingCurrentVendor = vendorId && !vendors.some((v) => v.id === vendorId) ? L.party.get(vendorId) : undefined;
 
@@ -138,7 +144,7 @@ export function ExpenseDialog({
           {missingCurrentVendor && <option value={vendorId}>{missingCurrentVendor.name}</option>}
           {vendors.map((v) => (
             <option key={v.id} value={v.id}>
-              {v.name}{v.trade ? ` · ${v.trade}` : ''}{onJob.has(v.id) ? ' (on this job)' : ''}
+              {v.name}{isPreferredVendor(v) ? ' ★' : isDoNotUseVendor(v) ? ' (Do Not Use)' : ''}{v.trade ? ` · ${v.trade}` : ''}{onJob.has(v.id) ? ' (on this job)' : ''}
             </option>
           ))}
         </select>

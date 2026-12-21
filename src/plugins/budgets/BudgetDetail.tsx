@@ -15,6 +15,7 @@ import { NumCell, TextCell } from '../../components/Cells';
 import { downloadCsv } from '../../lib/downloads';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
+import { compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { money, uid, pct } from '../../model';
 import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
 import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetDisplayName, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
@@ -81,7 +82,9 @@ export default function BudgetDetail() {
     return c ? `${c.number} ${c.name}` : '';
   };
   const isTrade = (types: string[]) => types.some((x) => ['Vendor', 'Subcontractor', 'Supplier'].includes(x));
-  const vendors = [...db.accounts].sort((a, b) => Number(isTrade(b.types)) - Number(isTrade(a.types)) || a.name.localeCompare(b.name));
+  const vendors = [...db.accounts].sort(
+    (a, b) => Number(isTrade(b.types)) - Number(isTrade(a.types)) || compareVendorsByStanding(a, b),
+  );
   const recipients = [...new Set((L.linksByJob.get(budget.jobId) ?? []).map((l) => l.partyId))].map((pid) => L.party.get(pid)).filter((p) => !!p);
 
   const edit = (fn: Parameters<typeof editBudget>[2]) => update((d) => editBudget(d, id, fn));
@@ -302,7 +305,13 @@ export default function BudgetDetail() {
                           <td>
                             <select className="b-input" value={l.vendorId} aria-label="Vendor" onChange={(e) => patch(l.id, { vendorId: e.target.value })}>
                               <option value="">—</option>
-                              {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                              {vendors
+                                .filter((v) => !isDoNotUseVendor(v) || v.id === l.vendorId)
+                                .map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}{isPreferredVendor(v) ? ' ★' : isDoNotUseVendor(v) ? ' (Do Not Use)' : ''}
+                                  </option>
+                                ))}
                             </select>
                           </td>
                           <td className="num"><NumCell value={l.quantity} label="Quantity" width={60} onSave={(n) => patch(l.id, { quantity: n })} /></td>

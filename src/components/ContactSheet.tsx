@@ -25,10 +25,12 @@ import {
   ACCOUNT_TYPES,
   JOB_ROLES,
   PAYMENT_METHODS,
+  VENDOR_STANDINGS,
   type Account,
   type PaymentMethod,
   type Job,
   type Person,
+  type VendorStanding,
 } from '../data';
 import { isJobActive, isJobOpen, putJobLink, whyNotJobLink } from '../jobs';
 import { personName } from '../lookups';
@@ -378,6 +380,7 @@ export function ContactSheet({
   const [companyName, setCompanyName] = useState(initialCleanName);
   const [companyTypes, setCompanyTypes] = useState<string[]>(presetCompanyTypes ?? []);
   const [companyTrade, setCompanyTrade] = useState('');
+  const [vendorStanding, setVendorStanding] = useState<VendorStanding | ''>('');
   const [companyAddress, setCompanyAddress] = useState('');
   const [preferredPaymentMethod, setPreferredPaymentMethod] = useState<PaymentMethod | ''>('');
   const [bankRoutingNumber, setBankRoutingNumber] = useState('');
@@ -590,6 +593,7 @@ export function ContactSheet({
       name: companyName,
       types: companyTypes,
       trade: companyTrade,
+      ...(isVendorAccount({ types: companyTypes }) || vendorStanding ? { vendorStanding } : {}),
       email,
       phone,
       address: companyAddress,
@@ -1039,6 +1043,20 @@ export function ContactSheet({
                     placeholder="e.g. Wallpaper, Tile, Plumbing, Architecture"
                   />
                 </Field>
+
+                {(isVendorAccount({ types: companyTypes }) || Boolean(vendorStanding)) && (
+                  <Field label="Vendor standing">
+                    <select
+                      value={vendorStanding}
+                      onChange={(e) => setVendorStanding(e.target.value as VendorStanding | '')}
+                    >
+                      <option value="">Standard</option>
+                      {VENDOR_STANDINGS.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
 
                 <div className="field-row">
                   <Field label="Email">

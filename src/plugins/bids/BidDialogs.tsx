@@ -2,46 +2,61 @@
 import { changeAttachments } from '../../components/attach';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Award, Search, UserPlus } from 'lucide-react';
+import { Award, Search, Star, UserPlus } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Attachments } from '../../components/Attachments';
+import { VendorStandingBadge } from '../../components/Party';
 import { Button } from '@/components/ui/button';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
 import { usePicked } from '@/lib/usePicked';
+import { isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { money, uid, todayYmd, isVendor } from '../../model';
+import { cn } from '@/lib/utils';
 import type { Bid, BidPackage, BidsDb } from './types';
 import { awardBid, editBid, inviteVendors, recordBid, vendorEmail } from './bids';
 
-/** Pick subs to invite: searchable list with trade-matching vendors surfaced first. */
+/** Pick subs to invite: searchable list with trade-matching & preferred vendors surfaced first; Do Not Use excluded. */
 export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () => void }) {
   const { db, update } = useStoreOf<BidsDb>();
   const L = useLookups();
   const [q, setQ] = useState('');
+  const [preferredOnly, setPreferredOnly] = useState(false);
   const tradeName = db.costCodes.find((c) => c.id === pkg.costCodeId)?.name ?? '';
   const trade = tradeName.toLowerCase();
   const already = new Set(db.bids.filter((b) => b.packageId === pkg.id).map((b) => b.vendorId));
   const onJob = new Set((L.linksByJob.get(pkg.jobId) ?? []).map((l) => l.partyId));
   const matches = (t?: string) => !!trade && !!t && (t.toLowerCase() === trade || trade.includes(t.toLowerCase()) || t.toLowerCase().includes(trade));
-  const allVendors = db.accounts
-    .filter((a) => isVendor(a) && !already.has(a.id))
-    .sort((a, b) => Number(matches(b.trade)) - Number(matches(a.trade)) || Number(onJob.has(b.id)) - Number(onJob.has(a.id)) || a.name.localeCompare(b.name));
+  const eligible = db.accounts.filter((a) => isVendor(a) && !already.has(a.id));
+  const excludedDoNotUseCount = eligible.filter(isDoNotUseVendor).length;
+  const allVendors = eligible
+    .filter((a) => !isDoNotUseVendor(a))
+    .sort(
+      (a, b) =>
+        Number(matches(b.trade)) - Number(matches(a.trade)) ||
+        Number(isPreferredVendor(b)) - Number(isPreferredVendor(a)) ||
+        Number(onJob.has(b.id)) - Number(onJob.has(a.id)) ||
+        a.name.localeCompare(b.name),
+    );
+  const preferredCount = allVendors.filter(isPreferredVendor).length;
   const matchingVendors = allVendors.filter((v) => matches(v.trade));
   const [picked, toggle] = usePicked(() => (matchingVendors.length <= 5 ? matchingVendors.map((v) => v.id) : []));
   const needle = q.trim().toLowerCase();
-  const filtered = needle
-    ? allVendors.filter((v) => {
-        const hay = [v.name, v.trade ?? '', vendorEmail(db, v.id)].join(' ').toLowerCase();
-        return hay.includes(needle);
-      })
-    : allVendors;
+  const filtered = allVendors.filter((v) => {
+    if (preferredOnly && !isPreferredVendor(v)) return false;
+    if (!needle) return true;
+    const hay = [v.name, v.trade ?? '', v.vendorStanding ?? '', vendorEmail(db, v.id)].join(' ').toLowerCase();
+    return hay.includes(needle);
+  });
 
   return (
     <Modal title="Add subcontractors" onClose={onClose}>
       {allVendors.length === 0 ? (
         <p className="form-note">
-          Every vendor is already on this package. Add more under Contacts → Companies with the Vendor or Subcontractor type.
+          {excludedDoNotUseCount > 0
+            ? `No eligible vendors left to invite (${excludedDoNotUseCount} marked Do Not Use). Add more under Contacts → Companies.`
+            : 'Every vendor is already on this package. Add more under Contacts → Companies with the Vendor or Subcontractor type.'}
         </p>
       ) : (
         <>
@@ -56,16 +71,37 @@ export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () =>
               autoFocus
             />
           </div>
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               {filtered.length} vendor{filtered.length === 1 ? '' : 's'}
-              {tradeName && matchingVendors.length > 0 && !needle ? ` · ${matchingVendors.length} matching ${tradeName}` : ''}
+              {tradeName && matchingVendors.length > 0 && !needle && !preferredOnly ? ` · ${matchingVendors.length} matching ${tradeName}` : ''}
+              {excludedDoNotUseCount > 0 ? ` · ${excludedDoNotUseCount} Do Not Use excluded` : ''}
             </span>
-            {picked.size > 0 && <span className="font-medium text-foreground">{picked.size} selected</span>}
+            <div className="flex items-center gap-2">
+              {preferredCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={preferredOnly}
+                  onClick={() => setPreferredOnly((v) => !v)}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                    preferredOnly
+                      ? 'border-transparent bg-[var(--warning-soft)] text-[var(--warning-strong)]'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Star className={cn('size-3', preferredOnly && 'fill-current')} />
+                  Preferred only ({preferredCount})
+                </button>
+              )}
+              {picked.size > 0 && <span className="font-medium text-foreground">{picked.size} selected</span>}
+            </div>
           </div>
           <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border p-1">
             {filtered.length === 0 ? (
-              <div className="px-3 py-6 text-center text-sm text-muted-foreground">No subcontractors match “{q}”.</div>
+              <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                {needle ? `No subcontractors match “${q}”.` : 'No preferred subcontractors available.'}
+              </div>
             ) : (
               filtered.map((v) => {
                 const email = vendorEmail(db, v.id);
@@ -79,6 +115,7 @@ export function InviteDialog({ pkg, onClose }: { pkg: BidPackage; onClose: () =>
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-foreground">{v.name}</span>
+                        <VendorStandingBadge standing={v.vendorStanding} className="py-0 text-[10px]" />
                         {v.trade && <span className="text-xs text-muted-foreground">· {v.trade}</span>}
                         {isMatch && (
                           <span className="rounded-full bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success-strong)]">
