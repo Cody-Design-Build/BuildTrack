@@ -1200,22 +1200,40 @@ check(
   check(describeEntry({ collection: 'abouts', recordId: j12.id, op: 'update', before: j12, after: { ...j12, body: 'New.', version: 2 } }, db) === 'Updated the About for 2243 Lincoln - Remodel', "History names whose About changed");
 }
 
-// ── Notes plugin & keeping-context MCP retirement (legacy Db.notes/abouts stay backward-compatible) ──
+// ── The Log (src/plugins/notes/): notes and activity in one timeline, its filters, and notes only on plugins that are on ──
 {
+  const { logOf } = await import('../src/plugins/notes/timeline');
   const { notableOf } = await import('../src/seed');
+  const db = seed();
+  const job = buildJob({ name: 'Log test job' });
+  const ref = { collection: 'jobs', id: job.id };
+  const ev = (id: string, date: string): Activity => ({ id, date, partyId: 'c1', jobId: job.id, title: '', doc: 'Bill 1', amount: 0, text: id, color: '' });
+  const n = (id: string, date: string, created: string, extra: Partial<NoteInput> = {}) => ({ id, about: [ref], kind: 'call' as const, date, author: 'u1', body: id, created, updated: created, ...extra });
+  const base = putJob(db, job);
+  const d: Db = {
+    ...base,
+    activity: [...base.activity, ev('e-early', '2026-11-20T10:00:00'), ev('e-same', '2026-11-20T15:00:00'), ev('e-same-later', '2026-11-20T15:00:00')],
+    notes: [
+      ...base.notes,
+      n('n-late', '2026-11-19', '2026-11-25T12:00:00'),
+      n('n-same', '2026-11-20T15:00', '2026-11-21T09:00:00'),
+      n('n-dec', '2026-11-21', '2026-11-21T10:00:00', { kind: 'decision', decision: { status: 'decided' } }),
+      n('n-day-b', '2026-11-22', '2026-11-22T11:00:00'),
+      n('n-day-a', '2026-11-22', '2026-11-22T08:00:00'),
+    ],
+  };
+  const ids = (es: ReturnType<typeof logOf>) => es.map((e) => (e.type === 'note' ? e.note.id : e.activity.id)).join(' ');
+  check(
+    ids(logOf(d, ref)) === 'n-day-b n-day-a n-dec n-same e-same-later e-same e-early n-late',
+    'the Log is newest first: notes with the same date by when written, a note before an event in the same second, events in the same second newest recorded first, a note written later about an earlier day placed on that day',
+  );
+  check(ids(logOf(d, ref, 'call')) === 'n-day-b n-day-a n-same n-late' && ids(logOf(d, ref, 'activity')) === 'e-same-later e-same e-early', 'the Log filters by kind of note, or to activity only');
+  check(ids(logOf(d, ref, 'all', true)) === 'n-dec' && ids(logOf(d, ref, 'call', true)) === '', 'decisions only keeps only decisions, and no activity');
+  check(logOf(d, { collection: 'accounts', id: 'c1' }).some((e) => e.type === 'activity' && e.activity.id === 'e-same'), "a company's Log has the activity events about it");
+
   const billsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }))).map((x) => x.collection);
   check(!billsOff.includes('bills') && !billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "with Bills off, notes can't be linked to bills or bids (Bids needs Bills), and still can to jobs and invoices");
   check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
-  check(!PLUGIN_BASES.some((p) => p.id === 'buildtrack.notes'), 'buildtrack.notes plugin is retired from PLUGIN_BASES');
-  check(
-    ['brief', 'search_notes', 'add_note', 'update_about'].every((t) => !names.includes(t)),
-    'retired keeping-context MCP tools (brief, search_notes, add_note, update_about) are not offered',
-  );
-  const ov = await call(client, 'company_overview');
-  check(
-    ov.data && !('notes' in ov.data.records) && !('abouts' in ov.data.records),
-    'company_overview does not expose retired notes/abouts collections to agents',
-  );
 }
 
 // ── Stored files through fileUses/v1 and filesInUse, under the record that holds each ──
@@ -1284,6 +1302,118 @@ check(
   const atts = (got.data?.attachments ?? []) as StoredFile[];
   check(atts.some((a) => a.fileId === legacyLinked.fileId && a.name === legacyLinked.name), 'get_record keeps legacy attachments intact');
   await agent.close();
+}
+
+// ── Agents keep context (src/plugins/notes/tools.ts): brief, add_note, search_notes, update_about ──
+{
+  const { logOf } = await import('../src/plugins/notes/timeline');
+  const st = await cloudStore({ ...store.db, plugins: undefined });
+  const fake = st.cloud!;
+  const c = await connect(st);
+  const dana = st.db.team[0];
+  const j12 = { collection: 'jobs', id: 'j12' };
+  const jobName = st.db.jobs.find((j) => j.id === 'j12')!.name;
+  type Shaped = { id: string; type?: string; kind: string; by: string; byAgent?: boolean; body: string; decision?: { status: string }; about: { collection: string; id: string; label: string }[] };
+  const has = (refs: { collection: string; id: string }[] | undefined, collection: string, id: string) => !!refs?.some((r) => r.collection === collection && r.id === id);
+
+  check(st.db.abouts.length === 2 && st.db.abouts.every((a) => !whyNotAbout(st.db, NOTABLE, a.about, a.version, a.body)), 'the sample Abouts fit the length rule');
+
+  // add_note: a source or who told it, written by an agent for the signed-in person
+  const told = await call(c, 'add_note', { about: [j12], kind: 'call', body: 'Maya wants the hall oak floor refinished, not replaced.', toldBy: 'Maya Harper' });
+  const toldNote = told.data?.note as Shaped;
+  check(toldNote?.byAgent && toldNote.by === dana.name && toldNote.body.endsWith('\n\nTold to me by Maya Harper.'), 'add_note with toldBy: by an agent for Dana Cole, with who told it as the last line');
+  check((await call(c, 'add_note', { about: [j12], kind: 'call', body: 'Heard the tile is late.' })).error.includes('source'), 'add_note without a source or toldBy is refused');
+  const decided = { about: [j12], kind: 'decision', body: 'Maya approved the refinish price.', decision: { status: 'decided', decidedBy: 'Maya Harper' } };
+  check((await call(c, 'add_note', { ...decided, toldBy: 'Jon Harper' })).error === whyNotDecide({ decision: { status: 'decided' } }, true), "an agent marking a decision decided without a source is refused, in core's words");
+  const withSource = await call(c, 'add_note', { ...decided, source: { kind: 'email', ref: 'msg-123', label: 'Email from Maya Harper, Nov 28' } });
+  check((withSource.data?.note as Shaped)?.decision?.status === 'decided', 'with a source quoting the person who decided, it is logged decided');
+  const toLine = await call(c, 'add_note', { about: [{ collection: 'budgetLines', id: st.db.budgetLines[0].id }], kind: 'note', body: 'Owner questioned this line.', toldBy: 'Maya Harper' });
+  check(toLine.error.startsWith("Notes can't be linked to budgetLines."), "a link to a budget line is refused with core's reason");
+  const onInvoice = await call(c, 'add_note', { about: [{ collection: 'invoices', id: 'inv-j12-2' }], kind: 'email', body: 'Maya asked for the invoice to be split by floor.', source: { kind: 'email', ref: 'msg-456' } });
+  const invAbout = (onInvoice.data?.note as Shaped)?.about;
+  check(has(invAbout, 'invoices', 'inv-j12-2') && has(invAbout, 'jobs', 'j12') && has(invAbout, 'accounts', 'c1'), 'add_note on an invoice is also linked to its job and customer');
+  const again = await call(c, 'add_note', { about: [j12, { collection: 'people', id: 'p1' }], kind: 'note', body: 'Hall oak floor: Maya would rather refinish it than replace it.', toldBy: 'Jon Harper' });
+  check((again.data?.similar as Shaped[] | undefined)?.some((n) => n.id === toldNote.id), 'add_note returns a similar earlier entry');
+
+  // update_about: the version read, at most 1,200 characters, and the entries it drew on
+  const v = (await call(c, 'brief', { about: j12 })).data.about.version as number;
+  const from = [toldNote.id];
+  const saved = await call(c, 'update_about', { about: j12, body: 'Whole-house remodel for the Harpers.\n- Hall oak floor: refinish, not replace.', version: v, from });
+  check(saved.data?.about.version === v + 1 && saved.data.about.updatedBy === `${dana.name}'s agent` && saved.data.about.byAgent, "update_about saves the next version, by Dana Cole's agent");
+  check((await call(c, 'update_about', { about: j12, body: 'Older text.', version: v, from })).error.includes('changed after it was read'), 'update_about with a stale version is refused');
+  check((await call(c, 'update_about', { about: j12, body: 'x'.repeat(1201), version: v + 1, from })).error.includes('1,200'), 'update_about with 1,201 characters is refused');
+  check((await call(c, 'update_about', { about: j12, body: 'x'.repeat(1200), version: v + 1, from: [] })).error.includes('drawn from'), 'update_about without entries to draw from is refused');
+  check((await call(c, 'update_about', { about: j12, body: 'Short.', version: v + 1 })).error !== '', 'update_about with no from at all is refused');
+  check((await call(c, 'update_about', { about: j12, body: 'Short.', version: v + 1, from: ['n-nope'] })).error.includes('n-nope'), 'update_about from an entry that does not exist is refused');
+  check((await call(c, 'update_about', { about: { collection: 'invoices', id: 'inv-j12-2' }, body: 'Short.', version: 0, from })).error.includes("don't take an About"), 'an invoice takes no About');
+
+  // brief: About, log, open decisions and money, from core
+  const proposed = await call(c, 'add_note', { about: [j12], kind: 'decision', body: 'Maya is leaning toward a matte finish on the floor.', toldBy: 'Maya Harper', decision: { status: 'proposed' } });
+  const brief = (await call(c, 'brief', { about: j12 })).data;
+  const billing = (await call(c, 'job_billing', { jobId: 'j12' })).data;
+  const costs = (await call(c, 'job_costs', { jobId: 'j12' })).data.totals;
+  check(brief.record.id === 'j12' && brief.record.label === jobName && brief.about.version === v + 1 && brief.about.body.startsWith('Whole-house'), 'brief: the job and its About, with the version');
+  const expected = logOf(st.db, j12);
+  check(JSON.stringify(brief.log.map((e: Shaped) => e.id)) === JSON.stringify(expected.slice(0, 20).map((e) => (e.type === 'note' ? e.note.id : e.activity.id))) && brief.log.some((e: Shaped) => e.type === 'activity') && (brief.olderEntries ?? 0) === Math.max(0, expected.length - 20), `brief: the job's Log, notes and document events, newest first, at most 20 (${brief.log.length})`);
+  check((brief.openDecisions as Shaped[]).map((d) => d.id).join() === proposed.data.note.id, 'brief: open decisions are the proposed ones');
+  const m = brief.money;
+  check(['contract', 'billed', 'received', 'outstanding', 'overdue', 'drafts', 'leftToBill'].every((k) => m.billing[k] === billing[k]), 'brief: billing figures equal what job_billing reports');
+  check(m.costs.budget === costs.budget && m.costs.committed === costs.committed && m.costs.actual === costs.actual && m.costs.paidOut === costs.paid && m.bills && m.budgets.contract.price === costs.contractPrice, 'brief: cost totals equal job_costs, with bills and budgets');
+  check(Array.isArray(brief.parties) && brief.parties.length > 0 && brief.parties.some((p: { role?: string }) => Boolean(p.role)), 'brief: includes linked job parties with roles and contact details');
+  check(Array.isArray(brief.projects) && Array.isArray(brief.openTasks), 'brief: includes active projects and open tasks when Tasks plugin is on');
+  check(Array.isArray(brief.bidPackages) && brief.bidPackages.some((bp: { bids?: unknown[] }) => Array.isArray(bp.bids) && bp.bids.length > 0), 'brief: includes live bidPackages and per-vendor bids when Bids plugin is on');
+  const customer = (await call(c, 'brief', { about: { collection: 'accounts', id: 'c1' } })).data;
+  check(customer.about.version === 0 && customer.jobs.some((j: { jobId: string }) => j.jobId === 'j12') && !customer.money, 'brief on a company: no About yet (version 0), and the jobs it is on');
+  check((await call(c, 'brief', { about: { collection: 'budgetLines', id: st.db.budgetLines[0].id } })).error !== '', 'brief refuses a record that takes no notes');
+  console.log(`  brief on a job: ${JSON.stringify(brief).length} characters`);
+  const busy: Store = { db: Array.from({ length: 25 }).reduce<Db>((d, _, i) => putNote(d, NOTABLE, { about: [j12], kind: 'note', date: '2026-11-01', author: dana.id, body: `Entry ${i}` }), st.db) };
+  const big = (await call(await connect(busy), 'brief', { about: j12 })).data;
+  check(big.log.length === 20 && big.olderEntries === logOf(busy.db, j12).length - 20, `brief: at most 20 entries, and how many are older (${big.olderEntries})`);
+
+  // search_notes
+  const found = (await call(c, 'search_notes', { about: j12, text: 'OAK floor' })).data.notes as Shaped[];
+  check(found.length === 3 && found.every((n) => /oak/i.test(n.body) && /floor/i.test(n.body)) && found[2].id === 'n-j12-1', 'search_notes by record and words, any case, newest first');
+  const decisions = (await call(c, 'search_notes', { about: j12, decisionsOnly: true })).data.notes as Shaped[];
+  check(decisions.length >= 3 && decisions.every((n) => n.kind === 'decision' || n.decision), 'search_notes decisions only');
+  check((await call(c, 'search_notes', { kind: 'email', since: '2026-11-25', until: '2026-11-25' })).data.notes.every((n: { kind: string; date: string }) => n.kind === 'email' && n.date.startsWith('2026-11-25')), 'search_notes by kind and dates');
+  const one = (await call(c, 'search_notes', { limit: 1 })).data;
+  check(one.notes.length === 1 && one.more > 0 && (await call(c, 'search_notes', { since: 'soon' })).error !== '', 'search_notes caps its reply and says how many more, and refuses a bad date');
+
+  // history: each write names its tool and says what it did
+  const rows = fake.history.filter((h) => ['add_note', 'update_about'].includes(h.context?.tool ?? ''));
+  check(rows.some((h) => h.record_id === toldNote.id && h.context?.tool === 'add_note' && h.description === `Logged a call on ${jobName}`), `add_note's history row has the tool and "Logged a call on ${jobName}"`);
+  check(rows.some((h) => h.record_id === 'jobs:j12' && h.context?.tool === 'update_about' && h.description === `Updated the About for ${jobName}`), "update_about's history row has the tool and its description");
+
+  // Notes off: none of the four tools
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.notes', on: false, confirmed: true });
+  const offered = (await (await connect(st)).listTools()).tools.map((t) => t.name);
+  check(['brief', 'search_notes', 'add_note', 'update_about'].every((t) => names.includes(t) && !offered.includes(t)) && offered.includes('job_billing'), 'with Notes off, none of the four tools is offered');
+}
+
+// ── A document's log (recordSections): its notes without activity, and its bids' notes on a bid package ──
+{
+  const { docLogOf, logOf, partsOf } = await import('../src/plugins/notes/timeline');
+  const { partyName } = await import('../src/model');
+  const db = seed();
+  const note = (about: RecordRef[], date: string, body: string): NoteInput => ({ about, kind: 'call', date, author: 'u1', body });
+  const ids = (ns: { id: string }[]) => ns.map((n) => n.id).join(' ');
+
+  const inv = { collection: 'invoices', id: 'inv-j8-2' };
+  const sent: Activity = { id: 'e-inv-sent', date: '2026-11-27T09:00:00', partyId: 'c6', jobId: 'j8', invoiceId: inv.id, title: '', doc: 'Invoice 8-2', amount: 0, text: 'Sent', color: '' };
+  const withNote = putNote(db, NOTABLE, note([inv], '2026-11-26', 'Sam will pay Friday.'));
+  const onInv = { ...withNote, activity: [...withNote.activity, sent] };
+  const invNote = onInv.notes[onInv.notes.length - 1];
+  check(logOf(onInv, inv).some((e) => e.type === 'activity') && ids(docLogOf(onInv, inv)) === `${invNote.id} n-j8-2`, "an invoice's log on its page is its notes, newest first, without its activity events");
+
+  const pkg = { collection: 'bidPackages', id: 'bp-j12-1' };
+  const bids = (db as unknown as { bids: { id: string; packageId: string; vendorId: string }[] }).bids.filter((b) => b.packageId === pkg.id);
+  check(bids.length >= 2 && ids(partsOf(db, NOTABLE, pkg)) === ids(bids), "a bid package's parts, offered as also about, are its bids");
+  const onPkg = putNote(db, NOTABLE, note([pkg], '2026-11-25', 'Scope walk with the electricians.'));
+  const onBid = putNote(onPkg, NOTABLE, note([{ collection: 'bids', id: bids[1].id }], '2026-11-26', 'They will hold the price until January.'));
+  const [first, second] = docLogOf(onBid, pkg);
+  const bidLabel = NOTABLE.find((n) => n.collection === 'bids')!.label!(bids[1], onBid);
+  check(docLogOf(onBid, pkg).length === 2 && first.body.startsWith('They will hold') && second.body.startsWith('Scope walk'), "a bid's note shows on its package's log, newest first");
+  check(first.about.some((r) => r.collection === 'bids' && r.id === bids[1].id) && bidLabel.includes(partyName(onBid, bids[1].vendorId)), "the bid's note is linked to the bid, named after its vendor");
 }
 
 // ── Requests served at the same time each act as their own person, with their own plugins ──

@@ -1,6 +1,7 @@
 // Agent tools for tasks and projects (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkParty, find, findJob, names, refuseIf, toolsFor, type PluginTools } from '../../agent/sdk';
+import { aboutId, notesAbout } from '../../core/notes/notes';
 import { meOf } from '../../model';
 import {
   buildProject,
@@ -28,7 +29,7 @@ export default {
     defineTool({
       name: 'project_overview',
       title: 'Project overview',
-      description: 'Everything about one project: its status, owner, start and finish dates, progress, linked job (if any), linked contacts with roles and emails, and open and completed tasks.',
+      description: 'Everything about one project: its status, owner, start and finish dates, progress, linked job (if any), linked contacts with roles and emails, open and completed tasks, About summary (if present), and recent project notes count.',
       input: z.object({
         projectId: z.string().describe('Project id (list_records with collection "projects" lists them)'),
       }),
@@ -59,6 +60,8 @@ export default {
         const projectTasks = visibleTasks(ctx.db.tasks, meOf(ctx.db)?.id).filter((t) => t.projectId === project.id);
         const openTasks = projectTasks.filter((t) => !t.done).map(shapeTask);
         const completedTasks = projectTasks.filter((t) => t.done).map(shapeTask);
+        const about = ctx.db.abouts.find((a) => a.id === aboutId({ collection: 'projects', id: project.id }));
+        const projectNotes = notesAbout(ctx.db, { collection: 'projects', id: project.id });
         const endDate = projectEndDate(project);
         return {
           project: {
@@ -72,6 +75,18 @@ export default {
           links,
           openTasks,
           completedTasks,
+          about: about
+            ? {
+                body: about.body,
+                version: about.version,
+                from: about.from,
+                updated: about.updated,
+                updatedBy: about.updatedBy,
+                ...(about.byAgent ? { byAgent: true } : {}),
+              }
+            : null,
+          notesCount: projectNotes.length,
+          latestNoteDate: projectNotes[0]?.date ?? null,
         };
       },
     }),
