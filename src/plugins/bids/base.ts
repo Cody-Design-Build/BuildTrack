@@ -38,6 +38,36 @@ export default definePluginBase<BidsDb>({
   whyNotUndo: whyNotUndoAward,
   afterUndo: dropUnawardedBills,
   costEntries: bidCostEntries,
+  bidPackageRefs: (db, jobId) =>
+    db.bidPackages
+      .filter((p) => !jobId || p.jobId === jobId)
+      .map((p) => ({
+        id: p.id,
+        jobId: p.jobId,
+        number: p.number,
+        title: p.title,
+        costCodeId: p.costCodeId,
+        status: p.status,
+        due: p.due,
+        bids: db.bids
+          .filter((b) => b.packageId === p.id)
+          .map((b) => {
+            const acct = db.accounts.find((a) => a.id === b.vendorId);
+            return {
+              id: b.id,
+              vendorId: b.vendorId,
+              vendorName: partyName(db, b.vendorId) || 'Unknown vendor',
+              ...(acct?.vendorStanding ? { vendorStanding: acct.vendorStanding } : {}),
+              status: b.status,
+              ...(b.invited ? { invited: b.invited } : {}),
+              ...(b.received ? { received: b.received } : {}),
+              amount: b.amount,
+              ...(b.exclusions ? { exclusions: b.exclusions } : {}),
+              ...(b.notes ? { notes: b.notes } : {}),
+              ...(b.awarded ? { awarded: b.awarded } : {}),
+            };
+          }),
+      })),
   attachmentKinds: [{ collection: 'bidPackages', label: 'Bid packages' }, { collection: 'bids', label: 'Bids' }],
   fileUses: (db) => [
     ...db.bidPackages.flatMap((p) => p.attachments.map((file) => ({ file, record: { collection: 'bidPackages', id: p.id }, kind: 'Bid packages', jobId: p.jobId, label: p.title, href: `/bids/${p.id}` }))),

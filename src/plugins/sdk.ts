@@ -249,6 +249,35 @@ export interface TaskRef {
   href: string;
 }
 
+/**
+ * Contract bidPackageRefs/v1: a lightweight summary of a job's bid packages and per-vendor bids,
+ * so `brief` can return live bidding state without importing the Bids plugin's files.
+ */
+export interface BidRef {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  vendorStanding?: string;
+  status: string;
+  invited?: string;
+  received?: string;
+  amount: number;
+  exclusions?: string;
+  notes?: string;
+  awarded?: string;
+}
+
+export interface BidPackageRef {
+  id: string;
+  jobId: string;
+  number: string;
+  title: string;
+  costCodeId: string;
+  status: string;
+  due: string;
+  bids: BidRef[];
+}
+
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
 
 export interface Plugin<D extends Db = Db> {
@@ -352,6 +381,8 @@ export interface Plugin<D extends Db = Db> {
   projectRefs?(db: D): ProjectRef[];
   /** taskRefs/v1: lightweight references to tasks owned by this plugin. */
   taskRefs?(db: D): TaskRef[];
+  /** bidPackageRefs/v1: lightweight summaries of bid packages and bids for one job (or all jobs). */
+  bidPackageRefs?(db: D, jobId?: string): BidPackageRef[];
 
   // Data hooks. These run for every installed plugin, on or off, so turning a plugin off
   // never loses or corrupts its data.
