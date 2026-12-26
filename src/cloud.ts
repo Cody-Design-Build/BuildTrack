@@ -15,11 +15,13 @@ import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Db } from './data';
 import { setSignedInAccount } from './session';
 import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
+import { companyProvider } from './companyLogin';
 import { describeChange } from './core/history/describe';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
-export const cloud = url && key ? createClient(url, key) : null;
+export const SSO_PROVIDER = companyProvider(import.meta.env.VITE_SSO_PROVIDER);
+export const cloud = url && key ? createClient(url, key, SSO_PROVIDER ? { auth: { flowType: 'pkce' } } : undefined) : null;
 
 /**
  * The company's Google Workspace domain, if set: Google then offers only that

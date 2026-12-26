@@ -1,30 +1,36 @@
 // Sign-in and first load when BuildTrack is connected to Supabase. Without a
 // Supabase connection it just renders the app on this browser's storage.
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { LogOut } from 'lucide-react';
 import { LogoMark } from './LogoMark';
-import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, TEAM_DOMAIN } from '../cloud';
+import { acceptInvites, cloud, savePending, signedInAccount, currentCompany, myCompanies, isTeamMember, loadDb, openCompany, saveChanges, teamIsSetUp, uploadDb, SSO_PROVIDER, TEAM_DOMAIN } from '../cloud';
+import { companyReturn } from '../companyLogin';
 import { KEY, fromCloud, withTeamMember } from '../store';
 import { seed } from '../seed';
 import type { Db } from '../data';
 
 type State =
   | { step: 'checking' }
-  | { step: 'signed-out' }
+  | { step: 'signed-out'; explicit: boolean }
   | { step: 'not-allowed'; email: string; setUp: boolean }
   | { step: 'loading'; note: string }
   | { step: 'ready'; db: Db }
   | { step: 'failed'; message: string };
 
 export function CloudGate({ children }: { children: (initial: Db | undefined) => ReactNode }) {
+  const signedOut = useRef(false);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [state, setState] = useState<State>({ step: 'checking' });
 
   useEffect(() => {
     if (!cloud) return;
     cloud.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = cloud.auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data } = cloud.auth.onAuthStateChange((event, s) => {
+      if (event === 'SIGNED_OUT') signedOut.current = true;
+      if (s) signedOut.current = false;
+      setSession(s);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
@@ -32,7 +38,7 @@ export function CloudGate({ children }: { children: (initial: Db | undefined) =>
   useEffect(() => {
     if (!cloud || session === undefined) return;
     if (!session) {
-      setState({ step: 'signed-out' });
+      setState({ step: 'signed-out', explicit: signedOut.current });
       return;
     }
     let cancelled = false;
@@ -107,6 +113,8 @@ export async function signOut() {
     /* private window */
   }
   indexedDB.deleteDatabase('buildtrack-files');
+  const logout = import.meta.env.VITE_SSO_LOGOUT_URL;
+  if (SSO_PROVIDER && logout?.startsWith('https://')) window.location.replace(logout);
 }
 
 function Screen({ state }: { state: State }) {
@@ -120,7 +128,7 @@ function Screen({ state }: { state: State }) {
         {(state.step === 'checking' || state.step === 'loading') && (
           <p className="text-sm text-muted-foreground">{state.step === 'loading' ? state.note : 'Checking sign-in…'}</p>
         )}
-        {state.step === 'signed-out' && <SignIn />}
+        {state.step === 'signed-out' && (SSO_PROVIDER ? <CompanySignIn signedOut={state.explicit} /> : <SignIn />)}
 
         {state.step === 'not-allowed' && (
           <>
@@ -155,6 +163,42 @@ function Screen({ state }: { state: State }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function CompanySignIn({ signedOut }: { signedOut: boolean }) {
+  const [failed, setFailed] = useState(() => companyReturn(window.location.href).callback);
+  const started = useRef(false);
+
+  async function start() {
+    if (!cloud || !SSO_PROVIDER || started.current) return;
+    started.current = true;
+    try {
+      const { redirectTo } = companyReturn(window.location.href);
+      const { data, error } = await cloud.auth.signInWithOAuth({
+        provider: SSO_PROVIDER,
+        options: { redirectTo, skipBrowserRedirect: true },
+      });
+      if (error) throw error;
+      window.location.replace(data.url);
+    } catch {
+      started.current = false;
+      setFailed(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!failed && !signedOut) void start();
+  }, [failed, signedOut]);
+
+  if (!failed && !signedOut) return <p role="status" className="text-sm text-muted-foreground">Opening company sign-in…</p>;
+  return (
+    <div className="space-y-5">
+      <p role="status" className="text-sm text-muted-foreground">
+        {failed ? 'Sign-in didn’t finish. Check that your company email has a BuildTrack invitation.' : 'You’re signed out of BuildTrack.'}
+      </p>
+      <button type="button" onClick={start} className={primary}>{failed ? 'Try again' : 'Sign in'}</button>
     </div>
   );
 }
