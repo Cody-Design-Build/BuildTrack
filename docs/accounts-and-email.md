@@ -35,7 +35,7 @@ The invite shows when it expires; an expired one has **Invite again**. The same 
 
 ### Signing in
 
-The sign-in screen offers two ways in:
+By default the sign-in screen offers two ways in:
 
 - **Email me a sign-in code**, the main way. Supabase emails a 6-digit code that's good for an hour, and the person types it in.
 - **Continue with Google**, for @codydesignbuild.com accounts only. It appears because `VITE_TEAM_DOMAIN` is set on the live site. Our Google sign-in app is *Internal*, so Google refuses other accounts.
@@ -43,6 +43,14 @@ The sign-in screen offers two ways in:
 Passwords are switched off: a second Supabase hook refuses any password sign-in. People stay signed in on each device until they sign out from the user menu. Signing out also clears that browser's copy of the company's data and files.
 
 The first time someone signs in, they're added to the company's team list under their Google name, or the first part of their email address. That's who BuildTrack treats as "you": the greeting, My tasks, history entries and the default task assignee.
+
+### Company single sign-on
+
+A deployment can use an existing OpenID Connect provider. Register a separate confidential client for BuildTrack with the exact callback shown in Supabase Auth. Require PKCE S256 and return a stable subject, email, verified email status and name. Only allow managed employee accounts. Confirm control of each mailbox and check the existing account ID and membership before rollout. The provider must keep staff from changing their email to another employee’s address.
+
+Configure a [custom OIDC provider](https://supabase.com/docs/guides/auth/custom-oauth-providers) in Supabase Auth. Keep the client secret there. Test the invitation hook, account continuity, denied access, sign-out and a return to an agent consent link. Set `VITE_SSO_PROVIDER` to the registered identifier (for example `custom:company`) and `VITE_SSO_LOGOUT_URL` to the provider’s HTTPS logout endpoint, with a fixed return to the app. Rebuild the web app. Visitors go directly to company sign-in. If the identity provider rejects a request, the app waits for a retry.
+
+The frontend setting only changes the sign-in screen. Manage provider access and revocation at the issuer and Supabase. Keep the invite and membership checks enabled. To recover the default screen, remove the two settings and redeploy. Leave them unset for local, demo and preview builds.
 
 ## How email is sent
 
