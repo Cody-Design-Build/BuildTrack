@@ -523,7 +523,7 @@ const actions = {
   },
   /** Read-only facts for `bt doctor`. */
   async _doctor(page) {
-    const status = await page.getByRole('button', { name: /^Version / }).first().getAttribute('aria-label', { timeout: 3000 }).catch(() => null);
+    const status = await page.getByRole('button', { name: /^(?:Build|Version) / }).first().getAttribute('aria-label', { timeout: 3000 }).catch(() => null);
     const lists = await page.evaluate((key) => {
       const db = JSON.parse(localStorage.getItem(key) || 'null');
       return db ? Object.keys(db).filter((k) => Array.isArray(db[k])).length : 0;
