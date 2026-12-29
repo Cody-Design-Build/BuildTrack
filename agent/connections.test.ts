@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { connectionRead } from "./connections.ts";
+import { workspaceAction } from "./connections.ts";
 
 test("personal reads send only the current member session to the fixed read route", async (t) => {
   const calls: string[] = [];
   let active = true;
   const read = (tool: string) =>
-    connectionRead(
+    workspaceAction(
       "https://app.example.test",
       "alice",
       async (id) => {
@@ -42,4 +42,79 @@ test("personal reads send only the current member session to the fixed read rout
   assert.equal(calls.filter((n) => n === "tools/call").length, 1);
   active = false;
   await assert.rejects(read("sample_list"));
+});
+
+import { approvals } from "./actions.ts";
+
+test("reviews are private, one-use and cancelled when stopped", async () => {
+  const reviews = approvals();
+  const ask = () =>
+    reviews.ask("alice", "chat", "buildtrack", "update", { name: "Example" });
+  const pending = ask();
+  const [{ id }] = reviews.list("alice");
+  assert.deepEqual(reviews.list("bob"), []);
+  assert.equal(reviews.answer("bob", id, true), false);
+  assert.equal(reviews.answer("alice", id, true), true);
+  assert.equal(reviews.answer("alice", id, true), false);
+  assert.equal(await pending, true);
+  const second = ask();
+  reviews.cancel("alice", "chat");
+  assert.equal(await second, false);
+});
+
+test("writes require review and a fresh credential before dispatch", async (t) => {
+  let active = true;
+  const writes: unknown[] = [];
+  const run = (approve: boolean, params = "{}", revoke = false) =>
+    workspaceAction(
+      "https://app.example.test",
+      "alice",
+      async () => {
+        if (!active) throw Error("revoked");
+        return { company: "one", token: "sample" };
+      },
+      { source: "buildtrack", tool: "update", conversation: "chat", params },
+      async (user, chat, source, tool, args) => {
+        assert.deepEqual(
+          [user, chat, source, tool, args],
+          ["alice", "chat", "buildtrack", "update", {}],
+        );
+        if (revoke) active = false;
+        return approve;
+      },
+      false,
+    );
+  t.mock.method(globalThis, "fetch", async (req: Request) => {
+    assert.equal(req.url, "https://app.example.test/mcp");
+    const { method, params, id } = await req.json();
+    if (id === undefined) return new Response(null, { status: 202 });
+    if (method === "tools/call") writes.push(params.arguments);
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "sample", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: [
+                {
+                  name: "update",
+                  inputSchema: {
+                    type: "object",
+                    properties: { confirmed: { type: "boolean" } },
+                  },
+                },
+              ],
+            }
+          : { content: [] };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  await assert.rejects(run(true, '{"confirmed":true}'));
+  assert.match(await run(false), /declined/);
+  assert.deepEqual(writes, []);
+  await run(true);
+  await assert.rejects(run(true, "{}", true));
+  assert.deepEqual(writes, [{ confirmed: true }]);
 });

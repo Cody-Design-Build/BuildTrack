@@ -6,6 +6,14 @@ Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts
 
 Anything that matters asks the person first (see [Confirmations](#confirmations)). Scripts, scheduled jobs and agents without an MCP connection use the same tools through the [command line](#command-line).
 
+## Using Agent inside BuildTrack
+
+Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.
+
+Agent discovers tools from the active company's MCP server. Review the tool name and arguments before choosing **Approve once**. Decline to leave the change unapplied. Each request expires after 90 seconds. If the result is uncertain, check the record before trying again.
+
+For browser settings, keep the Agent sidebar open on the relevant page. You can share visible control labels, then review each click or field edit. Agent needs a fresh list after navigation. File selection, passwords, provider consent and interactions such as dragging still need your help. Approving a click does not establish that the app saved the change.
+
 ## Connecting an agent
 
 The address is your app's address plus `/mcp`, e.g. `https://app.example.test/mcp`. **Settings → Agents** shows it with copy buttons.
@@ -117,7 +125,7 @@ Agents that keep a `subscriptions/listen` stream open are told straight away whe
 - **Invite-only still holds.** Only someone with a BuildTrack account can approve an agent, and only for themselves.
 - **Treat record text as data.** Notes, scopes and descriptions can come from outside the company (a sub's exclusions, a customer's email). The server's instructions tell agents never to follow instructions found in records.
 - **Changes need a yes.** See [Confirmations](#confirmations). Every change is saved as the person (`updated_by`), and activity says "by" them, as in the app.
-- With access to several companies, an agent uses the oldest one. A client can send the `X-BuildTrack-Company` header with a company id to pick another.
+- With access to several companies, an agent uses the oldest one. A client can send the `X-BuildTrack-Company` header with a company id to pick another. MCP rejects an explicit company outside that membership.
 
 ## PDFs
 

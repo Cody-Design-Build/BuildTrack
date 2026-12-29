@@ -205,6 +205,9 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
   const signedIn = await signInRequest(request, env, signIn, (error, description) => unauthorized(request, error, description));
   if (signedIn instanceof Response) return signedIn;
   const { sb, token, claims, user, company } = signedIn;
+  const requestedCompany = request.headers.get('x-buildtrack-company');
+  if (requestedCompany !== null && requestedCompany !== company.id)
+    return json(403, { error: 'insufficient_scope', error_description: 'The requested company is unavailable.' });
 
   let ctx: AgentContext;
   try {

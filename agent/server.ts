@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { priceLine, readConnection } from "./gate.ts";
+import { priceLine, requestWorkspaceAction } from "./gate.ts";
 import { resolveSession, type SessionRead } from "./session-context.ts";
 import { recordLinks, LinkError } from "./links.ts";
 import { personalWorkflows, WorkflowError } from "./personal.ts";
@@ -99,7 +99,7 @@ const catalog = worker ? workerCatalog() : loadCatalog();
 const runtime = await openRuntime(dir, offline, {
   connected:
     worker && "connections" in catalog && catalog.connections === true
-      ? readConnection
+      ? requestWorkspaceAction
       : undefined,
   price:
     worker && "pricing" in catalog && catalog.pricing === true

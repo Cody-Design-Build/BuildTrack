@@ -1,4 +1,5 @@
-import { connectionRead } from "./connections.ts";
+import { approvals } from "./actions.ts";
+import { workspaceAction } from "./connections.ts";
 import { httpsOrigin } from "./installation.ts";
 import { stageArchive } from "./staging.ts";
 import { definition } from "./personal.ts";
@@ -20,7 +21,8 @@ import { workers } from "./workers.ts";
 
 process.umask(0o077);
 const root = resolve(
-  process.env.BUILDTRACK_TEAM || join(homedir(), ".local/share/buildtrack-agent/team"),
+  process.env.BUILDTRACK_TEAM ||
+    join(homedir(), ".local/share/buildtrack-agent/team"),
 );
 const port = Number(process.env.PORT ?? 4318);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -38,7 +40,9 @@ const cloud = hosted
       company: process.env.BUILDTRACK_COMPANY_ID ?? "",
     })
   : null;
-const drafts = cloud ? openDrafts(root, process.env.BUILDTRACK_COMPANY_ID!) : null;
+const drafts = cloud
+  ? openDrafts(root, process.env.BUILDTRACK_COMPANY_ID!)
+  : null;
 const library = cloud ? releases(process.env.BUILDTRACK_COMPANY_ID!) : null;
 const tested = new Map<string, string>();
 let testing = false;
@@ -52,6 +56,7 @@ function pruneInvites() {
 }
 const accounts = cloud ? null : openAccounts(root);
 const devices = deviceLogins(root);
+const reviews = approvals();
 const pool = cloud
   ? workers(
       root,
@@ -63,9 +68,15 @@ const pool = cloud
         return cloud.active(id);
       },
       library!.snapshot,
-      process.env.BUILDTRACK_CONNECTIONS === "1"
-        ? (id, input) => connectionRead(appOrigin, id, cloud.credential, input)
-        : undefined,
+      (id, input) =>
+        workspaceAction(
+          appOrigin,
+          id,
+          cloud.credential,
+          input,
+          reviews.ask,
+          process.env.BUILDTRACK_CONNECTIONS === "1",
+        ),
     )
   : workers(root, offline, accounts!.active);
 const standaloneCookie = cloud ? "__Host-cdbWorkspace" : "cdbTeam" + port;
@@ -161,6 +172,7 @@ const server = createServer(async (req, res) => {
             ["/auth/me", ["GET"]],
             ["/api/workflows", ["POST"]],
             ["/api/invite", ["POST"]],
+            ["/api/action", ["POST"]],
             ["/api/copies", ["GET", "POST"]],
             ["/api/reviews", ["GET", "POST"]],
             ["/api/admin/catalog", ["GET"]],
@@ -253,6 +265,7 @@ const server = createServer(async (req, res) => {
         logout(sid);
         return fail(403, "Account changed");
       }
+      if (native && typeof employee === "string") reviews.cancel(employee);
       logout(token);
       set(sid);
       res.writeHead(204).end();
@@ -317,6 +330,18 @@ const server = createServer(async (req, res) => {
     if (!user) return fail(401, "Sign in to continue.");
     const username = "username" in user ? user.username : user.email;
     if (native) res.setHeader("X-Employee", username);
+    if (native && cloud && path === "/api/action") {
+      const data = JSON.parse((await payload(req)).toString());
+      if (
+        !devices.connected(user.id) ||
+        employee !== user.id ||
+        (await cloud.verify(token))?.id !== user.id ||
+        !reviews.answer(user.id, data.id, data.reply)
+      )
+        return fail(409, "This review expired.");
+      res.end("{}");
+      return;
+    }
     if (
       cloud &&
       drafts &&
@@ -679,6 +704,8 @@ const server = createServer(async (req, res) => {
       return fail(404, "Not found");
     const valid = () => !res.destroyed && current(token)?.id === user.id;
     const body = await payload(req);
+    if (native && path === "/api/stop")
+      reviews.cancel(user.id, JSON.parse(body.toString()).id);
     if (native && path === "/api/update") {
       const update = JSON.parse(body.toString());
       if (
@@ -716,6 +743,15 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", result.type);
     if (result.type === "application/octet-stream")
       res.setHeader("Content-Disposition", "attachment");
+    if (native && path === "/api" && result.status === 200) {
+      res.end(
+        JSON.stringify({
+          ...JSON.parse(result.bytes.toString()),
+          actions: reviews.list(user.id),
+        }),
+      );
+      return;
+    }
     res.writeHead(result.status).end(result.bytes);
   } catch (e) {
     if (e instanceof Invalid || e instanceof SyntaxError)
@@ -725,7 +761,9 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(port, "127.0.0.1", () =>
-  console.log("BuildTrack Team — http://" + host + (offline ? " (offline)" : "")),
+  console.log(
+    "BuildTrack Team — http://" + host + (offline ? " (offline)" : ""),
+  ),
 );
 function shutdown() {
   server.close(async () => {

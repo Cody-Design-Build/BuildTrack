@@ -13,7 +13,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     import { useState } from 'react';
     function Composer() {
       const [compact, setCompact] = useState(false);
-      return <><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
+      return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
@@ -35,7 +35,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
       export const currentCompany=()=> 'company';`}));
-  }}], bundle:true, jsx:'automatic', write:false, define:{'import.meta.env.DEV':'false','import.meta.env.VITE_WORKSPACE_URL':JSON.stringify('https://ai.example.test'),'import.meta.env.VITE_NATIVE_AGENT':'false'},
+  }}], bundle:true, jsx:'automatic', write:false, define:{'import.meta.env.VITE_CONNECTIONS':'"1"','import.meta.env.DEV':'false','import.meta.env.VITE_WORKSPACE_URL':JSON.stringify('https://ai.example.test'),'import.meta.env.VITE_NATIVE_AGENT':'false'},
 });
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium'});
 try {
@@ -43,10 +43,15 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
-  let started=false, sent=false, stopped=false, logout=false, exchanges=0, expired=false;
+  let control, filled=false;
+  let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0, expired=false;
   await page.route('**/*',async route=>{
     const req = route.request();
     if(req.url()===app+'/agent') return route.fulfill({contentType:'text/html',body:'<body></body>'});
+    if(req.url()===app+'/api/connections'){
+      assert.deepEqual(req.postDataJSON(),{action:'list',company:'company'});
+      return route.fulfill({json:[{id:'sample',name:'Sample app',connected:false}]});
+    }
     if(!req.url().startsWith(gateway)) return route.abort();
     const path=req.url().slice(gateway.length);
     const headers={'Access-Control-Allow-Origin':app,'Access-Control-Allow-Credentials':'true','Access-Control-Expose-Headers':'X-Employee','X-Employee':'test@example.org'};
@@ -73,9 +78,24 @@ try {
     }
     if(path==='api/dropbox'){assert.deepEqual(req.postDataJSON(),{parts:[]});return reply([]);}
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
+    if(path==='api/action'){
+      const {id,reply:answer}=req.postDataJSON();
+      if(id==='controls'){
+        assert.ok(!answer.controls.some(row=>['Private','Approve once','Message'].includes(row.label)));
+        control=answer.controls.find(row=>row.label==='Office name').id;
+        return reply({});
+      }
+      if(id==='fill'){filled=true;return reply({});}
+      assert.deepEqual(req.postDataJSON(),{id:'request',reply:true});
+      assert.ok(!reviewed);
+      reviewed=true;
+      return reply({});
+    }
     if(path==='api'){
       if(sent&&!expired){expired=true;return reply({},401);}
-      return reply({workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[{id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply'}]}]:[]});
+      const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'set_company_details',args:{companyName:'Sample'},expires:Date.now()+90000})):[];
+      if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[{id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
@@ -138,6 +158,16 @@ try {
   assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
   await page.getByText('Send',{exact:true}).click();
   await page.getByText('Test reply').waitFor();
+  await button('Approve once').click();
+  await page.getByText('Share visible control labels with Agent?').waitFor();
+  await button('Approve once').click();
+  await page.getByText('fill Office name').waitFor();
+  await button('Approve once').click();
+  await page.getByText('fill Office name').waitFor({state:'hidden'});
+  assert.equal(await page.getByLabel('Office name').inputValue(),'North');
+  await button('My connections').click();
+  await button('Connect Sample app').waitFor();
+  assert.ok(reviewed);
   await button('Review employee contacts').click();
   await picker.getByText('Avery Reed').first().waitFor();
   await picker.getByRole('button',{name:'Close'}).click();

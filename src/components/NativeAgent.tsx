@@ -1,3 +1,5 @@
+import { ActionReview, type Action } from './ActionReview';
+import { Connections } from '../pages/Connections';
 import { EmployeeContacts, employeeRequest } from './EmployeeContacts';
 import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
@@ -47,7 +49,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const [snapshot, setSnapshot] = useState<Library & {workspaceId: string; sessions: Session[]}>();
+  const [snapshot, setSnapshot] = useState<Library & {actions?:Action[];workspaceId: string; sessions: Session[]}>();
   const [selected, select] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [choices,setChoices]=useState<Record<string,string>>({});
@@ -369,11 +371,15 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       {!validPages && <p role="alert">Enter a PDF page from 1 to 9999.</p>}
     </fieldset>
   </div>;
+  const last = w.current?.messages.slice(-1)[0];
+  const [connections, setConnections] = useState<{message: typeof last; open: boolean}>();
+  const showConnections = connections && connections.message?.text === last?.text ? connections.open :
+    last?.role === 'assistant' && last.text.includes('/settings?section=connections');
   const [picker, setPicker] = useState<{session: string | null; prompt: string}>();
   const reviewing = picker && picker.session === w.selected && ready;
   const suggest = employeeRequest(w.draft) && !w.files.length;
   const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.current?.running;
-  return <div className="flex min-w-0 items-start">
+  return <div data-agent-ui className="flex min-w-0 items-start">
   <div className="min-w-0 flex-1">
   {!compact && header}
   <section className={"mx-auto flex min-w-0 w-full max-w-3xl flex-col gap-5 "+(compact?"text-sm":"p-6")}>
@@ -429,6 +435,10 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
           <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
+        {ready && w.current?.running && w.snapshot?.actions?.filter(a=>a.conversation===w.selected).map(action=>
+          <ActionReview owner={account.key} key={action.id} action={action} request={w.tool}/>)}
+        {hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && ready && showConnections &&
+          <div data-agent-ui><Connections inline /></div>}
         {w.current?.running && <p role="status">Working {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
         {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
       </div>
@@ -450,6 +460,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             e.preventDefault();
             if(canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
           }}/>
+        {ready && hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && <button type="button" className="btn" onClick={()=>setConnections({message:last,open:!showConnections})}>{showConnections ? 'Hide connections' : 'My connections'}</button>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
           busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
           propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
