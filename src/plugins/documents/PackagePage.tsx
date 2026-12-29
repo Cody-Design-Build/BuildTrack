@@ -152,7 +152,8 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const job = db.jobs.find((j) => j.id === pkg.jobId);
   const about = aboutRef(db, kinds, pkg);
   const parts = partsOf(db, pkg.id);
-  const proposalId = embedded && !pkg.sent && about?.kind === 'proposal' ? about.id : undefined;
+  const proposalId = !pkg.sent && about?.kind === 'proposal' ? about.id : undefined;
+  const missingProposal = !!proposalId && !parts.some(p => proposalIndex(p.part, proposalId) === 1);
   const locked = whyNotEditPackage(db, pkg.id);
   const server = hasPdfServer();
   const layout = pkg.layout ? bundleLayouts(bundle)[pkg.layout] : undefined;
@@ -204,7 +205,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const toggleRecipient = (partyId: string, on: boolean) =>
     update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
   const crumbItems = useJobRecordCrumb(pkg.jobId, pkg.name);
-  const sendWhy = whyNotSend(db, ctx, pkg);
+  const sendWhy = missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
   const markSent = async () => {
     if (sendWhy || !bundle) return;
     const moves = sentDocuments(db, ctx, pkg).map((d) => kinds.find((k) => k.id === d.kind)?.sent ? documentRefs(db, kinds, { jobId: pkg.jobId }).find((r) => r.kind === d.kind && r.id === d.id)?.name : undefined).filter(Boolean);
@@ -239,7 +240,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   };
 
   const downloadPdf = () => {
-    if (!bundle) return;
+    if (!bundle || missingProposal) return;
     setBusy(true);
     const done = server
       ? (() => {
@@ -275,7 +276,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
   const actions = pkg.sent ? null : (
     <>
-      <button type="button" className="btn" disabled={busy || !bundle} onClick={downloadPdf}>
+      <button type="button" className="btn" disabled={busy || !bundle || missingProposal} onClick={downloadPdf}>
         {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
       </button>
       <button type="button" className="btn primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}><Send size={14} /> Mark as sent</button>
@@ -288,11 +289,11 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <PdfControls status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length} onDownload={downloadPdf} />
+            <PdfControls status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
           )}
 
           {embedded && !pkg.sent && embedded.documentOptions &&
-            (!proposalId || parts.some(p => proposalIndex(p.part, proposalId) === 1)) && (
+            !missingProposal && (
               <AgreementAttached.Provider value={hasConstructionAgreement(parts.map(p => p.part))}>
                 <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>
               </AgreementAttached.Provider>
@@ -322,7 +323,8 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
           <section className="card">
             <div className="card-head"><h2>Parts</h2><span className="text-xs text-muted-foreground">{parts.length}</span></div>
             <div className="card-body flex flex-col gap-3">
-              {parts.length === 0 && <p className="text-sm text-muted-foreground">Add a part to start your PDF.</p>}
+              {missingProposal && <p className="text-sm text-muted-foreground">Restore the required proposal before downloading.</p>}
+              {!missingProposal && parts.length === 0 && <p className="text-sm text-muted-foreground">Add a part to start your PDF.</p>}
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
                 {partRows(parts, proposalId).map(({ record: p, index: i, choice }) => {
                   if (!p) return (
@@ -393,7 +395,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                   bundleReady={!!bundle}
                   disabled={busy}
                   options={options}
-                  layouts={proposalId ? layouts.filter(l => l.name !== 'proposal-contract') : layouts}
+                  layouts={proposalId ? layouts.filter(l => l.name !== 'proposal-contract' && l.parts.some(part => proposalIndex(part, proposalId) === 1)) : layouts}
                   attachmentSources={attachmentSources}
                   onAddOption={add}
                   onAddFiles={addPickedFiles}

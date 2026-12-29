@@ -159,6 +159,14 @@ export function partRows(parts: PackagePart[], proposalId?: string) {
 export function ProposalChoice({ choice, checked, disabled, onToggle }: {
   choice: number; checked: boolean; disabled: boolean; onToggle: () => void;
 }) {
+  if (choice === 1) return (
+    <div className="flex min-w-0 grow items-center gap-2 py-1 text-sm">
+      <span className="font-medium">Proposal</span>
+      {checked ? <span className="text-xs text-muted-foreground">Required</span> : (
+        <button type="button" className="btn btn-sm" disabled={disabled} onClick={onToggle}>Restore proposal</button>
+      )}
+    </div>
+  );
   return (
     <label className="flex min-w-0 grow cursor-pointer items-center gap-2 py-1 text-sm">
       <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />

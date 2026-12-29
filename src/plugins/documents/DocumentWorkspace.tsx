@@ -201,11 +201,10 @@ export function DocumentWorkspace({
   };
 
   const toggleDefault = (choice: number) => {
-    materializeAnd((d, { customize, addPart, removePart, movePart, partsOf }, ctx, pkgId, at, existing) => {
+    materializeAnd((d, { customize, addPart, movePart, partsOf }, ctx, pkgId, at, existing) => {
       const base = existing ? d : customize(d, ctx, ref!, undefined, pkgId, at);
       const parts = partsOf(base, pkgId);
       const present = parts.find(p => proposalIndex(p.part, id) === choice);
-      if (choice === 1) return present ? removePart(base, ctx, present.id) : base;
       if (present) return base;
       const partId = uid('pp');
       const next = addPart(base, ctx, pkgId, proposalDefaults[choice].part, partId);
@@ -286,7 +285,7 @@ export function DocumentWorkspace({
                 bundleReady={!!bundle}
                 disabled={busy}
                 options={options}
-                layouts={proposal ? layouts.filter(l => l.name !== 'proposal-contract') : layouts}
+                layouts={proposal ? layouts.filter(l => l.name !== 'proposal-contract' && l.parts.some(part => proposalIndex(part, id) === 1)) : layouts}
                 attachmentSources={attachmentSources}
                 onAddOption={addOption}
                 onAddFiles={addFiles}

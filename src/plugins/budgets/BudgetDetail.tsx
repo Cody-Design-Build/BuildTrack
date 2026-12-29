@@ -35,11 +35,10 @@ const CONFIRM: Partial<Record<BudgetStatus, string>> = {
   Void: 'Voiding takes this budget out of the contract for good. It stays on record but can never be used again. Void it?',
 };
 
-type View = 'lines' | 'document' | 'details' | 'signed';
+type View = 'lines' | 'document' | 'signed';
 const VIEWS: { id: View; label: string }[] = [
   { id: 'lines', label: 'Lines' },
   { id: 'document', label: 'Document' },
-  { id: 'details', label: 'Details' },
   { id: 'signed', label: 'Signed copy' },
 ];
 const STATUS_HINT: Record<BudgetStatus, string> = {
@@ -107,8 +106,9 @@ export default function BudgetDetail() {
   const clone = useCloneBudget();
   const [newGroup, setNewGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
-  // Lines or Document is remembered between budgets; Details and Signed copy are one-off visits
-  const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'details', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
+  // Lines or Document is remembered between budgets; Signed copy is a one-off visit
+  const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
+  const [detailsId, setDetailsId] = useState<string>();
   const [approving, setApproving] = useState(false);
   const [sharing, setSharing] = useState(false);
   const look = useDocumentBundle();
@@ -176,6 +176,7 @@ export default function BudgetDetail() {
       record={{ collection: 'budgets', id: budget.id }}
       actions={
         <>
+          <button type="button" className="btn" onClick={() => setDetailsId(budget.id)}>Details</button>
           {shareable && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share link</button>}
           <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
           {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
@@ -192,7 +193,7 @@ export default function BudgetDetail() {
             </span>
           )}
           {!editable && scheduleProblem(db, budget) && (
-            <button type="button" className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline" title={scheduleProblem(db, budget)} onClick={() => setView('details')}>
+            <button type="button" className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline" title={scheduleProblem(db, budget)} onClick={() => setDetailsId(budget.id)}>
               <AlertTriangle size={12} /> Payment schedule has a problem · see Details
             </button>
           )}
@@ -398,54 +399,49 @@ export default function BudgetDetail() {
         </div>
       )}
 
-      {view === 'details' && (
-        <div className="b-wrap max-w-4xl">
-          <section className="card mb-4">
-            <div className="card-body grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-              <Field label="Title">
-                {editable
-                  ? <TextCell value={budget.title} label="Title" placeholder={budget.kind === 'Proposal' ? 'e.g. Kitchen remodel — Option A' : 'e.g. Add pantry cabinets'} onSave={(v) => setField({ title: v })} />
-                  : <div className="py-1.5">{budget.title || <span className="muted">Untitled</span>}</div>}
-              </Field>
-              <Field label="To">
-                {editable ? (
-                  <select className="b-input" value={budget.partyId} onChange={(e) => setField({ partyId: e.target.value })}>
-                    <option value="">—</option>
-                    {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
-                ) : (
-                  <div className="py-1.5">{L.party.get(budget.partyId)?.name ?? <span className="muted">—</span>}</div>
-                )}
-              </Field>
-              <div className="sm:col-span-2">
-                <Field label="Notes on the document">
+      {detailsId === budget.id && (
+        <Modal presentation="sheet" wide title={`${budget.kind} details`} onClose={() => setDetailsId(undefined)}>
+          <div className="min-w-0">
+            <section className="card mb-4">
+              <div className="card-body grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <Field label="Title">
+                  {editable
+                    ? <TextCell value={budget.title} label="Title" placeholder={budget.kind === 'Proposal' ? 'e.g. Kitchen remodel — Option A' : 'e.g. Add pantry cabinets'} onSave={(v) => setField({ title: v })} />
+                    : <div className="py-1.5">{budget.title || <span className="muted">Untitled</span>}</div>}
+                </Field>
+                <Field label="Prepared for">
                   {editable ? (
-                    <NotesBox value={budget.notes} onSave={(v) => setField({ notes: v })} />
+                    <select className="b-input" value={budget.partyId} onChange={(e) => setField({ partyId: e.target.value })}>
+                      <option value="">—</option>
+                      {recipients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
                   ) : (
-                    <div className="whitespace-pre-wrap py-1.5">{budget.notes || <span className="muted">No notes</span>}</div>
+                    <div className="py-1.5">{L.party.get(budget.partyId)?.name ?? <span className="muted">—</span>}</div>
                   )}
                 </Field>
+                <div className="sm:col-span-2">
+                  <Field label="Notes on the document">
+                    {editable ? (
+                      <NotesBox value={budget.notes} onSave={(v) => setField({ notes: v })} />
+                    ) : (
+                      <div className="whitespace-pre-wrap py-1.5">{budget.notes || <span className="muted">No notes</span>}</div>
+                    )}
+                  </Field>
+                </div>
+                {budget.clonedFromId && (() => {
+                  const src = db.budgets.find((b) => b.id === budget.clonedFromId);
+                  return src ? <p className="text-sm text-muted-foreground sm:col-span-2">Cloned from <Link to={`/budgets/${src.id}`} className="text-primary hover:underline">{budgetLabel(src)}</Link></p> : null;
+                })()}
               </div>
-              {budget.clonedFromId && (() => {
-                const src = db.budgets.find((b) => b.id === budget.clonedFromId);
-                return src ? <p className="text-sm text-muted-foreground sm:col-span-2">Cloned from <Link to={`/budgets/${src.id}`} className="text-primary hover:underline">{budgetLabel(src)}</Link></p> : null;
-              })()}
-            </div>
-          </section>
+            </section>
 
-          <PaymentScheduleCard budget={budget} />
-          <SignedCopyCard budget={budget} onView={() => setView('signed')} />
+            <PaymentScheduleCard budget={budget} />
+            <SignedCopyCard budget={budget} onView={() => { setDetailsId(undefined); setView('signed'); }} />
 
-          <div className="b-summary">
-            <div className="card stat"><span className="stat-label">Cost</span><b>{money(t.cost)}</b></div>
-            <div className="card stat"><span className="stat-label">Price to customer</span><b>{money(t.price)}</b></div>
-            <div className="card stat"><span className="stat-label">Profit · margin</span><b>{money(t.profit)}</b><span className="muted small-text">{pct(t.margin)} margin</span></div>
-            <div className="card stat"><span className="stat-label">Lines</span><b>{lines.length}</b><span className="muted small-text">{groups.length} groups</span></div>
+            <BudgetHistory budget={budget} />
+            <RecordSections collection="budgets" id={budget.id} />
           </div>
-
-          <BudgetHistory budget={budget} />
-          <RecordSections collection="budgets" id={budget.id} />
-        </div>
+        </Modal>
       )}
 
       {view === 'signed' && budget.signedCopy && <SignedCopyViewer file={budget.signedCopy} />}
