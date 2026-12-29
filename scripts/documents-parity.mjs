@@ -760,7 +760,7 @@ async function menuPrints(browser, base) {
         if (!document.querySelector('body > .doc-print')?.shadowRoot?.querySelector('body')) return ['no copy of it on the page'];
         const copy = () => document.querySelector('body > .doc-print').shadowRoot.querySelector('body').textContent;
         const frame = () => document.querySelector('main iframe')?.contentDocument?.body?.textContent;
-        const box = [...document.querySelectorAll('main label')].find((l) => l.textContent.trim() === 'Show quantities')?.querySelector('input');
+        const box = document.querySelector('main [role="switch"][aria-label="Show quantities"]');
         if (!box || box.disabled) return ['no Show quantities to click'];
         const problems = [];
         const before = copy();

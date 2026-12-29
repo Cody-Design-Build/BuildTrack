@@ -16,6 +16,7 @@
 // After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF,
 // lets you attach an optional executed / signed copy, and draws the parts from the snapshot
 // (./snapshot.ts) with the templates it was sent with.
+import { AgreementAttached } from '../../components/DocPage';
 import { includesAcceptance } from '../../core/documents/budget';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -290,7 +291,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
             <PdfControls status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length} onDownload={downloadPdf} />
           )}
 
-          {embedded && !pkg.sent && embedded.documentOptions && <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>}
+          {embedded && !pkg.sent && embedded.documentOptions &&
+            (!proposalId || parts.some(p => proposalIndex(p.part, proposalId) === 1)) && (
+              <AgreementAttached.Provider value={hasConstructionAgreement(parts.map(p => p.part))}>
+                <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>
+              </AgreementAttached.Provider>
+            )}
 
           {!embedded && (
             <section className="card">
@@ -505,7 +511,12 @@ function Preview({ parts, order, bundle }: { parts: DrawnPackagePart[]; order: s
         const place = order.indexOf(p.record.id);
         return (
           <div key={p.record.id} style={{ order: place }} data-part={p.record.id}>
-            <div className="mb-1 flex items-baseline gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{place + 1}. {p.name}</span> {p.type}</div>
+            {parts.length > 1 && (
+              <div className="mx-auto mb-2 flex max-w-[816px] items-center gap-2 text-xs text-muted-foreground">
+                <span className="tabular-nums">{place + 1} / {parts.length}</span>
+                <span className="truncate font-medium text-foreground">{p.name}</span>
+              </div>
+            )}
             <PartPreview part={p} bundle={bundle} />
           </div>
         );

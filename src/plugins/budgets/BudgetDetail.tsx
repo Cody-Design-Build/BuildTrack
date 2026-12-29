@@ -1,11 +1,12 @@
 import { SignatureRequest } from './SignatureRequest';
-import { useState } from 'react';
+import { Switch } from '@/components/ui/switch';
+import { useContext, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Share2, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument, includesAcceptance } from '../../core/documents/budget';
-import { useRememberedChoice } from '../../components/DocLayout';
-import { DocNotFound, DocPage } from '../../components/DocPage';
+import { Segmented, useRememberedChoice } from '../../components/DocLayout';
+import { AgreementAttached, DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { RecordSections } from '../../components/RecordSections';
@@ -18,7 +19,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { compareVendorsByStanding, isDoNotUseVendor, isPreferredVendor } from '../../contacts';
 import { money, uid, pct } from '../../model';
-import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
+import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetDisplay, type BudgetDetailLevel, type BudgetLine, type BudgetStatus, type CostType } from '../../core/money-in/types';
 import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetDisplayName, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { moneyRule } from '../../core/money-in/rules';
 import { scheduleProblem } from '../../core/money-in/schedule';
@@ -49,7 +50,54 @@ const STATUS_HINT: Record<BudgetStatus, string> = {
   Void: 'Void is final. Clone it to reuse the lines.',
 };
 const ALLOWANCE_HINT = 'An allowance: its price is a budget the customer may spend (e.g. tile or fixtures still to choose), not a fixed price';
-const DETAIL_LABEL: Record<BudgetDetailLevel, string> = { lines: 'Every line priced', groups: 'Group totals only', total: 'One total for the whole scope' };
+const pricing = [
+  { id: 'lines', label: 'Line items' },
+  { id: 'groups', label: 'Groups' },
+  { id: 'total', label: 'Total only' },
+] satisfies { id: BudgetDetailLevel; label: string }[];
+
+function BudgetDisplayOptions({ budget, change, clone }: {
+  budget: Budget; change: (patch: Partial<BudgetDisplay>) => void; clone: () => void;
+}) {
+  const agreement = useContext(AgreementAttached);
+  const display = budget.display ?? DEFAULT_DISPLAY;
+  const proposal = budget.kind === 'Proposal';
+  const showQty = display.detail !== 'groups';
+  const signatures = includesAcceptance(budget);
+  if (!isEditable(budget)) {
+    return (
+      <div className="grid gap-3 text-sm">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 [&_dt]:text-muted-foreground [&_dd]:text-right">
+          <dt>Pricing</dt><dd>{pricing.find(p => p.id === display.detail)?.label}</dd>
+          {showQty && <><dt>Quantities</dt><dd>{display.quantities ? 'Shown' : 'Hidden'}</dd></>}
+          {proposal && <><dt>Signatures</dt><dd>{agreement ? 'Agreement only' : signatures ? 'On proposal' : 'None'}</dd></>}
+        </dl>
+        <div className="flex items-center justify-between border-t pt-2">
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Lock size={12} /> Locked</span>
+          <button type="button" className="btn btn-sm" onClick={clone}><Copy size={14} /> Clone to edit</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-3 text-sm">
+      <div className="grid gap-1.5 [&_button]:flex-1 [&_button]:whitespace-nowrap [&_button]:px-1.5 [&_button]:text-xs">
+        <span className="text-xs font-medium text-muted-foreground">Pricing</span>
+        <Segmented label="Pricing" options={pricing} value={display.detail} onChange={detail => change({ detail })} />
+      </div>
+      {showQty && <label className="flex cursor-pointer items-center justify-between">
+        Show quantities
+        <Switch aria-label="Show quantities" checked={display.quantities} onCheckedChange={quantities => change({ quantities })} />
+      </label>}
+      {proposal && (agreement
+        ? <p className="text-xs text-muted-foreground">Signatures appear on the agreement only.</p>
+        : <label className="flex cursor-pointer items-center justify-between">
+            Signature lines
+            <Switch aria-label="Signature lines" checked={signatures} onCheckedChange={proposalSignatures => change({ proposalSignatures })} />
+          </label>)}
+    </div>
+  );
+}
 
 export default function BudgetDetail() {
   const { id = '' } = useParams();
@@ -76,7 +124,6 @@ export default function BudgetDetail() {
   const groups = [...new Set(lines.map((l) => l.group))];
   const rule = moneyRule(budget);
   const t = rule.totals(lines);
-  const display = budget.display ?? DEFAULT_DISPLAY;
   const view: View = chosenView === 'signed' && !budget.signedCopy ? 'lines' : chosenView;
   const codeName = (cid: string) => {
     const c = db.costCodes.find((x) => x.id === cid);
@@ -139,7 +186,7 @@ export default function BudgetDetail() {
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
           {budget.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">{budget.kind} #{budget.number}</span>}
-          {!editable && (
+          {!editable && view !== 'document' && (
             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
               <Lock size={12} /> Locked · clone to make changes
             </span>
@@ -156,28 +203,8 @@ export default function BudgetDetail() {
       onView={setView}
       document={budgetDocument(db, budget)}
       documentOptions={
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <label className="inline-flex items-center gap-2">
-            <span className="text-muted-foreground">Customer sees</span>
-            <select className="b-input w-auto rounded-md border" value={display.detail} disabled={!editable} onChange={(e) => setField({ display: { ...display, detail: e.target.value as BudgetDetailLevel } })}>
-              {(Object.keys(DETAIL_LABEL) as BudgetDetailLevel[]).map((k) => <option key={k} value={k}>{DETAIL_LABEL[k]}</option>)}
-            </select>
-          </label>
-          <label className="inline-flex items-center gap-2">
-            <input type="checkbox" checked={display.quantities} disabled={!editable} onChange={(e) => setField({ display: { ...display, quantities: e.target.checked } })} />
-            Show quantities
-          </label>
-          {budget.kind === 'Proposal' && (
-            <div>
-              <label className="flex items-center gap-2 leading-5">
-                <input type="checkbox" checked={includesAcceptance(budget)} disabled={!editable}
-                  onChange={(e) => setField({ display: { ...display, proposalSignatures: e.target.checked } })} />
-                Include proposal signature lines
-              </label>
-              <p className="text-xs leading-4 text-muted-foreground">Leave off for review. With a construction agreement, only the agreement has signature lines.</p>
-            </div>
-          )}
-        </div>
+        <BudgetDisplayOptions budget={budget} clone={() => clone(budget.id)}
+          change={patch => edit(current => ({ budget: { display: { ...(current.display ?? DEFAULT_DISPLAY), ...patch } } }))} />
       }
       dialogs={
         <>

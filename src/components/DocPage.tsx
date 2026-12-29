@@ -18,6 +18,8 @@ import type { Bundle } from '../documents/render';
 import { useDocumentBundle } from './useDocumentBundle';
 import { problemText } from '../core/documents/problem';
 
+export const AgreementAttached = createContext(false);
+
 const PrintContext = createContext<(() => void) | undefined>(undefined);
 /**
  * Prints the document of the page this is drawn on, as Ctrl+P there does; undefined anywhere else.
