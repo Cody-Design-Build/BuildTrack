@@ -1,6 +1,5 @@
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
-import { EmployeeContacts, employeeRequest } from './EmployeeContacts';
 import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, tooLarge, type Evidence } from './PageEvidence';
@@ -375,9 +374,6 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const [connections, setConnections] = useState<{message: typeof last; open: boolean}>();
   const showConnections = connections && connections.message?.text === last?.text ? connections.open :
     last?.role === 'assistant' && last.text.includes('/settings?section=connections');
-  const [picker, setPicker] = useState<{session: string | null; prompt: string}>();
-  const reviewing = picker && picker.session === w.selected && ready;
-  const suggest = employeeRequest(w.draft) && !w.files.length;
   const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.current?.running;
   return <div data-agent-ui className="flex min-w-0 items-start">
   <div className="min-w-0 flex-1">
@@ -430,8 +426,6 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       <div className="flex min-h-[35vh] flex-col gap-5">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
         {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-4 break-words' : 'whitespace-pre-wrap break-words'}>{m.pageLabel && <span className="block text-xs text-muted-foreground">{m.pageLabel}</span>}{m.skill&&<small className="block">{m.skill}</small>}{m.text}
-          {m.role==='user' && employeeRequest(m.text) && <button type="button" className="btn mt-2 block"
-            onClick={() => setPicker({session:w.selected, prompt:m.text})}>Review employee contacts</button>}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
           <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
@@ -444,17 +438,14 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       </div>
       {compact && ready && <div id="page-session-settings" hidden={!settingsOpen}>{settings}</div>}
       <form className={'sticky flex flex-wrap gap-2 rounded-xl border bg-background p-3 '+(compact?'bottom-0':'bottom-16 sm:bottom-4')} onSubmit={e => { e.preventDefault(); if (!canSend) return;
-        if (suggest && !reviewing) return setPicker({session:w.selected, prompt:w.draft});
-        setPicker(undefined);
         void w.send(page); }}>
-        {ready && !reviewing && <button type="button" title="Session settings" aria-label="Open session settings"
+        {ready && <button type="button" title="Session settings" aria-label="Open session settings"
           aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
           className="absolute right-2 top-2 grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
-        {reviewing && <EmployeeContacts key={picker.prompt} prompt={picker.prompt} close={() => setPicker(undefined)}/>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
-        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2 pr-10" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => {setPicker(undefined);w.edit(e.target.value);}}
+        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2 pr-10" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
           onKeyDown={e=>{
             if(window.matchMedia('(max-width: 740px)').matches || e.key!=='Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
             e.preventDefault();
@@ -469,8 +460,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
           {w.snapshot.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.title}</option>)}
         </select>}
         {!!w.files.length && <small className="self-center text-muted-foreground">{w.files.length} file{w.files.length===1?'':'s'} attached</small>}
-        {!reviewing && <button type="button" className="btn" onClick={() => setPicker({session:w.selected, prompt:suggest ? w.draft : ''})}>Employee contacts</button>}
-        <button className="btn primary ml-auto" disabled={!canSend}>{suggest ? reviewing ? 'Send to chat instead' : 'Review contacts' : 'Send'}</button>
+        <button className="btn primary ml-auto" disabled={!canSend}>Send</button>
       </form>
     </>}
   </section>

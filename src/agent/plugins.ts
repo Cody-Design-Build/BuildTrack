@@ -9,6 +9,7 @@ import expenses from '../plugins/expenses/tools';
 import bids from '../plugins/bids/tools';
 import costing from '../plugins/costing/tools';
 import jobs from '../plugins/jobs/tools';
+import crew from '../plugins/crew/tools';
 import contacts from '../plugins/contacts/tools';
 import tasks from '../plugins/tasks/tools';
 import history from '../plugins/history/tools';
@@ -17,4 +18,4 @@ import documents from '../plugins/documents/tools';
 import documentTemplates from '../plugins/documents/bundle-tools';
 import procurement from '../plugins/procurement/tools';
 
-export const PLUGIN_TOOLS: PluginTools[] = [baseTools, jobs, contacts, tasks, budgets, invoices, bills, expenses, bids, costing, history, notes, documents, documentTemplates, procurement];
+export const PLUGIN_TOOLS: PluginTools[] = [baseTools, jobs, contacts, crew, tasks, budgets, invoices, bills, expenses, bids, costing, history, notes, documents, documentTemplates, procurement];

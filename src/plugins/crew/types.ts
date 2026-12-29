@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { Db } from '../../data';
 const privilege = z.enum(['payroll', 'reviewer', 'pm', 'none']);
-const grant = z.object({ userId: z.string(), role: privilege, jobIds: z.array(z.string()), shop: z.boolean() });
-const shift = z.object({
+export const grant = z.object({ userId: z.string(), role: privilege, jobIds: z.array(z.string()), shop: z.boolean() });
+export const shift = z.object({
   personId: z.string(),
   day: z.iso.date(),
   jobId: z.string(),
@@ -27,7 +27,7 @@ export const entry = shift.extend({
   series: z.string().optional(),
   locked: z.boolean().optional(),
 });
-const rate = z.object({ personId: z.string(), day: z.iso.date(), cents: z.int() });
+export const rate = z.object({ personId: z.string(), day: z.iso.date(), cents: z.int() });
 const allocation = z.object({
   employeeId: z.string(),
   personId: z.string(),
@@ -40,7 +40,7 @@ const allocation = z.object({
   category: z.enum(['regular', 'overtime', 'double']),
   cents: z.int(),
 });
-const batch = z.object({
+export const batch = z.object({
   id: z.string(),
   start: z.iso.date(),
   end: z.iso.date(),
@@ -49,7 +49,7 @@ const batch = z.object({
   allocations: z.array(allocation),
   void: z.boolean().optional(),
 });
-const payment = z.object({
+export const payment = z.object({
   batchId: z.string(),
   entryId: z.string(),
   minutes: z.int(),

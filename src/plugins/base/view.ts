@@ -11,7 +11,7 @@ export type View = {
 };
 
 export function initial(table: Table): View {
-  return { version: 1, columns: table.fields, widths: {}, filters: [], sorts: [], group: '' };
+  return { version: 1, columns: table.fields.length > 1 ? table.fields.filter(field => field !== 'id') : table.fields, widths: {}, filters: [], sorts: [], group: '' };
 }
 
 export function kind(field: string) {

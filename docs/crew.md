@@ -2,9 +2,9 @@
 
 Open **Crew** in Operations. Use **Contacts → People** to mark employees. Each employee needs one contact. Signing in is optional for workers. The employee flag gives no access to payroll.
 
-In BuildTrack Agent, choose **Employee contacts** or type a request such as “Mark Avery Reed and Jordan Lee as employees” and choose **Review contacts**. Check each match before applying the change. Search by name or email to resolve partial names. Only the selected profiles change. The picker works inside BuildTrack and keeps search results out of chat. Choose **Send to chat instead** for a question.
+In Ask Agent, type “Mark Avery Reed and Jordan Lee as employees.” The hosted Agent searches existing contacts, asks you to approve changes to unique matches and checks the saved employee flags. Give an email or another identifying detail if a name is ambiguous. This does not invite anyone or assign pay.
 
-On the Crew board, Ask Agent follows the visible date range and filters. Expand the page summary to review the roster, sites and time entries before sending. Pay, access settings, contact details and notes are excluded. Pin freezes the current snapshot. Choose Follow current page to see later changes. To retry an earlier employee request, choose Review employee contacts beneath your original message.
+On the Crew board, Ask Agent follows the visible date range and filters. Expand the page summary to review the roster, sites and time entries before sending. Pay, access settings, contact details and notes are excluded. Pin freezes the current snapshot. Choose Follow current page to see later changes.
 
 ## Set up access
 

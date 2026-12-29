@@ -19,18 +19,6 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
   plugins:[{name:'fixture',setup(b) {
-    b.onResolve({filter:/\/store$/},()=>({path:'store',namespace:'fixture'}));
-    b.onLoad({filter:/^store$/,namespace:'fixture'},()=>({contents:`
-      import {useState} from 'react';
-      export function useStore(){
-        const [db,update]=useState({people:[
-          {id:'one',firstName:'Avery',lastName:'Reed',email:'one@example.invalid'},
-          {id:'two',firstName:'Avery',lastName:'Reed',email:'two@example.invalid'},
-          {id:'three',firstName:'Jordan',lastName:'Lee',email:'three@example.invalid'},
-          {id:'four',firstName:'Dana',lastName:'Cole',isEmployee:true}
-        ]});
-        return {db,update};
-      }`,resolveDir:process.cwd()}));
     b.onResolve({filter:/\/cloud$/},()=>({path:'cloud',namespace:'fixture'}));
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
@@ -100,7 +88,7 @@ try {
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
-      assert.equal(data.text,'Keep this draft\n\nHello\n\nTrade: Framing');
+      assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
       assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
       assert.ok(data.submission);sent=true;return reply({id:'chat'});}
     if(path==='api/stop'){stopped=true;return reply({});}
@@ -110,26 +98,8 @@ try {
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.getByText('Connect my Codex account').click();
   await page.getByText('TEST-ONLY').waitFor();
-  const message = page.getByLabel('Message',{exact:true});
-  await message.fill('We need to add Avery and Jordan Lee as employees too');
-  await message.press('Enter');
-  const picker = page.getByRole('region',{name:'Employee contacts'});
-  await picker.waitFor({timeout:2500});
-  assert.equal(sent,false);
-  assert.equal(await picker.getByRole('checkbox').count(),3);
-  await picker.getByLabel(/two@example/).check();
-  await picker.getByLabel(/Jordan Lee/).check();
-  await picker.getByRole('button',{name:'Mark 2 as employees'}).click();
-  await picker.getByText('Already an employee',{exact:true}).first().waitFor();
-  assert.equal(await picker.getByRole('checkbox').count(),1);
-  assert.equal(await picker.getByRole('checkbox').isChecked(),false);
-  await picker.getByLabel('Search contacts').fill('Dana');
-  await picker.getByLabel("Search contacts").press("Enter");
-  assert.equal(sent,false);
-  await picker.getByText('Dana Cole').waitFor();
-  await picker.getByRole('button',{name:'Close'}).click();
   const button=name=>page.getByRole('button',{name,exact:true});
-  await page.getByLabel('Message',{exact:true}).fill('Keep this draft');
+  await page.getByLabel('Message',{exact:true}).fill('Add Avery Reed as an employee');
   await button('Workflows').click();
   assert.equal(sent,false);
   await button('Manage skills').click();
@@ -153,7 +123,7 @@ try {
   await page.getByLabel('Trade').fill('Framing');
   await button('Insert into new session').click();
   assert.equal(sent,false);
-  assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Keep this draft\n\nHello\n\nTrade: Framing');
+  assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
   assert.equal(await context.inputValue(),'off');
   assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
   await page.getByText('Send',{exact:true}).click();
@@ -168,9 +138,6 @@ try {
   await button('My connections').click();
   await button('Connect Sample app').waitFor();
   assert.ok(reviewed);
-  await button('Review employee contacts').click();
-  await picker.getByText('Avery Reed').first().waitFor();
-  await picker.getByRole('button',{name:'Close'}).click();
   await page.getByText('Stop',{exact:true}).click();
   await page.getByText('Stop',{exact:true}).waitFor({state:'hidden'});
   const loggedOut = page.waitForResponse(gateway+'auth/logout');
