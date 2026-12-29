@@ -24,7 +24,7 @@ export function FinancialHeader({ crumb, title, record, status, actions, more }:
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 bg-card px-4 pt-4 pb-3 sm:px-6">
       <div className="min-w-0 flex-[1_1_22rem]">
-        <div className="crumb">{crumb}</div>
+        {crumb && <div className="crumb">{crumb}</div>}
         <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{title}</h1>
         {status && <div className="mt-1.5 flex flex-wrap items-center gap-2">{status}</div>}
       </div>
