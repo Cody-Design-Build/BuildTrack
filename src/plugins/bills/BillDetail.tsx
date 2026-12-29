@@ -85,6 +85,7 @@ export default function BillDetail() {
       record={{ collection: 'bills', id: bill.id }}
       actions={
         <>
+          <StatusMenu value={bill.status} statuses={BILL_STATUSES} allowed={allowed} colors={BILL_STATUS_COLOR} onSelect={move} hint={hint} />
           {bill.status === 'Draft' && <button type="button" className="btn primary" onClick={() => move('Open')}>Approve to pay</button>}
           {bill.status === 'Open' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
         </>
@@ -99,7 +100,6 @@ export default function BillDetail() {
       back={{ to: jobHref(bill.jobId, 'bills'), label: 'Job bills' }}
       status={
         <>
-          <StatusMenu value={bill.status} statuses={BILL_STATUSES} allowed={allowed} colors={BILL_STATUS_COLOR} onSelect={move} hint={hint} />
           {bill.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Bill #{bill.number}</span>}
           {stage !== bill.status && <span className="text-xs font-medium" style={{ color: tone(BILL_STAGE_COLOR[stage]) }}>{stage}</span>}
           {m.lastPaid && <span className="text-xs font-medium">{bill.status === 'Paid' ? `Paid in full ${fmtDate(m.lastPaid)}` : `Last payment ${fmtDate(m.lastPaid)}`}</span>}

@@ -38,11 +38,13 @@ type Notes = { title: string; warnings: string[] };
 
 export function DocumentWorkspace({
   status,
+  onShare,
   collection,
   id,
   documentOptions,
   paper,
 }: {
+  onShare?: () => void;
   status?: ReactNode;
   collection: string;
   id: string;
@@ -102,6 +104,7 @@ export function DocumentWorkspace({
           pkg={activePkg}
           embedded={{
             status,
+            onShare,
             documentOptions,
             onReset: () => setActivePkgId(undefined),
             onSent: (pkgId) => setActivePkgId(pkgId),
@@ -253,7 +256,7 @@ export function DocumentWorkspace({
     <>
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
-          <PdfControls status={status} server={server} busy={busy} onDownload={take} />
+          <PdfControls onShare={onShare} status={status} server={server} busy={busy} onDownload={take} />
 
           {documentOptions && <DisplayOptionsCard>{documentOptions}</DisplayOptionsCard>}
 

@@ -3,7 +3,7 @@
 // views visually identical and DRY without pulling micromark (src/documents/pages.ts) into the
 // eager app bundle.
 import { useRef, useState, type ReactNode } from 'react';
-import { Download, Printer, FilePlus2, Loader2, Upload } from 'lucide-react';
+import { Download, Printer, Share2, FilePlus2, Loader2, Upload } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Page';
 import { isLinked, type StoredFile } from '../../data';
@@ -161,6 +161,7 @@ export function ProposalChoice({ choice, checked, disabled, onToggle }: {
 }) {
   if (choice === 1) return (
     <div className="flex min-w-0 grow items-center gap-2 py-1 text-sm">
+      <input type="checkbox" aria-label="Proposal" checked={checked} disabled className="cursor-not-allowed opacity-60" />
       <span className="font-medium">Proposal</span>
       {checked ? <span className="text-xs text-muted-foreground">Required</span> : (
         <button type="button" className="btn btn-sm" disabled={disabled} onClick={onToggle}>Restore proposal</button>
@@ -198,7 +199,8 @@ export function recipientCandidates(L: Lookups, jobId: string, selectedIds: stri
 }
 
 /** Display options card for the left column (e.g. Customer sees, Show quantities / qty / unit). */
-export function PdfControls({ status, server, busy, disabled, onDownload }: {
+export function PdfControls({ onShare, status, server, busy, disabled, onDownload }: {
+  onShare?: () => void;
   status?: ReactNode; server: boolean; busy: boolean; disabled?: boolean; onDownload: () => void;
 }) {
   return (
@@ -210,11 +212,14 @@ export function PdfControls({ status, server, busy, disabled, onDownload }: {
         [&_button[aria-haspopup=menu]]:focus-visible:ring-1 [&_button[aria-haspopup=menu]]:ring-offset-0">
         <h2>Status</h2>{status}
       </div>}
-      <div className="card-body">
+      <div className="card-body grid gap-2">
         <button type="button" className="btn primary w-full justify-center" disabled={busy || disabled} onClick={onDownload}>
           {server ? <Download size={15} /> : <Printer size={15} />}
           {busy ? 'Preparing PDF…' : server ? 'Download PDF' : 'Print / PDF'}
         </button>
+        {onShare && <button type="button" className="btn w-full justify-center" onClick={onShare}>
+          <Share2 size={15} /> Share link
+        </button>}
       </div>
     </section>
   );

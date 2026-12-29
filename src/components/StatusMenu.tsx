@@ -1,4 +1,4 @@
-// The status control on budget and invoice pages: the status pill opens a list of every status.
+// The status control on budget and invoice pages: the status button opens a list of every status.
 // Statuses the record can't move to from where it is are shown but disabled, so the flow is visible.
 import { Check, ChevronDown } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -19,8 +19,7 @@ export function StatusMenu<T extends string>({
     // not modal, so a dialog opened from an item (e.g. Approve) gets focus cleanly
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
-        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full py-0.5 pl-2 pr-1.5 text-xs font-medium outline-none ring-offset-2 transition-shadow hover:ring-1 focus-visible:ring-2"
-        style={{ background: `color-mix(in oklab, ${c} 15%, transparent)`, color: `color-mix(in oklab, ${c} 78%, var(--foreground))`, ['--tw-ring-color' as string]: c }}
+        className="btn"
         aria-label={`Status: ${value}. Change status`}
       >
         <span className="size-1.5 rounded-full" style={{ background: c }} />

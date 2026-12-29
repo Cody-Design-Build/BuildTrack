@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Banknote, Lock, RotateCcw, Share2, Trash2, CircleCheck } from 'lucide-react';
+import { Banknote, Lock, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
@@ -108,10 +108,11 @@ export default function InvoiceDetail() {
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
+      onShare={billed ? () => setSharing(true) : undefined}
       actions={
         <>
+          <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
           <button type="button" className="btn" onClick={() => setDetailsId(id)}>Details</button>
-          {billed && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share</button>}
           {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
         </>
       }
@@ -130,7 +131,6 @@ export default function InvoiceDetail() {
       back={{ to: jobHref(invoice.jobId, 'billing'), label: 'Job billing' }}
       status={
         <>
-          <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
           {invoice.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Invoice #{invoice.number}</span>}
           {stage !== invoice.status && <span className="text-xs font-medium" style={{ color: tone(STAGE_COLOR[stage]) }}>{stage}</span>}
           {m.lastPaid && (

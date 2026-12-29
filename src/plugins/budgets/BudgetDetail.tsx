@@ -3,7 +3,7 @@ import { SignatureRequest } from './SignatureRequest';
 import { Switch } from '@/components/ui/switch';
 import { useContext, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Share2, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
 import { budgetDocument, includesAcceptance } from '../../core/documents/budget';
 import { Segmented, useRememberedChoice } from '../../components/DocLayout';
@@ -73,7 +73,7 @@ function BudgetDisplayOptions({ budget, change, clone }: {
           {proposal && <><dt>Signatures</dt><dd>{agreement ? 'Agreement only' : signatures ? 'On proposal' : 'None'}</dd></>}
         </dl>
         <div className="flex items-center justify-between border-t pt-2">
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Lock size={12} /> Locked</span>
+          <LockedBadge />
           <button type="button" className="btn btn-sm" onClick={clone}><Copy size={14} /> Clone to edit</button>
         </div>
       </div>
@@ -97,6 +97,10 @@ function BudgetDisplayOptions({ budget, change, clone }: {
           </label>)}
     </div>
   );
+}
+
+function LockedBadge() {
+  return <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-300"><Lock size={12} /> Locked</span>;
 }
 
 export default function BudgetDetail() {
@@ -176,10 +180,11 @@ export default function BudgetDetail() {
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
+      onShare={shareable ? () => setSharing(true) : undefined}
       actions={
         <>
+          <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
           <button type="button" className="btn" onClick={() => setDetailsId(budget.id)}>Details</button>
-          {shareable && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share</button>}
         </>
       }
       more={<>
@@ -217,11 +222,8 @@ export default function BudgetDetail() {
       back={{ to: jobHref(budget.jobId, 'billing'), label: 'Job billing' }}
       status={
         <>
-          <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
           {budget.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">{budget.kind} #{budget.number}</span>}
-          {!editable && view !== 'document' && (
-            <span title="Locked. Clone to make changes." aria-label="Locked" role="img" className="text-muted-foreground"><Lock size={13} /></span>
-          )}
+          {!editable && <LockedBadge />}
           {!editable && scheduleProblem(db, budget) && (
             <button type="button" className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline" title={scheduleProblem(db, budget)} onClick={() => setDetailsId(budget.id)}>
               <AlertTriangle size={12} /> Payment schedule has a problem · see Details

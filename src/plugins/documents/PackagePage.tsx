@@ -118,6 +118,7 @@ export default function PackagePage() {
 }
 
 export interface EmbeddedPackageOptions {
+  onShare?: () => void;
   status?: ReactNode;
   documentOptions?: ReactNode;
   onReset: () => void;
@@ -289,7 +290,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <PdfControls status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
+            <PdfControls onShare={embedded.onShare} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
           )}
 
           {embedded && !pkg.sent && embedded.documentOptions &&
