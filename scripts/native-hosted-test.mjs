@@ -22,6 +22,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     b.onResolve({filter:/\/cloud$/},()=>({path:'cloud',namespace:'fixture'}));
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
+      export const workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
       export const currentCompany=()=> 'company';`}));
   }}], bundle:true, jsx:'automatic', write:false, define:{'import.meta.env.VITE_CONNECTIONS':'"1"','import.meta.env.DEV':'false','import.meta.env.VITE_WORKSPACE_URL':JSON.stringify('https://ai.example.test'),'import.meta.env.VITE_NATIVE_AGENT':'false'},
 });
