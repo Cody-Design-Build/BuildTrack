@@ -1,0 +1,18 @@
+{
+  "label": "Change order + agreement",
+  "for": [
+    "change-order"
+  ],
+  "numbering": true,
+  "parts": [
+    {
+      "page": "cover-letter"
+    },
+    {
+      "document": "this"
+    },
+    {
+      "page": "construction-agreement"
+    }
+  ]
+}

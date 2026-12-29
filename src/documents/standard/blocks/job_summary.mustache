@@ -1,0 +1,17 @@
+<section class="bd-parties bd-block">
+<div>
+<div class="bd-label">Job</div>
+<div class="bd-strong">{{name}}</div>
+{{#address}}<div>{{address}}</div>{{/address}}
+</div>
+<div>
+<div class="bd-label">Customer</div>
+<div class="bd-strong">{{customer}}</div>
+{{#customer_address}}<div>{{customer_address}}</div>{{/customer_address}}
+</div>
+</section>
+<table class="bd-lines bd-block"><tbody>
+<tr><td>Status</td><td>{{status}}</td></tr>
+{{#start}}<tr><td>Starts</td><td>{{start}}</td></tr>{{/start}}
+{{#end}}<tr><td>Ends</td><td>{{end}}</td></tr>{{/end}}
+</tbody></table>

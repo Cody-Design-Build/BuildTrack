@@ -1,0 +1,7 @@
+<table class="bd-lines bd-block">
+<thead><tr><th>Work</th><th>Starts</th><th>Finishes</th><th class="bd-num">Done</th></tr></thead>
+<tbody>
+{{#entries}}<tr><td>{{name}}</td><td>{{start}}</td><td>{{end}}</td><td class="bd-num">{{progress}}</td></tr>{{/entries}}
+{{^entries}}<tr><td colspan="4" class="bd-muted">Nothing is scheduled on this job yet.</td></tr>{{/entries}}
+</tbody>
+</table>

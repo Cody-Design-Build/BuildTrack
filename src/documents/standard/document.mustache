@@ -1,0 +1,85 @@
+<article class="budget-doc" aria-label="{{name}} document">
+{{#stamp}}<div class="bd-stamp{{#stamp_paid}} bd-stamp-paid{{/stamp_paid}}" aria-hidden="true">{{stamp}}</div>{{/stamp}}
+<header class="bd-head">
+<div>
+<div class="bd-company">{{company.name}}</div>
+{{#company.license}}<div class="bd-muted">License #<!---->{{company.license}}</div>{{/company.license}}
+</div>
+<div class="bd-head-right">
+<div class="bd-kind">{{type}}</div>
+<table class="bd-meta"><tbody>
+{{#meta}}<tr><th>{{label}}</th><td>{{text}}</td></tr>{{/meta}}
+</tbody></table>
+</div>
+</header>
+<section class="bd-parties">
+{{#parties}}
+<div>
+<div class="bd-label">{{label}}</div>
+<div class="bd-strong">{{name}}</div>
+{{#address}}<div>{{address}}</div>{{/address}}
+{{#note.length}}<div class="bd-muted">{{#note}}{{.}}<!---->{{/note}}</div>{{/note.length}}
+</div>
+{{/parties}}
+</section>
+{{#title}}<h2 class="bd-title">{{title}}</h2>{{/title}}
+{{#notes_missing}}<p class="bd-muted">{{notes_missing}}</p>{{/notes_missing}}
+{{#notes}}<p class="bd-notes">{{notes}}</p>{{/notes}}
+{{#body.empty}}<p class="bd-muted bd-empty">{{text}}</p>{{/body.empty}}
+{{#body.scope}}
+<section class="bd-scope">
+<div class="bd-label">Scope of work</div>
+{{#groups}}
+<div class="bd-scope-group">
+<div class="bd-strong">{{name}}</div>
+<ul>
+{{#items}}<li>{{name}}{{#has_quantity}}<span class="bd-muted"> · <!---->{{quantity}}</span>{{/has_quantity}}{{#description}}<div class="bd-muted">{{description}}</div>{{/description}}</li>{{/items}}
+</ul>
+</div>
+{{/groups}}
+</section>
+{{/body.scope}}
+{{#body.table}}
+<table class="bd-lines{{#invoice}} bd-invoice{{/invoice}}">
+<thead><tr>{{#columns}}<th{{#numeric}} class="bd-num"{{/numeric}}>{{label}}</th>{{/columns}}</tr></thead>
+{{#sections}}
+<tbody>
+{{#rows}}
+{{#line}}<tr>{{#cells}}{{>cell}}{{/cells}}</tr>{{/line}}
+{{#heading}}<tr class="bd-group"><td colspan="{{span}}">{{text}}{{#title}}<!----> · {{title}}{{/title}}</td></tr>{{/heading}}
+{{#subheading}}<tr class="bd-subgroup"><td colspan="{{span}}">{{text}}</td></tr>{{/subheading}}
+{{#subtotal}}<tr class="bd-subtotal"><td{{#span}} colspan="{{span}}"{{/span}}>{{of}}<!----> subtotal</td>{{#cells}}{{>cell}}{{/cells}}</tr>{{/subtotal}}
+{{#total}}<tr class="bd-subtotal"><td{{#span}} colspan="{{span}}"{{/span}}>{{label}}</td>{{#cells}}{{>cell}}{{/cells}}</tr>{{/total}}
+{{#group}}<tr class="bd-group-only"><td><div class="bd-strong">{{name}}</div><div class="bd-muted">{{items}}</div></td>{{#cells}}{{>cell}}{{/cells}}</tr>{{/group}}
+{{/rows}}
+</tbody>
+{{/sections}}
+</table>
+{{/body.table}}
+{{#files.length}}
+<section class="mt-4">
+<div class="bd-label">Files included</div>
+<ul class="bd-files">
+{{#files}}<li>{{.}}</li>{{/files}}
+</ul>
+</section>
+{{/files.length}}
+{{#keep}}<div class="bd-keep">{{/keep}}
+{{#totals.length}}
+<section class="bd-totals"><table><tbody>
+{{#totals}}
+<tr{{#grand}} class="bd-grand"{{/grand}}>{{#payment}}<th>{{label}} <!---->{{date}}<!----> <span class="bd-muted">· <!---->{{method}}{{#reference}}<!----> #{{reference}}{{/reference}}</span></th>{{/payment}}{{^payment}}<th>{{label}}</th>{{/payment}}<td>{{#payment}}−<!---->{{/payment}}{{amount}}</td></tr>
+{{/totals}}
+</tbody></table></section>
+{{/totals.length}}
+<section class="bd-sign">
+<p class="bd-muted">{{#closing}}{{.}}<!---->{{/closing}}</p>
+{{#approval}}<p class="bd-approved">Approved by <!---->{{by}}<!----> on <!---->{{date}}<!---->.</p>{{/approval}}
+{{#signatures.length}}
+<div class="bd-sign-grid">
+{{#signatures}}<div><div class="bd-sign-line">{{date}}</div><div class="bd-sign-cap">{{caption}}{{#has_name}}<!----> — {{name}}{{/has_name}}</div></div>{{/signatures}}
+</div>
+{{/signatures.length}}
+</section>
+{{#keep}}</div>{{/keep}}
+</article>

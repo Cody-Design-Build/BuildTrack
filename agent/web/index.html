@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>BuildTrack Agent</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div id="shade" hidden></div>
+    <aside aria-label="Sessions">
+      <div class="brand">
+        <button id="switchApps" aria-label="Switch apps" popovertarget="apps">
+          <svg viewBox="0 0 64 64" aria-hidden="true" class="mark">
+            <rect x="5" y="41" width="30" height="13" rx="3.5" fill="currentColor" />
+            <rect x="17" y="25.5" width="30" height="13" rx="3.5" fill="currentColor" />
+            <rect x="29" y="10" width="30" height="13" rx="3.5" fill="var(--primary)" />
+          </svg>
+          <strong>BuildTrack</strong> <span>Agent</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m8 9 4-4 4 4m-8 6 4 4 4-4" />
+          </svg>
+        </button>
+        <div id="apps" popover>
+          <strong>Switch apps</strong>
+          <a href="http://localhost:5173/" referrerpolicy="no-referrer">
+            <svg viewBox="0 0 64 64" aria-hidden="true" class="mark">
+              <rect x="5" y="41" width="30" height="13" rx="3.5" fill="currentColor" />
+              <rect x="17" y="25.5" width="30" height="13" rx="3.5" fill="currentColor" />
+              <rect x="29" y="10" width="30" height="13" rx="3.5" fill="var(--primary)" />
+            </svg>
+            BuildTrack Surface
+          </a>
+          <button popovertarget="apps" popovertargetaction="hide" aria-current="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 8V4H9M2 14h2m16 0h2M9 13v2m6-2v2" />
+              <rect x="4" y="8" width="16" height="12" rx="2" />
+            </svg>
+            BuildTrack Agent
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4 10-10" /></svg>
+          </button>
+          <button disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0" />
+            </svg>
+            BuildTrack Base <small>Coming soon</small>
+          </button>
+        </div>
+        <button id="close" aria-label="Close sidebar" data-icon="x"></button>
+      </div>
+      <button id="new" data-icon="plus">New session</button>
+      <label class="search" data-icon="search"
+        ><input
+          id="search"
+          autocomplete="off"
+          type="search"
+          placeholder="Search sessions"
+          aria-label="Search sessions"
+        /><kbd>/</kbd></label
+      >
+      <div class="tabs">
+        <button id="active" aria-pressed="true">Active</button
+        ><button id="settled" aria-pressed="false">Settled</button>
+        <button
+          id="group"
+          data-icon="group"
+          aria-label="Group by job"
+          title="Group by job"
+          aria-pressed="false"
+        ></button>
+      </div>
+      <nav id="sessions" aria-label="Session list"></nav>
+      <button id="workflows">Workflows</button>
+      <button id="manageSkills" hidden>Settings · Skills and workflows</button>
+      <footer>
+        <span class="dot"></span><span id="provider">Connecting…</span>
+        <strong id="identity" hidden></strong>
+        <a id="codexLink" href="/codex" hidden>Codex</a>
+        <button id="logout" hidden>Sign out</button>
+      </footer>
+    </aside>
+    <main>
+      <header>
+        <button
+          id="menu"
+          data-icon="panel"
+          aria-label="Toggle sidebar"
+        ></button>
+        <div id="title">New session</div>
+        <span id="private" data-icon="lock">Private</span>
+        <div id="actions" hidden>
+          <button
+            id="rename"
+            data-icon="edit"
+            aria-label="Rename"
+            title="Rename"
+          ></button>
+          <button id="pin" data-icon="pin" aria-label="Pin"></button>
+          <button id="settle"></button>
+        </div>
+        <button id="toggleDetails" data-icon="panel" aria-label="Toggle session details" aria-controls="details" aria-expanded="true"></button>
+      </header>
+      <div id="connection" role="status" hidden>
+        Disconnected. Trying to reconnect…
+      </div>
+      <div id="workspace" class="empty">
+        <div id="intro">
+          <svg class="drawing" viewBox="0 0 260 108" aria-hidden="true">
+            <defs>
+              <pattern
+                id="grid"
+                width="10"
+                height="10"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M0 10V0H10"
+                  stroke="currentColor"
+                  opacity=".17"
+                  fill="none"
+                />
+              </pattern>
+            </defs>
+            <rect x="20" y="20" width="220" height="80" fill="url(#grid)" />
+            <g stroke="currentColor" fill="none" stroke-width=".8">
+              <path
+                opacity=".5"
+                d="M10 90H252M46 101V46M115 102V5M208 100V25M25 32H231M15 64H247M62 82l67-67M99 5l88 88"
+              />
+              <path class="paper" d="M46 90V62l37-29h76l49 29v28H46Z" />
+              <path
+                d="M52 89V62h69M63 89V68h38v21M82 68v21M63 73h38M63 78h38M63 83h38M56 54h55M59 49h46M66 44h39M72 39h39M121 35h42M129 40h40M137 45h41M143 50h41M148 55h45M158 60h43M170 90V64h31v26M180 65v25M191 65v25M169 72h32"
+              />
+              <path class="paper" d="M78 90V58l37-36 39 36v32Z" />
+              <path
+                d="M84 90V59l31-30 32 30v31M93 90V62h43v28M104 62v28M124 62v28M93 69h43M98 56h33l-16-16Z"
+              />
+              <path
+                class="accent"
+                stroke-width="2"
+                d="M68 64 115 18l48 46M37 65 82 30h19M129 30h31l55 34M29 90h201"
+              />
+              <path
+                d="M37 97h41m76 0h64m-174-3 4 6m28-6 4 6m72-6 4 6m50-6 4 6"
+              />
+            </g>
+          </svg>
+          <h1>What are we working on?</h1>
+        </div>
+        <div id="scroll" hidden>
+          <div id="messages" aria-label="Conversation"></div>
+          <div id="progress" role="status" hidden>Working…</div>
+          <div id="problem" role="alert" hidden></div>
+        </div>
+        <div id="compose">
+          <div id="notice" role="alert" hidden></div>
+          <div id="contextBar">
+            <button id="context" data-icon="link" disabled>Add context</button>
+            <button id="brief" hidden>Job brief</button>
+            <button id="decision" hidden>Draft decision</button>
+          </div>
+          <div id="links"></div>
+          <form id="composer">
+            <input
+              type="file"
+              id="files"
+              multiple
+              hidden
+              accept=".jpg,.jpeg,.png,.heic,.heif,.pdf"
+            />
+            <button type="button" id="reviewWorkflow" hidden>Review proposed workflow</button>
+            <div id="attachments"></div>
+            <textarea
+              id="message"
+              autocomplete="off"
+              maxlength="32000"
+              rows="2"
+              placeholder="Ask a question or start a draft…"
+              aria-label="Message"
+            ></textarea>
+            <div class="tools">
+              <button
+                type="button"
+                id="attach"
+                data-icon="clip"
+                aria-label="Attach photos or PDFs"
+                title="Attach up to 3 photos or PDFs, 12 MiB total"
+                disabled
+              ></button>
+              <select
+                id="skill"
+                aria-label="Skill"
+                title="Choose a skill for this message"
+                hidden
+              ></select>
+              <span id="model">Connecting…</span
+              ><button
+                id="send"
+                aria-label="Send"
+                data-icon="arrow"
+                disabled
+              ></button>
+            </div>
+          </form>
+          <div id="ideas"></div>
+        </div>
+      </div>
+    </main>
+    <section id="details" aria-label="Session details">
+      <div role="tablist" aria-label="Session tools">
+        <button role="tab" id="contextTab" aria-controls="recordsPane" aria-selected="true">Context</button>
+        <button role="tab" id="filesTab" aria-controls="filesPane" aria-selected="false" tabindex="-1">Files</button>
+      </div>
+      <div id="recordsPane" role="tabpanel" aria-labelledby="contextTab">
+        <p>Link jobs, vendors and customers to this session.</p>
+      </div>
+      <div id="filesPane" role="tabpanel" aria-labelledby="filesTab" tabindex="0" hidden>
+        <p>Photos and PDFs appear here after you send them.</p>
+        <div id="originals"></div>
+      </div>
+    </section>
+    <dialog aria-labelledby="rename-title">
+      <form id="renameForm">
+        <h2 id="rename-title">Rename session</h2>
+        <input
+          id="name"
+          autocomplete="off"
+          aria-label="Session title"
+          required
+          maxlength="120"
+        />
+        <div>
+          <button type="button" id="cancel">Cancel</button
+          ><button id="save">Save</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="skillSettings" aria-labelledby="catalogHeading">
+      <div class="catalogHeading">
+        <h2 id="catalogHeading">Skills and workflows</h2>
+        <button id="closeCatalog">Close</button>
+      </div>
+      <p id="catalogStatus" role="status"></p>
+      <input id="filterCatalog" type="search" placeholder="Search the catalog" aria-label="Search the catalog" />
+      <section id="privateDrafts" hidden>
+        <div class="catalogHeading">
+          <h3>My private drafts</h3>
+          <button id="newDraft">New skill</button>
+        </div>
+        <button id="conversationSkill" hidden>Draft skill from latest reply</button>
+        <div id="draftList"></div>
+      </section>
+      <section id="reviews"></section>
+      <details id="releaseLog" hidden><summary>Company release history</summary><div></div></details>
+      <section id="catalogRows"></section>
+    </dialog>
+    <dialog id="draftEditor" aria-labelledby="draftHeading">
+      <form id="draftForm" autocomplete="off">
+        <h2 id="draftHeading">Private skill draft</h2>
+        <p>Only you can see this draft. Saving leaves the company library unchanged.</p>
+        <label>Skill ID<input id="draftId" required maxlength="64" placeholder="change-orders" pattern="[a-z0-9]+(-[a-z0-9]+)*" /></label>
+        <label id="draftHistory" hidden>Revision to edit
+          <input id="draftVersion" type="number" min="1" />
+          <button type="button" id="loadVersion">Load revision</button>
+        </label>
+        <label>Import Markdown or ZIP<input id="draftFile" type="file" accept=".md,.zip,text/markdown" /></label>
+        <label>Import folder<input id="draftFolder" type="file" webkitdirectory multiple /></label>
+        <p>Only SKILL.md enters this draft. References and programs require separate review.</p>
+        <button type="button" id="upstream" hidden>Compare company Git revision</button>
+        <pre id="upstreamDiff"></pre>
+        <label>Skill instructions (Markdown)<textarea id="draftText" required rows="10" maxlength="65536"></textarea></label>
+        <details><summary>Preview Markdown as plain text</summary><pre id="draftPreview"></pre></details>
+        <button type="button" id="testDraft">Test saved revision offline</button>
+        <button type="button" id="publishDraft" hidden>Publish to company</button>
+        <pre id="testResult"></pre>
+        <p id="draftStatus" role="status"></p>
+        <div class="contextActions">
+          <button id="cancelDraft" type="button">Cancel</button>
+          <button id="saveDraft">Save private draft</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="sharePreview" aria-labelledby="shareTitle">
+      <h2 id="shareTitle">Submit for company review</h2>
+      <p>Admins will receive the fields below. Approval makes them available to all employees. Check for job details, names and credentials.</p>
+      <pre></pre>
+      <div class="contextActions">
+        <button type="button" id="cancelShare">Back to editing</button>
+        <button type="button" id="confirmShare">Submit these fields</button>
+      </div>
+    </dialog>
+    <dialog id="library" aria-labelledby="libraryTitle">
+      <div class="catalogHeading"><h2 id="libraryTitle">Workflows</h2><button id="closeLibrary">Close</button></div>
+      <input id="findWorkflow" type="search" placeholder="Search workflows" aria-label="Search workflows" />
+      <button id="createWorkflow">New workflow</button>
+      <button id="fromConversation">Save as workflow</button>
+      <button id="inviteCopy" hidden>Receive a copy</button>
+      <p id="inviteCode"></p><section id="copies"></section>
+      <section id="workflowRows"></section><section id="decisions"></section>
+    </dialog>
+    <dialog id="recipe" aria-labelledby="recipeTitle">
+      <form autocomplete="off">
+        <h2 id="recipeTitle">My workflow</h2>
+        <p>Keep reusable steps only. Replace names, job details and secrets with input labels. Runs open in the composer for review.</p>
+        <label>Title<input name="title" maxlength="100" required /></label>
+        <label>Description<input name="description" maxlength="300" /></label>
+        <label>Inputs, one per line<textarea name="inputs" rows="2"></textarea></label>
+        <label>Instructions<textarea name="prompt" rows="6" required maxlength="4000"></textarea></label>
+        <label>Required skill<select name="skill"></select></label>
+        <label>Review points<input name="review" maxlength="500" /></label>
+        <label>Completion criteria<input name="completion" maxlength="500" /></label>
+        <label><input type="checkbox" name="favorite" /> Favorite</label>
+        <label>Import Markdown<input type="file" accept=".md" id="importWorkflow" /></label>
+        <p role="alert"></p>
+        <div class="contextActions">
+          <button type="button" id="cancelRecipe">Cancel</button>
+          <button type="button" id="deleteRecipe">Delete</button>
+          <button type="button" id="copyRecipe" hidden>Share a copy</button>
+          <button type="button" id="submitRecipe" hidden>Submit for review</button>
+          <button type="button" id="exportRecipe">Export</button>
+          <button>Save privately</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="workflowInputs" aria-labelledby="workflowTitle">
+      <form autocomplete="off">
+        <h2 id="workflowTitle"></h2>
+        <p>All fields are optional. Review the prompt before sending.</p>
+        <section id="workflowFields"></section>
+        <p role="alert" hidden></p>
+        <div class="contextActions">
+          <button type="button">Cancel</button>
+          <button type="submit">Insert prompt</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="picker" class="contextDialog" aria-labelledby="pickerHeading">
+      <h2 id="pickerHeading">Link records</h2>
+      <p id="directoryStatus"></p>
+      <input
+        type="search"
+        id="recordSearch"
+        placeholder="Search all records"
+        aria-label="Search records"
+        autocomplete="off"
+      />
+      <div id="selection"></div>
+      <div class="tabs" id="categories">
+        <button id="jobs">Jobs</button>
+        <button id="vendors">Vendors</button>
+        <button id="customers">Customers</button>
+      </div>
+      <div id="records"></div>
+      <p id="pickerError" role="alert" hidden></p>
+      <div class="contextActions">
+        <button id="cancelLinks">Cancel</button
+        ><button id="saveLinks">Save links</button>
+      </div>
+    </dialog>
+    <dialog
+      id="reviewDialog"
+      class="contextDialog"
+      aria-labelledby="reviewHeading"
+    >
+      <h2 id="reviewHeading"></h2>
+      <p id="reviewHint"></p>
+      <label>Job<select id="reviewJob"></select></label>
+      <form id="fields">
+        <label
+          >Decision<textarea
+            id="statement"
+            required
+            rows="2"
+            placeholder="What was decided?"
+          ></textarea>
+        </label>
+        <label
+          >Decided by<input id="actor" required placeholder="Name and role"
+        /></label>
+        <label>Decision date<input type="date" id="when" required /></label>
+        <label
+          >Source<input
+            id="source"
+            required
+            placeholder="Email, meeting or site visit"
+        /></label>
+        <label
+          >Evidence<input
+            id="evidence"
+            required
+            placeholder="Quote, document or reference"
+        /></label>
+      </form>
+      <label id="preview" hidden
+        >Review and edit<textarea id="briefText" rows="8"></textarea>
+      </label>
+      <p class="warning">
+        Only add details you’re comfortable keeping in the conversation. Sending
+        a message saves it to the transcript and shares it with the model.
+      </p>
+      <p id="reviewError" role="alert" hidden></p>
+      <div class="contextActions">
+        <button id="closeReview">Cancel</button
+        ><button id="reviewDecision" form="fields">Review draft</button
+        ><button id="insertBrief">Insert into message</button>
+      </div>
+    </dialog>
+    <div id="printout"></div>
+  </body>
+</html>

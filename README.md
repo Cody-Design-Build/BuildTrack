@@ -1,0 +1,34 @@
+# BuildTrack
+
+BuildTrack helps contractors manage jobs, contacts, schedules, estimates, change orders, invoices and bills. Start with sample jobs in your browser. A shared installation uses your own Supabase project. The optional Agent service runs separately.
+
+![Sample job dashboard](docs/screenshots/home.webp)
+
+## Try it locally
+
+Use Node.js 26.14 or newer and npm. From a clean checkout with no environment settings, run
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the local URL printed by Vite. Sample records stay in this browser. Use a separate browser profile when testing imports. Do not enter business data into a public demo.
+
+## Run your own installation
+
+- [User guide](docs/guide.md) covers everyday work.
+- [Self-hosting](docs/self-hosting.md) covers Supabase, invitations, authentication and deployment.
+- [Agent setup](agent/README.md) covers the optional Linux runtime and its private storage.
+- [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
+- [Development](docs/development.md) describes the code and tests.
+
+Keep private data, secrets, uploaded files, pricing tables, company procedures and deployment configuration outside the source tree. Start with [.env.example](.env.example). Anything prefixed with VITE_ is visible to the browser. The repository contains no hosted account, production database, signing service or private procedure library.
+
+## Verify changes
+
+Run `npm run check`, `npm run test:db`, `npm run test:agent` and `npm run test:documents` from the root. Browser and PDF tests need Chromium and Poppler. The Agent service has its own install and test commands. Use synthetic records and check [the contribution guide](CONTRIBUTING.md) before sharing changes.
+
+## License
+
+Copyright © 2026 Cody Design Build Inc. Distributed under [AGPL-3.0-only](LICENSE). Bundled third-party assets retain their respective notices, including [Inter](agent/web/Inter-LICENSE.txt).

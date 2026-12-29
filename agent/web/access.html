@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Sign in · BuildTrack Agent</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/access.js"></script>
+  </head>
+  <body class="loginPage">
+    <main>
+      <section>
+        <div class="brand">
+          <svg viewBox="0 0 64 64" aria-hidden="true" class="mark">
+            <rect x="5" y="41" width="30" height="13" rx="3.5" fill="currentColor" />
+            <rect x="17" y="25.5" width="30" height="13" rx="3.5" fill="currentColor" />
+            <rect x="29" y="10" width="30" height="13" rx="3.5" fill="var(--primary)" />
+          </svg>
+          <strong>BuildTrack</strong> <span>Agent</span>
+        </div>
+
+        <div id="loginForm">
+          <h1>Sign in to your workspace</h1>
+          <a id="login" href="https://app.example.test/?workspace=1"
+            >Continue with BuildTrack</a
+          >
+          <p id="hint">
+            Use your BuildTrack email and password or a sign-in code.
+          </p>
+          <p id="status" role="status"></p>
+          <strong id="code" hidden></strong>
+          <a
+            id="verify"
+            href="https://auth.openai.com/codex/device"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+            >Enter code at OpenAI ↗</a
+          >
+          <button id="connect" hidden>Connect my Codex account</button>
+          <a id="back" href="/" hidden>Return to workspace</a>
+          <button id="exit" hidden>Sign out of workspace</button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

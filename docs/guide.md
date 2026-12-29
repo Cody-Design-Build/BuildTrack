@@ -1,0 +1,102 @@
+# How BuildTrack works
+
+The rules behind each part of the app, in more detail than the [README](../README.md).
+
+## People and accounts
+
+(Here "accounts" means the companies and households you work with. Who can sign in to BuildTrack, and how, is in [Accounts, sign-in and email](accounts-and-email.md).)
+
+People are standalone records that can belong to several accounts (households, companies, vendors…), and both people and accounts are linked to jobs with a role such as Customer, Architect or Subcontractor.
+
+## Budgets
+
+A job has no single budget table. Instead, each **proposal** or **change order** is its own budget with its own line items and its own document. A job can have several (e.g. two alternate proposals and three change orders), and the job's contract is the sum of the approved ones.
+
+- Change status with the **status dropdown** next to the back link on a budget's page (statuses that aren't allowed yet are greyed out). **Draft** budgets are editable. Setting **Sent** locks a budget so it always matches what the customer saw; to change it, **Clone** it and send the copy. Sent budgets can be approved, declined or voided; approved ones can only be voided.
+- Setting **Approved** records who signed and when, and can attach the signed copy (PDF or photo). When one of several proposals on a job is signed, it offers to decline the others. A signed copy can also be attached, replaced or viewed later. Signed copies and other attachments are shared with the team on the live app (stored in Supabase) and cached in each browser; in the browser-only version they stay in the browser they were added from. They aren't part of Settings → backups.
+- Each budget page shows its own history: created, cloned, sent, approved, signed copy attached.
+- Lines can be negative, e.g. a credit for a design fee paid under another contract.
+- Every line has a **cost code**. Job costing is by cost code: expenses are recorded against a job and cost code, and linking an expense to a specific budget line is optional.
+
+- Each budget is its own customer **document** (`budgetDocument()` in `src/core/documents/budget.ts`, drawn from the Standard templates in `src/documents/standard/`). A budget page has three tabs: **Lines** (the line editor), **Document** (what the customer gets, updated as you edit) and **Details** (title, recipient, notes, signed copy, totals and history). The document shows prices only, never cost or markup. You choose how much the customer sees: every line priced, group totals only, or one total for the whole scope, with or without quantities. Change orders also show what was previously approved on the job and the new approved total. **Download PDF** saves the document as a PDF file named after it (`Proposal 12-1.pdf`), the same file an agent gets; its menu also has **Print**, which prints just the document, and one entry per package layout for the kind: **Proposal + contract** downloads one PDF with a cover letter, the proposal and the construction agreement, its pages numbered "Page 3 of 5" through, and a change order has **Change order + agreement**. Anything left out (a page with nothing to show, say) is listed after the download. A company's own document templates can change these layouts or add others (Document templates, below). Where BuildTrack runs without a server (the demo, a preview) the button is **Print / PDF**, and you save a PDF from the print dialog; a layout's entry there prints the package's documents and pages together, without page numbers or job files.
+
+Budgets live on each job's **Budgets** tab (grouped by status, so the Approved row is the job's signed total) and in the top-level **Budgets** page. Both lists can be sorted and grouped (by status, type or, on the Budgets page, job). A job can have any number of approved proposals, e.g. a separate piece of work that isn't a change order, and they all count toward its approved total. The rules are in `src/core/money-in/budgets.ts`.
+
+## Invoices
+
+Invoices are progress bills against approved budgets (`src/core/money-in/invoices.ts`). A new invoice includes every approved proposal and change order on the job (you can untick any), and shows one section per budget. For each line, or a whole group at once, you enter the **percent complete to date**; the invoice bills the difference from what was billed before, and works out the amount due, billed to date and balance to finish. **Bill to 100%** finishes a budget in one click.
+
+- Draft invoices are editable. Setting the status to **Sent** (same dropdown) locks the invoice and freezes what had been billed before it, so its amounts never change afterwards. Sent invoices can be marked paid or voided; a voided invoice's amounts become billable again on the next draft.
+- The invoice document shows every line or group totals only, with contract, previously billed, percent complete and this invoice, and prints or saves as a PDF like budgets.
+- Each job has an **Invoices** tab (contract, billed, paid, outstanding, left to bill) and the top-level **Invoices** page lists them all, with an Overdue filter.
+- Older invoice records from the documents list (no line items) are left as they are and still count on the Home page.
+
+## Bids
+
+A **bid package** (`src/plugins/bids/bids.ts`) is a scope of work on a job sent to subcontractors for pricing, e.g. "Electrical — rough and finish". It has a trade (cost code), a bids-due date, the written scope, optional items to price (written fresh or **imported from a budget** — copied, never live-linked, and never showing your costs), and files such as plans and specs.
+
+- **Delivery is by email.** The package prints as a *Bid request* PDF. Each invited sub has an **Email** button that opens a ready-to-send message in your mail app and records the date it went out (or, with no email on file, shows the text to copy). **Mark as sent** records it for everyone you emailed yourself. There's no portal.
+- Bids come back by email and are entered by hand: a total (required), optional prices per item, inclusions, exclusions, how long the price is good for, notes and their quote file. Subs who decline are marked as such.
+- **Compare bids** lines the subs up side by side, highlights the lowest price in each row, and shows each against the job's budgeted cost for the package's cost code.
+- **Award** marks the bid Awarded (and, optionally, the others Not selected) and creates a **draft bill** from that sub for the bid amount, coded to the package's cost code. More bills can be made against the same award for progress billing; the package shows awarded, billed and paid. An award can be undone while its bills are still drafts. More than one bid can be awarded for a split scope.
+- The **Bids** page lists open packages (out for bid, ready to award, due this week); each job has a **Bids** tab and each vendor's account page lists their bids.
+
+## Job costing
+
+Each job has a **Costs** tab (`src/plugins/costing/`) with one row per cost code. Click a row to see the budget lines, awarded bids, bills and expenses in it.
+
+- **Budget**: cost (not price) of the job's approved proposal and change-order lines.
+- **Committed**: awarded bids.
+- **Actual**: approved vendor bills (open or paid) plus recorded expenses; **paid out** is what's been paid on those bills.
+- **Projected**: the committed amount once a bid is awarded, otherwise the budget, and never less than actual. **Variance** is budget minus projected.
+
+The totals give the projected cost, profit and margin, which also show on the job's Overview.
+
+## Bills
+
+Bills are what we owe vendors and subcontractors on a job (`src/core/money-out/bills.ts`). Each one is entered from the vendor's invoice: their invoice number, dates, and one or more charges, each with a **cost code** so job costing can total what each part of the job cost. Files such as the vendor's invoice or a lien release can be attached.
+
+- A bill starts as **Draft** while it's checked, then **Approve to pay** makes it **Open** and locks the amounts. An open bill can go back to draft or be voided until a payment is made on it.
+- **Record payment** logs each payment (date, amount, method, check or reference number). The bill turns **Paid** automatically when payments cover it, and reopens if a payment is removed. Lists show when it was paid, and an open bill past its due date shows as **Overdue**.
+- Payments made on bills share the payments table with payments received on invoices (`billId` instead of `invoiceId`).
+- The **Bills** page lists every bill (owed, overdue, due this week, paid this month, drafts to review); each job has a **Bills** tab and each vendor's account page lists its bills. A bill prints or saves as a PDF record of what was paid.
+
+## Document templates
+
+Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. In **Settings → Document templates**:
+
+- **Download kit** saves the templates as a zip: HTML templates, a stylesheet, its fonts, a `GUIDE.md` listing every field a document gives them, sample documents of every kind, and a `preview.html` that shows your changes from disk. Change them by hand or with an AI agent; add a logo or fonts in `theme/assets/`.
+- The kit also holds **pages**: written pages in Markdown (`pages/`: a sample cover letter, About page, terms and construction agreement, all sample wording to replace with your own), and for each kind of data BuildTrack offers (a contract summary, a payment schedule, allowances, the scope by area, billing, the job, its schedule, signature lines) a **data page** of its own (`data-pages/`) and a **block** a written page places with `{{block contract_summary}}` (`blocks/`). A page fills in merge fields such as `{{customer.name}}` or `{{contract_summary.total}}`; every figure comes from BuildTrack, already worked out. `GUIDE.md` lists every merge field and data source. What someone typed into a name or address prints as typed: it can't change the page.
+- **Upload kit** checks the zip and keeps it as a new version, with a note of what changed. One with a script, a link or image from a web address, a field or data source BuildTrack doesn't have, a page block that isn't on a line of its own, a merge field in a link, a file over 2 MB or more than 10 MB in all is refused, naming the file and line, and nothing is kept. A page using data from a feature that's switched off is only noted: it shows nothing there until the feature is on. Anyone on the team can upload.
+- **Preview** shows any document, page or data page of any job drawn with a version, before anyone sees it. A page can be shown with one of the job's documents (the agreement's payment schedule is its proposal's), and the preview warns about a merge field that is empty on that job.
+- **Activate** makes a version the one every document and PDF uses (agents' PDFs included); **Roll back** goes to the version before, and **Reset to Standard** goes back to BuildTrack's design. Only owners and admins can do these. History lists each upload, activation and reset.
+- If the active version can't be drawn (a file it needs is missing), documents use Standard and their pages say why.
+
+## Packages
+
+A **package** is one PDF put together from parts of one job: its documents, written pages, data pages and files. Download PDF's layouts (Proposal + contract) make one in a click; a **draft package** is one you put together yourself (`src/plugins/documents/packages.ts`).
+
+- **Customize…** in Download PDF's menu on any document makes a draft from its kind's first layout (or of the document alone when the kind has none) and opens its page. **New package** on the Packages list asks for the job first, then the document it goes with, if any.
+- The **package page** lists the parts on the left and draws each one on the right as you change them. **Add a part** offers the job's documents, the data pages and written pages of the company's templates, and the files the job's records hold (bills' attachments, bid package files, signed copies, including linked Dropbox files). While Dropbox is connected, **Add from Dropbox** opens the job's Dropbox folder (and the chosen Dropbox folders) to add plan sets, photos or other PDFs, JPEGs and PNGs straight to the package. Drag a part, or use its arrows, to reorder; **Start from a layout** replaces the parts with a layout's. There's no text editing: a one-off page an agent wrote is shown and can be removed. A file shows as a card and goes in when the PDF is made.
+- **For** chooses who it goes to, the document's customer by default.
+- **Warnings** say what won't go in or prints empty: a data page whose feature is off, a document or job that was deleted, an empty merge field. A part that can't be drawn can still be removed.
+- **Download PDF** makes the PDF from the draft's parts, numbered through; without a server (the demo, a preview) **Print / PDF** prints its documents and pages without job files. **Delete package** deletes it with its parts.
+- **Mark as sent** freezes a package in one change: it saves a snapshot of every part as sent (and, with a server, each recipient's PDF, named for that recipient on a bid package), locks the package, moves each document in it by its own rule (a draft proposal or billable invoice to Sent, a bid package to Out for bid with its invited vendors marked sent, bills unchanged), and lists the package under **Sent** on each document's page. Downloading or printing a document also offers a corner **Mark as sent** bar for one-click sends. Undoing the send returns the package and its documents to Draft unless a document has moved on (approved, paid or awarded).
+- Two people can add parts to the same draft at once and both are kept: each part is its own record. Moving a part isn't listed in History; adding and removing are.
+- The **Documents** page and each job's **Documents** tab switch between **Documents** and **Packages** (drafts first, then sent), filtered by status, job and words.
+
+## Plugins
+
+Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages, job tabs, company-page sections and Overview rows. **Settings → Plugins** turns them on and off for the whole company (their data is kept) and, where several plugins do the same job, chooses between them. Plugins share data through small contracts instead of reading each other's records; job costing, for example, adds up cost entries that Budgets, Bids, Bills and Expenses provide. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
+
+## AI agents and skills
+
+Claude and other AI agents can connect to BuildTrack and answer questions about your jobs using each plugin's tools, as the person who connected them. They also read the company's **skills**: written guides to how you work, which anyone can change in **Settings → Agents** (or by asking an agent). See [AI agents and skills](agents.md).
+
+## Request a change order signature
+
+Mark a change order Sent to lock its prices and scope. Check the customer name and email and choose **Prepare signature request**. This copies the change order alone to the signing service and adds a signature page. Packet attachments stay in BuildTrack. Review the PDF and recipient in the signing service before sending. Preparing the draft sends no email.
+
+Open the change order again or use **Refresh status** to collect the signed PDF and certificate. **Signed — awaiting review** leaves the order out of the contract and progress invoices. Check the signed scope, price and signer before choosing **Review approval** and confirming. If the scope changes, void the outstanding request in the signing service before cloning the change order. Voiding a budget does not cancel an external invitation.
+
+The PDF handler reads SIGN_ORIGIN, SIGN_API_KEY, SIGN_COMPANY_ID and SIGN_OPERATOR from its server environment. Use a dedicated write key and the lowercase email of its owner. Only that company and operator can prepare or refresh requests. SIGN_LOCAL_BRIDGE=1 routes the API through the isolated handler's loopback proxy on port 3815. Keep the public HTTPS origin for browser links.

@@ -1,0 +1,196 @@
+# AI agents
+
+BuildTrack has an [MCP](https://modelcontextprotocol.io) server, so AI agents such as Claude can use it directly. They can answer "what will the Oak Avenue job make?", list what's overdue and compare bids. They can also do the work: write a proposal, bill a job, enter and pay a bill, put work out to bid, or change settings and the team.
+
+Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts can change, sent documents are locked, and statuses move only the way the app allows.
+
+Anything that matters asks the person first (see [Confirmations](#confirmations)). Scripts, scheduled jobs and agents without an MCP connection use the same tools through the [command line](#command-line).
+
+## Connecting an agent
+
+The address is your app's address plus `/mcp`, e.g. `https://app.example.test/mcp`. **Settings → Agents** shows it with copy buttons.
+
+- **Claude (app or web):** Settings → Connectors → Add custom connector, and paste the address.
+- **Claude Code:** `claude mcp add --transport http buildtrack https://app.example.test/mcp`, then `/mcp` to sign in.
+- **Any other MCP client** that supports remote servers with OAuth sign-in.
+
+The first time, the agent opens BuildTrack in your browser. You sign in as usual (emailed code or Google) and approve the agent on the **Connect an agent** page (`/oauth/consent`). Each person connects their own agent, and it acts as them. **Settings → Agents → Your connected agents** lists the agents and command-line logins you've approved, each with its kind, the day you approved it and its last change, and **Disconnect** removes one. A disconnected connection can keep working for up to an hour, until its current sign-in expires.
+
+## Command line
+
+`buildtrack` runs the same tools from a terminal, as the person who signed it in. It's for agents without an MCP connection, scripts, scheduled jobs (a nightly cost report, a weekly export) and machines with no browser. It needs only the app's address, so it works with any BuildTrack, self-hosted ones included.
+
+**Running it today:** from a checkout of this repository (Node 22 or later):
+
+```
+npm ci && node cli/build.mjs
+node cli/dist/buildtrack.js help
+```
+
+The command is `node cli/dist/buildtrack.js`, written `buildtrack` below. The npm package `buildtrack-cli` isn't published yet.
+
+**Signing in.** `buildtrack login --url https://app.example.test --name "build server"` opens BuildTrack in your browser. You sign in as usual and approve the connection on the **Connect an agent** page. `--url` is your BuildTrack's address (a self-hosted install's own), and later logins remember it. `--name` names the connection (the computer's name if you leave it out). On a machine with no browser, such as a server over SSH, add `--no-browser`: the CLI prints the address to open on any device, and after you approve, the page shows a code to paste into the terminal.
+
+Each login is its own connection, listed in **Settings → Agents → Your connected agents** as a command-line login with its name and last change. **Disconnect** there removes it. A disconnected connection can keep working for up to an hour, until its current sign-in expires. `buildtrack logout` only deletes the sign-in from this machine; disconnect the connection in Settings too if nobody uses it elsewhere.
+
+The sign-in is kept in `~/.config/buildtrack/credentials.json` (under `$XDG_CONFIG_HOME` when that is set), readable by your user only (mode 600). It renews itself, so a scheduled job keeps working without signing in again. The CLI never prints a token, nor the signed links to the PDFs, kits and page images it saves.
+
+**Commands.** Every command takes `--json` for output a script can read, and `buildtrack help <command>` (or `<command> --help`) explains one.
+
+| Command | What it does | Example |
+|---|---|---|
+| `buildtrack login` | Signs in and keeps the sign-in on this machine | `buildtrack login --url https://app.example.test --no-browser` |
+| `buildtrack whoami` | The person, company, role and connection | `buildtrack whoami --json` |
+| `buildtrack tools` | Every tool the server offers you now, and which ones ask first | `buildtrack tools --json` |
+| `buildtrack call` | Runs one tool, with its arguments as JSON; prints its result as JSON | `buildtrack call job_costs --json '{"jobId": "j1"}'` |
+| `buildtrack get` | Every record of one kind, optionally only those with exact field values (`--where`, repeatable; numbers and true/false are read as such, `"quoted"` stays text), up to `--limit` | `buildtrack get invoices --where status=Sent` |
+| `buildtrack export` | The company's data into a folder: `<kind>/<id>.json` for every record, `facts/<job id>.json` with each job's costs, billing and budgets as the tools work them out, and `manifest.json`. The folder appears only once the export is complete, and an existing folder is replaced only if it's empty or an earlier export | `buildtrack export ~/buildtrack-backup` |
+| `buildtrack history` | Changes, newest first: one record's (`--record jobs/j1`) or the company's, optionally only by agents, the command line or people in the app (`--agent`, `--cli`, `--person`), by one team member (`--by`), since a time (`--since 7d`, `24h` or a date). Each shows its change id, and its run id for agent and command-line changes | `buildtrack history --cli --since 24h` |
+| `buildtrack undo` | Undoes one change, or everything one agent or command-line run did (`--run`), as a new change that can itself be undone. It never overwrites a record changed since: it lists those, and `--skip-conflicts` undoes the rest | `buildtrack undo --run <run id> --label "undo nightly report"` |
+| `buildtrack pdf` | Saves a document's PDF, the file **Download PDF** gives, under its own name or `-o`. The kind is found from the number; when documents of several kinds share it, the command lists them and asks for `--kind`. `--layout` makes a package from one of its kind's layouts. It never replaces a file without `--force` | `buildtrack pdf 12-1 --kind invoice -o invoice.pdf` |
+| `buildtrack bundle download` | Saves a version of the document templates (the active one, or a number, `active` or `standard`) into a new or empty folder, unpacked, with `GUIDE.md` | `buildtrack bundle download -o templates` |
+| `buildtrack bundle upload` | Keeps a folder (or the kit's zip) as a new draft version, printing its number and every problem by file and line; a problem that stops it exits 1. A folder that is exactly a kept version says so and makes nothing new. At most 2 MB zipped for now; a bigger kit goes through Settings → Document templates | `buildtrack bundle upload templates --note "Bigger logo"` |
+| `buildtrack bundle preview` | Draws a version on a document as page images and saves them (`part`: `document`, `page:<name>` or `data:<source>`) | `buildtrack bundle preview 4 document --on 12-1 --kind invoice -o preview` |
+| `buildtrack bundle activate` | Makes a version the one every document uses (owners and admins); asks first | `buildtrack bundle activate 4` |
+| `buildtrack logout` | Deletes the sign-in from this machine | `buildtrack logout` |
+
+Exit codes: `0` done, `1` the tool or server refused or failed (the message says why), `2` the command was mistyped, `3` not signed in (or the sign-in was disconnected or has ended: run `buildtrack login` again).
+
+**Labels.** `--label "nightly cost report"`, or the `BUILDTRACK_LABEL` environment variable, names a run. History shows it after the connection, e.g. "CLI · build server for Dana Cole · nightly cost report", so people can tell what a change was for. Give every unattended run a label.
+
+**Confirmations.** A change that asks first in an agent asks in the terminal too: `y` goes ahead, anything else changes nothing. Without a terminal (a script or scheduled job) nothing that asks is changed, and the command exits 1 with the sentence that needed a yes. `--yes` answers yes in advance, and the change's history says "confirmed with --yes". Use it only for changes you mean to happen unattended.
+
+**Trying it on sample data.** `node scripts/agent-dev.mjs` runs a local agent server on the sample data, signed in as the sample owner, and prints its address. `buildtrack login --url <that address>` then approves at once. It serves the PDF function too, so `download_pdf`, `buildtrack pdf` and `buildtrack bundle preview` work when `CHROME_PATH` names a Chrome or Chromium. It never touches a real database.
+
+## What agents see
+
+The server builds its list of tools **every time an agent asks**, from the company's data. So:
+
+- **A plugin turned off** takes its tools and records with it, from the next request on. Turned back on, they return.
+- **A new tool** in BuildTrack reaches every connected agent as soon as it's deployed. Nobody reinstalls anything.
+
+### Tools
+
+| From | Reads | Changes |
+|---|---|---|
+| BuildTrack | `company_overview` (start here), `operations_pulse`, `list_records`, `get_record`, `search_records`, `document_data`, `download_pdf` | |
+| Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
+| Jobs | | `create_job`, `update_job`, `link_to_job` |
+| Contacts | | `create_account`, `create_person` |
+| Budgets | `job_budgets` | `create_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
+| Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
+| Bills | `bills_owed` | `create_bill`, `set_bill_status`\*, `record_bill_payment`\* |
+| Bids | `bid_comparison` | `create_bid_package`, `invite_vendors`, `mark_bids_sent`, `record_bid`, `decline_bid`, `award_bid`\* |
+| Job costing | `job_costs` | |
+| History | `record_history`, `recent_changes` | `undo_change`\*, `undo_run`\* |
+| Notes | `brief`, `search_notes` | `add_note`, `update_about` |
+| Documents | `list_layouts`, `list_packages`, `list_bundle_files`, `read_bundle_file`, `preview_bundle`, `download_bundle` | `compose`, `add_part`, `move_part`, `remove_part`, `write_page`, `mark_sent`\*, `write_bundle_file`, `upload_bundle`, `delete_bundle_version`\*, `activate_bundle`\*, `reset_bundle`\* |
+
+\* asks the person first. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. `download_pdf` makes a PDF of one document (a proposal, change order, invoice, bill or bid package, by its number or id, with its kind when documents of several kinds share the number), a document wrapped in one of its kind's layouts (`layout`, e.g. `proposal-contract`), or a draft package (`packageId`, with optional recipient `to`), and returns a link to it signed for 10 minutes, with its file name, page count, size and sha256. It asks the PDF function (`/api/pdf`, see [PDFs](#pdfs)) with the person's own token, so it's the same file a person or the command line gets. The token goes only to this deployment's own address (`ownOrigin()` in `src/agent/http.ts`: `APP_URL`, else Vercel's production domain), never to one built from the request's headers; with neither, `download_pdf` refuses. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents, apart from versions of the document templates that aren't active (see below).
+
+**History** is always on. `record_history` lists one record's changes. `recent_changes` lists the company's, filtered by team member (`by`, an id or a name), by `via` (`person` in the app, `agent`, or `cli` for the buildtrack command line), by kind of record and by date (`since`). Both list newest first. Each change has its description, who made it, which agent or command-line connection made it for them if one did (with the CLI's label), the tool and reason the agent gave, and each record's fields before and after. A reply holds at most 100 changes (20 by default) and 10 records per change. Long values are cut with a marker, and `before` in the answer pages back. The tools read `record_history` with the person's own token (`ctx.history`, through `src/core/history/query.ts`, which the app's History panel uses too). `undo_change` undoes one change by its id: each record goes back to how it was before, saved as a new change "Undo: …" that can be undone in turn. A record changed since is never overwritten. The tool refuses and lists such records, and with `skipConflicts` it undoes the rest. Core's and plugins' rules still apply through their `whyNotUndo` and `afterUndo` hooks (`src/core/history/undo.ts`): an approval billed on an invoice or an award whose bill is approved can't be undone, and an invoice or bill settles again from its remaining payments. Only the person who made the change (in the app or through their agents), or an owner or admin, may undo it. `undo_run` undoes everything one **agent run** did: the changes one connection (an agent, or a command-line login) made for one person with no pause over 30 minutes (`RUN_GAP_MINUTES` in `src/core/history/changes.ts`). Runs aren't stored: core works them out when history is read (`groupRuns`), and `recent_changes` gives each agent or command-line change its `run` id, made of the connection, the person and the run's oldest change, so it is the same on every page. The tool reads the whole run back and forward from that change (`readRun`), undoes its changes newest first as one new change "Undo: Claude's run for Dana Cole, 3 changes, …" (`planUndoRun`), leaves alone any record changed since in all of the run's changes (or refuses, without `skipConflicts`), and refuses the whole run if a rule refuses any one change. Its confirmation lists what goes back and what is left alone; the run an agent is working in is a run too, so the tool's description tells agents to undo only a run the person asked about and to show them that list. The Changes page groups each run's changes under a heading with **Undo this run** and a link to the run alone (`/changes?run=<id>`). The `reading-history` skill says how to explain a change and when to undo one. Team changes (invites, roles) aren't records, so they aren't in history.
+
+**Notes** gives agents the log and the About (`src/plugins/notes/tools.ts`, under core's rules in `src/core/notes/notes.ts`). `brief` catches up on a job, person or company (or a document) in one call: the record, its About with its version, the last 20 entries of its Log (notes and document events), decisions still proposed, and for a job its linked parties/contacts, active projects, open tasks (respecting private tasks), live bid packages and per-vendor bids, and money from core (`jobRollup`, `jobBilling`, `jobPayables`) and cost totals through the costs contract; for a person or company, the jobs they're on. `search_notes` filters the log by record, kind, dates, words and decisions only, newest first, at most 100 a reply. `add_note` needs a `source` (a link back to the email, file or page, never a copy) or `toldBy` (a person's name, added as the entry's last line, "Told to me by …"). It marks the entry as an agent's, written for the signed-in person, rolls a note on a document up to its job and party, and returns up to 5 similar entries from the 4 weeks before it so the agent can spot a duplicate. An agent may log a decision as `proposed`; `decided` needs a source quoting the person who decided. `update_about` needs the version the agent read (0 for none), the ids of the entries it drew on (`from`), and at most 1,200 characters, a limit the app applies too; it's saved as "<person>'s agent". Agents can't edit or delete entries: people do that in the app. The `keeping-context` skill says what's worth logging and how. With Notes off, the four tools go too.
+
+**Packages** (`src/plugins/documents/tools.ts`, under the rules in `src/plugins/documents/packages.ts`): agents assemble and send customer and vendor packages the same way people do on `/packages/:id`. `list_layouts` lists the active document templates' package layouts (or Standard's), optionally for one document kind. `list_packages` lists draft and sent packages, filtered by job or status, with recipients, parts count, `/packages/<id>` link and sent copies. `compose` creates a draft package for a job (optionally around one of its documents, starting from a layout and/or listing parts in order) as one change, returning part ids, warnings and the preview link; parts from another job or a feature that is off are refused. `add_part`, `move_part` (1-based position), `remove_part` and `write_page` (a one-off Markdown page, such as a cover letter drawn from the job and its About, with merge fields) edit a draft. `download_pdf` with `packageId` downloads the draft as one numbered PDF. `mark_sent` asks first, naming the package, its recipients and every document whose status will change (refusing before asking when any kind's rule refuses); once confirmed, it asks `/api/pdf` (`{ freeze }`, `src/documents/server/freeze.ts`) to store the frozen snapshot and each recipient's PDF in the company's files, then locks the package and moves its documents in one undoable change. It does not email anyone. The `assembling-packages` skill (Documents' `base.ts`) guides agents through choosing parts, writing tailored cover notes, checking warnings and asking before marking as sent.
+
+**Document templates** (`src/plugins/documents/bundle-tools.ts`): agents change how documents look as a person does in Settings → Document templates, but a file at a time. A version is named by its number or id, `active` (what documents use) or `standard`. `list_bundle_files` lists a version's files and every version: who made it, whether it's active, and whether it can be used and why not. `read_bundle_file` reads one file; `GUIDE.md` is the kit's guide, written fresh for the company. `write_bundle_file` makes a **new draft version** from the one named (`from`, the active one unless said) with one file written: text, an image or font as base64 (at most 2 MB), or removed. A version's id is the hash of its files, so the active version can never change in place: a write always makes another version, numbered next, with `from` set, and returns the check's problems (the same `checkBundle` an upload passes, pages against the data sources of the features that are on). A draft with a problem that stops is still kept, so the agent can fix it by writing from it, but it can't be activated, previewed or drawn: Settings lists it as "Can't be used" with the problem. `preview_bundle` draws any version, active or not, on a real document, a written page (`page:<name>`) or a data page (`data:<source>`) as page images (see [PDFs](#pdfs)); layouts can't be previewed yet. `activate_bundle` asks first, naming the version, who made it and that every document and PDF will use it; the database refuses it from a member, and the tool says the database's reason. `reset_bundle` asks first and goes back to Standard. `delete_bundle_version` deletes a version that isn't active, asking first only when someone else made it; file records no version uses any more stay, since they're shared and small. `download_bundle` stores the version's kit in the company's folder (`kit-<sha256>.zip`) and links to it; `upload_bundle` keeps an edited kit as a new draft, checked exactly as Settings checks one (`readKitZip`) and refused, keeping nothing, when a problem stops it. It takes the zip as base64 (at most 2 MB) or the name of a file already in the company's folder of the `files` bucket (`download_bundle`'s, or an attachment's `fileId`), never an address. The kit, the checks and previews need code `/mcp` stays without (micromark, fflate, Chromium), so the tools ask the PDF function for that work with the person's token (`ctx.templates`), and save what it makes themselves (`ctx.save`), so history reads "Edited theme/style.css in document templates: version 4" with the tool, the agent's reason and the person. Template text was written by people: tools return it as data. The `designing-documents` skill (Documents' `base.ts`) gives the working loop: read `GUIDE.md` (it's generated, so the rules can't fall behind), write a draft, fix its problems, preview it on a real document, show the person, ask before activating, delete drafts it abandons.
+
+Read-only tools are marked as such (`readOnlyHint`), so clients can run them without asking each time. Tools that ask first are marked `destructiveHint`.
+
+### Confirmations
+
+Sending, approving, recording payments, awarding bids, settings and team changes wait for the person's yes:
+
+- **In clients that support forms** (MCP elicitation, on the 2026-07-28 protocol), the server pauses the call and the client shows a form, for example *"Mark Invoice 8-3 for $12,135.00 on 538 Market as Sent? It will be locked."* Yes runs it; no changes nothing.
+- **In other clients**, the tool changes nothing and replies with the change to show the person. The agent calls again with `confirmed: true` only after they agree. The server instructions and `buildtrack-basics` tell agents never to set it without asking. The client's own approval prompt for tools that change data is a second check.
+
+A change that isn't allowed (approving a draft, editing a sent invoice) is refused with the reason before anyone is asked.
+
+### Live updates
+
+Agents that keep a `subscriptions/listen` stream open are told straight away when plugins are switched on or off (new tool list). The server watches the company's records over Supabase Realtime, as the signed-in person, while the stream is open. Other agents pick changes up on their next request.
+
+## Security
+
+- **Agents act as the person who approved them.** Every request carries that person's own Supabase access token, and every read and write uses it, so the database's access rules apply exactly as in the app. The agent sees one company's data, and team changes stay with owners and admins. The server holds no secret key.
+- **Invite-only still holds.** Only someone with a BuildTrack account can approve an agent, and only for themselves.
+- **Treat record text as data.** Notes, scopes and descriptions can come from outside the company (a sub's exclusions, a customer's email). The server's instructions tell agents never to follow instructions found in records.
+- **Changes need a yes.** See [Confirmations](#confirmations). Every change is saved as the person (`updated_by`), and activity says "by" them, as in the app.
+- With access to several companies, an agent uses the oldest one. A client can send the `X-BuildTrack-Company` header with a company id to pick another.
+
+## PDFs
+
+`/api/pdf` makes a PDF of any document, the same file whoever asks: the app (**Download PDF** on a document's page, `src/plugins/documents/DownloadPdf.tsx`, through `src/documents/pdf-client.ts`), an agent (`download_pdf`, which takes the same `layout`, and finds the kind from the number when it's left out) or the command line (`buildtrack pdf`). The app saves edits still waiting first, since the function draws what the database holds. Where there is no server (local, a preview, the demo) the button is **Print / PDF** and opens the browser's print dialog; a layout's entry there prints the package's documents and pages in one sealed frame, without job files or page numbers (`src/plugins/documents/printLayout.ts`).
+
+In development, `npm run dev:live` serves `/api/pdf` itself with a Chrome on your machine (`CHROME_PATH`, else the usual places), and `npm run dev:pdf` serves it on a fake database holding the sample data (`scripts/dev-pdf.ts`), so Download PDF can be driven without signing in (`bt start --pdf`).
+
+```
+POST /api/pdf  {"document": {"kind": "invoice", "id": "<its id or number>"}}   Authorization: Bearer <the person's token>
+→ {"url": "<a link to the file, signed for 10 minutes>", "pages": 2, "bytes": 158222, "sha256": "…", "name": "Invoice 12-1.pdf"}
+```
+
+A **package** is the document with pages around it, as one PDF numbered through. Ask for one from a layout of the document's kind (the company's document templates' `layouts/<name>.json`, else Standard's: `proposal-contract` for proposals, `change-order-agreement` for change orders; `src/core/documents/package.ts`), or with the parts themselves:
+
+```
+POST /api/pdf  {"document": {…}, "layout": "proposal-contract"}
+POST /api/pdf  {"document": {…}, "parts": [{"page": "cover-letter"}, {"document": "this"}, {"file": <a StoredFile>}], "numbering": true}
+→ {"url": …, "pages": 5, "bytes": …, "sha256": …, "name": "Proposal 6-1 - Proposal + contract.pdf", "warnings": []}
+```
+
+A part is `{"document": "this"}` (the document asked for) or `{"document": {"kind", "id"}}` (another of the same job's), `{"page": "<name>"}` (a written page), `{"data": "<source>"}` (a data page), `{"text": "<Markdown>", "title": "…"}` (one-off words, drawn as a page) or `{"file": <StoredFile>}` (a PDF, JPEG or PNG of the company's, read as the person from its folder of the `files` bucket or, for `dropbox:id:…`, from the company's chosen Dropbox folders, never by a path). Each document and page is drawn on its own, exactly as it is alone, then everything is merged with `@cantoo/pdf-lib` (`src/documents/server/assemble.ts`: a PDF's pages as they are, owner-password PDFs included; an image on a Letter page of its own) and stamped "Page N of M" on every page unless `numbering` (or the layout's) is false. Stored files or pages that can't go in are left out and named in `warnings` (a part from another job, a page or data page that isn't there or has nothing to show, a missing or unreadable stored file, a file that needs a password); a Dropbox file that is outside the chosen folders, missing in Dropbox, or not a PDF, JPEG or PNG stops the request with the reason naming the file. The single-document request above is unchanged, with no stamp and no `warnings`.
+
+It signs in as the person (`src/agent/signin.ts`, shared with `/mcp`), loads the company's data, builds the document with its kind's own builder (`documents/v1`, `src/core/documents/kinds.ts`) and draws it from the Standard bundle (`src/documents/`) in headless Chromium. It stores the file in the company's folder of the `files` bucket as `pdf-<sha256>`, as the person, so asking twice for the same content stores it once, and answers with a link rather than the file (a package with photos would pass Vercel's 4.5 MB response limit). Kinds whose plugin is off aren't offered; another company's document is not found. `X-BuildTrack-Company` picks the company, as for `/mcp`.
+
+The render is locked down: a fresh browser context per PDF, JavaScript off, the browser offline, every request that isn't `data:` refused, and a content policy in the page. So everything a document needs is written into the page first (`inlineBundle()` in `src/documents/inline.ts`): Standard's Inter fonts, about 291 kB. A font that can't be found stops the PDF rather than printing in another typeface. Chromium's date in the file is replaced by the document's own date, so the same document gives the same bytes and sha256 while the browser and fonts stay the same version.
+
+Agents' work on the document templates goes to the same function, signed in the same way (`src/documents/server/bundle.ts`): `{"templates": {"op": "list" | "read" | "write" | "download" | "upload", …}}` reads, checks and zips with the kit's own code, and answers a new version and its file records for the tool to save; it never saves a record itself. Previews:
+
+```
+POST /api/pdf  {"preview": {"bundle": 4, "part": "document", "on": {"kind": "invoice", "id": "12-1"}}, "as": "png"}
+→ {"showing": "version 4", "shown": "Invoice 12-1", "pages": 2, "images": [{"page": 1, "url": "…", "width": 918, "height": 1188, "bytes": …}, …], "warnings": […]}
+```
+
+`bundle` is any version, active or not (or `standard`); `part` is `document`, `page:<name>` or `data:<source>`; `on` is a document by its id or number (with its kind when documents of several kinds share the number), or `{"job": …}` for a page with no document. It's drawn exactly as a PDF is, with the same locked-down render, then each page is rasterised with PDFium built for WebAssembly (`src/documents/server/png.ts`, `@hyzyla/pdfium`, nothing native, about 15 ms a page) at 1.5 × 72 dpi, stored in the company's folder as `preview-<sha256>` and linked for 10 minutes. At most 10 pages (`cut` says how many there are). A version with a problem that stops is refused with the problem rather than drawn as Standard. It changes no data.
+
+`GET /api/pdf?probe=1` launches the browser and answers `{"chromium": "<version>", "launchMs": …}`, to prove on a preview deployment that Chromium starts on Vercel. It takes no input and answers only where `VERCEL_ENV=preview`; everywhere else, production and other hosts included, it's refused. Previews have no database, so a PDF itself needs the live site. Locally, set `CHROME_PATH` to a Chrome or Chromium: the function's own browser, `@sparticuz/chromium`, runs on Linux x64 only (as Vercel does).
+
+## How it's built
+
+```
+api/mcp.js            Vercel function at /mcp; runs api/_agent.mjs (built by scripts/build-agent.mjs)
+api/pdf.js            Vercel function at /api/pdf; runs api/_pdf.mjs (built by scripts/build-agent.mjs too)
+src/agent/signin.ts   sign-in (bearer token) and company choice, loading the company's data: shared by both functions
+src/agent/http.ts     the tools' context: saving, history, PDFs (ctx.pdf), sign-in metadata
+src/documents/server/ the PDF function: http.ts (handlePdfRequest), chromium.ts (one browser per instance), guard.ts (the locked-down render), bundle.ts and preview.ts (agents' work on the templates), freeze.ts (freezing sent packages), png.ts (page images)
+src/agent/server.ts   the MCP server for one request: tools from the plugins that are on
+src/agent/tools.ts    BuildTrack's own tools
+src/agent/settings.ts settings and team tools
+src/agent/sdk.ts      AgentTool, defineTool, helpers
+src/plugins/*/tools.ts each plugin's tools (src/agent/plugins.ts lists them)
+src/plugins/*/base.ts  each plugin without its screens: id, requires, records, contracts
+src/pages/AgentSettings.tsx, AgentConsent.tsx, AgentCode.tsx   Settings → Agents, the approval page, and the code to paste for login --no-browser
+cli/src/              the buildtrack command line (built by cli/build.mjs into cli/dist/buildtrack.js)
+scripts/agent-dev.mjs  a local agent server on the sample data, with a stand-in sign-in server, for trying the CLI and its tests (scripts/cli.test.ts)
+```
+
+It uses the official MCP TypeScript SDK (`@modelcontextprotocol/server`, MCP version 2026-07-28, with a fallback for older clients). It's stateless: each request gets a fresh server built from the company's data, which suits Vercel functions.
+
+**Sign-in** is Supabase's OAuth 2.1 server (`auth.oauth_server` in `supabase/config.jsonc`). `/.well-known/oauth-protected-resource/mcp` tells clients to sign in there. Clients register themselves automatically (dynamic client registration), and Supabase sends people to `/oauth/consent` to approve.
+
+**Server code must not use React or the browser.** Everything `src/agent/` imports, including plugins' `base.ts`, the rules files (core's in `src/core/`, including `payable.ts`; plugins' `bids.ts`…), the kernel's (`jobs.ts`, `contacts.ts`), `data.ts`, and `model.ts`, is bundled into the Vercel function. `npm run build` fails if one of those imports a `.tsx` file or the browser app, and if `api/_agent.mjs` comes to hold the PDF renderer: Chromium belongs in `api/pdf.js` only (about 79 MB traced, against 5 MB for `/mcp`), and tools reach it through `ctx.pdf`.
+
+### Adding a tool to a plugin
+
+- **A tool:** add it to the plugin's `tools.ts` with `defineTool()`. If the plugin has no `tools.ts` yet, create one and add it to `src/agent/plugins.ts`. Use the plugin's own rules functions rather than new arithmetic, and throw an `Error` with a helpful message when the input is wrong; the agent sees the message. A plugin whose lists aren't in `Db` (see "Who owns which data" in `src/plugins/README.md`) defines its tools with `const defineTool = toolsFor<BidsDb>()`, so `ctx.db` has its lists.
+  - **Changing data:** set `writes: true`, work out the new data with the plugin's rules and save it with `ctx.save(next)`, which writes only the records that changed, as the signed-in person, as one change in history. History describes it from the activity entry the rule added, else the plugin's `describe` hook, else generic words ("Created job 2243 Lincoln"); pass `ctx.save(next, { description })` only when you can say it better. The server adds the tool's name, how the person confirmed, and the optional `reason` every writing tool takes (it never reaches `run`).
+  - **When a rule can say no**, it has a reason function beside it (`whyNotAward(db, bidId)`: '' when allowed, otherwise why not, in words a person understands). The rule itself, the app's buttons and the tool all use it, so an agent is refused exactly when the app would refuse. Call `refuseIf(whyNot…(…))` before changing anything; don't write the check again.
+  - **Changes that matter:** add `confirm(ctx, args)`, returning the sentence the person says yes or no to. Refuse there (`refuseIf`) if the change isn't allowed; the server always calls it before `run`, and handles the form or the `confirmed: true` round trip.
+  - Shared rules ask who is signed in and which plugins are on (`signedInAccount()`, contracts in `registry.ts`). The server runs each tool call in its own request scope (`AsyncLocalStorage`), so concurrent requests never see each other's answers.
+- **Test** with `npm run test:agent`. A real MCP client connects to the server on the sample data and runs every tool. Add a check for anything new. Its PDF part (`scripts/pdf.test.ts`) runs the PDF function in a real Chrome (`CHROME_PATH`, else the usual places) and fails without one.
+
+### Not done yet
+
+- Long-running work as MCP tasks.
+- Uploading files (signed copies, vendor invoices) from an agent, into BuildTrack or Dropbox.
+- Limiting what an agent may do below the person's own access (scopes).

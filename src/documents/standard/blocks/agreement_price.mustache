@@ -1,0 +1,8 @@
+<table class="bd-lines bd-block">
+<thead><tr><th>Document</th><th class="bd-num">Amount</th></tr></thead>
+<tbody>
+{{#earlier}}<tr><td>{{name}}{{#title}}<div class="bd-muted">{{title}}</div>{{/title}}<div class="bd-muted">Approved <!---->{{date}}</div></td><td class="bd-num">{{amount}}</td></tr>{{/earlier}}
+<tr><td>{{document}}{{#title}}<div class="bd-muted">{{title}}</div>{{/title}}</td><td class="bd-num">{{amount}}</td></tr>
+</tbody>
+</table>
+<section class="bd-totals"><table><tbody><tr class="bd-grand"><th>Contract price</th><td>{{total}}</td></tr></tbody></table></section>

@@ -1,0 +1,13 @@
+node_modules/
+output/
+.env*
+*.sqlite*
+graft/
+*.log
+private/
+demo/
+team/
+uploads/
+backups/
+*.pem
+*.key

@@ -1,0 +1,125 @@
+import type { Recipe } from './AgentWorkflows';
+import { useEffect, useState } from 'react';
+import { Check, ChevronRight, CircleDashed, FolderTree, MessageSquare, Pin, Plus, RotateCcw, Search } from 'lucide-react';
+import type { Receipt } from './AgentContext';
+
+export type Session = {
+  proposal?:Recipe; workflowRun?:{title:string;revision:number;outcome:string;started:number};
+  unread?:boolean;
+  id: string; title: string; running: boolean; error?: string;
+  messages: {skill?:string;pageLabel?:string; role: string; text: string; files?: Receipt[]}[];
+  pinned: boolean; settled: boolean; updated: number; started: number; instructions: string;
+};
+type Change = Partial<Pick<Session,'title'|'instructions'|'pinned'|'settled'>>;
+type Save = (id: string, change: Change) => Promise<boolean>;
+
+export function elapsed(start: number) {
+  const seconds = Math.max(0,Math.floor((Date.now()-start)/1000));
+  return seconds < 60 ? seconds+'s' : Math.floor(seconds/60)+'m '+seconds%60+'s';
+}
+
+function recent(updated: number) {
+  const minutes = Math.floor((Date.now() - updated) / 60000);
+  if (minutes < 1) return 'Now';
+  if (minutes < 60) return minutes + 'm';
+  if (minutes < 1440) return Math.floor(minutes / 60) + 'h';
+  return new Date(updated).toLocaleDateString(undefined, {month:'short',day:'numeric'});
+}
+
+export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save}: {
+  jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
+  busy: boolean; collapsed: boolean; save: Save;
+}) {
+  const [search,setSearch] = useState('');
+  const [settled,setSettled] = useState(false);
+  const [folded,setFolded] = useState<string[]>([]);
+  const [grouped,groupByJob] = useState(false);
+  const currentSettled = !!sessions.find(s=>s.id===selected)?.settled;
+  useEffect(()=>setSettled(currentSettled),[selected,currentSettled]);
+  const query = search.trim().toLowerCase();
+  const visible = sessions.filter(s => (collapsed || !!s.settled===settled) &&
+    (collapsed || [s.title,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query)))
+    .sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.updated-a.updated);
+  const groups = new Map<string,Session[]>();
+  for (const session of visible) {
+    const names = grouped && !collapsed ? jobs.get(session.id) : undefined;
+    for (const name of names?.length ? names : ['General']) {
+      if (!groups.has(name)) groups.set(name,[]);
+      groups.get(name)!.push(session);
+    }
+  }
+  return <div className="flex min-h-0 flex-1 flex-col gap-2 text-sm">
+    <button className="btn shrink-0" disabled={busy} aria-label="New session" onClick={() => {setSearch('');setSettled(false);select(null);}}>
+      <Plus className="size-4"/>{!collapsed && 'New session'}
+    </button>
+    {!collapsed && <>
+      <label className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-muted-foreground">
+        <Search className="size-4 shrink-0"/>
+        <input type="search" aria-label="Search sessions" className="min-w-0 flex-1 bg-transparent text-foreground" placeholder="Search sessions" value={search} onChange={e=>setSearch(e.target.value)}/>
+      </label>
+      <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+        {['Active','Settled'].map(label=><button key={label} aria-pressed={settled===(label==='Settled')}
+          className="flex-1 rounded-md py-1 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+          onClick={()=>setSettled(label==='Settled')}>{label}</button>)}
+        <button aria-label="Group by job" title="Group by job" className="rounded-md p-1.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground" aria-pressed={grouped} onClick={()=>groupByJob(!grouped)}><FolderTree className="size-4"/></button>
+      </div>
+    </>}
+    <div role="region" aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto">
+      {Array.from(groups,([name,rows])=>{
+        const expanded=collapsed || !grouped || !!query || !folded.includes(name);
+        return <section key={name}>
+          {grouped && !collapsed && <button className="flex w-full items-center gap-1 px-1 py-2 text-xs font-medium text-muted-foreground" aria-expanded={expanded}
+            onClick={()=>setFolded(expanded?[...folded,name]:folded.filter(n=>n!==name))}>
+            <ChevronRight className={expanded?'size-3 rotate-90':'size-3'}/><span className="truncate">{name}</span><span className="ml-auto">{rows.length}</span>
+          </button>}
+          {expanded && rows.map(s=>{
+            const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
+            const Icon=s.running?CircleDashed:s.pinned?Pin:MessageSquare;
+            const Action=s.settled?RotateCcw:Check;
+            return <div key={s.id} className={'group relative flex items-center rounded-md hover:bg-sidebar-accent '+(selected===s.id?'bg-sidebar-accent text-sidebar-accent-foreground':'')}>
+              <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left">
+                <Icon className={'size-4 shrink-0 '+(s.running?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
+                {!collapsed && <>
+                  <span className="min-w-0 flex-1">
+                    <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
+                    {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
+                  </span>
+                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')+(!s.running?' lg:group-hover:invisible lg:group-focus-within:invisible':'')}>
+                    {s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
+                  </small>
+                </>}
+              </button>
+              {!collapsed && !s.running && <button className="right-1 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}
+                onClick={()=>void save(s.id,{settled:!s.settled})}><Action className="size-4"/></button>}
+            </div>;
+          })}
+        </section>;
+      })}
+      {!collapsed && !visible.length && <p className="px-2 py-1 text-xs text-muted-foreground">{query?'No matching sessions':settled?'No settled sessions yet':'Your active sessions will appear here.'}</p>}
+    </div>
+  </div>;
+}
+
+export function SessionSettings({session, save, draft, change}: { session?:Session; save:Save; draft:string; change:(s:string)=>void}) {
+  const [saved,setSaved]=useState(false);
+  return <form className="space-y-3 pb-4 text-sm" onChange={()=>setSaved(false)} onSubmit={async e=>{
+      e.preventDefault();
+      const form=new FormData(e.currentTarget);
+      const instructions=String(form.get('instructions')??'');
+      if (!session) change(instructions);
+      else if (!await save(session.id,{instructions,title:String(form.get('title')).trim(),pinned:form.has('pin')})) return;
+      setSaved(true);
+    }}>
+      <label className="block font-semibold">Instructions for this session<textarea name="instructions" rows={4} maxLength={2000} defaultValue={session?.instructions ?? draft}
+        placeholder="For example, use the homeowner’s terminology and flag open decisions." className="mt-2 font-normal w-full rounded border bg-background p-2"/></label>
+      {session && <label className="block">Session title<input name="title" required maxLength={120} defaultValue={session.title} className="mt-1 w-full rounded border bg-background p-2"/></label>}
+      <div className="flex flex-wrap items-center gap-3">
+        {session && <><label><input name="pin" type="checkbox" defaultChecked={session.pinned}/> Pin</label>
+          <button type="button" className="btn" disabled={session.running} onClick={()=>void save(session.id,{settled:!session.settled})}>{session.settled?'Reopen':'Settle'}</button></>}
+        <button className="btn primary ml-auto">Save settings</button>
+      </div>
+      {saved && <p role="status" className="text-xs text-muted-foreground">Settings saved</p>}
+    </form>;
+}

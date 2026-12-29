@@ -1,0 +1,1 @@
+-- Reserved migration version. Each installation manages its own invitations.

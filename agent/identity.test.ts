@@ -1,0 +1,108 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { identities } from "./identity.ts";
+const company = crypto.randomUUID(),
+  id = crypto.randomUUID();
+test("only a current, enabled company membership opens an isolated workspace", async () => {
+  let enabled = true;
+  const auth = identities(
+    { company, url: "https://test.invalid", key: "public" },
+    async (input, init) => {
+      assert.equal(
+        new Headers(init?.headers).get("authorization"),
+        "Bearer sample",
+      );
+      return Response.json(
+        String(input).endsWith("/user")
+          ? { id, email: "test@example.org", email_confirmed_at: "today" }
+          : enabled
+            ? [{ user_id: id, company_id: company }]
+            : [],
+      );
+    },
+  );
+  const sid = await auth.open("sample", company);
+  assert.ok(sid);
+  assert.notEqual(sid, "sample");
+  assert.equal((await auth.verify(sid))?.id, id);
+  assert.equal(await auth.open("sample", crypto.randomUUID()), undefined);
+  assert.equal(auth.active(id), true);
+  enabled = false;
+  assert.equal(await auth.verify(sid), undefined);
+  assert.equal(auth.active(id), false);
+  enabled = true;
+  assert.equal(await auth.verify(sid), undefined);
+  const second = await auth.open("sample", company);
+  assert.ok(second);
+  auth.logout(second);
+  assert.equal(await auth.verify(second), undefined);
+});
+test("a different identity or company cannot inherit a workspace", async () => {
+  for (const grant of [
+    { user_id: crypto.randomUUID(), company_id: company },
+    { user_id: id, company_id: crypto.randomUUID() },
+  ]) {
+    const auth = identities(
+      { company, url: "https://test.invalid", key: "public" },
+      async (input) =>
+        Response.json(
+          String(input).endsWith("/user")
+            ? { id, email: "test@example.org", email_confirmed_at: "today" }
+            : [grant],
+        ),
+    );
+    assert.equal(await auth.open("sample", company), undefined);
+  }
+});
+
+test("catalog access requires a fresh enabled admin or owner in this company", async () => {
+  let enabled = true;
+  const member = {
+    company_id: company,
+    user_id: id,
+    role: "admin",
+    workspace_enabled: true,
+  };
+  let rows: unknown = [member];
+  const auth = identities(
+    { company, url: "https://test.invalid", key: "public" },
+    async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/user"))
+        return Response.json({
+          id,
+          email: "a@example.org",
+          email_confirmed_at: "today",
+        });
+      if (url.pathname.endsWith("/workspace_access"))
+        return Response.json(
+          enabled ? [{ company_id: company, user_id: id }] : [],
+        );
+      assert.equal(url.pathname, "/rest/v1/company_members");
+      assert.equal(init?.method, "GET");
+      assert.equal(url.searchParams.get("company_id"), "eq." + company);
+      assert.equal(url.searchParams.get("user_id"), "eq." + id);
+      return Response.json(rows);
+    },
+  );
+  const sid = await auth.open("sample", company);
+  assert.ok(sid);
+  assert.equal(await auth.canManageCatalog(sid), true);
+  rows = [{ ...member, role: "owner" }];
+  assert.equal(await auth.canManageCatalog(sid), true);
+  for (const invalid of [
+    { role: "employee" },
+    { role: null },
+    { company_id: crypto.randomUUID() },
+    { user_id: crypto.randomUUID() },
+    { workspace_enabled: false },
+  ]) {
+    rows = [{ ...member, ...invalid }];
+    assert.equal(await auth.canManageCatalog(sid), false);
+  }
+  rows = [member, member];
+  assert.equal(await auth.canManageCatalog(sid), false);
+  rows = [member];
+  enabled = false;
+  assert.equal(await auth.canManageCatalog(sid), false);
+});

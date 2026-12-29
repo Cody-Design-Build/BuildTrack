@@ -1,0 +1,55 @@
+/* Category colours and the accent colour.
+ *
+ * Every theme has ten named colours (--c-red … --c-gray) in its own palette,
+ * for statuses, task types, avatars and other colour-coded labels, written with
+ * its other colours by src/theming/engine.ts (in both modes, filling in any the
+ * theme leaves out). src/colors.ts maps stored hex colours onto these, so they
+ * follow the theme instead of showing as bright Tailwind primaries.
+ */
+
+/* ---------- Accent colour ----------
+ * Settings → Appearance can swap the theme's own accent for one of its
+ * category colours. data-accent sits on <html> (and on the theme previews);
+ * three attributes beat a theme's [data-theme][data-mode] blocks. */
+[data-theme][data-mode][data-accent] {
+  --primary-foreground: oklch(0.99 0 0);
+  --accent: color-mix(in oklab, var(--primary) 9%, var(--card));
+}
+[data-theme][data-mode='dark'][data-accent],
+[data-theme][data-mode][data-accent='amber'] {
+  --primary-foreground: color-mix(in oklab, var(--background) 70%, black);
+}
+[data-theme][data-mode='dark'][data-accent] {
+  --accent: color-mix(in oklab, var(--primary) 16%, var(--card));
+}
+[data-theme][data-mode][data-accent='red'] { --primary: var(--c-red); }
+[data-theme][data-mode][data-accent='orange'] { --primary: var(--c-orange); }
+[data-theme][data-mode][data-accent='amber'] { --primary: var(--c-amber); }
+[data-theme][data-mode][data-accent='green'] { --primary: var(--c-green); }
+[data-theme][data-mode][data-accent='teal'] { --primary: var(--c-teal); }
+[data-theme][data-mode][data-accent='cyan'] { --primary: var(--c-cyan); }
+[data-theme][data-mode][data-accent='blue'] { --primary: var(--c-blue); }
+[data-theme][data-mode][data-accent='purple'] { --primary: var(--c-purple); }
+[data-theme][data-mode][data-accent='pink'] { --primary: var(--c-pink); }
+[data-theme][data-mode][data-accent='gray'] { --primary: var(--foreground); --primary-foreground: var(--background); }
+
+/* ---------- Labels and avatars ---------- */
+
+/* A soft label in one category colour: set --c inline (see tint() in colors.ts). */
+.tint {
+  background: color-mix(in oklab, var(--c) 15%, transparent) !important;
+  color: color-mix(in oklab, var(--c) 72%, var(--foreground)) !important;
+  border-color: color-mix(in oklab, var(--c) 28%, transparent) !important;
+}
+[data-mode='dark'] .tint {
+  background: color-mix(in oklab, var(--c) 20%, transparent) !important;
+  color: color-mix(in oklab, var(--c) 88%, var(--foreground)) !important;
+}
+
+/* Avatar initials: white on the muted light-mode colours, dark on the lighter dark-mode ones. */
+:root {
+  --avatar-fg: oklch(0.99 0 0);
+}
+[data-mode='dark'] {
+  --avatar-fg: color-mix(in oklab, var(--background) 75%, black);
+}

@@ -1,0 +1,18 @@
+{
+  "label": "Proposal + contract",
+  "for": [
+    "proposal"
+  ],
+  "numbering": true,
+  "parts": [
+    {
+      "page": "cover-letter"
+    },
+    {
+      "document": "this"
+    },
+    {
+      "page": "construction-agreement"
+    }
+  ]
+}

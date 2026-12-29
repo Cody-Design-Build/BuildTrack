@@ -1,0 +1,9 @@
+{{#items.length}}
+<table class="bd-lines bd-block">
+<thead><tr><th>Allowance</th><th>Area</th><th class="bd-num">Amount</th></tr></thead>
+<tbody>
+{{#items}}<tr><td>{{name}}{{#description}}<div class="bd-muted">{{description}}</div>{{/description}}</td><td>{{area}}</td><td class="bd-num">{{amount}}</td></tr>{{/items}}
+</tbody>
+</table>
+<section class="bd-totals"><table><tbody><tr><th>Allowances in all</th><td>{{total}}</td></tr></tbody></table></section>
+{{/items.length}}

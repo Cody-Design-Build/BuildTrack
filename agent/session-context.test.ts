@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resolveSession } from "./session-context.ts";
+import type { Choice } from "./buildtrack.ts";
+const records: Choice[] = [
+  { id: "a", kind: "job", name: "77 Exampleton - Addition & Remodel" },
+  { id: "b", kind: "job", name: "177 Exampleton" },
+  {
+    id: "one",
+    kind: "change",
+    name: "12-1 Kitchen",
+    related: ["a"],
+    number: "12-1",
+  },
+  {
+    id: "two",
+    kind: "change",
+    name: "12-2 Doors",
+    related: ["a"],
+    number: "12-2",
+  },
+  {
+    id: "other",
+    kind: "change",
+    name: "12-2 Tile",
+    related: ["b"],
+    number: "12-2",
+  },
+];
+test("link a unique job, then clarify an order within it", () => {
+  const first = resolveSession(
+    records,
+    [],
+    "Hey we're going to be working on this job 77 Exampleton, in regards to this change order.",
+  );
+  assert.deepEqual(first.ids, ["a"]);
+  assert.deepEqual(first.ask, ["12-1 Kitchen", "12-2 Doors"]);
+  assert.deepEqual(resolveSession(records, first.ids, "12-2").ids, [
+    "a",
+    "two",
+  ]);
+  assert.deepEqual(
+    resolveSession(records, ["a"], "who are the homeowners?").ids,
+    ["a"],
+  );
+  assert.deepEqual(
+    resolveSession(records, [], "job 77 Exampleton change order 12-1").ids,
+    ["a", "one"],
+  );
+});
+test("no guessing across jobs, ambiguous addresses, or stale links", () => {
+  const ambiguous = [
+    ...records,
+    { id: "c", kind: "job" as const, name: "77 Exampleton - Deck" },
+  ];
+  assert.equal(resolveSession(ambiguous, [], "job 77 Exampleton").ask.length, 2);
+  assert.deepEqual(resolveSession(ambiguous, [], "job 77 Exampleton").ids, []);
+  assert.deepEqual(resolveSession(records, [], "change order 12-2").ids, []);
+  assert.deepEqual(resolveSession(records, ["a"], "change order 12-9").ids, [
+    "a",
+  ]);
+  assert.deepEqual(
+    resolveSession(records, ["missing"], "who owns it?").ids,
+    [],
+  );
+});
+test("an ordinal answer follows the original choices even when the list changes", () => {
+  const first = resolveSession(records, ["a"], "this change order");
+  assert.deepEqual(
+    resolveSession(
+      [...records].reverse(),
+      ["a"],
+      "the second one",
+      first.pending,
+    ).ids,
+    ["a", "two"],
+  );
+  assert.deepEqual(
+    resolveSession(
+      records.filter((r) => r.id !== "two"),
+      ["a"],
+      "the second one",
+      first.pending,
+    ).ids,
+    ["a"],
+  );
+  assert.deepEqual(
+    resolveSession(records, [], "do not link 77 Exampleton").ids,
+    [],
+  );
+});
+
+test("street numbers are not change order references", () => {
+  const choices = [
+    ...records,
+    {
+      id: "x",
+      kind: "change" as const,
+      name: "77 Lighting",
+      number: "77",
+      related: ["a"],
+    },
+  ];
+  assert.deepEqual(
+    resolveSession(choices, [], "77 Exampleton regarding this change order").ids,
+    ["a"],
+  );
+  assert.deepEqual(
+    resolveSession(choices, [], "77 Exampleton regarding CO #77").ids,
+    ["a", "x"],
+  );
+});
+
+test("a short job reference searches visible names and addresses before reusing a link", () => {
+  const jobs: Choice[] = [
+    ...records,
+    { id: "c", kind: "job", name: "West remodel", address: "123 Cedar Street" },
+  ];
+  for (const text of [
+    "lets work on cedar job",
+    "project Cedar",
+    "link job Cedar",
+    "let's work on the Cedar",
+  ]) {
+    const found = resolveSession(jobs, ["a"], text);
+    assert.deepEqual(found.ids, ["a", "c"]);
+    assert.equal(found.focus, "c");
+  }
+  assert.deepEqual(
+    resolveSession(jobs, [], "don't link the Cedar job").ids,
+    [],
+  );
+  assert.deepEqual(resolveSession(jobs, [], "who owns this job?").ids, []);
+  const options = resolveSession(jobs, [], "lets work on exampleton job");
+  assert.deepEqual(options.ids, []);
+  assert.deepEqual(options.pending, ["a", "b"]);
+  assert.deepEqual(resolveSession(jobs, [], "second", options.pending).ids, [
+    "b",
+  ]);
+});

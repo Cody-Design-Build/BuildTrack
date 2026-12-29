@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { emptyCrew, applySample } from '../src/plugins/crew/sample';
+const shift = { personId: 'p1', jobId: 'j1', day: '2026-01-02', minutes: 300, site: 'Oak' };
+const initial = emptyCrew();
+const planned = applySample(initial, { type: 'save', planned: true, source: 'Office', rows: [shift] });
+assert.equal(planned.entries[0].status, 'planned');
+const command = {
+  type: 'save',
+  planned: false,
+  source: 'Report',
+  rows: [
+    { ...shift, assignmentId: planned.entries[0].id },
+    { ...shift, minutes: 180, jobId: 'j2', site: 'Pine' },
+  ],
+} as const;
+const saved = applySample(planned, { ...command, rows: [...command.rows] });
+assert.equal(
+  saved.entries.filter((x) => x.status === 'draft').reduce((sum, x) => sum + x.minutes, 0),
+  480,
+);
+assert.throws(() => applySample(saved, { ...command, rows: [...command.rows] }), /confirmed/);
+assert.equal(planned.entries.length, 1);
+const paid = applySample(saved, { type: 'rate', rate: { personId: 'p1', day: '2026-01-01', cents: 3000 } });
+const ids = saved.entries.slice(1).map((e) => e.id);
+const reviewed = applySample(applySample(paid, { type: 'transition', ids, status: 'submitted' }), {
+  type: 'transition',
+  ids,
+  status: 'approved',
+});
+assert.equal(reviewed.snapshots[ids[0]], 3000);
+assert.throws(
+  () => applySample(reviewed, { type: 'save', planned: false, source: 'Edit', replaceId: ids[1], rows: [shift] }),
+  /locked/,
+);
+assert.equal(initial.entries.length, 0);
+console.log('Crew sample lifecycle passed');
+const batch = {
+  id: 'b',
+  start: shift.day,
+  end: shift.day,
+  payday: shift.day,
+  schedule: 'Weekly',
+  allocations: [
+    { ...shift, worker: 'Avery', entryId: ids[0], employeeId: 'g1', category: 'regular' as const, cents: 3000 },
+  ],
+};
+const frozen = applySample(reviewed, { type: 'batch', batch });
+const raised = applySample(frozen, { type: 'rate', rate: { personId: 'p1', day: shift.day, cents: 3200 } });
+assert.equal(raised.snapshots[ids[0]], 3000);
+const voided = applySample(raised, { type: 'void', batchId: 'b' });
+assert.equal(voided.entries.find((e) => e.id === ids[0])?.status, 'submitted');
+assert.equal(voided.snapshots[ids[0]], undefined);

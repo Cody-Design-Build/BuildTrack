@@ -1,0 +1,15 @@
+<article class="budget-doc bd-sheet">
+<header class="bd-head">
+<div>
+<div class="bd-company">{{company.name}}</div>
+{{#company.license}}<div class="bd-muted">License #<!---->{{company.license}}</div>{{/company.license}}
+</div>
+<div class="bd-head-right bd-muted">
+<div>{{job.name}}</div>
+{{#job.address}}<div>{{job.address}}</div>{{/job.address}}
+</div>
+</header>
+<div class="bd-written">
+{{> content}}
+</div>
+</article>

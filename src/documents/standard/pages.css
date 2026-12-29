@@ -1,0 +1,23 @@
+/* Standard's pages: what written pages (pages/*.md) and data pages add to style.css. Every page is
+   drawn in pages/page.mustache, on the same paper as a document (.budget-doc), its words in
+   .bd-written, each block (blocks/*.mustache) marked .bd-block. */
+@layer theme, base, legacy, components, utilities;
+@layer legacy {
+.budget-doc .bd-written { padding-top: 20px; }
+.budget-doc .bd-written h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; margin: 0 0 12px; }
+.budget-doc .bd-written h2 { font-size: 15px; font-weight: 700; margin: 22px 0 6px; break-after: avoid; }
+.budget-doc .bd-written h3 { font-size: 13px; font-weight: 700; margin: 16px 0 4px; break-after: avoid; }
+.budget-doc .bd-written p { margin: 0 0 10px; }
+.budget-doc .bd-written ul, .budget-doc .bd-written ol { margin: 0 0 10px; padding-left: 22px; }
+.budget-doc .bd-written ul { list-style: disc; }
+.budget-doc .bd-written ol { list-style: decimal; }
+.budget-doc .bd-written li { margin: 2px 0; }
+.budget-doc .bd-written blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--bd-rule); color: var(--bd-muted); }
+.budget-doc .bd-written hr { border: 0; border-top: 1px solid var(--bd-rule); margin: 18px 0; }
+.budget-doc .bd-written em { font-style: italic; }
+.budget-doc .bd-written strong { font-weight: 600; }
+.budget-doc .bd-written code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.budget-doc .bd-written pre { white-space: pre-wrap; margin: 0 0 10px; }
+.budget-doc .bd-written .bd-block { margin-top: 6px; margin-bottom: 14px; }
+.budget-doc .bd-written .bd-totals { margin-top: 0; margin-bottom: 14px; }
+}

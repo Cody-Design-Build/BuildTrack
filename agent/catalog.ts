@@ -1,0 +1,345 @@
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+
+// Operator-controlled roots only. Never discover skills in uploads or the current project.
+export function source(root: string, relative: string, trim = true) {
+  try {
+    const path = join(root, relative);
+    if (!isAbsolute(root) || realpathSync(path) !== path) return "";
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > 65536) return "";
+    const text = readFileSync(path, "utf8");
+    return trim ? text.trim() : text;
+  } catch {
+    return "";
+  }
+}
+const approved = [
+  [
+    "humanizer",
+    "Natural writing",
+    "Draft and revise natural, clear correspondence.",
+  ],
+  [
+    "estimating",
+    "Estimating",
+    "Review estimating methods and supplied quantities.",
+  ],
+  [
+    "company-help",
+    "Company help",
+    "Explain company procedures and available workflows.",
+  ],
+] as const;
+export type Workflow = {
+  id: string;
+  title: string;
+  prompt: string;
+  skill?: string;
+  skills?: string[];
+  requires?: ["buildtrack"];
+  context?: ["job"];
+  description?: string;
+  inputs?: string[];
+};
+function supported(value: unknown, item: string) {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      (value.length === 0 || (value.length === 1 && value[0] === item)))
+  );
+}
+function workflows(raw: string, available: ReadonlySet<string>) {
+  const excluded: { id?: string; reason: string }[] = [];
+  const invalid = (reason: string) => ({
+    workflows: [],
+    excluded: [{ reason }],
+  });
+  let catalog;
+  try {
+    catalog = JSON.parse(raw);
+  } catch {
+    return invalid("Missing or unreadable workflow catalog");
+  }
+  if (
+    catalog?.version !== 1 ||
+    !Array.isArray(catalog.workflows) ||
+    catalog.workflows.length > 64
+  )
+    return invalid("Unsupported workflow catalog");
+  const ids = new Set<string>();
+  const result: Workflow[] = [];
+  for (const row of catalog.workflows) {
+    if (
+      !row ||
+      typeof row.id !== "string" ||
+      !/^[a-z0-9-]{1,64}$/.test(row.id) ||
+      ids.has(row.id)
+    )
+      return invalid("Invalid or duplicate workflow ID");
+    ids.add(row.id);
+    const reject = (reason: string) => excluded.push({ id: row.id, reason });
+    if (
+      typeof row.title !== "string" ||
+      !row.title.trim() ||
+      row.title.length > 100 ||
+      typeof row.prompt !== "string" ||
+      !row.prompt.trim() ||
+      row.prompt.length > 4000
+    ) {
+      reject("Invalid title or prompt");
+      continue;
+    }
+    if (
+      Object.keys(row).some(
+        (k) =>
+          ![
+            "id",
+            "title",
+            "prompt",
+            "description",
+            "inputs",
+            "skill",
+            "skills",
+            "requires",
+            "context",
+          ].includes(k),
+      )
+    ) {
+      reject("Unknown workflow fields");
+      continue;
+    }
+    if (
+      !supported(row.requires, "buildtrack") ||
+      !supported(row.context, "job")
+    ) {
+      reject("Unsupported requirements or context");
+      continue;
+    }
+    if (
+      row.description !== undefined &&
+      (typeof row.description !== "string" ||
+        !row.description.trim() ||
+        row.description.length > 500)
+    ) {
+      reject("Invalid description");
+      continue;
+    }
+    if (
+      row.inputs !== undefined &&
+      (!Array.isArray(row.inputs) ||
+        row.inputs.length > 8 ||
+        !row.inputs.every(
+          (label: unknown) =>
+            typeof label === "string" &&
+            label.length > 0 &&
+            label.length <= 80 &&
+            label.trim() === label &&
+            !/[\x00-\x1f]/.test(label),
+        ) ||
+        new Set(row.inputs.map((label: string) => label.toLowerCase())).size !==
+          row.inputs.length)
+    ) {
+      reject("Invalid workflow inputs");
+      continue;
+    }
+    if (row.skill !== undefined && !available.has(row.skill)) {
+      reject("Unavailable skill");
+      continue;
+    }
+    const selection = row.skills;
+    if (
+      selection !== undefined &&
+      (row.skill !== undefined ||
+        !Array.isArray(selection) ||
+        !selection.length ||
+        new Set(selection).size !== selection.length ||
+        !selection.every((id) => available.has(id)))
+    ) {
+      reject("Invalid or unavailable skill list");
+      continue;
+    }
+    result.push({
+      id: row.id,
+      title: row.title,
+      prompt: row.prompt,
+      ...(row.inputs?.length ? { inputs: row.inputs } : {}),
+      ...(row.description ? { description: row.description } : {}),
+      ...(row.requires?.length ? { requires: row.requires } : {}),
+      ...(row.context?.length ? { context: row.context } : {}),
+      skill: selection?.join("+") ?? row.skill,
+      ...(selection ? { skills: selection } : {}),
+    });
+  }
+  return { workflows: result, excluded };
+}
+// Missing inventory means a legacy release. An unreadable or broken inventory
+// must never silently widen access to every installed procedure.
+function inventory(root: string, bodies: Map<string, string>) {
+  const file = "skills/inventory.json";
+  const references = new Map<string, string>();
+  const dependencies = new Map<string, string[]>();
+  if (root && lstatSync(join(root, file), { throwIfNoEntry: false })) {
+    const data = JSON.parse(source(root, file));
+    if (
+      data?.version !== 1 ||
+      !Array.isArray(data.skills) ||
+      Object.keys(data).some((k) => !["version", "skills"].includes(k))
+    )
+      throw Error();
+    for (const row of data.skills) {
+      if (
+        !bodies.has(row?.id) ||
+        dependencies.has(row.id) ||
+        Object.keys(row).some(
+          (k) => !["id", "dependsOn", "references"].includes(k),
+        )
+      )
+        throw Error();
+      const deps = row.dependsOn === undefined ? [] : row.dependsOn;
+      if (
+        !Array.isArray(deps) ||
+        deps.some((id) => !bodies.has(id)) ||
+        new Set(deps).size !== deps.length
+      )
+        throw Error();
+      const refs = row.references === undefined ? [] : row.references;
+      if (!Array.isArray(refs) || refs.length > 16) throw Error();
+      for (const path of refs) {
+        if (
+          typeof path !== "string" ||
+          path.length > 200 ||
+          !/^references\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.md$/.test(path)
+        )
+          throw Error();
+        const key = row.id + "/" + path;
+        const text = source(root, "skills/" + key);
+        if (!text || references.has(key)) throw Error();
+        references.set(key, text);
+      }
+      dependencies.set(row.id, deps);
+    }
+  } else for (const id of bodies.keys()) dependencies.set(id, []);
+  const ordered = new Map<string, string[]>();
+  const visiting = new Set<string>();
+  function resolve(id: string): string[] {
+    const known = ordered.get(id);
+    if (known) return known;
+    const deps = dependencies.get(id);
+    if (!deps || visiting.has(id)) throw Error();
+    visiting.add(id);
+    const order = [...new Set([...deps.flatMap(resolve), id])];
+    visiting.delete(id);
+    ordered.set(id, order);
+    return order;
+  }
+  for (const id of dependencies.keys()) resolve(id);
+  return { order: ordered, references };
+}
+export function loadCatalog(
+  root = process.env.BUILDTRACK_OPERATIONS ?? "",
+  changes: ReadonlyMap<string, string | null> = new Map(),
+  additions: Workflow[] = [],
+) {
+  const bodies = new Map<string, string>();
+  const policy = ["_shared/business-safety.md", "_shared/privacy-boundaries.md"]
+    .map((p) => source(root, p))
+    .filter(Boolean);
+  for (const [id] of approved) {
+    const content = source(root, "skills/" + id + "/SKILL.md");
+    if (content) bodies.set(id, content);
+  }
+  let order: Map<string, string[]>;
+  let references = new Map<string, string>();
+  let invalid = false;
+  try {
+    ({ order, references } = inventory(root, bodies));
+  } catch {
+    order = new Map();
+    invalid = true;
+  }
+  const reviewed: (readonly [string, string, string])[] = [...approved];
+  for (const [id, value] of changes) {
+    if (!order.has(id)) {
+      // Admin-authored text may introduce a new name, never reactivate installed files.
+      if (
+        invalid ||
+        changes.size > 32 ||
+        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id) ||
+        id.length > 64 ||
+        approved.some(([name]) => name === id) ||
+        (root && lstatSync(join(root, "skills", id), { throwIfNoEntry: false }))
+      )
+        throw Error("Skill outside approved inventory");
+      order.set(id, [id]);
+      reviewed.push([
+        id,
+        id
+          .split("-")
+          .map((word) => word[0].toUpperCase() + word.slice(1))
+          .join(" "),
+        "Company instructions for " + id.replaceAll("-", " ") + ".",
+      ]);
+    }
+    if (
+      value !== null &&
+      (typeof value !== "string" ||
+        !value.trim() ||
+        Buffer.byteLength(value) > 65536 ||
+        value.includes("\0"))
+    )
+      throw Error("Invalid source");
+    if (value !== null) bodies.set(id, value.trim());
+  }
+  for (const [id, deps] of order) {
+    if (deps.some((dep) => changes.get(dep) === null)) {
+      order.delete(id);
+      for (const key of references.keys())
+        if (key.startsWith(id + "/")) references.delete(key);
+    }
+  }
+  const skills = reviewed
+    .filter(([id]) => order.has(id))
+    .map(([id, title, description]) => ({
+      id,
+      title,
+      description,
+      references: [...references.keys()]
+        .filter((key) => key.startsWith(id + "/"))
+        .map((key) => key.slice(id.length + 1)),
+    }));
+  const raw = source(root, "workflows/catalog.json");
+  const parsed = workflows(
+    additions.length ? combined(raw, additions) : raw,
+    new Set(order.keys()),
+  );
+  if (invalid)
+    parsed.excluded.unshift({
+      reason: "Invalid skill inventory or dependencies",
+    });
+  const instructions = new Map<string, string>();
+  function compile(key: string, ids: string[]) {
+    const unique = new Set(ids.flatMap((id) => order.get(id) ?? []));
+    instructions.set(
+      key,
+      [...policy, ...Array.from(unique, (id) => bodies.get(id))].join("\n\n"),
+    );
+  }
+  for (const { id } of skills) compile(id, [id]);
+  for (const { skill, skills: selection } of parsed.workflows) {
+    if (skill && selection && !instructions.has(skill))
+      compile(skill, selection);
+  }
+  return { skills, ...parsed, instructions, references, order, bodies };
+}
+
+export function combined(raw: string, additions: Workflow[]) {
+  const data = JSON.parse(raw);
+  if (data.version !== 1 || !Array.isArray(data.workflows))
+    throw Error("Invalid base");
+  data.workflows.push(...additions);
+  const content = JSON.stringify(data, null, 2);
+  if (Buffer.byteLength(content) > 65536 || data.workflows.length > 64)
+    throw Error("Catalog full");
+  return content;
+}

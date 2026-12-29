@@ -1,0 +1,18 @@
+# BuildTrack Agent
+
+The web app owns the employee interface. This Node service runs Pi Durable and checks access for each employee. Its dependencies and storage are independent of the web build.
+
+From this directory on Linux with Node 26.14 or later, run `npm ci` then `npm run demo`. Open the loopback URL printed by the service. The offline demo stores its own SQLite data under the user's local application data directory. Use a fresh external directory for BUILDTRACK_DATA to isolate a demo. Never expose the single-user server to a network.
+
+Run `npm run check` with Chromium, bubblewrap, Poppler, ImageMagick and Python available. Set CHROMIUM_PATH if necessary. The pricing test runs a synthetic calculator in the sandbox. From the repository root, install the web dependencies and run `node scripts/native-agent.mjs` for a temporary offline integration on port 5197.
+
+## Installation boundary
+
+Keep settings in the service manager and private data outside the checkout. The service reads process environment variables. Never put credentials in VITE variables, which ship to browsers.
+
+- Run `node team.ts --supabase` behind a trusted TLS proxy with a dedicated BUILDTRACK_TEAM directory, BUILDTRACK_COMPANY_ID, BUILDTRACK_SUPABASE_URL and BUILDTRACK_SUPABASE_PUBLISHABLE_KEY. Preserve the host and set X-Forwarded-Proto to https. Keep worker isolation enabled. An installation needs its own membership records and employee grants.
+- Set BUILDTRACK_APP_ORIGIN and BUILDTRACK_AGENT_ORIGIN to distinct HTTPS origins without trailing slashes, for example https://app.example.org and https://agent.example.org. Set the web build's VITE_WORKSPACE_URL to the latter. The optional personal gateway also needs BUILDTRACK_AUTH_ORIGIN and BUILDTRACK_OWNER_EMAIL.
+- BUILDTRACK_OPERATIONS points to a separate absolute directory of approved procedures. Unset means no installed procedures. Git releases require BUILDTRACK_GIT_RELEASES=1 and BUILDTRACK_OPERATIONS_REMOTE matching that checkout's exact origin. Keep pricing scripts, policies and rates there. Optional pricing requires BUILDTRACK_PRICE_HELPER=1 and BUILDTRACK_PRICE_SHA256 set by the operator to the reviewed SHA-256 of skills/estimating/scripts/price.py. Provide rates/rates.csv and rates/policy.json under that skill. No production calculator or rates are bundled.
+- BUILDTRACK_TEAM_FILES optionally selects an absolute, read-only shared mount. Without it the file picker cannot read team files. Keep uploads, SQLite files, personal credentials, logs and backups in protected installation storage. Never copy them into a source release.
+
+A source update does not migrate a database, deploy a worker or grant file access. Preserve the old service and its configuration until the new installation passes authenticated checks.

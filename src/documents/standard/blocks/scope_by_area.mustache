@@ -1,0 +1,10 @@
+<section class="bd-scope bd-block">
+{{#areas}}
+<div class="bd-scope-group">
+<div class="bd-strong">{{name}}</div>
+<ul>
+{{#items}}<li>{{name}}{{#quantity}}<span class="bd-muted"> · <!---->{{quantity}}</span>{{/quantity}}{{#description}}<div class="bd-muted">{{description}}</div>{{/description}}</li>{{/items}}
+</ul>
+</div>
+{{/areas}}
+</section>

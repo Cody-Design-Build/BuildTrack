@@ -1,0 +1,140 @@
+import type { Choice } from "./buildtrack.ts";
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+export function resolveSession(
+  records: Choice[],
+  saved: string[],
+  text: string,
+  pending: string[] = [],
+) {
+  const input = " " + words(text) + " ";
+  const has = (s: string) => !!words(s) && input.includes(" " + words(s) + " ");
+  const linked = records.filter((r) => saved.includes(r.id));
+  const ids = linked.map((r) => r.id);
+  const jobs = records.filter((r) => r.kind === "job");
+  const result = (choices: Choice[] = [], focus?: string) => ({
+    ids,
+    ask: choices.map((r) => r.name),
+    pending: choices.map((r) => r.id),
+    focus,
+  });
+  if (
+    /\b(?:do not|don't|never|avoid|unlink|remove|ignore|except|not)\b/i.test(
+      text,
+    )
+  )
+    return result();
+  const candidates = pending.map((id) => records.find((r) => r.id === id));
+  const ordinal =
+    /^(?:the )?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)(?: one)?$/.exec(
+      words(text),
+    );
+  const position = ordinal
+    ? [
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "1st",
+        "2nd",
+        "3rd",
+        "4th",
+        "5th",
+      ].indexOf(ordinal[1]) % 5
+    : -1;
+  const picked = candidates[position];
+  const exact = jobs.filter((j) => words(j.name).length >= 4 && has(j.name));
+  let matches =
+    picked?.kind === "job"
+      ? [picked]
+      : exact.length
+        ? exact
+        : jobs.filter((j) =>
+            [j.name, j.address || ""].some((value) => {
+              const parts = words(value).split(" ");
+              return (
+                parts.length >= 2 &&
+                has(parts.slice(0, 2).join(" ")) &&
+                (/^\d/.test(parts[0]) ||
+                  /\b(job|project|working on)\b/i.test(text))
+              );
+            }),
+          );
+  if (!matches.length) {
+    const hints = [
+      ...input.matchAll(/ (\p{L}{4,}) (?=(?:job|project) )/gu),
+      ...input.matchAll(
+        / (?:job|project|work on|working on) (?:the )?(\p{L}{4,})(?= )/gu,
+      ),
+    ]
+      .map((m) => m[1])
+      .filter(
+        (word) =>
+          !/^(this|that|what|which|your|other|next|last|current|about|with|from|show|find|link|open|name|address|status|details|budget|tasks|house|street|remodel|addition|project)$/.test(
+            word,
+          ),
+      );
+    if (hints.length) {
+      matches = jobs.filter((j) =>
+        words(j.name + " " + (j.address ?? ""))
+          .split(" ")
+          .some((word) => hints.includes(word)),
+      );
+    }
+  }
+  const current = linked.filter((r) => r.kind === "job");
+  if (matches.length > 1) return result(matches);
+  const job = matches[0] ?? (current.length === 1 ? current[0] : undefined);
+  if (!job) return result(current);
+  if (!ids.includes(job.id)) ids.push(job.id);
+  const orders = records.filter(
+    (r) => r.kind === "change" && r.related?.includes(job.id),
+  );
+  const mentioned = /\b(change\s*order|co)\b/i.test(text);
+  const selected = orders.filter(
+    (r) =>
+      r === picked ||
+      (r.number &&
+        has(r.number) &&
+        (has("change order " + r.number) ||
+          has("change order number " + r.number) ||
+          has("co " + r.number) ||
+          words(text) === words(r.number) ||
+          (pending.includes(r.id) && !matches.length))) ||
+      (r.title &&
+        words(r.title).length >= 4 &&
+        has(r.title) &&
+        (mentioned ||
+          words(text) === words(r.title) ||
+          pending.includes(r.id))),
+  );
+  if (
+    !selected.length &&
+    orders.length === 1 &&
+    /\b(?:this|the) change order[.!?]?$/i.test(text.trim())
+  ) {
+    selected.push(orders[0]);
+  }
+  if (selected.length === 1 && !ids.includes(selected[0].id))
+    ids.push(selected[0].id);
+  else if (
+    selected.length > 1 ||
+    (mentioned && !selected.length && !orders.some((r) => ids.includes(r.id)))
+  )
+    return result(selected.length ? selected : orders, job.id);
+  return result([], job.id);
+}
+export type SessionRead = {
+  page?: { label: string; scope: string; rows: string[] };
+  jobs: {
+    name: string;
+    details: Record<string, unknown> | null;
+    linkedOrders: string[];
+  }[];
+  ask: string[];
+};

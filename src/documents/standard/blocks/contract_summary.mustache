@@ -1,0 +1,9 @@
+<table class="bd-lines bd-block">
+<thead><tr><th>Approved</th><th>Signed by</th><th>On</th><th class="bd-num">Amount</th></tr></thead>
+<tbody>
+{{#proposals}}<tr><td>{{name}}{{#title}}<div class="bd-muted">{{title}}</div>{{/title}}</td><td>{{signed_by}}</td><td>{{date}}</td><td class="bd-num">{{amount}}</td></tr>{{/proposals}}
+{{#change_orders}}<tr><td>{{name}}{{#title}}<div class="bd-muted">{{title}}</div>{{/title}}</td><td>{{signed_by}}</td><td>{{date}}</td><td class="bd-num">{{amount}}</td></tr>{{/change_orders}}
+{{^proposals}}{{^change_orders}}<tr><td colspan="4" class="bd-muted">Nothing is approved on this job yet.</td></tr>{{/change_orders}}{{/proposals}}
+</tbody>
+</table>
+<section class="bd-totals"><table><tbody><tr class="bd-grand"><th>Contract total</th><td>{{total}}</td></tr></tbody></table></section>

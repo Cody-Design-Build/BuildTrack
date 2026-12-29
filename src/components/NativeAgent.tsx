@@ -1,0 +1,517 @@
+import { EmployeeContacts, employeeRequest } from './EmployeeContacts';
+import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
+import type {ToolRequest} from '../nativeWorkspace';
+import { PageChat, tooLarge, type Evidence } from './PageEvidence';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
+import { RightSidebar } from './SidebarResize';
+import { Folder, Settings, Settings2, PanelRight } from 'lucide-react';
+import { TeamDropbox } from './TeamDropbox';
+import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
+import { cloud } from '../cloud';
+import { hostedAgent, hostedRequest, WorkspaceError } from '../nativeWorkspace';
+
+export const offlineAgent = import.meta.env.DEV && import.meta.env.VITE_NATIVE_AGENT === true && !cloud;
+export const nativeAgent = offlineAgent || hostedAgent;
+type Account = { key: string; username: string };
+
+async function request(path: ContextAction | 'auth/login' | 'auth/logout' | 'api' | 'api/send' | 'api/stop', account?: Account, body: object = {}, workspace = '') {
+  if (hostedAgent) {
+    if (!account || path === 'auth/login') throw Error();
+    const response = await hostedRequest(path, account.key, path === 'api' || path === 'api/context' ? undefined : body, workspace);
+    if (path.startsWith('api') && response.headers.get('X-Employee') !== account.username) throw Error();
+    return path === 'api/file' || (path === 'api/dropbox' && 'file' in body) ? response.blob() : response.json();
+  }
+  const response = await fetch('/__agent/' + path, {
+    method: 'POST', headers: { Authorization: account?.key ?? '', 'Content-Type': 'application/json', 'X-Workspace': workspace },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(100000),
+  });
+  if (!response.ok || (path.startsWith('api') && response.headers.get('X-Employee') !== account?.username)) throw Error();
+  return path === 'api/file' || (path === 'api/dropbox' && 'file' in body) ? response.blob() : response.json();
+}
+
+function transient(error: unknown) {
+  return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError') ||
+    (error instanceof WorkspaceError && error.status >= 500);
+}
+
+function useWorkspace(account: Account | undefined, active:boolean) {
+  const identity = useContext(Identity)!;
+
+  const [panel,show]=useState(()=>window.matchMedia("(min-width: 1024px)").matches);
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const [snapshot, setSnapshot] = useState<Library & {workspaceId: string; sessions: Session[]}>();
+  const [selected, select] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
+  const [choices,setChoices]=useState<Record<string,string>>({});
+  const [run,setRun]=useState<{workflow:string;revision?:number;submission:string}>();
+  const skill=choices[selected??'new']||'';
+  function choose(value:string){setChoices(old=>({...old,[selected??'new']:value}))}
+  const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
+  const [instructions,setInstructions]=useState('');
+  const [jobs,setJobs]=useState(new Map<string,string[]>());
+  const [linkedNames,setNames]=useState(new Map<string,string>());
+  function reportJobs(labels:Map<string,string[]>,names:Map<string,string>){setJobs(labels);setNames(names)}
+  const [draftLinks, setLinks] = useState<string[]>([]);
+  const files = uploads[selected ?? 'new'] ?? [];
+  function attach(next: Upload[]) { setUploads(old => ({ ...old, [selected ?? 'new']: next })); }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [revision, refresh] = useState(0);
+  const sessions = snapshot?.sessions ?? [];
+  const current = sessions.find(s => s.id === selected);
+  const storageKey=hostedAgent&&account&&snapshot?'bt-agent:'+account.key+':'+snapshot.workspaceId:null;
+  const restored=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!storageKey||storageKey===restored.current)return;
+    restored.current=storageKey;
+    try {
+      const saved=JSON.parse(sessionStorage.getItem(storageKey)||'{}');
+      if(saved.drafts && typeof saved.drafts==='object' && Object.values(saved.drafts).every(v=>typeof v==='string'))setDrafts(saved.drafts);
+      const id=location.pathname==='/agent' && location.hash.slice(1) || saved.selected;
+      if(sessions.some(s=>s.id===id))select(id);
+    } catch {}
+  },[storageKey]);
+  useEffect(()=>{
+    if(!storageKey)return;
+    try{sessionStorage.setItem(storageKey,JSON.stringify({drafts,selected}))}catch{}
+  },[storageKey,drafts,selected]);
+  useEffect(()=>{
+    if(!active||!current?.unread||current.running||document.hidden||!hostedAgent)return;
+    void context('api/update',{id:current.id,unread:false}).catch(()=>{});
+  },[active,current]);
+  const draft = drafts[selected ?? 'new'] ?? '';
+  function edit(value: string) { if(!selected&&!value.trim())setRun(undefined);setDrafts(old => ({ ...old, [selected ?? 'new']: value })); }
+  useEffect(() => {
+    if (!account) {
+      if (hostedAgent) setSnapshot(undefined);
+      return;
+    }
+    if (!active && (!hostedAgent || snapshot)) return;
+    let stopped = false;
+    let failures = 0;
+    let timer: number;
+    async function poll(renew = true) {
+      try {
+        const data = await request('api', account);
+        if (stopped) return;
+        if (!data.workspaceId || (snapshot && snapshot.workspaceId !== data.workspaceId)) throw Error();
+        failures = 0;
+        setSnapshot(data);
+        setError(old => old.startsWith('Couldn’t load conversations') ? '' : old);
+        if (active) timer = window.setTimeout(poll, data.sessions.some((s: Session) => s.running) ? 450 : 2500);
+      } catch (e) {
+        if (stopped) return;
+        if (hostedAgent && transient(e) && failures++ < 2) {
+          timer = window.setTimeout(poll, failures * 600);
+          return;
+        }
+        setSnapshot(undefined);
+        if (hostedAgent && account && e instanceof WorkspaceError && e.status === 403) {
+          try {
+            const response = await hostedRequest('auth/codex', account.key);
+            const status: Device = await response.json();
+            if (!stopped && status.username === account.username && status.connected === false) {
+              identity.reconnect();
+              return;
+            }
+          } catch { /* Show the access error below. */ }
+        }
+        if (renew && cloud && account && e instanceof WorkspaceError && e.status === 401) {
+          try {
+            const { data: { session } } = await cloud.auth.getSession();
+            if (stopped || session?.user.id !== account.key) throw Error();
+            await hostedRequest('auth/handoff', account.key, undefined, '', session.access_token);
+            if (!stopped) await poll(false);
+            return;
+          } catch { /* Let the employee retry explicitly. */ }
+        }
+        if (!stopped) setError('Couldn’t load conversations. Check your connection or access.');
+      }
+    }
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [active, account, revision]);
+  async function send(page?:Evidence) {
+    if (!account || !snapshot || busy || (!draft.trim() && !files.length) || current?.running) return;
+    setBusy(true);
+    setError('');
+    try {
+      const encoded = await Promise.all(files.map(encodeFile));
+      if (!mounted.current) return;
+      const result = await request('api/send', account, {
+        id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
+        skill:skill||undefined,...(!selected?run:{}),
+        files: encoded, page, pageJob:page?.jobName,
+        ...(!selected && instructions ? {instructions} : {}),
+        ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
+      }, snapshot.workspaceId);
+      attach([]);
+      if(!selected) choose('');
+      if (!selected) {setLinks([]);setInstructions('');}
+      edit('');
+      select(result.id);
+    } catch (e) { setError(e instanceof WorkspaceError && e.status === 400 ?
+      'Message rejected. Check file formats, PDF pages and linked records.' : 'Delivery uncertain. Check the conversation before retrying.'); }
+    finally { setBusy(false); refresh(n => n + 1); }
+  }
+  async function stop() {
+    if (!account || !snapshot || !current?.running || busy) return;
+    setBusy(true);
+    try { await request('api/stop', account, {id: current.id}, snapshot.workspaceId); }
+    catch { setError('Could not confirm that the reply stopped.'); }
+    finally { setBusy(false); refresh(n => n + 1); }
+  }
+  async function context(path: ContextAction, body?: object) {
+    if (!snapshot || !account) throw Error();
+    return request(path, account, body, snapshot.workspaceId);
+  }
+  async function download(file: Receipt) {
+    try {
+      const blob = await context('api/file', {id: selected, file: file.id});
+      if (!mounted.current || !(blob instanceof Blob)) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch { setError('Could not download this file.'); }
+  }
+  async function save(id:string, change:Partial<Pick<Session,'title'|'pinned'|'settled'|'instructions'>>) {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      await context('api/update',{id,...change});
+      setSnapshot(old=>old && {...old,sessions:old.sessions.map(s=>s.id===id?{...s,...change}:s)});
+      refresh(n=>n+1);
+      return true;
+    } catch { setError('Could not save session settings. Try again.'); return false; }
+    finally { setBusy(false); }
+  }
+  const tool:ToolRequest=async(path,body)=>{
+    if(!account || !snapshot) throw Error('Sign in again.');
+    const res=await hostedRequest(path,account.key,body,snapshot.workspaceId);
+    if(res.headers.get('X-Employee')!==account.username)throw Error('Account changed.');
+    return res.json();
+  };
+  function start(item:Recipe,text:string){
+    const next=[drafts.new,text].filter(Boolean).join('\n\n');
+    if(run && drafts.new?.trim() && !confirm('Keep the current text and switch workflow tracking to this workflow?'))return;
+    if(next.length>32000){setError('Shorten the new session draft first.');return}
+    setRun(item.id?{workflow:item.id,revision:item.revision??item.companyRevision,submission:crypto.randomUUID()}:undefined);
+    setChoices(old=>({...old,new:item.skill||''}));
+    setDrafts(old=>({...old,new:next}));
+    select(null);
+  }
+  return { tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+}
+
+const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
+type Device = { connected: boolean; username: string; pending?: boolean; code?: string; error?: boolean };
+const Identity = createContext<{reconnect: () => void; device?: Device;account?: Account; change: (name?: string) => void; pending: boolean; failed: boolean} | null>(null);
+
+export function AgentProvider({children}: {children: ReactNode}) {
+  const [account, setAccount] = useState<Account>();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [device, setDevice] = useState<Device>();
+  const [connect, setConnect] = useState(false);
+  const [attempt, retry] = useState(0);
+  const full = useLocation().pathname === '/agent';
+  const [open,setOpen]=useState(false);
+  const [epoch,reset]=useState(0);
+  const [evidence,publish]=useState<Evidence>();
+  const active=full || open;
+  useEffect(() => {
+    if (!hostedAgent || !cloud || account) return;
+    const auth = cloud.auth;
+    let cancelled = false;
+    let failures = 0;
+    let timer: number;
+    async function open() {
+      setPending(true);
+      setFailed(false);
+      try {
+        const { data: { session } } = await auth.getSession();
+        if (cancelled) return;
+        if (!session) throw Error();
+        const id = session.user.id;
+        if (!connect) await hostedRequest('auth/handoff', id, undefined, '', session.access_token);
+        async function check(start: boolean) {
+          if (cancelled) return;
+          const response = await hostedRequest('auth/codex', id, start ? {} : undefined);
+          const status: Device = await response.json();
+          if (cancelled) return;
+          if (!status.username || status.username.toLowerCase() !== session?.user.email?.toLowerCase()) throw Error();
+          setDevice(status);
+          setPending(false);
+          if (status.connected) setAccount({key: id, username: status.username});
+          else if (status.pending) timer = window.setTimeout(() => void check(false).catch(fail), 2500);
+        }
+        await check(connect);
+      } catch (error) { fail(error); }
+    }
+    function fail(error: unknown) {
+      if (!cancelled && !connect && transient(error) && failures++ < 2) {
+        timer = window.setTimeout(open, failures * 600);
+        return;
+      }
+      if (!cancelled) { setDevice(undefined); setFailed(true); setPending(false); }
+    }
+    void open();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [account, attempt, connect]);
+  async function change(username?: string) {
+    if(account) reset(n=>n+1);
+    if (hostedAgent) {
+      setAccount(undefined);
+      setDevice(undefined);
+      setConnect(username === 'connect');
+      retry(n => n + 1);
+      return;
+    }
+    setPending(true);
+    setFailed(false);
+    setAccount(undefined);
+    try {
+      if (account) await request('auth/logout', account);
+      if (username) setAccount({ username, key: (await request('auth/login', undefined, {username})).key });
+    } catch { setFailed(true); }
+    finally { setPending(false); }
+  }
+  return <Identity.Provider value={{account, change, pending, failed, device, reconnect: () => { setAccount(undefined); setDevice(undefined); setConnect(false); }}}>
+    <PageChat.Provider value={{open:open && !full,toggle:()=>setOpen(v=>!v),publish}}>
+      <Employee key={epoch} active={active} account={account}>
+        <EvidenceContext.Provider value={evidence}>{children}</EvidenceContext.Provider>
+      </Employee>
+    </PageChat.Provider>
+  </Identity.Provider>;
+}
+const EvidenceContext=createContext<Evidence|undefined>(undefined);
+function Employee({account, children, active}: {active:boolean;account?: Account; children: ReactNode}) {
+  return <Workspace.Provider value={useWorkspace(account,active)}>{children}</Workspace.Provider>;
+}
+
+export function Sessions({collapsed}: {collapsed: boolean}) {
+  const workspace=useContext(Workspace)!;
+  return <SessionRail {...workspace} collapsed={collapsed}/>;
+}
+
+export const AgentHeader = createContext<ReactNode>(null);
+
+export function AgentToolbar() {
+  const {account} = useContext(Identity)!;
+  const {ready, panel, show} = useContext(Workspace)!;
+  if (!account || !ready) return null;
+  return <button aria-label="Toggle session sidebar" aria-controls="session-sidebar" aria-expanded={panel}
+      title={panel ? 'Hide session sidebar' : 'Show session sidebar'}
+      onClick={()=>show(!panel)} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted">
+      <PanelRight className="size-[18px]"/>
+    </button>;
+}
+
+const panelViews = [
+  {name:'Files', icon:Folder},
+  {name:'Session settings', icon:Settings2},
+] as const;
+
+export function PageAssistant() {
+  const chat=useContext(PageChat);
+  if(!chat?.open)return null;
+  return <RightSidebar id="page-agent" label="Page Agent">
+    <div className="sticky top-0 z-10 flex items-center justify-between bg-background py-2">
+      <strong>Agent</strong><Link className="text-xs underline" to="/agent">Open in Agent</Link>
+      <button className="btn" onClick={chat.toggle}>Close</button>
+    </div>
+    <AgentPage compact/>
+  </RightSidebar>;
+}
+
+export function AgentPage({compact=false}:{compact?:boolean}={}) {
+  const header=useContext(AgentHeader);
+  const evidence=useContext(EvidenceContext);
+  const [mode,modeChange]=useState<'follow'|'off'|'pin'>('follow');
+  const [pin,setPin]=useState<Evidence>();
+  const page=compact && mode!=='off' ? mode==='pin'?pin:evidence : undefined;
+  const oversized=!!page && tooLarge(page);
+  const [filesOpened,setFilesOpened]=useState(false);
+  const [view,setView]=useState<typeof panelViews[number]['name']>(compact ? 'Files' : 'Session settings');
+  const {account, change, pending, failed, device} = useContext(Identity)!;
+  const w = useContext(Workspace)!;
+  const {panel,show}=w;
+  const latest=useRef(w);
+  latest.current=w;
+  const ready=account && w.ready;
+  const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
+  const settingsOpen = view==='Session settings' && (compact || panel);
+  const settings = <div className="divide-y text-sm">
+      <SessionSettings key={w.selected ?? 'new'} session={w.current} draft={w.instructions} change={w.setInstructions} save={w.save}/>
+    <fieldset disabled={w.busy} className="min-w-0 space-y-3 py-4">
+      <h3 className="font-semibold">Linked records</h3>
+      <p className="text-xs text-muted-foreground">Link up to 20 records for this session. Changes apply immediately.</p>
+          <JobContext reportJobs={w.reportJobs} key={(w.selected ?? 'new') + '-' + w.revision} id={w.selected} draftLinks={w.draftLinks} change={w.setLinks}
+            load={() => w.context('api/context')}
+            save={links => w.context('api/update', {id: w.selected, links})}
+            brief={async id => (await w.context('api/brief', {id})).text}
+            insert={text => w.edit([w.draft, text].filter(Boolean).join('\n\n'))}/>
+    </fieldset>
+    <fieldset disabled={w.busy} className="min-w-0 space-y-3 py-4">
+      <h3 className="flex items-center justify-between font-semibold">Attachments <span className="text-xs font-normal text-muted-foreground">{w.files.length} / 3</span></h3>
+      <p className="text-xs text-muted-foreground">Sent with your next message. Choose images or PDFs, up to 12 MiB total.</p>
+      <Attachments key={'files-' + w.selected} files={w.files} change={w.attach}/>
+      {!validPages && <p role="alert">Enter a PDF page from 1 to 9999.</p>}
+    </fieldset>
+  </div>;
+  const [picker, setPicker] = useState<{session: string | null; prompt: string}>();
+  const reviewing = picker && picker.session === w.selected && ready;
+  const suggest = employeeRequest(w.draft) && !w.files.length;
+  const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.current?.running;
+  return <div className="flex min-w-0 items-start">
+  <div className="min-w-0 flex-1">
+  {!compact && header}
+  <section className={"mx-auto flex min-w-0 w-full max-w-3xl flex-col gap-5 "+(compact?"text-sm":"p-6")}>
+    <h1 className="sr-only">Agent</h1>
+    {hostedAgent && !account && (failed || (!pending && device)) ? <>
+      {failed ? <><p role="alert">Couldn’t open Agent. Check your access or try again.</p>
+        <button className="btn" onClick={() => change()}>Retry</button></> :
+        !device ? null :
+        <><p>Connect your own Codex account for {device.username}.</p>
+          {device.error && <p role="alert">Connection failed. Check device code login in ChatGPT security settings.</p>}
+          {device.pending ? device.code ? <>
+            <p>Enter this code only if you requested it here.</p><strong>{device.code}</strong>
+            <a className="btn primary" target="_blank" rel="noreferrer" href="https://auth.openai.com/codex/device">Continue at OpenAI</a>
+          </> : <p>Requesting a code…</p> :
+          <button className="btn primary" onClick={() => change('connect')}>Connect my Codex account</button>}
+        </>}
+    </> : !hostedAgent && !account ? <>
+      <p>Choose a test employee. Replies are scripted and sessions last until the preview server stops.</p>
+      {['field','office'].map(name => <button key={name} disabled={pending} className="btn" onClick={() => change(name)}>Open {name}</button>)}
+      {failed && <p role="alert">Couldn’t change accounts. Try again.</p>}
+    </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
+
+      {compact && <>
+        <select className="w-full rounded border bg-background p-2" aria-label="Agent session" disabled={w.busy} value={w.selected??''} onChange={e=>{if(mode==='pin'){setPin(undefined);modeChange('follow');}w.select(e.target.value||null);}}>
+          <option value="">New session</option>
+          {w.sessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
+        </select>
+        <div className="space-y-2 rounded-lg border p-2">
+          <select aria-label="Page context" className="w-full bg-background" value={mode} onChange={e=>{
+            if(e.target.value==='pin')setPin(evidence);
+            modeChange(e.target.value as typeof mode);
+          }}>
+            <option value="follow">Follow current page</option>
+            <option value="pin" disabled={!evidence && mode!=='pin'}>Pin this snapshot</option>
+            <option value="off">Page context off</option>
+          </select>
+          {page ? <details><summary className="cursor-pointer break-words">{page.label} · {page.rows.length} rows</summary>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{[page.scope,...page.rows].join('\n')}</pre>
+          </details> : mode!=='off' && <p>No page data available</p>}
+          {page && <p className="text-xs text-muted-foreground">Shared on send. Earlier messages remain in this session.</p>}
+          {oversized && <p role="alert">Narrow the selection or turn off page context before sending.</p>}
+        </div>
+      </>}
+      {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
+        {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
+          <button className="btn" key={item.id} disabled={w.busy} onClick={()=>w.start(item,[item.prompt,item.review&&'Review: '+item.review,item.completion&&'Done when: '+item.completion].filter(Boolean).join('\n'))}>{item.title}</button>)}
+      </div>}
+      <div className="flex min-h-[35vh] flex-col gap-5">
+        {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
+        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-4 break-words' : 'whitespace-pre-wrap break-words'}>{m.pageLabel && <span className="block text-xs text-muted-foreground">{m.pageLabel}</span>}{m.skill&&<small className="block">{m.skill}</small>}{m.text}
+          {m.role==='user' && employeeRequest(m.text) && <button type="button" className="btn mt-2 block"
+            onClick={() => setPicker({session:w.selected, prompt:m.text})}>Review employee contacts</button>}
+          {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
+          {m.files?.map(file =>
+          <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
+        {w.current?.running && <p role="status">Working {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
+        {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
+      </div>
+      {compact && ready && <div id="page-session-settings" hidden={!settingsOpen}>{settings}</div>}
+      <form className={'sticky flex flex-wrap gap-2 rounded-xl border bg-background p-3 '+(compact?'bottom-0':'bottom-16 sm:bottom-4')} onSubmit={e => { e.preventDefault(); if (!canSend) return;
+        if (suggest && !reviewing) return setPicker({session:w.selected, prompt:w.draft});
+        setPicker(undefined);
+        void w.send(page); }}>
+        {ready && !reviewing && <button type="button" title="Session settings" aria-label="Open session settings"
+          aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
+          className="absolute right-2 top-2 grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
+        {reviewing && <EmployeeContacts key={picker.prompt} prompt={picker.prompt} close={() => setPicker(undefined)}/>}
+        {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
+        {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
+        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2 pr-10" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => {setPicker(undefined);w.edit(e.target.value);}}
+          onKeyDown={e=>{
+            if(window.matchMedia('(max-width: 740px)').matches || e.key!=='Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
+            e.preventDefault();
+            if(canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
+          }}/>
+        {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
+          busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
+          propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
+        {!!w.snapshot?.skills?.length && <select aria-label="Skill" disabled={w.busy} className="max-w-40 bg-background text-sm" value={w.skill} onChange={e=>w.choose(e.target.value)}>
+          <option value="">{w.snapshot.skillDiscovery?'Automatic':'No skill'}</option>
+          {w.snapshot.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.title}</option>)}
+        </select>}
+        {!!w.files.length && <small className="self-center text-muted-foreground">{w.files.length} file{w.files.length===1?'':'s'} attached</small>}
+        {!reviewing && <button type="button" className="btn" onClick={() => setPicker({session:w.selected, prompt:suggest ? w.draft : ''})}>Employee contacts</button>}
+        <button className="btn primary ml-auto" disabled={!canSend}>{suggest ? reviewing ? 'Send to chat instead' : 'Review contacts' : 'Send'}</button>
+      </form>
+    </>}
+  </section>
+  </div>
+  {!compact && ready && <RightSidebar fullHeight id="session-sidebar" hidden={!panel} label="Session sidebar">
+    <Tabs value={view} onValueChange={name=>{
+      if (name==='Files') setFilesOpened(true);
+      setView(name==='Files' ? name : 'Session settings');
+    }}>
+      <TabsList aria-label="Sidebar view" className="sticky -top-3 z-10 w-full">
+        {panelViews.map(({name,icon:Icon})=><TabsTrigger key={name} value={name}>
+          <Icon className="size-4"/>{name==='Files' ? name : 'Context'}
+        </TabsTrigger>)}
+      </TabsList>
+    <TabsContent forceMount value="Session settings" className="space-y-4 data-[state=inactive]:hidden">
+      {settings}
+      {offlineAgent && <button className="btn" onClick={() => change()}>{account.username} · Sign out</button>}
+      {hostedAgent && <p className="break-all text-xs text-muted-foreground">Codex · {account.username}</p>}
+      {hostedAgent && <button className="btn" disabled={w.busy||!!w.current?.running} onClick={()=>{if(confirm('Reconnect your personal Codex account? Unsent attachments will need to be added again.'))change('connect')}}>Reconnect Codex</button>}
+    </TabsContent>
+    <TabsContent forceMount value="Files" className="space-y-3 data-[state=inactive]:hidden">
+    {w.current?.messages.some(m=>m.files?.length) && <section className="space-y-2">
+      <h3 className="text-sm font-semibold">Sent in this session</h3>
+      {w.current.messages.flatMap(m=>m.files ?? []).map(file=>
+        <button className="btn block max-w-full truncate" key={file.id} onClick={()=>void w.download(file)}>
+          {file.name}{file.page ? ' · page '+file.page : ''}
+        </button>)}
+    </section>}
+    {panel && filesOpened && <TeamDropbox key={'dropbox-' + w.selected} load={w.context} busy={w.busy} add={file=>{
+      const current=latest.current;
+      if(current.selected!==w.selected || current.busy) throw Error();
+      current.attach(appendFiles(current.files,[file]));
+      setView('Session settings');
+    }}/>}
+    </TabsContent>
+    </Tabs>
+  </RightSidebar>}
+  </div>;
+}
+
+function ResponseActions({text}:{text:string}){
+  return <span className="mt-2 flex gap-3 text-xs text-muted-foreground">
+    <button onClick={()=>{
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+      a.download='Agent response.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    }}>Download response</button>
+    <button onClick={()=>{
+      const copy=document.createElement('pre');
+      copy.className='agent-print';copy.textContent=text;
+      document.body.append(copy);
+      try{window.print()}finally{copy.remove()}
+    }}>Print response</button>
+  </span>
+}
