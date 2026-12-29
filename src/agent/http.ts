@@ -64,7 +64,7 @@ export async function agentContext(sb: SupabaseClient, company: { id: string; na
       stored = next;
     },
     rpc: async <T,>(fn: string, args?: Record<string, unknown>) => {
-      const { data, error } = await sb.rpc(fn, { company: company.id, ...args });
+      const { data, error } = await sb.rpc(fn, fn === 'crew' ? { p_company: company.id, p_command: args?.command } : { ...args, company: company.id });
       if (error) throw new Error(error.message);
       return data as T;
     },

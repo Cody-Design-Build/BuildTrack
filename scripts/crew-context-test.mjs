@@ -14,29 +14,23 @@ try {
   await page.getByText(/Crew board · .* rows/).waitFor({timeout:2000});
   const context = page.locator('#page-agent pre');
   assert.match(await context.textContent(),/Alex Chen/);
-  await message.fill('Add Maya Harper and Jon Harper as employees.');
-  await message.press('Enter');
-  const contacts = page.getByRole('region',{name:'Employee contacts'});
-  await contacts.getByLabel(/Maya Harper/).check();
-  await contacts.getByLabel(/Jon Harper/).check();
-  await button('Mark 2 as employees').click();
-  await page.getByRole('region',{name:'Crew board'}).getByText('Maya Harper',{exact:true}).filter({visible:true}).first().waitFor();
-  assert.match(await context.textContent(),/Jon Harper/);
   assert.doesNotMatch(await context.textContent(),/@|payroll|rate|mapping|snapshot/i);
-  await contacts.getByText('Close',{exact:true}).click();
+
   await page.getByLabel('Page context').selectOption('pin');
   await page.getByLabel('Filter by employee').selectOption({label:'Alex Chen'});
-  assert.match(await context.textContent(),/Harper/);
+  assert.match(await context.textContent(),/Jordan Ellis/);
   await page.getByLabel('Page context').selectOption('follow');
-  assert.doesNotMatch(await context.textContent(),/Harper/);
+  assert.doesNotMatch(await context.textContent(),/Jordan Ellis/);
+  await message.fill('Mark Avery Reed as an employee.');
+  await page.getByRole('button',{name:'Send',exact:true,disabled:false}).waitFor({timeout:15000});
   const sending = page.waitForRequest(req => req.url().endsWith('/__agent/api/send'));
-  await message.fill('Who is on the current board?');
   await message.press('Enter');
   const payload = (await sending).postDataJSON();
+  assert.equal(payload.text,'Mark Avery Reed as an employee.');
   assert.equal(payload.page.label, 'Crew board');
   assert.deepEqual(payload.page.rows.map(row=>JSON.parse(row)),[{employee:'Alex Chen'}]);
   await page.getByText(/Offline preview/).first().waitFor();
   await page.getByLabel('Page context').selectOption('off');
   assert.equal(await context.count(),0);
-  console.log('PASS Crew sidebar roster, employee update, filters and context off');
+  console.log('PASS Crew sidebar roster, employee request delivery, filters and context off');
 } finally { await browser.close(); }

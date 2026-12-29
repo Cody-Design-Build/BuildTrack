@@ -1,4 +1,4 @@
-// Bundles and runs scripts/import-surface-procurement.ts with esbuild (same pattern as scripts/import-jobtread.mjs).
+// Bundles and runs scripts/import-surface-procurement.ts with esbuild.
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { loaders } from './loaders.mjs';

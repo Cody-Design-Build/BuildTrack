@@ -161,3 +161,8 @@ const membershipView = {
 assert.equal(evaluate(unified, full, membershipView, '', '2026-12-28').rows.length, db.memberships.length);
 const privateLink = { ...linked.links[0], to: { collection: 'tasks', id: 'c' }, from: a };
 assert.ok(!catalog({ ...db, links: [privateLink] }, plugins).get('links')!.index.has(privateLink.id));
+
+assert.ok(full.fields.includes('id'));
+assert.ok(!initial(full).columns.includes('id'));
+assert.deepEqual(restore(full, JSON.stringify({ ...initial(full), columns: ['id'] })).columns, ['id']);
+assert.deepEqual(initial({ ...full, fields: ['id'] }).columns, ['id']);

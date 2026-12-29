@@ -1,3 +1,5 @@
+import { emptyCrew } from '../src/plugins/crew/sample';
+import { workspaceAction } from '../agent/connections';
 import { domainRow, storageChanges } from '../src/link-storage';
 // Tests the agent server end to end on the sample data: a real MCP client connects over HTTP
 // (in-process), lists the tools, and runs every tool.
@@ -59,6 +61,7 @@ type ConnectOptions = { user?: AgentContext['user']; ask?: AskPdf; modern?: bool
 const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   (store.rpcs ??= []).push({ fn, args });
+  if (fn === 'crew') return emptyCrew();
   const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
   return fn === 'company_team' ? team : fn === 'history_clients' ? [{ client_id: 'claude', name: 'Claude', uri: 'https://claude.ai' }, { client_id: 'cli-laptop', name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }] : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
 };
@@ -303,7 +306,38 @@ check(
   const hire = await call(c, 'create_person', { firstName: 'Verify', lastName: 'Crew', isEmployee: true });
   check(hire.data?.isEmployee === true, 'create_person can mark an employee');
   check(!person.data?.isEmployee, 'ordinary contacts default to unmarked');
-  await call(c, 'set_person_employee', { personId: person.data.id, isEmployee: true });
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (req.headers.get('authorization') !== 'Bearer synthetic' || req.headers.get('x-buildtrack-company') !== 'c1') throw Error();
+      return mcpHandlerFor(await agentContext(st.cloud!.client, {id:'c1',name:st.db.companyName}, USER)).fetch(req);
+    };
+    const action = async (tool: string, args: Record<string, unknown>, approve = false) => {
+      const result = JSON.parse(await workspaceAction('https://example.test', 'employee',
+        async () => ({company:'c1',email:USER.email,token:'synthetic'}),
+        {source:'buildtrack',conversation:'crew-test',tool,params:JSON.stringify(args)},
+        async () => approve));
+      if (result.declined) return result;
+      if (result.error || !result.content?.[0]?.text) throw Error('Tool failed: ' + tool);
+      return JSON.parse(result.content[0].text);
+    };
+    const roster = await action('read_crew', {section:'entries'});
+    check((roster as {total:number}).total === 0 && st.rpcs?.at(-1)?.args?.p_company === 'c1', 'Crew reads use the signed-in company');
+    const change = {revision:0,requestId:crypto.randomUUID(),command:{type:'rate',rate:{personId:person.data.id,day:'2026-12-01',cents:2500}}};
+    const before = st.rpcs?.length;
+    const proposal = await action('update_crew', change);
+    check(proposal.declined && st.rpcs?.length === before, 'Crew pay changes wait for confirmation before writing');
+    await action('update_crew', change, true);
+    check((st.rpcs?.at(-1)?.args?.p_command as {requestId:string})?.requestId === change.requestId, 'Crew sends confirmed change to the versioned RPC');
+    const found = await action('search_records', {collection:'people',text:'Rita Moss'});
+    check(JSON.stringify(found).includes(person.data.id), 'hosted Agent finds the existing person without a job link');
+    await action('set_person_employee', {personId:person.data.id,isEmployee:true}, true);
+    const verified = await action('get_record', {collection:'people',id:person.data.id});
+    check((verified as {isEmployee:boolean}).isEmployee, 'hosted Agent verifies employee status through the company MCP endpoint');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
   const employees = await call(c, 'list_records', { collection: 'people', where: { isEmployee: true } });
   check(employees.data.records.some((p: { id: string }) => p.id === person.data.id), 'existing employees are filterable');
   await call(c, 'set_person_employee', { personId: person.data.id, isEmployee: false });

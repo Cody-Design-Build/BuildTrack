@@ -54,7 +54,7 @@ try {
   await page.reload();
   await button('Disconnect Example').click();
   await button('Connect Example').waitFor();
-  await page.goto(origin + '/test.js');
+  await page.goto('about:blank');
   await page.goto(settings + callback);
   await page.getByRole('alert').waitFor();
   assert.equal(exchanges, 1);

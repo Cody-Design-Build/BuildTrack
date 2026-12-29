@@ -42,9 +42,8 @@ export function CostCodesSettings() {
       <div className="flex items-start gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
         <Bot className="mt-0.5 size-4 shrink-0 text-foreground" />
         <div className="space-y-1">
-          <div className="font-medium text-foreground">Read-only reference — synced from JobTread</div>
+          <div className="font-medium text-foreground">Cost code catalog</div>
           <p>
-            Cost codes mirror your JobTread catalog and are kept read-only here to prevent drift.
             To add, rename, or sync codes, ask an AI agent connected to BuildTrack via{' '}
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">/mcp</code>{' '}
             (<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">sync_cost_codes</code>)
@@ -75,7 +74,7 @@ export function CostCodesSettings() {
           {filtered.length === 0 ? (
             <div className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
               {sorted.length === 0
-                ? 'No cost codes yet. Sync them from JobTread using an AI agent or the buildtrack CLI.'
+                ? 'No cost codes yet. Add them using an AI agent or the buildtrack CLI.'
                 : `No cost codes match "${query.trim()}".`}
             </div>
           ) : (
