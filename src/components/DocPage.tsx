@@ -6,7 +6,9 @@ import {documentView} from '../documents/view';
 // through usePrintDocument().
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Page, type PageRecord } from './Layout';
+import { FinancialHeader } from './FinancialHeader';
+import { PageView } from './Page';
+import { Page, PageHeader, type PageRecord } from './Layout';
 import { SmartBack } from '../navigation';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
@@ -50,11 +52,13 @@ export interface DocView<V extends string> {
  * it from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
  * file name browsers suggest for the PDF.
  */
-export function DocPage<V extends string>({ crumb, title, docTitle, actions, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
+export function DocPage<V extends string>({ crumb, title, docTitle, actions, more, summary, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
   crumb: ReactNode;
   title: string;
   docTitle: string;
   actions?: ReactNode;
+  more?: ReactNode;
+  summary?: ReactNode;
   record: PageRecord;
   back: { to: string; label: string };
   status?: ReactNode;
@@ -105,22 +109,22 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
   const workspaces = useSlot('documentWorkspace');
   const Workspace = workspaces[0]?.component;
   const paper = look.bundle ? <DocumentFrame model={doc} title={docTitle} bundle={look.bundle} onKeyDown={printKey} /> : null;
+  const compact = ['budgets', 'invoices', 'bills'].includes(record.collection);
+  const inWorkspace = view === 'document' && !!Workspace;
   return (
     <PrintContext.Provider value={printNow}>
     <DocumentContext.Provider value={onPage}>
-    <Page
+    <PageView
       className="job-page"
       plain
-      crumb={crumb}
-      title={title}
-      record={record}
-      actions={actions}
+      header={compact
+        ? <FinancialHeader crumb={crumb} title={title} record={record} status={!inWorkspace && status} actions={actions} more={more} />
+        : <PageHeader crumb={crumb} title={title} record={record} actions={actions} />}
       bar={
         <div className="j-bar flex-wrap">
-          <SmartBack fallback={back} />
-          {(view !== 'document' || !Workspace) && status}
-          <span className="grow" />
+          {!compact && <><SmartBack fallback={back} />{!inWorkspace && status}<span className="grow" /></>}
           <Segmented label="View" options={views} value={view} onChange={onView} />
+          {compact && view !== 'document' && summary}
         </div>
       }
       after={
@@ -150,7 +154,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
           </div>
         )
       )}
-    </Page>
+    </PageView>
     </DocumentContext.Provider>
     </PrintContext.Provider>
   );

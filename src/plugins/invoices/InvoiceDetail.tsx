@@ -5,6 +5,7 @@ import { StatusMenu } from '../../components/StatusMenu';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
+import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { NumCell, TextCell } from '../../components/Cells';
 import { useRememberedChoice } from '../../components/DocLayout';
@@ -27,11 +28,10 @@ import { FONTS, SCREEN } from '../../components/DocumentFrame';
 import { useDocumentBundle } from '../../components/useDocumentBundle';
 import { renderDocument } from '../../documents/render';
 
-type View = 'lines' | 'document' | 'details';
+type View = 'lines' | 'document';
 const VIEWS: { id: View; label: string }[] = [
   { id: 'lines', label: 'Lines' },
   { id: 'document', label: 'Document' },
-  { id: 'details', label: 'Details' },
 ];
 const STATUS_HINT: Record<InvoiceStatus, string> = {
   Draft: 'Marking it sent locks it and freezes what was billed before it.',
@@ -54,7 +54,8 @@ export default function InvoiceDetail() {
   const [paying, setPaying] = useState(false);
   const [sharing, setSharing] = useState(false);
   const look = useDocumentBundle();
-  const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document', 'details'], 'lines', (v) => v !== 'details');
+  const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document'], 'lines');
+  const [detailsId, setDetailsId] = useState<string>();
   const byBudget = useMemo(() => linesByBudget(db), [db]);
 
   const invoice = db.invoices.find((x) => x.id === id);
@@ -103,17 +104,29 @@ export default function InvoiceDetail() {
 
   return (
     <DocPage
-      crumb={<Breadcrumb items={crumbItems} />}
+      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(invoice.jobId, 'billing') }]} />}
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
       actions={
         <>
-          {billed && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share link</button>}
+          <button type="button" className="btn" onClick={() => setDetailsId(id)}>Details</button>
+          {billed && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share</button>}
           {invoice.status === 'Sent' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
-          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
       }
+      more={<>
+          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+      </>}
+      summary={<>
+          <span className="grow" />
+            <span className="text-sm text-muted-foreground">
+              Contract <b className="text-foreground tabular-nums">{money(t.value)}</b>
+              <span className="mx-2">·</span>Previously billed <b className="text-foreground tabular-nums">{money(t.previous)}</b>
+              <span className="mx-2">·</span>Balance to finish <b className="text-foreground tabular-nums">{money(t.remaining)}</b>
+            </span>
+            <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
+      </>}
       back={{ to: jobHref(invoice.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
       status={
         <>
@@ -126,7 +139,7 @@ export default function InvoiceDetail() {
             </span>
           )}
           {!editable && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={12} /> Locked{invoice.status === 'Sent' ? ' · sent to the customer' : ''}</span>
+            <span className="text-muted-foreground" title="Invoice locked" role="img" aria-label="Locked"><Lock size={13} /></span>
           )}
         </>
       }
@@ -177,28 +190,20 @@ export default function InvoiceDetail() {
       {view === 'lines' && (
         <div className="b-wrap">
           {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
-          <div className="toolbar b-toolbar flex-wrap">
-            <span className="text-sm text-muted-foreground">
-              Contract <b className="text-foreground tabular-nums">{money(t.value)}</b>
-              <span className="mx-2">·</span>Previously billed <b className="text-foreground tabular-nums">{money(t.previous)}</b>
-              <span className="mx-2">·</span>Balance to finish <b className="text-foreground tabular-nums">{money(t.remaining)}</b>
-            </span>
-            <span className="grow" />
-            <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
-          </div>
+
           {t.sections.map((s) => <SectionTable key={s.budget.id} section={s} editable={editable} setPct={setPct} />)}
           {t.sections.length === 0 && (
             <div className="card b-empty">
-              <p>Nothing on this invoice yet. Choose which approved proposals and change orders it bills on the Details tab.</p>
-              <button type="button" className="btn primary" onClick={() => setView('details')}>Open details</button>
+              <p>Nothing on this invoice yet. Choose which approved proposals and change orders it bills in Details.</p>
+              <button type="button" className="btn primary" onClick={() => setDetailsId(id)}>Open details</button>
             </div>
           )}
 
         </div>
       )}
 
-      {view === 'details' && (
-        <div className="b-wrap max-w-4xl">
+      {detailsId === id && (
+        <Modal presentation="sheet" title="Invoice details" wide onClose={() => setDetailsId(undefined)}>
           <section className="card mb-4">
             <div className="card-body grid gap-3 sm:grid-cols-2">
               <Field label="Title">
@@ -246,7 +251,7 @@ export default function InvoiceDetail() {
           {billed && <PaymentsCard m={m} canPay={invoice.status === 'Sent'} onPay={() => setPaying(true)} payments={payments} />}
           <History match={(a) => a.invoiceId === invoice.id} empty="No history recorded for this invoice yet." />
           <RecordSections collection="invoices" id={invoice.id} />
-        </div>
+        </Modal>
       )}
     </DocPage>
   );

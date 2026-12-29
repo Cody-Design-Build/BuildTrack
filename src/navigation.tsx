@@ -251,7 +251,7 @@ export function Breadcrumb({ items }: { items: CrumbItem[] }) {
         return (
           <span key={`${item.label}-${i}`} className="inline-flex items-center gap-1">
             {i > 0 && <span aria-hidden="true" className="text-muted-foreground/60">›</span>}
-            {item.to && !last ? (
+            {item.to ? (
               <Link to={item.to} className="hover:text-foreground hover:underline hover:underline-offset-2">
                 {item.label}
               </Link>

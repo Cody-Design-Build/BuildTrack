@@ -170,27 +170,55 @@ export default function BudgetDetail() {
   };
   return (
     <DocPage
-      crumb={<Breadcrumb items={crumbItems} />}
+      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(budget.jobId, 'billing') }]} />}
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
       actions={
         <>
           <button type="button" className="btn" onClick={() => setDetailsId(budget.id)}>Details</button>
-          {shareable && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share link</button>}
-          <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
-          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+          {shareable && <button type="button" className="btn" onClick={() => setSharing(true)}><Share2 size={14} /> Share</button>}
         </>
       }
+      more={<>
+          <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
+            <button
+              type="button"
+              className="btn"
+              title="Export to spreadsheet"
+              aria-label="Export"
+              onClick={() =>
+                downloadCsv(`${job?.name ?? 'Job'} ${budgetLabel(budget)}.csv`, [
+                  ['Group', 'Cost code', 'Item', 'Description', 'Type', 'Vendor', 'Qty', 'Unit', 'Unit cost', 'Markup %', 'Cost', 'Price'],
+                  ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), rule.lineCost(l).toFixed(2), rule.linePrice(l).toFixed(2)]),
+                ])
+              }
+            >
+              <Upload size={14} /> Export CSV
+            </button>
+          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+      </>}
+      summary={<>
+            {editable && (
+              <>
+                <button type="button" className="btn" onClick={() => add(groups[groups.length - 1] ?? 'General')}><Plus size={14} /> Item</button>
+                <button type="button" className="btn" onClick={() => { setGroupName(''); setNewGroup(true); }}><FolderPlus size={14} /> Group</button>
+              </>
+            )}
+            <span className="grow" />
+            <span className="text-sm text-muted-foreground">
+              Cost <b className="text-foreground tabular-nums">{money(t.cost)}</b>
+              <span className="mx-2">·</span>Price <b className="text-foreground tabular-nums">{money(t.price)}</b>
+              <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
+            </span>
+      </>}
       back={{ to: jobHref(budget.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
       status={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
           {budget.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">{budget.kind} #{budget.number}</span>}
           {!editable && view !== 'document' && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" title="Sent and signed budgets can't be edited, so they always match what the customer saw.">
-              <Lock size={12} /> Locked · clone to make changes
-            </span>
+            <span title="Locked. Clone to make changes." aria-label="Locked" role="img" className="text-muted-foreground"><Lock size={13} /></span>
           )}
           {!editable && scheduleProblem(db, budget) && (
             <button type="button" className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline" title={scheduleProblem(db, budget)} onClick={() => setDetailsId(budget.id)}>
@@ -253,34 +281,7 @@ export default function BudgetDetail() {
       <SignatureRequest key={budget.id} budget={budget} review={() => setApproving(true)} />
       {view === 'lines' && (
         <div className="b-wrap">
-          <div className="toolbar b-toolbar flex-wrap">
-            {editable && (
-              <>
-                <button type="button" className="btn" onClick={() => add(groups[groups.length - 1] ?? 'General')}><Plus size={14} /> Item</button>
-                <button type="button" className="btn" onClick={() => { setGroupName(''); setNewGroup(true); }}><FolderPlus size={14} /> Group</button>
-              </>
-            )}
-            <span className="grow" />
-            <span className="text-sm text-muted-foreground">
-              Cost <b className="text-foreground tabular-nums">{money(t.cost)}</b>
-              <span className="mx-2">·</span>Price <b className="text-foreground tabular-nums">{money(t.price)}</b>
-              <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
-            </span>
-            <button
-              type="button"
-              className="btn icon-only"
-              title="Export to spreadsheet"
-              aria-label="Export"
-              onClick={() =>
-                downloadCsv(`${job?.name ?? 'Job'} ${budgetLabel(budget)}.csv`, [
-                  ['Group', 'Cost code', 'Item', 'Description', 'Type', 'Vendor', 'Qty', 'Unit', 'Unit cost', 'Markup %', 'Cost', 'Price'],
-                  ...lines.map((l) => [l.group, codeName(l.costCodeId), l.name, l.description, l.costType, L.account.get(l.vendorId)?.name ?? '', String(l.quantity), l.unit, String(l.unitCost), String(l.markup), rule.lineCost(l).toFixed(2), rule.linePrice(l).toFixed(2)]),
-                ])
-              }
-            >
-              <Upload size={14} />
-            </button>
-          </div>
+
 
         {lines.length === 0 ? (
           <div className="card b-empty">

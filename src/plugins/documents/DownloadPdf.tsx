@@ -67,6 +67,7 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
   if (onPage.view === 'document') return null;
 
   const server = hasPdfServer();
+  if (server && ['budgets', 'invoices', 'bills'].includes(collection)) return null;
   if (server) {
     return (
       <button type="button" className="btn" onClick={onPage.openDocument}>

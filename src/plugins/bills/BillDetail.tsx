@@ -79,7 +79,7 @@ export default function BillDetail() {
 
   return (
     <DocPage
-      crumb={<Breadcrumb items={crumbItems} />}
+      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Bills', to: jobHref(bill.jobId, 'bills') }]} />}
       title={billDisplayName(bill)}
       docTitle={bill.title.trim() ? `${bill.title.trim()} (${bill.number})` : billLabel(bill)}
       record={{ collection: 'bills', id: bill.id }}
@@ -87,9 +87,15 @@ export default function BillDetail() {
         <>
           {bill.status === 'Draft' && <button type="button" className="btn primary" onClick={() => move('Open')}>Approve to pay</button>}
           {bill.status === 'Open' && <button type="button" className="btn primary" onClick={() => setPaying(true)}><Banknote size={14} /> Record payment</button>}
-          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
         </>
       }
+      more={<>
+          {editable && <button type="button" className="btn" onClick={del}><Trash2 size={14} /> Delete</button>}
+      </>}
+      summary={<>
+          <span className="grow" />
+          <span className="text-sm text-muted-foreground">Bill <b className="text-foreground tabular-nums">{fmt(m.amount)}</b> · Balance <b className="text-foreground tabular-nums">{fmt(m.balance)}</b></span>
+      </>}
       back={{ to: jobHref(bill.jobId, 'bills'), label: `${job?.name ?? 'Job'} · Bills` }}
       status={
         <>
@@ -97,7 +103,7 @@ export default function BillDetail() {
           {bill.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Bill #{bill.number}</span>}
           {stage !== bill.status && <span className="text-xs font-medium" style={{ color: tone(BILL_STAGE_COLOR[stage]) }}>{stage}</span>}
           {m.lastPaid && <span className="text-xs font-medium">{bill.status === 'Paid' ? `Paid in full ${fmtDate(m.lastPaid)}` : `Last payment ${fmtDate(m.lastPaid)}`}</span>}
-          {!editable && bill.status !== 'Void' && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={12} /> Amounts locked</span>}
+          {!editable && bill.status !== 'Void' && <span className="text-muted-foreground" title="Amounts locked" role="img" aria-label="Amounts locked"><Lock size={13} /></span>}
         </>
       }
       views={VIEWS}
