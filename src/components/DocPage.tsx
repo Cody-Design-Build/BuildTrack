@@ -9,7 +9,7 @@ import { Link } from 'react-router-dom';
 import { FinancialHeader } from './FinancialHeader';
 import { PageView } from './Page';
 import { Page, PageHeader, type PageRecord } from './Layout';
-import { SmartBack } from '../navigation';
+import { RecordReturn } from '../navigation';
 import { Segmented } from './DocLayout';
 import { useStore } from '../store';
 import { useSlot } from '../plugins/registry';
@@ -52,7 +52,8 @@ export interface DocView<V extends string> {
  * it from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
  * file name browsers suggest for the PDF.
  */
-export function DocPage<V extends string>({ crumb, title, docTitle, actions, more, summary, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
+export function DocPage<V extends string>({ context, crumb, title, docTitle, actions, more, summary, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
+  context?: ReactNode;
   crumb: ReactNode;
   title: string;
   docTitle: string;
@@ -115,6 +116,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, mor
     <PrintContext.Provider value={printNow}>
     <DocumentContext.Provider value={onPage}>
     <PageView
+      context={context}
       className="job-page"
       plain
       header={compact
@@ -122,7 +124,8 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, mor
         : <PageHeader crumb={crumb} title={title} record={record} actions={actions} />}
       bar={
         <div className="j-bar flex-wrap">
-          {!compact && <><SmartBack fallback={back} />{!inWorkspace && status}<span className="grow" /></>}
+          <RecordReturn parent={back} />
+          {!compact && <>{!inWorkspace && status}<span className="grow" /></>}
           <Segmented label="View" options={views} value={view} onChange={onView} />
           {compact && view !== 'document' && summary}
         </div>

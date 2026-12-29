@@ -6,7 +6,7 @@ import { Modal, Page, PageHeader } from '../../components/Layout';
 import { Field, JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
-import { Breadcrumb, SmartBack } from '../../navigation';
+import { Breadcrumb, type CrumbItem } from '../../navigation';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,13 +29,13 @@ function JobBillingTab({ job }: { job: Job }) {
   const b = jobBilling(db, job.id);
   return (
     <div className="b-wrap flex flex-col gap-6">
-      <div className="b-summary">
+      <section aria-label="Billing summary" className="b-summary summary-strip">
         <Stat label="Contract" value={money(b.contract)} sub="Approved proposals and change orders" />
         <Stat label="Invoiced" value={money(b.billed)} bar={{ pct: pctOf(b.billed, b.contract), color: 'var(--info)' }} sub={`${Math.round(pctOf(b.billed, b.contract))}% of contract`} />
         <Stat label="Received" value={money(b.received)} bar={{ pct: pctOf(b.received, b.billed), color: 'var(--success)' }} sub={`${Math.round(pctOf(b.received, b.billed))}% of invoiced`} />
         <Stat label="Outstanding" value={money(b.outstanding)} tone={b.overdue > 0 ? 'bad' : undefined} sub={b.overdue > 0 ? `${money(b.overdue)} overdue` : 'Invoiced, not yet received'} />
         <Stat label="Left to bill" value={money(b.left)} sub={b.drafts ? `${money(b.drafts)} in drafts` : `${Math.round(pctOf(b.left, b.contract))}% of contract`} />
-      </div>
+      </section>
       {sections.map(({ id, component: C }) => <C key={id} job={job} />)}
     </div>
   );
@@ -72,6 +72,57 @@ function useJobTabs() {
     ...plugins.flatMap((p) => p.jobTabs ?? []),
   ];
   return tabs.sort((x, y) => x.order - y.order);
+}
+
+function JobBreadcrumb({ job, trail = [] }: { job: Job; trail?: CrumbItem[] }) {
+  const customer = useLookups().customers(job.id)[0];
+  return <Breadcrumb items={[
+    { label: 'Jobs', to: '/jobs' },
+    ...(customer ? [{ label: customer.name, to: customer.href }] : []),
+    { label: job.name, to: jobHref(job.id) },
+    ...trail,
+  ]} />;
+}
+
+function JobSections({ job, tabs, active, replace = false }: {
+  job: Job;
+  tabs: ReturnType<typeof useJobTabs>;
+  active: string;
+  replace?: boolean;
+}) {
+  return (
+    <nav className="j-tabs" aria-label="Job sections">
+      {tabs.map(({ id, label }) => (
+        <Link key={id} to={jobHref(job.id, id)} replace={replace}
+          aria-current={id === active ? 'location' : undefined}
+          className={'j-tab inline-flex items-center' + (id === active ? ' active' : '')}>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** Child records keep their own heading and actions under the job navigation. */
+export function JobRecordHeader({ job, section, record }: { job: Job; section: string; record: string }) {
+  const tabs = useJobTabs();
+  return (
+    <div className="print:hidden">
+      <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
+        <div className="min-w-0">
+          <div className="crumb">
+            <JobBreadcrumb job={job} trail={[
+              { label: tabs.find(t => t.id === section)?.label ?? section, to: jobHref(job.id, section) },
+              { label: record },
+            ]} />
+          </div>
+          <Link className="block truncate text-lg font-semibold hover:underline" to={jobHref(job.id)}>{job.name}</Link>
+        </div>
+        {isJobClosed(job) && <Badge variant="secondary">Closed</Badge>}
+      </div>
+      <JobSections job={job} tabs={tabs} active={section} />
+    </div>
+  );
 }
 
 function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
@@ -236,7 +287,6 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const normalized = normalizeJobTab(tabParam);
   const tab = tabs.find((t) => t.id === normalized) ?? tabs[0];
   const go = (t: string) => nav(jobHref(job.id, t), { replace: true });
-  const customer = L.customers(job.id)[0];
   const closed = isJobClosed(job);
 
   const reopen = () => {
@@ -255,15 +305,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
         rows={[{name:job.name,status:job.status,address:job.address,start:job.start,end:job.end,progress:job.progress,
           contacts:(L.linksByJob.get(job.id)??[]).map(l=>({role:l.role,name:L.party.get(l.partyId)?.name}))}]}/>}
       <PageHeader
-        crumb={
-          <Breadcrumb
-            items={[
-              { label: 'Jobs', to: '/jobs' },
-              ...(customer ? [{ label: customer.name, to: customer.href }] : []),
-              { label: job.name },
-            ]}
-          />
-        }
+        crumb={<JobBreadcrumb job={job} trail={tab.id === 'overview' ? [] : [{ label: tab.label }]} />}
         title={job.name}
         record={{ collection: 'jobs', id: job.id }}
         actions={
@@ -277,14 +319,6 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
           </>
         }
       />
-      <div className="j-bar">
-        <SmartBack fallback={{ to: '/jobs', label: 'All jobs' }} />
-        {closed && (
-          <Badge variant="secondary" className="text-xs font-medium text-muted-foreground">
-            Closed
-          </Badge>
-        )}
-      </div>
       {closed && (
         <div
           role="status"
@@ -307,13 +341,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
           </Button>
         </div>
       )}
-      <nav className="j-tabs" aria-label="Job sections">
-        {tabs.map((t) => (
-          <button key={t.id} type="button" className={'j-tab' + (t.id === tab.id ? ' active' : '')} onClick={() => go(t.id)}>
-            {t.label}
-          </button>
-        ))}
-      </nav>
+      <JobSections job={job} tabs={tabs} active={tab.id} replace />
       <div className="detail">
         {tab.component ? <tab.component job={job} /> : <Overview job={job} go={go} />}
       </div>

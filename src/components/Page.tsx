@@ -44,7 +44,8 @@ export function PageHeaderView({ crumb, title, actions, home }: { crumb: ReactNo
  * usual spacing (`plain` leaves the content unspaced, for pages that lay it out themselves).
  * `after` goes after the content: dialogs and anything portalled out of the page.
  */
-export function PageView({ header, bar, narrow, plain, className, after, children }: {
+export function PageView({ context, header, bar, narrow, plain, className, after, children }: {
+  context?: ReactNode;
   header: ReactNode;
   bar?: ReactNode;
   narrow?: boolean;
@@ -55,6 +56,7 @@ export function PageView({ header, bar, narrow, plain, className, after, childre
 }) {
   return (
     <div className={cn('page scroll', className)}>
+      {context}
       {header}
       {bar}
       <div className={plain ? 'detail' : cn('detail flex flex-col gap-4', narrow && 'narrow')}>{children}</div>

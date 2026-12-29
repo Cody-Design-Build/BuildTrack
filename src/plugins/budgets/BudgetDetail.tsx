@@ -1,3 +1,4 @@
+import { JobRecordHeader } from '../jobs/JobDetail';
 import { SignatureRequest } from './SignatureRequest';
 import { Switch } from '@/components/ui/switch';
 import { useContext, useState } from 'react';
@@ -170,7 +171,8 @@ export default function BudgetDetail() {
   };
   return (
     <DocPage
-      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(budget.jobId, 'billing') }]} />}
+      context={job && <JobRecordHeader job={job} section="billing" record={budgetLabel(budget)} />}
+      crumb={job ? budget.kind : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(budget.jobId, 'billing') }]} />}
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
@@ -212,7 +214,7 @@ export default function BudgetDetail() {
               <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
             </span>
       </>}
-      back={{ to: jobHref(budget.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
+      back={{ to: jobHref(budget.jobId, 'billing'), label: 'Job billing' }}
       status={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />

@@ -2615,6 +2615,25 @@ div.job-fields > .field-row { display: contents; }
   margin-bottom: 12px;
 }
 
+.summary-strip {
+  gap: 0;
+  margin-bottom: 0;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.25);
+  background: var(--card);
+}
+.summary-strip > .stat {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1024px) {
+  .summary-strip > .stat + .stat { border-left: 1px solid var(--border); }
+}
+
 .b-summary .stat b {
   font-size: 20px;
   line-height: 28px;

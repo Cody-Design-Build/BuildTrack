@@ -127,7 +127,7 @@ export default function InvoiceDetail() {
             </span>
             <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
       </>}
-      back={{ to: jobHref(invoice.jobId, 'billing'), label: `${job?.name ?? 'Job'} · Billing` }}
+      back={{ to: jobHref(invoice.jobId, 'billing'), label: 'Job billing' }}
       status={
         <>
           <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />

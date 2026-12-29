@@ -455,7 +455,10 @@ export default function Jobs() {
                   >
                     <td className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
-                        <span className={cn('truncate', closed && 'text-muted-foreground')} title={j.name}>{j.name}</span>
+                        <Link to={jobHref(j.id)} onClick={(event) => event.stopPropagation()}
+                          className={cn('truncate hover:underline', closed && 'text-muted-foreground')} title={j.name}>
+                          {j.name}
+                        </Link>
                         {closed && (
                           <Badge variant="secondary" className="shrink-0 text-[10px] font-medium text-muted-foreground" title={meta}>
                             Closed

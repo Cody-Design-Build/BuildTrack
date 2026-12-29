@@ -40,7 +40,7 @@ import {
 } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
-import { Breadcrumb, SmartBack, useJobRecordCrumb } from '../../navigation';
+import { Breadcrumb, RecordReturn, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
 import { useLinkedSource } from '../../components/Attachments';
@@ -480,7 +480,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       record={{ collection: 'packages', id: pkg.id }}
       bar={
         <div className="j-bar flex-wrap">
-          <SmartBack fallback={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? `${job.name} · Documents` : 'Documents · Packets' }} />
+          <RecordReturn parent={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? 'Job documents' : 'Documents · Packets' }} />
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
         </div>
       }

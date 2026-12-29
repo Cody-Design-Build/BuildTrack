@@ -96,7 +96,7 @@ export default function BillDetail() {
           <span className="grow" />
           <span className="text-sm text-muted-foreground">Bill <b className="text-foreground tabular-nums">{fmt(m.amount)}</b> · Balance <b className="text-foreground tabular-nums">{fmt(m.balance)}</b></span>
       </>}
-      back={{ to: jobHref(bill.jobId, 'bills'), label: `${job?.name ?? 'Job'} · Bills` }}
+      back={{ to: jobHref(bill.jobId, 'bills'), label: 'Job bills' }}
       status={
         <>
           <StatusMenu value={bill.status} statuses={BILL_STATUSES} allowed={allowed} colors={BILL_STATUS_COLOR} onSelect={move} hint={hint} />

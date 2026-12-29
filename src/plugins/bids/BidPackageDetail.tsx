@@ -149,7 +149,7 @@ export default function BidPackageDetail() {
           )}
         </>
       }
-      back={{ to: jobHref(pkg.jobId, 'bids'), label: `${job?.name ?? 'Job'} · Bids` }}
+      back={{ to: jobHref(pkg.jobId, 'bids'), label: 'Job bids' }}
       status={
         <>
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />

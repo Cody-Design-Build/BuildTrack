@@ -217,13 +217,32 @@ export function useBack(fallback: { to: string; label: string }) {
 /** Contextual back link: left-click navigates back through history; middle-click/copy uses href. */
 export function SmartBack({ fallback, className }: { fallback: { to: string; label: string }; className?: string }) {
   const back = useBack(fallback);
+  return <BackLink back={back} className={className} />;
+}
+
+/** Keep the record's parent available even when history points to another workspace. */
+export function RecordReturn({ parent }: { parent: { to: string; label: string } }) {
+  const back = useBack(parent);
+  const samePage = back.to === parent.to || back.to.split('?')[0] === parent.to;
+  return (
+    <nav aria-label="Record navigation" className="flex flex-wrap items-center gap-3">
+      <BackLink
+        back={samePage ? { ...back, label: parent.label } : parent}
+        className="rounded-md border bg-background px-3 py-2 text-foreground hover:bg-muted"
+      />
+      {!samePage && <BackLink back={back} />}
+    </nav>
+  );
+}
+
+function BackLink({ back, className }: { back: ReturnType<typeof useBack> | { to: string; label: string }; className?: string }) {
   return (
     <Link
       to={back.to}
       className={cn('back-link', className)}
       onClick={(e) => {
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        if (back.isHistory) {
+        if ('isHistory' in back && back.isHistory) {
           e.preventDefault();
           back.go();
         }
