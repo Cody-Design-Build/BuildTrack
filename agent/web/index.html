@@ -53,16 +53,18 @@
         </div>
         <button id="close" aria-label="Close sidebar" data-icon="x"></button>
       </div>
-      <button id="new" data-icon="plus">New session</button>
-      <label class="search" data-icon="search"
-        ><input
-          id="search"
-          autocomplete="off"
-          type="search"
-          placeholder="Search sessions"
-          aria-label="Search sessions"
-        /><kbd>/</kbd></label
-      >
+      <div class="session-tools">
+        <label class="search" data-icon="search"
+          ><input
+            id="search"
+            autocomplete="off"
+            type="search"
+            placeholder="Search sessions"
+            aria-label="Search sessions"
+          /><kbd>/</kbd></label
+        >
+        <button id="new" data-icon="plus" aria-label="New session" title="New session"></button>
+      </div>
       <div class="tabs">
         <button id="active" aria-pressed="true">Active</button
         ><button id="settled" aria-pressed="false">Settled</button>

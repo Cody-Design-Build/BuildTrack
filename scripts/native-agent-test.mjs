@@ -21,6 +21,11 @@ try {
     await click('Open field');
     await page.locator('#session-sidebar').waitFor();
     assert.equal((await page.locator('#session-sidebar').boundingBox()).y,0);
+    const searchBox = await page.getByLabel("Search sessions").boundingBox();
+    const createSession = page.getByRole("button",{name:"New session",exact:true});
+    const plus = await createSession.boundingBox();
+    assert(searchBox.x + searchBox.width <= plus.x && Math.abs(searchBox.y + searchBox.height/2 - plus.y - plus.height/2) < 2);
+    assert.equal(await createSession.innerText(),"");
     assert.equal(await page.locator('header input[aria-label=Search]').count(),0);
     await page.getByRole('tab',{name:'Context'}).press('ArrowRight');
     await page.getByRole('tab',{name:'Files',selected:true}).waitFor();

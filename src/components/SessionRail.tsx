@@ -49,21 +49,23 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
     }
   }
   return <div className="flex min-h-0 flex-1 flex-col gap-2 text-sm">
-    <button className="btn shrink-0" disabled={busy} aria-label="New session" onClick={() => {setSearch('');setSettled(false);select(null);}}>
-      <Plus className="size-4"/>{!collapsed && 'New session'}
-    </button>
-    {!collapsed && <>
-      <label className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-muted-foreground">
+    <div className="flex shrink-0 justify-center gap-2">
+      {!collapsed && <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-muted-foreground">
         <Search className="size-4 shrink-0"/>
         <input type="search" aria-label="Search sessions" className="min-w-0 flex-1 bg-transparent text-foreground" placeholder="Search sessions" value={search} onChange={e=>setSearch(e.target.value)}/>
-      </label>
+      </label>}
+      <button className="btn icon-only" disabled={busy} aria-label="New session" title="New session" onClick={() => {setSearch('');setSettled(false);select(null);}}>
+        <Plus className="size-4"/>
+      </button>
+    </div>
+    {!collapsed && (
       <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
         {['Active','Settled'].map(label=><button key={label} aria-pressed={settled===(label==='Settled')}
           className="flex-1 rounded-md py-1 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
           onClick={()=>setSettled(label==='Settled')}>{label}</button>)}
         <button aria-label="Group by job" title="Group by job" className="rounded-md p-1.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground" aria-pressed={grouped} onClick={()=>groupByJob(!grouped)}><FolderTree className="size-4"/></button>
       </div>
-    </>}
+    )}
     <div role="region" aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto">
       {Array.from(groups,([name,rows])=>{
         const expanded=collapsed || !grouped || !!query || !folded.includes(name);

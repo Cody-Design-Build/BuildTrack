@@ -220,11 +220,17 @@ aside .brand {
   display: none;
   margin-left: auto;
 }
+.session-tools {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
 #new {
+  flex: 0 0 36px;
+  padding: 0;
   background: var(--primary);
   color: var(--primary-foreground);
   min-height: 36px;
-  margin: 16px 0 10px;
 }
 #new:hover,
 #send:enabled:hover,
@@ -237,10 +243,12 @@ aside .brand {
   font-size: 13px;
 }
 .search {
+  flex: 1;
+  min-width: 0;
   border-radius: var(--radius);
   gap: 8px;
   padding: 0 10px;
-  height: 40px;
+  height: 36px;
   background: var(--bg);
   color: var(--quiet);
   border: 1px solid var(--line);
