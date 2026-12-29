@@ -14,9 +14,9 @@ export async function priceLine(args: unknown) {
   return (await readGate(path, 20000)).toString();
 }
 
-export async function readConnection(args: unknown) {
+export async function requestWorkspaceAction(args: unknown) {
   return (
-    await readGate("/connection-read", 90000, JSON.stringify(args))
+    await readGate("/workspace-action", 210000, JSON.stringify(args))
   ).toString();
 }
 

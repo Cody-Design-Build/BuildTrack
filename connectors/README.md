@@ -39,7 +39,7 @@ The trusted origin serves the app and proxies Supabase Auth and REST. Use a publ
 
 Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections. Connect in the same browser tab. The callback uses single-use state and PKCE. Truss must accept the installation's public client metadata URL and HTTPS callback. The service checks the provider company before storing encrypted credentials and again when using them. Back up the key and encrypted files securely. Losing the key requires reconnecting.
 
-The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. The hosted Agent uses a separate /api/connections/reads route with a company check and a read-only tool catalog. Set BUILDTRACK_CONNECTIONS=1 in the hosted Agent environment to enable read_connection. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. Gusto does not participate in personal sign-in.
+The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. Set BUILDTRACK_CONNECTIONS=1 on the hosted Agent and VITE_CONNECTIONS=1 when building the app. Agent uses /api/connections/reads for approved reads and requires a separate review for each call through /api/connections/mcp. My connections in chat uses the same personal sign-in and disconnect controls as Settings. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. Gusto does not participate in personal sign-in.
 
 ## Private gateway
 

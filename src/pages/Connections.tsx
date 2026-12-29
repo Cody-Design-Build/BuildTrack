@@ -36,17 +36,17 @@ async function load() {
   return connections(await request('finish', { state, code }));
 }
 
-export function Connections() {
+export function Connections({ inline = false }: { inline?: boolean } = {}) {
   const [items, setItems] = useState<Connection[]>([]);
   const [busy, setBusy] = useState(Boolean(cloud));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!cloud) return;
     const timer = window.setTimeout(() => {
-      void load().then(setItems).catch(() => setFailed(true)).finally(() => setBusy(false));
+      void (inline ? request("list").then(connections) : load()).then(setItems).catch(() => setFailed(true)).finally(() => setBusy(false));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [inline]);
 
   async function change(item: Connection) {
     setBusy(true);

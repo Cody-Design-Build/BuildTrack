@@ -3,29 +3,85 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { httpsOrigin } from "./installation.ts";
+import type { approvals } from "./actions.ts";
 
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
+type Ask = ReturnType<typeof approvals>["ask"];
 
-export async function connectionRead(
+export async function workspaceAction(
   origin: string,
   id: string,
   credential: Credential,
   input: unknown,
+  ask?: Ask,
+  personal = true,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("Invalid request");
-  const { tool, params } = input as Record<string, unknown>;
+  const {
+    tool,
+    params,
+    source = "reads",
+    conversation = "",
+  } = input as Record<string, unknown>;
   if (
     typeof tool !== "string" ||
     !/^[A-Za-z0-9_-]{1,100}$/.test(tool) ||
     typeof params !== "string" ||
-    params.length > 4096
+    params.length > 8192 ||
+    typeof conversation !== "string" ||
+    typeof source !== "string"
   )
     throw Error("Invalid request");
-  const args: unknown = JSON.parse(params);
-  if (!args || typeof args !== "object" || Array.isArray(args))
+  const parsed: unknown = JSON.parse(params);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     throw Error("Invalid arguments");
-  const endpoint = new URL("/api/connections/reads", httpsOrigin(origin));
+  const args = parsed as Record<string, unknown>;
+  const app = httpsOrigin(origin);
+  if (source === "page") {
+    if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
+      throw Error();
+    await credential(id);
+    const result = await ask(id, conversation, source, tool, args);
+    await credential(id);
+    return JSON.stringify(result || { declined: true });
+  }
+  if (source !== "buildtrack" && !personal) throw Error("Connections disabled");
+  if (source === "accounts") {
+    if (tool !== "list") throw Error();
+    const { token, company } = await credential(id);
+    const response = await fetch(app + "/api/connections", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ action: "list", company }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error();
+    const rows = await response.json();
+    if (!Array.isArray(rows)) throw Error();
+    return JSON.stringify({
+      accounts: rows.map(({ id, name, connected }) => ({
+        id,
+        name,
+        connected,
+      })),
+      next: "Include [Connections](/settings?section=connections) for the member to authorize or disconnect in chat. Never request credentials.",
+    });
+  }
+  const path =
+    source === "buildtrack"
+      ? "/mcp"
+      : source === "provider"
+        ? "/api/connections/mcp"
+        : source === "reads"
+          ? "/api/connections/reads"
+          : null;
+  if (!path) throw Error();
+  const endpoint = new URL(path, app);
   const client = new Client(
     { name: "buildtrack-connections", version: "1" },
     { versionNegotiation: { mode: "auto" } },
@@ -45,19 +101,61 @@ export async function connectionRead(
   });
   try {
     await client.connect(transport);
-    const { tools } = await client.listTools();
-    if (tool === "list")
-      return JSON.stringify(
-        tools.map(({ name, inputSchema }) => ({ name, inputSchema })),
+    const first = await client.listTools();
+    const tools = first.tools;
+    let cursor = first.nextCursor;
+    const seen = new Set<string>();
+    while (cursor) {
+      if (seen.has(cursor) || seen.size >= 100)
+        throw Error("Invalid tool pagination");
+      seen.add(cursor);
+      const next = await client.listTools({ cursor });
+      tools.push(...next.tools);
+      cursor = next.nextCursor;
+    }
+    const read = (t: (typeof tools)[number]) =>
+      source === "reads" ||
+      (source === "buildtrack" &&
+        t.annotations?.readOnlyHint === true &&
+        t.annotations.destructiveHint !== true);
+    if (tool === "list") {
+      const query =
+        typeof args.search === "string" ? args.search.toLowerCase() : "";
+      const entries = tools.filter((t) =>
+        (t.name + " " + (t.description ?? "")).toLowerCase().includes(query),
       );
-    if (!tools.some((t) => t.name === tool)) throw Error("Unavailable");
+      return JSON.stringify(
+        entries.map((t) => ({ name: t.name, review: !read(t) })),
+      );
+    }
+    if (tool === "describe")
+      return JSON.stringify(
+        tools.find((t) => t.name === args.name) ?? { unavailable: true },
+      );
+    const selected = tools.find((t) => t.name === tool);
+    if (!selected || Object.hasOwn(args, "confirmed"))
+      throw Error("Unavailable");
+    const needsReview = !read(selected);
+    if (needsReview) {
+      if (!ask || (await ask(id, conversation, source, tool, args)) !== true)
+        return '{"declined":true}';
+      await credential(id);
+    }
     const result = await client.callTool({
       name: tool,
-      arguments: args as Record<string, unknown>,
+      arguments:
+        needsReview &&
+        source === "buildtrack" &&
+        selected.inputSchema.properties?.confirmed
+          ? { ...args, confirmed: true }
+          : args,
     });
-    if (result.isError) throw Error("Unavailable");
-    const text = JSON.stringify(result.content);
-    if (text.length > 64000) throw Error("Narrow the request");
+    const text = JSON.stringify({
+      error: !!result.isError,
+      content: result.content,
+    });
+    if (text.length > 64000)
+      return '{"tooLarge":true,"next":"Check the result before retrying. Narrow the request."}';
     return text;
   } finally {
     await client.close();

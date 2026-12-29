@@ -20,3 +20,7 @@ A source update does not migrate a database, deploy a worker or grant file acces
 ## Optional personal connections
 
 Set BUILDTRACK_CONNECTIONS=1 only after deploying the [connector service](../connectors/README.md) on the trusted app origin. The hosted supervisor supplies a session for each read. Local and offline workers have no connector tools.
+
+### Hosted workspace actions
+
+The worker calls workspace_action through its private supervisor socket. The supervisor supplies the member credential and the configured app origin. BuildTrack tools come from /mcp. Personal accounts require the [connector configuration](../connectors/README.md). The worker cannot supply an approval. The supervisor keeps pending requests in memory for 90 seconds and accepts a single answer from the authenticated member. Stopping the conversation or signing out cancels pending reviews. Tool results and shared control labels can become part of chat history. See [Using Agent inside BuildTrack](../docs/agents.md#using-agent-inside-buildtrack) for browser limits.

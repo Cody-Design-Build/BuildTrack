@@ -155,13 +155,13 @@ function launch(
       }
       return;
     }
-    if (connected && req.url === "/connection-read" && req.method === "POST") {
+    if (connected && req.url === "/workspace-action" && req.method === "POST") {
       try {
         let body = "";
         req.setEncoding("utf8");
         for await (const chunk of req) {
           body += chunk;
-          if (body.length > 10000) throw Error();
+          if (body.length > 20000) throw Error();
         }
         res.end(await connected(id, JSON.parse(body)));
       } catch {
