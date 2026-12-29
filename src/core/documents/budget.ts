@@ -11,6 +11,10 @@ const qty = (l: BudgetLine) => `${Number.isInteger(l.quantity) ? l.quantity : l.
 /** Whether the document shows each line's quantity: when asked to, unless it prices whole groups (which list their lines by name only). */
 export const showsQuantities = (display: BudgetDisplay) => display.quantities && display.detail !== 'groups';
 
+// Existing locked proposals were rendered with acceptance lines before the option existed.
+export const includesAcceptance = (budget: Budget) =>
+  budget.kind === 'Change Order' || (budget.display?.proposalSignatures ?? budget.status !== 'Draft');
+
 export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const display = budget.display ?? DEFAULT_DISPLAY;
   const lines = db.budgetLines.filter((l) => l.budgetId === budget.id);
@@ -22,6 +26,13 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const isCO = budget.kind === 'Change Order';
   const approvedOn = budget.approval?.date ? `${budget.approval.date}T12:00:00` : budget.statusDates?.Approved ?? (budget.status === 'Approved' ? budget.updated : undefined);
   const approved = approvedOn && budget.status === 'Approved' ? localYmd(approvedOn) : undefined;
+  const signable = includesAcceptance(budget);
+  const linesToSign = [
+    { caption: 'Customer signature', name: party?.name },
+    { caption: 'Date', date: approved },
+    { caption: db.companyName },
+    { caption: 'Date' },
+  ];
   const before = isCO ? approvedBefore(db, budget) : 0;
 
   const showQty = showsQuantities(display);
@@ -46,7 +57,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
     kind: isCO ? 'change-order' : 'proposal',
     name: budgetLabel(budget),
     type: budget.kind,
-    stamp: budget.status === 'Draft' || budget.status === 'Void' || budget.status === 'Declined' ? budget.status : undefined,
+    stamp: budget.status === 'Void' || budget.status === 'Declined' ? budget.status : undefined,
     company: companyOf(db),
     meta: [
       { label: 'Number', text: budget.number },
@@ -71,15 +82,11 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
           { label: 'New approved total', amount: before + total, grand: true },
         ]
       : [{ label: 'Total', amount: total, grand: true }],
-    closing: isCO
+    closing: !signable ? '' : isCO
       ? 'By signing below, the customer authorizes this change to the contract scope and price.'
       : 'By signing below, the customer accepts this proposal and authorizes the work described above.',
     approval: approved && budget.approval ? { by: budget.approval.signedBy, date: approved } : undefined,
-    signatures: [
-      { caption: 'Customer signature', name: party?.name },
-      { caption: 'Date', date: approved },
-      { caption: db.companyName },
-      { caption: 'Date' },
-    ],
+    signatures: signable ? linesToSign : undefined,
+    agreementSignatures: signable ? undefined : linesToSign,
   };
 }

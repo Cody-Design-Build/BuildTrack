@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, Copy, FolderPlus, Lock, Plus, Share2, Trash2, Upload } from 'lucide-react';
 import { StatusMenu } from '../../components/StatusMenu';
-import { budgetDocument } from '../../core/documents/budget';
+import { budgetDocument, includesAcceptance } from '../../core/documents/budget';
 import { useRememberedChoice } from '../../components/DocLayout';
 import { DocNotFound, DocPage } from '../../components/DocPage';
 import { Breadcrumb, useJobRecordCrumb } from '../../navigation';
@@ -167,6 +167,16 @@ export default function BudgetDetail() {
             <input type="checkbox" checked={display.quantities} disabled={!editable} onChange={(e) => setField({ display: { ...display, quantities: e.target.checked } })} />
             Show quantities
           </label>
+          {budget.kind === 'Proposal' && (
+            <div>
+              <label className="flex items-center gap-2 leading-5">
+                <input type="checkbox" checked={includesAcceptance(budget)} disabled={!editable}
+                  onChange={(e) => setField({ display: { ...display, proposalSignatures: e.target.checked } })} />
+                Include proposal signature lines
+              </label>
+              <p className="text-xs leading-4 text-muted-foreground">Leave off for review. With a construction agreement, only the agreement has signature lines.</p>
+            </div>
+          )}
         </div>
       }
       dialogs={
@@ -180,7 +190,7 @@ export default function BudgetDetail() {
               title={budgetDisplayName(budget)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
-              defaultAllowSign={budget.status === 'Sent'}
+              defaultAllowSign={budget.status === 'Sent' && includesAcceptance(budget)}
               buildPayload={() => ({
                 companyName: db.companyName,
                 companyLicense: db.companyLicense || undefined,

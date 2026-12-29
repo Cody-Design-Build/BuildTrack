@@ -42,7 +42,7 @@ export function invoiceDocument(db: Db, invoice: Invoice): DocumentModel {
     kind: 'invoice',
     name: invoiceLabel(invoice),
     type: 'Invoice',
-    stamp: invoice.status === 'Sent' ? undefined : invoice.status,
+    stamp: invoice.status === 'Draft' || invoice.status === 'Sent' ? undefined : invoice.status,
     company: companyOf(db),
     meta: [
       { label: 'Number', text: invoice.number },

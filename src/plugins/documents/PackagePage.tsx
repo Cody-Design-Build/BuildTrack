@@ -16,6 +16,7 @@
 // After that the page is locked: it says who sent it, to whom and when, offers each copy's PDF,
 // lets you attach an optional executed / signed copy, and draws the parts from the snapshot
 // (./snapshot.ts) with the templates it was sent with.
+import { includesAcceptance } from '../../core/documents/budget';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -54,7 +55,7 @@ import { useLookups } from '../../lookups';
 import { fmtDate, meOf, partyName, plural, uid } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
-import { bundleLayouts, layoutsFor, type PartSpec } from '../../core/documents/package';
+import { bundleLayouts, hasConstructionAgreement, layoutsFor, type PartSpec } from '../../core/documents/package';
 import { sendable } from '../../core/documents/sent';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import {
@@ -729,7 +730,8 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
           title={pkg.name}
           recipientName={recipient?.name ?? ''}
           recipientEmail={recipient?.person?.email ?? recipient?.account?.email ?? ''}
-          defaultAllowSign={Boolean(linkedBudget && (linkedBudget.status === 'Sent' || linkedBudget.status === 'Draft'))}
+          defaultAllowSign={Boolean(linkedBudget && (linkedBudget.status === 'Sent' || linkedBudget.status === 'Draft')
+            && (includesAcceptance(linkedBudget) || hasConstructionAgreement(partsOf(db, pkg.id).map(record => record.part))))}
           buildPayload={buildSharePayload}
           onClose={() => setSharing(false)}
         />

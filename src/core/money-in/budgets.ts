@@ -2,6 +2,7 @@
 import { meOf, localIso, uid, nextDocNumber } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
 import { isJobClosed } from '../../jobs';
+import { DEFAULT_DISPLAY } from './types';
 import type { Budget, BudgetKind, BudgetLine, BudgetStatus, PaymentStep } from './types';
 import { addUp, LEGACY, moneyRule, NEW_BUDGET_RULE, type Totals } from './rules';
 import { whyNotSchedule } from './schedule';
@@ -163,6 +164,10 @@ export function setBudgetStatus(d: Db, id: string, status: BudgetStatus): Db {
   const src = d.budgets.find((b) => b.id === id)!;
   const t = nowIso();
   const b = { ...src, status, updated: t, statusDates: { ...src.statusDates, [status]: t } };
+  // Older locked proposals predate the option and always included acceptance lines.
+  if (src.kind === 'Proposal' && src.status === 'Draft' && src.display?.proposalSignatures === undefined) {
+    b.display = { ...(src.display ?? DEFAULT_DISPLAY), proposalSignatures: false };
+  }
   const next = { ...d, budgets: d.budgets.map((x) => (x.id === id ? b : x)) };
   return syncJobTotal({ ...next, activity: [...next.activity, logBudget(next, b, `Marked as ${status.toLowerCase()}`)] }, b.jobId);
 }

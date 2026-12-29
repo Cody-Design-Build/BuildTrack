@@ -113,7 +113,7 @@ export async function freezeWork(signedIn: SignedIn, body: unknown, deps: Freeze
   const snapshotParts = ask.parts.map((part) => {
     const name = partLabel(db, kinds, sources, aboutRef, part);
     const type = partType(part);
-    const found = resolveParts(db, kinds, sources, at0, [part]);
+    const found = resolveParts(db, kinds, sources, at0, [part], ask.parts);
     const resolved = found.pages[0];
     if (!resolved) return { name, type, missing: found.warnings };
     if ('document' in resolved) return { name, type, view: documentView(resolved.document.model) };

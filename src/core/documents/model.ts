@@ -85,7 +85,7 @@ export interface DocumentModel {
   kind: string; // its kind's id (src/core/documents/kinds.ts): 'proposal', 'invoice'…
   name: string; // what the document is called, e.g. "Bill 12-3"
   type: string; // the kind of document, printed large: "Bill", "Invoice", "Change Order"
-  stamp?: string; // a status across the corner: Draft, Paid, Void…
+  stamp?: string; // a status across the corner: Declined, Paid, Void…
   company: { name: string; license?: string };
   meta: MetaRow[];
   parties: DocParty[];
@@ -97,6 +97,7 @@ export interface DocumentModel {
   closing: DocText; // the sentence under the totals
   approval?: { by: string; date: string }; // who signed it, and when
   signatures?: DocSignature[];
+  agreementSignatures?: DocSignature[]; // available to attached pages even when the proposal is unsigned
 }
 
 export const companyOf = (db: Db): DocumentModel['company'] => ({ name: db.companyName, license: db.companyLicense });

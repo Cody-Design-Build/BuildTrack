@@ -6,13 +6,13 @@ This agreement is between {{company.name}} ("the Contractor") and {{customer.nam
 
 ## The work
 
-The Contractor will do the work described in the documents listed below, at {{job.address}}.
+The Contractor will perform the work described in {{#document.name}}{{document.name}}{{/document.name}}{{^document.name}}the attached scope of work{{/document.name}}{{#job.address}} at {{job.address}}{{/job.address}}.
 
 ## Price
 
 {{#agreement_price}}
 
-The contract price is {{agreement_price.total}}. It is made up of the following.
+The contract price is {{agreement_price.total}}. The table below shows how this price was calculated.
 
 {{/agreement_price}}
 
@@ -20,7 +20,7 @@ The contract price is {{agreement_price.total}}. It is made up of the following.
 
 {{^agreement_price}}
 
-The contract price is {{contract_summary.total}}. It is made up of the following.
+The contract price is {{contract_summary.total}}. The table below shows how this price was calculated.
 
 {{/agreement_price}}
 
@@ -34,7 +34,7 @@ The contract price is {{contract_summary.total}}. It is made up of the following
 
 ## Payments
 
-The approved proposal is paid as follows. Each change order is billed as its work is done.
+The Owner will pay according to the schedule below. The Contractor will bill for each change order as the work is completed.
 
 {{/payment_schedule}}
 
@@ -56,11 +56,11 @@ The price includes these allowances. The difference between an allowance and the
 
 ## Terms
 
-The terms and conditions attached are part of this agreement.
+Any attached terms and conditions form part of this agreement.
 
 ## Signatures
 
-By signing, the Owner and the Contractor agree to this agreement and its terms.
+The Owner and Contractor accept the scope, price and terms above.
 
 {{block signatures}}
 

@@ -527,7 +527,12 @@ async function appCaptures(browser, base, width) {
     // Today's paper where the app had it, in a column of the app's width: a rotated stamp is drawn
     // a little differently at another place on the page.
     await reference.evaluate(({ column, y }) => Object.assign(document.getElementById('screen').style, { marginLeft: `${column.x}px`, width: `${column.width}px`, marginTop: `${y - 4}px` }), paper);
-    await reference.evaluate((m) => window.renderReact(m), { ...doc.model, kind: FROZEN_KINDS[doc.model.kind] ?? doc.model.kind });
+    // Proposal 12-1 opens inside the seeded construction agreement packet. Its
+    // standalone layout is still checked by the screen, print and PDF captures.
+    const expectedModel = doc.id === 'proposal-bud-j12-own'
+      ? { ...doc.model, signatures: undefined, closing: '' }
+      : doc.model;
+    await reference.evaluate((m) => window.renderReact(m), { ...expectedModel, kind: FROZEN_KINDS[doc.model.kind] ?? doc.model.kind });
     await reference.evaluate(() => document.fonts.ready);
     const r = await reference.evaluate(() => { const b = document.querySelector('#screen .budget-doc').getBoundingClientRect(); return { x: b.x + scrollX, y: b.y + scrollY, width: b.width, height: b.height }; });
     const ours = await step(`reference app ${width}`, () => clip(reference, refCdp, r, width));

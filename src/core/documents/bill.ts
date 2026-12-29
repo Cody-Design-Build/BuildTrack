@@ -20,7 +20,7 @@ export function billDocument(db: Db, bill: Bill): DocumentModel {
     kind: 'bill',
     name: billLabel(bill),
     type: 'Bill',
-    stamp: bill.status === 'Open' ? undefined : bill.status,
+    stamp: bill.status === 'Draft' || bill.status === 'Open' ? undefined : bill.status,
     company: companyOf(db),
     meta: [
       { label: 'Number', text: bill.number },

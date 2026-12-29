@@ -11,6 +11,8 @@ import { PLUGIN_BASES } from '../src/plugins/bases';
 import { dataSources } from '../src/core/documents/data';
 import { documentRefs } from '../src/core/documents/kinds';
 import { standardLayouts } from '../src/core/documents/package';
+import { budgetDocument } from '../src/core/documents/budget';
+import { DEFAULT_DISPLAY } from '../src/core/money-in/types';
 import { approveBudget } from '../src/core/money-in/budgets';
 import { whyNotInvoiceStatus } from '../src/core/money-in/invoices';
 import { diffRecords, type AnyDb } from '../src/records';
@@ -49,6 +51,22 @@ const send = (d: DocumentsDb, pkgId: string) => sendPackage(d, ctx, pkgId, sentA
 // ---- each kind by its own rule ----
 const proposalDraft = draftOf('proposal', 'bud-j2', 'pk-p', 'proposal-contract');
 const sent = send(proposalDraft, 'pk-p');
+{
+  const draft = proposalDraft.budgets.find(b => b.id === 'bud-j2')!;
+  const review = budgetDocument(proposalDraft, draft);
+  const locked = budgetDocument(sent, sent.budgets.find(b => b.id === draft.id)!);
+  check('a review proposal stays unsigned when marked sent', !review.stamp && !review.signatures && !review.closing && !locked.signatures && !locked.closing);
+  const signable = { ...draft, display: { ...DEFAULT_DISPLAY, proposalSignatures: true } };
+  const enabled = { ...proposalDraft, budgets: proposalDraft.budgets.map(b => b.id === draft.id ? signable : b) };
+  const standalone = budgetDocument(enabled, signable);
+  check('opt-in adds both the acceptance sentence and signature lines', standalone.signatures?.length === 4 && !!standalone.closing);
+  const packet = makeSnapshot(enabled, ctx, pkgOf(enabled, 'pk-p'), STANDARD);
+  const pages = drawSnapshot(packet, 'c6', STANDARD).map(p => p.drawn && 'body' in p.drawn ? p.drawn.body : '');
+  check('the frozen packet signs only on the agreement', !pages[1].includes('By signing below') && !pages[1].includes('bd-sign-grid') && pages[2].includes('bd-sign-grid'));
+  check('legacy locked proposals retain signature lines', !!budgetDocument(db, { ...draft, status: 'Sent', display: undefined }).signatures);
+  check('change orders retain their own acceptance', !!budgetDocument(db, { ...draft, kind: 'Change Order' }).signatures);
+}
+
 {
   check('a draft proposal moves to Sent', sent.budgets.find((b) => b.id === 'bud-j2')?.status === 'Sent', sent.budgets.find((b) => b.id === 'bud-j2')?.status);
   const pkg = pkgOf(sent, 'pk-p');

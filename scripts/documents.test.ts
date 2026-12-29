@@ -369,7 +369,7 @@ for (const file of readdirSync('scripts/fixtures').filter((f) => /^db-.*\.json$/
 
 const signatureProblems = places.filter((at) => at.document).filter((at) => {
   const out = source('signatures').build(db, at)!;
-  const want = at.document!.model.signatures ?? [];
+  const want = at.document!.model.agreementSignatures ?? at.document!.model.signatures ?? [];
   return out.lines.length !== want.length || out.lines.some((l, i) => l.caption !== want[i].caption);
 });
 check('signatures are the document\'s own signature lines, and need a document', !signatureProblems.length && !source('signatures').build(db, dataAt(db, kinds, db.jobs[0].id)));

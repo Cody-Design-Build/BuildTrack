@@ -16,6 +16,7 @@ export type BudgetStatus = (typeof BUDGET_STATUSES)[number];
 /** How much detail the customer sees on the document. */
 export type BudgetDetailLevel = 'lines' | 'groups' | 'total';
 export interface BudgetDisplay {
+  proposalSignatures?: boolean; // standalone proposal acceptance lines
   detail: BudgetDetailLevel; // every line priced, one price per group, or one total for the whole scope
   quantities: boolean; // show quantity and unit next to each line
 }

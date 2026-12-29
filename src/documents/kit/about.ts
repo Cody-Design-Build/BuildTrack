@@ -44,7 +44,7 @@ export const VIEW_ABOUT: { [K in keyof DocumentViewData]-?: About<DocumentViewDa
   kind: { text: 'Which kind of document this is: proposal, change-order, invoice, bill or bid-package.' },
   name: { text: 'Its name, e.g. Invoice 12-3. Also the page title.' },
   type: { text: 'The word printed as its heading, e.g. Invoice, Proposal, Change Order.' },
-  stamp: { text: 'A status printed across the corner, e.g. Draft, Paid, Void.', empty: 'it has no stamp' },
+  stamp: { text: 'A status printed across the corner, e.g. Declined, Paid, Void.', empty: 'it has no stamp' },
   stamp_paid: { yes: 'Yes when the stamp is Paid, which Standard prints in green.' },
   company: {
     group: 'Your company, as Settings → General has it.',

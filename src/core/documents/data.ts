@@ -65,7 +65,7 @@ const signatures = defineSource({
   label: 'Signatures',
   about: "The document's signature lines, each a caption, the name printed under it and the date once signed. Needs a document.",
   fields: { lines: list('Each signature line, in order', { caption: text('e.g. Customer signature'), name: text('Who signs, when known'), date: text('When it was signed, e.g. March 3, 2027') }) },
-  build: (_db, at) => at.document && { lines: (at.document.model.signatures ?? []).map((s) => ({ caption: s.caption, name: s.name ?? '', date: longDate(s.date) })) },
+  build: (_db, at) => at.document && { lines: (at.document.model.agreementSignatures ?? at.document.model.signatures ?? []).map((s) => ({ caption: s.caption, name: s.name ?? '', date: longDate(s.date) })) },
 });
 
 /** Every source from core and from the plugins given (the ones that are on), in that order. */

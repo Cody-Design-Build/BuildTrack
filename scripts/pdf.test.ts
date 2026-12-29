@@ -647,18 +647,27 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const unnumbered = await (await ask({ document: doc, parts: [{ page: 'cover-letter' }, { document: 'this' }], numbering: false })).json();
   check(!/Page \d+ of/.test(pdfText(stored(unnumbered.sha256)!.bytes) ?? 'Page 1 of'), 'with numbering off, no page is stamped');
 
-  // Standard's "Proposal + contract": the proposal's pages are "Proposal only", apart from the stamp
+  // A cover alone preserves standalone acceptance. The agreement takes its place in a contract.
+  const covered = await (await ask({ document: doc, parts: [{ page: 'cover-letter' }, { document: 'this' }] })).json();
+  const draft = db.budgets.find(b => b.kind === 'Proposal' && b.status === 'Draft')!;
+  const review = await (await ask({ document: { kind: 'proposal', id: draft.id } })).json();
+  const reviewText = pdfText(stored(review.sha256)!.bytes) ?? '';
+  check(reviewText.includes(draft.number) && !/Draft|Customer signature|By signing below/i.test(reviewText),
+    'a draft proposal PDF is ready to review without a draft stamp or acceptance');
   logged.length = 0;
   const resPc = await ask({ document: doc, layout: 'proposal-contract' });
   const pc = await resPc.json();
   const fPc = stored(pc.sha256)!.bytes;
-  const inside = raster(fPc, coverAlone.pages + 1, coverAlone.pages + single.pages);
+  const inside = raster(stored(covered.sha256)!.bytes, coverAlone.pages + 1, coverAlone.pages + single.pages);
   const alone = raster(singleFile, 1, single.pages);
   const skip = 48; // the bottom half inch, the page's margin, where the stamp is
   const px = differ(inside, alone, skip);
   const withStamp = differ(inside, alone, 0);
-  check(resPc.status === 200 && px === 0 && withStamp > 0 && withStamp !== Infinity, `the proposal's ${single.pages} page(s) inside "Proposal + contract" equal "Proposal only" at ${px} pixels apart from the stamp (control: ${withStamp} pixels differ with the stamp's half inch counted)`);
+  check(resPc.status === 200 && px === 0 && withStamp > 0 && withStamp !== Infinity, `the proposal's ${single.pages} page(s) after a cover letter equal "Proposal only" at ${px} pixels apart from the stamp (control: ${withStamp} pixels differ with the stamp's half inch counted)`);
   const all = pdfText(fPc) ?? '';
+  check((all.match(/Customer signature/g) ?? []).length === 1 && !all.includes('By signing below')
+    && all.indexOf('Customer signature') > all.indexOf('Construction agreement'),
+    'only the construction agreement asks for signatures, even on a previously signable proposal');
   const total = amount(budgetTotals(linesByBudget(db), proposal).price);
   const lastPage = pageText(fPc, pc.pages);
   check(pc.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Construction agreement') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,

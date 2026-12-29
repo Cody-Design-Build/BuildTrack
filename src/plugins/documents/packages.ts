@@ -407,8 +407,10 @@ export function resolvePackage(db: D, ctx: PackageContext, pkg: DocPackage): { a
   const ref = aboutRef(db, ctx.kinds, pkg);
   if (pkg.about && !ref) warnings.push(`The document this package is about (${pkg.about.kind} ${pkg.about.id}) isn't there any more, or the feature that makes it is off.`);
   const at = dataAt(db, ctx.kinds, pkg.jobId, ref);
-  const parts = partsOf(db, pkg.id).map((record): PackagePartState => {
-    const found = resolveParts(db, ctx.kinds, ctx.sources, at, [record.part]);
+  const records = partsOf(db, pkg.id);
+  const packet = records.map(record => record.part);
+  const parts = records.map((record): PackagePartState => {
+    const found = resolveParts(db, ctx.kinds, ctx.sources, at, [record.part], packet);
     const extra = 'file' in record.part && isLinked(record.part.file.fileId)
       ? [`${record.part.file.name}: Dropbox sync is disabled; re-attach this file from Local Files.`]
       : 'file' in record.part && otherJobFile(ctx, pkg.jobId, record.part.file.fileId)

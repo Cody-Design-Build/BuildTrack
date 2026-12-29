@@ -21,6 +21,9 @@ export type PartSpec =
   | { text: string; title: string }
   | { file: StoredFile };
 
+export const hasConstructionAgreement = (parts: PartSpec[]) =>
+  parts.some(part => 'page' in part && part.page === 'construction-agreement');
+
 /** A layout: layouts/<name>.json in a bundle. `label` is how Download PDF's menu names it. */
 export interface Layout {
   name: string;
@@ -72,7 +75,7 @@ export const layoutsFor = (bundle: Pick<Bundle, 'layouts'> | undefined, kind: st
  * is left out. A data page whose source no feature that's on offers is left out. Pages are only
  * named here; the drawing reads them from the bundle.
  */
-export function resolveParts(db: Db, kinds: DocumentKind[], sources: DataSource[], at: DataAt, parts: PartSpec[]): { pages: ResolvedPart[]; warnings: string[] } {
+export function resolveParts(db: Db, kinds: DocumentKind[], sources: DataSource[], at: DataAt, parts: PartSpec[], packet: PartSpec[] = parts): { pages: ResolvedPart[]; warnings: string[] } {
   const pages: ResolvedPart[] = [];
   const warnings: string[] = [];
   for (const part of parts) {
@@ -95,6 +98,14 @@ export function resolveParts(db: Db, kinds: DocumentKind[], sources: DataSource[
     } else if ('page' in part) pages.push({ page: part.page });
     else if ('text' in part) pages.push({ text: part.text, title: part.title });
     else pages.push({ file: part.file });
+  }
+  // Keep the original model available for the agreement's signature block.
+  if (hasConstructionAgreement(packet)) {
+    for (const page of pages) {
+      if ('document' in page && page.document.model.kind === 'proposal') {
+        page.document = { ...page.document, model: { ...page.document.model, closing: '', signatures: undefined } };
+      }
+    }
   }
   return { pages, warnings };
 }
