@@ -14,6 +14,7 @@ const bundle = await build({
     b.onResolve({ filter: /\/cloud$/ }, () => ({ path: 'cloud', namespace: 'sample' }));
     b.onLoad({ filter: /.*/, namespace: 'sample' }, () => ({ contents: `
       export const cloud={auth:{getSession:async()=>({data:{session:{access_token:"sample"}}})}};
+      export const workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
       export const currentCompany=()=>"company";` }));
   } }],
 });

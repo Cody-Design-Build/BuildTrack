@@ -96,10 +96,13 @@ export async function workspaceAction(
     const rows = await response.json();
     if (!Array.isArray(rows)) throw Error();
     return JSON.stringify({
-      accounts: rows.map(({ id, name, connected }) => ({
+      accounts: rows.map(({ id, name, connected, paused, disabled }) => ({
         id,
         name,
         connected,
+        paused,
+        disabled,
+        isolated: id === "gusto",
       })),
       next: "Include [Connections](/settings?section=connections) for the member to authorize or disconnect in chat. Never request credentials.",
     });

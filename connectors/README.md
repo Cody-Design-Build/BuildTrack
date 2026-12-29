@@ -39,7 +39,28 @@ The trusted origin serves the app and proxies Supabase Auth and REST. Use a publ
 
 Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections. Connect in the same browser tab. The callback uses single-use state and PKCE. Truss must accept the installation's public client metadata URL and HTTPS callback. The service checks the provider company before storing encrypted credentials and again when using them. Back up the key and encrypted files securely. Losing the key requires reconnecting.
 
-The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. Set BUILDTRACK_CONNECTIONS=1 on the hosted Agent and VITE_CONNECTIONS=1 when building the app. Agent uses /api/connections/reads for approved reads and requires a separate review for each call through /api/connections/mcp. My connections in chat uses the same personal sign-in and disconnect controls as Settings. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. Gusto does not participate in personal sign-in.
+The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. Set BUILDTRACK_CONNECTIONS=1 on the hosted Agent and VITE_CONNECTIONS=1 when building the app. Agent uses /api/connections/reads for approved reads and requires a separate review for each call through /api/connections/mcp. My connections in chat uses the same personal sign-in and disconnect controls as Settings. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. The public BuildTrack /mcp endpoint does not inherit these connections.
+
+### Provider setup
+
+Owners and admins with workspace access manage role defaults and member overrides in Settings → Connections. Changes atomically replace the private settings.json file. Keep this file writable only by the service user. Configure the providers before granting access. Each member can connect one account per provider. Pause blocks tool use without deleting credentials. Removing an admin grant blocks access but preserves the connection so its owner can still disconnect.
+
+Optional settings.json entries, alongside the existing origin, key, company, roles and members
+
+```json
+{
+  "companies": {"truss": "TRUSS_COMPANY_UID", "gusto": "GUSTO_COMPANY_UUID"},
+  "gmail": {"client_id": "GOOGLE_WEB_CLIENT_ID", "client_secret": "GOOGLE_WEB_CLIENT_SECRET"},
+  "gusto": {
+    "client_id": "GUSTO_CLIENT_ID", "client_secret": "GUSTO_CLIENT_SECRET",
+    "admins": {"BUILDTRACK_USER_UUID": "GUSTO_ADMIN_UUID"}
+  }
+}
+```
+
+- Gmail uses a Google web OAuth client and the Gmail API. Enable the API, configure the consent audience, and register the exact HTTPS origin plus /api/connections/gmail/callback. Request gmail.readonly only. The harness offers gmail_search and gmail_read through personal MCP. Search returns IDs and pagination. Read returns headers and up to 24,000 characters of plain text, falling back to snippets. The partial flag marks incomplete results. Attachments, drafts and sends are unavailable.
+- Gusto requires a confidential client supporting client_secret_post and PKCE. Register the HTTPS origin plus /api/connections/gusto/callback. Only mapped owners and admins with a matching company and administrator identity may connect. Request companies:read and pay_schedules:read. Settings reads pay schedules via /api/connections/gusto in isolation. Never add this route to the normal agent tool catalog. The private owner gateway remains separate.
+- Test with two workspace users before rollout. Grant one user access, connect and verify the account, run a read, then check that the second user cannot discover those tools. Verify pause, resume, admin denial and disconnect. Confirm Gusto schedules only appear in Settings and reviewed tool fingerprints match the upstream schemas. Keep callback query strings and OAuth tokens out of proxy logs.
 
 ## Private gateway
 

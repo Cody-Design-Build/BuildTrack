@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { cloud, currentCompany } from '../cloud';
+import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cloud';
+import { useIsAdmin } from '../lib/useIsAdmin';
 import { SettingsCard } from './SettingsCard';
 
-type Connection = { id: string; name: string; connected: boolean };
-type Action = 'list' | 'start' | 'finish' | 'disconnect';
+type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean };
+type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant';
 const pending = 'buildtrack.connection.state';
 
-async function request(action: Action, fields: Record<string, string> = {}) {
+async function request(action: Action, fields: Record<string, string | boolean | null> = {}) {
   const session = (await cloud?.auth.getSession())?.data.session;
   if (!session) throw new Error();
   const response = await fetch('/api/connections', {
@@ -33,7 +34,7 @@ async function load() {
   const expected = sessionStorage.getItem(pending);
   sessionStorage.removeItem(pending);
   if (!state || state !== expected || !code) throw new Error();
-  return connections(await request('finish', { state, code }));
+  return connections(await request('finish', { state, code, provider: params.get('provider') ?? 'truss' }));
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {
@@ -48,12 +49,12 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     return () => window.clearTimeout(timer);
   }, [inline]);
 
-  async function change(item: Connection) {
+  async function change(item: Connection, action: 'disconnect' | 'start' | 'pause' | 'resume') {
     setBusy(true);
     setFailed(false);
     try {
-      if (item.connected) {
-        setItems(connections(await request('disconnect', { id: item.id })));
+      if (action !== 'start') {
+        setItems(connections(await request(action, { id: item.id })));
         return;
       }
       const data = await request('start', { id: item.id });
@@ -66,18 +67,127 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     finally { setBusy(false); }
   }
 
-  return <SettingsCard title="Connections" note="Connect your own accounts to use approved tools. Each connection belongs to you.">
+  return <div data-agent-ui className="space-y-4"><SettingsCard title="Connections" note="Connect your own accounts to use approved tools. Each connection belongs to you.">
     {!cloud ? <p className="text-sm">Sign in to your company workspace to connect accounts.</p> :
       <div className="divide-y" aria-busy={busy}>
         {failed && <p role="alert" className="py-3 text-sm">Couldn’t update connections. <button className="underline" onClick={() => location.reload()}>Reload</button></p>}
         {!failed && !items.length && <p className="py-2 text-sm">{busy ? 'Checking connections…' : 'No apps have been enabled for your account.'}</p>}
-        {items.map(item => <div className="flex items-center justify-between gap-4 py-3" key={item.id}>
-          <div><div className="font-medium">{item.name}</div>
-            <div className="text-sm text-muted-foreground">{item.connected ? 'Connected' : 'Not connected'}</div></div>
-          <button className="btn btn-sm" disabled={busy} onClick={() => void change(item)}>
-            {item.connected ? 'Disconnect' : 'Connect'}<span className="sr-only"> {item.name}</span>
-          </button>
+        {items.map(item => <div className="flex flex-wrap items-center justify-between gap-3 py-4" key={item.id}>
+          <div className="min-w-0">
+            <div className="font-medium">{item.name}</div>
+            <div className="break-all text-sm">{item.account}</div>
+            <div className="text-sm text-muted-foreground">
+              {item.disabled ? 'Access removed' : item.paused ? 'Paused' : item.connected ? 'Connected' : 'Not connected'}
+              {' · '}{item.id === 'gmail' ? 'Search and read email' : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {!inline && item.id === 'gusto' && item.connected && !item.paused && !item.disabled && <PaySchedules />}
+            {!item.disabled && item.connected && <button className="btn btn-sm" disabled={busy}
+              onClick={() => void change(item, item.paused ? 'resume' : 'pause')}>{item.paused ? 'Resume' : 'Pause'}</button>}
+            {!item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
+              {item.connected ? 'Reconnect' : 'Connect'}<span className="sr-only"> {item.name}</span>
+            </button>}
+            {item.connected && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'disconnect')}>
+              Disconnect<span className="sr-only"> {item.name}</span>
+            </button>}
+          </div>
         </div>)}
       </div>}
+  </SettingsCard>
+  {!inline && cloud && <Access onChange={setItems} />}
+  </div>;
+}
+
+type Policy = {
+  apps: { id: string; name: string; ready: boolean }[];
+  roles: Record<string, string[]>;
+  members: Record<string, Record<string, boolean>>;
+};
+
+function Access({ onChange }: { onChange: (items: Connection[]) => void }) {
+  const admin = useIsAdmin();
+  const [team, setTeam] = useState<WorkspaceEntry[]>([]);
+  const [policy, setPolicy] = useState<Policy>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!admin) return;
+    void Promise.all([workspaceTeam(), request('admin')]).then(([people, data]) => {
+      setTeam(people.filter(m => m.user_id && m.workspace_enabled));
+      setPolicy(data);
+    }).catch(() => setError(true));
+  }, [admin]);
+
+  async function grant(target: 'roles' | 'members', subject: string, id: string, value: boolean | null) {
+    setBusy(true);
+    setError(false);
+    try {
+      setPolicy(await request('grant', { target, subject, id, value }));
+      onChange(connections(await request('list')));
+    } catch { setError(true); }
+    finally { setBusy(false); }
+  }
+
+  if (!admin) return null;
+  return <SettingsCard title="Connector access" note="Changes save immediately. Individual choices override role defaults. Removing access leaves the account connected until its owner disconnects.">
+    {error && <p role="alert">Couldn’t refresh connector access. Reload to check current settings.</p>}
+    {policy?.apps.map(app => <details key={app.id} className="border-b py-3">
+      <summary className="cursor-pointer font-medium">{app.name}{!app.ready && ' · Server setup required'}</summary>
+      {app.id === 'gusto' && <p className="my-2 text-sm">Requires a verified Gusto administrator mapping on the server.</p>}
+      <fieldset disabled={busy || !app.ready} className="my-3 flex flex-wrap gap-4">
+        <legend className="mb-2 text-sm text-muted-foreground">Role defaults</legend>
+        {['owner', 'admin', 'member'].filter(role => app.id !== 'gusto' || role !== 'member').map(role =>
+          <label key={role} className="flex items-center gap-2 capitalize">
+            <input type="checkbox" checked={policy.roles[role]?.includes(app.id) ?? false}
+              onChange={e => void grant('roles', role, app.id, e.target.checked)} />{role}
+          </label>)}
+      </fieldset>
+      {team.map(({user_id, email, role}) => {
+        if (!user_id || (app.id === 'gusto' && role === 'member')) return null;
+        const enabled = policy.roles[role]?.includes(app.id);
+        return <label key={user_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+          <span className="break-all">{email} · {role}</span>
+          <select className="rounded border bg-background p-2" disabled={busy || !app.ready}
+            value={String(policy.members[user_id]?.[app.id] ?? '')}
+            onChange={e => void grant('members', user_id, app.id, e.target.value === '' ? null : e.target.value === 'true')}>
+            <option value="">Default ({enabled ? 'allowed' : 'off'})</option>
+            <option value="true">Allow</option><option value="false">Deny</option>
+          </select>
+        </label>;
+      })}
+    </details>)}
   </SettingsCard>;
+}
+
+// Keep payroll results out of the shared agent conversation and its tool catalog.
+function PaySchedules() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  async function read() {
+    setBusy(true);
+    try {
+      const session = (await cloud?.auth.getSession())?.data.session;
+      const company = currentCompany();
+      if (!session || !company) throw new Error();
+      const response = await fetch('/api/connections/gusto', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream', 'x-buildtrack-company': company },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'gusto_get_pay_schedules', arguments: {} } }),
+      });
+      const data = (await response.json()).result;
+      if (!response.ok || data.isError || !data.content[0]?.text) throw new Error();
+      setResult(JSON.stringify(JSON.parse(data.content[0].text), null, 2));
+    } catch { setResult('Pay schedules unavailable. Check your connection and access.'); }
+    finally { setBusy(false); }
+  }
+  return <>
+    <button className="btn btn-sm" disabled={busy} onClick={() => result ? setResult('') : void read()}>
+      {result ? 'Hide schedules' : busy ? 'Loading…' : 'View pay schedules'}
+    </button>
+    {result && <pre className="order-last max-h-64 w-full max-w-sm overflow-auto whitespace-pre-wrap break-all text-xs">{result}</pre>}
+  </>;
 }

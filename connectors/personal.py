@@ -3,25 +3,44 @@ import base64
 import hashlib
 import json
 import secrets
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
-import inventory
 from cryptography.fernet import Fernet
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from paths import PERSONAL_DIR
+from mcp.types import TextContent
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
+
+import gmail
+import gusto
+import inventory
+from paths import PERSONAL_DIR
 
 HOME = PERSONAL_DIR
 BASE = "/api/connections"
 APPS = {
+    "gmail": dict(
+        name="Gmail",
+        authorize="https://accounts.google.com/o/oauth2/v2/auth",
+        token="https://oauth2.googleapis.com/token",
+        scope=gmail.SCOPE,
+    ),
+    "gusto": dict(
+        name="Gusto",
+        url="https://mcp.api.gusto.com/",
+        authorize="https://mcp.api.gusto.com/oauth/authorize",
+        token="https://mcp.api.gusto.com/oauth/token",
+        scope="companies:read pay_schedules:read",
+        policy=gusto.POLICY,
+    ),
     "truss": dict(
         name="Truss",
         url="https://api.foundation.trusspayments.com/v1/mcp",
@@ -31,9 +50,59 @@ APPS = {
         scope="company:read contacts:read payment_intent.inbound:read payment_intent.inbound:write payment_intent.outbound:read payment_intent.outbound:write purchases:read transactions:read wallets:read action_requests:read offline_access",
         check="getCompanyViaIntegration",
         policy=json.loads(Path(__file__).with_name("truss-policy.json").read_text()),
-    )
+    ),
 }
 locks = {}
+
+
+def configured(cfg, key):
+    if key == "truss":
+        return bool(cfg.get("companies", {}).get(key))
+    if key == "gusto" and not (
+        cfg.get("companies", {}).get(key) and cfg.get(key, {}).get("admins")
+    ):
+        return False
+    return bool(cfg.get(key, {}).get("client_id") and cfg[key].get("client_secret"))
+
+
+def manage(cfg, role, body):
+    if role not in ("owner", "admin") or body["company"] != cfg["company"]:
+        raise PermissionError
+    if body["action"] == "grant":
+        target, subject, key, value = (
+            body[k] for k in ("target", "subject", "id", "value")
+        )
+        if key not in APPS or not configured(cfg, key) or not isinstance(subject, str):
+            raise PermissionError
+        if value is not None and type(value) is not bool:
+            raise PermissionError
+        if (
+            target == "roles"
+            and subject in ("owner", "admin", "member")
+            and value is not None
+        ):
+            entries = set(cfg["roles"].get(subject, []))
+            (entries.add if value else entries.discard)(key)
+            cfg["roles"][subject] = sorted(entries)
+        elif target == "members" and subject:
+            entries = cfg["members"].setdefault(subject, {})
+            if value is None:
+                entries.pop(key, None)
+            else:
+                entries[key] = value
+        else:
+            raise PermissionError
+        with tempfile.NamedTemporaryFile("w", dir=HOME, delete=False) as f:
+            json.dump(cfg, f, indent=2)
+        Path(f.name).replace(HOME / "settings.json")
+    return dict(
+        roles=cfg["roles"],
+        members=cfg["members"],
+        apps=[
+            dict(id=k, name=a["name"], ready=configured(cfg, k))
+            for k, a in APPS.items()
+        ],
+    )
 
 
 def grants(cfg, uid, role):
@@ -41,7 +110,12 @@ def grants(cfg, uid, role):
     return {
         key
         for key in APPS
-        if personal.get(key, key in cfg["roles"].get(role, [])) is True
+        if configured(cfg, key)
+        and (
+            key != "gusto"
+            or (role in ("owner", "admin") and uid in cfg[key].get("admins", {}))
+        )
+        and personal.get(key, key in cfg["roles"].get(role, [])) is True
     }
 
 
@@ -89,6 +163,7 @@ async def identity(req, cfg):
             r["user_id"] == uid and r["company_id"] == cfg["company"] for r in access
         ):
             raise PermissionError
+        req.state.role = member["role"]
         return uid, grants(cfg, uid, member["role"])
 
 
@@ -113,6 +188,10 @@ def load(file):
 
 def urls(cfg, key):
     root = cfg["origin"] + BASE
+    if key != "truss":
+        return dict(
+            client_id=cfg[key]["client_id"], redirect_uri=root + "/" + key + "/callback"
+        )
     return dict(client_id=root + "/" + key + ".json", redirect_uri=root + "/callback")
 
 
@@ -139,16 +218,24 @@ def start(cfg, uid, key):
                 code_challenge_method="S256",
                 response_type="code",
                 scope=app["scope"],
-                resource=app["url"],
+                **(
+                    dict(access_type="offline", prompt="consent select_account")
+                    if key == "gmail"
+                    else dict(resource=app["url"])
+                ),
             )
         )
     )
 
 
-async def exchange(key, data):
+async def exchange(key, data, cfg):
+    if key != "truss":
+        data["client_secret"] = cfg[key]["client_secret"]
     async with httpx.AsyncClient(trust_env=False, timeout=15) as client:
         r = await client.post(APPS[key]["token"], data=data)
         tokens = r.raise_for_status().json()
+        if key == "gmail" and set(tokens.get("scope", "").split()) != {gmail.SCOPE}:
+            raise PermissionError
         return dict(
             access=tokens["access_token"],
             refresh=tokens.get("refresh_token", data.get("refresh_token")),
@@ -157,26 +244,35 @@ async def exchange(key, data):
 
 
 @asynccontextmanager
-async def session(key, access, cfg):
+async def session(key, access, cfg, uid=None):
     app = APPS[key]
     async with (
         asyncio.timeout(35),
         httpx.AsyncClient(
             trust_env=False, headers={"Authorization": "Bearer " + access}
         ) as http,
+        streamable_http_client(app["url"], http_client=http) as (rx, tx, _),
+        ClientSession(rx, tx) as client,
     ):
-        async with (
-            streamable_http_client(app["url"], http_client=http) as (rx, tx, _),
-            ClientSession(rx, tx) as client,
-        ):
-            await client.initialize()
-            result = await client.call_tool(app["check"], {})
-            if (
-                result.isError
-                or json.loads(result.content[0].text)["uid"] != cfg["companies"][key]
-            ):
+        await client.initialize()
+        if key == "gusto":
+            result = await client.call_tool(gusto.TOKEN, {})
+            if result.isError:
                 raise PermissionError
+            gusto.verify(
+                json.loads(result.content[0].text),
+                dict(owner=cfg[key]["admins"][uid], company=cfg["companies"][key]),
+                schedules_only=True,
+            )
             yield client
+            return
+        result = await client.call_tool(app["check"], {})
+        if (
+            result.isError
+            or json.loads(result.content[0].text)["uid"] != cfg["companies"][key]
+        ):
+            raise PermissionError
+        yield client
 
 
 async def finish(cfg, uid, allowed, body):
@@ -188,6 +284,8 @@ async def finish(cfg, uid, allowed, body):
         item = load(pending)
         if not secrets.compare_digest(item["state"], body["state"]):
             continue
+        if body.get("provider", "truss") != key:
+            raise PermissionError
         pending.unlink()
         if time.time() > item["expires"]:
             raise PermissionError
@@ -199,9 +297,18 @@ async def finish(cfg, uid, allowed, body):
                 code_verifier=item["verifier"],
                 code=body["code"],
             ),
+            cfg,
         )
-        async with session(key, tokens["access"], cfg):
-            pass
+        if key == "gmail":
+            async with httpx.AsyncClient(
+                trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}
+            ) as http:
+                tokens["account"] = await gmail.profile(http)
+            if not tokens["refresh"]:
+                raise PermissionError
+        else:
+            async with session(key, tokens["access"], cfg, uid):
+                pass
         save(file, tokens)
         return
     raise PermissionError
@@ -215,35 +322,57 @@ async def settings(cfg, uid, allowed, body):
         await finish(cfg, uid, allowed, body)
     elif action != "list":
         key = body["id"]
-        if key not in allowed:
+        if key not in APPS or (key not in allowed and action != "disconnect"):
             raise PermissionError
         if action == "start":
             return dict(url=start(cfg, uid, key))
+        if action in ("pause", "resume"):
+            file = path(cfg, uid, key)
+            save(file, {**load(file), "paused": action == "pause"})
+            body = {**body, "action": "list"}
+            return await settings(cfg, uid, allowed, body)
         if action != "disconnect":
             raise PermissionError
         file = path(cfg, uid, key)
         file.unlink(missing_ok=True)
         file.with_suffix(".pending").unlink(missing_ok=True)
-    return [
-        dict(id=k, name=APPS[k]["name"], connected=path(cfg, uid, k).exists())
-        for k in sorted(allowed)
-    ]
+    items = []
+    for k in sorted(APPS):
+        file = path(cfg, uid, k)
+        if k not in allowed and not file.exists():
+            continue
+        token = load(file) if file.exists() else {}
+        items.append(
+            dict(
+                id=k,
+                name=APPS[k]["name"],
+                connected=file.exists(),
+                disabled=k not in allowed,
+                paused=token.get("paused", False),
+                account=token.get("account"),
+            )
+        )
+    return items
 
 
 async def access_token(cfg, uid, key):
     file = path(cfg, uid, key)
     token = load(file)
+    if token.get("paused"):
+        raise PermissionError
     if time.time() + 90 >= token["expires"]:
         if not token["refresh"]:
             raise PermissionError
-        token = await exchange(
+        renewed = await exchange(
             key,
             dict(
                 client_id=urls(cfg, key)["client_id"],
                 grant_type="refresh_token",
                 refresh_token=token["refresh"],
             ),
+            cfg,
         )
+        token.update(renewed)
         save(file, token)
     return token["access"]
 
@@ -258,31 +387,58 @@ def personal_server(cfg, uid, allowed, *, reads=False):
         for key in allowed:
             if not path(cfg, uid, key).exists():
                 continue
-            async with session(key, await access_token(cfg, uid, key), cfg) as upstream:
-                for t in (await upstream.list_tools()).tools:
-                    if (
-                        reads
-                        and APPS[key]["policy"].get(t.name, {}).get("mode") != "read"
-                    ):
-                        continue
-                    meta = t.model_dump(by_alias=True, exclude_none=True)
-                    if (
-                        t.name == "createActionRequestViaIntegration"
-                        or not inventory.reviewed(
-                            {t.name: meta}, APPS[key]["policy"], t.name
-                        )
-                    ):
-                        continue
-                    name = key + "_" + t.name.removesuffix("ViaIntegration")
-                    routes[name] = (key, t.name)
-                    output.append(t.model_copy(update={"name": name}))
+            if load(path(cfg, uid, key)).get("paused"):
+                continue
+            if key == "gmail":
+                for tool in gmail.TOOLS:
+                    routes[tool.name] = (key, tool.name)
+                    output.append(tool)
+                continue
+            try:
+                async with session(
+                    key, await access_token(cfg, uid, key), cfg, uid
+                ) as upstream:
+                    remote_tools = (await upstream.list_tools()).tools
+            except (httpx.HTTPError, PermissionError, TimeoutError, ExceptionGroup):
+                # An expired provider must not hide unrelated accounts.
+                continue
+            for t in remote_tools:
+                if key == "gusto" and t.name != "get_pay_schedules":
+                    continue
+                if reads and APPS[key]["policy"].get(t.name, {}).get("mode") != "read":
+                    continue
+                meta = t.model_dump(by_alias=True, exclude_none=True)
+                if (
+                    t.name == "createActionRequestViaIntegration"
+                    or not inventory.reviewed(
+                        {t.name: meta}, APPS[key]["policy"], t.name
+                    )
+                ):
+                    continue
+                name = key + "_" + t.name.removesuffix("ViaIntegration")
+                routes[name] = (key, t.name)
+                output.append(t.model_copy(update={"name": name}))
         return output
 
     @server.call_tool()
     async def call(name, arguments):
         try:
             key, remote = routes[name]
-            async with session(key, await access_token(cfg, uid, key), cfg) as upstream:
+            if key == "gmail":
+                result = await gmail.read(
+                    await access_token(cfg, uid, key),
+                    load(path(cfg, uid, key))["account"],
+                    remote,
+                    arguments,
+                )
+                return [
+                    TextContent(
+                        type="text", text=json.dumps(result, ensure_ascii=False)
+                    )
+                ]
+            async with session(
+                key, await access_token(cfg, uid, key), cfg, uid
+            ) as upstream:
                 return await upstream.call_tool(remote, arguments)
         except Exception:
             raise ValueError("Unavailable. Verify status before retrying.") from None
@@ -292,12 +448,23 @@ def personal_server(cfg, uid, allowed, *, reads=False):
 
 async def handle(req, cfg):
     url = req.scope["path"]
-    if req.method == "GET" and url == BASE + "/callback":
+    if req.method == "GET" and url in (
+        BASE + "/callback",
+        BASE + "/gmail/callback",
+        BASE + "/gusto/callback",
+    ):
+        provider = "truss" if url == BASE + "/callback" else url.split("/")[-2]
         q = req.query_params
-        if q.get("iss", APPS["truss"]["issuer"]) != APPS["truss"]["issuer"]:
+        issuer = {
+            "truss": APPS["truss"]["issuer"],
+            "gmail": "https://accounts.google.com",
+            "gusto": "https://mcp.api.gusto.com",
+        }[provider]
+        if q.get("iss", issuer) != issuer:
             raise PermissionError
         fragment = urlencode(
             {
+                **({"provider": provider} if provider != "truss" else {}),
                 "connection_state": q.get("state", ""),
                 "connection_code": q.get("code", ""),
             }
@@ -319,23 +486,30 @@ async def handle(req, cfg):
         )
     if (
         req.method != "POST"
-        or url not in (BASE, BASE + "/mcp", BASE + "/reads")
+        or url not in (BASE, BASE + "/mcp", BASE + "/reads", BASE + "/gusto")
         or req.headers.get("origin", cfg["origin"]) != cfg["origin"]
     ):
         raise PermissionError
     uid, allowed = await identity(req, cfg)
     if url == BASE:
         async with locks.setdefault(uid, asyncio.Lock()):
-            return JSONResponse(await settings(cfg, uid, allowed, await req.json()))
-    if (
-        url == BASE + "/reads"
-        and req.headers.get("x-buildtrack-company") != cfg["company"]
-    ):
+            body = await req.json()
+            if body["action"] in ("admin", "grant"):
+                latest = json.loads((HOME / "settings.json").read_text())
+                if latest["company"] != cfg["company"]:
+                    raise PermissionError
+                return JSONResponse(manage(latest, req.state.role, body))
+            return JSONResponse(await settings(cfg, uid, allowed, body))
+    isolated = url == BASE + "/gusto"
+    allowed = allowed & {"gusto"} if isolated else allowed - {"gusto"}
+    if (isolated or url == BASE + "/reads") and req.headers.get(
+        "x-buildtrack-company"
+    ) != cfg["company"]:
         raise PermissionError
     if not allowed:
         raise PermissionError
     manager = StreamableHTTPSessionManager(
-        personal_server(cfg, uid, allowed, reads=url == BASE + "/reads"),
+        personal_server(cfg, uid, allowed, reads=isolated or url == BASE + "/reads"),
         stateless=True,
         json_response=True,
     )

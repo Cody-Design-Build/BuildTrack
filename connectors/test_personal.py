@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+
 import personal as p
 
 
@@ -15,6 +16,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.cfg = dict(
             origin="https://example.test",
             company="one",
+            companies={"truss": "company"},
             roles={"admin": ["truss", "gusto"]},
             members={"a": {"truss": True}, "b": {"truss": False}},
         )
@@ -88,7 +90,8 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         user.call_tool.return_value = CallToolResult(content=[])
 
         @asynccontextmanager
-        async def session(key, access, cfg):
+        async def session(key, access, cfg, uid):
+            self.assertEqual(uid, "a")
             self.assertEqual(access, "only-a")
             yield user
 
@@ -155,3 +158,176 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 )
                 identity.return_value = ("a", set())
                 self.assertEqual((await post("tools/list", {})).status_code, 403)
+
+    async def test_gmail_consent(self):
+        self.cfg["gmail"] = dict(client_id="client", client_secret="private")
+        self.cfg["roles"]["member"] = ["gmail"]
+        self.assertEqual(p.grants(self.cfg, "b", "member"), {"gmail"})
+        url = p.start(self.cfg, "b", "gmail")
+        params = parse_qs(urlsplit(url).query)
+        self.assertEqual(params["client_id"], ["client"])
+        self.assertNotIn("private", url)
+        self.assertEqual(
+            params["scope"], ["https://www.googleapis.com/auth/gmail.readonly"]
+        )
+        self.assertEqual(params["access_type"], ["offline"])
+        self.assertNotIn("resource", params)
+
+    async def test_admin_grants(self):
+        change = dict(
+            action="grant",
+            company="one",
+            target="members",
+            subject="b",
+            id="truss",
+            value=True,
+        )
+        with self.assertRaises(PermissionError):
+            p.manage(self.cfg, "member", change)
+        p.manage(self.cfg, "owner", change)
+        self.assertEqual(p.grants(self.cfg, "b", "member"), {"truss"})
+        p.manage(self.cfg, "admin", {**change, "value": None})
+        self.assertFalse(p.grants(self.cfg, "b", "member"))
+        self.assertTrue(p.grants(self.cfg, "b", "admin"))
+
+    async def test_mailbox_isolation_and_pause(self):
+        import time
+
+        token = dict(
+            access="private", account="a@example.test", expires=time.time() + 500
+        )
+        p.save(p.path(self.cfg, "a", "gmail"), token)
+        with (
+            patch.object(
+                p, "identity", AsyncMock(return_value=("a", {"gmail", "gusto"}))
+            ) as identity,
+            patch.object(
+                p.gmail, "read", AsyncMock(return_value={"text": "ok"})
+            ) as read,
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=p.app),
+                base_url=self.cfg["origin"],
+                headers={
+                    "accept": "application/json, text/event-stream",
+                    "x-buildtrack-company": "one",
+                },
+            ) as c:
+
+                async def tools(endpoint):
+                    r = await c.post(
+                        p.BASE + endpoint,
+                        json=dict(jsonrpc="2.0", id=1, method="tools/list", params={}),
+                    )
+                    return [t["name"] for t in r.json()["result"]["tools"]]
+
+                self.assertEqual(await tools("/gusto"), [])
+                self.assertEqual(await tools("/reads"), ["gmail_search", "gmail_read"])
+                call = dict(
+                    jsonrpc="2.0",
+                    id=1,
+                    method="tools/call",
+                    params=dict(name="gmail_read", arguments={"id": "abc"}),
+                )
+                response = await c.post(p.BASE + "/reads", json=call)
+                self.assertFalse(response.json()["result"]["isError"])
+                read.assert_awaited_once_with(
+                    "private", "a@example.test", "gmail_read", {"id": "abc"}
+                )
+                identity.return_value = ("b", {"gmail"})
+                self.assertEqual(await tools("/reads"), [])
+                identity.return_value = ("a", {"gmail"})
+                await c.post(
+                    p.BASE, json=dict(company="one", action="pause", id="gmail")
+                )
+                self.assertEqual(await tools("/reads"), [])
+                await c.post(
+                    p.BASE, json=dict(company="one", action="resume", id="gmail")
+                )
+                self.assertEqual(await tools("/reads"), ["gmail_search", "gmail_read"])
+                identity.return_value = ("a", set())
+                self.assertEqual(
+                    (await c.post(p.BASE + "/reads", json=call)).status_code, 403
+                )
+                await c.post(
+                    p.BASE, json=dict(company="one", action="disconnect", id="gmail")
+                )
+                self.assertFalse(p.path(self.cfg, "a", "gmail").exists())
+                read.assert_awaited_once()
+
+    async def test_gusto_admin_only(self):
+        self.cfg["gusto"] = dict(
+            client_id="client", client_secret="secret", admins={"a": "owner"}
+        )
+        self.cfg["companies"]["gusto"] = "company"
+        self.cfg["roles"]["member"] = ["gusto"]
+        self.assertIn("gusto", p.grants(self.cfg, "a", "admin"))
+        self.assertNotIn("gusto", p.grants(self.cfg, "a", "member"))
+        self.assertNotIn("gusto", p.grants(self.cfg, "b", "admin"))
+
+    async def test_mail_refresh_pins_address(self):
+        file = p.path(self.cfg, "a", "gmail")
+        self.cfg["gmail"] = dict(client_id="client", client_secret="secret")
+        p.save(
+            file,
+            dict(
+                account="user@example.test", access="old", refresh="refresh", expires=0
+            ),
+        )
+        with patch.object(
+            p,
+            "exchange",
+            AsyncMock(
+                return_value=dict(access="new", refresh="next", expires=9999999999)
+            ),
+        ):
+            self.assertEqual(await p.access_token(self.cfg, "a", "gmail"), "new")
+            self.assertEqual(p.load(file)["account"], "user@example.test")
+        with (
+            patch.object(
+                p.gmail, "profile", AsyncMock(return_value="other@example.test")
+            ),
+            self.assertRaises(PermissionError),
+        ):
+            await p.gmail.read("new", "user@example.test", "gmail_read", {"id": "abc"})
+
+    def test_schedule_only_scope(self):
+        info = dict(
+            accessible_resources=[dict(resource_type="Company", uuid="company")],
+            resource_owner=dict(type="CompanyAdmin", uuid="admin"),
+            resource=dict(type="Company", uuid="company"),
+            scope="companies:read pay_schedules:read",
+        )
+        expected = dict(company="company", owner="admin")
+        self.assertEqual(p.gusto.verify(info, expected, schedules_only=True), "company")
+        with self.assertRaises(PermissionError):
+            p.gusto.verify(info, expected)
+        info["scope"] += " payrolls:read"
+        with self.assertRaises(PermissionError):
+            p.gusto.verify(info, expected, schedules_only=True)
+
+    async def test_gmail_callback_and_replay(self):
+        self.cfg["gmail"] = dict(client_id="client", client_secret="secret")
+        url = p.start(self.cfg, "a", "gmail")
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        body = dict(state=state, code="code", provider="gmail")
+        with (
+            patch.object(
+                p,
+                "exchange",
+                AsyncMock(
+                    return_value=dict(
+                        access="token", refresh="refresh", expires=9999999999
+                    )
+                ),
+            ),
+            patch.object(p.gmail, "profile", AsyncMock(return_value="a@example.test")),
+        ):
+            with self.assertRaises(PermissionError):
+                await p.finish(self.cfg, "a", {"gmail"}, {**body, "provider": "truss"})
+            await p.finish(self.cfg, "a", {"gmail"}, body)
+            with self.assertRaises(PermissionError):
+                await p.finish(self.cfg, "a", {"gmail"}, body)
+        self.assertEqual(
+            p.load(p.path(self.cfg, "a", "gmail"))["account"], "a@example.test"
+        )
