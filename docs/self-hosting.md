@@ -1,8 +1,7 @@
 # Run BuildTrack for your team
 
 
-On its own, BuildTrack runs in one browser with sample data (`npm run dev`). To give your whole team the same live data with company sign-in, you connect it to your own [Supabase](https://supabase.com) database and host it on [Vercel](https://vercel.com). Both have free plans to start on. You'll need about an hour, a GitHub account, a domain you can add email records to, and (only for Google sign-in) admin access to your company's Google Workspace.
-
+Run `npm run dev` to try BuildTrack with sample data in one browser. For a shared installation, use your own Supabase project and choose either a [Linux VPS](vps.md) or [Vercel](https://vercel.com). Follow the same database and invitation steps for either host. You'll need GitHub access, Node.js 26.14 or newer, npm and access to your domain's DNS. Google Workspace admin access is only needed for Google sign-in.
 
 ## 1. Fork the repo
 
@@ -49,7 +48,11 @@ Everyone can sign in with a 6-digit code emailed to them, so you can skip this. 
    `https://<your-project-ref>.supabase.co/auth/v1/callback`
 4. In Supabase, **Authentication → Sign In / Providers → Google**: enable it and paste the client ID and secret.
 
-## 5. Deploy to Vercel
+## 5. Choose a host
+
+**Linux VPS.** Follow the [VPS deployment guide](vps.md) to build the app, run the API and configure HTTPS. Then continue with step 6.
+
+**Vercel.** Follow these steps for managed hosting.
 
 1. In Vercel, **Add New → Project**, import your fork. The settings are picked up from `vercel.json`.
 2. Under **Settings → Environment Variables**, add these for **Production** only (previews then run on sample data and never touch your live data):
