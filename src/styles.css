@@ -2497,8 +2497,8 @@ a.list-row:hover .grow {
   border-bottom: 0;
 }
 
-.job-page > .page-header .ph-actions-wide { display: none; }
-.job-page > .page-header .ph-menu { display: inline-flex !important; }
+.job-detail-page > .page-header .ph-actions-wide { display: none; }
+.job-detail-page > .page-header .ph-menu { display: inline-flex !important; }
 .job-overview, .job-fields {
   display: grid;
   gap: 16px;

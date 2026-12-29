@@ -250,7 +250,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   }
 
   return (
-    <div className="page scroll job-page">
+    <div className="page scroll job-page job-detail-page">
       {tab.id !== 'crew' && <PageEvidence jobName={job.name} label={'Surface · '+job.name+' · '+tab.label} scope={{tab:tab.label,coverage:'Job overview and contacts only'}}
         rows={[{name:job.name,status:job.status,address:job.address,start:job.start,end:job.end,progress:job.progress,
           contacts:(L.linksByJob.get(job.id)??[]).map(l=>({role:l.role,name:L.party.get(l.partyId)?.name}))}]}/>}
