@@ -32,3 +32,7 @@ Freeze the worksheet and download its private CSV for manual entry. A download n
 Live Crew data stays in the private database schema. Ordinary JSON backups and checkpoints exclude it. Preserve the private schema in database backups. Restoring or replacing shared contacts and jobs can break their links to Crew. Sample mode stores synthetic entries locally and clears them on sample reset. Use fictional data there.
 
 If a rollout fails, disable the Crew plugin and roll back the app using the [release procedure](vps-releases.md). Keep the database tables. Disabling navigation does not revoke grants. Revoke staff access separately if needed.
+
+### Employee profiles
+
+Open an employee’s name on the Crew board, then choose Edit. Enter a job title independently of any outside company role. An administrator can connect an existing team profile with the same work email. Saving shares the employee’s name, title and phone with Team & Members. A blank phone or title initially uses the teammate’s value. Disconnect before changing email. An employee can work without a login. Linking does not change invitations, permissions or payroll. Crew → Access controls schedule connections separately.

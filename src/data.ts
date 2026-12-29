@@ -16,6 +16,8 @@ import type { Look, Preferences } from './theming/types';
 
 export interface Person {
   isEmployee?: boolean;
+  employeeTitle?: string;
+  teamMemberId?: string;
   id: string;
   firstName: string;
   lastName: string;

@@ -1,5 +1,7 @@
 // Settings → Team & Members: the company's internal team roster (always available) plus,
 // when connected to Supabase, user accounts and invite-only sign-in management.
+import { Link } from 'react-router-dom';
+import { contactHref } from '../urls';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Copy, Mail, Pencil, Plus, RotateCw, Trash2, UserPlus } from 'lucide-react';
 import { cancelInvite, cloud, workspaceTeam, inviteMember, setMemberRole, setWorkspaceAccess, type Role, type WorkspaceEntry, SSO_PROVIDER } from '../cloud';
@@ -126,6 +128,7 @@ export function TeamSettings() {
                     ? 'pending'
                     : 'none'
                 : null;
+            const employee = db.people.find(p => p.teamMemberId === m.id);
             const meta = [m.title, m.email, m.phone].filter(Boolean).join(' · ');
             return (
               <div
@@ -136,6 +139,7 @@ export function TeamSettings() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-medium text-foreground">{m.name}</span>
+                    {employee && <Link className="text-xs text-primary hover:underline" to={contactHref('person', employee.id)}>Employee profile</Link>}
                     {loginStatus && (
                       <span
                         className={cn(

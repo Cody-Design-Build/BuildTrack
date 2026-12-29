@@ -1,6 +1,6 @@
 // Agent tools for people and accounts (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
-import { defineTool, find, refuseIf, type PluginTools } from '../../agent/sdk';
+import { defineTool, find, refuseIf, type AgentContext, type PluginTools } from '../../agent/sdk';
 import { ACCOUNT_TYPES, PAYMENT_METHODS, TAX_ID_TYPES, VENDOR_STANDINGS } from '../../data';
 import { buildAccount, buildPerson, putAccount, putPerson, whyNotAccountName } from '../../contacts';
 import base from './base';
@@ -16,6 +16,12 @@ const complianceInput = {
   insuranceExpiry: z.string().optional().describe('COI / insurance expiry date (yyyy-mm-dd)'),
 };
 
+async function requireTeamAdmin(ctx: AgentContext) {
+  const team = await ctx.rpc<{email:string; role:string; pending:boolean}[]>('company_team');
+  if (!team.some(m => !m.pending && m.email.toLowerCase() === ctx.user.email.toLowerCase() && ['owner','admin'].includes(m.role)))
+    throw Error('Only admins can update linked team profiles.');
+}
+
 export default {
   plugin: base.id,
   tools: [
@@ -26,14 +32,21 @@ export default {
       input: z.object({
         personId: z.string(), firstName: z.string().trim().min(1).optional(), lastName: z.string().optional(),
         email: z.union([z.email(), z.literal('')]).optional(), phone: z.string().optional(),
+        employeeTitle: z.string().trim().optional().describe('Internal employee job title'),
+        teamMemberId: z.string().optional().describe('Connect an employee to a matching work email on team. Syncs name, phone and job title. Empty string disconnects.'),
         address: z.string().optional(), notes: z.string().optional(),
       }).strict(),
       writes: true,
       run: async (ctx, a) => {
         const { personId, ...patch } = a;
         const person = { ...find(ctx.db.people, personId, 'person'), ...patch };
-        await ctx.save(putPerson(ctx.db, person));
-        return person;
+        if (!person.isEmployee && (patch.teamMemberId || patch.employeeTitle)) throw Error('Mark this contact as an employee first.');
+        if (person.teamMemberId || patch.teamMemberId !== undefined) {
+          await requireTeamAdmin(ctx);
+        }
+        const next = putPerson(ctx.db, person);
+        await ctx.save(next);
+        return find(next.people, personId, 'person');
       },
     }),
 
@@ -107,6 +120,7 @@ export default {
       description: 'Adds a person, optionally as part of an account (with their title there, e.g. "Estimator").',
       input: z.object({
         firstName: z.string().min(1),
+        employeeTitle: z.string().trim().optional().describe('Internal job title for employees'),
         isEmployee: z.boolean().optional().describe('Mark an employee of your company. No sign-in or payroll changes.'),
         lastName: z.string().optional(),
         email: z.string().optional(),
@@ -133,6 +147,7 @@ export default {
       writes: true,
       run: async (ctx, { personId, isEmployee }) => {
         const person = find(ctx.db.people, personId, 'person');
+        if (person.teamMemberId && !isEmployee) await requireTeamAdmin(ctx);
         if (person.isEmployee !== isEmployee) await ctx.save(putPerson(ctx.db, { ...person, isEmployee }));
         return { personId, isEmployee };
       },

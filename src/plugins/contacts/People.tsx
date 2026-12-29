@@ -61,6 +61,8 @@ export function PersonDetail({ person }: { person: Person }) {
               <div>
                 <div className="text-lg font-semibold text-foreground">{fullName}</div>
                 {person.isEmployee && <RoleBadge role="Employee" />}
+                {person.isEmployee && person.employeeTitle && <span>{person.employeeTitle}</span>}
+                {person.teamMemberId && <Link to="/settings?section=members" className="text-primary">Team profile</Link>}
                 <div className="text-sm text-muted-foreground">
                   {memberships.length ? memberships.map((m) => [m.title, L.account.get(m.accountId)?.name].filter(Boolean).join(' at ')).join(' · ') : person.isEmployee ? null : 'Not part of any company'}
                 </div>

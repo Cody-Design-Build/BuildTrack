@@ -1,3 +1,4 @@
+import { useIsAdmin } from '../lib/useIsAdmin';
 import { useState } from 'react';
 import { partyRemoved } from '../plugins/registry';
 import { Field, Modal } from './Page';
@@ -174,6 +175,11 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
   const [email, setEmail] = useState(person?.email ?? '');
   const [phone, setPhone] = useState(person?.phone ?? '');
   const [address, setAddress] = useState(person?.address ?? '');
+  const admin = useIsAdmin();
+  const [employeeTitle, setEmployeeTitle] = useState(person?.employeeTitle ?? '');
+  const [teamMemberId, setTeamMemberId] = useState(person?.teamMemberId ?? '');
+  const matches = db.team.filter(t => t.email?.trim() && t.email.trim().toLowerCase() === email.trim().toLowerCase()
+    && !db.people.some(p => p.id !== person?.id && p.teamMemberId === t.id));
   const [isEmployee, setIsEmployee] = useState(person?.isEmployee ?? false);
   const [notes, setNotes] = useState(person?.notes ?? '');
   // a new person can be placed in an account straight away
@@ -183,8 +189,8 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
   const dup = full ? db.people.find((p) => p.id !== person?.id && personName(p).toLowerCase() === full.toLowerCase()) : undefined;
 
   const save = () => {
-    if (!full) return;
-    const next = buildPerson({ firstName, lastName, email, phone, address, notes, isEmployee }, person);
+    if (!full || (person?.teamMemberId && !admin)) return;
+    const next = buildPerson({ firstName, lastName, email, phone, address, notes, isEmployee, employeeTitle, teamMemberId }, person);
     update((d) => putPerson(d, next, !person && accountId ? { accountId, title } : undefined));
     onSaved?.(next.id);
     onClose();
@@ -192,6 +198,7 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
 
   return (
     <Modal title={person ? 'Edit Person' : 'New Person'} onClose={onClose}>
+      {person?.teamMemberId && !admin && <p role="alert">Only admins can edit linked team profiles.</p>}
       <div className="field-row">
         <Field label="First name">
           <input value={firstName} onChange={(e) => setFirst(e.target.value)} autoFocus />
@@ -203,7 +210,7 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
       {dup && <p className="form-note small">There's already a person called {personName(dup)}. If this is the same person, open their record instead of adding a second one.</p>}
       <div className="field-row">
         <Field label="Email">
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input type="email" disabled={isEmployee && !!teamMemberId} value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field label="Phone">
           <input value={phone} onChange={(e) => setPhone(e.target.value)} />
@@ -213,8 +220,25 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
         <input value={address} onChange={(e) => setAddress(e.target.value)} />
       </Field>
       <label className="check">
-        <input type="checkbox" checked={isEmployee} onChange={(e) => setIsEmployee(e.target.checked)} /> Employee of our company
+        <input type="checkbox" checked={isEmployee} onChange={(e) => { setIsEmployee(e.target.checked); if (!e.target.checked) setTeamMemberId(''); }} /> Employee of our company
       </label>
+      {isEmployee && <>
+        <Field label="Job title"><input value={employeeTitle} onChange={e => setEmployeeTitle(e.target.value)} /></Field>
+        <Field label="Team profile">
+          <select disabled={!admin} value={teamMemberId} onChange={e => {
+            const member = matches.find(t => t.id === e.target.value);
+            setTeamMemberId(e.target.value);
+            if (member) {
+              if (!employeeTitle) setEmployeeTitle(member.title ?? '');
+              if (!phone) setPhone(member.phone ?? '');
+            }
+          }}>
+            <option value="">No connection</option>
+            {matches.map(t => <option key={t.id} value={t.id}>{t.name} · {t.email}</option>)}
+          </select>
+        </Field>
+        <p className="form-note small">{teamMemberId ? 'Saving updates the name, phone and title on both profiles. Disconnect to change email.' : 'Use a matching work email to connect an existing teammate. No invitation is sent.'}</p>
+      </>}
       {!person && (
         <div className="field-row">
           <div className="field">
@@ -232,9 +256,9 @@ export function PersonForm({ person, presetAccountId, onClose, onSaved }: { pers
       <Actions
         onClose={onClose}
         onSave={save}
-        canSave={!!full}
+        canSave={!!full && (!person?.teamMemberId || admin)}
         onDelete={
-          person
+          person && (!person.teamMemberId || admin)
             ? () => {
                 if (!confirm(`Delete ${personName(person)}? They'll be removed from their accounts and jobs.`)) return;
                 update((d) => removeParty(d, person.id));

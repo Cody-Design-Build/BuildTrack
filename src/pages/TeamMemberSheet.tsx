@@ -19,6 +19,7 @@ export interface TeamMemberSheetProps {
 
 export function TeamMemberSheet({ member, onClose }: TeamMemberSheetProps) {
   const { db, update } = useStore();
+  const linked = member && db.people.some(p => p.teamMemberId === member.id);
   const [name, setName] = useState(member?.name ?? '');
   const [email, setEmail] = useState(member?.email ?? '');
   const [title, setTitle] = useState(member?.title ?? '');
@@ -35,7 +36,7 @@ export function TeamMemberSheet({ member, onClose }: TeamMemberSheetProps) {
   };
 
   const handleDelete =
-    member && db.team.length > 1
+    member && !linked && db.team.length > 1
       ? () => {
           if (!confirm(`Remove ${member.name} from the team?`)) return;
           update((d) => ({
@@ -52,7 +53,7 @@ export function TeamMemberSheet({ member, onClose }: TeamMemberSheetProps) {
         <SheetHeader className="shrink-0 border-b border-border bg-card px-5 py-4 pr-12">
           <SheetTitle>{member ? 'Edit teammate' : 'Add teammate'}</SheetTitle>
           <SheetDescription>
-            Internal staff profile used across tasks, schedules, and email.
+            {linked ? 'Changes also update the employee contact. Disconnect in Contacts before changing email or removing this teammate.' : 'Internal staff profile used across tasks, schedules, and email.'}
           </SheetDescription>
         </SheetHeader>
 
@@ -68,6 +69,7 @@ export function TeamMemberSheet({ member, onClose }: TeamMemberSheetProps) {
 
           <Field label="Email">
             <input
+              disabled={linked}
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}

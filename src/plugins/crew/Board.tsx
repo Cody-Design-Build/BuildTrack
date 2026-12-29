@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { contactHref } from '../../urls';
 import { PageEvidence } from '../../components/PageEvidence';
 import { useState } from 'react';
 import { CalendarPlus, ChevronLeft, ChevronRight, ClipboardCheck, Plus } from 'lucide-react';
@@ -308,7 +310,8 @@ export default function Board(props: CrewProps) {
             <tbody>
               {[...groups].map(([key, { label, rows, filter }]) => (
                 <tr key={key}>
-                  <th scope="row">{label}</th>
+                  <th scope="row">{!byJob && db.people.some(p => p.id === key)
+                    ? <Link className="hover:underline" to={contactHref('person', key)}>{label}</Link> : label}</th>
                   {days.map((day) => {
                     const cell = rows
                       .filter((e) => e.day === day)

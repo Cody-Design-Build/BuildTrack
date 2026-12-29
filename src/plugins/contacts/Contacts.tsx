@@ -72,7 +72,7 @@ export default function Contacts() {
     .filter((p) => {
       if (!needle) return true;
       const orgs = (L.accountsOf.get(p.id) ?? []).map((m) => `${L.account.get(m.accountId)?.name} ${m.title}`).join(' ');
-      return [personName(p), p.email, p.phone, orgs, p.isEmployee ? 'Employee' : ''].join(' ').toLowerCase().includes(needle);
+      return [personName(p), p.email, p.phone, p.isEmployee ? p.employeeTitle : null, orgs, p.isEmployee ? 'Employee' : ''].join(' ').toLowerCase().includes(needle);
     })
     .sort((a, b) => personName(a).localeCompare(personName(b)));
 
@@ -200,6 +200,7 @@ export default function Contacts() {
                           <div className="flex flex-wrap items-center gap-2">
                             <PartyLink id={p.id} size={28} />
                             {p.isEmployee && <RoleBadge role="Employee" />}
+                            {p.isEmployee && p.employeeTitle && <span className="text-muted-foreground">{p.employeeTitle}</span>}
                           </div>
                         </TableCell>
                         <TableCell className="max-w-72">

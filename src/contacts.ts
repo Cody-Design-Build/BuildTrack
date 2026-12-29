@@ -194,6 +194,8 @@ export function buildPerson(f: PersonFields, person?: Person): Person {
   return {
     id: person?.id ?? uid('p'),
     isEmployee: f.isEmployee ?? person?.isEmployee ?? false,
+    employeeTitle: (f.employeeTitle ?? person?.employeeTitle)?.trim() || undefined,
+    teamMemberId: (f.teamMemberId ?? person?.teamMemberId) || undefined,
     firstName,
     lastName,
     email: (f.email ?? '').trim(),
@@ -212,6 +214,21 @@ export const newPerson = (name: string, extra: Partial<Person> = {}): Person => 
  * straight away (with their title there); they're its main contact if it has nobody yet.
  */
 export function putPerson(d: Db, p: Person, join?: { accountId: string; title?: string }): Db {
+  if (!p.isEmployee || !p.teamMemberId) {
+    if (p.teamMemberId !== undefined) p = { ...p, teamMemberId: undefined };
+  } else {
+    const member = d.team.find(t => t.id === p.teamMemberId);
+    if (!member?.email || member.email.trim().toLowerCase() !== p.email.trim().toLowerCase())
+      throw Error('The employee and teammate need the same work email.');
+    if (d.people.some(other => other.id !== p.id && other.teamMemberId === member.id))
+      throw Error('That teammate already has an employee profile.');
+    if (d.people.find(other => other.id === p.id)?.teamMemberId !== member.id) {
+      p = { ...p, phone: p.phone || member.phone || '', employeeTitle: p.employeeTitle || member.title };
+    }
+    const name = [p.firstName,p.lastName].filter(Boolean).join(' ').trim();
+    const updated = buildTeamMember({ name, phone: p.phone, title: p.employeeTitle ?? '' }, member);
+    d = { ...d, team: d.team.map(t => t.id === member.id ? updated : t) };
+  }
   const isNew = !d.people.some((x) => x.id === p.id);
   const people = isNew ? [...d.people, p] : d.people.map((x) => (x.id === p.id ? p : x));
   if (!isNew || !join?.accountId) return { ...d, people };
@@ -265,12 +282,23 @@ export function whyNotTeamMember(db: Db, f: Pick<TeamMemberFields, 'name' | 'ema
 }
 
 /** Adds the team member, or saves them over the one with their id. */
-export const putTeamMember = (d: Db, member: TeamMember): Db => ({
+export function putTeamMember(d: Db, member: TeamMember): Db {
+  const employee = d.people.find(p => p.teamMemberId === member.id);
+  if (employee) {
+    if (employee.email.trim().toLowerCase() !== member.email?.trim().toLowerCase())
+      throw Error('Disconnect the employee before changing the sign-in email.');
+    const name = [employee.firstName, employee.lastName].filter(Boolean).join(' ');
+    const fields = member.name === name ? {} : splitName(member.name);
+    d = { ...d, people: d.people.map(p => p.id === employee.id
+      ? { ...p, ...fields, employeeTitle: member.title, phone: member.phone ?? '' } : p) };
+  }
+  return {
   ...d,
   team: d.team.some((t) => t.id === member.id)
     ? d.team.map((t) => (t.id === member.id ? member : t))
     : [...d.team, member],
-});
+  };
+}
 
 /** A team member for an account signing in for the first time, if the team doesn't have one. */
 export function withTeamMember(db: Db, account: { email: string; name: string } | null): Db {

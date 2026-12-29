@@ -50,3 +50,22 @@ assert.equal(raised.snapshots[ids[0]], 3000);
 const voided = applySample(raised, { type: 'void', batchId: 'b' });
 assert.equal(voided.entries.find((e) => e.id === ids[0])?.status, 'submitted');
 assert.equal(voided.snapshots[ids[0]], undefined);
+
+import { buildPerson, buildTeamMember, putPerson, putTeamMember } from '../src/contacts';
+import { seed } from '../src/seed';
+{
+  const member = buildTeamMember({name:'Alex',email:'Alex@example.com'});
+  const person = buildPerson({firstName:'Alex',lastName:'Case',email:'alex@example.com',isEmployee:true,phone:'555',employeeTitle:'Lead',teamMemberId:member.id});
+  const db = {...seed(), team:[member],people:[]};
+  const saved = putPerson(db,person);
+  assert.equal(saved.team[0].title,'Lead');
+  assert.equal(saved.team[0].name,'Alex Case');
+  assert.equal(saved.team[0].email,member.email);
+  const edited = putTeamMember(saved,{...saved.team[0],title:'Foreman',phone:'123'});
+  assert.equal(edited.people[0].employeeTitle,'Foreman');
+  assert.equal(edited.people[0].phone,'123');
+  assert.throws(()=>putPerson(saved,{...person,id:'another'}));
+  assert.throws(()=>putPerson(saved,{...person,email:'different@example.com'}));
+  assert.equal(putPerson(saved,{...person,isEmployee:false}).people[0].teamMemberId,undefined);
+  assert.equal(putPerson(db,{...person,teamMemberId:undefined}).team[0].title,undefined);
+}
