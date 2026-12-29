@@ -159,7 +159,11 @@ export function PdfControls({ status, server, busy, disabled, onDownload }: {
 }) {
   return (
     <section className="card">
-      {status && <div className="card-head flex-wrap gap-2 [&_button[aria-haspopup=menu]]:px-3 [&_button[aria-haspopup=menu]]:py-1.5 [&_button[aria-haspopup=menu]]:text-sm">
+      {status && <div className="card-head flex-wrap gap-2 py-2
+        [&_button[aria-haspopup=menu]]:h-7 [&_button[aria-haspopup=menu]]:rounded-md
+        [&_button[aria-haspopup=menu]]:bg-transparent! [&_button[aria-haspopup=menu]]:text-foreground!
+        [&_button[aria-haspopup=menu]]:hover:bg-muted! [&_button[aria-haspopup=menu]]:hover:ring-0
+        [&_button[aria-haspopup=menu]]:focus-visible:ring-1 [&_button[aria-haspopup=menu]]:ring-offset-0">
         <h2>Status</h2>{status}
       </div>}
       <div className="card-body">
