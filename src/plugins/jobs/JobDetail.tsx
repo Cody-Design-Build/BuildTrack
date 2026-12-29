@@ -1,7 +1,7 @@
 import { PageEvidence } from '../../components/PageEvidence';
 import { useState, type ComponentType } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
-import { Archive, Calendar, MapPin, Pencil, Plus, RotateCcw } from 'lucide-react';
+import { Archive, Pencil, Plus, RotateCcw } from 'lucide-react';
 import { Modal, Page, PageHeader } from '../../components/Layout';
 import { Field, JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
@@ -17,7 +17,7 @@ import { type JobLink, type Job } from '../../data';
 import { buildJob, isJobClosed, putJob } from '../../jobs';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobCosts } from '../../core/costing';
-import { JobStatusSelect } from './JobStatusSelect';
+import { StatusDot } from '../../components/Status';
 import { costEntries, jobProgress, usePlugins, useSlot } from '../registry';
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
@@ -77,6 +77,7 @@ function useJobTabs() {
 function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   const { db } = useStore();
   const L = useLookups();
+  const [editing, setEditing] = useState(false);
   const [editingLink, setEditingLink] = useState<JobLink | 'new' | null>(null);
   // customers first, then everyone else; accounts before people within a role
   const order = (r: string) => (r === 'Customer' ? 0 : 1);
@@ -99,50 +100,53 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {showMoneyStrip && (
-        <div className="b-summary">
-          <Stat label="Contract" value={money(contract)} sub="Approved proposals & COs" to={billingTo} />
-          <Stat label="Invoiced" value={money(b.billed)} bar={{ pct: pctOf(b.billed, contract), color: 'var(--info)' }} sub={contract ? `${Math.round(pctOf(b.billed, contract))}% of contract` : 'Not billed yet'} to={billingTo} />
-          <Stat
-            label="Received"
-            value={money(b.received)}
-            bar={{ pct: pctOf(b.received, b.billed), color: 'var(--success)' }}
-            tone={b.overdue > 0 ? 'bad' : undefined}
-            sub={b.overdue > 0 ? `${money(b.overdue)} overdue` : b.outstanding > 0 ? `${money(b.outstanding)} outstanding` : 'Nothing outstanding'}
-            to={billingTo}
-          />
-          <Stat
-            label="Projected cost"
-            value={money(c.projected)}
-            tone={c.variance < 0 ? 'bad' : undefined}
-            sub={c.budget ? (c.variance >= 0 ? `${money(c.variance)} under budget` : `${money(-c.variance)} over budget`) : `${money(c.actual)} actual to date`}
-            to={costsTo}
-          />
-          <Stat
-            label="Profit"
-            value={money(profit)}
-            tone={profit < 0 ? 'bad' : undefined}
-            sub={contract ? `${pct(margin)} margin` : 'No signed contract yet'}
-            to={costsTo}
-          />
-        </div>
-      )}
+      <div className={showMoneyStrip ? 'job-overview' : undefined}>
+        <section className="card flex flex-col">
+          <div className="card-head"><h2>Job details</h2></div>
+          {editing ? (
+            <JobForm presentation="inline" job={job} onClose={() => setEditing(false)} />
+          ) : (
+            <div className="flex flex-1 flex-col justify-between gap-4 p-4">
+              <dl className="job-fields">
+                <div><dt>Job name</dt><dd>{job.name}</dd></div>
+                <div><dt>Customer</dt><dd>{L.customerName(job.id) || '—'}</dd></div>
+                <div><dt>Job site address</dt><dd>{job.address || '—'}</dd></div>
+                <div><dt>Status</dt><dd className="flex items-center gap-2"><StatusDot status={job.status} />{job.status}</dd></div>
+                <div><dt>Contract total</dt><dd>{money(job.total)}</dd></div>
+                <div><dt>Start</dt><dd>{job.start ? fmtDate(job.start) : '—'}</dd></div>
+                <div><dt>Finish</dt><dd>{job.end ? fmtDate(job.end) : '—'}</dd></div>
+              </dl>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">Progress · {progress}%</span>
+                <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button>
+              </div>
+            </div>
+          )}
+        </section>
+        {showMoneyStrip && (
+          <section className="card self-start">
+            <div className="card-head"><h2>Financial summary</h2></div>
+            <div className="divide-y px-4 py-1 text-sm">
+              {[
+                { label: 'Contract', value: contract, to: billingTo },
+                { label: 'Invoiced', value: b.billed, to: billingTo },
+                { label: 'Received', value: b.received, to: billingTo },
+                { label: 'Projected cost', value: c.projected, to: costsTo, warn: c.variance < 0 },
+                { label: 'Profit', value: profit, to: costsTo, warn: profit < 0 },
+              ].map(({ label, value, to, warn }) => {
+                const row = <><span className="text-muted-foreground">{label}</span><strong className={warn ? 'text-destructive' : undefined}>{money(value)}</strong></>;
+                const style = 'flex justify-between gap-2 py-2.5 tabular-nums';
+                return to ? <Link key={label} className={style + ' hover:underline'} to={to}>{row}</Link>
+                  : <div key={label} className={style}>{row}</div>;
+              })}
+              {b.overdue > 0 && <div className="py-2 text-xs text-destructive">{money(b.overdue)} overdue</div>}
+              {contract > 0 && <div className="py-2 text-xs text-muted-foreground">{pct(margin)} margin</div>}
+            </div>
+          </section>
+        )}
+      </div>
 
       <div className="detail-grid">
-        <section className="card">
-          <div className="card-head"><h2>Job</h2></div>
-          <div className="card-body info-list">
-            <div>
-              <span className="muted j-lbl">Status</span>
-              <JobStatusSelect job={job} />
-            </div>
-            <div><MapPin size={14} /> {job.address || <span className="muted">No address</span>}</div>
-            <div><Calendar size={14} /> {job.start} → {job.end}</div>
-            <div><span className="muted j-lbl">Progress</span><span className="bar-track"><span className="bar-fill" style={{ width: `${progress}%`, background: 'var(--info)' }} /></span> {progress}%</div>
-            <div><span className="muted j-lbl">Contract</span> {contract ? money(contract) : <span className="muted">Not signed yet</span>}</div>
-          </div>
-        </section>
-
         <section className="card">
           <div className="card-head">
             <h2>People on this job ({links.length})</h2>
@@ -226,7 +230,6 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const { update } = useStore();
   const L = useLookups();
   const nav = useNavigate();
-  const [editing, setEditing] = useState(false);
   const [closing, setClosing] = useState(false);
   const actions = useSlot('jobActions');
   const tabs = useJobTabs();
@@ -271,13 +274,11 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
                 <Archive size={14} /> Close Job
               </button>
             )}
-            <button type="button" className="btn" onClick={() => setEditing(true)}><Pencil size={14} /> Edit Job</button>
           </>
         }
       />
       <div className="j-bar">
         <SmartBack fallback={{ to: '/jobs', label: 'All jobs' }} />
-        <JobStatusSelect job={job} />
         {closed && (
           <Badge variant="secondary" className="text-xs font-medium text-muted-foreground">
             Closed
@@ -316,7 +317,6 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
       <div className="detail">
         {tab.component ? <tab.component job={job} /> : <Overview job={job} go={go} />}
       </div>
-      {editing && <JobForm job={job} onClose={() => setEditing(false)} />}
       {closing && <CloseJobDialog job={job} onClose={() => setClosing(false)} />}
     </div>
   );

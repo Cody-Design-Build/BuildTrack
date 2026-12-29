@@ -2497,6 +2497,26 @@ a.list-row:hover .grow {
   border-bottom: 0;
 }
 
+.job-page > .page-header .ph-actions-wide { display: none; }
+.job-page > .page-header .ph-menu { display: inline-flex !important; }
+.job-overview, .job-fields {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.job-overview { grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); }
+.job-fields > :first-child, .job-fields > .row-end, .job-fields > .form-warn { grid-column: 1 / -1; }
+div.job-fields { padding: 16px; }
+div.job-fields > .field-row { display: contents; }
+.job-fields dt { color: var(--muted-foreground); font-size: 12px; margin-bottom: 4px; }
+.job-fields dd { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  .job-overview { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  .job-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
 .j-bar {
   display: flex;
   flex-wrap: wrap;

@@ -67,7 +67,7 @@ export function JobForm({
   defaultStatus?: JobStatus;
   presetName?: string;
   presetCustomerId?: string;
-  presentation?: 'modal' | 'sheet';
+  presentation?: 'modal' | 'sheet' | 'inline';
   onSaved?: (id: string) => void;
 }) {
   const { db, update } = useStore();
@@ -94,8 +94,8 @@ export function JobForm({
     onClose();
   };
 
-  return (
-    <Modal title={job ? 'Edit Job' : 'New Job'} onClose={onClose} presentation={presentation}>
+  const fields = (
+    <>
       <Field label="Job name">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 12 Main St - Kitchen" autoFocus />
       </Field>
@@ -154,6 +154,15 @@ export function JobForm({
             : undefined
         }
       />
+    </>
+  );
+
+  if (presentation === 'inline') {
+    return <div className="job-fields">{fields}</div>;
+  }
+  return (
+    <Modal title={job ? 'Edit Job' : 'New Job'} onClose={onClose} presentation={presentation}>
+      {fields}
     </Modal>
   );
 }
