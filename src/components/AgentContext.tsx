@@ -41,7 +41,7 @@ export function Attachments({files, change, inputRef, reveal}: {reveal?: () => v
     {files.map(({file,page}, i) => <div key={i} className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-2 text-sm">
       <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
       {page !== undefined && <label className="flex items-center gap-1">Page
-        <input type="number" required min={1} max={9999} className="w-16 rounded border bg-background p-1" value={page || ''}
+        <input type="number" required min={1} max={9999} className="w-16 rounded-md border bg-background p-1" value={page || ''}
           onChange={e => change(files.map((item,j) => i === j ? {file, page: Number(e.target.value)} : item))}/>
       </label>}
       <button type="button" aria-label={'Remove ' + file.name} onClick={() => {change(files.filter((_,j) => j !== i)); setError('');}}><X className="size-4"/></button>
@@ -124,7 +124,7 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
     </span>)}
     {open && <div className="w-full space-y-2 text-sm">
       <p>Codex can read linked jobs and change orders. Mention a job by name to link it automatically.</p>
-      <input className="w-full rounded border bg-background p-2" placeholder="Search jobs, change orders and contacts" value={query} onChange={e => setQuery(e.target.value)}/>
+      <input className="w-full rounded-md border bg-background p-2" placeholder="Search jobs, change orders and contacts" value={query} onChange={e => setQuery(e.target.value)}/>
       <div className="max-h-44 overflow-y-auto">{records.filter(r => r.name.toLowerCase().includes(query.toLowerCase())).map(r =>
         <label key={r.id} className="flex gap-2 p-2 [overflow-wrap:anywhere] hover:bg-muted">
           <input type="checkbox" checked={ids.includes(r.id)} disabled={pending || !!error || (ids.length >= 20 && !ids.includes(r.id))} onChange={() => void toggle(r.id)}/>
@@ -138,13 +138,13 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
     }}>
       <h4>Private decision draft · {decision}</h4>
       {['Decision','Decided by','Date','Source','Evidence'].map(label=><label key={label}>{label}
-        <input required pattern=".*\S.*" className="block w-full rounded border p-2" type={label==='Date'?'date':'text'} name={label}/></label>)}
+        <input required pattern=".*\S.*" className="block w-full rounded-md border p-2" type={label==='Date'?'date':'text'} name={label}/></label>)}
       <button className="btn">Review draft</button>
       <button type="button" className="btn" onClick={()=>decide(undefined)}>Cancel</button>
     </form>}
     {review !== undefined && <div className="w-full space-y-2">
       <label>Review and edit before inserting
-        <textarea aria-label="Job brief" className="h-44 w-full rounded border bg-background p-2" value={review} onChange={e => setReview(e.target.value)}/>
+        <textarea aria-label="Job brief" className="h-44 w-full rounded-md border bg-background p-2" value={review} onChange={e => setReview(e.target.value)}/>
       </label>
       <button type="button" className="btn" onClick={() => setReview(undefined)}>Cancel</button>
       <button type="button" className="btn primary" disabled={!review.trim()} onClick={() => {insert(review); setReview(undefined);}}>Insert into draft</button>

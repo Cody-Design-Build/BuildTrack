@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
 import { cloud } from '../cloud';
@@ -367,6 +367,23 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
   const settingsOpen = view==='Session settings' && (compact || panel);
   const last = w.current?.messages.slice(-1)[0];
+  const history = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  useLayoutEffect(() => {
+    followLatest.current = true;
+  }, [w.selected]);
+  useLayoutEffect(() => {
+    const node = history.current;
+    if (!compact || !node) return;
+    const follow = () => {
+      if (followLatest.current) node.scrollTop = node.scrollHeight;
+    };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    return () => observer.disconnect();
+  }, [compact, ready, w.selected, w.current?.messages.length]);
   const [connections, setConnections] = useState<{message: typeof last; open: boolean}>();
   const showConnections = connections && connections.message?.text === last?.text ? connections.open :
     last?.role === 'assistant' && last.text.includes('/settings?section=connections');
@@ -381,7 +398,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
     <div className="space-y-3 py-3">
       {compact && <Link className="block underline" to="/agent">Open full workspace</Link>}
       {hostedAgent && <label className="block font-medium">Permissions
-        <select aria-label="Permissions" className="mt-1 block w-full rounded border bg-background p-2" disabled={w.busy || w.current?.running}
+        <select aria-label="Permissions" className="mt-1 block w-full rounded-md border bg-background p-2" disabled={w.busy || w.current?.running}
           value={w.permission} onChange={e=>w.changePermission(e.target.value)}>
           <option value="automatic">Automatic</option><option value="ask">Ask first</option><option value="read-only">Read only</option>
         </select>
@@ -414,10 +431,10 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
     </fieldset>
   </div>;
   const canSend = ready && validPages && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.reconnecting && !w.current?.running;
-  return <div data-agent-ui className="flex min-w-0 items-start">
+  return <div data-agent-ui className={compact ? 'flex h-full min-w-0' : 'flex min-w-0 items-start'}>
   <div className="min-w-0 flex-1">
   {!compact && header}
-  <section className={"mx-auto flex min-w-0 w-full max-w-3xl flex-col gap-5 "+(compact?"text-sm":"p-6")}>
+  <section className={"mx-auto flex min-w-0 w-full max-w-3xl flex-col "+(compact?"h-full gap-[var(--row-pad-y)]":"gap-5 p-6")}>
     <h1 className="sr-only">Agent</h1>
     {hostedAgent && !account && (failed || (!pending && device)) ? <>
       {failed ? <><p role="alert">Couldn’t open Agent. Check your access or try again.</p>
@@ -437,13 +454,19 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       {failed && <p role="alert">Couldn’t change accounts. Try again.</p>}
     </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
 
+      <div ref={history} className={compact ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'contents'}
+        onScroll={e=>{
+          const node=e.currentTarget;
+          followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight < 32;
+        }}>
+      <div className={compact ? 'flex min-h-full flex-col gap-[var(--section-gap)]' : 'contents'}>
       {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
         {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
           <button className="btn" key={item.id} disabled={w.busy} onClick={()=>w.start(item,[item.prompt,item.review&&'Review: '+item.review,item.completion&&'Done when: '+item.completion].filter(Boolean).join('\n'))}>{item.title}</button>)}
       </div>}
-      <div className="flex min-h-[35vh] flex-col gap-5">
+      <div className={compact ? 'flex flex-1 flex-col gap-[var(--section-gap)]' : 'flex min-h-[35vh] flex-col gap-5'}>
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
-        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-4 break-words' : 'whitespace-pre-wrap break-words'}>{m.skill&&<small className="block">{m.skill}</small>}{m.text}
+        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'whitespace-pre-wrap break-words'}>{m.skill&&<small className="block">{m.skill}</small>}{m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
           <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
@@ -455,7 +478,9 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
       </div>
 
-      <div className={'sticky '+(compact?'bottom-0':'bottom-16 sm:bottom-4')}
+      </div>
+      </div>
+      <div className={compact ? 'relative shrink-0' : 'sticky bottom-16 sm:bottom-4'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
         {compact && ready && <div className="bg-background py-1">
           <Popover open={switching} onOpenChange={open=>{
@@ -480,33 +505,34 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             </PopoverContent>
           </Popover>
         </div>}
-        {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[55dvh] overflow-auto rounded-lg border bg-background p-3 shadow-lg" hidden={!settingsOpen}>{settings}</div>}
-      <form className="flex flex-wrap items-center gap-1 rounded-xl border bg-background p-2" onSubmit={e => {
+        {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
+      <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
         e.preventDefault();
         if (!canSend) return;
         if (compact) setView('Files');
+        followLatest.current = true;
         void w.send(compact ? currentPage(pathname, evidence) : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
-        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
+        <textarea rows={1} maxLength={32000} className="min-w-0 w-full resize-none field-sizing-content min-h-[calc(2lh+1rem)] max-h-[min(10lh,30dvh)] overflow-y-auto overscroll-contain bg-transparent p-2 outline-none" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
           onKeyDown={e=>{
             if(window.matchMedia('(max-width: 740px)').matches || e.key!=='Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
             e.preventDefault();
             if(canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
           }}/>
         {ready && <button type="button" aria-label="Add attachment" title="Add attachment" disabled={w.busy}
-          className="grid size-8 place-items-center rounded-md hover:bg-muted" onClick={()=>fileInput.current?.click()}><Plus className="size-4"/></button>}
+          className="grid size-[var(--control-h-sm)] place-items-center rounded-md hover:bg-muted" onClick={()=>fileInput.current?.click()}><Plus className="size-4"/></button>}
         {ready && <button type="button" title="Session settings" aria-label="Open session settings"
           aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
-          className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
           busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
           propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
         {!!w.files.length && <button type="button" className="text-xs text-muted-foreground underline" onClick={revealAttachments}>{w.files.length} file{w.files.length===1?'':'s'} attached</button>}
-        <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-8 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
+        <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-[var(--control-h-sm)] place-items-center rounded-md bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
       </form>
       </div>
     </>}

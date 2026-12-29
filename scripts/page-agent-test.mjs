@@ -13,6 +13,52 @@ try {
   await p.getByText('Ask Agent about this record').click();
   await p.getByText('Open field').click();
   const panel = p.locator('#page-agent');
+  const input = panel.getByLabel('Message', {exact:true});
+  await input.waitFor();
+  const measure = () => input.evaluate(node => {
+    const form = node.form;
+    const panel = node.closest('aside');
+    return {
+      gap: panel.getBoundingClientRect().bottom - form.getBoundingClientRect().bottom,
+      height: node.clientHeight, scroll: node.scrollHeight,
+      padding: parseFloat(getComputedStyle(form).paddingTop),
+      font: getComputedStyle(node).fontFamily,
+      shadow: getComputedStyle(form).boxShadow,
+      radius: getComputedStyle(form).borderRadius,
+      send: getComputedStyle(form.querySelector('[type=submit]')).borderRadius,
+    };
+  });
+  await p.evaluate(()=>document.documentElement.style.setProperty('--radius','0px'));
+  const initial = await measure();
+  assert.ok(initial.gap >= 0 && initial.gap < 24, JSON.stringify(initial));
+  assert.equal(initial.radius,'0px');
+  assert.equal(initial.send,'0px');
+  await input.fill('line\n'.repeat(4));
+  const growing = await measure();
+  assert.ok(growing.height > initial.height, JSON.stringify({initial,growing}));
+  await input.fill('line\n'.repeat(50));
+  const capped = await measure();
+  assert.ok(capped.scroll > capped.height && capped.height <= 270);
+  assert.equal(capped.gap,initial.gap);
+  await input.fill('');
+  assert.equal((await measure()).height,initial.height);
+  await p.evaluate(()=>document.documentElement.style.setProperty('--radius','12px'));
+  assert.equal((await measure()).radius,'12px');
+  await p.setViewportSize({width:390,height:740});
+  await p.evaluate(()=>{
+    const root=document.documentElement;
+    root.dataset.density='compact';
+    root.dataset.surface='flat';
+    root.style.setProperty('--app-font','monospace');
+  });
+  await input.fill('wrapped words '.repeat(100));
+  const phone = await measure();
+  assert.ok(phone.gap >= 0 && phone.gap < 24 && phone.scroll > phone.height, JSON.stringify(phone));
+  assert.equal(phone.shadow,'none');
+  assert.match(phone.font,/monospace/);
+  await p.evaluate(()=>document.documentElement.dataset.density='spacious');
+  assert.ok((await measure()).padding > phone.padding);
+  await p.setViewportSize({width:1400,height:900});
   const send = async () => {
     await panel.getByLabel('Message', { exact: true }).fill('What page is this?');
     await panel.getByRole('button', { name: 'Send', exact: true }).click();

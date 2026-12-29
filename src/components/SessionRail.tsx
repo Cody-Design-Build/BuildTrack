@@ -92,7 +92,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
                   </small>
                 </>}
               </button>
-              {!picker && !collapsed && !s.running && <button className="right-1 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+              {!picker && !collapsed && !s.running && <button className="right-1 rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}
                 onClick={()=>void save(s.id,{settled:!s.settled})}><Action className="size-4"/></button>}
             </div>;
@@ -115,8 +115,8 @@ export function SessionSettings({session, save, draft, change}: { session?:Sessi
       setSaved(true);
     }}>
       <label className="block font-semibold">Instructions for this session<textarea name="instructions" rows={4} maxLength={2000} defaultValue={session?.instructions ?? draft}
-        placeholder="For example, use the homeowner’s terminology and flag open decisions." className="mt-2 font-normal w-full rounded border bg-background p-2"/></label>
-      {session && <label className="block">Session title<input name="title" required maxLength={120} defaultValue={session.title} className="mt-1 w-full rounded border bg-background p-2"/></label>}
+        placeholder="For example, use the homeowner’s terminology and flag open decisions." className="mt-2 font-normal w-full rounded-md border bg-background p-2"/></label>
+      {session && <label className="block">Session title<input name="title" required maxLength={120} defaultValue={session.title} className="mt-1 w-full rounded-md border bg-background p-2"/></label>}
       <div className="flex flex-wrap items-center gap-3">
         {session && <><label><input name="pin" type="checkbox" defaultChecked={session.pinned}/> Pin</label>
           <button type="button" className="btn" disabled={session.running} onClick={()=>void save(session.id,{settled:!session.settled})}>{session.settled?'Reopen':'Settle'}</button></>}

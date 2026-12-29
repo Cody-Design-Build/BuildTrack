@@ -192,7 +192,7 @@ export function AgentWorkflows({
             {running.inputs?.map((label, i) => (
               <label key={i}>
                 {label}
-                <input className="block w-full rounded border p-2" name={String(i)} maxLength={500} />
+                <input className="block w-full rounded-md border p-2" name={String(i)} maxLength={500} />
               </label>
             ))}
             <button className="btn primary" disabled={blocked}>
@@ -206,7 +206,7 @@ export function AgentWorkflows({
                 {k}
                 <textarea
                   rows={k === 'prompt' ? 6 : 1}
-                  className="block w-full rounded border p-2 normal-case"
+                  className="block w-full rounded-md border p-2 normal-case"
                   value={editing[k] || ''}
                   onChange={(e) => edit({ ...editing, [k]: e.target.value })}
                 />
@@ -215,7 +215,7 @@ export function AgentWorkflows({
             <label>
               Inputs, one per line
               <textarea
-                className="block w-full rounded border p-2"
+                className="block w-full rounded-md border p-2"
                 value={editing.inputs?.join('\n') || ''}
                 onChange={(e) => edit({ ...editing, inputs: e.target.value ? e.target.value.split('\n') : [] })}
               />
@@ -314,7 +314,7 @@ export function AgentWorkflows({
               placeholder="Find a workflow"
               value={query}
               onChange={(e) => search(e.target.value)}
-              className="rounded border p-2"
+              className="rounded-md border p-2"
             />
             {[...personal.filter((w) => w.favorite), ...personal.filter((w) => !w.favorite), ...workflows]
               .filter((w) =>
