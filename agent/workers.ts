@@ -15,6 +15,12 @@ import { fileURLToPath } from "node:url";
 import { loadCatalog } from "./catalog.ts";
 
 const app = fileURLToPath(new URL(".", import.meta.url));
+export function workerSandboxPath() {
+  return process.env.BUILDTRACK_UBUNTU === "1"
+    ? "/opt/buildtrack-agent/bin/bwrap"
+    : "/usr/bin/bwrap";
+}
+
 function sandbox(home: string, run: string, offline: boolean) {
   const ubuntu = process.env.BUILDTRACK_UBUNTU === "1";
   const flags = [
@@ -214,7 +220,7 @@ function launch(
   });
   gate.listen(join(run, "gate"));
   const child = spawn(
-    process.env.BUILDTRACK_UBUNTU === "1" ? "/opt/buildtrack-agent/bin/bwrap" : "/usr/bin/bwrap",
+    workerSandboxPath(),
     sandbox(home, run, offline),
     {
       env: {},
