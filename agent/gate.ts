@@ -1,4 +1,4 @@
-import { get, type IncomingMessage } from "node:http";
+import { request as send, type IncomingMessage } from "node:http";
 
 // Workers can ask only their own supervisor, while the browser request is active.
 export function fromGateway(req: IncomingMessage, path: string) {
@@ -14,12 +14,19 @@ export async function priceLine(args: unknown) {
   return (await readGate(path, 20000)).toString();
 }
 
-function readGate(path: string, timeout: number) {
+export async function readConnection(args: unknown) {
+  return (
+    await readGate("/connection-read", 90000, JSON.stringify(args))
+  ).toString();
+}
+
+function readGate(path: string, timeout: number, body?: string) {
   return new Promise<Buffer>((resolve, reject) => {
-    const request = get(
+    const request = send(
       {
         socketPath: "/run/cdb/gate",
         agent: false,
+        method: body ? "POST" : "GET",
         path,
       },
       (res) => {
@@ -35,5 +42,6 @@ function readGate(path: string, timeout: number) {
     );
     request.setTimeout(timeout, () => request.destroy(Error("Timeout")));
     request.on("error", reject);
+    request.end(body);
   });
 }

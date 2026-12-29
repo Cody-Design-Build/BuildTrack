@@ -1,0 +1,423 @@
+{
+  "accept_reasonable_salary": {
+    "hash": "db4dfb1691f8a43f4d1076e1fd05954b233f724bda8990953c7cb770e6c07f52",
+    "mode": "blocked",
+    "fields": []
+  },
+  "calculate_rd_tax_credit": {
+    "hash": "a9adc81be04169e5d1632f4e7d3ce4add1a1e714b1412eb084f27ee1026c8914",
+    "mode": "blocked",
+    "fields": []
+  },
+  "check_business_name_availability": {
+    "hash": "632948fec9d542dc6ed2ce94e80ef267cbc457bd5c0461b860ae797a1ff7ab22",
+    "mode": "blocked",
+    "fields": []
+  },
+  "check_ein_status": {
+    "hash": "157eb67b89523e18d73b9ac20b468d64b84a78233c25f8fecbb0524f2ca13e0b",
+    "mode": "blocked",
+    "fields": []
+  },
+  "check_plaid_connection_status": {
+    "hash": "e0e7c3532a3664abb100ac904dd1257c832dedc318d773cb8db05d786153c353",
+    "mode": "blocked",
+    "fields": []
+  },
+  "check_rd_credit_qualification": {
+    "hash": "80dd734ddff735ee91b98100fea3393b2251e55ab6e487e78acc12c02fb1a2d8",
+    "mode": "blocked",
+    "fields": []
+  },
+  "connect_bank_via_plaid": {
+    "hash": "bb1d5f3e4a9f87aed7268ea3607ceb67f21f985c66e22b4beff79648cba1fdf5",
+    "mode": "blocked",
+    "fields": []
+  },
+  "create_company": {
+    "hash": "ae289442591b300592f9b68c157bce1b071278c39de8f6ce93dc66a146e8640f",
+    "mode": "blocked",
+    "fields": []
+  },
+  "create_reports": {
+    "hash": "448001646fb9956ab40fcc6da7dfa57c358edafa46e2cc44b315737037375936",
+    "mode": "blocked",
+    "fields": []
+  },
+  "file_ein": {
+    "hash": "9e77a419b9c461b6d7b4cea4d1413afb8930dde954ea0bb6e4dad5dcac8c4e96",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_account_status": {
+    "hash": "585a20c41febab229d5fc6014fc886a6c1557134d2cfac925ebe9c187a47b1fd",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_company": {
+    "hash": "5932285c510434edfd2e49dc247d83ab8306eb8588980cd297b512d9862a85e3",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_company_onboarding_package": {
+    "hash": "a2bb084fa0359117b98b91230bc34bae95d564f1fcc435d0d722c9e892285f26",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_company_onboarding_status": {
+    "hash": "19213f163fc9868ada217ea0b02d948a9dc7cd14113cc8c03fd10d53daab2b27",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_compensation": {
+    "hash": "99579dacc95e4bf3a63ce31a641996a8efba4a7da674d963f0283f09bc152870",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_contractor_payment_draft": {
+    "hash": "d2b3e00a9edf58465a4c83924c00244e3fcf3a355fe9e55b87899729da91ddbe",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_contractor_payment_groups": {
+    "hash": "cecdec2170d4474e4fc9b3878ac4edc0ebd367349f9c6f39068d43accddca5d0",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_contractor_payments": {
+    "hash": "b7a02d1e46b6eec2a8b845fbc1ac7e1661cdd14f2577d2c1e90d344644f9eb59",
+    "mode": "read",
+    "fields": [
+      "contractor_payment_uuid",
+      "start_date",
+      "end_date",
+      "contractor_uuid",
+      "group_by_date",
+      "page",
+      "per"
+    ]
+  },
+  "get_contractors": {
+    "hash": "6a867aa696a799d3a2fb170246ea3a49df0db1bd46edd7b6c13a2b382e89fb68",
+    "mode": "read",
+    "fields": [
+      "contractor_uuid",
+      "search_term",
+      "sort_by",
+      "onboarded",
+      "onboarded_active",
+      "terminated",
+      "terminated_today",
+      "page",
+      "per"
+    ]
+  },
+  "get_departments": {
+    "hash": "ee406b0e3c8de52827761259dd0b1450c2e654f107bbd6a4aa93d97fc11e3806",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_employee": {
+    "hash": "aaf265036b55527d8f95c1ab7af6575751ad0411b9a6334bbd58b6a8bf6db91a",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_employee_earnings_summary": {
+    "hash": "419ad41a63a8215b5ac5fd214daaeeabd8c44fc83bf1545c3c3616446d035637",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_employee_home_addresses": {
+    "hash": "c86b531192b51c962d0ae34ea966c98ceef26151d86fafaf235df4cf08fdcd95",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_employee_rehire": {
+    "hash": "4bcea9e0639d888b54b0eb37a4b34a5df1a7e68601a479437db0d076894d7e23",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_employee_work_addresses": {
+    "hash": "357ab00e8546c5af0e10ac1b454ac35391c942fe803fc0e20f3fda4c62b18cac",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_health_insurance_quotes": {
+    "hash": "cf49951092bfda9c60eeb34804fc1324e43ecc1866f1498e76cbdc2eaae5c8df",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_invoices": {
+    "hash": "d365a29ac42725ad0959e8f5e63dc4ab6cd65a29d42112a75b45a2a8d9199bf1",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_job": {
+    "hash": "ce740e8bc15519f8174519abc62fe54aa265ac7cce69e89bb28818ded056b41a",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_locations": {
+    "hash": "31e94e5cbe923c46122d3e56370d06c68393ef0c03da463c8282dd0f571c0896",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_multi_company_payrolls": {
+    "hash": "de122107bb1e30609f32da5318083e08db177137fe10e3f455942b0201260489",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_onboarding_answer": {
+    "hash": "c7aa57fdd59c8200b32821719e8d49fcd850b06b5df261d1c7bf6b594fabaec4",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_pay_schedules": {
+    "hash": "3ddef1bc442b0eabe06c716f9f692a993d2e11eca66eac77e545c39c77b39525",
+    "mode": "read",
+    "fields": [
+      "pay_schedule_uuid",
+      "page",
+      "per"
+    ]
+  },
+  "get_payroll": {
+    "hash": "af90b74712e836ff738dcd2c1a3ecad1c9a68db5e243f91f69d5f198ccd98d11",
+    "mode": "read",
+    "fields": [
+      "payroll_uuid",
+      "employee_compensations_page",
+      "employee_compensations_per"
+    ]
+  },
+  "get_reports": {
+    "hash": "41179645f7222a44fb3421e32cb1e3775e080ee2a9e59150641295e3ce32030d",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_smb_jobs_report": {
+    "hash": "2328ec3828a8781c1d0a2050bc56dbec94cf81827b797bab5b631319047fcf35",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_smb_pay_metrics": {
+    "hash": "6722c94c2d55966568b0ee44c58ad203f43da5d84ca8112f2905482b8e62899d",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_ss4_business_categories": {
+    "hash": "baaa1c98c7edaf4e6b968bf25a2848a393066fef795edd98083a076f621f933b",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_tasks": {
+    "hash": "a779f69ebc7707e33ff8f7c14deea82a8236c833eac492edac6a531a628c2624",
+    "mode": "blocked",
+    "fields": []
+  },
+  "get_time_off_balances": {
+    "hash": "829ae73e206450522ae07193fe04c01f85e18362dbcc03b0b7776b07a790d46a",
+    "mode": "read",
+    "fields": [
+      "employee_uuids",
+      "policy_uuids"
+    ]
+  },
+  "get_time_off_requests": {
+    "hash": "e87c5fdc931428cd5494f63e14e0490d452b9e4eb0f5c1c953ea80c369b13897",
+    "mode": "read",
+    "fields": [
+      "time_off_request_uuid",
+      "status",
+      "start_date",
+      "end_date",
+      "employee_uuids",
+      "sort_order",
+      "page",
+      "per"
+    ]
+  },
+  "get_time_sheet": {
+    "hash": "a7f507dfe324975ad53c5dbed05aba28f0dcabbb369093f28747866748df91c9",
+    "mode": "read",
+    "fields": [
+      "time_sheet_uuid"
+    ]
+  },
+  "get_token_info": {
+    "hash": "6c85a79de3ec9c4fa00c33a19ea52cc926b1e16662d95371da53c1779e812af5",
+    "mode": "internal",
+    "fields": []
+  },
+  "list_custom_fields_schema": {
+    "hash": "f71b5f12ea1d971f1a90359a8acce2396b33d1d68a8dcadc1a521565d86ea4c7",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_earning_types": {
+    "hash": "53707c79c146b9918276936541fbb0d9aae47e7f892504afbc95feb2f6a8386a",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_employee_custom_fields": {
+    "hash": "8b01e3fc1547a0df62a154a3546475928d69a855ab4390c773887e9e13bd1ec3",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_employee_employment_history": {
+    "hash": "6b6630b69638ccae183ac336319b47cec894886e461d54e9d123ab3d8eb58bd4",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_employee_jobs": {
+    "hash": "91959cad86e27fbb7e847e7a8b4135c86cc9dac6f863701e4ca216a615aba96b",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_employee_terminations": {
+    "hash": "e9bd077330d3816ec2b1b6d4b2f37943174d68dd55814844d076e473fcbe69a9",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_employees": {
+    "hash": "91f1fdc07a5e0a38cb9ab939a753ad8d1cf54e219651d602bbbf9742311a0b82",
+    "mode": "read",
+    "fields": [
+      "search_term",
+      "onboarded",
+      "terminated",
+      "terminated_today",
+      "onboarded_active",
+      "location_uuid",
+      "payroll_uuid",
+      "sort_by",
+      "uuids",
+      "page",
+      "per"
+    ]
+  },
+  "list_job_compensations": {
+    "hash": "74f94745a833ac72f7ab03a0683b0aa40353bb9bc192477a9120ec36b27552a1",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_pay_periods": {
+    "hash": "5d17c47fce9e58e19e48c4db8d399372ab3c4d9b9281be6aa6d840b253c991f4",
+    "mode": "read",
+    "fields": [
+      "start_date",
+      "end_date",
+      "payroll_types"
+    ]
+  },
+  "list_pay_schedule_assignments": {
+    "hash": "863bfd513ca5a3b37f9b6bb66ad930e6a7277d02de3135a10e9915215ed4bd64",
+    "mode": "blocked",
+    "fields": []
+  },
+  "list_payroll_blockers": {
+    "hash": "2c2e30852bbf696ea672a51f68c52991cfd4e874e098cc96b437987c24c25277",
+    "mode": "read",
+    "fields": [
+      "payroll_uuid"
+    ]
+  },
+  "list_payrolls": {
+    "hash": "4a44c29d0ba3b0beaf50fc409bbc60a8939d4ff784868327e4447bfc14cd7d2a",
+    "mode": "read",
+    "fields": [
+      "processing_statuses",
+      "payroll_types",
+      "start_date",
+      "end_date",
+      "date_filter_by",
+      "sort_by",
+      "sort_order",
+      "page",
+      "per"
+    ]
+  },
+  "list_time_records": {
+    "hash": "6c9cfbe26473e648bd01670c9f1e7713c96e914dcd9a28cac32724c14463de75",
+    "mode": "read",
+    "fields": [
+      "start_date",
+      "end_date"
+    ]
+  },
+  "manage_business_insurance_application": {
+    "hash": "a4009eb022bc92833074921df1048a6921ee7bd3faa7cad5819d22f4b6903894",
+    "mode": "blocked",
+    "fields": []
+  },
+  "manage_company_members": {
+    "hash": "3dc3a9c6fcf964bcc9ea2f23a00ef31e3925c05df98c8b13701783bebfba66e4",
+    "mode": "blocked",
+    "fields": []
+  },
+  "open_secure_session": {
+    "hash": "6a60174f44d468c6769d3cab64fdd42dac2777ae57338ed3ea00a951c6ffe4e9",
+    "mode": "blocked",
+    "fields": []
+  },
+  "pay_contractors": {
+    "hash": "d99d0a432394ecc68284771012958d84aa6ac9e0d33965be953bcccbc6d9f4ef",
+    "mode": "blocked",
+    "fields": []
+  },
+  "pay_ein_filing": {
+    "hash": "ffe7fccd3edd521d3d6094bc7883cf954842384ef50731e3c3e6271cc4e845d7",
+    "mode": "blocked",
+    "fields": []
+  },
+  "pay_formation_order": {
+    "hash": "aa53b9d907154295e0e581f65eebf399a73f4621b6cd40c1ba401e1f8d49d27b",
+    "mode": "blocked",
+    "fields": []
+  },
+  "record_time": {
+    "hash": "e9046bdcf238b51ef741b448e4b3d88fbc7c249bfa7bdfebfb014b23ca75d24c",
+    "mode": "blocked",
+    "fields": []
+  },
+  "resend_password_setup_email": {
+    "hash": "d6f0eda0a0407207fe9edf73aaf3ce387128b9a60d89fe271cf025634f66c09d",
+    "mode": "blocked",
+    "fields": []
+  },
+  "save_company_onboarding_answer": {
+    "hash": "7aa490b0984146f423afa49557a57d438c5afa7c68d7b27f728a6abccbcde6c2",
+    "mode": "blocked",
+    "fields": []
+  },
+  "save_reasonable_salary_estimate": {
+    "hash": "4c81f677d0fccd35a2355cc6ac3610c01c495ec94926fd6ae9f2f5e9ab6dabed",
+    "mode": "blocked",
+    "fields": []
+  },
+  "search_business_info": {
+    "hash": "3d16f8c43ea226031a7b74a396f0371e4e35de9bdf10a8c18791af25290ef5de",
+    "mode": "blocked",
+    "fields": []
+  },
+  "search_workers_comp_class": {
+    "hash": "658dc533f529ea98c24deab935ad742c8e9b2d6ebd1614648c5bf28b45f0efb0",
+    "mode": "blocked",
+    "fields": []
+  },
+  "submit_feedback": {
+    "hash": "ff3829b65107c0d1f3a7bd4e76bc764ba0d3cc554f58607879b565c5bbc62e3f",
+    "mode": "blocked",
+    "fields": []
+  },
+  "update_compensation": {
+    "hash": "e851c124e99839d4836c01260208f175b7cee0d3532712a7505f03285110dcd7",
+    "mode": "blocked",
+    "fields": []
+  },
+  "update_payroll": {
+    "hash": "a2a827935a1d1acb89afb4f771e2930b4ea55eff8298a0efdb5ddf6fcdba8134",
+    "mode": "blocked",
+    "fields": []
+  }
+}

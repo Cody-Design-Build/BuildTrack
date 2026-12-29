@@ -1,7 +1,8 @@
+import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Building2, Database, Hash, Palette, PanelLeft, Users } from 'lucide-react';
+import { Bot, Plug, Building2, Database, Hash, Palette, PanelLeft, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -23,6 +24,7 @@ import type { SettingsPage } from '../plugins/sdk';
 const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
+  { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'navigation', label: 'Navigation', icon: PanelLeft, order: 32, component: NavigationSettings },
   { id: 'cost-codes', label: 'Cost codes', icon: Hash, order: 40, component: CostCodesSettings },
@@ -33,7 +35,7 @@ const PAGES: SettingsPage[] = [
 export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const extra = useSlot('settingsPages');
-  const pages = useMemo(() => [...PAGES, ...extra].sort((a, b) => a.order - b.order), [extra]);
+  const pages = useMemo(() => [...PAGES, ...extra].filter(page => page.id !== 'connections' || import.meta.env.VITE_CONNECTIONS === '1').sort((a, b) => a.order - b.order), [extra]);
   const sectionId = params.get('section');
   const page = pages.find((s) => s.id === sectionId) ?? PAGES[0];
   const Page = page.component;

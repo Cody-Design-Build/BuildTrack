@@ -16,3 +16,7 @@ Keep settings in the service manager and private data outside the checkout. The 
 - BUILDTRACK_TEAM_FILES optionally selects an absolute, read-only shared mount. Without it the file picker cannot read team files. Keep uploads, SQLite files, personal credentials, logs and backups in protected installation storage. Never copy them into a source release.
 
 A source update does not migrate a database, deploy a worker or grant file access. Preserve the old service and its configuration until the new installation passes authenticated checks.
+
+## Optional personal connections
+
+Set BUILDTRACK_CONNECTIONS=1 only after deploying the [connector service](../connectors/README.md) on the trusted app origin. The hosted supervisor supplies a session for each read. Local and offline workers have no connector tools.

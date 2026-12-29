@@ -1,3 +1,4 @@
+import { connectionRead } from "./connections.ts";
 import { httpsOrigin } from "./installation.ts";
 import { stageArchive } from "./staging.ts";
 import { definition } from "./personal.ts";
@@ -62,6 +63,9 @@ const pool = cloud
         return cloud.active(id);
       },
       library!.snapshot,
+      process.env.BUILDTRACK_CONNECTIONS === "1"
+        ? (id, input) => connectionRead(appOrigin, id, cloud.credential, input)
+        : undefined,
     )
   : workers(root, offline, accounts!.active);
 const standaloneCookie = cloud ? "__Host-cdbWorkspace" : "cdbTeam" + port;

@@ -19,3 +19,5 @@ for (const invalid of ['http://localhost', 'https://name@example.test', '//examp
 }
 assert.equal(companyReturn('https://example.test/?workspace=1&code=used').redirectTo, 'https://example.test/?workspace=1');
 console.log('PASS company provider, callback cleanup, agent consent and trusted workspace origins');
+
+assert.equal(companyReturn('https://example.test/settings?section=connections#connection_state=sample&connection_code=sample').callback, false);
