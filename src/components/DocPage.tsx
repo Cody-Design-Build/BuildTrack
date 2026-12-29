@@ -116,7 +116,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       bar={
         <div className="j-bar flex-wrap">
           <SmartBack fallback={back} />
-          {status}
+          {(view !== 'document' || !Workspace) && status}
           <span className="grow" />
           <Segmented label="View" options={views} value={view} onChange={onView} />
         </div>
@@ -140,7 +140,7 @@ export function DocPage<V extends string>({ crumb, title, docTitle, actions, rec
       {children}
       {view === 'document' && (
         Workspace ? (
-          <Workspace collection={record.collection} id={record.id} documentOptions={documentOptions} paper={paper} />
+          <Workspace status={status} collection={record.collection} id={record.id} documentOptions={documentOptions} paper={paper} />
         ) : (
           <div className="isolate">
             {documentOptions}

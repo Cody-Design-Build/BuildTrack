@@ -3,17 +3,14 @@
 // PDF, Print, and inline Packet customization in one unified interface so the header doesn't
 // duplicate those controls. On other tabs, production shows a single "PDF / Customize" button that
 // jumps straight to the Document workspace; local mode keeps "Print / PDF" for instant browser print.
-import { useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { useDocumentOnPage, usePrintDocument } from '../../components/DocPage';
 import { useStoreOf } from '../../store';
 import { cloud, currentCompany, savedOrWhyNot } from '../../cloud';
-import { documentOf, documentRefs } from '../../core/documents/kinds';
+import { documentOf } from '../../core/documents/kinds';
 import { askPdf, PdfFailure, type PdfAsk } from '../../documents/pdf-client';
 import type { PdfReply } from '../../agent/sdk';
-import { sendable } from '../../core/documents/sent';
 import { documentKinds, usePlugins } from '../registry';
-import { SentBar, type Offer } from './SentBar';
 import type { DocumentsDb } from './types';
 
 /** Development against the fake database (`vite --mode pdf`), only in the dev server. */
@@ -63,7 +60,6 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
   const kinds = documentKinds(plugins);
   const print = usePrintDocument();
   const onPage = useDocumentOnPage();
-  const [offer, setOffer] = useState<Offer>();
   const found = documentOf(db, kinds, collection, id);
   if (!found || !print || !onPage) return null;
 
@@ -79,19 +75,9 @@ export function DownloadPdf({ collection, id }: { collection: string; id: string
     );
   }
 
-  const printDoc = () => {
-    print();
-    if (!sendable(found.kind)) return;
-    const doc = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === id);
-    if (doc) setOffer({ doc });
-  };
-
   return (
-    <>
-      <button type="button" className="btn" onClick={printDoc}>
-        <Printer size={14} /> Print / PDF
-      </button>
-      {offer && <SentBar key={offer.doc.id} offer={offer} bundle={onPage.bundle} onClose={() => setOffer(undefined)} />}
-    </>
+    <button type="button" className="btn" onClick={print}>
+      <Printer size={14} /> Print / PDF
+    </button>
   );
 }

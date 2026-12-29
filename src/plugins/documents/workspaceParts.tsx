@@ -3,7 +3,7 @@
 // views visually identical and DRY without pulling micromark (src/documents/pages.ts) into the
 // eager app bundle.
 import { useRef, useState, type ReactNode } from 'react';
-import { FilePlus2, Loader2, Upload } from 'lucide-react';
+import { Download, Printer, FilePlus2, Loader2, Upload } from 'lucide-react';
 import { Modal } from '../../components/Layout';
 import { Field } from '../../components/Page';
 import { isLinked, type StoredFile } from '../../data';
@@ -154,6 +154,24 @@ export function recipientCandidates(L: Lookups, jobId: string, selectedIds: stri
 }
 
 /** Display options card for the left column (e.g. Customer sees, Show quantities / qty / unit). */
+export function PdfControls({ status, server, busy, disabled, onDownload }: {
+  status?: ReactNode; server: boolean; busy: boolean; disabled?: boolean; onDownload: () => void;
+}) {
+  return (
+    <section className="card">
+      {status && <div className="card-head flex-wrap gap-2 [&_button[aria-haspopup=menu]]:px-3 [&_button[aria-haspopup=menu]]:py-1.5 [&_button[aria-haspopup=menu]]:text-sm">
+        <h2>Status</h2>{status}
+      </div>}
+      <div className="card-body">
+        <button type="button" className="btn primary w-full justify-center" disabled={busy || disabled} onClick={onDownload}>
+          {server ? <Download size={15} /> : <Printer size={15} />}
+          {busy ? 'Preparing PDF…' : server ? 'Download PDF' : 'Print / PDF'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function DisplayOptionsCard({ children }: { children: ReactNode }) {
   return (
     <section className="card">
@@ -252,61 +270,64 @@ export function PartsAddControls({
 
   return (
     <div className="grid gap-2.5">
-      <Field label="Add from job or templates">
-        <select value="" onChange={(e) => onAddOption(e.target.value)} disabled={disabled || !bundleReady || !options.length}>
-          <option value="">{options.length ? 'Choose a part to add…' : 'Nothing more to add'}</option>
-          {options.map((g) => (
-            <optgroup key={g.group} label={g.group}>
-              {g.items.map((item) => (
-                <option key={item.key} value={item.key}>{item.label}</option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </Field>
-
-      <input
-        ref={fileUploadInput}
-        type="file"
-        accept=".pdf,image/*"
-        multiple
-        className="hidden"
-        onChange={(e) => void handleUpload(e.target.files)}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="btn"
-          disabled={disabled || uploadingFiles}
-          onClick={() => fileUploadInput.current?.click()}
-        >
-          {uploadingFiles ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-          {uploadingFiles ? 'Uploading…' : 'Upload PDF / image…'}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={disabled}
-          onClick={onOpenWrittenPage}
-        >
-          <FilePlus2 size={14} /> + Add written page
-        </button>
-        {attachmentSources.map(({ id, label, component: Offer }) => (
-          <Offer key={id} jobId={jobId} buttonLabel={`Add from ${label}`} onPick={onAddFiles} />
-        ))}
-      </div>
-      {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
-
       {layouts.length > 0 && (
-        <Field label="Start from a layout">
-          <select value="" disabled={disabled} onChange={(e) => onStartFromLayout(e.target.value)}>
+        <Field label="Use a layout">
+          <select value="" disabled={disabled} onChange={e => onStartFromLayout(e.target.value)}>
             <option value="">Choose a layout…</option>
-            {layouts.map((l) => (
-              <option key={l.name} value={l.name}>{l.label}</option>
-            ))}
+            {layouts.map(l => <option key={l.name} value={l.name}>{l.label}</option>)}
           </select>
         </Field>
       )}
+      <details className="rounded-md border">
+        <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Add a part</summary>
+        <div className="grid gap-2.5 px-3 pb-3">
+          <Field label="From this job or templates">
+            <select value="" onChange={(e) => onAddOption(e.target.value)} disabled={disabled || !bundleReady || !options.length}>
+              <option value="">{options.length ? 'Choose a document, page or file…' : 'Nothing more to add'}</option>
+              {options.map((g) => (
+                <optgroup key={g.group} label={g.group}>
+                  {g.items.map((item) => (
+                    <option key={item.key} value={item.key}>{item.label}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Field>
+
+          <input
+            ref={fileUploadInput}
+            type="file"
+            accept=".pdf,image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleUpload(e.target.files)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn"
+              disabled={disabled || uploadingFiles}
+              onClick={() => fileUploadInput.current?.click()}
+            >
+              {uploadingFiles ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+              {uploadingFiles ? 'Uploading…' : 'Upload PDF or image'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={disabled}
+              onClick={onOpenWrittenPage}
+            >
+              <FilePlus2 size={14} /> Write a page
+            </button>
+            {attachmentSources.map(({ id, label, component: Offer }) => (
+              <Offer key={id} jobId={jobId} buttonLabel={`Add from ${label}`} onPick={onAddFiles} />
+            ))}
+          </div>
+        </div>
+      </details>
+      {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
+
     </div>
   );
 }

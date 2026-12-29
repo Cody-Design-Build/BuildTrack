@@ -56,7 +56,6 @@ import { fmtDate, meOf, partyName, plural, uid } from '../../model';
 import { documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
 import { bundleLayouts, hasConstructionAgreement, layoutsFor, type PartSpec } from '../../core/documents/package';
-import { sendable } from '../../core/documents/sent';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import {
   aboutRef,
@@ -89,6 +88,7 @@ import { PACKAGE_STATUS_COLOR } from './PackageList';
 import {
   buildPartOptions,
   DisplayOptionsCard,
+  PdfControls,
   PartsAddControls,
   recipientCandidates,
   RecipientsCard,
@@ -117,6 +117,7 @@ export default function PackagePage() {
 }
 
 export interface EmbeddedPackageOptions {
+  status?: ReactNode;
   documentOptions?: ReactNode;
   onReset: () => void;
   onSent: (pkgId: string) => void;
@@ -253,10 +254,6 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   };
 
   const candidates = recipientCandidates(L, pkg.jobId, pkg.to, about);
-  const canSendEmbedded = sentDocuments(db, ctx, pkg).some((d) => {
-    const k = kinds.find((x) => x.id === d.kind);
-    return !!k && sendable(k);
-  });
   const warnings = drawn ? [...drawn.warnings, ...drawn.parts.flatMap((p) => p.warnings.map((w) => (w.startsWith(`${p.name}:`) ? w : `${p.name}: ${w}`)))] : [];
 
   const onDrop = (e: DragEvent, to: number) => {
@@ -281,18 +278,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <section className="card">
-              <div className="card-body flex flex-wrap items-center gap-2">
-                <button type="button" className="btn btn-sm primary" disabled={busy || !bundle} onClick={downloadPdf}>
-                  {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
-                </button>
-                {canSendEmbedded && (
-                  <button type="button" className="btn btn-sm" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}>
-                    <Send size={14} /> Mark as sent
-                  </button>
-                )}
-              </div>
-            </section>
+            <PdfControls status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length} onDownload={downloadPdf} />
           )}
 
           {embedded && !pkg.sent && embedded.documentOptions && <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>}
@@ -310,18 +296,18 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
           {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} about={about} />}
 
-          <RecipientsCard
+          {!embedded && <RecipientsCard
             parties={candidates.parties}
             rolesOf={candidates.rolesOf}
             selected={pkg.to}
             disabled={!!locked || busy}
             onToggle={toggleRecipient}
-          />
+          />}
 
           <section className="card">
             <div className="card-head"><h2>Parts</h2><span className="text-xs text-muted-foreground">{parts.length}</span></div>
             <div className="card-body flex flex-col gap-3">
-              {parts.length === 0 && <p className="text-sm text-muted-foreground">No parts yet. Add the job&apos;s documents, pages, files, or write a custom page below{layouts.length ? ', or start from a layout' : ''}.</p>}
+              {parts.length === 0 && <p className="text-sm text-muted-foreground">Add a part to start your PDF.</p>}
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
                 {parts.map((p, i) => {
                   const shown = drawn?.parts.find((x) => x.record.id === p.id);
@@ -399,7 +385,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                     disabled={busy || !!whyNotDeletePackage(db, pkg.id)}
                     onClick={resetToDocumentOnly}
                   >
-                    <RotateCcw size={14} /> Reset to document only
+                    <RotateCcw size={14} /> Use document only
                   </button>
                 </div>
               )}
