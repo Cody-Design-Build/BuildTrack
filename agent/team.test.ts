@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
+import { workerSandboxPath } from "./workers.ts";
 
 test(
   "Employee workspaces keep drafts and files private across two devices, sign-out, revocation and restart",
@@ -206,7 +207,7 @@ test(
       "\0",
     );
     assert(
-      command.includes("/usr/bin/bwrap") &&
+      command[0] === workerSandboxPath() &&
         command.some((arg) => arg.startsWith(join(root, "employees") + "/")),
     );
     process.kill(pid, "SIGKILL");
