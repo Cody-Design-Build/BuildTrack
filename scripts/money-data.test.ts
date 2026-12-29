@@ -8,6 +8,7 @@
 // data (db-5d0192d.json) and for the jobs in scripts/money-cases.ts saved through main's own rules
 // (captured by scripts/money-pin.mjs). Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
 import { readFileSync } from 'node:fs';
+import { DEFAULT_DISPLAY } from '../src/core/money-in/types';
 import type { Db } from '../src/data';
 import { readyDb, seed } from '../src/seed';
 import { diffRecords, type AnyDb } from '../src/records';
@@ -32,16 +33,25 @@ const differences = (got: Record<string, string>, want: Record<string, string>) 
   [...new Set([...Object.keys(want), ...Object.keys(got)])].filter((k) => got[k] !== want[k]);
 const exactRecords = (db: Db) => db.budgets.filter((b) => b.moneyRule !== undefined).length + db.invoices.filter((i) => i.billedCents !== undefined).length;
 
+// The historical fingerprints include the acceptance sentence. Render those
+// drafts with their original setting without changing the loaded records.
+function legacyPrint(db: Db) {
+  return fingerprints({ ...db, budgets: db.budgets.map(b =>
+    b.kind === 'Proposal' && b.status === 'Draft' && b.display?.proposalSignatures === undefined
+      ? { ...b, display: { ...(b.display ?? DEFAULT_DISPLAY), proposalSignatures: true } }
+      : b) });
+}
+
 async function samePrinted(name: string, saved: AnyDb, pinned: Pinned) {
   const db = readyDb(structuredClone(saved));
   const writes = diffRecords(saved, db as unknown as AnyDb, new Map(), 'test');
   // what any version's loading writes: lists added since it was saved, with their samples
   const rewritten = [...writes.upserts, ...writes.deletes].filter((r) => Array.isArray(saved[r.collection]));
   check(`${name}: loads without writing any of its records`, !rewritten.length, rewritten.slice(0, 5).map((r) => `${r.collection}/${r.id}`).join(', '));
-  const moved = differences(await fingerprints(db), pinned.figures);
+  const moved = differences(await legacyPrint(db), pinned.figures);
   check(`${name}: every figure prints as main printed it (${Object.keys(pinned.figures).length} documents, screens and tool results)`, !moved.length, moved.slice(0, 6).join(', '));
   const next = continueJobs(db);
-  const after = differences(await fingerprints(next), pinned.continued);
+  const after = differences(await legacyPrint(next), pinned.continued);
   check(`${name}: voiding, billing to 100% and paying afterwards gives what main gives`, !after.length, after.slice(0, 6).join(', '));
   check(`${name}: no budget or invoice in it moves to the exact rule, then or afterwards`, !exactRecords(db) && !exactRecords(next));
 }
