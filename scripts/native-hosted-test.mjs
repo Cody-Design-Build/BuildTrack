@@ -87,7 +87,7 @@ try {
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
-        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply'}]}]:[]});
+        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply\n\n## Scope\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
@@ -137,6 +137,12 @@ try {
   await permissions.selectOption('automatic');
   await button('Send').click();
   await page.getByText('Test reply').waitFor();
+  await page.getByRole('heading',{name:'Scope'}).waitFor();
+  assert.equal(await page.locator('li strong').textContent(),'Copper');
+  assert.equal(await page.getByRole('link',{name:'Details'}).getAttribute('href'),'/jobs');
+  assert.equal(await page.getByRole('cell',{name:'Gutter'}).count(),1);
+  assert.equal(await page.locator('a[href^="javascript:"],img[src*="example.invalid"]').count(),0);
+  assert.equal(await page.locator('form:has(textarea[aria-label="Message"]) button[title="Switch sessions"]').count(),1);
   await button('Approve once').click();
   await page.getByText('Share visible control labels with Agent?').waitFor();
   await button('Approve once').click();

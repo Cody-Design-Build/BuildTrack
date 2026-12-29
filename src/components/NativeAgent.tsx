@@ -6,7 +6,8 @@ import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
-import { ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
+import { AgentReply } from './AgentReply';
+import { MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -466,10 +467,11 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       </div>}
       <div className={compact ? 'flex flex-1 flex-col gap-[var(--section-gap)]' : 'flex min-h-[35vh] flex-col gap-5'}>
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
-        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'whitespace-pre-wrap break-words'}>{m.skill&&<small className="block">{m.skill}</small>}{m.text}
+        {w.current?.messages.map((m,i) => <div key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
+          {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
-          <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
+          <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</div>)}
         {ready && w.current?.running && w.snapshot?.actions?.filter(a=>a.conversation===w.selected).map(action=>
           <ActionReview owner={account.key} key={action.id} action={action} request={w.tool}/>)}
         {hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && ready && showConnections &&
@@ -482,7 +484,15 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       </div>
       <div className={compact ? 'relative shrink-0' : 'sticky bottom-16 sm:bottom-4'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
-        {compact && ready && <div className="bg-background py-1">
+        {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
+      <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
+        e.preventDefault();
+        if (!canSend) return;
+        if (compact) setView('Files');
+        followLatest.current = true;
+        void w.send(compact ? currentPage(pathname, evidence) : undefined);
+      }}>
+        {compact && ready && <div className="w-full min-w-0 border-b pb-1">
           <Popover open={switching} onOpenChange={open=>{
             if (open) setView('Files');
             setSwitching(open);
@@ -490,7 +500,8 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             <PopoverTrigger asChild>
               <button type="button" disabled={w.busy} title="Switch sessions"
                 aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
-                className="flex max-w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                className="flex max-w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted">
+                <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
                 <span className="truncate">{w.current?.title || 'New session'}</span>
                 {w.current?.settled && <span>· Settled</span>}
                 <ChevronDown className="size-3.5 shrink-0"/>
@@ -505,14 +516,6 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             </PopoverContent>
           </Popover>
         </div>}
-        {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
-      <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
-        e.preventDefault();
-        if (!canSend) return;
-        if (compact) setView('Files');
-        followLatest.current = true;
-        void w.send(compact ? currentPage(pathname, evidence) : undefined);
-      }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
