@@ -12,6 +12,7 @@ export interface RecordChange {
 export interface CollectionPatch {
   collection: string;
   changes: RecordChange[];
+  order?: { before: string[]; after: string[] };
 }
 
 export interface FieldPatch {
@@ -81,7 +82,13 @@ export function diffDbPatch<T extends object>(prev: T, next: T, label?: string):
 
     if (Array.isArray(a) && Array.isArray(b) && (a.length > 0 || b.length > 0) && isRecordArray(a) && isRecordArray(b)) {
       const changes = diffCollection(a, b);
-      if (changes.length > 0) {
+      // A packet move changes only the order of existing records.
+      if (key === 'packageParts' && !changes.length && a.length === b.length) {
+        const moved = a.map((item, i) => item.id !== b[i].id ? i : -1).filter(i => i >= 0);
+        if (moved.length) collections.push({ collection: key, changes, order: {
+          before: moved.map(i => a[i].id), after: moved.map(i => b[i].id),
+        } });
+      } else if (changes.length > 0) {
         collections.push({ collection: key, changes });
       }
     } else {
@@ -100,13 +107,22 @@ export function diffDbPatch<T extends object>(prev: T, next: T, label?: string):
 export function applyDbPatch<T extends object>(current: T, patch: DbPatch, direction: 'undo' | 'redo'): T {
   const next: Record<string, unknown> = { ...(current as Record<string, unknown>) };
 
-  for (const { collection, changes } of patch.collections) {
+  for (const { collection, changes, order } of patch.collections) {
     const existing = Array.isArray(next[collection]) ? [...(next[collection] as RecordLike[])] : [];
     const byId = new Map<string, number>();
     for (let i = 0; i < existing.length; i++) {
       if (existing[i] && typeof existing[i].id === 'string') {
         byId.set(existing[i].id, i);
       }
+    }
+
+    if (order) {
+      // Reuse current records and leave concurrent additions in their slots.
+      const ids = (direction === 'undo' ? order.before : order.after).filter(id => byId.has(id));
+      const moved = new Set(ids);
+      let index = 0;
+      next[collection] = existing.map(item => moved.has(item.id) ? existing[byId.get(ids[index++])!] : item);
+      continue;
     }
 
     const toDelete = new Set<string>();

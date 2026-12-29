@@ -20,7 +20,7 @@ import { layoutsFor, type PartSpec } from '../../core/documents/package';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import { download, hasPdfServer } from './DownloadPdf';
 import {
-  buildPartOptions,
+  buildPartOptions, ProposalChoice, proposalDefaults, proposalIndex,
   DisplayOptionsCard,
   PartsAddControls,
   PdfControls,
@@ -116,6 +116,7 @@ export function DocumentWorkspace({
   const layouts = bundle ? layoutsFor(bundle, found.kind.id) : [];
   const ref = documentRefs(db, [found.kind], { jobId: found.record.jobId }).find((r) => r.id === id);
 
+  const proposal = found.kind.id === 'proposal';
   const options = buildPartOptions({
     db,
     kinds,
@@ -125,6 +126,7 @@ export function DocumentWorkspace({
     jobId: found.record.jobId,
     attachmentSources,
     allow: (part: PartSpec) => {
+      if (proposal && proposalIndex(part, id) >= 0) return false;
       if ('document' in part && part.document !== 'this' && part.document.kind === found.kind.id && part.document.id === id) {
         return false;
       }
@@ -198,6 +200,19 @@ export function DocumentWorkspace({
       });
   };
 
+  const toggleDefault = (choice: number) => {
+    materializeAnd((d, { customize, addPart, removePart, movePart, partsOf }, ctx, pkgId, at, existing) => {
+      const base = existing ? d : customize(d, ctx, ref!, undefined, pkgId, at);
+      const parts = partsOf(base, pkgId);
+      const present = parts.find(p => proposalIndex(p.part, id) === choice);
+      if (choice === 1) return present ? removePart(base, ctx, present.id) : base;
+      if (present) return base;
+      const partId = uid('pp');
+      const next = addPart(base, ctx, pkgId, proposalDefaults[choice].part, partId);
+      return choice === 0 ? movePart(next, partId, 0) : next;
+    });
+  };
+
   const addOption = (key: string) => {
     const item = options.flatMap((g) => g.items).find((i) => i.key === key);
     if (!item) return;
@@ -250,7 +265,11 @@ export function DocumentWorkspace({
             </div>
             <div className="card-body flex flex-col gap-3">
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
-                <li
+                {proposal ? proposalDefaults.map(({ label }, choice) => (
+                  <li key={label} className="flex items-center rounded-md border px-2 py-1 pl-7">
+                    <ProposalChoice choice={choice} checked={choice === 1} disabled={busy || !bundle} onToggle={() => toggleDefault(choice)} />
+                  </li>
+                )) : <li
                   aria-label={ref?.name ?? found.kind.label}
                   className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-sm"
                 >
@@ -259,7 +278,7 @@ export function DocumentWorkspace({
                     <span className="block truncate font-medium">{ref?.name ?? found.kind.label}</span>
                     <span className="block text-xs text-muted-foreground">Document</span>
                   </span>
-                </li>
+                </li>}
               </ol>
 
               <PartsAddControls
@@ -267,7 +286,7 @@ export function DocumentWorkspace({
                 bundleReady={!!bundle}
                 disabled={busy}
                 options={options}
-                layouts={layouts}
+                layouts={proposal ? layouts.filter(l => l.name !== 'proposal-contract') : layouts}
                 attachmentSources={attachmentSources}
                 onAddOption={addOption}
                 onAddFiles={addFiles}

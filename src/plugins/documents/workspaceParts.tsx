@@ -16,7 +16,7 @@ import type { Layout, PartSpec } from '../../core/documents/package';
 import type { Bundle } from '../../documents/render';
 import { STANDARD_PAGES } from '../../documents/standard/pages';
 import type { AttachmentSource, FileUse } from '../sdk';
-import type { DocumentsDb } from './types';
+import type { DocumentsDb, PackagePart } from './types';
 
 const now = () => new Date().toISOString();
 
@@ -129,6 +129,42 @@ export function buildPartOptions({
   ]
     .map((g) => ({ ...g, items: g.items.filter((i) => allow(i.part)) }))
     .filter((g) => g.items.length > 0);
+}
+
+export const proposalDefaults: { label: string; part: PartSpec }[] = [
+  { label: 'Cover letter', part: { page: 'cover-letter' } },
+  { label: 'Proposal', part: { document: 'this' } },
+  { label: 'Construction agreement', part: { page: 'construction-agreement' } },
+];
+
+export function proposalIndex(part: PartSpec, id: string) {
+  if ('document' in part && (part.document === 'this' || (part.document.kind === 'proposal' && part.document.id === id))) return 1;
+  return proposalDefaults.findIndex(item => 'page' in item.part && 'page' in part && item.part.page === part.page);
+}
+
+// Missing standard parts appear as unchecked choices. Saved records keep their PDF order.
+export function partRows(parts: PackagePart[], proposalId?: string) {
+  const rows: { record?: PackagePart; index: number; choice: number }[] = parts.map((record, index) => ({
+    record, index, choice: proposalId ? proposalIndex(record.part, proposalId) : -1,
+  }));
+  if (proposalId) proposalDefaults.forEach((_, choice) => {
+    if (rows.some(row => row.choice === choice)) return;
+    const before = rows.findIndex(row => row.choice > choice || row.choice === -1);
+    const index = before < 0 ? parts.length : rows[before].index;
+    rows.splice(before < 0 ? rows.length : before, 0, { index, choice });
+  });
+  return rows;
+}
+
+export function ProposalChoice({ choice, checked, disabled, onToggle }: {
+  choice: number; checked: boolean; disabled: boolean; onToggle: () => void;
+}) {
+  return (
+    <label className="flex min-w-0 grow cursor-pointer items-center gap-2 py-1 text-sm">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />
+      <span className={checked ? 'font-medium' : 'text-muted-foreground'}>{proposalDefaults[choice].label}</span>
+    </label>
+  );
 }
 
 /** Who a packet can go to: selected recipients, the document's party, and the job's linked parties. */

@@ -113,5 +113,15 @@ check(
   check(undone.companyName === 'Acme' && redone.companyName === 'Example Builders', 'scalar field undo and redo work cleanly');
 }
 
+{
+  const patch = diffDbPatch({ packageParts: [e1, e2] }, { packageParts: [e2, e1] });
+  const edited = { ...e1, name: 'Updated' };
+  const concurrent = { ...e2, id: 'new' };
+  const undone = applyDbPatch({ packageParts: [e2, concurrent, edited] }, patch!, 'undo');
+  const redone = applyDbPatch(undone, patch!, 'redo');
+  check(undone.packageParts[0] === edited && undone.packageParts[1] === concurrent &&
+    redone.packageParts[2] === edited, 'packet reordering preserves concurrent additions and edits');
+}
+
 console.log(`\nUndo patch tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -86,7 +86,7 @@ import { drawSnapshot, readSnapshot, type DrawnSnapshotPart } from './snapshot';
 import { download, hasPdfServer } from './DownloadPdf';
 import { PACKAGE_STATUS_COLOR } from './PackageList';
 import {
-  buildPartOptions,
+  buildPartOptions, ProposalChoice, proposalDefaults, proposalIndex, partRows,
   DisplayOptionsCard,
   PdfControls,
   PartsAddControls,
@@ -151,6 +151,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const job = db.jobs.find((j) => j.id === pkg.jobId);
   const about = aboutRef(db, kinds, pkg);
   const parts = partsOf(db, pkg.id);
+  const proposalId = embedded && !pkg.sent && about?.kind === 'proposal' ? about.id : undefined;
   const locked = whyNotEditPackage(db, pkg.id);
   const server = hasPdfServer();
   const layout = pkg.layout ? bundleLayouts(bundle)[pkg.layout] : undefined;
@@ -166,7 +167,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     bundle,
     jobId: pkg.jobId,
     attachmentSources,
-    allow: (part: PartSpec) => !whyNotAddPart(db, ctx, pkg.id, part),
+    allow: (part: PartSpec) => (!proposalId || proposalIndex(part, proposalId) < 0) && !whyNotAddPart(db, ctx, pkg.id, part),
   });
 
   const add = (key: string) => {
@@ -184,6 +185,14 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     });
   };
 
+  const include = (choice: number, index: number) => {
+    if (!proposalId) return;
+    const partId = uid('pp');
+    update(d => {
+      if (partsOf(d, pkg.id).some(p => proposalIndex(p.part, proposalId) === choice)) return d;
+      return movePart(addPart(d, ctx, pkg.id, proposalDefaults[choice].part, partId), partId, index);
+    });
+  };
   const move = (partId: string, to: number) => update((d) => movePart(d, partId, to));
   const remove = (partId: string) => update((d) => removePart(d, ctx, partId));
   const startFrom = (name: string) => {
@@ -309,7 +318,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
             <div className="card-body flex flex-col gap-3">
               {parts.length === 0 && <p className="text-sm text-muted-foreground">Add a part to start your PDF.</p>}
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
-                {parts.map((p, i) => {
+                {partRows(parts, proposalId).map(({ record: p, index: i, choice }) => {
+                  if (!p) return (
+                    <li key={proposalDefaults[choice].label} className="flex items-center rounded-md border px-2 py-1 pl-7">
+                      <ProposalChoice choice={choice} checked={false} disabled={busy || !!locked || !bundle} onToggle={() => include(choice, i)} />
+                    </li>
+                  );
                   const shown = drawn?.parts.find((x) => x.record.id === p.id);
                   const name = shown?.name ?? (pkg.sent ? partName(db, ctx, pkg, p.part) : '…');
                   const isTextPart = 'text' in p.part;
@@ -322,43 +336,47 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                       onDragOver={(e) => { if (!locked && !busy) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } }}
                       onDrop={(e) => { if (!locked && !busy) onDrop(e, i); }}
                       onDragEnd={() => setDragging(undefined)}
-                      className={'flex items-start gap-1.5 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
+                      className={'flex items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
                     >
                       {!locked && <GripVertical size={14} className="mt-0.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden />}
-                      <span className="mt-0.5 w-4 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
-                      <span className="min-w-0 grow">
-                        <span className="block truncate font-medium">{name}</span>
-                        <span className="mt-0.5 flex items-center justify-between gap-1.5">
-                          <span className="min-w-0 truncate text-xs text-muted-foreground">
-                            {shown?.type ?? partType(p.part)}
-                            {'file' in p.part && isLinked(p.part.file.fileId) && ` · ${sourceLabel(p.part.file.fileId) ?? 'Dropbox'}`}
-                            {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
-                          </span>
-                          {!locked && (
-                            <span className="flex shrink-0 items-center gap-0.5">
-                              {isTextPart && (
-                                <button
-                                  type="button"
-                                  className="btn icon-only !h-6 !w-6 !min-h-0"
-                                  aria-label={`Edit ${name}`}
-                                  title="Edit written page"
-                                  disabled={busy}
-                                  onClick={() => {
-                                    if ('text' in p.part) {
-                                      setWrittenModal({ partId: p.id, title: p.part.title, text: p.part.text });
-                                    }
-                                  }}
-                                >
-                                  <Pencil size={12} />
-                                </button>
-                              )}
-                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} up`} disabled={busy || i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={12} /></button>
-                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} down`} disabled={busy || i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={12} /></button>
-                              <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Remove ${name}`} disabled={busy} onClick={() => remove(p.id)}><X size={12} /></button>
+                      {choice >= 0 ? (
+                        <ProposalChoice choice={choice} checked disabled={busy || !!locked} onToggle={() => remove(p.id)} />
+                      ) : <>
+                        <span className="mt-0.5 w-4 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>
+                        <span className="min-w-0 grow">
+                          <span className="block truncate font-medium">{name}</span>
+                          <span className="mt-0.5 flex items-center justify-between gap-1.5">
+                            <span className="min-w-0 truncate text-xs text-muted-foreground">
+                              {shown?.type ?? partType(p.part)}
+                              {'file' in p.part && isLinked(p.part.file.fileId) && ` · ${sourceLabel(p.part.file.fileId) ?? 'Dropbox'}`}
+                              {shown && shown.warnings.length > 0 && <span className="ml-1.5 inline-flex items-center gap-1 text-[var(--warning)]"><TriangleAlert size={11} aria-hidden /> {shown.drawn ? 'See warnings' : "Can't be drawn"}</span>}
                             </span>
-                          )}
+                          </span>
                         </span>
-                      </span>
+                      </>}
+                      {!locked && (parts.length > 1 || choice < 0) && (
+                        <span className="flex shrink-0 items-center gap-0.5">
+                          {isTextPart && (
+                            <button
+                              type="button"
+                              className="btn icon-only !h-6 !w-6 !min-h-0"
+                              aria-label={`Edit ${name}`}
+                              title="Edit written page"
+                              disabled={busy}
+                              onClick={() => {
+                                if ('text' in p.part) {
+                                  setWrittenModal({ partId: p.id, title: p.part.title, text: p.part.text });
+                                }
+                              }}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          )}
+                          <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} up`} disabled={busy || i === 0} onClick={() => move(p.id, i - 1)}><ArrowUp size={12} /></button>
+                          <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Move ${name} down`} disabled={busy || i === parts.length - 1} onClick={() => move(p.id, i + 1)}><ArrowDown size={12} /></button>
+                          {choice < 0 && <button type="button" className="btn icon-only !h-6 !w-6 !min-h-0" aria-label={`Remove ${name}`} disabled={busy} onClick={() => remove(p.id)}><X size={12} /></button>}
+                        </span>
+                      )}
                     </li>
                   );
                 })}
@@ -369,7 +387,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                   bundleReady={!!bundle}
                   disabled={busy}
                   options={options}
-                  layouts={layouts}
+                  layouts={proposalId ? layouts.filter(l => l.name !== 'proposal-contract') : layouts}
                   attachmentSources={attachmentSources}
                   onAddOption={add}
                   onAddFiles={addPickedFiles}
@@ -377,7 +395,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                   onStartFromLayout={startFrom}
                 />
               )}
-              {embedded && !pkg.sent && (
+              {embedded && !pkg.sent && (!proposalId || parts.some(p => proposalIndex(p.part, proposalId) < 0)) && (
                 <div className="border-t border-border pt-2.5">
                   <button
                     type="button"
