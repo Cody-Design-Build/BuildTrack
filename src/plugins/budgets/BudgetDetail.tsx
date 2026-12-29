@@ -1,4 +1,4 @@
-import { JobRecordHeader } from '../jobs/JobDetail';
+import { JobRecordHeader } from '../../components/JobNavigation';
 import { SignatureRequest } from './SignatureRequest';
 import { Switch } from '@/components/ui/switch';
 import { useContext, useState } from 'react';

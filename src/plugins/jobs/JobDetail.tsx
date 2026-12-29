@@ -1,14 +1,13 @@
 import { PageEvidence } from '../../components/PageEvidence';
-import { useState, type ComponentType } from 'react';
+import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Archive, Pencil, Plus, RotateCcw } from 'lucide-react';
 import { Modal, Page, PageHeader } from '../../components/Layout';
 import { Field, JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
-import { Breadcrumb, type CrumbItem } from '../../navigation';
+import { JobBreadcrumb, JobSections, useJobTabs } from '../../components/JobNavigation';
 import { jobHref, normalizeJobTab } from '../../urls';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
@@ -18,7 +17,7 @@ import { buildJob, isJobClosed, putJob } from '../../jobs';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobCosts } from '../../core/costing';
 import { StatusDot } from '../../components/Status';
-import { costEntries, jobProgress, usePlugins, useSlot } from '../registry';
+import { costEntries, jobProgress, useSlot } from '../registry';
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
 
@@ -56,71 +55,6 @@ function JobCostsTab({ job }: { job: Job }) {
         <Stat label="Projected profit" value={money(c.profit)} sub={`${pct(c.margin)} margin`} tone={c.profit < 0 ? 'bad' : undefined} />
       </div>
       {sections.map(({ id, component: C }) => <C key={id} job={job} />)}
-    </div>
-  );
-}
-
-/** Built-in Overview, Billing (when any money-in plugin is on), Costs (when any money-out plugin is on), plus plugin tabs. */
-function useJobTabs() {
-  const plugins = usePlugins();
-  const billingSections = useSlot('jobBilling');
-  const costSections = useSlot('jobCosts');
-  const tabs: { id: string; label: string; order: number; component: ComponentType<{ job: Job }> | null }[] = [
-    { id: 'overview', label: 'Overview', order: 0, component: null },
-    ...(billingSections.length ? [{ id: 'billing', label: 'Billing', order: 20, component: JobBillingTab }] : []),
-    ...(costSections.length ? [{ id: 'costs', label: 'Costs', order: 30, component: JobCostsTab }] : []),
-    ...plugins.flatMap((p) => p.jobTabs ?? []),
-  ];
-  return tabs.sort((x, y) => x.order - y.order);
-}
-
-function JobBreadcrumb({ job, trail = [] }: { job: Job; trail?: CrumbItem[] }) {
-  const customer = useLookups().customers(job.id)[0];
-  return <Breadcrumb items={[
-    { label: 'Jobs', to: '/jobs' },
-    ...(customer ? [{ label: customer.name, to: customer.href }] : []),
-    { label: job.name, to: jobHref(job.id) },
-    ...trail,
-  ]} />;
-}
-
-function JobSections({ job, tabs, active, replace = false }: {
-  job: Job;
-  tabs: ReturnType<typeof useJobTabs>;
-  active: string;
-  replace?: boolean;
-}) {
-  return (
-    <nav className="j-tabs" aria-label="Job sections">
-      {tabs.map(({ id, label }) => (
-        <Link key={id} to={jobHref(job.id, id)} replace={replace}
-          aria-current={id === active ? 'location' : undefined}
-          className={'j-tab inline-flex items-center' + (id === active ? ' active' : '')}>
-          {label}
-        </Link>
-      ))}
-    </nav>
-  );
-}
-
-/** Child records keep their own heading and actions under the job navigation. */
-export function JobRecordHeader({ job, section, record }: { job: Job; section: string; record: string }) {
-  const tabs = useJobTabs();
-  return (
-    <div className="print:hidden">
-      <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
-        <div className="min-w-0">
-          <div className="crumb">
-            <JobBreadcrumb job={job} trail={[
-              { label: tabs.find(t => t.id === section)?.label ?? section, to: jobHref(job.id, section) },
-              { label: record },
-            ]} />
-          </div>
-          <Link className="block truncate text-lg font-semibold hover:underline" to={jobHref(job.id)}>{job.name}</Link>
-        </div>
-        {isJobClosed(job) && <Badge variant="secondary">Closed</Badge>}
-      </div>
-      <JobSections job={job} tabs={tabs} active={section} />
     </div>
   );
 }
@@ -286,6 +220,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const tabs = useJobTabs();
   const normalized = normalizeJobTab(tabParam);
   const tab = tabs.find((t) => t.id === normalized) ?? tabs[0];
+  const Tab = tab.id === 'billing' ? JobBillingTab : tab.id === 'costs' ? JobCostsTab : tab.component;
   const go = (t: string) => nav(jobHref(job.id, t), { replace: true });
   const closed = isJobClosed(job);
 
@@ -343,7 +278,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
       )}
       <JobSections job={job} tabs={tabs} active={tab.id} replace />
       <div className="detail">
-        {tab.component ? <tab.component job={job} /> : <Overview job={job} go={go} />}
+        {Tab ? <Tab job={job} /> : <Overview job={job} go={go} />}
       </div>
       {closing && <CloseJobDialog job={job} onClose={() => setClosing(false)} />}
     </div>
