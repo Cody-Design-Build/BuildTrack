@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.token
+*.local
+key
+settings.json
+clients.json
+employees.json
+gusto.json
+.env*

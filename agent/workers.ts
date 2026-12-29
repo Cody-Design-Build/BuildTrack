@@ -102,6 +102,7 @@ function launch(
   records: ReturnType<typeof connector>,
   canReadSkills: () => Promise<boolean>,
   current: () => ReturnType<typeof loadCatalog>,
+  connected?: (id: string, input: unknown) => Promise<string>,
 ) {
   const home = join(root, "employees", id);
   for (const dir of [
@@ -127,6 +128,7 @@ function launch(
     JSON.stringify({
       skills,
       pricing: !!price,
+      connections: !!connected,
       workflows,
       instructions: [...instructions],
       references: [...references],
@@ -148,6 +150,20 @@ function launch(
         if (req.url.length > 1024) throw Error();
         const args = JSON.parse(decodeURIComponent(req.url.slice(7)));
         res.end(JSON.stringify(await price(args, canReadSkills)));
+      } catch {
+        res.writeHead(403).end();
+      }
+      return;
+    }
+    if (connected && req.url === "/connection-read" && req.method === "POST") {
+      try {
+        let body = "";
+        req.setEncoding("utf8");
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 10000) throw Error();
+        }
+        res.end(await connected(id, JSON.parse(body)));
       } catch {
         res.writeHead(403).end();
       }
@@ -335,6 +351,7 @@ export function workers(
     connector(id, offline),
   verifySkills: (id: string) => Promise<boolean> = async (id) => active(id),
   source?: () => ReturnType<typeof loadCatalog>,
+  connected?: (id: string, input: unknown) => Promise<string>,
 ) {
   const pool = new Map<string, ReturnType<typeof launch>>();
   const timer = setInterval(() => {
@@ -358,6 +375,7 @@ export function workers(
           connectorFor(id),
           () => verifySkills(id),
           source ?? (() => initial!),
+          connected,
         );
         pool.set(id, worker);
       }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { priceLine } from "./gate.ts";
+import { priceLine, readConnection } from "./gate.ts";
 import { resolveSession, type SessionRead } from "./session-context.ts";
 import { recordLinks, LinkError } from "./links.ts";
 import { personalWorkflows, WorkflowError } from "./personal.ts";
@@ -79,6 +79,7 @@ const links = recordLinks(db, worker, offline);
 let generation = 0;
 function workerCatalog(version = 0): ReturnType<typeof loadCatalog> & {
   pricing: boolean;
+  connections: boolean;
 } {
   const c = JSON.parse(
     readFileSync(
@@ -96,6 +97,10 @@ function workerCatalog(version = 0): ReturnType<typeof loadCatalog> & {
 }
 const catalog = worker ? workerCatalog() : loadCatalog();
 const runtime = await openRuntime(dir, offline, {
+  connected:
+    worker && "connections" in catalog && catalog.connections === true
+      ? readConnection
+      : undefined,
   price:
     worker && "pricing" in catalog && catalog.pricing === true
       ? priceLine

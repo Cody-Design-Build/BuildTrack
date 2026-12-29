@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  connectors:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: connectors
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest
   build:
     runs-on: ubuntu-latest
     steps:
@@ -22,6 +34,9 @@ jobs:
       # pdftotext and pdftoppm: the PDF tests read a package's pages with them (page numbers, order).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: npm run check
+      - run: node scripts/connections-test.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
       - run: node scripts/native-hosted-test.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
@@ -51,7 +66,7 @@ jobs:
         working-directory: agent
       - run: |
           npx tsc --noEmit
-          node --test installation.test.ts catalog.test.ts releases.test.ts hosted.test.ts browser.test.ts context.test.ts identity.test.ts buildtrack.test.ts runtime.test.ts session-context.test.ts employee-records.test.ts team-files.test.ts
+          node --test connections.test.ts installation.test.ts catalog.test.ts releases.test.ts hosted.test.ts browser.test.ts context.test.ts identity.test.ts buildtrack.test.ts runtime.test.ts session-context.test.ts employee-records.test.ts team-files.test.ts
         working-directory: agent
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome

@@ -1,0 +1,140 @@
+{
+  "cancelInboundPaymentIntentViaIntegration": {
+    "hash": "4f2f98e41d13b68f2839197794a7041870023a35dcc6f077302bd5bbe3dd70f3",
+    "mode": "blocked",
+    "fields": []
+  },
+  "cancelOutboundPaymentIntentViaIntegration": {
+    "hash": "f8e31ef9cf42a76a0089deac677152755b4f158132ef89a56921e49ebf3df583",
+    "mode": "blocked",
+    "fields": []
+  },
+  "createActionRequestViaIntegration": {
+    "hash": "ef9aca96ee9f76cfc22caaaf4da512a8bbbba609314dce4b9fab0f30e108faff",
+    "mode": "blocked",
+    "fields": []
+  },
+  "createInboundPaymentIntentViaIntegration": {
+    "hash": "79a5338a71503440e528b1ed53a36d6a23431a55638d009db066d9acaa77727c",
+    "mode": "blocked",
+    "fields": []
+  },
+  "createOutboundPaymentIntentViaIntegration": {
+    "hash": "0418aa9199ca5cd427bd2945d046ab6476d084eab001eec370612074f9768a2d",
+    "mode": "blocked",
+    "fields": []
+  },
+  "getCompanyViaIntegration": {
+    "hash": "004e52072640e213c6df7165aa62ba415938ce4ab37b450ef9b1cf8359d4ea13",
+    "mode": "read",
+    "fields": []
+  },
+  "getContactViaIntegration": {
+    "hash": "809720b83b097752f971ce34d4e7cd9dd58a358e2598f86df22907c16e93e0bc",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "getInboundPaymentIntentViaIntegration": {
+    "hash": "c90127910995cca2082c6703d52a7bf0b0ad129bab8be1583546f800e49e2d14",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "getOutboundPaymentIntentViaIntegration": {
+    "hash": "f94333032332bc3b7343a6ac07b540e02d7c3a0283e60c1a572462c40b63c9c9",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "getPurchaseViaIntegration": {
+    "hash": "e973a0e64da7723bd13d8688006889faae41ce0cca2c5df8b64201c51b989042",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "getWalletViaIntegration": {
+    "hash": "6c01a8ded2731c65bfb199c88d61bc819b1fd54967c52c001aecd4390568db6a",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "listContactsViaIntegration": {
+    "hash": "df3768136aad54cf0d3d3273a180dc19522f75961aac93c3de0bf1364e2f16a1",
+    "mode": "read",
+    "fields": [
+      "email",
+      "limit",
+      "name",
+      "offset",
+      "phone",
+      "secondary_email"
+    ]
+  },
+  "listInboundPaymentIntentViaIntegration": {
+    "hash": "5f64a940f3233faa52cf09b09c6d0ca2737eada8c09935180ef6c59ff65cddb8",
+    "mode": "read",
+    "fields": [
+      "limit",
+      "offset"
+    ]
+  },
+  "listOutboundPaymentIntentViaIntegration": {
+    "hash": "4cde5c51c6ebd1cfda9d3a1ecf9477355e381cd6ef08f8b0a62d297252828ca0",
+    "mode": "read",
+    "fields": [
+      "limit",
+      "offset"
+    ]
+  },
+  "listPurchasesViaIntegration": {
+    "hash": "389d988a36e8d7798f295b116c013cef98be078c65a42ad7c518cfe05b6eac63",
+    "mode": "read",
+    "fields": [
+      "card_uid",
+      "created_after",
+      "created_before",
+      "direction",
+      "has_receipt",
+      "limit",
+      "offset",
+      "posted_after",
+      "posted_before",
+      "search",
+      "status"
+    ]
+  },
+  "listWalletsViaIntegration": {
+    "hash": "b3f32c0297acdbfeb61e9a8e05596687f35e9147f72e4d00a85408443a2d1688",
+    "mode": "read",
+    "fields": [
+      "limit",
+      "offset"
+    ]
+  },
+  "retrieveActionRequestViaIntegration": {
+    "hash": "17fb65a300fd2d684d18fb33290d7cb60f87c4158d2caba391d06a9cd740d3fd",
+    "mode": "read",
+    "fields": [
+      "uid"
+    ]
+  },
+  "updateInboundPaymentIntentViaIntegration": {
+    "hash": "cd54df5b39906a41d00978fbae6286ba3109d638c4a43ba095f07349c0efe796",
+    "mode": "blocked",
+    "fields": []
+  },
+  "updateOutboundPaymentIntentViaIntegration": {
+    "hash": "67614bd6064b2195ec02420beb41a9f7fce993500d28f24dd89936fb22c9e563",
+    "mode": "approval",
+    "fields": [
+      "uid",
+      "body"
+    ]
+  }
+}
