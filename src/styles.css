@@ -2499,6 +2499,7 @@ a.list-row:hover .grow {
 
 .j-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 0 16px 8px;
@@ -2507,15 +2508,6 @@ a.list-row:hover .grow {
 
 .j-bar .back-link {
   margin-bottom: 0;
-}
-
-.j-status-pill {
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 20px;
-  padding: 0 8px;
-  border-radius: 9999px;
 }
 
 .j-tabs {
@@ -2584,11 +2576,6 @@ a.list-row:hover .grow {
 
 .info-list .bar-track {
   max-width: 160px;
-}
-
-.j-status {
-  width: auto;
-  min-width: 160px;
 }
 
 .j-row {

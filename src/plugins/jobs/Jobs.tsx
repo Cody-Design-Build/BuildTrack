@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
-  ChevronDown,
   ChevronRight,
   ArrowRight,
   ArrowUp,
@@ -29,7 +28,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { JobStatusSelect } from './JobStatusSelect';
 import { StatusDot } from '../../components/Status';
 import {
   ALL_JOB_STATUSES,
@@ -114,8 +113,6 @@ function closedMeta(job: Job): string {
 
 function JobCard({ job }: { job: Job }) {
   const L = useLookups();
-  const { update } = useStore();
-  const [open, setOpen] = useState(false);
   const customer = L.customers(job.id)[0];
   const href = jobHref(job.id);
   const closed = isJobClosed(job);
@@ -141,15 +138,6 @@ function JobCard({ job }: { job: Job }) {
             Closed
           </Badge>
         )}
-        <button
-          type="button"
-          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-          onClick={() => setOpen((o) => !o)}
-          aria-label={open ? 'Hide details' : 'Show details'}
-          aria-expanded={open}
-        >
-          {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-        </button>
       </div>
       {closed && (job.closedAt || job.closedReason) && (
         <div className="mt-1 truncate text-[11px] text-muted-foreground" title={meta}>
@@ -181,27 +169,9 @@ function JobCard({ job }: { job: Job }) {
           </Link>
         </div>
       )}
-      {open && (
-        <div className="mt-2.5 border-t pt-2.5" onClick={(e) => e.stopPropagation()}>
-          <Select
-            value={job.status}
-            onValueChange={(v) =>
-              update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === job.id ? { ...j, status: v as JobStatus } : j)) }))
-            }
-          >
-            <SelectTrigger className="h-7 text-xs" aria-label="Status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {JOB_STATUSES.map((st) => (
-                <SelectItem key={st.name} value={st.name}>
-                  <StatusDot status={st.name} /> {st.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
+      <div className="mt-2">
+        <JobStatusSelect job={job} />
+      </div>
     </div>
   );
 }
@@ -501,26 +471,7 @@ export default function Jobs() {
                     <td className="text-muted-foreground">{L.customerName(j.id)}</td>
                     <td className="text-muted-foreground">{j.address}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <Select value={j.status} onValueChange={(v) => move(j.id, v as JobStatus)}>
-                        <SelectTrigger
-                          className="h-7 w-auto gap-1.5 rounded-full border-border/80 bg-background px-2.5 text-xs font-medium shadow-none hover:bg-muted/60"
-                          aria-label={`Status for ${j.name}`}
-                        >
-                          <SelectValue>
-                            <span className="inline-flex items-center gap-1.5">
-                              <StatusDot status={j.status} className="size-1.5" />
-                              <span>{j.status}</span>
-                            </span>
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {JOB_STATUSES.map((st) => (
-                            <SelectItem key={st.name} value={st.name}>
-                              <StatusDot status={st.name} /> {st.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <JobStatusSelect job={j} />
                     </td>
                     <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
                   </tr>

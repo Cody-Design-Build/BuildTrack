@@ -13,11 +13,11 @@ import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, pct } from '../../model';
-import { JOB_STATUSES, type JobLink, type Job, type JobStatus } from '../../data';
+import { type JobLink, type Job } from '../../data';
 import { buildJob, isJobClosed, putJob } from '../../jobs';
 import { jobBilling } from '../../core/money-in/invoices';
 import { jobCosts } from '../../core/costing';
-import { tint } from '../../colors';
+import { JobStatusSelect } from './JobStatusSelect';
 import { costEntries, jobProgress, usePlugins, useSlot } from '../registry';
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
@@ -75,7 +75,7 @@ function useJobTabs() {
 }
 
 function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
-  const { db, update } = useStore();
+  const { db } = useStore();
   const L = useLookups();
   const [editingLink, setEditingLink] = useState<JobLink | 'new' | null>(null);
   // customers first, then everyone else; accounts before people within a role
@@ -134,13 +134,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
           <div className="card-body info-list">
             <div>
               <span className="muted j-lbl">Status</span>
-              <select
-                className="b-input j-status"
-                value={job.status}
-                onChange={(e) => update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === job.id ? { ...j, status: e.target.value as JobStatus } : j)) }))}
-              >
-                {JOB_STATUSES.map((s) => <option key={s.name}>{s.name}</option>)}
-              </select>
+              <JobStatusSelect job={job} />
             </div>
             <div><MapPin size={14} /> {job.address || <span className="muted">No address</span>}</div>
             <div><Calendar size={14} /> {job.start} → {job.end}</div>
@@ -239,7 +233,6 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const normalized = normalizeJobTab(tabParam);
   const tab = tabs.find((t) => t.id === normalized) ?? tabs[0];
   const go = (t: string) => nav(jobHref(job.id, t), { replace: true });
-  const status = JOB_STATUSES.find((s) => s.name === job.status);
   const customer = L.customers(job.id)[0];
   const closed = isJobClosed(job);
 
@@ -284,7 +277,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
       />
       <div className="j-bar">
         <SmartBack fallback={{ to: '/jobs', label: 'All jobs' }} />
-        <span className="j-status-pill tint" style={tint(status?.color)}>{job.status}</span>
+        <JobStatusSelect job={job} />
         {closed && (
           <Badge variant="secondary" className="text-xs font-medium text-muted-foreground">
             Closed
