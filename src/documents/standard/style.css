@@ -353,6 +353,7 @@ input:where([type='button'], [type='reset'], [type='submit']),
   padding: 20px 0;
 }
 .budget-doc .bd-title { font-size: 16px; font-weight: 700; margin: 4px 0 6px; }
+.budget-doc .bd-multiline { white-space: pre-line; }
 .budget-doc .bd-notes { white-space: pre-wrap; margin: 0 0 16px; }
 .budget-doc .bd-empty { padding: 24px 0; }
 .budget-doc .bd-lines { width: 100%; border-collapse: collapse; margin-top: 8px; }

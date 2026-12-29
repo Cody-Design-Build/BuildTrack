@@ -33,7 +33,7 @@
 <div class="bd-scope-group">
 <div class="bd-strong">{{name}}</div>
 <ul>
-{{#items}}<li>{{name}}{{#has_quantity}}<span class="bd-muted"> · <!---->{{quantity}}</span>{{/has_quantity}}{{#description}}<div class="bd-muted">{{description}}</div>{{/description}}</li>{{/items}}
+{{#items}}<li>{{name}}{{#has_quantity}}<span class="bd-muted"> · <!---->{{quantity}}</span>{{/has_quantity}}{{#description}}<div class="bd-muted{{#multiline}} bd-multiline{{/multiline}}">{{description}}</div>{{/description}}</li>{{/items}}
 </ul>
 </div>
 {{/groups}}

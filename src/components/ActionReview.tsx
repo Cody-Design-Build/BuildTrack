@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ToolRequest } from '../nativeWorkspace';
 
@@ -59,6 +59,10 @@ function apply(target: Target, action: Action) {
 
 export function ActionReview({ action, request, owner }: { owner: string; action: Action; request: ToolRequest }) {
   const [status, setStatus] = useState('');
+  const review = useRef<HTMLElement>(null);
+  useEffect(() => {
+    review.current?.scrollIntoView({ block: 'center' });
+  }, [action.id]);
   const navigate = useNavigate();
   const page = action.source === 'page';
   const candidate = page ? targets.get(String(action.args.id)) : undefined;
@@ -80,9 +84,10 @@ export function ActionReview({ action, request, owner }: { owner: string; action
       setStatus(approve ? 'Approved' : 'Declined');
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
-  return <section data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
+  return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
     <strong>{page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
+    <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
     <div>{action.tool} {target?.label}</div>
     {unavailable && <p>This control changed. Decline and ask Agent to refresh the page controls.</p>}
     <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(action.args, null, 2)}</pre>

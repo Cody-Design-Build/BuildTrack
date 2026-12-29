@@ -3,7 +3,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { httpsOrigin } from "./installation.ts";
-import type { approvals } from "./actions.ts";
+import { reviewExpired, type approvals } from "./actions.ts";
 
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
 type Ask = ReturnType<typeof approvals>["ask"];
@@ -38,12 +38,17 @@ export async function workspaceAction(
     throw Error("Invalid arguments");
   const args = parsed as Record<string, unknown>;
   const app = httpsOrigin(origin);
+  const expired = JSON.stringify({
+    expired: true,
+    next: "Review timed out without a decision. No action taken. Ask the member to retry and use Approve once in the panel.",
+  });
   if (source === "page") {
     if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
       throw Error();
     await credential(id);
     const result = await ask(id, conversation, source, tool, args);
     await credential(id);
+    if (result === reviewExpired) return expired;
     return JSON.stringify(result || { declined: true });
   }
   if (source !== "buildtrack" && !personal) throw Error("Connections disabled");
@@ -137,7 +142,9 @@ export async function workspaceAction(
       throw Error("Unavailable");
     const needsReview = !read(selected);
     if (needsReview) {
-      if (!ask || (await ask(id, conversation, source, tool, args)) !== true)
+      const decision = await ask?.(id, conversation, source, tool, args);
+      if (decision === reviewExpired) return expired;
+      if (decision !== true)
         return '{"declined":true}';
       await credential(id);
     }

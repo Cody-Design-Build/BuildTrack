@@ -9,6 +9,8 @@ export type Proposal = {
   expires: number;
 };
 
+export const reviewExpired = Symbol("review expired");
+
 export function approvals() {
   const pending = new Map<
     string,
@@ -45,7 +47,7 @@ export function approvals() {
         expires: Date.now() + 90000,
       };
       return new Promise<unknown>((resolve) => {
-        const timer = setTimeout(() => finish(false), 90000);
+        const timer = setTimeout(() => finish(reviewExpired), 90000);
         function finish(reply: unknown) {
           clearTimeout(timer);
           pending.delete(id);

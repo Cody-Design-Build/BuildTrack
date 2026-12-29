@@ -1,3 +1,4 @@
+import { meOf } from '../model';
 // Settings as agent tools: the company's details, which plugins are on, the company theme and the
 // team. The same rules as Settings in the app; team changes go through the database functions,
 // which only let owners and admins invite or change roles.
@@ -43,6 +44,47 @@ function dependentsOf(id: string, choices: PluginChoices) {
 
 export function settingsTools(): AgentTool[] {
   return [
+    defineTool({
+      name: 'list_backup_checkpoints',
+      title: 'List backup checkpoints',
+      description: 'List checkpoint names, notes, dates and counts for company owners and admins. No snapshot contents or restore operations.',
+      input: z.object({}),
+      run: async (ctx) => {
+        const team = await ctx.rpc<TeamEntry[]>('company_team');
+        if (!team.some((m) => !m.pending && m.email.toLowerCase() === ctx.user.email.toLowerCase() && ['owner', 'admin'].includes(m.role)))
+          throw new Error('Owner or admin required.');
+        return ctx.db.backupCheckpoints.map(({ file, ...metadata }) => metadata);
+      },
+    }),
+    defineTool({
+      name: 'get_my_preferences',
+      title: 'Read personal appearance',
+      description: 'Read the signed-in member’s appearance settings and saved presets.',
+      input: z.object({}),
+      run: ({ db }) => {
+        const me = meOf(db);
+        if (!me) throw new Error('No matching team member.');
+        return { preferences: db.preferences.find((p) => p.id === me.id) ?? null };
+      },
+    }),
+    defineTool({
+      name: 'update_my_preferences',
+      title: 'Edit personal appearance',
+      description: 'Change only the signed-in member’s mode or starter theme. See get_settings for starter themes.',
+      input: z.object({ mode: z.enum(['light', 'dark', 'system']).optional(), starter: z.string().optional() }).strict(),
+      writes: true,
+      run: async (ctx, { mode, starter }) => {
+        const me = meOf(ctx.db);
+        if (!me) throw new Error('No matching team member.');
+        const old = ctx.db.preferences.find((p) => p.id === me.id);
+        const theme = STARTER_THEMES.find((s) => s.id === starter);
+        if (!mode && !theme || starter !== undefined && !theme) throw new Error('Specify a valid starter theme or mode.');
+        const base = theme?.look ?? old?.look ?? ctx.db.companyLook ?? STARTER_THEMES[0].look;
+        const record = { id: me.id, look: { ...base, mode: mode ?? base.mode }, presets: old?.presets ?? [], updated: new Date().toISOString() };
+        await ctx.save({ ...ctx.db, preferences: [...ctx.db.preferences.filter((p) => p.id !== me.id), record] });
+        return record;
+      },
+    }),
     defineTool({
       name: 'get_settings',
       title: 'Company settings',

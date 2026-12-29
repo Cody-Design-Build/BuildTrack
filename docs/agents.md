@@ -12,6 +12,8 @@ Ask Agent to find an overdue invoice, change company settings or help connect an
 
 Agent discovers tools from the active company's MCP server. Review the tool name and arguments before choosing **Approve once**. Decline to leave the change unapplied. Each request expires after 90 seconds. If the result is uncertain, check the record before trying again.
 
+For a draft proposal or change order, use `get_budget` with the ID from `/budgets/:id`. Pass its `budget.updated` as `expectedUpdated` to `update_budget`. Send only changed fields, using `notes` for the top description and `lines` with existing IDs for item descriptions. Use plain text with line breaks and • bullets. Review the changes in the sidebar within 90 seconds, then read the budget back to verify. Sent and signed documents remain locked.
+
 For browser settings, keep the Agent sidebar open on the relevant page. You can share visible control labels, then review each click or field edit. Agent needs a fresh list after navigation. File selection, passwords, provider consent and interactions such as dragging still need your help. Approving a click does not establish that the app saved the change.
 
 ## Connecting an agent
@@ -82,13 +84,16 @@ The server builds its list of tools **every time an agent asks**, from the compa
 | From | Reads | Changes |
 |---|---|---|
 | BuildTrack | `company_overview` (start here), `operations_pulse`, `list_records`, `get_record`, `search_records`, `document_data`, `download_pdf` | |
+| Personal appearance | `get_my_preferences` | `update_my_preferences` |
+| Schedule | `list_records` on scheduleEntries | `save_schedule_entry` |
+| Backups | `list_backup_checkpoints` (owner or admin, metadata only) | Restore in Settings |
 | Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `update_job`, `link_to_job` |
-| Contacts | | `create_account`, `create_person` |
-| Budgets | `job_budgets` | `create_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
-| Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
-| Bills | `bills_owed` | `create_bill`, `set_bill_status`\*, `record_bill_payment`\* |
-| Bids | `bid_comparison` | `create_bid_package`, `invite_vendors`, `mark_bids_sent`, `record_bid`, `decline_bid`, `award_bid`\* |
+| Contacts | | `create_account`, `update_account`, `create_person`, `update_person`, `set_person_employee` |
+| Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
+| Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `update_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
+| Bills | `bills_owed` | `create_bill`, `update_bill`, `set_bill_status`\*, `record_bill_payment`\* |
+| Bids | `bid_comparison` | `create_bid_package`, `update_bid_package`, `invite_vendors`, `mark_bids_sent`, `record_bid`, `decline_bid`, `award_bid`\* |
 | Job costing | `job_costs` | |
 | History | `record_history`, `recent_changes` | `undo_change`\*, `undo_run`\* |
 | Notes | `brief`, `search_notes` | `add_note`, `update_about` |

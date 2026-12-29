@@ -46,6 +46,22 @@ test("personal reads send only the current member session to the fixed read rout
 
 import { approvals } from "./actions.ts";
 
+test("unanswered page reviews expire without reporting a denial", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reviews = approvals();
+  const result = workspaceAction(
+    "https://app.example.com",
+    "alice",
+    async () => ({ token: "test", company: "test" }),
+    { source: "page", tool: "controls", params: "{}", conversation: "chat" },
+    reviews.ask,
+  );
+  await Promise.resolve();
+  t.mock.timers.tick(90000);
+  assert.equal(JSON.parse(await result).expired, true);
+  assert.deepEqual(reviews.list("alice"), []);
+});
+
 test("reviews are private, one-use and cancelled when stopped", async () => {
   const reviews = approvals();
   const ask = () =>

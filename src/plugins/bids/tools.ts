@@ -4,7 +4,7 @@ import { checkCostCode, checkParty, find, findJob, names, refuseIf, toolsFor, us
 import { round2, uid, todayYmd } from '../../model';
 import base from './base';
 import {
-  awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
+  editPackage, isPackageOpen, awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
   whyNotAward, whyNotDecline, whyNotInvite, whyNotMarkSent, whyNotRecordBid,
 } from './bids';
 import type { BidsDb as Db } from './types';
@@ -24,6 +24,36 @@ const bidOf = (db: Db, bidId: string) => find(db.bids, bidId, 'bid', 'bid_compar
 export default {
   plugin: base.id,
   tools: [
+    defineTool({
+      name: 'update_bid_package',
+      title: 'Edit an open bid package',
+      description: 'Edit an open bid package. Supply only changed fields. Existing items are edited by ID.',
+      input: z.object({
+        packageId: z.string(), title: z.string().optional(), scope: z.string().optional(),
+        due: z.iso.date().optional(), costCodeId: z.string().optional(),
+        items: z.array(z.object({ id: z.string(), description: z.string().optional(),
+          quantity: z.number().optional(), unit: z.string().optional() }).strict()).min(1).optional(),
+      }).strict(),
+      writes: true,
+      run: async (ctx, a) => {
+        const { packageId, items = [], ...patch } = a;
+        const current = find(ctx.db.bidPackages, packageId, 'bidPackages');
+        if (!isPackageOpen(current)) throw new Error('Bid package is locked.');
+        if (patch.costCodeId) checkCostCode(ctx.db, patch.costCodeId);
+        const changes = new Map(items.map((item) => [item.id, item]));
+        if (changes.size !== items.length) throw new Error('Duplicate item ID.');
+        const edited = current.items.map((item) => {
+          const change = changes.get(item.id);
+          changes.delete(item.id);
+          return change ? { ...item, ...change } : item;
+        });
+        if (changes.size) throw new Error('Unknown item ID.');
+        const next = editPackage(ctx.db, packageId, () => ({ ...patch, items: edited }));
+        await ctx.save(next);
+        return pkgSummary(next, packageId);
+      },
+    }),
+
     defineTool({
       name: 'bid_comparison',
       title: 'Compare bids on a package',

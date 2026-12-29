@@ -339,7 +339,7 @@ export default function BudgetDetail() {
                         </tr>
                       ) : (
                         <tr key={l.id}>
-                          <td className="whitespace-normal">{l.name}{l.description && <div className="muted small-text">{l.description}</div>}</td>
+                          <td className="whitespace-normal">{l.name}{l.description && <div className="muted small-text whitespace-pre-line">{l.description}</div>}</td>
                           <td className="whitespace-normal">{codeName(l.costCodeId)}</td>
                           <td>{l.costType}</td>
                           <td className="whitespace-normal">{L.account.get(l.vendorId)?.name ?? ''}</td>

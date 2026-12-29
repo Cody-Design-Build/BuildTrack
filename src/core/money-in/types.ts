@@ -68,6 +68,7 @@ export interface BudgetLine {
   costCodeId: string;
   name: string;
   description: string;
+  preserveLineBreaks?: boolean; // Older documents collapsed whitespace in line descriptions.
   costType: CostType;
   quantity: number;
   unit: string; // "ea", "hr", "sqft", "lump"

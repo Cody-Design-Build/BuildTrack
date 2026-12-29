@@ -121,6 +121,55 @@ export default {
     }),
 
     defineTool({
+      name: 'get_budget',
+      title: 'Read a proposal or change order',
+      description: 'Read the budget, including top description (notes), updated timestamp, existing line IDs, descriptions and totals. Use the ID from /budgets/:id.',
+      input: z.object({ budgetId: z.string() }),
+      run: ({ db }, { budgetId }) => ({
+        budget: find(db.budgets, budgetId, 'budget'),
+        lines: db.budgetLines.filter((l) => l.budgetId === budgetId),
+        totals: summary(db, budgetId),
+      }),
+    }),
+
+    defineTool({
+      name: 'update_budget',
+      title: 'Edit a draft proposal or change order',
+      description: 'Edit title, top description (notes) and existing line items together. Read get_budget first. Supply only changed fields. Use newlines and literal • bullets for lists. Omitted fields and line IDs are preserved.',
+      input: z.object({
+        budgetId: z.string(),
+        expectedUpdated: z.string().describe('budget.updated from get_budget'),
+        title: z.string().optional(),
+        notes: z.string().optional(),
+        lines: z.array(LINE.partial().extend({ id: z.string() }).strict()).min(1).optional(),
+      }).strict(),
+      writes: true,
+      run: async (ctx, { budgetId, expectedUpdated, lines = [], ...budget }) => {
+        const current = find(ctx.db.budgets, budgetId, 'budget');
+        refuseIf(whyNotEditBudget(ctx.db, budgetId));
+        if (current.updated !== expectedUpdated) throw new Error('Budget changed. Read get_budget again before editing.');
+        if (!lines.length && !Object.keys(budget).length) throw new Error('No changes supplied.');
+        const patches = new Map(lines.map(({ id, ...patch }) => [id, patch]));
+        if (patches.size !== lines.length) throw new Error('Duplicate budget line ID.');
+        const next = editBudget(ctx.db, budgetId, (_, own) => {
+          const edited = own.map((line) => {
+            const patch = patches.get(line.id);
+            if (!patch) return line;
+            if (!Object.keys(patch).length) throw new Error('Empty line edit.');
+            if (patch.costCodeId !== undefined) checkCostCode(ctx.db, patch.costCodeId);
+            if (patch.vendorId) checkParty(ctx.db, patch.vendorId, 'vendor');
+            patches.delete(line.id);
+            return { ...line, ...patch };
+          });
+          if (patches.size) throw new Error('Line does not belong to this budget.');
+          return { budget, lines: lines.length ? edited : undefined };
+        });
+        await ctx.save(next);
+        return summary(next, budgetId);
+      },
+    }),
+
+    defineTool({
       name: 'add_budget_lines',
       title: 'Add lines to a draft budget',
       description: 'Adds lines to a draft proposal or change order. Sent budgets are locked: clone_budget makes an editable copy.',

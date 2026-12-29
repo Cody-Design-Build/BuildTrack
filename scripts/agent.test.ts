@@ -1,3 +1,5 @@
+import { documentBody } from '../src/documents/render';
+import { budgetDocument } from '../src/core/documents/budget';
 import { emptyCrew } from '../src/plugins/crew/sample';
 import { workspaceAction } from '../agent/connections';
 import { domainRow, storageChanges } from '../src/link-storage';
@@ -7,7 +9,7 @@ import { domainRow, storageChanges } from '../src/link-storage';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { InMemoryServerEventBus, type ServerEventBus } from '@modelcontextprotocol/server';
 import type { Db, PluginChoices, StoredFile } from '../src/data';
-import { NOTABLE, readyDb, seed } from '../src/seed';
+import { ALL_LISTS, NOTABLE, readyDb, seed } from '../src/seed';
 import { aboutId, deleteNote, editNote, liveLinks, notesAbout, putAbout, putNote, rollUp, whyNotAbout, whyNotDecide, whyNotNote, type NoteInput } from '../src/core/notes/notes';
 import type { RecordRef } from '../src/core/notes/types';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
@@ -158,6 +160,12 @@ check(tools.find((t) => t.name === 'create_job')?.annotations?.readOnlyHint === 
 
 const overview = await call(client, 'company_overview');
 check(overview.data?.company === 'Acme Design Build Co.', 'company_overview names the company');
+// Relationships and templates use dedicated tools. Preferences and backups stay outside generic reads.
+const specialized = ['links', 'documentBundles', 'bundleFiles', 'preferences', 'backupCheckpoints'];
+const missingReads = ALL_LISTS.filter((key) => !(key in overview.data.records));
+check(JSON.stringify(missingReads.sort()) === JSON.stringify(specialized.sort()), 'all ordinary record collections available to agents, exceptions: ' + missingReads.join(', '));
+check(tools.find((t) => t.name === 'get_budget')?.annotations?.readOnlyHint === true &&
+  tools.find((t) => t.name === 'update_budget')?.annotations?.readOnlyHint === false, 'budget reads are automatic and edits require review');
 const job = store.db.jobs.find((j) => store.db.budgets.some((b) => b.jobId === j.id && b.status === 'Approved'))!;
 
 const pulse = await call(client, 'operations_pulse');
@@ -302,6 +310,11 @@ check(
   check((await call(c, 'create_account', { name: 'brightwater glass', types: ['Vendor'] })).error.includes('already'), 'create_account refuses a duplicate');
   const person = await call(c, 'create_person', { firstName: 'Rita', lastName: 'Moss', accountId: acct.data.id, title: 'Estimator' });
   check(st.db.memberships.some((m) => m.personId === person.data?.id && m.accountId === acct.data.id), 'create_person joins them to the account');
+  check((await call(c, 'update_person', { personId: person.data.id, phone: '555-0100' })).data?.phone === '555-0100', 'edit a contact');
+  const phase = await call(c, 'save_schedule_entry', { jobId: job.id, name: 'Work', start: '2027-01-01', end: '2027-01-03' });
+  const scheduleRef = { jobId: job.id, entryId: phase.data.id };
+  check((await call(c, 'save_schedule_entry', { ...scheduleRef, progress: 45 })).data?.progress === 45, 'edit schedule');
+  check((await call(c, 'save_schedule_entry', { ...scheduleRef, dependsOn: [scheduleRef.entryId] })).error.includes('cyclic'), 'reject cycles');
   const teamSize = st.db.team.length;
   const hire = await call(c, 'create_person', { firstName: 'Verify', lastName: 'Crew', isEmployee: true });
   check(hire.data?.isEmployee === true, 'create_person can mark an employee');
@@ -322,6 +335,13 @@ check(
       if (result.error || !result.content?.[0]?.text) throw Error('Tool failed: ' + tool);
       return JSON.parse(result.content[0].text);
     };
+    const proposalId = st.db.budgets.find((b) => b.status === 'Draft' && st.db.budgetLines.some((l) => l.budgetId === b.id))!.id;
+    const original = await action('get_budget', { budgetId: proposalId });
+    const patch = { budgetId: proposalId, expectedUpdated: original.budget.updated, notes: 'Terms', lines: [{ id: original.lines[0].id, description: 'Scope\n• Work' }] };
+    check((await action('update_budget', patch)).declined, 'panel waits for approval to edit a draft');
+    await action('update_budget', patch, true);
+    const saved = await action('get_budget', { budgetId: proposalId });
+    check(saved.budget.notes === patch.notes && saved.lines[0].description === patch.lines[0].description && saved.totals.price === original.totals.price, 'panel reads back approved edits without changing price');
     const roster = await action('read_crew', {section:'entries'});
     check((roster as {total:number}).total === 0 && st.rpcs?.at(-1)?.args?.p_company === 'c1', 'Crew reads use the signed-in company');
     const change = {revision:0,requestId:crypto.randomUUID(),command:{type:'rate',rate:{personId:person.data.id,day:'2026-12-01',cents:2500}}};
@@ -380,6 +400,21 @@ check(
   // a proposal from draft to signed
   const bud = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal', title: 'ADU shell', lines: [{ group: 'Framing', name: 'Walls', costCodeId: code, quantity: 10, unit: 'hr', unitCost: 100, markup: 25 }] });
   check(bud.data?.cost === 1000 && bud.data.price === 1250 && bud.data.status === 'Draft', 'create_budget works out cost and price');
+  const budgetId = bud.data.id;
+  const readBudget = async () => (await call(c, 'get_budget', { budgetId })).data;
+  const budgetBefore = await readBudget();
+  const notes = 'Terms\n• First\n• Second';
+  const description = 'Scope\n• Work';
+  const edit = { budgetId, expectedUpdated: budgetBefore.budget.updated, notes, lines: [{ id: budgetBefore.lines[0].id, description }] };
+  check((await call(c, 'update_budget', { ...edit, expectedUpdated: 'stale' })).error.includes('changed'), 'reject stale edits');
+  check((await call(c, 'update_budget', { ...edit, lines: [...edit.lines, { id: 'foreign', description }] })).error.includes('belong') && (await readBudget()).budget.notes === budgetBefore.budget.notes, 'reject foreign lines atomically');
+  check((await call(c, 'update_budget', edit)).data?.price === 1250, 'edit both descriptions without repricing');
+  const after = await readBudget();
+  check(after.budget.notes === notes && JSON.stringify(after.lines) === JSON.stringify([{ ...budgetBefore.lines[0], description, preserveLineBreaks: true }]), 'preserve multiline text, IDs and other fields');
+  const rendered = budgetDocument(st.db, { ...after.budget, display: { detail: 'lines', quantities: false } });
+  check(documentBody(rendered).includes('bd-multiline">Scope\n• Work'), 'line breaks survive document layout');
+  const scope = budgetDocument(st.db, { ...after.budget, display: { detail: 'total', quantities: false } });
+  check(documentBody(scope).includes('bd-multiline">Scope\n• Work'), 'scope-only layout preserves bullet lines');
   check((await call(c, 'add_budget_lines', { budgetId: bud.data.id, lines: [{ group: 'Framing', name: 'Roof', costCodeId: 'nope', quantity: 1, unit: 'lump', unitCost: 1, markup: 0 }] })).error.includes('cost code'), 'a wrong cost code is refused');
 
   // an allowance on a sample draft: listed by the allowances source with its price, never its cost
@@ -406,6 +441,7 @@ check(
   const ask = await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent' });
   check(ask.data?.needsConfirmation && ask.data.change.includes('$1,250.00') && st.db.budgets.find((b) => b.id === bud.data.id)?.status === 'Draft', 'without a form, a status change asks first and changes nothing');
   check((await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent', confirmed: true })).data?.status === 'Sent', 'with confirmed: true it goes ahead');
+  check((await call(c, 'update_budget', edit)).error.includes('locked'), 'sent descriptions stay locked');
   check((await call(c, 'add_budget_lines', { budgetId: bud.data.id, lines: [{ group: 'x', name: 'y', costCodeId: code, quantity: 1, unit: 'ea', unitCost: 1, markup: 0 }] })).error.includes('locked'), 'a sent budget is locked');
   check((await call(c, 'set_budget_status', { budgetId: bud.data.id, status: 'Sent', confirmed: true })).error.includes('can move to'), 'an impossible change is refused before anyone is asked');
   check((await call(c, 'set_payment_schedule', { budgetId: bud.data.id, steps: [], confirmed: true })).error?.includes('locked') && scheduleOn()?.length === 3, "a sent proposal's payment schedule is locked");
@@ -416,6 +452,7 @@ check(
   // bill it, get paid
   const inv = await call(c, 'create_invoice', { jobId: newJob.data.id });
   check(inv.data?.contract === 1250, 'create_invoice bills against the approved budget');
+  check((await call(c, 'update_invoice', { invoiceId: inv.data.id, notes: 'Terms' })).data?.notes === 'Terms', 'edit draft invoice');
   const lineId = inv.data.sections[0].lines[0].lineId;
   const half = await call(c, 'set_invoice_progress', { invoiceId: inv.data.id, lines: [{ lineId, percent: 50 }] });
   check(half.data?.thisInvoice === 625, 'set_invoice_progress bills 50% of the line');
@@ -427,6 +464,7 @@ check(
   // a bill from a sub, approved and paid
   const bill = await call(c, 'create_bill', { jobId: newJob.data.id, vendorId: acct.data.id, vendorRef: 'BG-77', lines: [{ description: 'Glass', costCodeId: code, amount: 400 }] });
   check(bill.data?.amount === 400 && bill.data.status === 'Draft', 'create_bill enters a draft bill');
+  check((await call(c, 'update_bill', { billId: bill.data.id, lines: [{ id: bill.data.lines[0].id, description: 'Glass panels' }] })).data?.lines[0].description === 'Glass panels', 'edit bill line');
   check((await call(c, 'set_bill_status', { billId: bill.data.id, status: 'Open', confirmed: true })).data?.status === 'Open', 'set_bill_status approves it to pay');
   check((await call(c, 'record_bill_payment', { billId: bill.data.id, amount: 400, date: '2026-11-27', method: 'ACH', confirmed: true })).data?.status === 'Paid', 'record_bill_payment pays it');
   const costs = await call(c, 'job_costs', { jobId: newJob.data.id });
@@ -435,6 +473,9 @@ check(
   // bids: package, invite, send, price, award
   const pkg = await call(c, 'create_bid_package', { jobId: job.id, title: 'Glass and mirrors', costCodeId: code, items: [{ description: 'Shower glass', quantity: 2, unit: 'ea' }] });
   check(pkg.data?.status === 'Draft' && pkg.data.items.length === 1, 'create_bid_package');
+  check((await call(c, 'update_bid_package', { packageId: pkg.data.id, scope: 'Glazing' })).data?.id === pkg.data.id, 'edit bid scope');
+  check((await call(c, 'update_bill', { billId: bill.data.id, title: 'Late' })).error.includes('locked'), 'locked bill');
+  check((await call(c, 'update_invoice', { invoiceId: inv.data.id, title: 'Late' })).error.includes('locked'), 'locked invoice');
   const invited = await call(c, 'invite_vendors', { packageId: pkg.data.id, vendorIds: [acct.data.id] });
   check(invited.data?.bids.length === 1, 'invite_vendors adds the sub');
   check((await call(c, 'mark_bids_sent', { packageId: pkg.data.id })).data?.status === 'Out for bid', 'mark_bids_sent puts the package out for bid');
@@ -457,6 +498,8 @@ check(
   } else check(false, `create_invoice on ${job.name}: ${inv2.error}`);
 
   // settings
+  check(!(await call(c, 'update_my_preferences', { mode: 'dark' })).error && (await call(c, 'get_my_preferences')).data?.preferences?.look.mode === 'dark', 'personal theme round trip');
+  check(Array.isArray((await call(c, 'list_backup_checkpoints')).data?.items), 'owner can list checkpoint metadata');
   const settings = await call(c, 'get_settings');
   check(settings.data?.plugins.length === PLUGIN_BASES.length && settings.data.themes.length > 0, 'get_settings lists plugins and themes');
   check((await call(c, 'set_plugin', { pluginId: 'buildtrack.jobs', on: false })).error.includes('always on'), "set_plugin won't turn off a core plugin");

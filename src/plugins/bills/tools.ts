@@ -4,7 +4,7 @@ import { checkCostCode, checkParty, defineTool, find, findJob, names, refuseIf, 
 import { uid, todayYmd } from '../../model';
 import { PAYMENT_METHODS, type Db } from '../../data';
 import base from './base';
-import { billAmount, billLabel, billMoney, billStage, createBill, editBill, payables, recordBillPayment, setBillStatus, whyNotMoveBill, whyNotPayBill } from '../../core/money-out/bills';
+import { isBillEditable, billAmount, billLabel, billMoney, billStage, createBill, editBill, payables, recordBillPayment, setBillStatus, whyNotMoveBill, whyNotPayBill } from '../../core/money-out/bills';
 
 const billSummary = (db: Db, id: string) => {
   const b = db.bills.find((x) => x.id === id)!;
@@ -15,6 +15,38 @@ const billSummary = (db: Db, id: string) => {
 export default {
   plugin: base.id,
   tools: [
+    defineTool({
+      name: 'update_bill',
+      title: 'Edit a draft vendor bill',
+      description: 'Edit a draft vendor bill. Supply only changed fields. Existing items are edited by ID.',
+      input: z.object({
+        title: z.string().optional(), notes: z.string().optional(),
+        date: z.iso.date().optional(), due: z.iso.date().optional(),
+        billId: z.string(), vendorRef: z.string().optional(), vendorId: z.string().min(1).optional(),
+        lines: z.array(z.object({ id: z.string(), description: z.string().optional(),
+          costCodeId: z.string().min(1).optional(), amount: z.number().optional() }).strict()).min(1).optional(),
+      }).strict(),
+      writes: true,
+      run: async (ctx, a) => {
+        const { billId, lines = [], ...patch } = a;
+        const current = find(ctx.db.bills, billId, 'bills');
+        if (!isBillEditable(current)) throw new Error('Bill is locked.');
+        if (patch.vendorId) checkParty(ctx.db, patch.vendorId, 'vendor');
+        for (const line of lines) if (line.costCodeId) checkCostCode(ctx.db, line.costCodeId);
+        const changes = new Map(lines.map((item) => [item.id, item]));
+        if (changes.size !== lines.length) throw new Error('Duplicate item ID.');
+        const edited = current.lines.map((item) => {
+          const change = changes.get(item.id);
+          changes.delete(item.id);
+          return change ? { ...item, ...change } : item;
+        });
+        if (changes.size) throw new Error('Unknown item ID.');
+        const next = editBill(ctx.db, billId, () => ({ ...patch, lines: edited }));
+        await ctx.save(next);
+        return billSummary(next, billId);
+      },
+    }),
+
     defineTool({
       name: 'bills_owed',
       title: 'What we owe vendors',

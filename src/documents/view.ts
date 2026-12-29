@@ -17,7 +17,7 @@ import { longDate, type DocCell, type DocColumn, type DocRow, type DocText, type
 type OneOf<T> = { [K in keyof T]: { [P in keyof T]: P extends K ? T[P] : null } }[keyof T];
 
 export type CellView = OneOf<{
-  text: { value: string; dash: boolean; sub: string | null };
+  text: { value: string; dash: boolean; sub: string | null; multiline: boolean };
   note: { value: string };
   money: { value: string };
   percent: { value: string };
@@ -41,7 +41,7 @@ export interface TableView {
 }
 
 export interface ScopeView {
-  groups: { name: string; items: { name: string; has_quantity: boolean; quantity: string; description: string | null }[] }[];
+  groups: { name: string; items: { name: string; has_quantity: boolean; quantity: string; description: string | null; multiline: boolean }[] }[];
 }
 
 export type BodyView = OneOf<{ table: TableView; scope: ScopeView; empty: { text: string } }>;
@@ -81,7 +81,7 @@ export interface DocumentViewData {
  */
 type Schema<T> = [T] extends [(infer U)[]] ? [Schema<U>] : [T] extends [object] ? { [K in keyof T & string]-?: Schema<NonNullable<T[K]>> } : true;
 
-const CELLS: Schema<CellView[]> = [{ text: { value: true, dash: true, sub: true }, note: { value: true }, money: { value: true }, percent: { value: true }, quantity: { value: true }, blank: {} }];
+const CELLS: Schema<CellView[]> = [{ text: { value: true, dash: true, sub: true, multiline: true }, note: { value: true }, money: { value: true }, percent: { value: true }, quantity: { value: true }, blank: {} }];
 
 export const VIEW_SCHEMA: Schema<DocumentViewData> = {
   kind: true,
@@ -110,7 +110,7 @@ export const VIEW_SCHEMA: Schema<DocumentViewData> = {
         }],
       }],
     },
-    scope: { groups: [{ name: true, items: [{ name: true, has_quantity: true, quantity: true, description: true }] }] },
+    scope: { groups: [{ name: true, items: [{ name: true, has_quantity: true, quantity: true, description: true, multiline: true }] }] },
     empty: { text: true },
   },
   files: [true],
@@ -134,10 +134,10 @@ const orNull = (s: string | undefined) => (s ? s : null);
 const runs = (t: DocText | undefined) => (t === undefined || t === '' ? [] : Array.isArray(t) ? t : [t]);
 
 const NO_CELL = { text: null, note: null, money: null, percent: null, quantity: null, blank: null };
-function cell(column: DocColumn, value: DocCell, sub?: string): CellView {
+function cell(column: DocColumn, value: DocCell, sub?: string, multiline = false): CellView {
   switch (column.type) {
     case 'text':
-      return { ...NO_CELL, text: { value: value == null ? '' : String(value), dash: value == null, sub: orNull(sub) } };
+      return { ...NO_CELL, text: { value: value == null ? '' : String(value), dash: value == null, sub: orNull(sub), multiline } };
     case 'note':
       return { ...NO_CELL, note: { value: value == null ? '' : String(value) } };
     case 'money':
@@ -156,7 +156,7 @@ function row(r: DocRow, columns: DocColumn[]): RowView {
   const n = columns.length;
   switch (r.kind) {
     case 'line':
-      return { ...NO_ROW, line: { cells: r.cells.map((v, i) => cell(columns[i], v, i === 0 ? r.sub : undefined)) } };
+      return { ...NO_ROW, line: { cells: r.cells.map((v, i) => cell(columns[i], v, i === 0 ? r.sub : undefined, i === 0 && !!r.multiline)) } };
     case 'heading':
       return { ...NO_ROW, heading: { span: n, text: r.text, title: orNull(r.title) } };
     case 'subheading':
@@ -184,7 +184,7 @@ function body(model: DocumentModel): BodyView | null {
       scope: {
         groups: b.groups.map((g) => ({
           name: g.name,
-          items: g.items.map((l) => ({ name: l.name, has_quantity: l.quantity !== undefined, quantity: l.quantity ?? '', description: orNull(l.description) })),
+          items: g.items.map((l) => ({ name: l.name, has_quantity: l.quantity !== undefined, quantity: l.quantity ?? '', description: orNull(l.description), multiline: !!l.multiline })),
         })),
       },
     };

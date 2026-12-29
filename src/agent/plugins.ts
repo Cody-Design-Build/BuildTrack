@@ -1,3 +1,4 @@
+import schedule from '../plugins/schedule/tools';
 import baseTools from '../plugins/base/tools';
 // Every plugin's agent tools (each plugin folder's tools.ts). A plugin with no tools.ts offers
 // agents its records (`collections`) and skills only.
@@ -18,4 +19,4 @@ import documents from '../plugins/documents/tools';
 import documentTemplates from '../plugins/documents/bundle-tools';
 import procurement from '../plugins/procurement/tools';
 
-export const PLUGIN_TOOLS: PluginTools[] = [baseTools, jobs, contacts, crew, tasks, budgets, invoices, bills, expenses, bids, costing, history, notes, documents, documentTemplates, procurement];
+export const PLUGIN_TOOLS: PluginTools[] = [baseTools, jobs, contacts, crew, tasks, schedule, budgets, invoices, bills, expenses, bids, costing, history, notes, documents, documentTemplates, procurement];

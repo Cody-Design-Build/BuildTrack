@@ -28,6 +28,26 @@ export default {
   plugin: base.id,
   tools: [
     defineTool({
+      name: 'update_invoice',
+      title: 'Edit a draft invoice header and terms',
+      description: 'Edit a draft invoice header and terms. Supply only changed fields. Existing items are edited by ID.',
+      input: z.object({
+        title: z.string().optional(), notes: z.string().optional(),
+        date: z.iso.date().optional(), due: z.iso.date().optional(),
+        invoiceId: z.string(), partyId: z.string().min(1).optional(),
+      }).strict(),
+      writes: true,
+      run: async (ctx, a) => {
+        const { invoiceId, ...patch } = a;
+        refuseIf(whyNotEditInvoice(ctx.db, invoiceId));
+        if (patch.partyId) checkParty(ctx.db, patch.partyId);
+        const next = editInvoice(ctx.db, invoiceId, () => patch);
+        await ctx.save(next);
+        return find(next.invoices, invoiceId, 'invoice');
+      },
+    }),
+
+    defineTool({
       name: 'job_billing',
       title: "A job's billing",
       description: "One job's billing to the customer: contract (approved budgets at price), billed (sent and paid invoices), received, outstanding, overdue, drafts not yet sent and left to bill, plus each invoice and payment received.",

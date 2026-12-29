@@ -46,7 +46,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
         if (display.detail === 'groups') return [{ kind: 'group', name: g, items: gl.map((l) => l.name), cells: [gt] }];
         return [
           { kind: 'heading', text: g },
-          ...gl.map((l): DocRow => ({ kind: 'line', cells: [l.name, ...(showQty ? [qty(l)] : []), rule.linePrice(l)], sub: l.description || undefined })),
+          ...gl.map((l): DocRow => ({ kind: 'line', cells: [l.name, ...(showQty ? [qty(l)] : []), rule.linePrice(l)], sub: l.description || undefined, ...(l.preserveLineBreaks && { multiline: true }) })),
           ...(groups.length > 1 ? [{ kind: 'subtotal' as const, of: g, cells: [gt] }] : []),
         ];
       }),
@@ -73,7 +73,7 @@ export function budgetDocument(db: Db, budget: Budget): DocumentModel {
     body: !lines.length
       ? { kind: 'empty', text: 'No line items yet.' }
       : display.detail === 'total'
-        ? { kind: 'scope', groups: groups.map((g) => ({ name: g, items: inGroup(g).map((l) => ({ name: l.name, quantity: showQty ? qty(l) : undefined, description: l.description || undefined })) })) }
+        ? { kind: 'scope', groups: groups.map((g) => ({ name: g, items: inGroup(g).map((l) => ({ name: l.name, quantity: showQty ? qty(l) : undefined, description: l.description || undefined, ...(l.preserveLineBreaks && { multiline: true }) })) })) }
         : table(),
     totals: isCO
       ? [

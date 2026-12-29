@@ -44,7 +44,7 @@ export type DocCell = string | number | null;
  * whole group as one line, its name over what it includes, then figures for the other columns.
  */
 export type DocRow =
-  | { kind: 'line'; cells: DocCell[]; sub?: string }
+  | { kind: 'line'; cells: DocCell[]; sub?: string; multiline?: boolean }
   | { kind: 'heading'; text: string; title?: string }
   | { kind: 'subheading'; text: string }
   | { kind: 'subtotal'; of: string; cells: DocCell[] }
@@ -54,7 +54,7 @@ export type DocRow =
 /** A group of a scope of work: what's included, without prices. */
 export interface DocScopeGroup {
   name: string;
-  items: { name: string; quantity?: string; description?: string }[];
+  items: { name: string; quantity?: string; description?: string; multiline?: boolean }[];
 }
 
 /**

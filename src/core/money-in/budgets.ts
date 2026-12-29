@@ -252,9 +252,14 @@ export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[
   if (!res.lines) return { ...d, budgets };
   // keep the budget's lines together, in their new order, where the first one used to be
   const first = d.budgetLines.findIndex((l) => l.budgetId === id);
+  const previous = new Map(own.map((line) => [line.id, line.description]));
+  const edited = res.lines.map((line) =>
+    line.description !== previous.get(line.id) && /[\r\n]/.test(line.description)
+      ? { ...line, preserveLineBreaks: true }
+      : line);
   const others = d.budgetLines.filter((l) => l.budgetId !== id);
   const at = first < 0 ? others.length : d.budgetLines.slice(0, first).filter((l) => l.budgetId !== id).length;
-  return { ...d, budgets, budgetLines: [...others.slice(0, at), ...res.lines, ...others.slice(at)] };
+  return { ...d, budgets, budgetLines: [...others.slice(0, at), ...edited, ...others.slice(at)] };
 }
 
 /**

@@ -20,6 +20,24 @@ export default {
   plugin: base.id,
   tools: [
     defineTool({
+      name: 'update_person',
+      title: 'Edit contact details',
+      description: 'Edit contact details. Supply only changed fields. Existing items are edited by ID.',
+      input: z.object({
+        personId: z.string(), firstName: z.string().trim().min(1).optional(), lastName: z.string().optional(),
+        email: z.union([z.email(), z.literal('')]).optional(), phone: z.string().optional(),
+        address: z.string().optional(), notes: z.string().optional(),
+      }).strict(),
+      writes: true,
+      run: async (ctx, a) => {
+        const { personId, ...patch } = a;
+        const person = { ...find(ctx.db.people, personId, 'person'), ...patch };
+        await ctx.save(putPerson(ctx.db, person));
+        return person;
+      },
+    }),
+
+    defineTool({
       name: 'create_account',
       title: 'Add a company or household',
       description: `Adds an account: a customer household, a vendor, a subcontractor, an architect… Types: ${ACCOUNT_TYPES.join(', ')}.`,
