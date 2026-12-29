@@ -7,7 +7,7 @@ try {
   page.setDefaultTimeout(5000);
   const button = name => page.getByRole('button',{name,exact:true});
   await page.goto('http://127.0.0.1:'+(process.env.TEST_PORT || '5197')+'/crew');
-  await button('Ask Agent').click();
+  await button('Open Agent').click();
   await button('Open field').click();
   const message = page.getByLabel('Message',{exact:true});
   await message.waitFor();

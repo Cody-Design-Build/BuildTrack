@@ -5,7 +5,7 @@ import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, tooLarge, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
-import { Folder, Settings, Settings2, PanelRight } from 'lucide-react';
+import { Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -35,7 +35,7 @@ async function request(path: ContextAction | 'auth/login' | 'auth/logout' | 'api
 
 function transient(error: unknown) {
   return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError') ||
-    (error instanceof WorkspaceError && error.status >= 500);
+    (error instanceof WorkspaceError && (error.status === 429 || error.status === 408 || error.status >= 500));
 }
 
 function useWorkspace(account: Account | undefined, active:boolean) {
@@ -69,6 +69,20 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const sessions = snapshot?.sessions ?? [];
   const current = sessions.find(s => s.id === selected);
   const storageKey=hostedAgent&&account&&snapshot?'bt-agent:'+account.key+':'+snapshot.workspaceId:null;
+  const [reconnecting,setReconnecting]=useState(false);
+  const [permissions,setPermissions]=useState<Record<string,string>>({});
+  const permissionKey=storageKey && storageKey+':permission';
+  function permissionForWorkspace() {
+    if (!permissionKey) return 'ask';
+    try { return permissions[permissionKey] ?? localStorage.getItem(permissionKey) ?? 'automatic'; }
+    catch { return permissions[permissionKey] ?? 'ask'; }
+  }
+  const permission=permissionForWorkspace();
+  function changePermission(value:string) {
+    if (!permissionKey) return;
+    setPermissions(old=>({...old,[permissionKey]:value}));
+    try { localStorage.setItem(permissionKey,value); } catch { /* Keep in memory. */ }
+  }
   const restored=useRef<string|undefined>(undefined);
   useEffect(()=>{
     if(!storageKey||storageKey===restored.current)return;
@@ -92,7 +106,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   function edit(value: string) { if(!selected&&!value.trim())setRun(undefined);setDrafts(old => ({ ...old, [selected ?? 'new']: value })); }
   useEffect(() => {
     if (!account) {
-      if (hostedAgent) setSnapshot(undefined);
+      if (hostedAgent) { setSnapshot(undefined); setReconnecting(false); }
       return;
     }
     if (!active && (!hostedAgent || snapshot)) return;
@@ -105,16 +119,17 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         if (stopped) return;
         if (!data.workspaceId || (snapshot && snapshot.workspaceId !== data.workspaceId)) throw Error();
         failures = 0;
+        setReconnecting(false);
         setSnapshot(data);
         setError(old => old.startsWith('Couldn’t load conversations') ? '' : old);
         if (active) timer = window.setTimeout(poll, data.sessions.some((s: Session) => s.running) ? 450 : 2500);
       } catch (e) {
         if (stopped) return;
-        if (hostedAgent && transient(e) && failures++ < 2) {
-          timer = window.setTimeout(poll, failures * 600);
+        if (hostedAgent && transient(e) && (active || failures < 2)) {
+          if (++failures >= 3) setReconnecting(true);
+          timer = window.setTimeout(poll, Math.min(5000, failures * 600));
           return;
         }
-        setSnapshot(undefined);
         if (hostedAgent && account && e instanceof WorkspaceError && e.status === 403) {
           try {
             const response = await hostedRequest('auth/codex', account.key);
@@ -134,14 +149,18 @@ function useWorkspace(account: Account | undefined, active:boolean) {
             return;
           } catch { /* Let the employee retry explicitly. */ }
         }
-        if (!stopped) setError('Couldn’t load conversations. Check your connection or access.');
+        if (!stopped) {
+          setReconnecting(false);
+          setSnapshot(undefined);
+          setError('Couldn’t load conversations. Check your connection or access.');
+        }
       }
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
   }, [active, account, revision]);
   async function send(page?:Evidence) {
-    if (!account || !snapshot || busy || (!draft.trim() && !files.length) || current?.running) return;
+    if (!account || !snapshot || reconnecting || busy || (!draft.trim() && !files.length) || current?.running) return;
     setBusy(true);
     setError('');
     try {
@@ -150,7 +169,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       const result = await request('api/send', account, {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,...(!selected?run:{}),
-        files: encoded, page, pageJob:page?.jobName,
+        permission, files: encoded, page, pageJob:page?.jobName,
         ...(!selected && instructions ? {instructions} : {}),
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);
@@ -211,7 +230,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     setDrafts(old=>({...old,new:next}));
     select(null);
   }
-  return { tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -327,10 +346,6 @@ export function PageAssistant() {
   const chat=useContext(PageChat);
   if(!chat?.open)return null;
   return <RightSidebar id="page-agent" label="Page Agent">
-    <div className="sticky top-0 z-10 flex items-center justify-between bg-background py-2">
-      <strong>Agent</strong><Link className="text-xs underline" to="/agent">Open in Agent</Link>
-      <button className="btn" onClick={chat.toggle}>Close</button>
-    </div>
     <AgentPage compact/>
   </RightSidebar>;
 }
@@ -352,7 +367,36 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const ready=account && w.ready;
   const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
   const settingsOpen = view==='Session settings' && (compact || panel);
+  const last = w.current?.messages.slice(-1)[0];
+  const [connections, setConnections] = useState<{message: typeof last; open: boolean}>();
+  const showConnections = connections && connections.message?.text === last?.text ? connections.open :
+    last?.role === 'assistant' && last.text.includes('/settings?section=connections');
+  const fileInput=useRef<HTMLInputElement>(null);
+  const attachmentSection=useRef<HTMLFieldSetElement>(null);
+  function revealAttachments() {
+    setView('Session settings');
+    if (!compact) show(true);
+    requestAnimationFrame(()=>attachmentSection.current?.scrollIntoView({block:'nearest'}));
+  }
   const settings = <div className="divide-y text-sm">
+    <div className="space-y-3 py-3">
+      {compact && <Link className="block underline" to="/agent">Open full workspace</Link>}
+      {hostedAgent && <label className="block font-medium">Permissions
+        <select aria-label="Permissions" className="mt-1 block w-full rounded border bg-background p-2" disabled={w.busy || w.current?.running}
+          value={w.permission} onChange={e=>w.changePermission(e.target.value)}>
+          <option value="automatic">Automatic</option><option value="ask">Ask first</option><option value="read-only">Read only</option>
+        </select>
+      </label>}
+      {hostedAgent && <p className="text-xs text-muted-foreground">{w.permission==='automatic'
+        ? 'Routine edits, including draft prices and quantities, save immediately. Sensitive actions still require approval.'
+        : w.permission==='ask' ? 'Review every change before it is applied.' : 'Agent can read records and suggest changes only.'}</p>}
+      {!!w.snapshot?.skills?.length && <span className="block font-medium">Skill</span>}
+        {!!w.snapshot?.skills?.length && <select aria-label="Skill" disabled={w.busy} className="w-full bg-background text-sm" value={w.skill} onChange={e=>w.choose(e.target.value)}>
+          <option value="">{w.snapshot.skillDiscovery?'Choose automatically':'No skill'}</option>
+          {w.snapshot.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.title}</option>)}
+        </select>}
+        {ready && hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && <button type="button" className="btn" onClick={()=>{setConnections({message:last,open:!showConnections});if(compact)setView('Files');}}>{showConnections ? 'Hide connections' : 'My connections'}</button>}
+    </div>
       <SessionSettings key={w.selected ?? 'new'} session={w.current} draft={w.instructions} change={w.setInstructions} save={w.save}/>
     <fieldset disabled={w.busy} className="min-w-0 space-y-3 py-4">
       <h3 className="font-semibold">Linked records</h3>
@@ -363,18 +407,14 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             brief={async id => (await w.context('api/brief', {id})).text}
             insert={text => w.edit([w.draft, text].filter(Boolean).join('\n\n'))}/>
     </fieldset>
-    <fieldset disabled={w.busy} className="min-w-0 space-y-3 py-4">
+    <fieldset ref={attachmentSection} disabled={w.busy} className="min-w-0 space-y-3 py-4">
       <h3 className="flex items-center justify-between font-semibold">Attachments <span className="text-xs font-normal text-muted-foreground">{w.files.length} / 3</span></h3>
       <p className="text-xs text-muted-foreground">Sent with your next message. Choose images or PDFs, up to 12 MiB total.</p>
-      <Attachments key={'files-' + w.selected} files={w.files} change={w.attach}/>
+      <Attachments reveal={revealAttachments} inputRef={fileInput} key={'files-' + w.selected} files={w.files} change={w.attach}/>
       {!validPages && <p role="alert">Enter a PDF page from 1 to 9999.</p>}
     </fieldset>
   </div>;
-  const last = w.current?.messages.slice(-1)[0];
-  const [connections, setConnections] = useState<{message: typeof last; open: boolean}>();
-  const showConnections = connections && connections.message?.text === last?.text ? connections.open :
-    last?.role === 'assistant' && last.text.includes('/settings?section=connections');
-  const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.current?.running;
+  const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.reconnecting && !w.current?.running;
   return <div data-agent-ui className="flex min-w-0 items-start">
   <div className="min-w-0 flex-1">
   {!compact && header}
@@ -436,32 +476,38 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         {w.current?.running && <p role="status">Working {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
         {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
       </div>
-      {compact && ready && <div id="page-session-settings" hidden={!settingsOpen}>{settings}</div>}
-      <form className={'sticky flex flex-wrap gap-2 rounded-xl border bg-background p-3 '+(compact?'bottom-0':'bottom-16 sm:bottom-4')} onSubmit={e => { e.preventDefault(); if (!canSend) return;
-        void w.send(page); }}>
-        {ready && <button type="button" title="Session settings" aria-label="Open session settings"
-          aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
-          className="absolute right-2 top-2 grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
+
+      <div className={'sticky '+(compact?'bottom-0':'bottom-16 sm:bottom-4')}
+        onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
+        {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[55dvh] overflow-auto rounded-lg border bg-background p-3 shadow-lg" hidden={!settingsOpen}>{settings}</div>}
+      <form className="flex flex-wrap items-center gap-1 rounded-xl border bg-background p-2" onSubmit={e => {
+        e.preventDefault();
+        if (!canSend) return;
+        if (compact) setView('Files');
+        void w.send(page);
+      }}>
+        {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
-        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2 pr-10" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
+        <textarea maxLength={32000} className="min-w-0 w-full resize-none p-2" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
           onKeyDown={e=>{
             if(window.matchMedia('(max-width: 740px)').matches || e.key!=='Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
             e.preventDefault();
             if(canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
           }}/>
-        {ready && hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && <button type="button" className="btn" onClick={()=>setConnections({message:last,open:!showConnections})}>{showConnections ? 'Hide connections' : 'My connections'}</button>}
+        {ready && <button type="button" aria-label="Add attachment" title="Add attachment" disabled={w.busy}
+          className="grid size-8 place-items-center rounded-md hover:bg-muted" onClick={()=>fileInput.current?.click()}><Plus className="size-4"/></button>}
+        {ready && <button type="button" title="Session settings" aria-label="Open session settings"
+          aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
+          className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
           busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
           propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
-        {!!w.snapshot?.skills?.length && <select aria-label="Skill" disabled={w.busy} className="max-w-40 bg-background text-sm" value={w.skill} onChange={e=>w.choose(e.target.value)}>
-          <option value="">{w.snapshot.skillDiscovery?'Automatic':'No skill'}</option>
-          {w.snapshot.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.title}</option>)}
-        </select>}
-        {!!w.files.length && <small className="self-center text-muted-foreground">{w.files.length} file{w.files.length===1?'':'s'} attached</small>}
-        <button className="btn primary ml-auto" disabled={!canSend}>Send</button>
+        {!!w.files.length && <button type="button" className="text-xs text-muted-foreground underline" onClick={revealAttachments}>{w.files.length} file{w.files.length===1?'':'s'} attached</button>}
+        <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-8 place-items-center rounded-full bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
       </form>
+      </div>
     </>}
   </section>
   </div>

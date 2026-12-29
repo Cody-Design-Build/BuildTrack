@@ -108,7 +108,11 @@ function launch(
   records: ReturnType<typeof connector>,
   canReadSkills: () => Promise<boolean>,
   current: () => ReturnType<typeof loadCatalog>,
-  connected?: (id: string, input: unknown) => Promise<string>,
+  connected?: (
+    id: string,
+    input: unknown,
+    permission: import("./connections.ts").Permission,
+  ) => Promise<string>,
 ) {
   const home = join(root, "employees", id);
   for (const dir of [
@@ -145,6 +149,9 @@ function launch(
     string,
     { authorized: () => boolean; upload?: Buffer }
   >();
+  // A turn outlives the send request. Keep its permission in the supervisor,
+  // scoped to this employee and the random grant, never in model arguments.
+  const turns = new Map<string, import("./connections.ts").Permission>();
   const gate = createServer(async (req, res) => {
     // Durable tool calls outlive the HTTP grant. This socket belongs to one employee.
     if (
@@ -169,7 +176,8 @@ function launch(
           body += chunk;
           if (body.length > 20000) throw Error();
         }
-        res.end(await connected(id, JSON.parse(body)));
+        const { turn, ...input } = JSON.parse(body);
+        res.end(await connected(id, input, turns.get(turn) ?? "read-only"));
       } catch {
         res.writeHead(403).end();
       }
@@ -219,14 +227,10 @@ function launch(
     }
   });
   gate.listen(join(run, "gate"));
-  const child = spawn(
-    workerSandboxPath(),
-    sandbox(home, run, offline),
-    {
-      env: {},
-      stdio: ["ignore", "pipe", "inherit"],
-    },
-  );
+  const child = spawn(workerSandboxPath(), sandbox(home, run, offline), {
+    env: {},
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   const stopped = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
     child.once("error", () => resolve());
@@ -287,6 +291,14 @@ function launch(
       }
       const version = generation;
       const grant = crypto.randomUUID();
+      if (path === "/api/send" && method === "POST" && connected) {
+        const mode = JSON.parse(body.toString()).permission;
+        turns.set(
+          grant,
+          mode === "automatic" || mode === "read-only" ? mode : "ask",
+        );
+        setTimeout(() => turns.delete(grant), 30 * 60_000).unref();
+      }
       let revoked = false;
       grants.set(grant, {
         authorized: () => {
@@ -357,7 +369,11 @@ export function workers(
     connector(id, offline),
   verifySkills: (id: string) => Promise<boolean> = async (id) => active(id),
   source?: () => ReturnType<typeof loadCatalog>,
-  connected?: (id: string, input: unknown) => Promise<string>,
+  connected?: (
+    id: string,
+    input: unknown,
+    permission: import("./connections.ts").Permission,
+  ) => Promise<string>,
 ) {
   const pool = new Map<string, ReturnType<typeof launch>>();
   const timer = setInterval(() => {

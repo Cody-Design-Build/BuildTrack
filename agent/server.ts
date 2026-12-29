@@ -19,7 +19,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw Error("Invalid PORT");
 const host = "127.0.0.1:" + port;
 const dir = join(
-  process.env.BUILDTRACK_DATA || join(homedir(), ".local/share/buildtrack-agent"),
+  process.env.BUILDTRACK_DATA ||
+    join(homedir(), ".local/share/buildtrack-agent"),
   offline ? "demo" : "private",
 );
 mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -290,7 +291,15 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
     ? JSON.parse(String(choices.get(id)?.choices ?? "[]"))
     : [];
   const resolved = resolveSession(directory.records, saved, text, pending);
-  const linked: SessionRead = { jobs: [], ask: resolved.ask };
+  const linked: SessionRead = {
+    jobs: [],
+    ask: resolved.ask,
+    turn: String(req.headers["x-grant"] ?? ""),
+    permission:
+      data.permission === "automatic" || data.permission === "read-only"
+        ? data.permission
+        : "ask",
+  };
   // Page evidence is supplied by the user. It never authorizes a record lookup.
   if (data.page !== undefined) {
     const page = data.page as NonNullable<SessionRead["page"]>;
@@ -642,7 +651,9 @@ else if (process.env.BUILDTRACK_SOCKET) {
   server.listen(socket, () => chmodSync(socket, 0o660));
 } else
   server.listen(port, "127.0.0.1", () =>
-    console.log("BuildTrack Workspace — http://" + host + " — " + runtime.label),
+    console.log(
+      "BuildTrack Workspace — http://" + host + " — " + runtime.label,
+    ),
   );
 function shutdown() {
   server.close(async () => {

@@ -7,7 +7,7 @@ import { DemoNotice, DemoLinks } from './DemoNotice';
 import { UndoToast } from './UndoToast';
 import { Link, matchPath, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
+  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, PanelRight, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
@@ -257,8 +257,9 @@ function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boole
       </form>}
       <div className="ml-auto flex items-center gap-2">
         <DemoLinks />
-        {inAgent ? <AgentToolbar /> : available && chat && <button className="btn" aria-label="Ask Agent" aria-expanded={chat.open} aria-controls="page-agent" onClick={chat.toggle}>
-          <Bot className="size-4"/><span className="hidden sm:inline">Ask Agent</span>
+        {inAgent ? <AgentToolbar /> : available && chat && <button className="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary"
+          aria-label={chat.open ? 'Close Agent' : 'Open Agent'} title={chat.open ? 'Close Agent' : 'Open Agent'} aria-expanded={chat.open} aria-controls="page-agent" onClick={chat.toggle}>
+          <PanelRight className="size-[18px]"/>
         </button>}
       </div>
     </header>

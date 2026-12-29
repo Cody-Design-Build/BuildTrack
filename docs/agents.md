@@ -10,9 +10,11 @@ Anything that matters asks the person first (see [Confirmations](#confirmations)
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.
 
-Agent discovers tools from the active company's MCP server. Review the tool name and arguments before choosing **Approve once**. Decline to leave the change unapplied. Each request expires after 90 seconds. If the result is uncertain, check the record before trying again.
+Open the gear beside Workflows to choose **Permissions**. Automatic is the default for new web sessions. It saves routine edits directly, including draft prices and quantities. Ask first pauses before each write. Read only blocks agent writes. The browser remembers your choice for this member and workspace. A message keeps the mode it started with. Skill selection is independent.
 
-For a draft proposal or change order, use `get_budget` with the ID from `/budgets/:id`. Pass its `budget.updated` as `expectedUpdated` to `update_budget`. Send only changed fields, using `notes` for the top description and `lines` with existing IDs for item descriptions. Use plain text with line breaks and • bullets. Review the changes in the sidebar within 90 seconds, then read the budget back to verify. Sent and signed documents remain locked.
+Payments, sending, deletion, permission changes, browser interactions and unrecognized writes still need review in Automatic mode. Agent discovers tools from the active company's MCP server. Review the tool name and arguments before choosing **Approve once**. Decline to leave the change unapplied. Each request expires after 90 seconds. If the result is uncertain, check the record before trying again.
+
+For a draft proposal or change order, use `get_budget` with the ID from `/budgets/:id`. Pass its `budget.updated` as `expectedUpdated` to `update_budget`. Send only changed fields, using `notes` for the top description and `lines` with existing IDs for item descriptions. Use plain text with line breaks and • bullets. If prompted, review the changes within 90 seconds. Then read the budget back to verify. Sent and signed documents remain locked.
 
 For browser settings, keep the Agent sidebar open on the relevant page. You can share visible control labels, then review each click or field edit. Agent needs a fresh list after navigation. File selection, passwords, provider consent and interactions such as dragging still need your help. Approving a click does not establish that the app saved the change.
 

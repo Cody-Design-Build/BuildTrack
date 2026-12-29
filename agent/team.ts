@@ -68,7 +68,7 @@ const pool = cloud
         return cloud.active(id);
       },
       library!.snapshot,
-      (id, input) =>
+      (id, input, permission) =>
         workspaceAction(
           appOrigin,
           id,
@@ -76,6 +76,7 @@ const pool = cloud
           input,
           reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
+          permission,
         ),
     )
   : workers(root, offline, accounts!.active);

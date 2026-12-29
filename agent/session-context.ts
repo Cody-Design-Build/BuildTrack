@@ -130,6 +130,8 @@ export function resolveSession(
   return result([], job.id);
 }
 export type SessionRead = {
+  turn?: string;
+  permission?: "automatic" | "read-only" | "ask";
   page?: { label: string; scope: string; rows: string[] };
   jobs: {
     name: string;

@@ -23,19 +23,19 @@ export function appendFiles(files:Upload[], list:File[]) {
     return next;
 }
 
-export function Attachments({files, change}: {files: Upload[]; change: (files: Upload[]) => void}) {
+export function Attachments({files, change, inputRef, reveal}: {reveal?: () => void; inputRef?: React.Ref<HTMLInputElement>; files: Upload[]; change: (files: Upload[]) => void}) {
   const [error, setError] = useState('');
   function add(list: FileList | null) {
     let next;
     try {next=appendFiles(files,Array.from(list ?? []));}
-    catch(e){return setError((e as Error).message);}
+    catch(e){reveal?.(); return setError((e as Error).message);}
     setError('');
     change(next);
   }
   return <>
     <label className="btn cursor-pointer focus-within:ring-2" title="Up to 3 files, 12 MiB total">
       <Paperclip className="size-4"/> Attach
-      <input className="sr-only" aria-label="Attach files" multiple type="file" accept=".jpg,.jpeg,.png,.heic,.heif,.pdf"
+      <input ref={inputRef} className="sr-only" aria-label="Attach files" multiple type="file" accept=".jpg,.jpeg,.png,.heic,.heif,.pdf"
         onChange={e => { add(e.target.files); e.target.value = ''; }}/>
     </label>
     {files.map(({file,page}, i) => <div key={i} className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-2 text-sm">

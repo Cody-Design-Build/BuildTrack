@@ -32,7 +32,10 @@ test("personal reads send only the current member session to the fixed read rout
           }
         : body.method === "tools/list"
           ? {
-              tools: [{ name: "sample_list", inputSchema: { type: "object" } }],
+              tools: [
+                { name: "update_budget", inputSchema: { type: "object" } },
+                { name: "sample_list", inputSchema: { type: "object" } },
+              ],
             }
           : { content: [{ type: "text", text: "sample result" }] };
     return Response.json({ jsonrpc: "2.0", id: body.id, result });
@@ -81,7 +84,12 @@ test("reviews are private, one-use and cancelled when stopped", async () => {
 test("writes require review and a fresh credential before dispatch", async (t) => {
   let active = true;
   const writes: unknown[] = [];
-  const run = (approve: boolean, params = "{}", revoke = false) =>
+  const run = (
+    approve: boolean,
+    params = "{}",
+    revoke = false,
+    permission: "automatic" | "ask" = "ask",
+  ) =>
     workspaceAction(
       "https://app.example.test",
       "alice",
@@ -99,6 +107,7 @@ test("writes require review and a fresh credential before dispatch", async (t) =
         return approve;
       },
       false,
+      permission,
     );
   t.mock.method(globalThis, "fetch", async (req: Request) => {
     assert.equal(req.url, "https://app.example.test/mcp");
@@ -115,6 +124,7 @@ test("writes require review and a fresh credential before dispatch", async (t) =
         : method === "tools/list"
           ? {
               tools: [
+                { name: "update_budget", inputSchema: { type: "object" } },
                 {
                   name: "update",
                   inputSchema: {
@@ -127,8 +137,33 @@ test("writes require review and a fresh credential before dispatch", async (t) =
           : { content: [] };
     return Response.json({ jsonrpc: "2.0", id, result });
   });
+  const draft = (permission: "automatic" | "read-only" | "ask") =>
+    workspaceAction(
+      "https://app.example.test",
+      "alice",
+      async () => ({ company: "one", token: "sample" }),
+      {
+        source: "buildtrack",
+        tool: "update_budget",
+        conversation: "chat",
+        params: JSON.stringify({
+          lines: [{ id: "line", quantity: 3, unitCost: 40 }],
+        }),
+      },
+      async () => false,
+      false,
+      permission,
+    );
+  assert.match(await draft("read-only"), /readOnly/);
+  assert.match(await draft("ask"), /declined/);
+  assert.deepEqual(writes, []);
+  await draft("automatic");
+  assert.deepEqual(writes.splice(0), [
+    { lines: [{ id: "line", quantity: 3, unitCost: 40 }] },
+  ]);
   await assert.rejects(run(true, '{"confirmed":true}'));
   assert.match(await run(false), /declined/);
+  assert.match(await run(false, "{}", false, "automatic"), /declined/);
   assert.deepEqual(writes, []);
   await run(true);
   await assert.rejects(run(true, "{}", true));

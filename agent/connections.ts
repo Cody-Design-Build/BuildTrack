@@ -5,6 +5,25 @@ import {
 import { httpsOrigin } from "./installation.ts";
 import { reviewExpired, type approvals } from "./actions.ts";
 
+export type Permission = "ask" | "automatic" | "read-only";
+
+// Only known, reversible edits. Status transitions, payments, deletions,
+// external actions and new tools always require review.
+const routine = new Set([
+  "update_budget",
+  "add_budget_lines",
+  "create_budget",
+  "set_payment_schedule",
+  "update_invoice",
+  "set_invoice_progress",
+  "update_bill",
+  "update_person",
+  "save_schedule_entry",
+  "update_task",
+  "create_task",
+  "update_my_preferences",
+]);
+
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
 type Ask = ReturnType<typeof approvals>["ask"];
 
@@ -15,6 +34,7 @@ export async function workspaceAction(
   input: unknown,
   ask?: Ask,
   personal = true,
+  permission: Permission = "ask",
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("Invalid request");
@@ -42,6 +62,13 @@ export async function workspaceAction(
     expired: true,
     next: "Review timed out without a decision. No action taken. Ask the member to retry and use Approve once in the panel.",
   });
+  const blocked =
+    '{"readOnly":true,"message":"Read only mode prevents changes."}';
+  if (
+    permission === "read-only" &&
+    (source === "provider" || (source === "page" && tool !== "controls"))
+  )
+    return blocked;
   if (source === "page") {
     if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
       throw Error();
@@ -123,6 +150,15 @@ export async function workspaceAction(
       (source === "buildtrack" &&
         t.annotations?.readOnlyHint === true &&
         t.annotations.destructiveHint !== true);
+    const review = (t: (typeof tools)[number]) =>
+      !read(t) &&
+      !(
+        permission === "automatic" &&
+        source === "buildtrack" &&
+        routine.has(t.name) &&
+        !t.annotations?.destructiveHint &&
+        !t.inputSchema.properties?.confirmed
+      );
     if (tool === "list") {
       const query =
         typeof args.search === "string" ? args.search.toLowerCase() : "";
@@ -130,7 +166,11 @@ export async function workspaceAction(
         (t.name + " " + (t.description ?? "")).toLowerCase().includes(query),
       );
       return JSON.stringify(
-        entries.map((t) => ({ name: t.name, review: !read(t) })),
+        entries.map((t) => ({
+          name: t.name,
+          review: review(t),
+          blocked: permission === "read-only" && !read(t),
+        })),
       );
     }
     if (tool === "describe")
@@ -140,12 +180,12 @@ export async function workspaceAction(
     const selected = tools.find((t) => t.name === tool);
     if (!selected || Object.hasOwn(args, "confirmed"))
       throw Error("Unavailable");
-    const needsReview = !read(selected);
+    if (!read(selected) && permission === "read-only") return blocked;
+    const needsReview = review(selected);
     if (needsReview) {
       const decision = await ask?.(id, conversation, source, tool, args);
       if (decision === reviewExpired) return expired;
-      if (decision !== true)
-        return '{"declined":true}';
+      if (decision !== true) return '{"declined":true}';
       await credential(id);
     }
     const result = await client.callTool({

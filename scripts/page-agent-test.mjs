@@ -40,7 +40,8 @@ try {
   await send();
   await panel.getByText('Page: Unavailable').waitFor();
   assert(!messages[3].page);
-  await panel.getByText('Open in Agent').click();
+  await panel.getByLabel('Open session settings').click();
+  await panel.getByText('Open full workspace').click();
   await p.getByText('Page: Surface · Jobs').waitFor();
   console.log('PASS selected row, pin, filter, route change, context off and session handoff');
 } finally {

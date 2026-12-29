@@ -31,7 +31,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
-  let control, filled=false;
+  let control, filled=false, outages=0;
   let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0, expired=false;
   await page.route('**/*',async route=>{
     const req = route.request();
@@ -80,6 +80,7 @@ try {
       return reply({});
     }
     if(path==='api'){
+      if(outages>0){outages--;return reply({},503);}
       if(sent&&!expired){expired=true;return reply({},401);}
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'set_company_details',args:{companyName:'Sample'},expires:Date.now()+90000})):[];
       if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
@@ -89,7 +90,7 @@ try {
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
       assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
-      assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
+      assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
       assert.ok(data.submission);sent=true;return reply({id:'chat'});}
     if(path==='api/stop'){stopped=true;return reply({});}
     throw Error(path);
@@ -126,7 +127,12 @@ try {
   assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
   assert.equal(await context.inputValue(),'off');
   assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
-  await page.getByText('Send',{exact:true}).click();
+  const permissions=page.getByLabel('Permissions',{exact:true});
+  assert.equal(await permissions.inputValue(),'automatic');
+  await permissions.selectOption('read-only');
+  await permissions.selectOption('ask');
+  await permissions.selectOption('automatic');
+  await button('Send').click();
   await page.getByText('Test reply').waitFor();
   await button('Approve once').click();
   await page.getByText('Share visible control labels with Agent?').waitFor();
@@ -135,11 +141,26 @@ try {
   await button('Approve once').click();
   await page.getByText('fill Office name').waitFor({state:'hidden'});
   assert.equal(await page.getByLabel('Office name').inputValue(),'North');
+  await button('Open session settings').click();
   await button('My connections').click();
   await button('Connect Sample app').waitFor();
   assert.ok(reviewed);
   await page.getByText('Stop',{exact:true}).click();
   await page.getByText('Stop',{exact:true}).waitFor({state:'hidden'});
+  const composer=page.getByLabel('Message',{exact:true});
+  await composer.fill('Unsent draft');
+  outages=3;
+  const reconnect=page.getByText('Reconnecting…',{exact:true});
+  await reconnect.waitFor();
+  assert.ok(await page.getByText('Test reply').isVisible());
+  assert.equal(await composer.inputValue(),'Unsent draft');
+  assert.ok(await button('Send').isDisabled());
+  await reconnect.waitFor({state:'hidden'});
+  assert.equal(await composer.inputValue(),'Unsent draft');
+  const picker=page.waitForEvent('filechooser');
+  await button('Add attachment').click();
+  await (await picker).setFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('example')});
+  await page.getByText('Choose a nonempty JPEG, PNG, HEIC, HEIF or PDF.').waitFor();
   const loggedOut = page.waitForResponse(gateway+'auth/logout');
   await page.getByText('Logout').click();
   await loggedOut;

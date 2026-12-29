@@ -126,14 +126,14 @@ try {
     await settings.getByLabel('Remove extra.pdf').click();
     await settings.getByRole('spinbutton').fill('');
     await page.getByLabel('Toggle session sidebar').click();
-    assert.ok(await composer.getByText('Send',{exact:true}).isDisabled());
+    assert.ok(await composer.getByRole('button',{name:'Send',exact:true}).isDisabled());
     await page.getByLabel('Open session settings').click();
     await page.getByRole('spinbutton').fill('2');
     await switchTo('Surface');
     await switchTo('Agent');
     await page.getByLabel('Open session settings').click();
     assert.equal(await page.getByRole('spinbutton').inputValue(),'2');
-    await click('Send');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
     const download = page.waitForEvent('download');
     await click('Download sample.pdf · page 2');
     const {readFile} = await import('node:fs/promises');
@@ -142,7 +142,7 @@ try {
     await page.getByLabel('Unlink Cedar House').waitFor({state:'detached'});
     await page.getByLabel('New session',{exact:true}).first().click();
     await box.fill("We are working on the job Cedar House.");
-    await click('Send');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByLabel('Unlink Cedar House').waitFor();
     await page.getByRole('tab',{name:'Context',exact:true}).click();
     await page.getByLabel('Session title').fill('Project review');
@@ -158,7 +158,7 @@ try {
     await rail.getByText(/^(Done|Now)$/).first().waitFor();
     await rail.getByLabel('Search sessions').clear();
     await box.fill('Who are the homeowners?');
-    await click('Send');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Offline preview Rowan Lee').waitFor();
     await page.getByRole('button',{name:'Settle Project review',exact:true}).first().click();
     await page.getByRole('button',{name:/^Settled/}).first().click();
@@ -166,7 +166,7 @@ try {
     await page.getByRole('tab',{name:'Context',exact:true}).click();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
     await box.fill('Use change order 12-2.');
-    await click('Send');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByLabel('Unlink CO 12-2 Lighting · Cedar House').waitFor();
     await page.getByLabel('Unlink Cedar House').click();
     await page.getByLabel('Unlink CO 12-2 Lighting · Cedar House').waitFor({state:'detached'});

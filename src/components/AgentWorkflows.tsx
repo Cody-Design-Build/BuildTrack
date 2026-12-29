@@ -164,7 +164,7 @@ export function AgentWorkflows({
   const blank = { title: '', prompt: '' };
   return (
     <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
-      <button type="button" className="btn" disabled={busy} onClick={() => setOpen(true)}>
+      <button type="button" className="h-8 rounded-md px-2 text-xs font-medium hover:bg-muted" disabled={busy} onClick={() => setOpen(true)}>
         Workflows{current?.proposal ? ' · Proposal' : ''}
       </button>
       <DialogContent
