@@ -11,16 +11,8 @@ try {
   await button('Open field').click();
   const message = page.getByLabel('Message',{exact:true});
   await message.waitFor();
-  await page.getByText(/Crew board · .* rows/).waitFor({timeout:2000});
-  const context = page.locator('#page-agent pre');
-  assert.match(await context.textContent(),/Alex Chen/);
-  assert.doesNotMatch(await context.textContent(),/@|payroll|rate|mapping|snapshot/i);
-
-  await page.getByLabel('Page context').selectOption('pin');
+  assert.equal(await page.getByLabel('Page context').count(),0);
   await page.getByLabel('Filter by employee').selectOption({label:'Alex Chen'});
-  assert.match(await context.textContent(),/Jordan Ellis/);
-  await page.getByLabel('Page context').selectOption('follow');
-  assert.doesNotMatch(await context.textContent(),/Jordan Ellis/);
   await message.fill('Mark Avery Reed as an employee.');
   await page.getByRole('button',{name:'Send',exact:true,disabled:false}).waitFor({timeout:15000});
   const sending = page.waitForRequest(req => req.url().endsWith('/__agent/api/send'));
@@ -30,7 +22,6 @@ try {
   assert.equal(payload.page.label, 'Crew board');
   assert.deepEqual(payload.page.rows.map(row=>JSON.parse(row)),[{employee:'Alex Chen'}]);
   await page.getByText(/Offline preview/).first().waitFor();
-  await page.getByLabel('Page context').selectOption('off');
-  assert.equal(await context.count(),0);
-  console.log('PASS Crew sidebar roster, employee request delivery, filters and context off');
+  assert.doesNotMatch(JSON.stringify(payload.page),/@|payroll|rate|mapping|snapshot/i);
+  console.log('PASS automatic Crew context with filtered roster');
 } finally { await browser.close(); }

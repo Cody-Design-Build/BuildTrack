@@ -20,30 +20,22 @@ try {
   await send();
   await panel.getByText(/^Page: Base/).waitFor();
   assert.equal(messages[0].page.rows.length, 1);
-  await panel.getByLabel('Page context').selectOption('pin');
+  assert.equal(await panel.getByLabel('Page context').count(),0);
   await p.getByText(/Clear selection ·/).click();
-  await send();
-  await panel
-    .getByText(/^Page: Base/)
-    .nth(1)
-    .waitFor();
-  assert.deepEqual(messages[0].page, messages[1].page);
-  await panel.getByLabel('Page context').selectOption('follow');
   await p.getByLabel('Search records').fill('unlikely-match-0000');
-  await panel.getByText(/0 rows/).waitFor();
+  await send();
+  await panel.getByText(/^Page: Base/).nth(1).waitFor();
+  assert.equal(messages[1].page.rows.length,0);
   await p.locator('header input[aria-label=Search]').first().press('Enter');
-  await panel.getByText(/Surface · Jobs/).waitFor();
+  await p.waitForURL('**/jobs**');
   await send();
   await panel.getByText('Page: Surface · Jobs').waitFor();
   assert.equal(messages[2].id, messages[1].id);
-  await panel.getByLabel('Page context').selectOption('off');
-  await send();
-  await panel.getByText('Page: Unavailable').waitFor();
-  assert(!messages[3].page);
+  assert.equal(JSON.parse(messages[2].page.scope).path,'/jobs');
   await panel.getByLabel('Open session settings').click();
   await panel.getByText('Open full workspace').click();
   await p.getByText('Page: Surface · Jobs').waitFor();
-  console.log('PASS selected row, pin, filter, route change, context off and session handoff');
+  console.log('PASS automatic selected row, filter, route change and session handoff');
 } finally {
   await b.close();
 }

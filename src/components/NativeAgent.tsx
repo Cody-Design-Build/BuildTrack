@@ -2,7 +2,7 @@ import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
 import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
-import { PageChat, tooLarge, type Evidence } from './PageEvidence';
+import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
@@ -169,7 +169,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       const result = await request('api/send', account, {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,...(!selected?run:{}),
-        permission, files: encoded, page, pageJob:page?.jobName,
+        permission, files: encoded, page,
         ...(!selected && instructions ? {instructions} : {}),
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);
@@ -353,10 +353,7 @@ export function PageAssistant() {
 export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const header=useContext(AgentHeader);
   const evidence=useContext(EvidenceContext);
-  const [mode,modeChange]=useState<'follow'|'off'|'pin'>('follow');
-  const [pin,setPin]=useState<Evidence>();
-  const page=compact && mode!=='off' ? mode==='pin'?pin:evidence : undefined;
-  const oversized=!!page && tooLarge(page);
+  const { pathname } = useLocation();
   const [filesOpened,setFilesOpened]=useState(false);
   const [view,setView]=useState<typeof panelViews[number]['name']>(compact ? 'Files' : 'Session settings');
   const {account, change, pending, failed, device} = useContext(Identity)!;
@@ -414,7 +411,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       {!validPages && <p role="alert">Enter a PDF page from 1 to 9999.</p>}
     </fieldset>
   </div>;
-  const canSend = ready && validPages && !oversized && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.reconnecting && !w.current?.running;
+  const canSend = ready && validPages && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.reconnecting && !w.current?.running;
   return <div data-agent-ui className="flex min-w-0 items-start">
   <div className="min-w-0 flex-1">
   {!compact && header}
@@ -439,25 +436,10 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
     </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
 
       {compact && <>
-        <select className="w-full rounded border bg-background p-2" aria-label="Agent session" disabled={w.busy} value={w.selected??''} onChange={e=>{if(mode==='pin'){setPin(undefined);modeChange('follow');}w.select(e.target.value||null);}}>
+        <select className="w-full rounded border bg-background p-2" aria-label="Agent session" disabled={w.busy} value={w.selected??''} onChange={e=>w.select(e.target.value||null)}>
           <option value="">New session</option>
           {w.sessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
         </select>
-        <div className="space-y-2 rounded-lg border p-2">
-          <select aria-label="Page context" className="w-full bg-background" value={mode} onChange={e=>{
-            if(e.target.value==='pin')setPin(evidence);
-            modeChange(e.target.value as typeof mode);
-          }}>
-            <option value="follow">Follow current page</option>
-            <option value="pin" disabled={!evidence && mode!=='pin'}>Pin this snapshot</option>
-            <option value="off">Page context off</option>
-          </select>
-          {page ? <details><summary className="cursor-pointer break-words">{page.label} · {page.rows.length} rows</summary>
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">{[page.scope,...page.rows].join('\n')}</pre>
-          </details> : mode!=='off' && <p>No page data available</p>}
-          {page && <p className="text-xs text-muted-foreground">Shared on send. Earlier messages remain in this session.</p>}
-          {oversized && <p role="alert">Narrow the selection or turn off page context before sending.</p>}
-        </div>
       </>}
       {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
         {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
@@ -465,7 +447,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       </div>}
       <div className="flex min-h-[35vh] flex-col gap-5">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
-        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-4 break-words' : 'whitespace-pre-wrap break-words'}>{m.pageLabel && <span className="block text-xs text-muted-foreground">{m.pageLabel}</span>}{m.skill&&<small className="block">{m.skill}</small>}{m.text}
+        {w.current?.messages.map((m,i) => <p key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-4 break-words' : 'whitespace-pre-wrap break-words'}>{m.skill&&<small className="block">{m.skill}</small>}{m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
           <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</p>)}
@@ -484,7 +466,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         e.preventDefault();
         if (!canSend) return;
         if (compact) setView('Files');
-        void w.send(page);
+        void w.send(compact ? currentPage(pathname, evidence) : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}

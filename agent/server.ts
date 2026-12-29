@@ -361,18 +361,8 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
         "Link an accessible job before starting this workflow.",
       );
   }
-  const pageJobs =
-    typeof data.pageJob === "string" && linked.page
-      ? directory.records.filter(
-          (r) => r.kind === "job" && r.name === data.pageJob,
-        )
-      : [];
-  const scoped =
-    pageJobs.length === 1 && !resolved.focus
-      ? pageJobs
-      : resolved.focus
-        ? jobs.filter((j) => j.id === resolved.focus)
-        : jobs;
+  // The visible page is a reference for this message, never a session filter.
+  const scoped = resolved.focus ? jobs.filter((j) => j.id === resolved.focus) : jobs;
   if (scoped.length > 1) linked.ask = jobs.map((j) => j.name);
   else
     linked.jobs = await Promise.all(

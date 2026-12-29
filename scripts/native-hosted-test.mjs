@@ -90,7 +90,7 @@ try {
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
       assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
-      assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
+      assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
       assert.ok(data.submission);sent=true;return reply({id:'chat'});}
     if(path==='api/stop'){stopped=true;return reply({});}
     throw Error(path);
@@ -109,7 +109,7 @@ try {
   await button('Close').click();
   await button('Show sidebar').click();
   const context = page.getByLabel('Page context', {exact:true});
-  await context.selectOption('off');
+  assert.equal(await context.count(),0);
   assert.equal(await button('Workflows').count(),1);
   await button('Workflows').click();
   await button('Manage skills').click();
@@ -125,7 +125,7 @@ try {
   await button('Insert into new session').click();
   assert.equal(sent,false);
   assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
-  assert.equal(await context.inputValue(),'off');
+  assert.equal(await context.count(),0);
   assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
   const permissions=page.getByLabel('Permissions',{exact:true});
   assert.equal(await permissions.inputValue(),'automatic');

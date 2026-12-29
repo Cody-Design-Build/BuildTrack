@@ -50,11 +50,15 @@ function Publish({
   return null;
 }
 
-export function tooLarge(page: Evidence) {
-  return (
-    page.scope.length > 6000 ||
-    page.rows.length > 10000 ||
-    page.rows.some((r) => r.length > 24000) ||
-    JSON.stringify(page).length > 600000
-  );
+/** Background context should never prevent a normal message from being sent. */
+export function currentPage(pathname: string, evidence?: Evidence): Evidence {
+  // Omit query strings and fragments, which can contain private sign-in state.
+  const path = pathname.slice(0, 500);
+  const label = evidence?.label || path.slice(0, 300);
+  const scope = JSON.stringify({ path, job: evidence?.jobName, view: evidence && JSON.parse(evidence.scope) });
+  const rows = evidence?.rows ?? [];
+  const page = { label, scope, rows };
+  if (scope.length <= 6000 && rows.length <= 10000 &&
+      rows.every(row => row.length <= 24000) && JSON.stringify(page).length <= 600000) return page;
+  return { label, scope: JSON.stringify({ path, coverage: 'Large view omitted. Use BuildTrack tools for records.' }), rows: [] };
 }
