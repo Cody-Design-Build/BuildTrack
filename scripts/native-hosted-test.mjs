@@ -84,7 +84,10 @@ try {
       if(sent&&!expired){expired=true;return reply({},401);}
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'set_company_details',args:{companyName:'Sample'},expires:Date.now()+90000})):[];
       if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
-      return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[{id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply'}]}]:[]});
+      return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
+        {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
+        {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
+        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
@@ -149,6 +152,24 @@ try {
   await page.getByText('Stop',{exact:true}).waitFor({state:'hidden'});
   const composer=page.getByLabel('Message',{exact:true});
   await composer.fill('Unsent draft');
+  const switcher=page.getByRole('button',{name:/^Switch sessions,/});
+  const menu=page.getByRole('dialog',{name:'Switch sessions'});
+  await switcher.click();
+  assert.equal(await menu.getByText('Archived estimate').count(),0);
+  assert.equal(await menu.getByRole('region').getByRole('button').first().getAttribute('title'),'Weekly review');
+  await menu.getByRole('button',{name:'Settled',exact:true}).click();
+  await menu.getByText('Archived estimate').click();
+  assert.equal(await composer.inputValue(),'');
+  await switcher.click();
+  await menu.getByLabel('Search sessions').fill('Private');
+  await menu.getByText('Private chat').click();
+  assert.equal(await composer.inputValue(),'Unsent draft');
+  await switcher.click();
+  await menu.getByRole('button',{name:'New session'}).click();
+  assert.equal(await composer.inputValue(),'');
+  await switcher.click();
+  await menu.getByText('Private chat').click();
+  assert.equal(await composer.inputValue(),'Unsent draft');
   outages=3;
   const reconnect=page.getByText('Reconnecting…',{exact:true});
   await reconnect.waitFor();

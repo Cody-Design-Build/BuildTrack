@@ -5,7 +5,8 @@ import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
-import { Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -354,6 +355,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const header=useContext(AgentHeader);
   const evidence=useContext(EvidenceContext);
   const { pathname } = useLocation();
+  const [switching,setSwitching]=useState(false);
   const [filesOpened,setFilesOpened]=useState(false);
   const [view,setView]=useState<typeof panelViews[number]['name']>(compact ? 'Files' : 'Session settings');
   const {account, change, pending, failed, device} = useContext(Identity)!;
@@ -435,12 +437,6 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       {failed && <p role="alert">Couldn’t change accounts. Try again.</p>}
     </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
 
-      {compact && <>
-        <select className="w-full rounded border bg-background p-2" aria-label="Agent session" disabled={w.busy} value={w.selected??''} onChange={e=>w.select(e.target.value||null)}>
-          <option value="">New session</option>
-          {w.sessions.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
-        </select>
-      </>}
       {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
         {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
           <button className="btn" key={item.id} disabled={w.busy} onClick={()=>w.start(item,[item.prompt,item.review&&'Review: '+item.review,item.completion&&'Done when: '+item.completion].filter(Boolean).join('\n'))}>{item.title}</button>)}
@@ -461,6 +457,29 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
 
       <div className={'sticky '+(compact?'bottom-0':'bottom-16 sm:bottom-4')}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
+        {compact && ready && <div className="bg-background py-1">
+          <Popover open={switching} onOpenChange={open=>{
+            if (open) setView('Files');
+            setSwitching(open);
+          }}>
+            <PopoverTrigger asChild>
+              <button type="button" disabled={w.busy} title="Switch sessions"
+                aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
+                className="flex max-w-full items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                <span className="truncate">{w.current?.title || 'New session'}</span>
+                {w.current?.settled && <span>· Settled</span>}
+                <ChevronDown className="size-3.5 shrink-0"/>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="top" collisionPadding={12}
+              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] flex-col p-2">
+              <SessionRail {...w} picker collapsed={false} select={id=>{
+                w.select(id);
+                setSwitching(false);
+              }}/>
+            </PopoverContent>
+          </Popover>
+        </div>}
         {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[55dvh] overflow-auto rounded-lg border bg-background p-3 shadow-lg" hidden={!settingsOpen}>{settings}</div>}
       <form className="flex flex-wrap items-center gap-1 rounded-xl border bg-background p-2" onSubmit={e => {
         e.preventDefault();

@@ -26,20 +26,20 @@ function recent(updated: number) {
   return new Date(updated).toLocaleDateString(undefined, {month:'short',day:'numeric'});
 }
 
-export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save}: {
+export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save, picker = false}: {
   jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
-  busy: boolean; collapsed: boolean; save: Save;
+  busy: boolean; collapsed: boolean; save: Save; picker?: boolean;
 }) {
   const [search,setSearch] = useState('');
   const [settled,setSettled] = useState(false);
   const [folded,setFolded] = useState<string[]>([]);
   const [grouped,groupByJob] = useState(false);
   const currentSettled = !!sessions.find(s=>s.id===selected)?.settled;
-  useEffect(()=>setSettled(currentSettled),[selected,currentSettled]);
+  useEffect(()=>{ if (!picker) setSettled(currentSettled); },[selected,currentSettled,picker]);
   const query = search.trim().toLowerCase();
   const visible = sessions.filter(s => (collapsed || !!s.settled===settled) &&
     (collapsed || [s.title,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query)))
-    .sort((a,b) => Number(b.pinned)-Number(a.pinned) || b.updated-a.updated);
+    .sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
   const groups = new Map<string,Session[]>();
   for (const session of visible) {
     const names = grouped && !collapsed ? jobs.get(session.id) : undefined;
@@ -76,23 +76,23 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
           </button>}
           {expanded && rows.map(s=>{
             const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
-            const Icon=s.running?CircleDashed:s.pinned?Pin:MessageSquare;
+            const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
             const Action=s.settled?RotateCcw:Check;
             return <div key={s.id} className={'group relative flex items-center rounded-md hover:bg-sidebar-accent '+(selected===s.id?'bg-sidebar-accent text-sidebar-accent-foreground':'')}>
               <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
                 className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left">
-                <Icon className={'size-4 shrink-0 '+(s.running?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
+                <Icon className={'size-4 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
                 {!collapsed && <>
                   <span className="min-w-0 flex-1">
                     <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
                     {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>
-                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')+(!s.running?' lg:group-hover:invisible lg:group-focus-within:invisible':'')}>
+                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')+(!picker && !s.running?' lg:group-hover:invisible lg:group-focus-within:invisible':'')}>
                     {s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
                   </small>
                 </>}
               </button>
-              {!collapsed && !s.running && <button className="right-1 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+              {!picker && !collapsed && !s.running && <button className="right-1 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}
                 onClick={()=>void save(s.id,{settled:!s.settled})}><Action className="size-4"/></button>}
             </div>;
