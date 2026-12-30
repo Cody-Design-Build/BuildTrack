@@ -27,7 +27,7 @@ On phones, tap the bar showing your current area and view below the job name. Th
 | Financials | Summary, invoices, vendor bills, expenses and job costing |
 | Schedule | Gantt and list views, plus crew assignments |
 | Tasks | Open and completed tasks |
-| Materials | Selections, orders and items at risk |
+| Procurement | Selections, orders and items at risk for this job. Use Procurement in the sidebar to see all jobs. |
 | Documents | All documents, packets and signed or attached files |
 
 To try it with sample data, open **Estimating → Proposals** and select a proposal. Estimating stays highlighted. Choose **Financials → Invoices** to see invoices for the same job, or **Job proposals** to return to its proposals. Older Billing bookmarks open the financial summary. Older budget bookmarks open Proposals.
@@ -117,7 +117,7 @@ Open **Settings → Modules & features** to see what is available. Owners and ad
 
 Review the affected features before confirming. Turning off Bills also pauses Bids if enabled. A checked switch beside a paused feature means it will resume when its requirements are available again. Uncheck it to keep it off. Required modules appear under **Always on**. Turning a feature off keeps its records and does not change member permissions.
 
-To test with sample data, turn off Procurement, reload Settings and check that its switch stays off. Turn it back on and open Materials to see the same selections. If the sidebar entry is still missing, check Navigation.
+To test with sample data, turn off Procurement, reload Settings and check that its switch stays off. Turn it back on and open a job and select **Procurement** to see the same selections. If the sidebar entry is still missing, check Navigation.
 
 Where the build includes alternatives for a role, use **Select** to switch implementations. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
 

@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 
 const baseURL = process.argv[2] ?? 'http://localhost:5173';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
-const groups = ['Overview', 'Estimating', 'Financials', 'Schedule', 'Tasks', 'Materials', 'Documents'];
+const groups = ['Overview', 'Estimating', 'Financials', 'Schedule', 'Tasks', 'Procurement', 'Documents'];
 try {
   for (const width of [1440, 1024, 390]) {
     const page = await browser.newPage({ baseURL, viewport: { width, height: 900 } });
@@ -45,7 +45,7 @@ try {
     }
     for (const [group, sub, route] of [
       ['Overview', 'Activity log', 'log'], ['Schedule', 'Crew', 'crew'],
-      ['Tasks', 'Completed', 'completed-tasks'], ['Materials', null, 'procurement'],
+      ['Tasks', 'Completed', 'completed-tasks'], ['Procurement', null, 'procurement'],
       ['Financials', 'Job costing', 'costs'], ['Financials', 'Expenses', 'expenses'],
       ['Documents', 'Signed & attached', 'attached'],
     ]) {
