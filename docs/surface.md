@@ -1,9 +1,19 @@
 # Personal Surface sidebars
 
+## Start in chat
+
+With [Agent configured](agents.md), open the pane on any page or use the full Agent workspace. Try “Create a Field Work sidebar with an overdue count and a second page listing tasks due in the next two weeks.”
+
+Review the live preview in chat. Choose **Approve and save**, then open **Switch apps → My sidebars → Field Work**. Declining leaves your sidebars unchanged. Agent can also reorder pages, add links, duplicate a sidebar under a new name or restore its previous saved version.
+
+Agent asks before reading your sidebar list or a saved definition. **Share once** sends the displayed metadata or definition, excluding live table rows. Agent may request the list again to verify a save. Each change needs approval even in Automatic mode. Read-only mode prevents changes. If the sidebar changed since Agent read it, decline and ask Agent to refresh. Use the manual editor for definitions too large to fit the chat request or response.
+
+## Start in the editor
+
 Open **Switch apps** at the top of the left sidebar and choose **New sidebar**. Every member can try the Project Management starter. No database setup or extra service is required. Each page title becomes a sidebar link in the order shown in the definition.
 
 1. Choose **Preview pages** to check the morning dashboard and two-week lookahead. The preview is read-only.
-2. Edit the JSON or open the [Agent pane](agents.md) while the editor is open. If Agent is configured, try “Rename this sidebar Field Work and add a page called Past due with an overdue count and table.” Messages from this editor include the draft. Keep sensitive notes and credentials out of it.
+2. Edit the JSON or open the [Agent pane](agents.md) while the editor is open. If Agent is configured, try “Edit the open draft. Rename this sidebar Field Work and add a page called Past due with an overdue count and table.” Messages from this editor include the draft. Keep sensitive notes and credentials out of it.
 3. Review the requested controls and proposed field edit. Preview the result, then choose **Save sidebar**. Leaving without saving discards the draft.
 4. Select a page on the left. Use **Edit sidebar** to revise the whole definition or **Restore previous** to bring back the immediately preceding saved version. Restoring again reverses that change. Choose **Switch apps → Surface** to return to the standard menu.
 

@@ -29,7 +29,7 @@ export function parseSurface(json: string): Surface {
   return result.data;
 }
 
-const library = z.array(z.object({ id: z.uuid(), versions: z.array(definition).min(1).max(10) }));
+const library = z.array(z.object({ id: z.uuid(), revision: z.uuid().optional(), versions: z.array(definition).min(1).max(10) }));
 export type Library = z.infer<typeof library>;
 export function readLibrary(raw: string | null): Library {
   return raw === null ? [] : library.parse(JSON.parse(raw));
@@ -38,6 +38,6 @@ export function readLibrary(raw: string | null): Library {
 export function revise(items: Library, id: string, next: Surface): Library {
   const value = parseSurface(JSON.stringify(next));
   const old = items.find(item => item.id === id);
-  if (!old) return [...items, { id, versions: [value] }];
-  return items.map(item => item === old ? { id, versions: [value, ...old.versions.slice(0, 9)] } : item);
+  if (!old) return [...items, { id, revision: crypto.randomUUID(), versions: [value] }];
+  return items.map(item => item === old ? { id, revision: crypto.randomUUID(), versions: [value, ...old.versions.slice(0, 9)] } : item);
 }

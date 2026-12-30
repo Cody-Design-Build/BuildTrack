@@ -346,3 +346,48 @@ test("terminal checks membership again after one-time review, even in automatic 
   assert.deepEqual(ran, [command]);
   db.close();
 });
+
+test("personal sidebar tools always ask once and respect read-only mode", async () => {
+  const reviews = approvals(new DatabaseSync(":memory:"), "sample");
+  const run = (tool: string, params: string, permission: "automatic" | "read-only") =>
+    workspaceAction(
+      "https://app.example.com",
+      "alice",
+      async () => ({ token: "test", company: "sample" }),
+      { source: "page", tool, params, conversation: "chat" },
+      reviews.ask,
+      false,
+      permission,
+    );
+  const id = crypto.randomUUID();
+  const revision = crypto.randomUUID();
+  const definition = { name: "Morning", pages: [{ id: "start", title: "Start", blocks: [] }] };
+  for (const [tool, args] of Object.entries({
+    sidebar_list: {},
+    sidebar_read: { id },
+    sidebar_create: { definition },
+    sidebar_update: { id, revision, definition },
+    sidebar_duplicate: { id, revision, name: "Copy" },
+    sidebar_undo: { id, revision },
+  })) {
+    const read = tool === "sidebar_list" || tool === "sidebar_read";
+    if (!read) {
+      assert.equal(JSON.parse(await run(tool, JSON.stringify(args), "read-only")).readOnly, true);
+      assert.deepEqual(reviews.list("alice"), []);
+    }
+    const pending = run(tool, JSON.stringify(args), read ? "read-only" : "automatic");
+    await Promise.resolve();
+    const [action] = reviews.list("alice");
+    assert.equal(action.tool, tool);
+    assert.deepEqual(action.args, args);
+    assert.equal(action.automatic, false);
+    assert.equal(action.rememberable, false);
+    assert.equal(action.preapproved, false);
+    const result = read ? { id, revision, definition } : { approved: true, verifyResult: true, id };
+    assert.equal(reviews.answer("alice", action.id, result, "always"), false);
+    assert.ok(reviews.answer("alice", action.id, result));
+    assert.deepEqual(JSON.parse(await pending), result);
+  }
+  await assert.rejects(run("sidebar_delete", "{}", "automatic"));
+  await assert.rejects(run("sidebar_create", " ".repeat(8192) + "{}", "automatic"));
+});

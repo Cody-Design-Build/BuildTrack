@@ -80,6 +80,7 @@ function Workspace() {
 
 export default definePlugin({
   ...base,
+  surfacePage: Page,
   routes: ['/surface/new', '/surface/:id/:page', '/surface/:id/:page/edit'].map(path => ({
     path, component: Workspace, sidebar: Sidebar,
   })),

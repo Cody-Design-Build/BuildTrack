@@ -42,6 +42,14 @@ const routine = new Set([
   "update_my_preferences",
 ]);
 
+// Browser-local definitions and edits are reviewed by the member on their device.
+// Only control labels can use a remembered permission.
+const pageReads = new Set(["controls", "sidebar_list", "sidebar_read"]);
+const pageChanges = new Set([
+  "click", "fill", "settings",
+  "sidebar_create", "sidebar_update", "sidebar_duplicate", "sidebar_undo",
+]);
+
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
 type Ask = ReturnType<typeof approvals>["ask"];
 
@@ -85,7 +93,7 @@ export async function workspaceAction(
     '{"readOnly":true,"message":"Read only mode prevents changes."}';
   if (
     permission === "read-only" &&
-    (source === "provider" || (source === "page" && tool !== "controls"))
+    (source === "provider" || (source === "page" && !pageReads.has(tool)))
   )
     return blocked;
   if (source === "terminal") {
@@ -106,7 +114,7 @@ export async function workspaceAction(
     return JSON.stringify({ output: await terminal(command, conversation) });
   }
   if (source === "page") {
-    if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
+    if (!ask || (!pageReads.has(tool) && !pageChanges.has(tool)))
       throw Error();
     await credential(id);
     const result = await ask(
@@ -115,7 +123,7 @@ export async function workspaceAction(
       source,
       tool,
       args,
-      permission === "automatic",
+      permission === "automatic" && !tool.startsWith("sidebar_"),
     );
     await credential(id);
     if (result === reviewExpired) return expired;
