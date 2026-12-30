@@ -4,7 +4,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before making changes. Follow its branch
 
 ## Architecture
 
-Before changing shared data, module boundaries, business operations, agent capabilities or view infrastructure, read and apply the [architecture guidelines](docs/architecture.md). Address the relevant review questions in your handoff. Treat future capabilities as design direction and keep changes scoped to the task.
+Before changing shared data, module boundaries, business operations, agent capabilities or view infrastructure, read and apply the [architecture guidelines](docs/architecture.md). Address the relevant review questions in your handoff. Keep shared capabilities available and apply the [switch criteria](docs/architecture.md#when-to-offer-a-switch) before exposing a workspace toggle. Treat future capabilities as design direction and keep changes scoped to the task.
 
 ## Document features as you build them
 

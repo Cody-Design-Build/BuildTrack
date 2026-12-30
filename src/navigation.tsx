@@ -97,7 +97,7 @@ const JOB_TAB_LABELS: Record<string, string> = {
   expenses: 'Expenses',
   invoices: 'Invoices',
   'completed-tasks': 'Completed tasks',
-  procurement: 'Materials',
+  procurement: 'Procurement',
   packets: 'Packets',
   attached: 'Signed & attached',
   crew: 'Crew',

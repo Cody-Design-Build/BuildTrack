@@ -15,6 +15,7 @@ import { activateBundle, activeBundleState, addBundleVersion, bundleOf, problemT
 import { dataSources } from '../../core/documents/data';
 import { documentKinds, installedPlugins, usePlugins } from '../registry';
 
+const TemplateLibrary = lazy(() => import('./TemplateLibrary'));
 const BundlePreview = lazy(() => import('./BundlePreview'));
 
 const KIT_PARTS: [string, string][] = [
@@ -100,6 +101,11 @@ export default function BundleSettings() {
 
   return (
     <>
+      <Suspense fallback={<p role="status">Loading templates…</p>}>
+        <TemplateLibrary />
+      </Suspense>
+      <details className="space-y-4">
+        <summary className="cursor-pointer py-3 text-sm font-medium">Advanced · Template kits and version history</summary>
       <SettingsCard
         title="In use"
         note={active.bundle.version
@@ -176,6 +182,7 @@ export default function BundleSettings() {
           </ul>
         )}
       </SettingsCard>
+      </details>
     </>
   );
 }

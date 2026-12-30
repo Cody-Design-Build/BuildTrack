@@ -5,11 +5,14 @@
 // needs its proposal). Loaded only when someone opens a preview, so micromark (src/documents/
 // pages.ts) loads only here.
 import { useMemo, useState } from 'react';
+import type { Db } from '../../data';
+import { seed } from '../../seed';
+import type { Entry } from './library';
 import { useStore } from '../../store';
 import { Field } from '../../components/Page';
 import { DocumentFrame, type FramedPage } from '../../components/DocumentFrame';
 import { useScreenBundle } from '../../components/useDocumentBundle';
-import { bundleOf, problemText, type BundleVersion } from '../../core/documents/bundle';
+import { activeBundleState, bundleOf, problemText, type BundleVersion } from '../../core/documents/bundle';
 import { documentRefs, type DocumentRef } from '../../core/documents/kinds';
 import { dataAt, dataSources } from '../../core/documents/data';
 import { mergeFields } from '../../core/documents/merge';
@@ -25,18 +28,22 @@ function defaultWith(refs: DocumentRef[]): string {
   return pick ? key(pick) : '';
 }
 
-export default function BundlePreview({ version }: { version: BundleVersion }) {
-  const { db } = useStore();
+export default function BundlePreview({ version, draft, item }: { version?: BundleVersion; draft?: Db; item?: Entry }) {
+  const { db: live } = useStore();
+  const [sample, setSample] = useState(!!item);
+  const db = useMemo(() => sample ? seed() : live, [sample, live]);
   const plugins = usePlugins();
   const kinds = documentKinds(plugins);
   const sources = useMemo(() => dataSources(plugins), [plugins]);
   const refs = useMemo(() => documentRefs(db, kinds), [db, kinds]);
-  const first = refs.find((r) => r.kind === 'invoice') ?? refs[0];
-  const [jobId, setJobId] = useState(first?.jobId ?? db.jobs[0]?.id ?? '');
-  const forJob = refs.filter((r) => r.jobId === jobId);
-  const [pick, setPick] = useState(first ? `doc:${key(first)}` : '');
+  const matches = (r: DocumentRef) => !item || item.page || r.kind === item.id;
+  const first = refs.find(r => r.kind === (item?.page ? 'proposal' : item?.id ?? 'invoice')) ?? refs.find(matches);
+  const [selectedJob, setJobId] = useState(first?.jobId ?? db.jobs[0]?.id ?? '');
+  const jobId = sample ? first?.jobId ?? db.jobs[0]?.id ?? '' : selectedJob;
+  const forJob = refs.filter((r) => r.jobId === jobId && matches(r));
+  const [pick, setPick] = useState(item?.page ? 'page:' + item.id : first ? `doc:${key(first)}` : '');
   const [withDoc, setWithDoc] = useState<string>();
-  const look = useScreenBundle(bundleOf(db, version));
+  const look = useScreenBundle(useMemo(() => version ? bundleOf(draft ?? live, version) : activeBundleState(live), [draft, live, version]));
   const files = useMemo(() => pageFiles(look.bundle), [look.bundle]);
 
   const page = pick.startsWith('page:') ? pick.slice(5) : undefined;
@@ -69,25 +76,26 @@ export default function BundlePreview({ version }: { version: BundleVersion }) {
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Job">
-          <select value={jobId} onChange={(e) => { setJobId(e.target.value); setWithDoc(undefined); if (!drawingPage) setPick(''); }}>
-            {db.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+          <select value={sample ? "__sample" : jobId} onChange={(e) => { setSample(e.target.value === "__sample"); setJobId(e.target.value); setWithDoc(undefined); if (!drawingPage) setPick(''); }}>
+            {item && <option value="__sample">Sample job</option>}
+            {live.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
           </select>
         </Field>
-        <Field label="Show">
+        {!item?.page && <Field label={item ? "Document" : "Show"}>
           <select value={ref ? `doc:${key(ref)}` : pick} onChange={(e) => setPick(e.target.value)}>
             {forJob.length > 0 && (
               <optgroup label="Documents">
                 {forJob.map((r) => <option key={key(r)} value={`doc:${key(r)}`}>{r.name}{r.title ? ` · ${r.title}` : ''}</option>)}
               </optgroup>
             )}
-            <optgroup label="Pages">
+            {!item && <><optgroup label="Pages">
               {Object.keys(files.written).sort().map((name) => <option key={name} value={`page:${name}`}>{pageTitle(name)}</option>)}
             </optgroup>
             <optgroup label="Data pages">
               {sources.filter((s) => files.data[s.id] !== undefined).map((s) => <option key={s.id} value={`data:${s.id}`}>{s.label}</option>)}
-            </optgroup>
+            </optgroup></>}
           </select>
-        </Field>
+        </Field>}
         {drawingPage && (
           <Field label="With document">
             <select value={withRef ? key(withRef) : ''} onChange={(e) => setWithDoc(e.target.value)}>
@@ -98,7 +106,7 @@ export default function BundlePreview({ version }: { version: BundleVersion }) {
         )}
       </div>
       {look.problems.length > 0 && (
-        <p role="alert" className="rounded-md border border-[var(--warning)] p-3 text-sm">{`Version ${version.number} can't be drawn, so this is Standard: ${problemText(look.problems[0])}`}</p>
+        <p role="alert" className="rounded-md border border-[var(--warning)] p-3 text-sm">{`Version ${version?.number ?? "Standard"} can't be drawn, so this is Standard: ${problemText(look.problems[0])}`}</p>
       )}
       {drawn && drawn.warnings.length > 0 && (
         <ul aria-label="Warnings" className="list-disc space-y-1 rounded-md border border-[var(--warning)] p-3 pl-7 text-sm">
@@ -106,10 +114,10 @@ export default function BundlePreview({ version }: { version: BundleVersion }) {
         </ul>
       )}
       {!look.bundle && <p className="text-sm text-muted-foreground" role="status">Loading the version's images and fonts…</p>}
-      {!drawingPage && !model && <p className="text-sm text-muted-foreground">This job has no documents yet: choose a page or a data page.</p>}
+      {!drawingPage && !model && <p className="text-sm text-muted-foreground">{item ? 'No matching document for this job. Choose another job or the sample.' : 'This job has no documents yet: choose a page or a data page.'}</p>}
       {look.bundle && (framed || model) && (
         <div className="isolate rounded-md bg-muted/40 px-2">
-          <DocumentFrame model={framed ? undefined : model} page={framed} title={`${what}, drawn with version ${version.number}`} bundle={look.bundle} />
+          <DocumentFrame model={framed ? undefined : model} page={framed} title={`${what}, drawn with version ${version?.number ?? "Standard"}`} bundle={look.bundle} />
         </div>
       )}
     </div>

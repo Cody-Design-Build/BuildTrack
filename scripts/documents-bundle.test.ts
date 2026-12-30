@@ -30,6 +30,8 @@ import { packZip, unpackZip } from '../src/documents/kit/zip';
 import { bundleFilesOf, readKitZip } from '../src/documents/kit/upload';
 import type { Db } from '../src/data';
 
+import { editVersion, libraryFiles, withIntroduction, introduction, withHeading, headingOf } from '../src/plugins/documents/library';
+
 let failed = 0;
 function check(what: string, ok: unknown, detail: unknown = '') {
   if (!ok) failed++;
@@ -296,6 +298,24 @@ const zipOf = (files: Record<string, string | Uint8Array>, folder = 'acme-design
   check(`a zip holding a file over 2 MB is refused once, naming it, and the file isn't unpacked ("${show(tooBig.problems)}")`, tooBig.problems.length === 1 && tooBig.problems[0].path === 'theme/assets/photo.png' && !('theme/assets/photo.png' in tooBig.files));
   const notZip = readKitZip(new TextEncoder().encode('not a zip'));
   check(`a file that isn't a zip is refused: "${notZip.problems[0]?.what}"`, notZip.problems[0]?.stops && !Object.keys(notZip.files).length);
+}
+
+{
+  const clean = { ...seed(), documentBundles: [], bundleFiles: [], documentBundle: undefined };
+  const item = { id: 'proposal', label: 'Proposal', page: false };
+  const words = 'Thanks & welcome <test> {{name}}\nNext line';
+  const changed = withIntroduction(withHeading(STANDARD.document, 'Estimate'), words);
+  check('heading and introduction round trip as literal text', introduction(changed) === words && headingOf(changed) === 'Estimate' && !changed.includes('<test>'));
+  const sources = { offered: dataSources(PLUGIN_BASES) };
+  const draft = editVersion(clean, libraryFiles(clean), item, changed, sources);
+  check('editing Standard keeps the active design intact', !draft.db.documentBundle && !whyNotActivate(draft.db, draft.version.id));
+  const active = activateBundle(draft.db, draft.version.id);
+  const files = libraryFiles(active, draft.version);
+  const letter = { id: 'cover-letter', label: 'Cover letter', page: true };
+  const edited = editVersion(active, files, letter, 'Dear {{customer.name}}', sources);
+  const bundle = bundleOf(edited.db, edited.version).bundle;
+  check('editing a page preserves the proposal override and default invoice', bundle.pages?.written?.['cover-letter'] === 'Dear {{customer.name}}' && bundle.partials.proposal === changed && !bundle.partials.invoice);
+  check('invalid merge fields block saving', editVersion(active, files, letter, '{{invalid.unknown}}', sources).version.problems.some(p => p.stops));
 }
 
 if (failed) {

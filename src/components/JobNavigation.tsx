@@ -19,7 +19,7 @@ const groups: [string, [string, string][]][] = [
   ['Financials', [['financials', 'Summary'], ['invoices', 'Invoices'], ['bills', 'Bills'], ['expenses', 'Expenses'], ['costs', 'Job costing']]],
   ['Schedule', [['schedule', 'Schedule'], ['crew', 'Crew']]],
   ['Tasks', [['tasks', 'Open'], ['completed-tasks', 'Completed']]],
-  ['Materials', [['procurement', 'Materials']]],
+  ['Procurement', [['procurement', 'Procurement']]],
   ['Documents', [['documents', 'All documents'], ['packets', 'Packets'], ['attached', 'Signed & attached']]],
 ];
 
@@ -68,7 +68,7 @@ export function JobBreadcrumb({ job, trail = [] }: { job: Job; trail?: CrumbItem
 
 const areaIcons: Record<string, LucideIcon> = {
   Overview: LayoutDashboard, Estimating: Calculator, Financials: Wallet, Schedule: CalendarDays,
-  Tasks: ListChecks, Materials: Package, Documents: FolderOpen,
+  Tasks: ListChecks, Procurement: Package, Documents: FolderOpen,
 };
 
 function MobileJobPicker({ job, tabs, primary, current, replace }: {

@@ -18,7 +18,7 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 Anyone with access to a job can open **Jobs**, select the job and switch areas. On larger screens, use the top row to choose an area and the second row to choose a view.
 
-On phones, tap the bar showing your current area and view below the job name. The menu opens from the bottom with your current view checked. Tap an area to reveal its views, then tap a view to open it. Areas with only one view open directly. Tap **Close** to stay on the current page. The same menu is available on job documents. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Plugins**.
+On phones, tap the bar showing your current area and view below the job name. The menu opens from the bottom with your current view checked. Tap an area to reveal its views, then tap a view to open it. Areas with only one view open directly. Tap **Close** to stay on the current page. The same menu is available on job documents. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Modules & features**.
 
 | Area | What you’ll find |
 | --- | --- |
@@ -27,7 +27,7 @@ On phones, tap the bar showing your current area and view below the job name. Th
 | Financials | Summary, invoices, vendor bills, expenses and job costing |
 | Schedule | Gantt and list views, plus crew assignments |
 | Tasks | Open and completed tasks |
-| Materials | Selections, orders and items at risk |
+| Procurement | Selections, orders and items at risk for this job. Use Procurement in the sidebar to see all jobs. |
 | [Files](files.md) | Upload, tag and link workspace files or browse your own Dropbox |
 | Documents | All documents, packets and signed or attached files |
 
@@ -89,7 +89,13 @@ Bills are what we owe vendors and subcontractors on a job (`src/core/money-out/b
 
 ## Document templates
 
-Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. In **Settings → Document templates**:
+Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. Open **Settings → Document templates** to see the template library. It works without any uploads or setup.
+
+- **Preview** opens a sample job. Choose a job and document to check your own data. For a written page, **With document** supplies details such as the proposal total. A job without a matching document can still be previewed by switching back to the sample.
+- **Edit** changes a written page’s wording or a document’s introductory message and standard heading. Keep merge fields and blocks where you need live values. Custom layouts without the standard heading can be edited under **Edit layout source**. The preview updates as you type. **Restore default** replaces the current editor text with the built-in template for that item. Shared styles and other templates stay in place.
+- **Save version** lets a team member save a complete set of templates for review without changing the active design. Each edit starts from the active design. To build on a saved change, activate it first. Owners and admins can **Save and activate** for everyone. Check the preview first, since existing records use the new templates when rendered again. Previously exported files stay unchanged.
+
+Expand **Advanced** for ZIP kits, version history and rollback.
 
 - **Download kit** saves the templates as a zip: HTML templates, a stylesheet, its fonts, a `GUIDE.md` listing every field a document gives them, sample documents of every kind, and a `preview.html` that shows your changes from disk. Change them by hand or with an AI agent; add a logo or fonts in `theme/assets/`.
 - The kit also holds **pages**: written pages in Markdown (`pages/`: a sample cover letter, About page, terms and construction agreement, all sample wording to replace with your own), and for each kind of data BuildTrack offers (a contract summary, a payment schedule, allowances, the scope by area, billing, the job, its schedule, signature lines) a **data page** of its own (`data-pages/`) and a **block** a written page places with `{{block contract_summary}}` (`blocks/`). A page fills in merge fields such as `{{customer.name}}` or `{{contract_summary.total}}`; every figure comes from BuildTrack, already worked out. `GUIDE.md` lists every merge field and data source. What someone typed into a name or address prints as typed: it can't change the page.
@@ -114,7 +120,13 @@ A **package** is one PDF put together from parts of one job: its documents, writ
 
 ## Plugins
 
-Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages, job tabs, company-page sections and Overview rows. **Settings → Plugins** turns them on and off for the whole company (their data is kept) and, where several plugins do the same job, chooses between them. Plugins share data through small contracts instead of reading each other's records; job costing, for example, adds up cost entries that Budgets, Bids, Bills and Expenses provide. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
+Open **Settings → Modules & features** to see what is available. Owners and admins can change features for the whole company. Other members can view the list. In browser-only mode, changes affect the local sample workspace. No additional setup is needed. Use **Settings → Navigation** to change only your own sidebar.
+
+Review the affected features before confirming. Turning off Bills also pauses Bids if enabled. A checked switch beside a paused feature means it will resume when its requirements are available again. Uncheck it to keep it off. Required modules appear under **Always on**. Turning a feature off keeps its records and does not change member permissions.
+
+To test with sample data, turn off Procurement, reload Settings and check that its switch stays off. Turn it back on and open a job and select **Procurement** to see the same selections. If the sidebar entry is still missing, check Navigation.
+
+Where the build includes alternatives for a role, use **Select** to switch implementations. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
 
 ## AI agents and skills
 
