@@ -333,6 +333,8 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
         {source:'buildtrack',conversation:'crew-test',tool,params:JSON.stringify(args)},
         async () => { reviews++; return approve; }, true, mode));
       if (result.declined || result.readOnly) return result;
+      if (tool === 'report_crew_hours') check(result.reviewCard === 'approved', 'Agent sees card approval separately from time submission');
+      if (tool === 'crew_board') check(!result.reviewCard, 'board reads do not claim approval');
       if (result.error || !result.content?.[0]?.text) throw Error('Tool failed: ' + tool);
       return JSON.parse(result.content[0].text);
     };
@@ -372,7 +374,7 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
     check(saved.budget.notes === patch.notes && saved.lines[0].description === patch.lines[0].description && saved.totals.price === original.totals.price, 'panel reads back approved edits without changing price');
     const roster = await action('read_crew', {section:'entries'});
     check((roster as {total:number}).total === 0 && st.rpcs?.at(-1)?.args?.p_company === 'c1', 'Crew reads use the signed-in company');
-    const time = await action('report_crew_hours', {revision:0,rows:[{personId:hire.data.id,day:'2025-02-03',jobId:'',site:'Shop',minutes:450}]},true);
+    const time = await action('report_crew_hours', {revision:0,rows:[{personId:hire.data.id,day:'2025-02-03',jobId:'',site:'Shop',minutes:450}]},true,'automatic');
     check(time.entries?.length===1 && time.entries[0].status==='submitted' && time.entries[0].minutes===450, 'hosted Agent reports unscheduled time for review');
     const board = await action('crew_board',{start:'2025-02-03',end:'2025-02-09',personId:hire.data.id});
     check(board.workedMinutes===450 && board.rows[0].id===time.entries[0].id && !('rates' in board),'Crew board filters reported time without pay');

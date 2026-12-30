@@ -48,7 +48,7 @@ test("personal reads send only the current member session to the fixed read rout
   await assert.rejects(read("sample_list"));
 });
 
-import { approvals } from "./actions.ts";
+import { approvals, reviewExpired } from "./actions.ts";
 
 test("unanswered page reviews expire without reporting a denial", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -84,9 +84,10 @@ test("reviews are private, one-use and cancelled when stopped", async () => {
 
 test("writes require review and a fresh credential before dispatch", async (t) => {
   let active = true;
+  let fail = false;
   const writes: unknown[] = [];
   const run = (
-    approve: boolean,
+    approve: boolean | typeof reviewExpired,
     params = "{}",
     revoke = false,
     permission: "automatic" | "ask" = "ask",
@@ -135,7 +136,7 @@ test("writes require review and a fresh credential before dispatch", async (t) =
                 },
               ],
             }
-          : { content: [] };
+          : { content: [], isError: fail };
     return Response.json({ jsonrpc: "2.0", id, result });
   });
   const draft = (permission: "automatic" | "read-only" | "ask") =>
@@ -158,7 +159,7 @@ test("writes require review and a fresh credential before dispatch", async (t) =
   assert.match(await draft("read-only"), /readOnly/);
   assert.match(await draft("ask"), /declined/);
   assert.deepEqual(writes, []);
-  await draft("automatic");
+  assert.equal(JSON.parse(await draft("automatic")).reviewCard, "not_required");
   assert.deepEqual(writes.splice(0), [
     { lines: [{ id: "line", quantity: 3, unitCost: 40 }] },
   ]);
@@ -166,7 +167,14 @@ test("writes require review and a fresh credential before dispatch", async (t) =
   assert.match(await run(false), /declined/);
   assert.match(await run(false, "{}", false, "automatic"), /declined/);
   assert.deepEqual(writes, []);
-  await run(true);
+  assert.equal(JSON.parse(await run(reviewExpired)).expired, true);
+  assert.deepEqual(writes, []);
+  assert.equal(JSON.parse(await run(true)).reviewCard, "approved");
+  assert.deepEqual(writes.splice(0), [{ confirmed: true }]);
+  fail = true;
+  assert.deepEqual(JSON.parse(await run(true, "{}", false, "automatic")), {
+    reviewCard: "approved", error: true, content: [],
+  });
   await assert.rejects(run(true, "{}", true));
   assert.deepEqual(writes, [{ confirmed: true }]);
 });
