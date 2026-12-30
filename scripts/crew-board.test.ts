@@ -51,3 +51,34 @@ assert.deepEqual(
   buildRows([{ ...night, start: '22:00' }], dates, 'before').map((row) => row.minutes),
   [90, 465],
 );
+
+import { copyWeek } from '../src/plugins/crew/boardRules';
+import type { Entry } from '../src/plugins/crew/types';
+{
+  const shift: Entry = {
+    personId: 'x',
+    day: '2026-12-21',
+    minutes: 480,
+    site: 'Shop',
+    jobId: '',
+    status: 'planned',
+    id: 'p',
+    actor: 'test',
+    source: '',
+    updated: '',
+  };
+  const copied = copyWeek([shift, { ...shift, status: 'submitted', id: 'w' }], '2026-12-28', ['x']);
+  assert.deepEqual(copied, [
+    {
+      personId: 'x',
+      day: '2026-12-28',
+      minutes: 480,
+      site: 'Shop',
+      jobId: '',
+      start: undefined,
+      breakMinutes: undefined,
+    },
+  ]);
+  assert.equal(copyWeek([shift, { ...shift, day: '2026-12-28', id: 'q' }], '2026-12-28', ['x']).length, 0);
+  assert.equal(copyWeek([shift], '2026-12-28', []).length, 0);
+}

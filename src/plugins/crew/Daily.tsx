@@ -52,7 +52,7 @@ export default function Daily({
   );
   const check = checkShifts(rows, reports, false);
   const error = check.duplicate
-    ? 'These hours match an existing row. Check Timesheets.'
+    ? 'These hours match an existing row. Check Board.'
     : check.error ||
       (rows.some((r) => (!r.jobId ? !shop : !jobs.some((j) => j.id === r.jobId)))
         ? 'Choose a permitted location.'

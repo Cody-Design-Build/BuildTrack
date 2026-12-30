@@ -56,15 +56,11 @@ export default function Crew({ jobId }: { jobId?: string }) {
   const { state, busy, send, error, clearError } = useCrew();
   const personId = jobId ? undefined : (params.get('person') ?? undefined);
   const payroll = state?.role === 'owner' || state?.role === 'payroll';
-  const panel = jobId ? 'Board' : (params.get('panel') ?? (personId && payroll ? 'Payroll' : 'Report hours'));
+  const requested = jobId ? 'Board' : (params.get('panel') ?? (personId && payroll ? 'Payroll' : 'Board'));
+  const panel =
+    requested === 'Access' ? 'Settings' : requested === 'Schedule' || requested === 'Timesheets' ? 'Board' : requested;
   const props = state && { db, state, busy, send, jobId, personId };
-  const tabs = [
-    'Report hours',
-    'Schedule',
-    'Timesheets',
-    ...(payroll ? ['Payroll'] : []),
-    ...(state?.role === 'owner' ? ['Access'] : []),
-  ];
+  const tabs = ['Board', ...(payroll ? ['Payroll'] : []), ...(state?.role === 'owner' ? ['Settings'] : [])];
   const refresh = (
     <button className="btn" disabled={busy} onClick={() => void send({ type: 'read' })}>
       <RefreshCw size={14} />
@@ -117,14 +113,14 @@ export default function Crew({ jobId }: { jobId?: string }) {
             )}
             {panel === 'Report hours' ? (
               <Daily {...props} send={send} />
-            ) : panel === 'Access' && state.role === 'owner' ? (
+            ) : panel === 'Settings' && state.role === 'owner' ? (
               <Access key={state.revision} {...props} />
             ) : panel === 'Payroll' && payroll ? (
               <Payroll {...props} />
             ) : (
               <>
-                <Board key={panel} {...props} view={panel} />
-                {panel !== 'Timesheets' && <Milestones {...props} />}
+                <Board key={panel} {...props} view={requested} />
+                <Milestones {...props} />
               </>
             )}
           </>

@@ -36,7 +36,7 @@ export default {
       title: 'Submit worked hours for review',
       writes: true,
       description:
-        'For a natural-language time report, resolve employee IDs from people and job IDs from jobs. Ask about ambiguous names. Read crew entries first for revision and Pacific date. Enter one row per employee, date and location. Convert hours to minutes. Use job address or name for site, or empty jobId with site for non-job work. No schedule required. Verify returned entries. Never retry without checking Timesheets. Does not approve or pay.',
+        'For a natural-language time report, resolve employee IDs from people and job IDs from jobs. Ask about ambiguous names. Read crew entries first for revision and Pacific date. Enter one row per employee, date and location. Convert hours to minutes. Use job address or name for site, or empty jobId with site for non-job work. No schedule required. Verify returned entries. Never retry without checking Board. Does not approve or pay.',
       input: z.object({
         revision: z.int().nonnegative(),
         source: z.string().default('Crew report'),
