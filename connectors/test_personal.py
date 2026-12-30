@@ -173,6 +173,27 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(params["access_type"], ["offline"])
         self.assertNotIn("resource", params)
 
+    async def test_team_status(self):
+        p.save(p.path(self.cfg, "a", "gmail"), {"account": "private", "access": "secret"})
+        p.save(p.path(self.cfg, "b", "truss"), {"paused": True})
+        p.save(p.path(self.cfg, "a", "gusto"), {"access": "secret"})
+        p.path(self.cfg, "b", "gmail").write_bytes(b"unreadable")
+        rows = [dict(company_id=company, user_id=uid, role=role, workspace_enabled=enabled)
+                for company, uid, role, enabled in [
+                    ("one", "a", "member", True), ("one", "b", "admin", True),
+                    ("one", "c", "member", False), ("two", "d", "owner", True)]]
+        client = AsyncMock()
+        client.get.return_value = httpx.Response(200, json=rows, request=httpx.Request("GET", "/"))
+        with self.assertRaises(PermissionError):
+            await p.team_status(client, self.cfg, "member")
+        client.get.assert_not_called()
+        result = await p.team_status(client, self.cfg, "admin")
+        self.assertEqual(result, {
+            "a": {"gmail": "connected", "dropbox": "disconnected", "truss": "disconnected"},
+            "b": {"gmail": "unavailable", "dropbox": "disconnected", "truss": "paused",
+                  "gusto": "disconnected"},
+        })
+
     async def test_admin_grants(self):
         change = dict(
             action="grant",

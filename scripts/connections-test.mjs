@@ -14,7 +14,10 @@ const bundle = await build({
     b.onResolve({ filter: /\/cloud$/ }, () => ({ path: 'cloud', namespace: 'sample' }));
     b.onLoad({ filter: /.*/, namespace: 'sample' }, () => ({ contents: `
       export const cloud={auth:{getSession:async()=>({data:{session:{access_token:"sample"}}})}};
-      export const workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
+      const team = ["owner", "member", "other"].map(id => ({
+        email:id+"@example.test", user_id:id, role:id==="owner"?"owner":"member", workspace_enabled:true
+      }));
+      export const workspaceTeam=async()=>team, companyTeam=workspaceTeam, signedInAccount=()=>team[0];
       export const currentCompany=()=>"company";` }));
   } }],
 });
@@ -37,6 +40,12 @@ try {
     assert.equal(request.headers().authorization, 'Bearer sample');
     const { action, company, code, state } = request.postDataJSON();
     assert.equal(company, 'company');
+    if (action === 'admin') return route.fulfill({ json: {
+      apps: [{ id: 'sample', name: 'Example', ready: true }], roles: { member: ['sample'] }, members: {},
+    } });
+    if (action === 'statuses') return route.fulfill({ json: {
+      owner: { sample: connected ? 'connected' : 'disconnected' }, member: { sample: 'paused' },
+    } });
     if (action === 'start') return route.fulfill({ json: { url: 'https://provider.example.test/?state=sample' } });
     if (action === 'finish') {
       assert.equal(code, 'example');
@@ -49,11 +58,22 @@ try {
   });
   await page.goto(settings);
   const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByRole('heading', { name: 'My Connections' }).waitFor();
+  await page.getByRole('heading', { name: 'Team Connector Permissions' }).waitFor();
+  const row = id => page.locator('label').filter({ hasText: id + '@example.test' });
+  await page.locator('summary').click();
+  await row('owner').getByText('Not connected').waitFor();
+  await row('member').getByText('Paused').waitFor();
+  assert.equal(await row('member').locator('select option:checked').innerText(), 'Default (allowed)');
+  await row('other').getByText('Status unavailable').waitFor();
   await button('Connect Example').click();
   await button('Disconnect Example').waitFor();
   assert.equal(page.url(), settings);
   await page.reload();
+  await page.locator('summary').click();
+  await row('owner').getByText('Connected', { exact: true }).waitFor();
   await button('Disconnect Example').click();
+  await row('owner').getByText('Not connected').waitFor();
   await button('Connect Example').waitFor();
   await page.goto('about:blank');
   await page.goto(settings + callback);

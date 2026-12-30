@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { z } from 'zod';
 import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cloud';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { SettingsCard } from './SettingsCard';
 
 type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean };
-type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant';
+type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant' | 'statuses';
 const pending = 'buildtrack.connection.state';
 
 async function request(action: Action, fields: Record<string, string | boolean | null> = {}) {
@@ -38,13 +39,13 @@ async function load() {
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {
-  const [items, setItems] = useState<Connection[]>([]);
+  const [items, setItems] = useState<Connection[]>();
   const [busy, setBusy] = useState(Boolean(cloud));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!cloud) return;
     const timer = window.setTimeout(() => {
-      void (inline ? request("list").then(connections) : load()).then(setItems).catch(() => setFailed(true)).finally(() => setBusy(false));
+      void (inline ? request("list").then(connections) : load()).then(setItems).catch(() => { setItems([]); setFailed(true); }).finally(() => setBusy(false));
     }, 0);
     return () => window.clearTimeout(timer);
   }, [inline]);
@@ -67,12 +68,12 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     finally { setBusy(false); }
   }
 
-  return <div data-agent-ui className="space-y-4"><SettingsCard title="Connections" note="Connect your own accounts to use approved tools. Each connection belongs to you.">
+  return <div data-agent-ui className="space-y-4"><SettingsCard title="My Connections" note="Connect your own accounts here. Other team members can’t use your connections.">
     {!cloud ? <p className="text-sm">Sign in to your company workspace to connect accounts.</p> :
       <div className="divide-y" aria-busy={busy}>
         {failed && <p role="alert" className="py-3 text-sm">Couldn’t update connections. <button className="underline" onClick={() => location.reload()}>Reload</button></p>}
-        {!failed && !items.length && <p className="py-2 text-sm">{busy ? 'Checking connections…' : 'No apps have been enabled for your account.'}</p>}
-        {items.map(item => <div className="flex flex-wrap items-center justify-between gap-3 py-4" key={item.id}>
+        {!failed && !items?.length && <p className="py-2 text-sm">{busy ? 'Checking connections…' : 'No apps have been enabled for your account.'}</p>}
+        {items?.map(item => <div className="flex flex-wrap items-center justify-between gap-3 py-4" key={item.id}>
           <div className="min-w-0">
             <div className="font-medium">{item.name}</div>
             <div className="break-all text-sm">{item.account}</div>
@@ -95,7 +96,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
         </div>)}
       </div>}
   </SettingsCard>
-  {!inline && cloud && <Access onChange={setItems} />}
+  {!inline && cloud && <Access items={items} onChange={setItems} />}
   </div>;
 }
 
@@ -105,9 +106,16 @@ type Policy = {
   members: Record<string, Record<string, boolean>>;
 };
 
-function Access({ onChange }: { onChange: (items: Connection[]) => void }) {
+const connectionStatus = z.enum(['connected', 'paused', 'disconnected', 'unavailable']);
+const statusLabels: Record<z.infer<typeof connectionStatus>, string> = {
+  connected: 'Connected', paused: 'Paused', disconnected: 'Not connected', unavailable: 'Status unavailable',
+};
+const teamStatuses = z.record(z.string(), z.record(z.string(), connectionStatus));
+
+function Access({ items, onChange }: { items: Connection[] | undefined; onChange: (items: Connection[]) => void }) {
   const admin = useIsAdmin();
   const [team, setTeam] = useState<WorkspaceEntry[]>([]);
+  const [statuses, setStatuses] = useState<z.infer<typeof teamStatuses>>();
   const [policy, setPolicy] = useState<Policy>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -120,6 +128,15 @@ function Access({ onChange }: { onChange: (items: Connection[]) => void }) {
     }).catch(() => setError(true));
   }, [admin]);
 
+  useEffect(() => {
+    if (!admin || !items) return;
+    let current = true;
+    setStatuses(undefined);
+    void request('statuses').then(data => teamStatuses.parse(data)).catch(() => ({}))
+      .then(data => { if (current) setStatuses(data); });
+    return () => { current = false; };
+  }, [admin, items]);
+
   async function grant(target: 'roles' | 'members', subject: string, id: string, value: boolean | null) {
     setBusy(true);
     setError(false);
@@ -131,8 +148,8 @@ function Access({ onChange }: { onChange: (items: Connection[]) => void }) {
   }
 
   if (!admin) return null;
-  return <SettingsCard title="Connector access" note="Changes save immediately. Individual choices override role defaults. Removing access leaves the account connected until its owner disconnects.">
-    {error && <p role="alert">Couldn’t refresh connector access. Reload to check current settings.</p>}
+  return <SettingsCard title="Team Connector Permissions" note="Choose who can connect their own account. Changes save immediately. Individual choices override role defaults. Denying access blocks use but keeps the account connected.">
+    {error && <p role="alert">Couldn’t refresh team connector permissions. Reload to check current settings.</p>}
     {policy?.apps.map(app => <details key={app.id} className="border-b py-3">
       <summary className="cursor-pointer font-medium">{app.name}{!app.ready && ' · Server setup required'}</summary>
       {app.id === 'gusto' && <p className="my-2 text-sm">Requires a verified Gusto administrator mapping on the server.</p>}
@@ -147,8 +164,15 @@ function Access({ onChange }: { onChange: (items: Connection[]) => void }) {
       {team.map(({user_id, email, role}) => {
         if (!user_id || (app.id === 'gusto' && role === 'member')) return null;
         const enabled = policy.roles[role]?.includes(app.id);
+        const status = statuses?.[user_id]?.[app.id] ?? 'unavailable';
         return <label key={user_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <span className="break-all">{email} · {role}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="break-all">{email} · {role}</span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span aria-hidden="true" className={`size-2 rounded-full ${status === 'connected' ? 'bg-emerald-500' : status === 'paused' ? 'bg-amber-500' : 'bg-current opacity-60'}`} />
+              {statuses ? statusLabels[status] : 'Checking…'}
+            </span>
+          </span>
           <select className="rounded border bg-background p-2" disabled={busy || !app.ready}
             value={String(policy.members[user_id]?.[app.id] ?? '')}
             onChange={e => void grant('members', user_id, app.id, e.target.value === '' ? null : e.target.value === 'true')}>

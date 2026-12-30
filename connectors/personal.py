@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server
@@ -126,16 +126,20 @@ def grants(cfg, uid, role):
     }
 
 
-async def identity(req, cfg):
+def workspace_client(req, cfg):
     auth = req.headers.get("authorization", "")
     if not auth.startswith("Bearer ") or not cfg["origin"].startswith("https://"):
         raise PermissionError
-    async with httpx.AsyncClient(
+    return httpx.AsyncClient(
         base_url=cfg["origin"],
         trust_env=False,
         timeout=6,
         headers={"Authorization": auth, "apikey": cfg["key"]},
-    ) as c:
+    )
+
+
+async def identity(req, cfg):
+    async with workspace_client(req, cfg) as c:
         user = (await c.get("/auth/v1/user")).raise_for_status().json()
         if not user.get("email_confirmed_at"):
             raise PermissionError
@@ -191,6 +195,34 @@ def save(file, data):
 
 def load(file):
     return json.loads(Fernet((HOME / "key").read_bytes()).decrypt(file.read_bytes()))
+
+
+def connection_status(file):
+    try:
+        if not file.exists():
+            return "disconnected"
+        return "paused" if load(file).get("paused") else "connected"
+    except (InvalidToken, OSError, ValueError, AttributeError):
+        return "unavailable"
+
+
+async def team_status(client, cfg, role):
+    if role not in ("owner", "admin"):
+        raise PermissionError
+    response = await client.get("/rest/v1/company_members", params={
+        "select": "user_id,company_id,workspace_enabled,role",
+        "company_id": "eq." + cfg["company"],
+        "workspace_enabled": "eq.true",
+    })
+    return {
+        row["user_id"]: {
+            key: connection_status(path(cfg, row["user_id"], key))
+            for key in APPS
+            if key != "gusto" or row["role"] in ("owner", "admin")
+        }
+        for row in response.raise_for_status().json()
+        if row["company_id"] == cfg["company"] and row["workspace_enabled"]
+    }
 
 
 def urls(cfg, key):
@@ -525,6 +557,11 @@ async def handle(req, cfg):
     if url == BASE:
         async with locks.setdefault(uid, asyncio.Lock()):
             body = await req.json()
+            if body["action"] == "statuses":
+                if body["company"] != cfg["company"]:
+                    raise PermissionError
+                async with workspace_client(req, cfg) as client:
+                    return JSONResponse(await team_status(client, cfg, req.state.role))
             if body["action"] in ("admin", "grant"):
                 latest = json.loads((HOME / "settings.json").read_text())
                 if latest["company"] != cfg["company"]:
