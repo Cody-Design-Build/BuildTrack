@@ -34,3 +34,5 @@ Run `npm run check`, `npm run test:db`, `npm run test:agent` and `npm run test:d
 ## License
 
 Copyright © 2026 Cody Design Build Inc. Distributed under [AGPL-3.0-only](LICENSE). Bundled third-party assets retain their respective notices, including [Inter](agent/web/Inter-LICENSE.txt).
+
+See [review links and optional SignuDoc setup](docs/guide.md#review-links-and-signudoc-signatures) for packet sharing, server configuration and testing.

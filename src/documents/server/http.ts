@@ -163,7 +163,16 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
   const body = await request.json().catch(() => null);
   if (body?.signature) {
     try {
-      return await signatureWork(signedIn, body.signature, id => makePdf(sb, company, { kind: "change-order", id }),
+      return await signatureWork(signedIn, body.signature, (id, kind) => {
+        const packet = body.signature.packet;
+        if (packet === undefined) return makePdf(sb, company, { kind, id });
+        const ask = asked({ document: { kind, id }, parts: packet?.parts, numbering: packet?.numbering });
+        if (typeof ask === 'string' || !ask.parts?.some(p => 'document' in p && p.document !== 'this'
+          && p.document.kind === kind && p.document.id === id)) {
+          return Promise.resolve(json(400, { error_description: 'The signature packet must include this document.' }));
+        }
+        return makePackage(signedIn, ask);
+      },
         (bytes, name) => store(sb, company.id, bytes, name));
     } catch {
       return json(502, { error_description: "Signing service unavailable. Check the signing service before retrying." });

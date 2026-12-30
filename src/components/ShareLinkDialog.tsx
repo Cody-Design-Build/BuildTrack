@@ -20,7 +20,6 @@ export interface ShareLinkDialogProps {
   title: string;
   recipientName?: string;
   recipientEmail?: string;
-  defaultAllowSign?: boolean;
   buildPayload: () => Promise<SharePayload> | SharePayload;
   draft?: { blocked: string; markSent: () => void };
   onClose: () => void;
@@ -47,7 +46,6 @@ export function ShareLinkDialog({
   title,
   recipientName = '',
   recipientEmail = '',
-  defaultAllowSign = false,
   buildPayload,
   draft,
   onClose,
@@ -59,7 +57,6 @@ export function ShareLinkDialog({
 
   const [name, setName] = useState(recipientName);
   const [expiry, setExpiry] = useState<ExpiryOption>('30');
-  const [allowSign, setAllowSign] = useState(targetKind !== 'invoice' && defaultAllowSign);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
@@ -100,7 +97,7 @@ export function ShareLinkDialog({
         title,
         recipientName: name,
         recipientEmail,
-        allowSign: targetKind !== 'invoice' && allowSign,
+        allowSign: false,
         expiresInDays,
         payload,
       });
@@ -151,7 +148,7 @@ export function ShareLinkDialog({
               <p className="text-xs leading-relaxed text-muted-foreground">
                 You are viewing BuildTrack in browser-only local or demo mode. When connected to your company&apos;s
                 Supabase database, you can generate revocable customer links (<code className="rounded bg-muted px-1">/share/…</code>)
-                that show live invoice payments and let customers approve &amp; sign proposals right in their browser.
+                that show live invoice payments and let customers review proposals in their browser.
               </p>
             </div>
           </div>
@@ -219,23 +216,14 @@ export function ShareLinkDialog({
               </Field>
             </div>
 
-            {targetKind !== 'invoice' && (
-              <label className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={allowSign}
-                  onChange={(e) => setAllowSign(e.target.checked)}
-                />
-                <span>Allow customer to approve &amp; sign in browser</span>
-              </label>
-            )}
+            {targetKind !== 'invoice' && <p className="text-sm">Review only. Request signatures separately through SignuDoc.</p>}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-muted-foreground">
                 {draft ? draft.blocked || 'Creating a link marks this draft Sent and locks it. Copy the link and send it to your customer.'
                   : targetKind === 'invoice'
                   ? 'Shows live payments & balance due without requiring sign-in.'
-                  : 'Customer can view without an account; signing marks the proposal/CO Approved.'}
+                  : 'Anyone with this link can view the document without signing in.'}
               </span>
               <button type="submit" className="btn primary shrink-0" disabled={creating || !!draft?.blocked}>
                 {creating ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}

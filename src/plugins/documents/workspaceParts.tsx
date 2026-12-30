@@ -217,7 +217,7 @@ export function PdfControls({ onShare, status, server, busy, disabled, onDownloa
           {server ? <Download size={15} /> : <Printer size={15} />}
           {busy ? 'Preparing PDF…' : server ? 'Download PDF' : 'Print / PDF'}
         </button>
-        {onShare && <button type="button" className="btn btn-sm grow justify-center" disabled={busy || disabled} onClick={onShare}>
+        {onShare && <button type="button" className="btn btn-sm grow justify-center" disabled={busy || disabled} onClick={() => onShare()}>
           <Share2 size={15} /> Share link
         </button>}
       </div>

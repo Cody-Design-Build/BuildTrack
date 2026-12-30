@@ -116,7 +116,7 @@ export default function BudgetDetail() {
   const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
   const [detailsId, setDetailsId] = useState<string>();
   const [approving, setApproving] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] }>();
   const look = useDocumentBundle();
 
   const budget = db.budgets.find((b) => b.id === id);
@@ -181,7 +181,8 @@ export default function BudgetDetail() {
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
-      onShare={shareable || budget.status === 'Draft' ? () => setSharing(true) : undefined}
+      signatureControls={packet => <SignatureRequest key={budget.id} budget={budget} packet={packet} review={() => setApproving(true)} />}
+      onShare={shareable || budget.status === 'Draft' ? pages => setSharing({ pages }) : undefined}
       actions={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
@@ -255,7 +256,6 @@ export default function BudgetDetail() {
               title={budgetDisplayName(budget)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
-              defaultAllowSign={budget.status !== 'Approved' && includesAcceptance(budget)}
               buildPayload={() => ({
                 companyName: db.companyName,
                 companyLicense: db.companyLicense || undefined,
@@ -263,14 +263,14 @@ export default function BudgetDetail() {
                 documentKind: budget.kind,
                 documentNumber: budget.number,
                 budgetId: budget.id,
-                pages: [
+                pages: sharing.pages?.() ?? [
                   {
                     title: budgetDisplayName(budget),
                     html: renderDocument(budgetDocument(db, budget), look.bundle ?? SCREEN, FONTS),
                   },
                 ],
               })}
-              onClose={() => setSharing(false)}
+              onClose={() => setSharing(undefined)}
             />
           )}
           {newGroup && (
@@ -287,7 +287,7 @@ export default function BudgetDetail() {
         </>
       }
     >
-      <SignatureRequest key={budget.id} budget={budget} review={() => setApproving(true)} />
+      {view !== 'document' && budget.signatureRequest && <SignatureRequest key={budget.id} budget={budget} review={() => setApproving(true)} />}
       {view === 'lines' && (
         <div className="b-wrap">
 

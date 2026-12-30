@@ -43,7 +43,7 @@ import { bundleOf } from '../src/core/documents/bundle';
 import { layoutsFor, standardLayouts } from '../src/core/documents/package';
 import { STANDARD_PAGES } from '../src/documents/standard/pages';
 import { amount, dataSources } from '../src/core/documents/data';
-import { budgetTotals, linesByBudget } from '../src/core/money-in/budgets';
+import { approveBudget, recordSignature, budgetTotals, linesByBudget } from '../src/core/money-in/budgets';
 import { FakeSupabase } from './fake-supabase';
 
 const started = performance.now();
@@ -166,6 +166,61 @@ function pdfText(pdf: Uint8Array): string | undefined {
     fs.rmSync(f, { force: true });
   }
 }
+// Exercise the real renderer and file store against an isolated signing provider.
+{
+  const originalFetch = globalThis.fetch;
+  const originalEnv = process.env;
+  const budget = db.budgets.find(b => b.kind === 'Proposal' && b.status === 'Sent' && !b.signedCopy)!;
+  const document = { kind: 'proposal', id: budget.id };
+  const request = { action: 'prepare', id: budget.id, name: 'Test Reviewer', email: 'reviewer@example.invalid' };
+  const envelope = { id: '11111111-1111-4111-8111-111111111111', status: 'draft', metadata: {}, signers: [{ role: 'signer', name: request.name }] };
+  let submitted = new Uint8Array();
+  let calls = 0;
+  try {
+    process.env = { ...originalEnv, SIGN_ORIGIN: 'https://sign.example.invalid', SIGN_API_KEY: 'test', SIGN_COMPANY_ID: A.id, SIGN_OPERATOR: 'dana@example.com', SIGN_LOCAL_BRIDGE: '0' };
+    globalThis.fetch = async (url, init) => {
+      const root = 'https://sign.example.invalid/api/v1/envelopes';
+      if (url === root && init?.body instanceof FormData) {
+        calls++;
+        submitted = new Uint8Array(await (init.body.get('file') as Blob).arrayBuffer());
+        const input = JSON.parse(String(init.body.get('data')));
+        envelope.metadata = input.metadata;
+        check(input.fields.length === 1 && input.fields[0].page === (await PDFDocument.load(submitted)).getPageCount(), 'one signing field on final acceptance page');
+        return Response.json(envelope);
+      }
+      if (url === root + '/' + envelope.id) return Response.json({ ...envelope, status: 'completed', completedAt: '2026-12-28T17:00:00Z' });
+      if (url === root + '/' + envelope.id + '/files/signed') return new Response(submitted, { headers: { 'content-type': 'application/pdf' } });
+      if (url === root + '/' + envelope.id + '/files/certificate') {
+        const proof = await PDFDocument.create();
+        proof.addPage();
+        return new Response(new Uint8Array(await proof.save()), { headers: { 'content-type': 'application/pdf' } });
+      }
+      throw Error('Unexpected external request in signature test');
+    };
+    const prepare = (parts: object[]) => ask({ signature: { ...request, packet: { parts, numbering: true } } });
+    check((await prepare([{ page: 'cover-letter' }])).status === 400 && !calls, 'cannot request a signature on a packet missing its proposal');
+    check((await prepare([{ document }, { page: 'no-such-page' }])).status === 400 && !calls, 'incomplete PDF stops before contacting signing service');
+    const res = await prepare([{ page: 'cover-letter' }, { document }, { page: 'construction-agreement' }]);
+    const reply = await res.json();
+    const words = submitted.length ? pdfText(submitted) ?? '' : '';
+    check(res.ok && calls === 1 && words.includes(budget.number) && words.includes('Construction agreement') && words.includes('Proposal acceptance'), 'SignuDoc receives proposal and agreement with an acceptance page', JSON.stringify(reply));
+    if (reply.request) {
+      const waiting = recordSignature(db, budget.id, reply.request);
+      const saveState = (a: AnyDb, b: AnyDb) => writeChanges(fake.client, A.id, diffRecords(a, b, new Map(), 'test'), { id: 'sign', description: 'Signature fixture' });
+      await saveState(db as unknown as AnyDb, waiting as unknown as AnyDb);
+      const done = await (await ask({ signature: { action: 'refresh', id: budget.id } })).json();
+      const reviewed = recordSignature(waiting, budget.id, done.request, done.file);
+      const received = reviewed.budgets.find(b => b.id === budget.id)!;
+      check(received.status === 'Sent' && !!received.signedCopy && !!received.signatureRequest?.certificate && received.signedCopy.fileId !== received.signatureRequest.certificate.fileId, 'signed packet and certificate saved separately pending review');
+      check(approveBudget(reviewed, budget.id, { signedBy: request.name, date: '2026-12-28' }).budgets.find(b => b.id === budget.id)?.status === 'Approved', 'explicit review approves a signed proposal');
+      await saveState(waiting as unknown as AnyDb, db as unknown as AnyDb);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env = originalEnv;
+  }
+}
+
 let pdftoppm = true;
 /** Differing pixels at 96 dpi, or a reason they can't be counted. */
 function differingPixels(a: Uint8Array, b: Uint8Array): number | string {

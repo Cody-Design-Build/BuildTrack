@@ -100,3 +100,5 @@ How sign-in, invites and email fit together, and what to check when a code doesn
 
 
 For optional employee workspaces, see the [Agent service](../agent/README.md).
+
+See [review links and optional SignuDoc setup](guide.md#review-links-and-signudoc-signatures) for packet sharing, server configuration and testing.

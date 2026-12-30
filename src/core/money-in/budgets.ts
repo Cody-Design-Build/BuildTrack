@@ -311,7 +311,7 @@ export function budgetScopeGroups(db: Db, jobId: string): ScopeGroup[] {
 
 export function recordSignature(d: Db, id: string, request: NonNullable<Budget['signatureRequest']>, file?: StoredFile): Db {
   const b = d.budgets.find(x => x.id === id);
-  if (!b || b.kind !== 'Change Order' || b.status !== 'Sent' || b.signedCopy) return d;
+  if (!b || b.status !== 'Sent' || b.signedCopy) return d;
   const prior = b.signatureRequest;
   if (prior && (prior.id !== request.id || prior.state === request.state || prior.state === 'completed')) return d;
   if (request.state === 'completed' ? !file || !request.certificate : !!file) return d;

@@ -52,13 +52,14 @@ export interface DocView<V extends string> {
  * it from any view; `children` are the other views. `docTitle` becomes the browser tab's title and the
  * file name browsers suggest for the PDF.
  */
-export function DocPage<V extends string>({ context, crumb, title, docTitle, actions, onShare, more, summary, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
+export function DocPage<V extends string>({ context, crumb, title, docTitle, actions, onShare, signatureControls, more, summary, record, back, status, views, view, onView, document: doc, documentOptions, dialogs, children }: {
   context?: ReactNode;
   crumb: ReactNode;
   title: string;
   docTitle: string;
   actions?: ReactNode;
-  onShare?: () => void;
+  onShare?: import('../plugins/sdk').PacketActions['onShare'];
+  signatureControls?: import('../plugins/sdk').PacketActions['signatureControls'];
   more?: ReactNode;
   summary?: ReactNode;
   record: PageRecord;
@@ -150,7 +151,7 @@ export function DocPage<V extends string>({ context, crumb, title, docTitle, act
       {children}
       {view === 'document' && (
         Workspace ? (
-          <Workspace onShare={onShare} status={compact ? undefined : status} collection={record.collection} id={record.id} documentOptions={documentOptions} paper={paper} />
+          <Workspace signatureControls={signatureControls} onShare={onShare} status={compact ? undefined : status} collection={record.collection} id={record.id} documentOptions={documentOptions} paper={paper} />
         ) : (
           <div className="isolate">
             {documentOptions}

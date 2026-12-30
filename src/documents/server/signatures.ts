@@ -3,7 +3,7 @@ import { PDFDocument } from '@cantoo/pdf-lib';
 import { json, loadCompany, type SignedIn } from '../../agent/signin';
 import type { StoredFile } from '../../data';
 
-export async function signatureWork(auth: SignedIn, input: unknown, render: (id: string) => Promise<Response>,
+export async function signatureWork(auth: SignedIn, input: unknown, render: (id: string, kind: string) => Promise<Response>,
   save: (bytes: Uint8Array, name: string) => Promise<{fileId: string} | Response>) {
   const { SIGN_API_KEY, SIGN_COMPANY_ID, SIGN_OPERATOR, SIGN_ORIGIN } = process.env;
   const { company, user, sb } = auth;
@@ -13,37 +13,38 @@ export async function signatureWork(auth: SignedIn, input: unknown, render: (id:
   const { id, name, email, action } = input as Record<string, unknown>;
   const { db } = await loadCompany(sb, company.id);
   const b = db.budgets.find(x => x.id === id);
-  if (!b || b.kind !== 'Change Order' || b.status !== 'Sent' || b.signedCopy) return error('Use a locked, unsigned change order.');
+  if (!b || b.status !== 'Sent' || b.signedCopy) return error('Use a sent, unsigned proposal or change order.');
   const prior = b.signatureRequest;
   const headers = new Headers({ Authorization: 'Bearer ' + SIGN_API_KEY });
   const root = new URL('/api/v1/envelopes', process.env.SIGN_LOCAL_BRIDGE === '1' ? 'http://127.0.0.1:3815' : SIGN_ORIGIN).href;
   const key = createHash('sha256').update(JSON.stringify([company.id, b.id, b.statusDates?.Sent])).digest('hex');
   let response: Response;
   if (action === 'prepare' && !prior && typeof email === 'string' && typeof name === 'string') {
-    const result = await render(b.id);
+    const result = await render(b.id, b.kind === 'Proposal' ? 'proposal' : 'change-order');
     if (!result.ok) return result;
-    const { fileId } = await result.json();
+    const { fileId, warnings } = await result.json();
+    if (warnings?.length) return error('Resolve the PDF warnings before signing: ' + warnings.join(' '));
     const { data } = await sb.storage.from('files').download(company.id + '/' + fileId);
-    if (!data) return error('Could not retrieve the change order PDF.');
+    if (!data) return error('Could not retrieve the document PDF.');
     const doc = await PDFDocument.load(await data.arrayBuffer(), { updateMetadata: false });
     const page = doc.addPage([612,792]);
-    page.drawText('Change order acceptance', { x: 54, y: 700, size: 22 });
-    page.drawText('I accept the scope and price in the preceding change order.', { x: 54, y: 650, size: 13 });
+    page.drawText(b.kind + ' acceptance', { x: 54, y: 700, size: 22 });
+    page.drawText('I accept the terms of the preceding document.', { x: 54, y: 650, size: 13 });
     page.drawText('Customer signature', { x: 54, y: 570, size: 12 });
     const form = new FormData();
-    form.set('file', new Blob([new Uint8Array(await doc.save())], { type: 'application/pdf' }), 'change-order.pdf');
-    form.set('data', JSON.stringify({ title: ('Change order ' + b.number + ' - ' + b.title).slice(0,120),
+    form.set('file', new Blob([new Uint8Array(await doc.save())], { type: 'application/pdf' }), 'packet.pdf');
+    form.set('data', JSON.stringify({ title: (b.kind + ' ' + b.number + ' - ' + b.title).slice(0,120),
       metadata: { buildtrack: key }, signers: [{ ref: 'customer', name, email }],
       fields: [{ signer: 'customer', type: 'signature', page: doc.getPageCount(), x: .09, y: .30, width: .5, height: .1 }] }));
     headers.set('Idempotency-Key', key);
     response = await fetch(root, { method: 'POST', headers, body: form, redirect: 'error' });
   } else if (action === 'refresh' && prior && /^[a-f0-9-]{36}$/.test(prior.id)) {
     response = await fetch(root + '/' + prior.id, { headers, redirect: 'error' });
-  } else return error('Reload the change order and try again.');
+  } else return error('Reload the document and try again.');
   if (!response.ok) return error('Check the request in the signing service before retrying.');
   const envelope = await response.json();
   if (envelope.metadata?.buildtrack !== key || !/^[a-f0-9-]{36}$/.test(envelope.id) || (prior && prior.id !== envelope.id))
-    return error('This signature request does not match the change order.');
+    return error('This signature request does not match the document.');
   const state = envelope.expired && envelope.status === 'sent' ? 'expired' : envelope.status;
   const request = { id: envelope.id, origin: new URL(SIGN_ORIGIN).origin, state };
   if (state !== 'completed') return json(200, { request });
@@ -51,7 +52,7 @@ export async function signatureWork(auth: SignedIn, input: unknown, render: (id:
     const res = await fetch(root + '/' + envelope.id + '/files/' + kind, { headers, redirect: 'error' });
     if (!res.ok || !res.headers.get('content-type')?.includes('application/pdf')) throw Error();
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const filename = 'Change order ' + b!.number + ' - ' + kind + '.pdf';
+    const filename = b!.kind + ' ' + b!.number + ' - ' + kind + '.pdf';
     const stored = await save(bytes, filename);
     if (stored instanceof Response) throw Error();
     return { name: filename, fileId: stored.fileId, size: bytes.length, type: 'application/pdf', uploaded: new Date().toISOString() };

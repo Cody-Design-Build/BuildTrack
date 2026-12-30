@@ -338,7 +338,8 @@ export default function SharePage() {
   const effectiveSignedBy = justSigned?.reply.signedBy ?? data.signedBy;
   const effectiveSignedAt = justSigned?.reply.signedAt ?? data.signedAt;
   const effectiveSignature = justSigned?.signature ?? data.signatureData;
-  const isSigned = Boolean(effectiveSignedAt || effectiveSignedBy || (isSignableTarget && data.liveStatus === 'Approved'));
+  const isSigned = Boolean(effectiveSignedAt || effectiveSignedBy);
+  const approved = isSignableTarget && (isSigned || data.liveStatus === 'Approved');
 
   const canSubmitSign =
     Boolean(signerName.trim()) &&
@@ -379,6 +380,9 @@ export default function SharePage() {
           </div>
 
           <div className="flex items-center gap-2 print:hidden">
+            {isSignableTarget && !data.allowSign && !isSigned && (
+              <span className="text-sm text-[#4b5563]">Review only</span>
+            )}
             {isSigned && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ecfdf5] px-3 py-1 text-xs font-semibold text-[#047857]">
                 <CheckCircle2 size={14} /> Approved
@@ -554,7 +558,7 @@ export default function SharePage() {
           </section>
         )}
 
-        {isSignableTarget && !isSigned && data.allowSign && (
+        {isSignableTarget && !approved && data.allowSign && (
           <section
             aria-label="Approve and Sign"
             className="rounded-xl border border-[#e5e7eb] bg-white p-6 shadow-xs print:hidden"

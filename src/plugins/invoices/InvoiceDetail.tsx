@@ -54,7 +54,7 @@ export default function InvoiceDetail() {
   const L = useLookups();
   const nav = useNavigate();
   const [paying, setPaying] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] }>();
   const look = useDocumentBundle();
   const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document'], 'lines');
   const [detailsId, setDetailsId] = useState<string>();
@@ -111,7 +111,7 @@ export default function InvoiceDetail() {
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
-      onShare={billed || invoice.status === 'Draft' ? () => setSharing(true) : undefined}
+      onShare={billed || invoice.status === 'Draft' ? pages => setSharing({ pages }) : undefined}
       actions={
         <>
           <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
@@ -181,14 +181,14 @@ export default function InvoiceDetail() {
                 documentKind: 'Invoice',
                 documentNumber: invoice.number,
                 invoiceTotal: m.amount,
-                pages: [
+                pages: sharing.pages?.() ?? [
                   {
                     title: invoiceDisplayName(invoice),
                     html: renderDocument(invoiceDocument(db, invoice), look.bundle ?? SCREEN, FONTS),
                   },
                 ],
               })}
-              onClose={() => setSharing(false)}
+              onClose={() => setSharing(undefined)}
             />
           )}
         </>

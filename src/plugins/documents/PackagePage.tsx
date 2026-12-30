@@ -1,3 +1,4 @@
+import type { PacketActions } from '../sdk';
 import { JobRecordHeader } from '../../components/JobNavigation';
 // The packet page, /packages/:id: a draft packet put together from one job. Its parts on the left
 // (add a document of the job, a data page, a template page, a job file, a directly uploaded
@@ -18,7 +19,7 @@ import { JobRecordHeader } from '../../components/JobNavigation';
 // lets you attach an optional executed / signed copy, and draws the parts from the snapshot
 // (./snapshot.ts) with the templates it was sent with.
 import { AgreementAttached } from '../../components/DocPage';
-import { includesAcceptance } from '../../core/documents/budget';
+
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -118,8 +119,7 @@ export default function PackagePage() {
   return <PackageEditor pkg={pkg} />;
 }
 
-export interface EmbeddedPackageOptions {
-  onShare?: () => void;
+export interface EmbeddedPackageOptions extends PacketActions {
   status?: ReactNode;
   documentOptions?: ReactNode;
   onReset: () => void;
@@ -297,8 +297,13 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <PdfControls onShare={embedded.onShare} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
+            <PdfControls onShare={embedded.onShare && (() => embedded.onShare?.(() => reviewPages(drawn?.parts ?? [])))} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
           )}
+
+          {embedded && !pkg.sent && embedded.signatureControls && (() => {
+            const ask = packageAsk(db, ctx, pkg, layout?.numbering ?? true);
+            return typeof ask === 'string' || missingProposal ? null : embedded.signatureControls(ask);
+          })()}
 
           {embedded && !pkg.sent && embedded.documentOptions &&
             !missingProposal && (
@@ -582,7 +587,6 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
   const firstTo = sent.copies[0]?.to ?? pkg.to[0] ?? '';
   const recipient = firstTo ? L.party.get(firstTo) : undefined;
   const linkedBudgetId = about && (about.kind === 'proposal' || about.kind === 'change-order') ? about.id : undefined;
-  const linkedBudget = linkedBudgetId ? db.budgets.find((b) => b.id === linkedBudgetId) : undefined;
   const job = db.jobs.find((j) => j.id === pkg.jobId);
 
   const buildSharePayload = async () => {
@@ -591,9 +595,7 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
     const parsed = readSnapshot(await blob.text());
     if (typeof parsed === 'string') throw new Error(parsed);
     const drawnParts = drawSnapshot(parsed, firstTo || undefined, look.bundle ?? SCREEN, FONTS);
-    const pages = drawnParts
-      .map((p) => (p.drawn && 'html' in p.drawn ? { title: p.name, html: p.drawn.html } : null))
-      .filter((x): x is { title: string; html: string } => x !== null);
+    const pages = reviewPages(drawnParts);
     return {
       companyName: db.companyName,
       companyLicense: db.companyLicense || undefined,
@@ -756,8 +758,6 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
           title={pkg.name}
           recipientName={recipient?.name ?? ''}
           recipientEmail={recipient?.person?.email ?? recipient?.account?.email ?? ''}
-          defaultAllowSign={Boolean(linkedBudget && (linkedBudget.status === 'Sent' || linkedBudget.status === 'Draft')
-            && (includesAcceptance(linkedBudget) || hasConstructionAgreement(partsOf(db, pkg.id).map(record => record.part))))}
           buildPayload={buildSharePayload}
           onClose={() => setSharing(false)}
         />
@@ -814,4 +814,14 @@ function SentPreview({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
       ))}
     </div>
   );
+}
+
+function reviewPages(parts: Pick<DrawnPackagePart, 'name' | 'drawn'>[]) {
+  if (!parts.length) throw Error('This packet has no pages to share.');
+  return parts.map(({ name, drawn }) => {
+    if (!drawn || !('html' in drawn)) {
+      throw Error('Cannot include “' + name + '” in a review link. Download the complete PDF instead.');
+    }
+    return { title: name, html: drawn.html };
+  });
 }

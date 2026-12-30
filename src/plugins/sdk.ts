@@ -281,6 +281,16 @@ export interface BidPackageRef {
 
 // ── The plugin ─────────────────────────────────────────────────────────────────────────────
 
+export interface SigningPacket {
+  parts: import('../core/documents/package').PartSpec[];
+  numbering: boolean;
+}
+
+export interface PacketActions {
+  onShare?: (pages?: () => import('../share/types').SharePageItem[]) => void;
+  signatureControls?: (packet?: SigningPacket) => ReactNode;
+}
+
 export interface Plugin<D extends Db = Db> {
   id: string; // 'buildtrack.bids'
   name: string;
@@ -340,7 +350,7 @@ export interface Plugin<D extends Db = Db> {
   /** Sections on a document's page (a budget, invoice, bill or bid package), beside its Activity; not in its Document view or print. */
   recordSections?: PageSlot<{ collection: string; id: string }>[];
   /** Unified Document + Packet workspace rendered inside a document page's Document view. */
-  documentWorkspace?: PageSlot<{ onShare?: () => void; status?: ReactNode; collection: string; id: string; documentOptions?: ReactNode; paper: ReactNode }>[];
+  documentWorkspace?: PageSlot<PacketActions & { status?: ReactNode; collection: string; id: string; documentOptions?: ReactNode; paper: ReactNode }>[];
   /** Figures at the top of Home (render a <Stat>). */
   homeStats?: PageSlot<object>[];
   /** Cards in Home's side column, above Activity. */
