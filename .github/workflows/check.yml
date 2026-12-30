@@ -24,7 +24,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest
-  build:
+  app:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,8 +33,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # pdftotext and pdftoppm: the PDF tests read a package's pages with them (page numbers, order).
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: npm run check
       - run: node scripts/skill-settings-test.mjs
         env:
@@ -50,21 +48,6 @@ jobs:
       - run: node scripts/native-files-browser.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
-      # The agent server: a real MCP client runs every tool on the sample data.
-      - run: npm run test:agent
-      # Documents: the Standard templates draw every document exactly as the frozen React renderer,
-      # in the runner's Chrome. A failing run keeps the captures that differ as the document-diffs
-      # artifact (PDFs too: pdftoppm -r 150 -png renders them).
-      - run: npm run test:documents
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: document-diffs
-          path: node_modules/.cache/documents-parity/diffs
-          if-no-files-found: ignore
-
       - uses: actions/setup-node@v4
         with:
           node-version: '26.14.0'
@@ -78,3 +61,59 @@ jobs:
         working-directory: agent
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
+
+  agent-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # pdftotext and pdftoppm: the PDF tests read a package's pages with them (page numbers, order).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      # The share and PDF tests inspect the bundled API functions.
+      - run: node scripts/build-agent.mjs
+      # The agent server: a real MCP client runs every tool on the sample data.
+      - run: npm run test:agent
+
+  documents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # pdftotext and pdftoppm: the PDF tests read a package's pages with them (page numbers, order).
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      # Documents: the Standard templates draw every document exactly as the frozen React renderer,
+      # in the runner's Chrome. A failing run keeps the captures that differ as the document-diffs
+      # artifact (PDFs too: pdftoppm -r 150 -png renders them).
+      - run: npm run test:documents
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: document-diffs
+          path: node_modules/.cache/documents-parity/diffs
+          if-no-files-found: ignore
+
+  # Keep the branch rules' required check. A skipped dependency must never
+  # turn into a successful skipped gate.
+  build:
+    needs: [app, agent-tests, documents]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every suite to pass
+        env:
+          APP: ${{ needs.app.result }}
+          AGENT: ${{ needs.agent-tests.result }}
+          DOCUMENTS: ${{ needs.documents.result }}
+        run: |
+          echo "app=$APP agent-tests=$AGENT documents=$DOCUMENTS"
+          test "$APP" = success && test "$AGENT" = success && test "$DOCUMENTS" = success
