@@ -68,6 +68,7 @@ export function CrewEditor({ target, jobs, shop, workers, today, state, send, bu
   const seed = target.kind === 'new' ? target : target.entry;
   const planned = target.kind === 'new' ? target.planned : target.kind === 'edit' && target.entry.status === 'planned';
   const replacing = target.kind === 'edit' ? target.entry.id : undefined;
+  const correcting = target.kind === 'edit' && target.entry.status === 'submitted';
   const series = planned && !replacing;
   const [day, setDay] = useState(seed.day);
   const [until, setUntil] = useState(seed.day);
@@ -131,17 +132,27 @@ export function CrewEditor({ target, jobs, shop, workers, today, state, send, bu
   const assignmentId = target.kind === 'confirm' ? target.entry.id : original?.assignmentId;
 
   async function save() {
-    const ok = await send({
-      type: 'save',
-      planned,
-      source: source.trim(),
-      replaceId: replacing,
-      rows: rows.map((row, i) => ({
-        ...row,
-        assignmentId: assignmentId ?? (linkPlans ? matches[i] : undefined),
-        reason: reason.trim() || undefined,
-      })),
-    });
+    if (correcting && !reason.trim()) return;
+    const ok = await send(
+      correcting
+        ? {
+            type: 'correct',
+            id: target.entry.id,
+            reason: reason.trim(),
+            replacement: { source: source.trim(), row: { ...rows[0], assignmentId, reason: reason.trim() } },
+          }
+        : {
+            type: 'save',
+            planned,
+            source: source.trim(),
+            replaceId: replacing,
+            rows: rows.map((row, i) => ({
+              ...row,
+              assignmentId: assignmentId ?? (linkPlans ? matches[i] : undefined),
+              reason: reason.trim() || undefined,
+            })),
+          },
+    );
     if (ok) close();
     else setError('Could not save. Check the message above and try again.');
   }
@@ -366,7 +377,7 @@ export function CrewEditor({ target, jobs, shop, workers, today, state, send, bu
         {validation.longDay && (
           <p className="crew-warning">More than 12 hours in one day. Check the total before saving.</p>
         )}
-        {!!warning && (
+        {(!!warning || correcting) && (
           <>
             {validation.duplicate && <p className="crew-warning">Possible duplicate hours. Verify both reports.</p>}
             {validation.conflicts.length > 0 && (
@@ -378,7 +389,7 @@ export function CrewEditor({ target, jobs, shop, workers, today, state, send, bu
                   .join(', ')}
               </p>
             )}
-            <Field label="Reason to keep both">
+            <Field label={correcting ? 'Reason for correction' : 'Reason to keep both'}>
               <input
                 required
                 pattern=".*\S.*"
@@ -403,8 +414,11 @@ export function CrewEditor({ target, jobs, shop, workers, today, state, send, bu
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !lines.length || !!problem || (!!warning && !reason.trim())}>
-              {planned ? 'Save schedule' : 'Save draft'}
+            <Button
+              type="submit"
+              disabled={busy || !lines.length || !!problem || ((!!warning || correcting) && !reason.trim())}
+            >
+              {correcting ? 'Save and resubmit' : planned ? 'Save schedule' : 'Save draft'}
             </Button>
           </div>
         </div>

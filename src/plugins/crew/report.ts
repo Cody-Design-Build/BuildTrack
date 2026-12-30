@@ -9,15 +9,26 @@ export async function submitReport(
   rows: Shift[],
   source: string,
   write: (command: Command, revision: number) => Promise<CrewState>,
+  replaceId?: string,
 ) {
   if (!rows.length || rows.length > 500 || rows.some((r) => r.day > pacificDay()))
     throw Error('Choose 1–500 rows for today or a past date.');
-  const check = checkShifts(rows, before.entries.filter(isReport), false);
+  const check = checkShifts(
+    rows,
+    before.entries.filter((e) => e.id !== replaceId && isReport(e)),
+    false,
+  );
   if (check.error) throw Error(check.error);
-  if (check.duplicate) throw Error('Possible duplicate hours. Check Board before adding more.');
+  if (check.duplicate && !replaceId) throw Error('Possible duplicate hours. Check Board before adding more.');
   const matches = matchingAssignments(rows, before.entries);
   const saved = await write(
-    { type: 'save', planned: false, source, rows: rows.map((row, i) => ({ ...row, assignmentId: row.assignmentId ?? matches[i] })) },
+    {
+      type: 'save',
+      planned: false,
+      source,
+      replaceId,
+      rows: replaceId ? rows : rows.map((row, i) => ({ ...row, assignmentId: row.assignmentId ?? matches[i] })),
+    },
     before.revision,
   );
   const known = new Set(before.entries.map((e) => e.id));
