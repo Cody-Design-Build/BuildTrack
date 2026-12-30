@@ -1,3 +1,4 @@
+import { nextNumber } from './numbering';
 // Progress invoicing: billing percentages of approved budget lines.
 //
 // Each invoice stores, per budget line, the percent complete TO DATE. A line an invoice doesn't
@@ -23,7 +24,7 @@
 // take them is `invoicePayable`). An invoice's balance is its amount minus its payments; it turns
 // Paid when the balance reaches zero and back to Sent if a payment is removed. Paid is never set
 // by hand.
-import { addDays, cents, meOf, localIso, round2, uid, nextDocNumber, todayYmd } from '../../model';
+import { addDays, cents, meOf, localIso, round2, uid, todayYmd } from '../../model';
 import type { Activity, Db, Payment } from '../../data';
 import type { Budget, BudgetLine, Invoice, InvoiceStatus, LineBilling } from './types';
 import { addBudgets, linesByBudget } from './budgets';
@@ -250,7 +251,7 @@ export function jobBilling(db: Db, jobId: string, today = todayYmd()) {
   };
 }
 
-export const nextInvoiceNumber = (db: Db, jobId: string) => nextDocNumber(db.invoices, jobId);
+export const nextInvoiceNumber = (db: Db, _jobId?: string) => nextNumber(db, 'INV');
 
 export function logInvoice(d: Db, inv: Invoice, what: string): Activity {
   const p = d.people.find((x) => x.id === inv.partyId);

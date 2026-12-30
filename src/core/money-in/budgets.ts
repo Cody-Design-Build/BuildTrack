@@ -1,5 +1,6 @@
+import { budgetSeries, nextNumber } from './numbering';
 // Budget rules, core's: the Budgets screens and tools, Invoices, Bids and job costing all use them.
-import { meOf, localIso, uid, nextDocNumber } from '../../model';
+import { meOf, localIso, uid } from '../../model';
 import type { Activity, Db, StoredFile } from '../../data';
 import { isJobClosed } from '../../jobs';
 import { DEFAULT_DISPLAY } from './types';
@@ -81,9 +82,6 @@ export function jobRollup(db: Db, jobId: string) {
   };
 }
 
-/** Next number for a budget on a job, e.g. "12-3" (job number, then a running count). */
-export const nextBudgetNumber = (db: Db, jobId: string) => nextDocNumber(db.budgets, jobId);
-
 const nowIso = () => localIso();
 
 /** An activity-feed entry for something that happened to a budget. */
@@ -116,7 +114,7 @@ export function syncJobTotal(d: Db, jobId: string): Db {
 /** Adds a new draft budget to a job. Pass the id in so callers can open it straight away. */
 export function createBudget(d: Db, jobId: string, kind: BudgetKind, partyId: string, id = uid('bud')): Db {
   const t = nowIso();
-  const b: Budget = { id, jobId, kind, number: nextBudgetNumber(d, jobId), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t, ...NEW_BUDGET_RULE };
+  const b: Budget = { id, jobId, kind, number: nextNumber(d, budgetSeries(kind)), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t, ...NEW_BUDGET_RULE };
   const next = { ...d, budgets: [...d.budgets, b] };
   return { ...next, activity: [...next.activity, logBudget(next, b, 'Created')] };
 }
@@ -129,7 +127,7 @@ export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
   const b: Budget = {
     ...src,
     id: newId,
-    number: nextBudgetNumber(d, src.jobId),
+    number: nextNumber(d, budgetSeries(src.kind)),
     title: src.title ? `${src.title} (copy)` : '',
     status: 'Draft',
     created: t,

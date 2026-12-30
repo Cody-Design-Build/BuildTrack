@@ -1,3 +1,4 @@
+import { nextNumber } from '../../core/money-in/numbering';
 import { JobRecordHeader } from '../../components/JobNavigation';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -110,7 +111,7 @@ export default function InvoiceDetail() {
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
-      onShare={billed ? () => setSharing(true) : undefined}
+      onShare={billed || invoice.status === 'Draft' ? () => setSharing(true) : undefined}
       actions={
         <>
           <StatusMenu value={invoice.status} statuses={INVOICE_STATUSES} allowed={allowed} colors={INVOICE_STATUS_COLOR} onSelect={move} hint={invoice.status === 'Sent' && payments.length ? 'It becomes Paid when payments cover it. Remove its payments before voiding it.' : STATUS_HINT[invoice.status]} />
@@ -161,8 +162,12 @@ export default function InvoiceDetail() {
       dialogs={
         <>
           {paying && <PaymentForm kind={invoicePayable} doc={invoice} onClose={() => setPaying(false)} />}
-          {sharing && (
+          {sharing && (billed || invoice.status === 'Draft') && (
             <ShareLinkDialog
+              draft={invoice.status === 'Draft' ? {
+                blocked: whyNotInvoiceStatus(db, id, 'Sent'),
+                markSent: () => update(d => setInvoiceStatus(d, id, 'Sent')),
+              } : undefined}
               targetKind="invoice"
               targetId={invoice.id}
               jobId={invoice.jobId}
@@ -208,6 +213,16 @@ export default function InvoiceDetail() {
         <Modal presentation="sheet" title="Invoice details" wide onClose={() => setDetailsId(undefined)}>
           <section className="card mb-4">
             <div className="card-body grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-2">
+                <span>Number <strong>{invoice.number}</strong></span>
+                {editable && invoice.status === 'Draft' && (
+                  <button type="button" className="btn btn-sm" onClick={() => {
+                    const number = nextNumber(db, 'INV');
+                    if (!window.confirm('Change ' + invoice.number + ' to ' + number + '?')) return;
+                    update(d => editInvoice(d, id, () => ({ number })));
+                  }}>Use {nextNumber(db, 'INV')}</button>
+                )}
+              </div>
               <Field label="Title">
                 {editable ? <TextCell value={invoice.title} label="Title" placeholder="e.g. Progress billing — December" onSave={(v) => edit(() => ({ title: v }))} /> : <div className="py-1.5">{invoice.title || <span className="muted">Untitled</span>}</div>}
               </Field>

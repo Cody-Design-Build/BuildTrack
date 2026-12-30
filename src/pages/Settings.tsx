@@ -1,3 +1,4 @@
+import { defaultStarts, nextNumber, series } from '../core/money-in/numbering';
 import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
@@ -71,6 +72,7 @@ export default function SettingsPage() {
 function General() {
   const { db, update } = useStore();
   const isAdmin = useIsAdmin();
+  const [starts, setStarts] = useState(db.numberStarts ?? defaultStarts);
   const [name, setName] = useState(db.companyName);
   const [license, setLicense] = useState(db.companyLicense ?? '');
   return (
@@ -110,6 +112,24 @@ function General() {
             Save
           </button>
         </div>
+      </SettingsCard>
+      <SettingsCard title="Document numbering">
+        <form className="grid gap-3" onSubmit={e => {
+          e.preventDefault();
+          if (isAdmin) update(d => ({ ...d, numberStarts: starts }));
+        }}>
+          <p className="text-sm text-muted-foreground">Starting numbers apply across all jobs. Each series continues above its highest existing number. Existing documents keep their numbers.</p>
+          {series.map(prefix => (
+            <Field key={prefix} label={{ P: 'Proposals', CO: 'Change orders', INV: 'Invoices' }[prefix]}>
+              <div className="flex items-center gap-3">
+                <input type="number" required min={1} max={999999999} disabled={!isAdmin}
+                  value={starts[prefix] || ''} onChange={e => setStarts({ ...starts, [prefix]: Number(e.target.value) })} />
+                <span className="shrink-0 text-sm text-muted-foreground">Next {starts[prefix] > 0 ? nextNumber({ ...db, numberStarts: starts }, prefix) : '—'}</span>
+              </div>
+            </Field>
+          ))}
+          <div className="row-end"><button type="submit" className="btn primary" disabled={!isAdmin}>Save numbering</button></div>
+        </form>
       </SettingsCard>
     </>
   );

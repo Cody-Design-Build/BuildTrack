@@ -22,6 +22,7 @@ export interface ShareLinkDialogProps {
   recipientEmail?: string;
   defaultAllowSign?: boolean;
   buildPayload: () => Promise<SharePayload> | SharePayload;
+  draft?: { blocked: string; markSent: () => void };
   onClose: () => void;
 }
 
@@ -48,6 +49,7 @@ export function ShareLinkDialog({
   recipientEmail = '',
   defaultAllowSign = false,
   buildPayload,
+  draft,
   onClose,
 }: ShareLinkDialogProps) {
   const connected = isShareCloudAvailable();
@@ -84,7 +86,7 @@ export function ShareLinkDialog({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!connected || creating) return;
+    if (!connected || creating || draft?.blocked) return;
     setCreating(true);
     setError('');
     setCopied(false);
@@ -102,6 +104,7 @@ export function ShareLinkDialog({
         expiresInDays,
         payload,
       });
+      draft?.markSent();
       setCreatedUrl(result.url);
       setLinks((prev) => [result.row, ...prev]);
     } catch (err) {
@@ -227,15 +230,16 @@ export function ShareLinkDialog({
               </label>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-muted-foreground">
-                {targetKind === 'invoice'
+                {draft ? draft.blocked || 'Creating a link marks this draft Sent and locks it. Copy the link and send it to your customer.'
+                  : targetKind === 'invoice'
                   ? 'Shows live payments & balance due without requiring sign-in.'
                   : 'Customer can view without an account; signing marks the proposal/CO Approved.'}
               </span>
-              <button type="submit" className="btn primary shrink-0" disabled={creating}>
+              <button type="submit" className="btn primary shrink-0" disabled={creating || !!draft?.blocked}>
                 {creating ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
-                {creating ? 'Creating…' : 'Create share link'}
+                {creating ? 'Creating…' : draft ? 'Create link & mark Sent' : 'Create share link'}
               </button>
             </div>
           </form>

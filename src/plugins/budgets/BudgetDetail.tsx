@@ -1,3 +1,4 @@
+import { budgetSeries, nextNumber } from '../../core/money-in/numbering';
 import { JobRecordHeader } from '../../components/JobNavigation';
 import { SignatureRequest } from './SignatureRequest';
 import { Switch } from '@/components/ui/switch';
@@ -180,7 +181,7 @@ export default function BudgetDetail() {
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
-      onShare={shareable ? () => setSharing(true) : undefined}
+      onShare={shareable || budget.status === 'Draft' ? () => setSharing(true) : undefined}
       actions={
         <>
           <StatusMenu value={budget.status} statuses={BUDGET_STATUSES} allowed={NEXT_STATUSES[budget.status]} colors={BUDGET_STATUS_COLOR} onSelect={move} hint={STATUS_HINT[budget.status]} />
@@ -242,15 +243,19 @@ export default function BudgetDetail() {
       dialogs={
         <>
           {approving && <ApproveDialog budget={budget} onClose={() => setApproving(false)} />}
-          {sharing && (
+          {sharing && (shareable || budget.status === 'Draft') && (
             <ShareLinkDialog
+              draft={budget.status === 'Draft' ? {
+                blocked: whyNotBudgetStatus(db, id, 'Sent'),
+                markSent: () => update(d => setBudgetStatus(d, id, 'Sent')),
+              } : undefined}
               targetKind="budget"
               targetId={budget.id}
               jobId={budget.jobId}
               title={budgetDisplayName(budget)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
-              defaultAllowSign={budget.status === 'Sent' && includesAcceptance(budget)}
+              defaultAllowSign={budget.status !== 'Approved' && includesAcceptance(budget)}
               buildPayload={() => ({
                 companyName: db.companyName,
                 companyLicense: db.companyLicense || undefined,
@@ -409,6 +414,16 @@ export default function BudgetDetail() {
           <div className="min-w-0">
             <section className="card mb-4">
               <div className="card-body grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-2">
+                  <span>Number <strong>{budget.number}</strong></span>
+                  {editable && budget.status === 'Draft' && (
+                    <button type="button" className="btn btn-sm" onClick={() => {
+                      const number = nextNumber(db, budgetSeries(budget.kind));
+                      if (!window.confirm('Change ' + budget.number + ' to ' + number + '?')) return;
+                      update(d => editBudget(d, id, () => ({ budget: { number } })));
+                    }}>Use {nextNumber(db, budgetSeries(budget.kind))}</button>
+                  )}
+                </div>
                 <Field label="Title">
                   {editable
                     ? <TextCell value={budget.title} label="Title" placeholder={budget.kind === 'Proposal' ? 'e.g. Kitchen remodel — Option A' : 'e.g. Add pantry cabinets'} onSave={(v) => setField({ title: v })} />

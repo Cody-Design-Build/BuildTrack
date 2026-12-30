@@ -238,6 +238,7 @@ export interface Db {
   workspaceBrand?: { name?: string; icon?: string; logo?: string };
   /** Contractor's licence number, shown on documents when set (Settings → General). */
   companyLicense?: string;
+  numberStarts?: Record<import('./core/money-in/numbering').Series, number>;
   /** Missing means every plugin is on (company-wide, so it syncs). */
   plugins?: PluginChoices;
   /** The company theme: the look people start with until they change their own. Missing means BuildTrack's own. */

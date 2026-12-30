@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { seed } from '../src/seed';
+import { cloneBudget, createBudget, editBudget } from '../src/core/money-in/budgets';
+import { nextInvoiceNumber } from '../src/core/money-in/invoices';
+import { nextNumber } from '../src/core/money-in/numbering';
+
+const db = seed();
+const original = db.budgets.map(b => b.number);
+const a = createBudget(db, 'job12794', 'Proposal', '', 'new-proposal');
+const b = createBudget(a, 'job2', 'Proposal', '');
+const c = createBudget(b, 'job2', 'Change Order', '');
+const d = cloneBudget(c, 'new-proposal');
+assert.deepEqual(d.budgets.slice(-4).map(x => x.number), ['P-1001', 'P-1002', 'CO-1001', 'P-1003']);
+assert.deepEqual(d.budgets.slice(0, original.length).map(x => x.number), original);
+const custom = { ...d, numberStarts: { P: 10, CO: 2000, INV: 5000 } };
+assert.equal(nextNumber(custom, 'P'), 'P-1004');
+assert.equal(nextNumber(custom, 'CO'), 'CO-2000');
+assert.equal(nextInvoiceNumber(custom), 'INV-5000');
+assert.equal(nextInvoiceNumber({ ...custom, invoices: [{ ...db.invoices[0], number: 'INV-5012' }] }), 'INV-5013');
+const locked = db.budgets.find(x => x.status === 'Sent')!;
+assert.equal(editBudget(db, locked.id, () => ({ budget: { number: 'P-1004' } })), db);
+console.log('Document numbering passed');

@@ -212,12 +212,12 @@ export function PdfControls({ onShare, status, server, busy, disabled, onDownloa
         [&_button[aria-haspopup=menu]]:focus-visible:ring-1 [&_button[aria-haspopup=menu]]:ring-offset-0">
         <h2>Status</h2>{status}
       </div>}
-      <div className="card-body grid gap-2">
-        <button type="button" className="btn primary w-full justify-center" disabled={busy || disabled} onClick={onDownload}>
+      <div className="flex flex-wrap gap-2 p-2">
+        <button type="button" className="btn btn-sm primary grow justify-center" disabled={busy || disabled} onClick={onDownload}>
           {server ? <Download size={15} /> : <Printer size={15} />}
           {busy ? 'Preparing PDF…' : server ? 'Download PDF' : 'Print / PDF'}
         </button>
-        {onShare && <button type="button" className="btn w-full justify-center" onClick={onShare}>
+        {onShare && <button type="button" className="btn btn-sm grow justify-center" disabled={busy || disabled} onClick={onShare}>
           <Share2 size={15} /> Share link
         </button>}
       </div>

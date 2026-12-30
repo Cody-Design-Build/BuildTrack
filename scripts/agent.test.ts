@@ -1,3 +1,4 @@
+import './document-numbering.test';
 import { documentBody } from '../src/documents/render';
 import { budgetDocument } from '../src/core/documents/budget';
 import { emptyCrew } from '../src/plugins/crew/sample';
