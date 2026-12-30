@@ -500,15 +500,15 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
             <PopoverTrigger asChild>
               <button type="button" disabled={w.busy} title="Switch sessions"
                 aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
-                className="flex max-w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted">
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:rounded-t-none data-[state=open]:bg-muted">
                 <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
                 <span className="truncate">{w.current?.title || 'New session'}</span>
                 {w.current?.settled && <span>· Settled</span>}
-                <ChevronDown className="size-3.5 shrink-0"/>
+                <ChevronDown className="ml-auto size-3.5 shrink-0"/>
               </button>
             </PopoverTrigger>
-            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="top" collisionPadding={12}
-              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] flex-col p-2">
+            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="top" sideOffset={0} collisionPadding={12}
+              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-b-none p-2">
               <SessionRail {...w} picker collapsed={false} select={id=>{
                 w.select(id);
                 setSwitching(false);

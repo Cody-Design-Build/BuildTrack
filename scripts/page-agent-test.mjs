@@ -15,6 +15,20 @@ try {
   const panel = p.locator('#page-agent');
   const input = panel.getByLabel('Message', {exact:true});
   await input.waitFor();
+  const checkPicker = async () => {
+    const trigger = panel.getByTitle('Switch sessions');
+    await trigger.click();
+    const picker = p.getByRole('dialog',{name:'Switch sessions'});
+    await picker.waitFor();
+    await picker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const [row, menu] = await Promise.all([trigger.boundingBox(), picker.boundingBox()]);
+    assert.ok(Math.abs(menu.x-row.x) < 1 && Math.abs(menu.width-row.width) < 1);
+    assert.ok(Math.abs(menu.y+menu.height-row.y) < 1);
+    assert.ok(row.width > (await input.boundingBox()).width - 2);
+    await p.keyboard.press('Escape');
+    await picker.waitFor({state:'hidden'});
+  };
+  await checkPicker();
   const measure = () => input.evaluate(node => {
     const form = node.form;
     const panel = node.closest('aside');
@@ -52,6 +66,7 @@ try {
     root.style.setProperty('--app-font','monospace');
   });
   await input.fill('wrapped words '.repeat(100));
+  await checkPicker();
   const phone = await measure();
   assert.ok(phone.gap >= 0 && phone.gap < 24 && phone.scroll > phone.height, JSON.stringify(phone));
   assert.equal(phone.shadow,'none');
