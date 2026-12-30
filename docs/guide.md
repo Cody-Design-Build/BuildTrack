@@ -161,7 +161,7 @@ Expand **Advanced** for ZIP kits, version history and rollback.
 
 ## Previewing Letter PDFs
 
-Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
+Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. While **Updating PDF preview…** appears, you’re seeing the previous version. Wait for the update to finish before checking your edits. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
 
 **Download PDF** reuses the current preview while its temporary link is valid. For multiple recipients choose **Preview and download for** to inspect each copy. Marking a packet sent saves each recipient’s PDF. **Copy for** selects the saved version to view or share. New PDF-backed review links keep their own copy, so later edits do not change what the customer sees.
 
