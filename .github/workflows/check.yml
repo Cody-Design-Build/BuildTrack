@@ -108,6 +108,13 @@ jobs:
           BUILDTRACK_API_BUILT: '1'
 
   documents:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      DOCUMENT_SHARD: ${{ matrix.shard }}
+      CHROME_PATH: /usr/bin/google-chrome
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'documents')
     runs-on: ubuntu-latest
@@ -123,13 +130,15 @@ jobs:
       # Documents: the Standard templates draw every document exactly as the frozen React renderer,
       # in the runner's Chrome. A failing run keeps the captures that differ as the document-diffs
       # artifact (PDFs too: pdftoppm -r 150 -png renders them).
-      - run: npm run test:documents
-        env:
-          CHROME_PATH: /usr/bin/google-chrome
+      # Run the kit and package checks once, alongside the first half of parity.
+      - if: matrix.shard == 1
+        run: npm run test:documents
+      - if: matrix.shard == 2
+        run: node scripts/agent-test.mjs scripts/documents-parity.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: document-diffs
+          name: document-diffs-${{ matrix.shard }}
           path: node_modules/.cache/documents-parity/diffs
           if-no-files-found: ignore
 
