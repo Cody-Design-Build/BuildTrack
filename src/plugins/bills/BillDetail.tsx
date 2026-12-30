@@ -1,3 +1,4 @@
+import { JobRecordHeader } from '../../components/JobNavigation';
 import { useState } from 'react';
 import { changeAttachments } from '../../components/attach';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -79,7 +80,8 @@ export default function BillDetail() {
 
   return (
     <DocPage
-      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Bills', to: jobHref(bill.jobId, 'bills') }]} />}
+      context={job && <JobRecordHeader job={job} section="bills" record={billLabel(bill)} />}
+      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Bills', to: jobHref(bill.jobId, 'bills') }]} />}
       title={billDisplayName(bill)}
       docTitle={bill.title.trim() ? `${bill.title.trim()} (${bill.number})` : billLabel(bill)}
       record={{ collection: 'bills', id: bill.id }}

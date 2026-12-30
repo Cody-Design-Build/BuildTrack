@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 const baseURL = process.argv[2] ?? 'http://localhost:5173';
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 try {
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 1024, 390]) {
     const page = await browser.newPage({ baseURL, viewport: { width, height: 900 } });
     page.setDefaultTimeout(6000);
     const sections = page.getByRole('navigation', { name: 'Job sections' });
@@ -30,6 +30,22 @@ try {
     await proposal.click();
     await returns.getByText('Proposals').click();
     await page.waitForURL('**/proposals*');
+    for (const [collection, section] of [['invoices', 'Billing'], ['bills', 'Bills']]) {
+      const parent = '/jobs/j11/' + section.toLowerCase();
+      await page.goto(parent);
+      const link = page.locator(`a[href^="/${collection}/"]`).first();
+      const href = await link.getAttribute('href');
+      await link.click();
+      await returns.waitFor();
+      assert.equal(await tab(section).getAttribute('aria-current'), 'location');
+      assert.equal(await tab(section).getAttribute('href'), parent);
+      if (width === 1440) await page.getByRole('button', { name: 'Print / PDF' }).waitFor();
+      await returns.getByText('Job ' + section.toLowerCase()).click();
+      await page.waitForURL('**' + parent);
+      await page.goto(href);
+      await tab('Overview').click();
+      await page.waitForURL('**/jobs/j11');
+    }
     await page.close();
     console.log('Job navigation passed at', width);
   }

@@ -1,3 +1,4 @@
+import { JobRecordHeader } from '../../components/JobNavigation';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Banknote, Lock, RotateCcw, Trash2, CircleCheck } from 'lucide-react';
@@ -104,7 +105,8 @@ export default function InvoiceDetail() {
 
   return (
     <DocPage
-      crumb={<Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(invoice.jobId, 'billing') }]} />}
+      context={job && <JobRecordHeader job={job} section="billing" record={invoiceLabel(invoice)} />}
+      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(invoice.jobId, 'billing') }]} />}
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
