@@ -27,6 +27,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Gmail setup](docs/gmail.md) walks through Google registration, the connector service and a read-only test.
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
+- [Personal Surface sidebars](docs/surface.md) covers creating, previewing and restoring pages with Agent.
 - [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
 - [Development](docs/development.md) describes the code and tests.
 
