@@ -2,6 +2,10 @@
 
 The rules behind each part of the app, in more detail than the [README](../README.md).
 
+## Desktop navigation
+
+Use the buttons at the outer edges of the top bar to toggle navigation on the left and Agent on the right. Open panels use your theme’s accent color. When Agent is available, the session picker stays just below the top bar. To search jobs, open **Jobs** and use its search field. Other views, including Schedule, keep their own search controls.
+
 ## People and accounts
 
 (Here "accounts" means the companies and households you work with. Who can sign in to BuildTrack, and how, is in [Accounts, sign-in and email](accounts-and-email.md).)

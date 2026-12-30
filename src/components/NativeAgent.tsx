@@ -403,7 +403,7 @@ export function AgentToolbar() {
   if (!account || !ready) return null;
   return <button aria-label="Toggle session sidebar" aria-controls="session-sidebar" aria-expanded={panel}
       title={panel ? 'Hide session sidebar' : 'Show session sidebar'}
-      onClick={()=>show(!panel)} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted">
+      onClick={()=>show(!panel)} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary">
       <PanelRight className="size-[18px]"/>
     </button>;
 }
