@@ -31,6 +31,16 @@ Operators can put private deployment instructions in `~/.config/buildtrack/opera
 
 Use a separate Git worktree and branch for each task. From the main checkout, run `git fetch origin` and `git worktree add -b <branch> ../BuildTrack-<task> origin/main`. Work and test there. Install with `npm ci` at the root and `npm ci --prefix agent` when working on the Agent. Keep unrelated edits out of the branch. Remove the worktree once the work is merged and the tree is clean.
 
+### Merging into main
+
+Push your task branch and open a pull request against `main`. Other branches can build and test in parallel. Once the **build** and **connectors** checks pass and the change is approved for release, add the PR to the merge queue in GitHub or run `gh pr merge <number>` without a merge strategy. Keep dependent changes in order by waiting for the prerequisite to land before queuing its dependent PR.
+
+GitHub tests each queued PR against the latest main and merges one PR at a time. The merge commit keeps the prior main tip as its first parent. Direct pushes, force pushes and branch deletion are blocked. If a check fails, inspect the failing run, fix the branch and requeue. If a check never starts, confirm that the Check workflow still handles the `merge_group` event and both job names match the required checks. The separate push run on main is the release check for installations that deploy from GitHub.
+
+Repository administrators can reproduce this in **Settings → Rules → Rulesets** on an organization repository with merge queues available. After installing the workflow, target only `main` with an active branch ruleset and no bypass actors. Require pull requests with merge commits, zero mandatory reviews and the GitHub Actions checks `build` and `connectors`. Block deletions and force pushes. Require a merge queue with build concurrency 1, minimum and maximum group size 1, merge commits, all checks passing and a 60-minute check timeout. Keep the separate up-to-date requirement off because the queue tests the combined commit. Verify the effective rules with `gh api repos/{owner}/{repo}/rules/branches/main`. On the next PR, verify that a merge-group run succeeds before the main push run starts.
+
+### Local checks
+
 Use the bundled pstack skills in `.agents/skills/<name>/SKILL.md` as needed. Keep small changes small.
 
 - Trace affected callers with `blast-radius` and verify the behavior most likely to break. Use `tdd` for bugs with a focused regression test.
