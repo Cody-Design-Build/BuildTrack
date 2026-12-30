@@ -1,3 +1,4 @@
+import { PdfPreview, reviewPdf } from './PdfPreview';
 import { PrepareContract } from './PrepareContract';
 import type { PacketActions } from '../sdk';
 import { JobRecordHeader } from '../../components/JobNavigation';
@@ -8,11 +9,8 @@ import { JobRecordHeader } from '../../components/JobNavigation';
 // (warnings), and on the right a live preview of every part. Every change goes through the rules
 // in ./packages.ts.
 //
-// The preview draws each part in the sealed frame documents use (DocumentFrame: no scripts, nothing
-// loads but the app's fonts), since a company's templates and the words in records are untrusted. A
-// file part is a card saying it's added when the PDF is made. The frames stay where they are in the
-// page, in a fixed order, and the packet's order only places them (CSS `order`): a frame moved in
-// the page would load its document again.
+// The PDF service renders the selected recipient's copy. The sandboxed part
+// frames are a fallback for local editing and packets that cannot render yet.
 //
 // Mark as sent (./send.ts, then sendPackage in ./packages.ts) keeps a snapshot of every part and,
 // with a server, each recipient's PDF, and moves each document by its kind's rule in one change.
@@ -87,7 +85,7 @@ import {
 } from './packages';
 import { drawPackage, type DrawnPackagePart } from './draw';
 import { drawSnapshot, readSnapshot, type DrawnSnapshotPart } from './snapshot';
-import { download, hasPdfServer } from './DownloadPdf';
+import { download, hasPdfServer, workspacePdf } from './DownloadPdf';
 import { PACKAGE_STATUS_COLOR } from './PackageList';
 import {
   buildPartOptions, ProposalChoice, proposalDefaults, proposalIndex, partRows,
@@ -215,6 +213,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     ? { to: jobHref(job.id, 'packets'), label: 'Job packets' }
     : { to: '/documents?view=packets', label: 'Documents · Packets' };
   const issues = drawn ? [...drawn.warnings, ...drawn.parts.flatMap(p => p.warnings)] : [];
+  const [copy, setCopy] = useState('');
+  const recipients = pkg.sent?.copies.map(c => c.to) ?? pkg.to;
+  const to = recipients.includes(copy) ? copy : recipients[0];
+  const request = packageAsk(db, ctx, pkg, layout?.numbering ?? true);
+  const preview = server && !pkg.sent && bundle && !missingProposal && !(managed && issues.length) && typeof request !== 'string'
+    ? { ...request, to } : undefined;
   const sendWhy = managed && issues.length ? issues[0] : missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
   const markSent = async () => {
     if (sendWhy || !bundle) return;
@@ -223,7 +227,8 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     setBusy(true);
     try {
       const { freeze } = await import('./send');
-      const sent: PackageSent = await freeze({ db, ctx, pkg, bundle, numbering: layout?.numbering ?? true, by: meOf(db)?.id ?? '', at: now() });
+      const made = preview && to ? { to, reply: await workspacePdf(preview, db) } : undefined;
+      const sent: PackageSent = await freeze({ db, ctx, pkg, bundle, made, numbering: layout?.numbering ?? true, by: meOf(db)?.id ?? '', at: now() });
       const current = latest.current;
       const still = current.packages.find((p) => p.id === pkg.id);
       const why = still ? whyNotSend(current, ctx, still) : 'The packet was deleted.';
@@ -255,9 +260,8 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     setBusy(true);
     const done = server
       ? (() => {
-        const ask = packageAsk(db, ctx, pkg, layout?.numbering ?? true);
-        if (typeof ask === 'string') return Promise.reject(new Error(ask));
-        return download(ask).then((reply) => { if (reply.warnings?.length) setNotes(reply.warnings); });
+        if (!preview) return Promise.reject(new Error(typeof request === 'string' ? request : 'PDF unavailable.'));
+        return download(preview, db).then((reply) => { if (reply.warnings?.length) setNotes(reply.warnings); });
       })()
       : import('./printLayout').then(async ({ printParts }) => {
         const left = await printParts(db, kinds, sources, drawn!.at, parts.map((p) => p.part), pkg.name, bundle);
@@ -302,7 +306,10 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
           {embedded && !pkg.sent && (
             <PdfControls onShare={embedded.onShare && (() => {
               if (managed && warnings.length) return setProblem(warnings.join(' '));
-              embedded.onShare?.(() => reviewPages(drawn?.parts ?? []));
+              embedded.onShare?.(() => {
+                const pages = reviewPages(drawn?.parts ?? []);
+                return preview ? reviewPdf(preview, db) : pages;
+              });
             })} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
           )}
 
@@ -331,7 +338,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
             </section>
           )}
 
-          {pkg.sent && <SentCard pkg={pkg} sent={pkg.sent} about={about} />}
+          {pkg.sent && <SentCard to={to ?? ''} pkg={pkg} sent={pkg.sent} about={about} />}
 
           {!embedded && <RecipientsCard
             parties={candidates.parties}
@@ -459,11 +466,19 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
         </div>
 
         <section aria-label="Preview" className="min-w-0">
-          {pkg.sent ? <SentPreview pkg={pkg} sent={pkg.sent} /> : (
+          {pkg.sent ? <SentPreview to={to ?? ''} setTo={setCopy} pkg={pkg} sent={pkg.sent} /> : (
             <>
               {look.problems.length > 0 && <p role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">The company&apos;s document templates can&apos;t be drawn, so this is Standard.</p>}
               {!drawn && <p className="text-sm text-muted-foreground" role="status">Loading the document templates…</p>}
-              {drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
+              {preview && pkg.to.length > 1 && (
+                <label className="mb-3 flex items-center gap-2 text-sm">Preview and download for
+                  <select value={to} onChange={e => setCopy(e.target.value)}>
+                    {pkg.to.map(id => <option key={id} value={id}>{partyName(db, id) || id}</option>)}
+                  </select>
+                </label>
+              )}
+              {server && !preview && drawn && <p role="status">PDF unavailable. Showing the part layout only.</p>}
+              {preview ? <PdfPreview source={preview} db={db} /> : drawn && <Preview parts={drawn.parts} order={parts.map((p) => p.id)} bundle={bundle!} />}
             </>
           )}
         </section>
@@ -590,7 +605,7 @@ function PartPreview({ part, bundle, sent }: { part: Pick<DrawnPackagePart, 'nam
 }
 
 /** Who sent it, to whom and when, each recipient's PDF copy, live share links, and the optional executed / signed copy. */
-function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; about?: ReturnType<typeof aboutRef> }) {
+function SentCard({ pkg, sent, about, to }: { to: string; pkg: DocPackage; sent: PackageSent; about?: ReturnType<typeof aboutRef> }) {
   const { db, update } = useStoreOf<DocumentsDb>();
   const L = useLookups();
   const look = useSentBundle(sent);
@@ -599,8 +614,7 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
   const [sharing, setSharing] = useState(false);
   const signedInput = useRef<HTMLInputElement>(null);
   const by = db.team.find((t) => t.id === sent.by)?.name;
-  const firstTo = sent.copies[0]?.to ?? pkg.to[0] ?? '';
-  const recipient = firstTo ? L.party.get(firstTo) : undefined;
+  const recipient = to ? L.party.get(to) : undefined;
   const linkedBudgetId = about && (about.kind === 'proposal' || about.kind === 'change-order') ? about.id : undefined;
   const job = db.jobs.find((j) => j.id === pkg.jobId);
 
@@ -609,8 +623,10 @@ function SentCard({ pkg, sent, about }: { pkg: DocPackage; sent: PackageSent; ab
     if (!blob) throw new Error(`The sent packet snapshot ${MISSING_FILE}`);
     const parsed = readSnapshot(await blob.text());
     if (typeof parsed === 'string') throw new Error(parsed);
-    const drawnParts = drawSnapshot(parsed, firstTo || undefined, look.bundle ?? SCREEN, FONTS);
-    const pages = reviewPages(drawnParts);
+    const drawnParts = drawSnapshot(parsed, to || undefined, look.bundle ?? SCREEN, FONTS);
+    const legacyPages = reviewPages(drawnParts);
+    const saved = sent.copies.find(c => c.to === to)?.pdf;
+    const pages = saved ? await reviewPdf(saved.fileId, db) : legacyPages;
     return {
       companyName: db.companyName,
       companyLicense: db.companyLicense || undefined,
@@ -792,25 +808,26 @@ function useSentBundle(sent: PackageSent) {
 }
 
 /** The parts as they were sent, drawn from the snapshot, for one recipient's copy at a time. */
-function SentPreview({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
+function SentPreview({ pkg, sent, to, setTo }: { to: string; setTo: (id: string) => void; pkg: DocPackage; sent: PackageSent }) {
   const { db } = useStoreOf<DocumentsDb>();
   const look = useSentBundle(sent);
   const [snapshot, setSnapshot] = useState<PackageSnapshot | string>();
-  const [to, setTo] = useState(sent.copies[0]?.to);
+  const saved = sent.copies.find(c => c.to === to)?.pdf;
   useEffect(() => {
     let gone = false;
+    if (saved) return;
     getFile(sent.snapshot.fileId)
       .then(async (blob) => (blob ? readSnapshot(await blob.text()) : `The copy kept when it was sent ${MISSING_FILE}`))
       .catch((e: unknown) => (e instanceof Error ? e.message : String(e)))
       .then((s) => !gone && setSnapshot(s));
     return () => { gone = true; };
-  }, [sent.snapshot.fileId]);
+  }, [sent.snapshot.fileId, saved]);
   const parts = useMemo<DrawnSnapshotPart[] | undefined>(
     () => (look.bundle && snapshot && typeof snapshot !== 'string' ? drawSnapshot(snapshot, to, look.bundle, FONTS) : undefined),
     [snapshot, to, look.bundle],
   );
-  if (typeof snapshot === 'string') return <p role="alert" className="rounded-md border border-[var(--warning)] p-3 text-sm">{snapshot}</p>;
-  if (!parts || !look.bundle) return <p className="text-sm text-muted-foreground" role="status">Loading what was sent…</p>;
+  if (!saved && typeof snapshot === 'string') return <p role="alert" className="rounded-md border border-[var(--warning)] p-3 text-sm">{snapshot}</p>;
+  if (!saved && (!parts || !look.bundle)) return <p className="text-sm text-muted-foreground" role="status">Loading what was sent…</p>;
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -821,7 +838,7 @@ function SentPreview({ pkg, sent }: { pkg: DocPackage; sent: PackageSent }) {
           </select>
         )}
       </div>
-      {parts.map((p, i) => (
+      {saved ? <PdfPreview source={saved.fileId} db={db} /> : parts?.map((p, i) => (
         <div key={i} data-part={i}>
           <div className="mb-1 flex items-baseline gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{i + 1}. {p.name}</span> {p.type}</div>
           <PartPreview part={p} bundle={look.bundle!} sent />

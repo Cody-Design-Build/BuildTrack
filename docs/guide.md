@@ -137,6 +137,16 @@ Expand **Advanced** for ZIP kits, version history and rollback.
 - **Activate** makes a version the one every document and PDF uses (agents' PDFs included); **Roll back** goes to the version before, and **Reset to Standard** goes back to BuildTrack's design. Only owners and admins can do these. History lists each upload, activation and reset.
 - If the active version can't be drawn (a file it needs is missing), documents use Standard and their pages say why.
 
+## Previewing Letter PDFs
+
+Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
+
+**Download PDF** reuses the current preview while its temporary link is valid. For multiple recipients choose **Preview and download for** to inspect each copy. Marking a packet sent saves each recipient’s PDF. **Copy for** selects the saved version to view or share. New PDF-backed review links keep their own copy, so later edits do not change what the customer sees.
+
+If a preview fails, check the save status and document warnings before retrying. With no PDF service, in the template editor, or on older links without a PDF, the fixed-width HTML layout is an approximation. Use the connected Document view to verify page breaks. Procurement check-in sheets use browser printing with the selected Letter orientation.
+
+To check locally, start `npm run dev:pdf -- --port 5279` with sample data and run `node scripts/letter-preview-ui.mjs` in another terminal. Set `CHROME_PATH` to your Chromium executable if it is not at `/usr/bin/chromium`.
+
 ## Packages
 
 A **package** is one PDF put together from parts of one job: its documents, written pages, data pages and files.

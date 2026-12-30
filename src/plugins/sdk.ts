@@ -288,7 +288,7 @@ export interface SigningPacket {
 }
 
 export interface PacketActions {
-  onShare?: (pages?: () => import('../share/types').SharePageItem[]) => void;
+  onShare?: (pages?: () => import('../share/types').SharePageItem[] | Promise<import('../share/types').SharePageItem[]>) => void;
   signatureControls?: (packet?: SigningPacket) => ReactNode;
 }
 
