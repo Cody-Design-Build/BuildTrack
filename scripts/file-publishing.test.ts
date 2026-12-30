@@ -98,9 +98,29 @@ globalThis.fetch = async (input, init) => {
     downloads++;
     return new Response(bytes);
   }
-  if (url.pathname === '/oauth2/token') return reply({ access_token: 'sample' });
+  if (url.pathname === '/oauth2/token') {
+    const params = new URLSearchParams(await req.text());
+    if (params.has('code')) {
+      assert.ok(!params.has('client_secret'));
+      assert.equal(
+        params.get('code_verifier'),
+        JSON.parse(readFileSync(join(dir, 'authorization.json'), 'utf8')).verifier,
+      );
+      return reply({
+        access_token: 'sample',
+        refresh_token: 'sample',
+        scope: 'account_info.read files.metadata.read files.content.write',
+      });
+    }
+    return reply({ access_token: 'sample' });
+  }
   if (url.pathname === '/2/users/get_current_account')
-    return reply({ account_id: 'company', root_info: { root_namespace_id: '12' } });
+    return reply({
+      email_verified: true,
+      email: 'filing@example.org',
+      account_id: 'company',
+      root_info: { root_namespace_id: '12' },
+    });
   assert.equal(req.headers.get('authorization'), 'Bearer sample');
   if (url.pathname === '/2/files/get_metadata') {
     const { path } = await req.json();
@@ -123,7 +143,7 @@ globalThis.fetch = async (input, init) => {
 try {
   const config = join(dir, 'config.json');
   writeFileSync(config, JSON.stringify(cfg));
-  writeFileSync(join(dir, 'refresh'), 'sample');
+
   Object.assign(process.env, {
     FILING_STATE: dir,
     FILING_CONFIG: config,
@@ -133,6 +153,32 @@ try {
     FILING_APP_KEY: 'app',
     FILING_APP_SECRET: 'sample',
   });
+  delete process.env.FILING_APP_SECRET;
+  process.env.FILING_EXPECTED_EMAIL = 'other@example.org';
+  const log = console.log;
+  let url = '';
+  try {
+    console.log = (value) => {
+      url = value;
+    };
+    await run('--authorize');
+  } finally {
+    console.log = log;
+  }
+  const params = new URL(url).searchParams;
+  assert.equal(params.get('code_challenge_method'), 'S256');
+  const pending = JSON.parse(readFileSync(join(dir, 'authorization.json'), 'utf8'));
+  assert.equal(
+    params.get('code_challenge'),
+    createHash('sha256').update(pending.verifier).digest('base64url'),
+  );
+  await assert.rejects(run('--exchange', () => 'sample'));
+  assert.ok(!existsSync(join(dir, 'refresh')));
+  process.env.FILING_EXPECTED_EMAIL = 'filing@example.org';
+  await run('--exchange', () => 'sample');
+  assert.ok(!existsSync(join(dir, 'authorization.json')));
+  await assert.rejects(run('--exchange', () => 'sample'));
+  requests.length = 0;
   await run('--plan');
   assert.equal(uploads, 0);
   assert.equal(downloads, 0);

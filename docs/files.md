@@ -82,21 +82,21 @@ Use an ordinary local directory for server storage, or have the official Dropbox
 ### Alternative company Dropbox API connection
 
 1. On a trusted server use Node 22 or newer, run `npm ci` and `node scripts/build-file-publisher.mjs` from the checkout. Rebuild after upgrades. The generated module needs node_modules. Run `node scripts/agent-test.mjs scripts/file-publishing.test.ts` for an offline simulation.
-2. Register a **separate** scoped Full Dropbox app in the [App Console](https://www.dropbox.com/developers/apps) with only `account_info.read`, `files.metadata.read` and `files.content.write`. Authorize a dedicated company account limited to approved folders. Keep the personal app read-only. This uses the [offline code flow](https://developers.dropbox.com/oauth-guide) without a redirect URI. No writable server mount is required.
+2. Use an existing scoped Full Dropbox app or register one in the [App Console](https://www.dropbox.com/developers/apps) and enable `account_info.read`, `files.metadata.read` and `files.content.write`. The publisher requests exactly these scopes. Existing read-only grants stay separate. If your app can already read a known team folder outside its app folder, skip the access-type check. Authorize a dedicated company account limited to approved folders. Keep personal browsing grants read-only. This uses the [offline code flow](https://developers.dropbox.com/oauth-guide) without a redirect URI. No writable server mount is required.
 3. Set these variables in a private environment for one unprivileged worker. Keep its state directory outside the checkout, mode 0700, with files mode 0600. The Supabase service credential bypasses row policies. Never put it in browser or Agent settings. Use the same business timezone for local timestamps as the installation.
 
 ```sh
 FILING_STATE=/var/lib/example/filing
 FILING_CONFIG=/etc/example/filing.json
 FILING_APP_KEY=COMPANY_APP_KEY
-FILING_APP_SECRET=COMPANY_APP_SECRET
+FILING_EXPECTED_EMAIL=filing@example.org
 FILING_COMPANY_ID=11111111-1111-4111-8111-111111111111
 FILING_URL=https://supabase.example.org
 FILING_SERVICE_KEY=SUPABASE_SERVER_SERVICE_KEY
 TZ=America/Los_Angeles
 ```
 
-4. With these variables exported, run the following in a private Bash terminal. Open the printed URL yourself, verify the company account and enter the one-time code at the hidden prompt. The worker saves a refresh token locally. Keep it and the receipts in encrypted backups.
+4. With these variables exported, run the following in a private Bash terminal. The publisher uses PKCE and needs no app secret. Complete the flow within 30 minutes in the same private state directory. Set FILING_EXPECTED_EMAIL to require a matching verified email before saving the token. Open the printed URL yourself, verify the company account and enter the one-time code at the hidden prompt. The worker saves a refresh token locally. Keep it and the receipts in encrypted backups.
 
 ```bash
 worker=node_modules/.cache/buildtrack/publish-files.mjs

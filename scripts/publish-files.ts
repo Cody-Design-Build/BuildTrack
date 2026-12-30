@@ -1,7 +1,7 @@
 // Server-only, single-pass publisher. No web routes, personal credentials or mount access.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { folderPublisher } from './folder-publisher';
@@ -63,7 +63,7 @@ async function token(grant: Record<string, string>) {
     body: new URLSearchParams({
       ...grant,
       client_id: required('FILING_APP_KEY'),
-      client_secret: required('FILING_APP_SECRET'),
+      ...(env.FILING_APP_SECRET ? { client_secret: env.FILING_APP_SECRET } : {}),
     }),
   });
   if (!res.ok) throw Error('Authorization failed');
@@ -77,13 +77,27 @@ async function token(grant: Record<string, string>) {
   return data;
 }
 
-export async function run(mode = process.argv[2] ?? '--plan') {
+export async function run(mode = process.argv[2] ?? '--plan', readCode = () => readFileSync(0, 'utf8')) {
   if (!['--authorize', '--exchange', '--inspect', '--plan', '--publish'].includes(mode)) throw Error();
+  const state = required('FILING_STATE');
+  if (!isAbsolute(state)) throw Error();
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const credentials = join(state, 'refresh');
+  const pendingCode = join(state, 'authorization.json');
   if (mode === '--authorize') {
+    if (existsSync(credentials)) throw Error('Already connected');
+    const verifier = randomBytes(48).toString('base64url');
+    const app = required('FILING_APP_KEY');
+    writeFileSync(pendingCode, JSON.stringify({ app, verifier, expires: Date.now() + 30 * 60 * 1000 }), {
+      mode: 0o600,
+    });
+
     console.log(
       'https://www.dropbox.com/oauth2/authorize?' +
         new URLSearchParams({
-          client_id: required('FILING_APP_KEY'),
+          client_id: app,
+          code_challenge_method: 'S256',
+          code_challenge: createHash('sha256').update(verifier).digest('base64url'),
           response_type: 'code',
           token_access_type: 'offline',
           scope,
@@ -91,16 +105,29 @@ export async function run(mode = process.argv[2] ?? '--plan') {
     );
     return;
   }
-  const state = required('FILING_STATE');
-  if (!isAbsolute(state)) throw Error();
-  mkdirSync(state, { recursive: true, mode: 0o700 });
-  const credentials = join(state, 'refresh');
   if (mode === '--exchange') {
-    const code = readFileSync(0, 'utf8').trim();
+    const code = readCode().trim();
     if (!code || existsSync(credentials)) throw Error();
-    const data = await token({ grant_type: 'authorization_code', code });
+    const pending = read(pendingCode);
+    if (pending.app !== required('FILING_APP_KEY') || pending.expires < Date.now() || !pending.verifier)
+      throw Error();
+    const data = await token({ grant_type: 'authorization_code', code, code_verifier: pending.verifier });
+    if (env.FILING_EXPECTED_EMAIL) {
+      const profile = await fetch('https://api.dropboxapi.com/2/users/get_current_account', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(30000),
+        headers: { Authorization: 'Bearer ' + data.access_token, 'Content-Type': 'application/json' },
+        body: 'null',
+      });
+      if (!profile.ok) throw Error();
+      const user = await profile.json();
+      if (!user.email_verified || user.email?.toLowerCase() !== env.FILING_EXPECTED_EMAIL.toLowerCase())
+        throw Error('Wrong account');
+    }
     if (!data.refresh_token) throw Error();
     writeFileSync(credentials, data.refresh_token, { flag: 'wx', mode: 0o600 });
+    unlinkSync(pendingCode);
     return;
   }
   const access = async () =>
