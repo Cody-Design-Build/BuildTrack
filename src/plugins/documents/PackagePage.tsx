@@ -289,11 +289,30 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     if (from) move(from, to);
   };
 
+  // The proposal is a separate PDF request. An incomplete agreement can block
+  // the packet without preventing review of the proposal itself.
+  const proposalOnly = server && proposalId && (
+    <button type="button" className="btn btn-sm grow justify-center" disabled={busy} onClick={async () => {
+      setBusy(true);
+      try {
+        const reply = await download({ document: { kind: 'proposal', id: proposalId } });
+        if (reply.warnings?.length) setNotes(reply.warnings);
+      } catch (error) {
+        setProblem(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <Download size={15} /> Download Proposal Only
+    </button>
+  );
+
   const actions = pkg.sent ? null : (
     <>
       <button type="button" className="btn" disabled={busy || !bundle || missingProposal} onClick={downloadPdf}>
         {server ? <Download size={14} /> : <Printer size={14} />} {busy ? (server ? 'Making PDF…' : 'Printing…') : server ? 'Download PDF' : 'Print / PDF'}
       </button>
+      {proposalOnly}
       <button type="button" className="btn primary" disabled={busy || !bundle || !!sendWhy} title={sendWhy || undefined} onClick={() => void markSent()}><Send size={14} /> Mark as sent</button>
       <button type="button" className="btn danger" disabled={!!whyNotDeletePackage(db, pkg.id)} title={whyNotDeletePackage(db, pkg.id) || undefined} onClick={discard}><Trash2 size={14} /> Delete packet</button>
     </>
@@ -304,7 +323,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <PdfControls onShare={embedded.onShare && (() => {
+            <PdfControls proposalOnly={proposalOnly} onShare={embedded.onShare && (() => {
               if (managed && warnings.length) return setProblem(warnings.join(' '));
               embedded.onShare?.(() => {
                 const pages = reviewPages(drawn?.parts ?? []);

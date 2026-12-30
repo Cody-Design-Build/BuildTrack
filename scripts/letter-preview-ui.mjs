@@ -30,12 +30,38 @@ try {
   await p.locator('[aria-label="Preview"] canvas').nth(1).scrollIntoViewIfNeeded();
   await p.locator('[aria-label="Preview"] canvas[data-ready]').nth(1).waitFor();
   assert.equal(requests.length, 2);
+  const only = p.getByRole('button', { name: 'Download Proposal Only', exact: true });
+  await p.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await only.evaluate(button => button.getBoundingClientRect().right <= innerWidth));
+  const standalone = p.waitForEvent('download');
+  await only.click();
+  assert.equal(await readFile(await (await standalone).path(), 'base64'), pdf);
+  assert.deepEqual(JSON.parse(requests.at(-1)), { document: { kind: 'proposal', id: 'bud-j2' } });
+  assert.ok(await p.getByRole('checkbox', { name: 'Cover letter', exact: true }).isChecked());
+  await p.route('**/api/pdf', route => {
+    const ask = route.request().postDataJSON();
+    return ask.parts && ask.document.id === 'bud-j12'
+      ? route.fulfill({ status: 422, json: { error: 'invalid_contract', error_description: 'Choose the applicable cancellation period.' } })
+      : route.continue();
+  });
+  await p.goto('http://localhost:5279/budgets/bud-j12');
+  await p.getByText('Document', { exact: true }).first().click();
+  await p.getByText('Choose the applicable cancellation period.', { exact: false }).first().waitFor();
+  const contractFree = p.waitForEvent('download');
+  await only.click();
+  await contractFree;
+  assert.ok(requests.some(body => body === JSON.stringify({ document: { kind: 'proposal', id: 'bud-j12' } })));
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await p.goto('http://localhost:5279/packages/pk-j12');
+  await only.waitFor();
+  assert.ok(await only.isEnabled());
   for (const route of ['budgets/co-j12-1', 'invoices/inv-j6-1', 'bills/bill-j12-1', 'bids/bp-j7-1']) {
     console.log(route);
     await p.goto('http://localhost:5279/' + route);
     await p.getByText('Document', { exact: true }).first().click();
     await p.locator('[aria-label="Preview"] canvas').first().scrollIntoViewIfNeeded();
     await sheet.waitFor();
+    assert.equal(await only.count(), 0);
     const box = await sheet.boundingBox();
     assert.ok(Math.abs(box.width * 22 / 17 - box.height) < 1);
   }
