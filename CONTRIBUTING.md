@@ -35,7 +35,13 @@ Use a separate Git worktree and branch for each task. From the main checkout, ru
 
 Push your task branch and open a pull request against `main`. Other branches can build and test in parallel. Once the **build** and **connectors** checks pass and the change is approved for release, add the PR to the merge queue in GitHub or run `gh pr merge <number>` without a merge strategy. Keep dependent changes in order by waiting for the prerequisite to land before queuing its dependent PR.
 
-The Check workflow runs the app, agent tests and document tests in parallel on separate runners. The required `build` job succeeds only when all three pass. If it fails, open the failed suite in Actions for the detailed log. The separate `connectors` check remains required.
+The Check workflow runs independent suites in parallel. The required `build` job checks that every selected suite passed and that only intentionally omitted suites were skipped. Open the failed suite in Actions for details. The `connectors` check stays required.
+
+- Pull requests select suites using the full diff against the merge commit’s first parent. Documentation-only edits under `docs/` or to README.md or CONTRIBUTING.md run the plan tests. Connector changes run the Python suite. App changes run the web, agent and document suites. Changes confined to the CLI, standalone agent or Supabase omit visual document tests. Mixed changes combine suites. Unknown paths and missing diffs trigger full checks.
+- Merge queue and manual runs always test everything. CI builds the web app in the app job. The agent tests build the API functions and CLI once per runner. Local `npm run check` still builds all three.
+- A push to main reuses a successful merge queue run only for the same repository, Check workflow, main queue and exact commit. The plan logs the matching run ID. Missing matches or lookup errors run every suite again. The push workflow must still succeed before release. The production build and health checks are unchanged.
+
+Run `node --test scripts/ci-plan.test.mjs` to check the selection and release rules. Use **Actions → Check → Run workflow** for a full manual check.
 
 GitHub tests each queued PR against the latest main and merges one PR at a time. The merge commit keeps the prior main tip as its first parent. Direct pushes, force pushes and branch deletion are blocked. If a check fails, inspect the failing run, fix the branch and requeue. If a check never starts, confirm that the Check workflow still handles the `merge_group` event and both job names match the required checks. The separate push run on main is the release check for installations that deploy from GitHub.
 
