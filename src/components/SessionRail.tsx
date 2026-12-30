@@ -77,17 +77,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
             <ChevronRight className={expanded?'size-3 rotate-90':'size-3'}/><span className="truncate">{name}</span><span className="ml-auto">{rows.length}</span>
           </button>}
           {expanded && rows.map(s=>{
-            if (!collapsed && editing===s.id) return <form key={s.id} className="flex items-center gap-1 p-1" onSubmit={async e=>{
-              e.preventDefault();
-              const title=String(new FormData(e.currentTarget).get('title')).trim();
-              if (title && await save(s.id,{title})) {setEditing(null);setSearch('');}
-            }}>
-              <input autoFocus name="title" aria-label="New session name" required pattern=".*\S.*" maxLength={120} defaultValue={s.title}
-                className="min-w-0 flex-1 rounded-md border bg-background p-1" onFocus={e=>e.target.select()}
-                onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setEditing(null);}}}/>
-              <button disabled={busy} aria-label="Save name" className="p-1"><Check className="size-4"/></button>
-              <button type="button" aria-label="Cancel rename" className="p-1" onClick={()=>setEditing(null)}><X className="size-4"/></button>
-            </form>;
+            if (!collapsed && editing===s.id) return <RenameSession key={s.id} session={s} busy={busy} save={save} close={saved=>{setEditing(null);if(saved)setSearch('');}}/>;
             const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
             const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
             const Action=s.settled?RotateCcw:Check;
@@ -139,5 +129,19 @@ export function SessionSettings({session, save, draft, change}: { session?:Sessi
         <button className="btn primary ml-auto">Save settings</button>
       </div>
       {saved && <p role="status" className="text-xs text-muted-foreground">Settings saved</p>}
+    </form>;
+}
+
+export function RenameSession({session:s,busy,save,close}:{session:Session;busy:boolean;save:Save;close:(saved:boolean)=>void}) {
+  return <form className="flex min-w-0 flex-1 items-center gap-1 p-1" onSubmit={async e=>{
+      e.preventDefault();
+      const title=String(new FormData(e.currentTarget).get('title')).trim();
+      if (title && await save(s.id,{title})) close(true);
+    }}>
+      <input autoFocus name="title" aria-label="New session name" required pattern=".*\S.*" maxLength={120} defaultValue={s.title}
+        className="min-w-0 flex-1 rounded-md border bg-background p-1" onFocus={e=>e.target.select()}
+        onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();close(false);}}}/>
+      <button disabled={busy} aria-label="Save name" className="p-1"><Check className="size-4"/></button>
+      <button type="button" aria-label="Cancel rename" className="p-1" onClick={()=>close(false)}><X className="size-4"/></button>
     </form>;
 }

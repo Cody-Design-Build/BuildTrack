@@ -45,6 +45,10 @@ Ask Agent to find an overdue invoice, change company settings or help connect an
 
 If the hosted Agent shows **Reconnecting…**, leave the chat open. It retries temporary connection failures, including interruptions while renewing your sign-in. Your draft stays in place. If **Retry** appears, check your connection and workspace access, then select it to reload conversations.
 
+In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear for saved procedures. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
+
+With the left session list open, click the conversation title in the header to rename it. With the list collapsed or on a phone, click the title to switch sessions and use the pencil in the list to rename one. The chat follows your Appearance settings.
+
 To rename one of your saved conversations, open the session picker at the top of the chat or the session list in Agent. Hover over a row or focus it with the keyboard and choose the pencil. Enter a name up to 120 characters and press Enter or choose the checkmark. Escape cancels. You can rename a settled session without reopening it.
 
 In Automatic mode, try “Rename this session to Project review” in chat. Check the title in the picker. Only the current conversation changes. If the name stays the same, use the pencil, which also works in Ask first and Read only. No additional setup is required.

@@ -1,6 +1,6 @@
 import { PageChat } from './PageEvidence';
 import { useSidebarWidth } from './SidebarResize';
-import { nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentHeader } from './NativeAgent';
+import { nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
 import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { StatusCorner } from './StatusCorner';
 import { DemoNotice, DemoLinks } from './DemoNotice';
@@ -235,6 +235,7 @@ function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boole
       <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu" onClick={onMenu}>
         <Menu />
       </Button>
+      {inAgent && <AgentTitle collapsed={collapsed}/> }
       {!inAgent && <form
         className="relative min-w-0 flex-1 max-w-xl"
         onSubmit={(e) => {

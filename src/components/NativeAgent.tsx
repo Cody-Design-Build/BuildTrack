@@ -7,12 +7,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
-import { MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
+import { Pencil, MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
+import { RenameSession, elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
 import { cloud } from '../cloud';
 import { hostedAgent, hostedRequest, WorkspaceError } from '../nativeWorkspace';
 
@@ -43,7 +43,16 @@ function transient(error: unknown) {
 function useWorkspace(account: Account | undefined, active:boolean) {
   const identity = useContext(Identity)!;
 
-  const [panel,show]=useState(()=>window.matchMedia("(min-width: 1024px)").matches);
+  const [panel,setPanel]=useState(()=>{
+    try { return window.matchMedia('(min-width: 1024px)').matches && localStorage.getItem('bt-agent-panel')==='open'; }
+    catch { return false; }
+  });
+  function show(open:boolean) {
+    setPanel(open);
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      try { localStorage.setItem('bt-agent-panel',open?'open':'closed'); } catch { /* Session only */ }
+    }
+  }
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -341,6 +350,53 @@ export function Sessions({collapsed}: {collapsed: boolean}) {
 
 export const AgentHeader = createContext<ReactNode>(null);
 
+function SessionPicker({onOpen}:{onOpen?:()=>void}) {
+  const w=useContext(Workspace)!;
+  const [switching,setSwitching]=useState(false);
+  return (
+    <Popover open={switching} onOpenChange={open=>{
+      if (open) onOpen?.();
+      setSwitching(open);
+    }}>
+      <PopoverTrigger asChild>
+        <button type="button" disabled={w.busy} title="Switch sessions"
+          aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
+          className={onOpen ? "flex w-full items-center gap-2 border-b border-[var(--surface-border)] px-3 py-[var(--row-pad-y)] text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted" : "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] font-medium hover:bg-muted"}>
+          <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
+          <span className="truncate">{w.current?.title || 'New session'}</span>
+          {w.current?.settled && <span>· Settled</span>}
+          <ChevronDown className="ml-auto size-3.5 shrink-0"/>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
+        style={onOpen ? undefined : {width:"min(22rem, 94vw)"}} className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-t-none border-t-0 p-2">
+        <SessionRail {...w} picker collapsed={false} select={id=>{
+          w.select(id);
+          setSwitching(false);
+        }}/>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function AgentTitle({collapsed}:{collapsed:boolean}) {
+  const w=useContext(Workspace)!;
+  const [editing,setEditing]=useState<string>();
+  useEffect(()=>setEditing(undefined),[w.selected,collapsed]);
+  if (!w.ready) return null;
+  const session=w.current;
+  if (session && editing===session.id) return <RenameSession session={session} save={w.save} busy={w.busy} close={()=>setEditing(undefined)}/>;
+  return <div className="flex min-w-0 flex-1 items-center gap-1">
+    <div className={'min-w-0 max-w-sm flex-1 '+(collapsed?'':'lg:hidden')}><SessionPicker/></div>
+    {!collapsed && (session ? <button type="button" className="hidden min-w-0 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] font-medium hover:bg-muted lg:flex" disabled={w.busy}
+      aria-label="Rename current session" onClick={()=>setEditing(session.id)}>
+      <span className="truncate">{session.title}</span>
+      {session.settled && <small className="text-muted-foreground">Settled</small>}
+      <Pencil className="size-4 shrink-0 text-muted-foreground"/>
+    </button> : <span className="hidden lg:block">New session</span>)}
+  </div>;
+}
+
 export function AgentToolbar() {
   const {account} = useContext(Identity)!;
   const {ready, panel, show} = useContext(Workspace)!;
@@ -369,7 +425,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   const header=useContext(AgentHeader);
   const evidence=useContext(EvidenceContext);
   const { pathname } = useLocation();
-  const [switching,setSwitching]=useState(false);
+
   const [filesOpened,setFilesOpened]=useState(false);
   const [view,setView]=useState<typeof panelViews[number]['name']>(compact ? 'Files' : 'Session settings');
   const {account, change, pending, failed, device} = useContext(Identity)!;
@@ -388,7 +444,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   }, [w.selected]);
   useLayoutEffect(() => {
     const node = history.current;
-    if (!compact || !node) return;
+    if (!node) return;
     const follow = () => {
       if (followLatest.current) node.scrollTop = node.scrollHeight;
     };
@@ -445,10 +501,10 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
     </fieldset>
   </div>;
   const canSend = ready && validPages && (w.draft.trim() || w.files.length) && w.draft.length <= 32000 && !w.busy && !w.reconnecting && !w.current?.running;
-  return <div data-agent-ui className={compact ? 'flex h-full min-w-0' : 'flex min-w-0 items-start'}>
-  <div className="min-w-0 flex-1">
+  return <div data-agent-ui className={compact ? 'flex h-full min-w-0' : 'flex min-w-0 h-[calc(100dvh-var(--tabs-h))] sm:h-dvh'}>
+  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
   {!compact && header}
-  <section className={"mx-auto flex min-w-0 w-full flex-col "+(compact?(ready?"h-full gap-[var(--row-pad-y)]":"h-full overflow-auto gap-5 p-3"):"max-w-3xl gap-5 p-6")}>
+  <section className={"mx-auto flex min-w-0 w-full flex-col "+(compact?(ready?"h-full gap-[var(--row-pad-y)]":"h-full overflow-auto gap-5 p-3"):"min-h-0 flex-1 overflow-auto gap-[var(--row-pad-y)] "+(ready?"":"p-6 max-w-3xl"))}>
     <h1 className="sr-only">Agent</h1>
     {hostedAgent && !account && (failed || (!pending && device)) ? <>
       {failed ? <><p role="alert">Couldn’t open Agent. Check your access or try again.</p>
@@ -469,40 +525,19 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
     </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
 
         {compact && ready && <div className="w-full min-w-0 shrink-0 bg-card">
-          <Popover open={switching} onOpenChange={open=>{
-            if (open) setView('Files');
-            setSwitching(open);
-          }}>
-            <PopoverTrigger asChild>
-              <button type="button" disabled={w.busy} title="Switch sessions"
-                aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
-                className="flex w-full items-center gap-2 border-b border-[var(--surface-border)] px-3 py-[var(--row-pad-y)] text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted">
-                <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
-                <span className="truncate">{w.current?.title || 'New session'}</span>
-                {w.current?.settled && <span>· Settled</span>}
-                <ChevronDown className="ml-auto size-3.5 shrink-0"/>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
-              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-t-none border-t-0 p-2">
-              <SessionRail {...w} picker collapsed={false} select={id=>{
-                w.select(id);
-                setSwitching(false);
-              }}/>
-            </PopoverContent>
-          </Popover>
+          <SessionPicker onOpen={()=>setView('Files')}/>
         </div>}
-      <div ref={history} className={compact ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain px-3' : 'contents'}
+      <div ref={history} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3"
         onScroll={e=>{
           const node=e.currentTarget;
           followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight < 32;
         }}>
-      <div className={compact ? 'flex min-h-full flex-col gap-[var(--section-gap)]' : 'contents'}>
+      <div className={'flex min-h-full flex-col gap-[var(--section-gap)] '+(compact?'':'mx-auto max-w-[calc(48rem-1.5rem)] py-[var(--pad-card)]')}>
       {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
         {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
           <button className="btn" key={item.id} disabled={w.busy} onClick={()=>w.start(item,[item.prompt,item.review&&'Review: '+item.review,item.completion&&'Done when: '+item.completion].filter(Boolean).join('\n'))}>{item.title}</button>)}
       </div>}
-      <div className={compact ? 'flex flex-1 flex-col gap-[var(--section-gap)]' : 'flex min-h-[35vh] flex-col gap-5'}>
+      <div className="flex flex-1 flex-col gap-[var(--section-gap)]">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
         {w.current?.messages.map((m,i) => <div key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
@@ -519,7 +554,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
 
       </div>
       </div>
-      <div className={compact ? 'relative mx-3 mb-3 shrink-0' : 'sticky bottom-16 sm:bottom-4'}
+      <div className={compact ? 'relative mx-3 mb-3 shrink-0' : 'relative mx-auto w-full max-w-3xl shrink-0 px-3 pb-[var(--pad-card)]'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
         {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
       <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
@@ -543,7 +578,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         {ready && <button type="button" title="Session settings" aria-label="Open session settings"
           aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-          onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(true);}}><Settings className="size-4"/></button>}
+          onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(!settingsOpen);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
           busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
           propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
