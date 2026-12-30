@@ -8,7 +8,7 @@ The web app and Agent have separate dependency locks. CI builds and tests the so
 
 ## Architecture review
 
-Use the [architecture guidelines](docs/architecture.md) when a change affects module boundaries, shared data, business operations, agents or views. Include answers to the relevant review questions in your change description.
+Use the [architecture guidelines](docs/architecture.md) when a change affects module boundaries, shared data, business operations, agents or views. Keep shared capabilities available and apply the [switch criteria](docs/architecture.md#when-to-offer-a-switch) before exposing a workspace toggle. Include answers to the relevant review questions in your change description.
 
 ## Document features as you build them
 

@@ -18,12 +18,20 @@ These are responsibilities within the design. They can share a repository, proce
 ## Choose the right unit of change
 
 - A **module** is a set of capabilities that can be installed and upgraded together. It may contain several of today's source plugins.
-- A **feature** is a workflow a workspace can turn on or off when dependencies allow. A required dependency may make a feature inseparable from its module.
+- A **feature** is a workflow within a module. Most features follow the activation state of their module.
 - A **view** is one way to present or act on data. Replacing a view should leave the underlying records and rules intact.
 
 Construction financials might ship as a unit because estimates, contracts, change orders, invoices and costing rely on common financial rules. Keep that shared model within the construction domain even when several plugins use it. Today's [core areas](../src/core/areas.ts) include shared financial code. Its location alone does not make it a requirement for every future business.
 
 For a new request, first ask whether a different view is enough. Introduce an alternative implementation when the workflow differs and both implementations can honor a stable contract. Bundle capabilities that must change together to preserve correctness. Ship maintained modules with the project and keep them straightforward to modify in a fork. No marketplace or runtime code loader is required.
+
+## When to offer a switch
+
+A source plugin is a way to organize code. Give it a workspace switch only when a business can reasonably opt out of the whole workflow and doing so meaningfully simplifies daily work. Prefer one switch for an interdependent group, such as construction financials.
+
+- **Keep shared capabilities available.** Documents stays required because financial pages use its preview, PDF and sharing controls. Maintaining a second version of those controls just to allow disabling Documents adds complexity to every financial workflow.
+- **Use navigation or views for visibility.** If someone wants a shorter sidebar, use personal navigation preferences. Hiding a view leaves the capability available to other people and agents.
+- **Check the cost of the off state.** A good candidate can disappear through the existing registry. If disabling it requires duplicate screens, scattered conditionals or many combinations of fallback behavior, keep it available or bundle it with the workflows that depend on it.
 
 ## Protect the data across changes
 
@@ -46,7 +54,7 @@ A generated button, a handcrafted screen and a PiDurable workflow should invoke 
 For changes that cross boundaries, answer the relevant questions in the change description and cover the affected behavior with tests.
 
 - Which module owns the data and rules? Would a business outside construction need this in core?
-- What must ship together? What can be disabled, replaced or presented differently?
+- What must ship together? For each proposed switch, who benefits from turning it off, why is hiding the view insufficient, and what extra behavior must we maintain?
 - Can a person and an agent perform the same operation under the same rules?
 - What happens to existing records, links, saved views and dependent workflows after disabling, upgrading and re-enabling?
 - Can a clean workspace start without sample data or installation-specific files?
