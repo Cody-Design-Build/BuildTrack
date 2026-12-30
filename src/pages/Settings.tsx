@@ -4,10 +4,11 @@ import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BookOpen, Bot, Plug, Building2, Database, Hash, Palette, PanelLeft, Users } from 'lucide-react';
+import { BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
+import { ModuleSettings } from './ModuleSettings';
 import { NavigationSettings } from './NavigationSettings';
 import { CostCodesSettings } from './CostCodesSettings';
 import { DataSettings } from './DataSettings';
@@ -26,6 +27,7 @@ import type { SettingsPage } from '../plugins/sdk';
 const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
+  { id: 'plugins', label: 'Modules & features', icon: Blocks, order: 22, component: ModuleSettings },
   { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
   { id: 'skills', label: 'Skills', icon: BookOpen, order: 26, component: SkillSettings },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },

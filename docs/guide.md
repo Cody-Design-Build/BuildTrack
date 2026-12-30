@@ -18,7 +18,7 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 Anyone with access to a job can open **Jobs**, select the job and switch areas. On larger screens, use the top row to choose an area and the second row to choose a view.
 
-On phones, tap the bar showing your current area and view below the job name. The menu opens from the bottom with your current view checked. Tap an area to reveal its views, then tap a view to open it. Areas with only one view open directly. Tap **Close** to stay on the current page. The same menu is available on job documents. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Plugins**.
+On phones, tap the bar showing your current area and view below the job name. The menu opens from the bottom with your current view checked. Tap an area to reveal its views, then tap a view to open it. Areas with only one view open directly. Tap **Close** to stay on the current page. The same menu is available on job documents. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Modules & features**.
 
 | Area | What you’ll find |
 | --- | --- |
@@ -113,7 +113,13 @@ A **package** is one PDF put together from parts of one job: its documents, writ
 
 ## Plugins
 
-Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages, job tabs, company-page sections and Overview rows. **Settings → Plugins** turns them on and off for the whole company (their data is kept) and, where several plugins do the same job, chooses between them. Plugins share data through small contracts instead of reading each other's records; job costing, for example, adds up cost entries that Budgets, Bids, Bills and Expenses provide. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
+Open **Settings → Modules & features** to see what is available. Owners and admins can change features for the whole company. Other members can view the list. In browser-only mode, changes affect the local sample workspace. No additional setup is needed. Use **Settings → Navigation** to change only your own sidebar.
+
+Review the affected features before confirming. Turning off Bills also pauses Bids if enabled. A checked switch beside a paused feature means it will resume when its requirements are available again. Uncheck it to keep it off. Required modules appear under **Always on**. Turning a feature off keeps its records and does not change member permissions.
+
+To test with sample data, turn off Procurement, reload Settings and check that its switch stays off. Turn it back on and open Materials to see the same selections. If the sidebar entry is still missing, check Navigation.
+
+Where the build includes alternatives for a role, use **Select** to switch implementations. See [`src/plugins/README.md`](../src/plugins/README.md) to change or replace one.
 
 ## AI agents and skills
 

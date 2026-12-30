@@ -197,16 +197,13 @@ status colours in `src/colors.ts`; `Pill`, `StatusDot`, `History` and file uploa
 another plugin's files (listing it in `requires` doesn't excuse it), the kernel or core imports a
 plugin, or core uses React. `node scripts/move.mjs <from> <to>` moves a file and updates every import of it.
 
-## A company's own plugins
+## Managing built-in plugins
 
-Companies install plugins in Settings → Plugins, from one file, without changing BuildTrack:
-see [`docs/plugins.md`](../../docs/plugins.md) (`npm run plugin -- new | dev | build`, the kit in
-`kit.tsx`, sandboxing in `loader.tsx`). To change BuildTrack itself for everyone, edit the plugins
-here.
+Settings → Modules & features reads the installed registry. Mark required plugins with `core` and declare dependencies with `requires`. The browser and agent resolve company choices through [activation.ts](activation.ts). Register new code at build time.
 
 ## Replacing a plugin
 
-Give your plugin the same `role` as the one it replaces (job costing has `role: { id: 'costing' }`); when a role has more than one plugin, Settings → Plugins lets you pick one. To write your own:
+Give your plugin the same `role` as the one it replaces (job costing has `role: { id: 'costing' }`); when a role has more than one plugin, Settings → Modules & features lets you pick one. To write your own:
 
 1. Copy the closest plugin's folder, e.g. `src/plugins/costing` to `src/plugins/my-costing`.
 2. Give it a new `id` (use your own prefix, e.g. `acme.costing`) and `name` in `base.ts`.
@@ -214,11 +211,6 @@ Give your plugin the same `role` as the one it replaces (job costing has `role: 
    Rename its tools and skills too: names are unique across plugins.
 4. Add it to the lists in `src/plugins/index.ts` and `src/plugins/bases.ts`, and its tools (if
    any) to `src/agent/plugins.ts`. `npm run test:agent` fails if the three disagree.
-5. Pick it in Settings → Plugins.
+5. Pick it in Settings → Modules & features.
 
 To change a plugin without keeping the original, edit its folder directly.
-
-## Not done yet
-
-- These plugins are built into the app. A company can also install its own without rebuilding,
-  sandboxed or not: see [`docs/plugins.md`](../../docs/plugins.md).
