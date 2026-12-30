@@ -1,6 +1,25 @@
 # Working on BuildTrack
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before making changes. Follow its branch, worktree and testing guidance. Preserve unrelated work.
+**All changes to `main` go through a pull request and the GitHub merge queue.** Never push directly to `main`, force-update it or bypass the queue with admin privileges. This applies to documentation, fixes and agent-generated changes too.
+
+## Start every task
+
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the installation instructions below. In an existing checkout, run `git status --short --branch`, `git worktree list` and `git fetch origin`. If the checkout is behind, read the current instructions with `git show origin/main:AGENTS.md` and `git show origin/main:CONTRIBUTING.md`. Preserve unrelated work.
+2. Check open PRs and active worktrees for overlapping changes and dependencies. For edits, create a [dedicated branch and worktree](CONTRIBUTING.md#engineering-workflow) from `origin/main` or resume the one already assigned to this task. Keep the main checkout clean. Confirm the repository, account and branch before publishing.
+3. Read the relevant [bundled pstack skills](CONTRIBUTING.md#local-checks) before the step they govern. Trace callers and affected workflows before editing. Choose a focused test that demonstrates the intended behavior.
+
+## Coordinate parallel work
+
+Use subagents when independent investigations, implementation tasks or reviews benefit from parallel work and the current session permits delegation. Give each a bounded task, file ownership and verification criteria. Keep overlapping edits with one owner. Use isolated worktrees for independent writers. Pass these instructions to agents that do not inherit them.
+
+The lead agent integrates the results, reviews the combined diff, reruns relevant checks and owns the PR and release handoff. Subagents report changes, tests and unresolved risks. They must not independently merge, deploy or retry a release unless explicitly assigned that responsibility.
+
+## Before publishing and handing off
+
+- Run the [local checks](CONTRIBUTING.md#local-checks), review the complete diff against the base and inspect staged files for unrelated changes, credentials and private data. Use sample data and document changes in the same PR.
+- Push only the task branch. Open a focused PR, identify prerequisites and follow [the merge queue procedure](CONTRIBUTING.md#merging-into-main). Queue only when authorized to release. Wait for prerequisite PRs to merge first.
+- Distinguish local verification, PR checks, queue checks, merge and deployment. Report the PR link, checks, documentation and remaining gaps. For an authorized deployment, verify the intended commit and service health before claiming it is live.
+- After merge, verify the worktree is clean and remove only your task worktree. Leave other sessions’ branches and files alone.
 
 ## Architecture
 

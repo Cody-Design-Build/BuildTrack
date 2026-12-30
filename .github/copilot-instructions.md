@@ -1,0 +1,1 @@
+Read and follow the [shared BuildTrack agent instructions](../AGENTS.md) and [contribution guide](../CONTRIBUTING.md) before making changes. Use a task branch and worktree. All changes to `main` require a pull request and the GitHub merge queue.

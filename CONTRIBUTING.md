@@ -23,7 +23,7 @@ See [Gmail setup](docs/gmail.md) for an example.
 
 ## Instructions for coding agents
 
-[AGENTS.md](AGENTS.md) contains the shared project rules. Claude Code imports the same file through CLAUDE.md. If your tool does not load repository instructions automatically, point it to AGENTS.md.
+[AGENTS.md](AGENTS.md) contains the shared project rules. Claude Code and Gemini CLI import it through `CLAUDE.md` and `GEMINI.md`. The GitHub Copilot instructions point to the same source. If your tool does not load repository instructions automatically, point it to AGENTS.md.
 
 Operators can put private deployment instructions in `~/.config/buildtrack/operator.md` on each development machine. This optional file applies to local worktrees for that user. Keep secrets in your credential store. Git only distributes the shared rules. After pulling changes, start a fresh agent session or reload its instructions.
 
@@ -39,12 +39,15 @@ GitHub tests each queued PR against the latest main and merges one PR at a time.
 
 Repository administrators can reproduce this in **Settings → Rules → Rulesets** on an organization repository with merge queues available. After installing the workflow, target only `main` with an active branch ruleset and no bypass actors. Require pull requests with merge commits, zero mandatory reviews and the GitHub Actions checks `build` and `connectors`. Block deletions and force pushes. Require a merge queue with build concurrency 1, minimum and maximum group size 1, merge commits, all checks passing and a 60-minute check timeout. Keep the separate up-to-date requirement off because the queue tests the combined commit. Verify the effective rules with `gh api repos/{owner}/{repo}/rules/branches/main`. On the next PR, verify that a merge-group run succeeds before the main push run starts.
 
+If the queue removes a PR, inspect the merge-group check and compare the branch with the latest main. Resolve conflicts on the task branch and rerun affected checks before requeuing. A newer successful release can already contain an earlier change. Check ancestry with `git merge-base --is-ancestor <merge-commit> <live-commit>` before retrying an older deployment. If release automation reports a history mismatch, stop and investigate with the operator. Preserve the release checks and history.
+
 ### Local checks
 
-Use the bundled pstack skills in `.agents/skills/<name>/SKILL.md` as needed. Keep small changes small.
+Open the applicable pstack instructions in [the bundled skills](.agents/skills) at `.agents/skills/<name>/SKILL.md`. If a referenced helper is unavailable, perform the underlying review directly and disclose any limits. Keep small changes small.
 
 - Trace affected callers with `blast-radius` and verify the behavior most likely to break. Use `tdd` for bugs with a focused regression test.
-- Follow `typescript-best-practices` for typed code. Use `architect` before changing shared boundaries and `interrogate` for high-risk changes involving permissions, money or migrations.
+- Read `principle-type-system-discipline` and `typescript-best-practices` for TypeScript. Use `architect` before changing shared boundaries and `interrogate` for high-risk changes involving permissions, money or migrations.
+- Apply `feature-docs` to behavior, setup and workflow changes.
 - Use `ponytail-review` to spot unnecessary complexity before handoff.
 
 Run the closest relevant tests and `git diff --check`. For UI changes, check the affected layouts with sample data. For the Agent page, run `node scripts/native-agent.mjs` and then `node scripts/native-agent-test.mjs` in a second terminal. Report checks and any gaps. Keep production releases separate from local work.
