@@ -13,6 +13,15 @@ import { documentRefs, findDocument, type DocumentKind, type DocumentRef } from 
 import type { DataAt, DataSource } from './data';
 import type { DocumentModel } from './model';
 
+/** The packet opened by default on a document's tab, independent of any in-session selection. */
+export function latestDraftFor<T extends { status: string; about?: { kind: string; id: string }; updated: string }>(
+  packages: readonly T[], document: { kind: string; id: string },
+): T | undefined {
+  return packages
+    .filter(p => p.status === 'Draft' && p.about?.kind === document.kind && p.about.id === document.id)
+    .sort((a, b) => b.updated.localeCompare(a.updated))[0];
+}
+
 /** One part of a package: a document (the one it's sent with, or another of the job's), a data page, a written page, a one-off page, or a file. */
 export type PartSpec =
   | { document: 'this' | { kind: string; id: string } }

@@ -198,6 +198,10 @@ Agents that keep a `subscriptions/listen` stream open are told straight away whe
 
 ## PDFs
 
+With a document number or ID, `download_pdf` and `buildtrack pdf` follow **Download PDF** when you open the **Document** tab. They use the most recently updated draft packet for that exact document, including its saved pages, files, numbering and first recipient. Without a draft packet they return the document alone. Sent packets and other proposals for the same job are excluded. An explicit layout or package ID overrides the default. Use `to` to select another recipient of a packet. The agent cannot see unsaved browser edits or a temporary recipient selection.
+
+To check with sample data, customize a draft proposal on the Document tab by adding a cover note. Save and reopen it, then compare **Download PDF** with `buildtrack pdf <proposal-number> --kind proposal` in a separate folder. Both should have the same filename, note and page numbers. If they differ, check the document ID, saved packet and recipient.
+
 `/api/pdf` makes a PDF of any document, the same file whoever asks: the app (**Download PDF** on a document's page, `src/plugins/documents/DownloadPdf.tsx`, through `src/documents/pdf-client.ts`), an agent (`download_pdf`, which takes the same `layout`, and finds the kind from the number when it's left out) or the command line (`buildtrack pdf`). The app saves edits still waiting first, since the function draws what the database holds. Where there is no server (local, a preview, the demo) the button is **Print / PDF** and opens the browser's print dialog; a layout's entry there prints the package's documents and pages in one sealed frame, without job files or page numbers (`src/plugins/documents/printLayout.ts`).
 
 In development, `npm run dev:live` serves `/api/pdf` itself with a Chrome on your machine (`CHROME_PATH`, else the usual places), and `npm run dev:pdf` serves it on a fake database holding the sample data (`scripts/dev-pdf.ts`), so Download PDF can be driven without signing in (`bt start --pdf`).

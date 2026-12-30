@@ -235,7 +235,7 @@ const flag = (name: string) => (name === 'output' ? '-o' : `--${name}`);
 export const DOCUMENT_COMMANDS: Record<string, Command> = {
   pdf: {
     usage: 'pdf <number> [--kind <kind>] [--layout <name>] [-o <file or folder>] [--force]',
-    about: 'Saves a document\'s PDF, the same file Download PDF gives: alone, or with --layout as a package from one of its kind\'s layouts (e.g. proposal-contract). The kind (invoice, proposal…) is found from the number; when documents of several kinds share it, say which with --kind. Saved under its own name in this folder unless -o names a file or folder. An existing file is never replaced without --force.',
+    about: 'Saves a document\'s PDF, the same file Download PDF gives: the latest draft packet if present, otherwise the document alone. Use --layout for a package from one of its kind\'s layouts (e.g. proposal-contract). The kind (invoice, proposal…) is found from the number; when documents of several kinds share it, say which with --kind. Saved under its own name in this folder unless -o names a file or folder. An existing file is never replaced without --force.',
     example: 'pdf 12-1 --kind invoice -o invoice.pdf',
     options: { kind: { type: 'string' }, layout: { type: 'string' }, output: { type: 'string', short: 'o' }, force: { type: 'boolean' }, json: { type: 'boolean' } },
     args: 1,

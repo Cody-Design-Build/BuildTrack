@@ -18,7 +18,7 @@ import { plural, uid } from '../../model';
 import { describedAs } from '../../core/history/described';
 import { documentOf, documentRefs } from '../../core/documents/kinds';
 import { dataSources } from '../../core/documents/data';
-import { layoutsFor, type PartSpec } from '../../core/documents/package';
+import { latestDraftFor, layoutsFor, type PartSpec } from '../../core/documents/package';
 import { documentKinds, fileUses, usePlugins, useSlot } from '../registry';
 import { download, hasPdfServer } from './DownloadPdf';
 import {
@@ -91,9 +91,7 @@ export function DocumentWorkspace({
   }
 
   // Reuse an existing draft packet for this document, or keep a packet sent during this session visible.
-  const existingDraft = db.packages
-    .filter((p) => p.status === 'Draft' && p.about?.kind === found.kind.id && p.about?.id === id)
-    .sort((a, b) => b.updated.localeCompare(a.updated))[0];
+  const existingDraft = latestDraftFor(db.packages, { kind: found.kind.id, id });
   const activePkg =
     (activePkgId
       ? db.packages.find((p) => p.id === activePkgId && p.about?.kind === found.kind.id && p.about?.id === id)
@@ -189,9 +187,7 @@ export function DocumentWorkspace({
         update((d) => {
           const docDb = d as DocumentsDb;
           const ctx: PackageContext = { kinds, sources, files: fileUses(docDb) };
-          const existing = docDb.packages
-            .filter((p) => p.status === 'Draft' && p.about?.kind === ref.kind && p.about?.id === ref.id)
-            .sort((a, b) => b.updated.localeCompare(a.updated))[0];
+          const existing = latestDraftFor(docDb.packages, ref);
           resolvedId = existing?.id ?? fallbackPkgId;
           return fn(docDb, mod, ctx, resolvedId, at, existing);
         });
