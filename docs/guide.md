@@ -16,7 +16,9 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 ## Finding your way around a job
 
-Anyone with access to a job can open **Jobs**, select the job and use the top row to switch areas. The second row shows views in the selected area. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Plugins**.
+Anyone with access to a job can open **Jobs**, select the job and switch areas. On larger screens, use the top row to choose an area and the second row to choose a view.
+
+On phones, tap the bar showing your current area and view below the job name. The menu opens from the bottom with your current view checked. Tap an area to reveal its views, then tap a view to open it. Areas with only one view open directly. Tap **Close** to stay on the current page. The same menu is available on job documents. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Plugins**.
 
 | Area | What you’ll find |
 | --- | --- |
