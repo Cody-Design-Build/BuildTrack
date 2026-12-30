@@ -54,7 +54,7 @@ export default function InvoiceDetail() {
   const L = useLookups();
   const nav = useNavigate();
   const [paying, setPaying] = useState(false);
-  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] }>();
+  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] | Promise<import('../../share/types').SharePageItem[]> }>();
   const look = useDocumentBundle();
   const [view, setView] = useRememberedChoice<View>('buildtrack-invoice-view', ['lines', 'document'], 'lines');
   const [detailsId, setDetailsId] = useState<string>();
@@ -174,14 +174,14 @@ export default function InvoiceDetail() {
               title={invoiceDisplayName(invoice)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
-              buildPayload={() => ({
+              buildPayload={async () => ({
                 companyName: db.companyName,
                 companyLicense: db.companyLicense || undefined,
                 jobName: job?.name ?? '',
                 documentKind: 'Invoice',
                 documentNumber: invoice.number,
                 invoiceTotal: m.amount,
-                pages: sharing.pages?.() ?? [
+                pages: await sharing.pages?.() ?? [
                   {
                     title: invoiceDisplayName(invoice),
                     html: renderDocument(invoiceDocument(db, invoice), look.bundle ?? SCREEN, FONTS),

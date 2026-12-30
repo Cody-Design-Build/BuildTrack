@@ -1,6 +1,6 @@
 // Printable physical check-in sheet builder modal & strictly black-on-white print preview/trigger.
 // Supports the 4 specialized clipboard layouts PLUS "Current View (Custom Groups & Sort)" mirroring multi-level grouping.
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { Modal } from '../../components/Page';
 import { projectRefs } from '../registry';
@@ -147,6 +147,19 @@ export function PrintSheetDialog({
 
   const sheetData = useMemo(() => buildPrintSheetData(db, sheetOpts), [db, sheetOpts]);
   const html = useMemo(() => renderPrintSheetHtml(db, sheetOpts), [db, sheetOpts]);
+
+  const sheet = useRef<HTMLIFrameElement>(null);
+  const width = orientation === 'portrait' ? 816 : 1056;
+  const height = orientation === 'portrait' ? 1056 : 816;
+  useLayoutEffect(() => {
+    const frame = sheet.current!;
+    const host = frame.parentElement!;
+    const fit = new ResizeObserver(() => {
+      frame.style.transform = 'scale(' + host.clientWidth / width + ')';
+    });
+    fit.observe(host);
+    return () => fit.disconnect();
+  }, [width]);
 
   const activeGroupCount = target === 'orders' ? orderGroupBy.length : selectionGroupBy.length;
 
@@ -310,12 +323,13 @@ export function PrintSheetDialog({
           </span>
           <span className="capitalize">{orientation}</span>
         </div>
-        <div className="overflow-hidden rounded-lg border bg-white shadow-xs">
-          <iframe
+        <div className="relative mx-auto w-full overflow-hidden rounded-lg border bg-white shadow-xs"
+          style={{ aspectRatio: width / height, maxWidth: width }}>
+          <iframe ref={sheet} style={{ width, height, maxWidth: 'none' }}
             title="Check-in sheet preview"
             srcDoc={html}
             sandbox=""
-            className="h-[340px] w-full border-0 bg-white"
+            className="absolute left-0 top-0 origin-top-left border-0 bg-white"
           />
         </div>
       </div>

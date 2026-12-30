@@ -38,12 +38,27 @@ export async function makePdf(ask: PdfAsk): Promise<PdfReply> {
   return askPdf(ask, { authorization: `Bearer ${await token()}`, 'x-buildtrack-company': currentCompany() ?? '' });
 }
 
+const previews = new WeakMap<DocumentsDb, { key: string; expires: number; request: Promise<PdfReply> }>();
+
+// One request per immutable workspace revision. Signed links expire after ten minutes.
+export function workspacePdf(ask: PdfAsk, db: DocumentsDb) {
+  const key = JSON.stringify([currentCompany(), ask]);
+  const cached = previews.get(db);
+  if (cached?.key === key && cached.expires > Date.now()) return cached.request;
+  const request = makePdf(ask).catch(error => {
+    if (previews.get(db)?.request === request) previews.delete(db);
+    throw error;
+  });
+  previews.set(db, { key, expires: Date.now() + 9 * 60_000, request });
+  return request;
+}
+
 /**
  * Asks for the PDF (makePdf) and hands its link to the browser, which saves it (the link says to, and under
  * which name) without leaving the page.
  */
-export async function download(ask: PdfAsk): Promise<PdfReply> {
-  const reply = await makePdf(ask);
+export async function download(ask: PdfAsk, db?: DocumentsDb): Promise<PdfReply> {
+  const reply = await (db ? workspacePdf(ask, db) : makePdf(ask));
   const link = window.document.createElement('a');
   link.href = reply.url;
   link.rel = 'noopener';

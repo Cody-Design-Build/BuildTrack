@@ -1004,7 +1004,8 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
     line-height: 1.35;
   }
   body {
-    padding: 16px 20px;
+    padding: 0.4in;
+    width: ${orientation === 'portrait' ? '8.5in' : '11in'};
   }
   .sheet-header {
     display: flex;
@@ -1220,6 +1221,7 @@ export function renderPrintSheetHtml(db: ProcurementDb, rawOpts: PrintSheetOptio
   }
   @media print {
     body {
+      width: auto;
       padding: 0;
       background: #ffffff !important;
       color: #000000 !important;

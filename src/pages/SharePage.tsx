@@ -1,8 +1,8 @@
 // /share/:token — Standalone public Live Share Link & In-Browser Signing page.
 //
 // Mounted outside CloudGate (zero customer accounts, zero company data outside the link's
-// safe payload + live invoice payments / approval status). Customer documents always render
-// black-on-white inside sealed DocumentFrame iframes (never allow-scripts, never dark mode).
+// safe payload + live invoice payments / approval status). New links carry PDF bytes.
+// Older HTML pages stay inside the sealed DocumentFrame sandbox.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import {
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Type,
 } from 'lucide-react';
+import { PdfSheets } from '../components/PdfSheets';
 import { DocumentFrame, type FramedPage } from '../components/DocumentFrame';
 import { fmtDate, money, round2 } from '../model';
 import { fetchPublicShare, ShareApiError, submitPublicSignature } from '../share/client';
@@ -46,6 +47,11 @@ function formatTimestamp(iso: string | null | undefined): string {
     hour: 'numeric',
     minute: '2-digit',
   });
+}
+
+function SharedPdf({ data }: { data: string }) {
+  const file = useMemo(() => new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: 'application/pdf' }), [data]);
+  return <PdfSheets file={file} />;
 }
 
 function SharedDocumentFrame({ page }: { page: SharePageItem }) {
@@ -502,7 +508,7 @@ export default function SharePage() {
                     {index + 1}. {page.title}
                   </div>
                 )}
-                <SharedDocumentFrame page={page} />
+                {page.pdf ? <SharedPdf data={page.pdf} /> : <SharedDocumentFrame page={page} />}
               </div>
             ))
           )}

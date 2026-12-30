@@ -4,7 +4,7 @@
 // own origin that holds Inter's files). What a template holds can't run, navigate, reach the app's
 // styles or session, or load anything but a font from there, which no script could read. The app
 // reaches in (same origin, so it can) to fit the frame to the document, patch edits in place, match
-// the app's light or dark mode, and tell the document the window's width. Printing prints a frame
+// the app's light or dark mode, and scale a fixed-width sheet to the available space. Printing prints a frame
 // of its own (printDocument), so Print / PDF gives the same pages from any view. Allowing scripts
 // here would hand a company's template the app's origin and session. The browser's own Print (its
 // menu, the share sheet) prints the app's page instead, which holds a copy of the document only when
@@ -80,24 +80,6 @@ function matchApp(frame: HTMLIFrameElement, doc: Document) {
   doc.documentElement.dataset.mode = document.documentElement.dataset.mode ?? 'light';
 }
 
-let probe: HTMLElement | undefined;
-/**
- * Tells the document the window's width: --bd-vw is the window's 1vw, which Standard's padding
- * scales with, as it did laid out in the page around it. The frame is narrower than the window
- * (from 641 px on, where the page has gutters), so its own 1vw would make the paper's padding
- * thinner. Up to 640 px the frame is as wide as the window, so Standard's phone layout
- * (max-width: 560px) needs nothing.
- */
-function matchWindow(doc: Document) {
-  if (!probe) {
-    probe = document.createElement('div');
-    probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = 'position: fixed; left: 0; top: 0; width: 100vw; height: 0; visibility: hidden; pointer-events: none';
-    document.body.append(probe);
-  }
-  doc.documentElement.style.setProperty('--bd-vw', `${probe.getBoundingClientRect().width / 100}px`);
-}
-
 /** A page drawn already (src/documents/pages.ts): its body, and the whole HTML page for it given where fonts load from. */
 export interface FramedPage {
   body: string;
@@ -137,13 +119,24 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
       const d = frame.contentDocument;
       if (!d) return;
       matchApp(frame, d);
-      matchWindow(d);
-      // Room for the paper's shadow, into the page's gutters (the frame's negative margins give it
-      // back), and never a scrollbar: the frame is as tall as its document.
-      Object.assign(d.documentElement.style, { padding: '20px 8px 16px', overflow: 'hidden' });
+      // Offline, legacy links and template editing lack a generated PDF. Keep
+      // the layout viewport fixed even there and scale only the outer frame.
+      const host = frame.parentElement!;
+      Object.assign(d.documentElement.style, { overflow: 'hidden', background: 'white' });
+      d.documentElement.style.setProperty('--bd-vw', '8.16px');
+      const style = d.createElement('style');
+      style.textContent = '@media screen { .bd-page { padding: 0 } .bd-page .budget-doc { padding: 48px; border-radius: 0; box-shadow: none } }';
+      d.head.append(style);
       stayPut(d);
       d.addEventListener('keydown', (e) => keys.current?.(e));
-      fit = new ResizeObserver(() => (frame.style.height = `${d.documentElement.getBoundingClientRect().height}px`));
+      fit = new ResizeObserver(() => {
+        const scale = host.clientWidth / 816;
+        const height = Math.max(1056, Math.ceil(d.documentElement.getBoundingClientRect().height));
+        frame.style.height = height + 'px';
+        frame.style.transform = 'scale(' + scale + ')';
+        host.style.height = height * scale + 'px';
+      });
+      fit.observe(host);
       fit.observe(d.documentElement);
       frame.style.visibility = '';
       setDoc(d);
@@ -180,16 +173,14 @@ export function DocumentFrame({ model, page, title, bundle, onKeyDown }: { model
     if (doc && ref.current) matchApp(ref.current, doc);
   }, [doc, look]);
 
-  useEffect(() => {
-    if (!doc) return;
-    const resized = () => matchWindow(doc);
-    addEventListener('resize', resized);
-    return () => removeEventListener('resize', resized);
-  }, [doc]);
+  return (
+    <div className="relative mx-auto w-full max-w-[816px] overflow-hidden bg-white shadow">
+      <iframe ref={ref} title={title} sandbox={DOCUMENT_SANDBOX}
+        className="absolute left-0 top-0 block origin-top-left border-0"
+        style={{ width: 816, maxWidth: 'none', height: 1056 }} />
+    </div>
+  );
 
-  // Drawn under whatever sits above it (inside an `isolate` parent), so the band its shadow
-  // reaches into stays clickable.
-  return <iframe ref={ref} title={title} sandbox={DOCUMENT_SANDBOX} className="relative -z-10 -mx-2 -mt-5 -mb-4 block w-[calc(100%+16px)] border-0" />;
 }
 
 /**

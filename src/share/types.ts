@@ -6,6 +6,7 @@ export type ShareTargetKind = 'package' | 'invoice' | 'budget';
 export interface SharePageItem {
   title: string;
   html: string;
+  pdf?: string; // Frozen PDF bytes (base64). Older links carry HTML only.
 }
 
 export interface SharePayload {

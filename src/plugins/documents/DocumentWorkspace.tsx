@@ -1,3 +1,4 @@
+import { PdfPreview, reviewPdf } from './PdfPreview';
 import { PrepareContract } from './PrepareContract';
 // Always-open 2-column Customize + Preview workspace rendered inside every document page's
 // Document view (Proposals, Change Orders, Invoices, Vendor Bills, Bid Packages).
@@ -145,7 +146,7 @@ export function DocumentWorkspace({
     if (!server) return print();
     const originKey = docKeyRef.current;
     setBusy(true);
-    download({ document: { kind: found.kind.id, id } })
+    download({ document: { kind: found.kind.id, id } }, db)
       .then(reply => {
         if (docKeyRef.current === originKey && reply.warnings?.length) {
           setNotes({ title: reply.name, warnings: reply.warnings });
@@ -259,7 +260,7 @@ export function DocumentWorkspace({
     <>
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
-          <PdfControls onShare={onShare} status={status} server={server} busy={busy} onDownload={take} />
+          <PdfControls onShare={server && onShare ? () => onShare(() => reviewPdf({ document: { kind: found.kind.id, id } }, db)) : onShare} status={status} server={server} busy={busy} onDownload={take} />
           {signatureControls?.()}
 
           {documentOptions && <DisplayOptionsCard>{documentOptions}</DisplayOptionsCard>}
@@ -307,7 +308,7 @@ export function DocumentWorkspace({
         </div>
 
         <section aria-label="Preview" className="min-w-0">
-          <div className="isolate">{paper}</div>
+          <div className="isolate">{server ? <PdfPreview db={db} source={{ document: { kind: found.kind.id, id } }} /> : paper}</div>
         </section>
       </div>
 

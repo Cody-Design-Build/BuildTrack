@@ -118,7 +118,7 @@ export default function BudgetDetail() {
   const [chosenView, setView] = useRememberedChoice<View>('buildtrack-budget-view', ['lines', 'document', 'signed'], 'lines', (v) => v === 'lines' || v === 'document');
   const [detailsId, setDetailsId] = useState<string>();
   const [approving, setApproving] = useState(false);
-  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] }>();
+  const [sharing, setSharing] = useState<{ pages?: () => import('../../share/types').SharePageItem[] | Promise<import('../../share/types').SharePageItem[]> }>();
   const look = useDocumentBundle();
 
   const budget = db.budgets.find((b) => b.id === id);
@@ -260,14 +260,14 @@ export default function BudgetDetail() {
               title={budgetDisplayName(budget)}
               recipientName={party?.name ?? ''}
               recipientEmail={party?.person?.email ?? party?.account?.email ?? ''}
-              buildPayload={() => ({
+              buildPayload={async () => ({
                 companyName: db.companyName,
                 companyLicense: db.companyLicense || undefined,
                 jobName: job?.name ?? '',
                 documentKind: budget.kind,
                 documentNumber: budget.number,
                 budgetId: budget.id,
-                pages: sharing.pages?.() ?? [
+                pages: await sharing.pages?.() ?? [
                   {
                     title: budgetDisplayName(budget),
                     html: renderDocument(budgetDocument(db, budget), look.bundle ?? SCREEN, FONTS),

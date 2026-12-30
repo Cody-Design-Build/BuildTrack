@@ -8,7 +8,7 @@
 // byte. A sixth runs the app itself (its Vite dev server, on sample data): every sample document
 // that has a page is opened in its Document view in windows 1440 and 1024 px wide, and the paper in
 // the app's sealed frame (src/components/DocumentFrame.tsx) must equal the reference's paper pixel
-// for pixel, where main put it (scripts/documents-paper.mjs); Print / PDF's frame, and the app's
+// for pixel, in the expected column (scripts/documents-paper.mjs); Print / PDF's frame, and the app's
 // page itself (the browser's own Print, light and dark), are printed with page.pdf() and must equal
 // the reference's PDF; and the first document and every print must not wait on, or print without,
 // Inter. The frame's guard is pinned, and a hostile template inside it must run nothing, reach no
@@ -465,7 +465,7 @@ function framedPaper(page, label) {
     for (const el of frames) {
       const d = el.contentDocument;
       if (!d || el.style.visibility || d.fonts.status !== 'loaded' || ![...d.fonts].some((f) => f.status === 'loaded')) return null;
-      if (Math.abs(el.getBoundingClientRect().height - d.documentElement.getBoundingClientRect().height) > 0.01) return null;
+      if (Math.abs(el.offsetHeight - d.documentElement.getBoundingClientRect().height) >= 1) return null;
     }
     const frame = frames[0];
     const doc = frame.contentDocument;
@@ -474,8 +474,10 @@ function framedPaper(page, label) {
     const f = frame.getBoundingClientRect(), r = paper.getBoundingClientRect();
     // Its box in the page's content column (inside its padding), to compare with main's (PAPER_BOX).
     const detail = document.querySelector('main .page .detail');
-    const inColumn = detail && { left: f.x + r.x - detail.getBoundingClientRect().x - parseFloat(getComputedStyle(detail).paddingLeft), width: r.width };
-    return { x: f.x + r.x + scrollX, y: f.y + r.y + scrollY, width: r.width, height: r.height, column: { x: f.x + 8 + scrollX, width: f.width - 16 }, inColumn };
+    const scale = f.width / frame.offsetWidth;
+    if (Math.abs(f.width - frame.parentElement.clientWidth) > 0.01 || r.width !== 816 || Math.abs(f.height - frame.offsetHeight * scale) > 0.01) return null;
+    const inColumn = detail && { left: f.x + r.x * scale - detail.getBoundingClientRect().x - parseFloat(getComputedStyle(detail).paddingLeft), width: r.width * scale };
+    return { x: f.x + r.x + scrollX, y: f.y + r.y + scrollY, width: r.width, height: r.height, inColumn };
   }, label, { timeout: 15000 }).then((h) => h.jsonValue());
 }
 
@@ -496,15 +498,14 @@ async function clip(page, cdp, r, width) {
 
 /**
  * Opens every sample document that has a page in the app, in its Document view in a window `width`
- * wide, and compares the paper with the reference's paper in a window as wide. Returns the ones
- * that differ, those whose paper is not where main put it (PAPER_BOX: the reference is drawn in a
- * column as wide as the app's frame, so only those numbers know where the paper belongs), and those
- * whose page has anything written in as data: (on screen, the frame uses the app's own font files).
+ * wide. Check the scaled box there, then compare pixels at full Letter width.
+ * Also check that the app loads its own fonts without inlining them.
  */
 async function appCaptures(browser, base, width) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const reference = await context.newPage();
   await reference.goto(`${ORIGIN}/reference.html`, { waitUntil: 'load' });
+  await reference.addStyleTag({ content: '#screen .bd-page { padding: 0 } #screen .budget-doc { padding: 48px; border-radius: 0; box-shadow: none }' });
   const refCdp = await context.newCDPSession(reference);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
@@ -527,14 +528,15 @@ async function appCaptures(browser, base, width) {
     const at = paper.inColumn;
     if (!expected || !at || Math.abs(at.left - expected.left) > 0.01 || Math.abs(at.width - expected.width) > 0.01) misplaced.push(`${doc.id} (${at ? `left ${at.left}, width ${at.width}` : 'no content column'})`);
     if (await page.evaluate(() => /url\(\s*['"]?data:/.test(document.querySelector('main iframe').contentDocument.head.innerHTML))) inlined.push(doc.id);
-    const theirs = await step(`app ${width}`, () => clip(page, cdp, paper, width));
-    // The paper's rounded corners show what is behind it: the app's page, so the reference's too.
-    const behind = await page.evaluate(() => getComputedStyle(document.querySelector('main .page')).backgroundColor);
-    await reference.evaluate((c) => (document.documentElement.style.background = c), behind);
-    await reference.setViewportSize({ width, height: 900 });
-    // Today's paper where the app had it, in a column of the app's width: a rotated stamp is drawn
-    // a little differently at another place on the page.
-    await reference.evaluate(({ column, y }) => Object.assign(document.getElementById('screen').style, { marginLeft: `${column.x}px`, width: `${column.width}px`, marginTop: `${y - 4}px` }), paper);
+    // After measuring the displayed scale, compare at native resolution to avoid
+    // fractional resampling differences. Keep both captures at the same origin.
+    const captureWidth = Math.max(1152, width);
+    await page.setViewportSize({ width: captureWidth, height: 900 });
+    const native = await framedPaper(page, label);
+    const theirs = await step(`app ${width}`, () => clip(page, cdp, native, captureWidth));
+    await reference.setViewportSize({ width: captureWidth, height: 900 });
+    await reference.evaluate(({ x, y, width }) => Object.assign(document.getElementById('screen').style,
+      { marginLeft: `${x}px`, width: `${width}px`, marginTop: `${y}px`, padding: '0' }), native);
     // Proposal 12-1 opens inside the seeded construction agreement packet. Its
     // standalone layout is still checked by the screen, print and PDF captures.
     const expectedModel = doc.id === 'proposal-bud-j12-own'
@@ -543,7 +545,7 @@ async function appCaptures(browser, base, width) {
     await reference.evaluate((m) => window.renderReact(m), { ...expectedModel, kind: FROZEN_KINDS[doc.model.kind] ?? doc.model.kind });
     await reference.evaluate(() => document.fonts.ready);
     const r = await reference.evaluate(() => { const b = document.querySelector('#screen .budget-doc').getBoundingClientRect(); return { x: b.x + scrollX, y: b.y + scrollY, width: b.width, height: b.height }; });
-    const ours = await step(`reference app ${width}`, () => clip(reference, refCdp, r, width));
+    const ours = await step(`reference app ${width}`, () => clip(reference, refCdp, r, captureWidth));
     const px = differingPixels(ours, theirs);
     if (px) {
       fs.writeFileSync(path.join(DIFFS, `${doc.id}.app-${width}.reference.png`), ours);
@@ -1043,7 +1045,7 @@ check(`control, --bd-muted one unit off in style.css: all ${colourDocs.size} doc
 for (const [width, { differing, misplaced, inlined, stubby }] of Object.entries(app).reverse()) {
   check(`app ${width}: ${appDocs.length - differing.length} of ${appDocs.length} sample documents with a page at 0 differing pixels inside the paper, in the app's frame`, appDocs.length > 0 && !differing.length, differing.slice(0, 8).join(', '));
   const box = PAPER_BOX[width];
-  check(`app ${width}: in all ${appDocs.length} the paper is where main put it, ${box?.left} px into the page's content column and ${box?.width} px wide (scripts/documents-paper.mjs)`, appDocs.length > 0 && !misplaced.length, misplaced.slice(0, 8).join(', '));
+  check(`app ${width}: in all ${appDocs.length} the paper is in the expected column, ${box?.left} px into the page's content column and ${box?.width} px wide (scripts/documents-paper.mjs)`, appDocs.length > 0 && !misplaced.length, misplaced.slice(0, 8).join(', '));
   check(`app ${width}: in all ${appDocs.length} the paper is at least 1056 px (11 in US Letter) tall`, appDocs.length > 0 && !stubby.length, stubby.slice(0, 8).join(', '));
   check(`app ${width}: nothing is written in as data: on screen, in any of the ${appDocs.length} documents' frames`, !inlined.length, inlined.slice(0, 8).join(', '));
 }
