@@ -14,7 +14,12 @@ export type Permission = "ask" | "automatic" | "read-only";
 
 // Only known, reversible edits. Status transitions, payments, deletions,
 // external actions and new tools always require review.
+const routineJobFields = new Set([
+  "jobId", "name", "address", "start", "end", "progress", "reason",
+]);
 const routine = new Set([
+  "create_job",
+  "rename_and_create_job",
   "update_budget",
   "add_budget_lines",
   "create_budget",
@@ -176,7 +181,10 @@ export async function workspaceAction(
       !(
         permission === "automatic" &&
         source === "buildtrack" &&
-        routine.has(t.name) &&
+        (routine.has(t.name) ||
+          (t.name === "update_job" &&
+            (tool === "list" ||
+              Object.keys(args).every((key) => routineJobFields.has(key))))) &&
         !t.annotations?.destructiveHint &&
         !t.inputSchema.properties?.confirmed
       );

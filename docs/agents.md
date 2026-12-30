@@ -73,7 +73,11 @@ The sidebar and full workspace share messages, attachments, work in progress and
 
 In a review, check the proposed values and the target. Draft budget edits can include a comparison when Agent can read the matching revision. **Technical details** shows the exact arguments. Choose **Approve** or **Decline** within 90 seconds. Page and connected app reviews label the single-use button **Approve once**. If the result is uncertain, check the record before retrying. Payments, sending, deletion, permission changes, clicks, field edits and unrecognized writes still need individual review in Automatic mode.
 
-For a rename and a new job at the same address, ask for both together. For example, in a sample workspace, ask “Rename Maple Site to Maple Annex and create Maple House at that address in Estimating with no customers.” Check that one card lists both names, the address, status and new customers. The existing job link opens in another tab. Choose **Decline** to test without saving. **Approve** saves both changes together and leaves prior records on the original job. If the original name, address or customer details have changed, refresh the proposal. A typed reply can clarify a request but cannot approve a pending card.
+For a rename and a new job at the same address, ask for both together. For example, in a sample workspace, ask “Rename Maple Site to Maple Annex and create Maple House at that address in Estimating with no customers.” In **Automatic**, both jobs save together without a review. Check that the original job keeps its dates (including blank dates), links and financial history. Automatic also saves individual job creations and edits to names, addresses, dates and progress. Changing an existing job’s status, closing it or reopening it still requires review.
+
+Direct MCP and CLI calls to `rename_and_create_job` save immediately, like `create_job`. Verify the names, address and customers before calling it.
+
+In **Ask first**, check that one card lists both names, the address, status and new customers. The existing job link opens in another tab. Choose **Decline** to test without saving. **Approve** saves both changes together and leaves prior records on the original job. If the original name, address or customer details have changed, refresh the proposal. A typed reply can clarify a request but cannot approve a pending card.
 
 In Automatic, eligible reviews also offer **Allow for this chat** and **Always allow this action**. These cover sharing visible control labels across pages or a specific connected operation on the same connection (Gmail search or read, Truss company or contact lookup). The dedicated authorized read route continues to work without these prompts. Remembered access applies to your member account in this company across devices. Only grant it if future requests of that kind may proceed without asking again. Use **Session settings → Remembered permissions → Forget all permissions** to clear your grants. Ask first and Read only ignore saved approvals. If a label request waits, focus the tab with the intended page and conversation open.
 
@@ -156,7 +160,7 @@ For [company Dropbox](company-files.md), use `search_company_files` with a path 
 | Schedule | `list_records` on scheduleEntries | `save_schedule_entry` |
 | Backups | `list_backup_checkpoints` (owner or admin, metadata only) | Restore in Settings |
 | Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
-| Jobs | | `create_job`, `update_job`, `link_to_job` |
+| Jobs | | `create_job`, `rename_and_create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `update_account`, `create_person`, `update_person`, `set_person_employee` |
 | Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
 | Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `update_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |

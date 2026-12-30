@@ -337,20 +337,32 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
       return JSON.parse(result.content[0].text);
     };
     const site = await call(c, 'create_job', {name:'Maple Site',address:'10 Maple Ct'});
-    const pair = {jobId:site.data.id,currentName:'Maple Site',address:'10 Maple Ct',renameTo:'Maple Annex',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:person.data.id,name:'Rita Moss'}]};
+    const pair = {jobId:site.data.id,currentName:'Maple Site',address:'10 Maple Ct',renameTo:'Maple Annex',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:person.data.id,name:'Rita Moss'},{id:hire.data.id,name:'Verify Crew'}]};
     const beforeJobs = st.db.jobs;
     check((await action('rename_and_create_job', pair, true, 'read-only')).readOnly && reviews === 0, 'read only blocks both changes before review');
-    await call(c, 'rename_and_create_job', pair);
-    check(isDeepStrictEqual(st.db.jobs,beforeJobs), 'a direct request without confirmation cannot save either job');
-    check((await action('rename_and_create_job', pair, false, 'automatic')).declined && isDeepStrictEqual(st.db.jobs,beforeJobs), 'declining the combined review changes neither job');
-    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:pair.renameTo,confirmed:true})).error &&
+    check((await action('rename_and_create_job', pair, false, 'ask')).declined && isDeepStrictEqual(st.db.jobs,beforeJobs), 'declining the combined review changes neither job');
+    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:pair.renameTo})).error &&
       isDeepStrictEqual(st.db.jobs,beforeJobs), 'invalid new name leaves the existing job alone');
+    check(!!(await call(c,'rename_and_create_job',{...pair,customers:[{id:person.data.id,name:'Old Name'}]})).error &&
+      isDeepStrictEqual(st.db.jobs,beforeJobs), 'stale customer details prevent both changes');
     reviews = 0;
-    const pairResult = await action('rename_and_create_job', pair, true, 'automatic');
-    check(reviews === 1 && st.db.jobs.find(j=>j.id===pair.jobId)?.name === pair.renameTo &&
+    const pairResult = await action('rename_and_create_job', pair, false, 'automatic');
+    check(reviews === 0 && st.db.jobs.find(j=>j.id===pair.jobId)?.name === pair.renameTo &&
       st.db.jobs.some(j=>j.id===pairResult.created.id && j.address===pair.address && j.status==='Estimating' && j.name===pair.newJobName) &&
-      st.db.jobLinks.some(l=>l.jobId===pairResult.created.id && l.partyId===person.data.id && l.role==='Customer'), 'one review renames and creates at the same site with the requested customer');
-    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:'Maple Extra',confirmed:true})).error && !st.db.jobs.some(j=>j.name==='Maple Extra'), 'stale combined review cannot create another job');
+      pair.customers.every(customer => st.db.jobLinks.some(l=>l.jobId===pairResult.created.id && l.partyId===customer.id && l.role==='Customer')), 'Automatic saves both jobs with both customers without review');
+    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:'Maple Extra'})).error && !st.db.jobs.some(j=>j.name==='Maple Extra'), 'stale combined review cannot create another job');
+    const extra = await action('create_job', {name:'Oak Site',status:'Estimating'}, false, 'automatic');
+    check(extra.id && reviews === 0, 'Automatic creates an estimate without review');
+    const oak = {jobId:extra.id};
+    const cleared = await action('update_job', {...oak,end:''}, false, 'automatic');
+    const renamed = await action('update_job', {...oak,name:'Oak House'}, false, 'automatic');
+    check(cleared.end === '' && renamed.name === 'Oak House' && renamed.end === '' && reviews === 0, 'Automatic clears and preserves blank end dates through rename');
+    for (const patch of [{closed:true},{closed:false},{status:'Completed'},{name:'Other',closed:true}]) {
+      check((await action('update_job', {...oak,...patch}, false, 'automatic')).declined, 'job transitions still require review');
+    }
+    reviews = 0;
+    const reviewed = await action('rename_and_create_job', {...pair,currentName:pair.renameTo,renameTo:'Maple West',newJobName:'Maple East'}, true, 'ask');
+    check(reviews === 1 && reviewed.created.name === 'Maple East', 'Ask first reviews the combined change once');
     const proposalId = st.db.budgets.find((b) => b.status === 'Draft' && st.db.budgetLines.some((l) => l.budgetId === b.id))!.id;
     const original = await action('get_budget', { budgetId: proposalId });
     const patch = { budgetId: proposalId, expectedUpdated: original.budget.updated, notes: 'Terms', lines: [{ id: original.lines[0].id, description: 'Scope\n• Work' }] };
@@ -588,7 +600,7 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const approved = made.filter((h) => h.context?.tool === 'approve_budget');
   const entry = approved.find((h) => h.collection === 'activity')?.after as Activity | undefined;
   check(entry && approved.every((h) => h.description === `${entry.doc}: ${entry.text}`), `approve_budget is described by its activity entry ("${approved[0]?.description}")`);
-  check(isDeepStrictEqual([...new Set(made.filter(h => h.context?.tool === 'create_job').map(h => h.description))].sort(), ['Created job Maple Site', 'Created job Pine Street ADU']), 'create_job is described by the generic words, with the job\'s name');
+  check(isDeepStrictEqual([...new Set(made.filter(h => h.context?.tool === 'create_job').map(h => h.description))].sort(), ['Created job Maple Site', 'Created job Oak Site', 'Created job Pine Street ADU']), 'create_job is described by the generic words, with the job\'s name');
   check(new Set(made.filter((h) => h.context?.tool === 'create_budget').map((h) => h.change_id)).size === 1, 'one tool call is one change id');
   check(made.find((h) => h.context?.tool === 'set_budget_status')?.context?.confirmed === 'agent', 'a change confirmed with confirmed: true says so');
   check(made.find((h) => h.context?.tool === 'set_invoice_status' && h.context.confirmed === 'form'), 'a change confirmed in a form says so');
@@ -1255,6 +1267,8 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   // the builders
   const built = buildJob({ name: '  Elm Street  ' });
   check(built.name === 'Elm Street' && built.start === todayYmd() && built.end === built.start && built.status === 'Lead', 'buildJob tidies the name and dates a new job today (local time)');
+  const undated = { ...built, start: '', end: '' };
+  check(buildJob({ name: 'Elm Annex' }, undated).end === '' && buildJob({ name: 'Elm Annex' }, undated).start === '', 'renaming preserves blank job dates');
   check(buildJob({ end: '2027-01-31' }, built).start === built.start && buildJob({ end: '2027-01-31' }, built).id === built.id, 'buildJob changes an existing job in place');
   const linked = setJobCustomer(putJob(st.db, built), built.id, p.id);
   check(linked.jobLinks.some((l) => l.jobId === built.id && l.partyId === p.id && l.role === 'Customer') && setJobCustomer(linked, built.id, '', p.id).jobLinks.every((l) => l.jobId !== built.id), 'setJobCustomer adds and swaps the customer');
