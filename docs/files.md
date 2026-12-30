@@ -107,6 +107,8 @@ unset code
 FILING_FOLDER='/Jobs/Example/Agreements' node "$worker" --inspect
 ```
 
+If the worker reports **Wrong account**, sign in with the verified company email in a separate browser profile. If Dropbox rejects a code, run the authorization step again and use only the latest link and fresh code. For **Unexpected grant**, check the app permissions and scopes before retrying.
+
 ### Set filing rules
 
 Use the account ID, namespace root, exact existing folder path and folder ID from the read-only inspection. Inspect each additional folder. Put the following structure in the private configuration file. Replace the example cutoff with your rollout instant in UTC. Earlier originals are skipped. Set a past date only after reviewing the intended backfill.

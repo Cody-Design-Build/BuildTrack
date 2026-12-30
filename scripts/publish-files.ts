@@ -66,7 +66,12 @@ async function token(grant: Record<string, string>) {
       ...(env.FILING_APP_SECRET ? { client_secret: env.FILING_APP_SECRET } : {}),
     }),
   });
-  if (!res.ok) throw Error('Authorization failed');
+  if (!res.ok) {
+    const reason = (await res.json().catch(() => null))?.error;
+    if (reason === 'invalid_grant') throw Error('Dropbox rejected the code');
+    if (reason === 'invalid_client') throw Error('Dropbox app not authorized');
+    throw Error('Authorization failed');
+  }
   const data = await res.json();
   if (
     !data.access_token ||
@@ -107,10 +112,10 @@ export async function run(mode = process.argv[2] ?? '--plan', readCode = () => r
   }
   if (mode === '--exchange') {
     const code = readCode().trim();
-    if (!code || existsSync(credentials)) throw Error();
+    if (!code || existsSync(credentials)) throw Error('Invalid code');
     const pending = read(pendingCode);
     if (pending.app !== required('FILING_APP_KEY') || pending.expires < Date.now() || !pending.verifier)
-      throw Error();
+      throw Error('Expired authorization');
     const data = await token({ grant_type: 'authorization_code', code, code_verifier: pending.verifier });
     if (env.FILING_EXPECTED_EMAIL) {
       const profile = await fetch('https://api.dropboxapi.com/2/users/get_current_account', {
@@ -120,12 +125,12 @@ export async function run(mode = process.argv[2] ?? '--plan', readCode = () => r
         headers: { Authorization: 'Bearer ' + data.access_token, 'Content-Type': 'application/json' },
         body: 'null',
       });
-      if (!profile.ok) throw Error();
+      if (!profile.ok) throw Error('Account check failed');
       const user = await profile.json();
       if (!user.email_verified || user.email?.toLowerCase() !== env.FILING_EXPECTED_EMAIL.toLowerCase())
         throw Error('Wrong account');
     }
-    if (!data.refresh_token) throw Error();
+    if (!data.refresh_token) throw Error('No refresh token');
     writeFileSync(credentials, data.refresh_token, { flag: 'wx', mode: 0o600 });
     unlinkSync(pendingCode);
     return;
