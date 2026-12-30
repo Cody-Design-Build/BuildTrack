@@ -127,7 +127,11 @@ A **package** is one PDF put together from parts of one job: its documents, writ
 
 Open **Settings → Modules & features** to see what is available. Owners and admins can change features for the whole company. Other members can view the list. In browser-only mode, changes affect the local sample workspace. No additional setup is needed. Use **Settings → Navigation** to change only your own sidebar.
 
-Review the affected features before confirming. Turning off Bills also pauses Bids if enabled. A checked switch beside a paused feature means it will resume when its requirements are available again. Uncheck it to keep it off. Required modules appear under **Always on**. Turning a feature off keeps its records and does not change member permissions.
+**Construction ERP** is required. Expand **View 14 included features** to see the workflows that share jobs and financial records. Estimating, budgets, cost codes, proposals, change orders, catalog, bids, bills, expenses, invoices, payments, job costing and financial reports stay available together. **Platform** includes shared features such as Notes, Contacts, Documents and History.
+
+**Optional modules** has five independent switches for Base, Crew, Procurement, Schedule and Tasks. Review the company-wide change before confirming. Turning a module off keeps its records and does not change permissions.
+
+**Upgrading** automatically makes Construction ERP and Notes available again, even if someone previously switched off individual features. Existing records and optional module choices are preserved. No migration or extra setup is required.
 
 To test with sample data, turn off Procurement, reload Settings and check that its switch stays off. Turn it back on and open a job and select **Procurement** to see the same selections. If the sidebar entry is still missing, check Navigation.
 

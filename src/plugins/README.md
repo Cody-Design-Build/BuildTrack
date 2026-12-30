@@ -199,7 +199,7 @@ plugin, or core uses React. `node scripts/move.mjs <from> <to>` moves a file and
 
 ## Managing built-in plugins
 
-Settings → Modules & features reads the installed registry. Mark required plugins with `core` and declare dependencies with `requires`. The browser and agent resolve company choices through [activation.ts](activation.ts). Register new code at build time.
+Settings → Modules & features reads the installed registry. Use [modules.ts](modules.ts) to group construction plugin IDs and their user-facing features. `definePluginBase` marks those members as required for both clients. Mark required platform plugins with `core` and declare dependencies with `requires`. The browser and agent resolve company choices through [activation.ts](activation.ts). Register new code at build time.
 
 ## Replacing a plugin
 

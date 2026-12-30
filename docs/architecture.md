@@ -21,7 +21,7 @@ These are responsibilities within the design. They can share a repository, proce
 - A **feature** is a workflow within a module. Most features follow the activation state of their module.
 - A **view** is one way to present or act on data. Replacing a view should leave the underlying records and rules intact.
 
-Construction financials might ship as a unit because estimates, contracts, change orders, invoices and costing rely on common financial rules. Keep that shared model within the construction domain even when several plugins use it. Today's [core areas](../src/core/areas.ts) include shared financial code. Its location alone does not make it a requirement for every future business.
+BuildTrack ships [Construction ERP](../src/plugins/modules.ts) as a required unit because estimates, contracts, change orders, invoices and costing rely on common financial rules. Records supplies the catalog and reports within that unit. Notes belongs to the shared platform. Keep that shared model within the construction domain even when several plugins use it. Today's [core areas](../src/core/areas.ts) include shared financial code. Its location alone does not make it a requirement for every future business.
 
 For a new request, first ask whether a different view is enough. Introduce an alternative implementation when the workflow differs and both implementations can honor a stable contract. Bundle capabilities that must change together to preserve correctness. Ship maintained modules with the project and keep them straightforward to modify in a fork. No marketplace or runtime code loader is required.
 

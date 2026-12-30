@@ -129,6 +129,7 @@ Exit codes: `0` done, `1` the tool or server refused or failed (the message says
 
 The server builds its list of tools **every time an agent asks**, from the company's data. So:
 
+- **Required modules.** `get_settings` lists the owning module and `alwaysOn` for each plugin. Construction ERP and Platform (including Notes) ignore older off choices. `set_plugin` only changes optional modules.
 - **A plugin turned off** takes its tools and records with it, from the next request on. Turned back on, they return.
 - **A new tool** in BuildTrack reaches every connected agent as soon as it's deployed. Nobody reinstalls anything.
 

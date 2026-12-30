@@ -227,12 +227,11 @@ check((await call(client, 'search_records', { text: job.name.split(' ')[0] })).d
 check((await call(client, 'list_records', { collection: 'preferences' })).error !== '', "list_records won't read lists no plugin owns");
 
 // Turning a plugin off takes its tools and records away on the next request
-store.db = { ...store.db, plugins: { off: ['buildtrack.bids'], roles: {} } as PluginChoices };
+store.db = { ...store.db, plugins: { off: ['buildtrack.procurement'], roles: {} } as PluginChoices };
 const after = await connect(store);
 const afterNames = (await after.listTools()).tools.map((t) => t.name);
-check(!afterNames.includes('bid_comparison') && afterNames.includes('bills_owed'), 'Bids off: bid_comparison is gone, the rest stay');
-check((await call(after, 'list_records', { collection: 'bids' })).error !== '', 'Bids off: its records are hidden');
-store.db = { ...store.db, plugins: { off: ['buildtrack.procurement'], roles: {} } };
+check(!afterNames.includes('list_selections') && afterNames.includes('bills_owed'), 'Procurement off: list_selections is gone, the rest stay');
+check((await call(after, 'list_records', { collection: 'selections' })).error !== '', 'Procurement off: its records are hidden');
 const noProcPulse = await call(await connect(store), 'operations_pulse');
 check(
   !noProcPulse.error &&
@@ -244,16 +243,11 @@ store.db = { ...store.db, plugins: { off: ['buildtrack.schedule'], roles: {} } }
 const noSchedule = await call(await connect(store), 'document_data', { jobId: job.id });
 check(noSchedule.data && !noSchedule.data.sources.some((s: { id: string }) => s.id === 'schedule_milestones'), 'Schedule off: document_data no longer offers schedule_milestones');
 store.db = { ...store.db, plugins: { off: ['buildtrack.budgets'], roles: {} } };
-const noBudgetsClient = await connect(store);
-const noBudgets = (await noBudgetsClient.listTools()).tools.map((t) => t.name);
-check(!noBudgets.includes('job_billing'), 'Budgets off: Invoices (which needs it) loses its tools too');
-const noBudgetsPulse = await call(noBudgetsClient, 'operations_pulse');
-check(
-  !noBudgetsPulse.error &&
-    !noBudgetsPulse.data.needsAction.some((i: { category: string }) => i.category === 'proposal_unsigned' || i.category.startsWith('invoice_')) &&
-    !noBudgetsPulse.data.waitingOnOthers.some((i: { kind: string }) => i.kind === 'proposal'),
-  'Budgets off: operations_pulse omits proposals and dependent invoices',
-);
+const legacyClient = await connect(store);
+const legacyTools = (await legacyClient.listTools()).tools.map((t) => t.name);
+check(legacyTools.includes('job_billing'), 'legacy budget choices retain invoice tools');
+const legacyPulse = await call(legacyClient, 'operations_pulse');
+check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data.activePlugins.includes(id)), 'legacy budget choices retain financial reminders');
 
 // ── Changing data ──────────────────────────────────────────────────────────────────────────
 {
@@ -511,11 +505,16 @@ check(
   const settings = await call(c, 'get_settings');
   check(settings.data?.plugins.length === PLUGIN_BASES.length && settings.data.themes.length > 0, 'get_settings lists plugins and themes');
   check((await call(c, 'set_plugin', { pluginId: 'buildtrack.jobs', on: false })).error.includes('always on'), "set_plugin won't turn off a core plugin");
-  const off = await call(c, 'set_plugin', { pluginId: 'buildtrack.bills', on: false });
-  check(off.data?.needsConfirmation && off.data.change.includes('Bids'), 'turning Bills off warns that Bids needs it');
-  await call(c, 'set_plugin', { pluginId: 'buildtrack.bills', on: false, confirmed: true });
-  check(!(await (await connect(st)).listTools()).tools.some((t) => t.name === 'award_bid'), 'with Bills off, the bid tools are gone on the next request');
-  await call(c, 'set_plugin', { pluginId: 'buildtrack.bills', on: true });
+  check(PLUGIN_BASES.every(p => !p.core || (p.requires ?? []).every(id => PLUGIN_BASES.some(dep => dep.id === id && dep.core))),
+    'required modules only depend on required plugins');
+  const erp = settings.data.plugins.filter((p: { module: string }) => p.module === 'Construction ERP');
+  check(erp.length === 8 && erp.every((p: { alwaysOn: boolean; on: boolean }) => p.alwaysOn && p.on), 'all Construction ERP plugins are required');
+  check((await call(c, 'set_plugin', { pluginId: 'buildtrack.bills', on: false })).error.includes('always on'), 'Bills cannot be disabled');
+  const off = await call(c, 'set_plugin', { pluginId: 'buildtrack.procurement', on: false });
+  check(off.data?.needsConfirmation, 'turning Procurement off needs confirmation');
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.procurement', on: false, confirmed: true });
+  check(!(await (await connect(st)).listTools()).tools.some((t) => t.name === 'list_selections'), 'with Procurement off, the selection tools are gone on the next request');
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.procurement', on: true });
   check(normalizeChoices(st.db.plugins).off.length === 0, 'turning it back on needs no confirmation');
   check(Array.isArray((fake.row('c1', '$meta', 'plugins')?.data as { off?: string[] })?.off), 'set_plugin saves the plugin choices to the database');
   check((await call(c, 'set_company_theme', { theme: 'nope', confirmed: true })).error.includes('No theme'), 'set_company_theme refuses an unknown theme');
@@ -629,11 +628,11 @@ check(
   check(typeof addr === 'string' && addr.length < 300 && addr.endsWith('[cut: 5000 characters]') && text(reply).length < 3000, 'a long value is cut with a marker');
 
   // History is core: it can't be turned off, and a plugin that is off keeps its records' history hidden
-  await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true });
+  await call(c, 'set_plugin', { pluginId: 'buildtrack.procurement', on: false, confirmed: true });
   const later = await connect(st);
   const offered = (await later.listTools()).tools.map((t) => t.name);
-  check(offered.includes('record_history') && offered.includes('recent_changes') && !offered.includes('award_bid'), 'with Bids off, the history tools are still offered');
-  check((await call(later, 'recent_changes', { collection: 'bids' })).error.includes('off'), "with Bids off, its records' history is hidden");
+  check(offered.includes('record_history') && offered.includes('recent_changes') && !offered.includes('list_selections'), 'with Procurement off, the history tools are still offered');
+  check((await call(later, 'recent_changes', { collection: 'selections' })).error.includes('off'), "with Procurement off, its records' history is hidden");
 }
 
 // ── A retired list (RETIRED_LISTS in src/seed.ts): `docs` rows an older version left in the database ──
@@ -1323,7 +1322,7 @@ check(
   check(logOf(d, { collection: 'accounts', id: 'c1' }).some((e) => e.type === 'activity' && e.activity.id === 'e-same'), "a company's Log has the activity events about it");
 
   const billsOff = notableOf(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bills'], roles: {} }))).map((x) => x.collection);
-  check(!billsOff.includes('bills') && !billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "with Bills off, notes can't be linked to bills or bids (Bids needs Bills), and still can to jobs and invoices");
+  check(billsOff.includes('bills') && billsOff.includes('bids') && billsOff.includes('jobs') && billsOff.includes('invoices'), "legacy choices preserve links to bills and bids");
   check(notableOf(PLUGIN_BASES).length === NOTABLE.length, 'with every plugin on, the notable list is NOTABLE');
 }
 
@@ -1373,7 +1372,7 @@ check(
   check(JSON.stringify([...new Set(uses.map((u) => u.file.fileId))].sort()) === JSON.stringify([...new Set(inUse)].sort()), 'the files listed are exactly the files kept (filesInUse)');
 
   const bidsOff = usesFor(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })), d).map((u) => u.file.fileId).sort();
-  check(JSON.stringify(bidsOff) === JSON.stringify(['f-bill', 'f-signed']), "with Bids off, its packages' and bids' files aren't listed, and the bill's and signed copy still are");
+  check(JSON.stringify(bidsOff) === JSON.stringify(uses.map(u => u.file.fileId).sort()), 'legacy choices preserve bid files');
 }
 
 // ── Legacy Dropbox attachments remain readable in records ──
@@ -1475,10 +1474,8 @@ check(
   check(rows.some((h) => h.record_id === toldNote.id && h.context?.tool === 'add_note' && h.description === `Logged a call on ${jobName}`), `add_note's history row has the tool and "Logged a call on ${jobName}"`);
   check(rows.some((h) => h.record_id === 'jobs:j12' && h.context?.tool === 'update_about' && h.description === `Updated the About for ${jobName}`), "update_about's history row has the tool and its description");
 
-  // Notes off: none of the four tools
-  await call(c, 'set_plugin', { pluginId: 'buildtrack.notes', on: false, confirmed: true });
-  const offered = (await (await connect(st)).listTools()).tools.map((t) => t.name);
-  check(['brief', 'search_notes', 'add_note', 'update_about'].every((t) => names.includes(t) && !offered.includes(t)) && offered.includes('job_billing'), 'with Notes off, none of the four tools is offered');
+  check((await call(c, 'set_plugin', { pluginId: 'buildtrack.notes', on: false, confirmed: true })).error.includes('always on'),
+    'Notes is required by the platform');
 }
 
 // ── A document's log (recordSections): its notes without activity, and its bids' notes on a bid package ──
@@ -1519,17 +1516,17 @@ check(
     name: 'probe', title: 'Probe', description: '', input: z.object({ wait: z.number() }),
     run: async (_ctx, { wait }) => {
       await new Promise((r) => setTimeout(r, wait));
-      return { who: signedInAccount()?.name, bids: isOn('buildtrack.bids') };
+      return { who: signedInAccount()?.name, procurement: isOn('buildtrack.procurement') };
     },
   });
   const read = (r: Awaited<ReturnType<typeof runTool>>) => JSON.parse(text(r as { content?: unknown }));
   const keys = defineTool({ name: 'keys', title: 'Keys', description: '', input: z.object({ name: z.string() }), writes: true, run: (_ctx, args) => ({ keys: Object.keys(args) }) });
   check(read(await runTool(ctxFor(USER, []), keys, { name: 'x', reason: 'Because' })).keys.join() === 'name', 'a reason never reaches the tool');
   const [ann, dana] = await Promise.all([
-    runTool(ctxFor({ email: 'ann@example.com', name: 'Ann Lee' }, ['buildtrack.bids']), probe, { wait: 30 }),
+    runTool(ctxFor({ email: 'ann@example.com', name: 'Ann Lee' }, ['buildtrack.procurement']), probe, { wait: 30 }),
     runTool(ctxFor(USER, []), probe, { wait: 1 }),
   ]);
-  check(read(ann).who === 'Ann Lee' && read(ann).bids === false && read(dana).who === 'Dana Cole' && read(dana).bids === true, 'two requests at once: each sees its own person and plugins, even after an await');
+  check(read(ann).who === 'Ann Lee' && read(ann).procurement === false && read(dana).who === 'Dana Cole' && read(dana).procurement === true, 'two requests at once: each sees its own person and plugins, even after an await');
   check(signedInAccount() === null && isOn('buildtrack.bids') === false, 'nothing about a request is left behind after it');
 }
 
@@ -1736,14 +1733,11 @@ check(
   const sentList = await call(c, 'list_packages', { jobId: proposal.jobId, status: 'Sent' });
   check(sentList.data?.packages.some((p: { id: string; sent?: { at: string } }) => p.id === pkgId && !!p.sent?.at), 'list_packages filters Sent packages with sent details');
 
-  // With Documents on and Bids off, composing a bid package is refused
+  // A confirmed switch request cannot remove bid documents from a construction workspace.
   const bidPkg = (st.db as unknown as BidsDb).bidPackages[0];
-  await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true });
-  const noBidsClient = await connect(st);
-  const refusedBidAbout = await call(noBidsClient, 'compose', { for: { kind: 'bid-package', id: bidPkg.id } });
-  const refusedBidPart = await call(noBidsClient, 'compose', { jobId: bidPkg.jobId, parts: [{ document: { kind: 'bid-package', id: bidPkg.id } }] });
-  check(refusedBidAbout.error.includes('No feature') && refusedBidPart.error.includes('No feature'), 'with Documents on and Bids off, composing a bid package is refused');
-  await call(noBidsClient, 'set_plugin', { pluginId: 'buildtrack.bids', on: true, confirmed: true });
+  check((await call(c, 'set_plugin', { pluginId: 'buildtrack.bids', on: false, confirmed: true })).error.includes('always on'),
+    'confirmed requests cannot disable Bids');
+  check(!(await call(c, 'document_data', { jobId: bidPkg.jobId, document: bidPkg.id })).error, 'bid documents remain available');
 }
 
 // ── Vendor standing (Preferred / Do Not Use) ──────────────────────────────────────────────
@@ -1827,10 +1821,10 @@ check(
   let seen: string[] | null = null;
   const listening = await connect(st, { modern: true, bus, onToolsChanged: (n) => (seen = n) });
   await new Promise((r) => setTimeout(r, 200));
-  st.db = { ...st.db, plugins: { off: ['buildtrack.bids'], roles: {} } };
+  st.db = { ...st.db, plugins: { off: ['buildtrack.procurement'], roles: {} } };
   bus.publish({ kind: 'tools_list_changed' });
   for (let i = 0; i < 40 && !seen; i++) await new Promise((r) => setTimeout(r, 50));
-  check(seen !== null && !(seen as string[]).includes('award_bid') && (seen as string[]).includes('bills_owed'), 'a listening agent is told, and gets the new tool list');
+  check(seen !== null && !(seen as string[]).includes('list_selections') && (seen as string[]).includes('bills_owed'), 'a listening agent is told, and gets the new tool list');
   await listening.close();
 }
 

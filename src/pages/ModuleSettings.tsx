@@ -1,5 +1,6 @@
 import { Switch } from '@/components/ui/switch';
 import { useIsAdmin } from '../lib/useIsAdmin';
+import { constructionERP, inConstructionERP } from '../plugins/modules';
 import { activeOf } from '../plugins/activation';
 import { blockedBy, installedPlugins, isSwitchedOn, roleChoice, usePlugins, withPluginOn, withRoleChoice } from '../plugins/registry';
 import type { PluginChoices } from '../data';
@@ -11,6 +12,7 @@ export function ModuleSettings() {
   const { update } = useStore();
   const active = usePlugins();
   const installed = installedPlugins();
+  const features = Object.values(constructionERP.features).flat();
   const optional = installed.filter(p => !p.core).sort((a, b) => a.name.localeCompare(b.name));
 
   function apply(next: PluginChoices, question: string) {
@@ -24,7 +26,16 @@ export function ModuleSettings() {
 
   return (
     <>
-      <SettingsCard title="Modules & features" note={admin
+      <SettingsCard title={constructionERP.name} action={<span className="text-xs font-medium text-muted-foreground">Required</span>}
+        note="Jobs, contracts, billing and job costs work together. Use Navigation to choose what appears in your sidebar.">
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">View {features.length} included features</summary>
+          <ul className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+            {features.map(name => <li key={name}>{name}</li>)}
+          </ul>
+        </details>
+      </SettingsCard>
+      <SettingsCard title="Optional modules" note={admin
         ? 'Changes apply to the whole company. To customize only your sidebar, use Navigation.'
         : 'Only owners and admins can change which features are available to the company.'}>
         <ul className="divide-y">
@@ -51,9 +62,9 @@ export function ModuleSettings() {
           })}
         </ul>
       </SettingsCard>
-      <SettingsCard title="Always on" note="These modules are required by BuildTrack.">
+      <SettingsCard title="Platform" note="These shared features are always on.">
         <ul className="flex flex-wrap gap-2">
-          {installed.filter(p => p.core).map(p =>
+          {installed.filter(p => p.core && !inConstructionERP(p.id)).map(p =>
             <li key={p.id} className="rounded-md bg-muted px-2 py-1 text-sm">{p.name}</li>)}
         </ul>
       </SettingsCard>

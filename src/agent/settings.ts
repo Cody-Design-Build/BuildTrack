@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { PluginChoices } from '../data';
 import { planCostCodeSync } from '../core/money-in/cost-codes';
 import { activeOf, chosenFor, normalizeChoices } from '../plugins/activation';
+import { constructionERP, inConstructionERP } from '../plugins/modules';
 import { PLUGIN_BASES } from '../plugins/bases';
 import { THEME_PACKS } from '../theming/packs';
 import { STARTER_THEMES } from '../theming/starters';
@@ -30,6 +31,7 @@ function pluginStates(ctx: Pick<AgentContext, 'db'>) {
     id: p.id, name: p.name, description: p.description, on: on.has(p.id),
     switchedOn: p.core || !choices.off.includes(p.id),
     alwaysOn: !!p.core,
+    module: inConstructionERP(p.id) ? constructionERP.name : p.core ? 'Platform' : p.name,
     needs: p.requires ?? [],
     role: p.role ? { id: p.role.id, label: p.role.label, chosen: chosenFor(p.role.id, PLUGIN_BASES, choices)?.id === p.id } : undefined,
   }));
@@ -103,7 +105,7 @@ export function settingsTools(): AgentTool[] {
     defineTool({
       name: 'set_plugin',
       title: 'Turn a plugin on or off',
-      description: "Turns a plugin (feature) on or off for the whole company. Turning one off hides it everywhere, including other plugins that need it; its records are kept and come back when it's turned on again.",
+      description: "Turns an optional module on or off for the whole company. Turning one off hides it everywhere, including other plugins that need it; its records are kept and come back when it's turned on again.",
       input: z.object({ pluginId: z.string(), on: z.boolean() }),
       writes: true,
       confirm: (ctx, { pluginId, on }) => {
@@ -116,6 +118,8 @@ export function settingsTools(): AgentTool[] {
         return `Turn ${p.name} off for everyone in the company?${also.length ? ` ${also.join(', ')} will stop working too, because they need it.` : ''} Its records are kept.`;
       },
       run: async (ctx, { pluginId, on }) => {
+        const p = plugin(pluginId);
+        if (p.core) throw new Error(`${p.name} is always on.`);
         const choices = normalizeChoices(ctx.db.plugins);
         const off = on ? choices.off.filter((x) => x !== pluginId) : [...new Set([...choices.off, pluginId])];
         if (off.length !== choices.off.length) await ctx.save({ ...ctx.db, plugins: { ...choices, off } });
