@@ -234,6 +234,14 @@ try {
   await switcher.click();
   await menu.getByText('Private chat').click();
   assert.equal(await composer.inputValue(),'Unsent draft');
+  const quickNew=page.locator('section:has(textarea[aria-label="Message"]) button[title="New session"]');
+  await quickNew.click();
+  assert.equal(await menu.count(),0);
+  assert.equal(await composer.inputValue(),'');
+  assert.ok(await quickNew.isDisabled());
+  await switcher.click();
+  await menu.getByText('Private chat').click();
+  assert.equal(await composer.inputValue(),'Unsent draft');
   outages=3;
   const reconnect=page.getByText('Reconnecting…',{exact:true});
   await reconnect.waitFor();
