@@ -8,7 +8,7 @@ Use the buttons at the outer edges of the top bar to toggle navigation on the le
 
 ## Working in Agent chat
 
-Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
+Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Underlined record links in replies open in a new tab. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
 
 ## Working with Agent in Settings
 
