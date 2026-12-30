@@ -6,6 +6,24 @@ Agents use BuildTrack's own tools, which apply the same rules as the app. Drafts
 
 Anything that matters asks the person first (see [Confirmations](#confirmations)). Scripts, scheduled jobs and agents without an MCP connection use the same tools through the [command line](#command-line).
 
+## Delegating to BuildTrack Agent
+
+With a hosted workspace configured, external MCP clients use BuildTrack Agent by default. Describe the goal, relevant records and limits in plain language. The hosted agent selects company skills and tools. No local company skill installation is required.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `ask_agent` | `message` | Starts a read-only conversation |
+| `delegate_task` | `message` | Starts a conversation that requires review for edits |
+| `get_task_status` | `taskId` | Returns progress or the latest answer |
+| `reply_to_task` | `taskId`, `message` | Continues the conversation with its original permissions |
+| `cancel_task` | `taskId` | Stops work in progress. Completed changes remain in place |
+
+Save the returned `taskId` and session URL. Poll every few seconds while the state is `submitted` or `running`. For `awaiting_review`, show the person the link to review in BuildTrack within 90 seconds. Never click approval buttons for them. A `completed` response ends one turn and may ask for clarification. Check the answer for the actual outcome. A turn may also be `failed` or `stopped`. After a timeout check the session before submitting again.
+
+A task belongs to the company, member and OAuth client that submitted it. Clients using a shared gateway share its OAuth identity. Set the optional percent-encoded `X-BuildTrack-Label` header to identify the source in the session list. Labels are self-reported. Sending a follow-up from the web app takes over the conversation and ends external access to that task. Delegation excludes personal connections and page controls.
+
+The CLI, Pi and integrations that need the original record tools send `X-BuildTrack-Mode: direct` with each MCP request. Direct mode retains its own confirmation rules. This header selects a tool catalog and grants no extra permissions. Installations without a hosted workspace retain direct mode. Explicit `X-BuildTrack-Mode: agent` requires a configured workspace.
+
 ## Using Agent inside BuildTrack
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.

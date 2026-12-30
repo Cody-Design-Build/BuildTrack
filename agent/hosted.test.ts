@@ -159,6 +159,12 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
         req.end(method === "POST" ? JSON.stringify(body) : undefined);
       });
     }
+    assert.equal((await call("/api/delegate", "POST", bt, "", a)).status, 403);
+    assert.equal(
+      (await call("/api/delegate", "POST", "", "", "invalid")).status,
+      403,
+    );
+    assert.equal((await call("/api/delegate", "POST", "", "", a)).status, 403);
     const handoff = "/auth/handoff";
     assert.equal((await call(handoff, "POST", ai, "", a)).status, 403);
     assert.equal((await call(handoff, "OPTIONS", bt)).status, 204);
@@ -179,6 +185,20 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
           "utf8",
         )
       ).includes("openai-codex"),
+    );
+    assert.equal(
+      (await call("/api/delegate", "POST", "", "", a, a, { tool: "approve" }))
+        .status,
+      400,
+    );
+    assert.equal(
+      (
+        await call("/api/delegate", "POST", "", "", a, a, {
+          tool: "get_task_status",
+          taskId: crypto.randomUUID(),
+        })
+      ).status,
+      404,
     );
     const inventory = await call("/api/admin/catalog", "GET", ai, sid);
     assert.equal(inventory.status, 200);

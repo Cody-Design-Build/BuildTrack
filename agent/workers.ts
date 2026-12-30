@@ -112,6 +112,7 @@ function launch(
     id: string,
     input: unknown,
     permission: import("./connections.ts").Permission,
+    delegatedSession?: string,
   ) => Promise<string>,
 ) {
   const home = join(root, "employees", id);
@@ -151,7 +152,13 @@ function launch(
   >();
   // A turn outlives the send request. Keep its permission in the supervisor,
   // scoped to this employee and the random grant, never in model arguments.
-  const turns = new Map<string, import("./connections.ts").Permission>();
+  const turns = new Map<
+    string,
+    {
+      permission: import("./connections.ts").Permission;
+      delegatedSession?: string;
+    }
+  >();
   const gate = createServer(async (req, res) => {
     // Durable tool calls outlive the HTTP grant. This socket belongs to one employee.
     if (
@@ -177,7 +184,12 @@ function launch(
           if (body.length > 20000) throw Error();
         }
         const { turn, ...input } = JSON.parse(body);
-        res.end(await connected(id, input, turns.get(turn) ?? "read-only"));
+        const grant = turns.get(turn);
+        if (!grant || (grant.delegatedSession && input.source !== "buildtrack"))
+          throw Error("Unavailable turn");
+        res.end(
+          await connected(id, input, grant.permission, grant.delegatedSession),
+        );
       } catch {
         res.writeHead(403).end();
       }
@@ -270,6 +282,7 @@ function launch(
       body: Buffer,
       authorized: () => boolean,
       deferDirectory = false,
+      delegatedSession?: string,
     ) {
       await ready;
       if (!authorized()) throw Error("Expired");
@@ -293,10 +306,11 @@ function launch(
       const grant = crypto.randomUUID();
       if (path === "/api/send" && method === "POST" && connected) {
         const mode = JSON.parse(body.toString()).permission;
-        turns.set(
-          grant,
-          mode === "automatic" || mode === "read-only" ? mode : "ask",
-        );
+        turns.set(grant, {
+          permission:
+            mode === "automatic" || mode === "read-only" ? mode : "ask",
+          delegatedSession,
+        });
         setTimeout(() => turns.delete(grant), 30 * 60_000).unref();
       }
       let revoked = false;
@@ -373,6 +387,7 @@ export function workers(
     id: string,
     input: unknown,
     permission: import("./connections.ts").Permission,
+    delegatedSession?: string,
   ) => Promise<string>,
 ) {
   const pool = new Map<string, ReturnType<typeof launch>>();

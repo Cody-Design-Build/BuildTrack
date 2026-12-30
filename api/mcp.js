@@ -8,6 +8,7 @@ import { handleAgentRequest, ownOrigin } from './_agent.mjs';
 const env = {
   supabaseUrl: process.env.VITE_SUPABASE_URL,
   supabaseKey: process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  workspaceUrl: process.env.VITE_WORKSPACE_URL,
   appUrl: ownOrigin(process.env),
 };
 

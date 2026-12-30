@@ -5,6 +5,7 @@ import type { Receipt } from './AgentContext';
 
 export type Session = {
   proposal?:Recipe; workflowRun?:{title:string;revision:number;outcome:string;started:number};
+  external?:string;
   unread?:boolean;
   id: string; title: string; running: boolean; error?: string;
   messages: {skill?:string;pageLabel?:string; role: string; text: string; files?: Receipt[]}[];
@@ -38,7 +39,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
   useEffect(()=>{ if (!picker) setSettled(currentSettled); },[selected,currentSettled,picker]);
   const query = search.trim().toLowerCase();
   const visible = sessions.filter(s => (collapsed || !!s.settled===settled) &&
-    (collapsed || [s.title,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query)))
+    (collapsed || [s.title,s.external,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query)))
     .sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
   const groups = new Map<string,Session[]>();
   for (const session of visible) {
@@ -84,6 +85,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
                 <Icon className={'size-4 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
                 {!collapsed && <>
                   <span className="min-w-0 flex-1">
+                    {s.external && <span className="block truncate text-xs text-muted-foreground">MCP · {s.external}</span>}
                     <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
                     {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>

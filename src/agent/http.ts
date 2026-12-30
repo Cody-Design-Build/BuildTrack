@@ -1,3 +1,5 @@
+import { delegationServer } from './delegation';
+import { workspaceOrigin } from '../companyLogin';
 import { storageChanges } from '../link-storage';
 import { removeDeletedLinks } from '../relations';
 import type { Db as WorkspaceDb } from '../data';
@@ -208,6 +210,16 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
   const requestedCompany = request.headers.get('x-buildtrack-company');
   if (requestedCompany !== null && requestedCompany !== company.id)
     return json(403, { error: 'insufficient_scope', error_description: 'The requested company is unavailable.' });
+
+  const mode = request.headers.get('x-buildtrack-mode');
+  if (mode && mode !== 'direct' && mode !== 'agent') return json(400, { error: 'invalid_mode' });
+  if (mode === 'agent' || (env.workspaceUrl && mode !== 'direct')) {
+    const origin = workspaceOrigin(env.workspaceUrl);
+    if (!origin) return json(503, { error: 'workspace_not_configured' });
+    const label = clientSays(request.headers).label;
+    return createMcpHandler(() => delegationServer({ origin, token, company: company.id, label }), {})
+      .fetch(request, { authInfo: { token, clientId: String(claims.client_id ?? 'buildtrack'), scopes: [], expiresAt: Number(claims.exp) || undefined } });
+  }
 
   let ctx: AgentContext;
   try {

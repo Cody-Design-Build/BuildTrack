@@ -15,6 +15,7 @@ export interface AgentEnv {
   supabaseUrl?: string;
   supabaseKey?: string; // the publishable key: safe anywhere, the access rules protect the data
   /** This deployment's own address (ownOrigin() in ./http.ts), where the person's token may be sent. Never taken from a request. */
+  workspaceUrl?: string;
   appUrl?: string;
 }
 

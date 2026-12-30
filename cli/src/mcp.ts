@@ -37,6 +37,7 @@ export async function connect(c: Credentials, o: ConnectOptions): Promise<Connec
   const fetchAs: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set('authorization', `Bearer ${c.accessToken}`);
+    headers.set('x-buildtrack-mode', 'direct');
     if (o.label) headers.set('x-buildtrack-label', encodeURIComponent(o.label));
     if (o.yes) headers.set('x-buildtrack-confirm', 'flag');
     const res = await fetch(input, { ...init, headers });

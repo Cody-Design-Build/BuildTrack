@@ -106,3 +106,27 @@ test("catalog access requires a fresh enabled admin or owner in this company", a
   enabled = false;
   assert.equal(await auth.canManageCatalog(sid), false);
 });
+
+test("OAuth clients can delegate but cannot obtain a browser approval session", async () => {
+  const token =
+    "header." +
+    Buffer.from(JSON.stringify({ sub: id, client_id: "shop" })).toString(
+      "base64url",
+    ) +
+    ".signature";
+  const auth = identities(
+    { company, url: "https://test.invalid", key: "public" },
+    async (input) =>
+      Response.json(
+        String(input).endsWith("/user")
+          ? { id, email: "test@example.org", email_confirmed_at: "today" }
+          : [{ user_id: id, company_id: company }],
+      ),
+  );
+  assert.equal(await auth.open(token, company), undefined);
+  const sid = await auth.open(token, company, true);
+  assert.ok(sid);
+  assert.equal(auth.current(sid)?.client, "shop");
+  assert.equal(await auth.open(token, company, true), sid);
+  assert.equal(await auth.open(token, company), undefined);
+});

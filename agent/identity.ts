@@ -5,6 +5,8 @@ type Session = {
   id: string;
   email: string;
   token: string;
+  delegated: boolean;
+  client: string;
   until: number;
   checked: number;
 };
@@ -39,7 +41,12 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     return response.json();
   }
   async function allowed(s: Session) {
-    const rows = await api(s.token, "/rest/v1/rpc/workspace_access");
+    const rows = await api(
+      s.token,
+      s.delegated && s.client !== "BuildTrack"
+        ? "/rest/v1/rpc/agent_delegation_access"
+        : "/rest/v1/rpc/workspace_access",
+    );
     return (
       Array.isArray(rows) &&
       rows.some((r) => r.user_id === s.id && r.company_id === config.company)
@@ -66,8 +73,13 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     for (const [sid, s] of sessions) if (s.id === id && current(sid)) return s;
   }
   return {
-    async open(token: string, company: string) {
+    async open(token: string, company: string, delegated = false) {
       if (!token || company !== config.company) return;
+      if (delegated) {
+        for (const [sid, s] of sessions)
+          if (s.delegated && s.token === token && (await verify(sid, true)))
+            return sid;
+      }
       const u = await api(token, "/auth/v1/user", "GET");
       if (
         !u?.email_confirmed_at ||
@@ -75,11 +87,28 @@ export function identities(config: Config, send: typeof fetch = fetch) {
         !uuid.test(u.id)
       )
         return;
+      // Supabase verified the bearer above. An OAuth client may submit work
+      // but must never exchange its token for a browser approval cookie.
+      let client = "BuildTrack";
+      let until = Date.now() + 3600000;
+      if (token.includes(".")) {
+        const claims = JSON.parse(
+          Buffer.from(token.split(".")[1], "base64url").toString(),
+        );
+        if (claims.sub !== u.id || (!delegated && claims.client_id)) return;
+        if (typeof claims.client_id === "string" && claims.client_id)
+          client = claims.client_id;
+        if (typeof claims.exp === "number")
+          until = Math.min(until, claims.exp * 1000);
+        if (until <= Date.now()) return;
+      }
       const session: Session = {
+        client,
+        delegated,
         id: u.id,
         email: u.email,
         token,
-        until: Date.now() + 3600000,
+        until,
         checked: Date.now(),
       };
       if (!(await allowed(session))) return;
@@ -113,9 +142,14 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     verify,
     logout: (sid: string) => sessions.delete(sid),
     active: (id: string) => !!lookup(id),
-    async credential(id: string) {
-      const s = lookup(id);
-      if (!s || !(await allowed(s)) || !lookup(id))
+    async credential(id: string, sid?: string) {
+      const s = sid ? current(sid) : lookup(id);
+      if (
+        !s ||
+        s.id !== id ||
+        !(await allowed(s)) ||
+        (sid ? current(sid) !== s : !lookup(id))
+      )
         throw Error("Access unavailable");
       return { token: s.token, email: s.email, company: config.company };
     },

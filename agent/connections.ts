@@ -128,6 +128,8 @@ export async function workspaceAction(
       const { token, company } = await credential(id);
       request.headers.set("Authorization", "Bearer " + token);
       request.headers.set("x-buildtrack-company", company);
+      if (endpoint.pathname === "/mcp")
+        request.headers.set("x-buildtrack-mode", "direct");
       return fetch(request, {
         redirect: "error",
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(40000)]),

@@ -1,3 +1,4 @@
+import { delegations } from "./delegation.ts";
 import { approvals } from "./actions.ts";
 import { workspaceAction } from "./connections.ts";
 import { httpsOrigin } from "./installation.ts";
@@ -68,11 +69,11 @@ const pool = cloud
         return cloud.active(id);
       },
       library!.snapshot,
-      (id, input, permission) =>
+      (id, input, permission, delegatedSession) =>
         workspaceAction(
           appOrigin,
           id,
-          cloud.credential,
+          (employee) => cloud.credential(employee,delegatedSession),
           input,
           reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
@@ -96,6 +97,9 @@ const appOrigin = hosted ? httpsOrigin(process.env.BUILDTRACK_APP_ORIGIN) : "";
 const workspace = hosted
   ? httpsOrigin(process.env.BUILDTRACK_AGENT_ORIGIN)
   : "";
+const tasks = cloud
+  ? delegations(root, process.env.BUILDTRACK_COMPANY_ID!, appOrigin)
+  : null;
 const assets = new Map([
   ["/login", "login.html"],
   ["/login.js", "login.js"],
@@ -118,17 +122,19 @@ async function payload(req: IncomingMessage) {
     throw new Invalid();
   const path = req.url?.replace(/^\/native\//, "/");
   const limit =
-    path === "/api/send"
-      ? 17 * 1024 * 1024
-      : [
-            "/api/admin/drafts",
-            "/api/admin/drafts/stage",
-            "/api/workflows",
-            "/api/reviews",
-            "/api/copies",
-          ].includes(path ?? "")
-        ? 400000
-        : 8192;
+    path === "/api/delegate"
+      ? 200000
+      : path === "/api/send"
+        ? 17 * 1024 * 1024
+        : [
+              "/api/admin/drafts",
+              "/api/admin/drafts/stage",
+              "/api/workflows",
+              "/api/reviews",
+              "/api/copies",
+            ].includes(path ?? "")
+          ? 400000
+          : 8192;
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) {
@@ -165,6 +171,68 @@ const server = createServer(async (req, res) => {
       req.headers["x-forwarded-proto"] !== "https"
     )
       return fail(403, "Invalid host");
+    if (tasks && req.url === "/api/delegate") {
+      if (req.method !== "POST" || req.headers.origin || req.headers.cookie)
+        return fail(403, "Bearer access only");
+      const bearer = req.headers.authorization?.match(/^Bearer ([^ ]+)$/)?.[1];
+      if (!bearer) return fail(401, "Sign in to BuildTrack");
+      try {
+        const input = JSON.parse((await payload(req)).toString());
+        if (!input || typeof input !== "object")
+          return fail(400, "Invalid task");
+        const sid = await cloud.open(
+          bearer,
+          String(req.headers["x-buildtrack-company"] ?? ""),
+          true,
+        );
+        const user = sid && cloud.current(sid);
+        if (!sid || !user || !devices.connected(user.id))
+          return fail(403, "Workspace unavailable");
+        const valid = () =>
+          !res.destroyed && cloud.current(sid)?.id === user.id;
+        const forward = async (
+          route: string,
+          workspaceId = "",
+          data?: object,
+        ) => {
+          const reply = await pool
+            .get(user.id)
+            .forward(
+              route,
+              data ? "POST" : "GET",
+              workspaceId,
+              Buffer.from(data ? JSON.stringify(data) : ""),
+              valid,
+              false,
+              sid,
+            );
+          if (!valid() || reply.status !== 200)
+            throw Error("Worker unavailable");
+          return JSON.parse(reply.bytes.toString());
+        };
+        const result = await tasks.run(
+          {
+            user: user.id,
+            client: user.client,
+            activity: () => forward("/api/activity"),
+            post: forward,
+            reviewing: (id) =>
+              reviews.list(user.id).some((r) => r.conversation === id),
+            stopReview: (id) => reviews.cancel(user.id, id),
+          },
+          input,
+        );
+        if (!valid()) return fail(401, "Sign in to continue");
+        res
+          .writeHead(result.status)
+          .end(JSON.stringify("body" in result ? result.body : {}));
+      } catch (error) {
+        if (error instanceof Invalid || error instanceof SyntaxError)
+          return fail(400, "Invalid task");
+        fail(503, "Workspace unavailable");
+      }
+      return;
+    }
     if (native) {
       if (req.headers.origin !== appOrigin) return fail(403, "Invalid origin");
       const methods = draftMatch
@@ -266,7 +334,7 @@ const server = createServer(async (req, res) => {
         logout(sid);
         return fail(403, "Account changed");
       }
-      if (native && typeof employee === "string") reviews.cancel(employee);
+      // Opening an approval link must preserve the pending review.
       logout(token);
       set(sid);
       res.writeHead(204).end();
@@ -279,6 +347,8 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "POST" && path === "/auth/logout") {
       await payload(req);
+      const leaving = current(token);
+      if (leaving) reviews.cancel(leaving.id);
       logout(token);
       set("");
       res.end("{}");
@@ -689,19 +759,21 @@ const server = createServer(async (req, res) => {
         : native && path === "/api"
           ? "/api/activity"
           : path;
-    if (!(
-      (req.method === "GET" &&
-        (workerPath === "/api" || workerPath === "/api/activity")) ||
-      (req.method === "POST" &&
-        [
-          "/api/workflows",
-          "/api/send",
-          "/api/stop",
-          "/api/update",
-          "/api/file",
-          "/api/brief",
-        ].includes(path))
-    ))
+    if (
+      !(
+        (req.method === "GET" &&
+          (workerPath === "/api" || workerPath === "/api/activity")) ||
+        (req.method === "POST" &&
+          [
+            "/api/workflows",
+            "/api/send",
+            "/api/stop",
+            "/api/update",
+            "/api/file",
+            "/api/brief",
+          ].includes(path))
+      )
+    )
       return fail(404, "Not found");
     const valid = () => !res.destroyed && current(token)?.id === user.id;
     const body = await payload(req);
@@ -747,7 +819,7 @@ const server = createServer(async (req, res) => {
     if (native && path === "/api" && result.status === 200) {
       res.end(
         JSON.stringify({
-          ...JSON.parse(result.bytes.toString()),
+          ...tasks!.annotate(user.id, JSON.parse(result.bytes.toString())),
           actions: reviews.list(user.id),
         }),
       );
@@ -770,6 +842,7 @@ function shutdown() {
   server.close(async () => {
     await pool.close();
     clearInterval(tick);
+    tasks?.close();
     drafts?.close();
     accounts?.close();
     lock.close();

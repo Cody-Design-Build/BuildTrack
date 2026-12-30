@@ -28,6 +28,8 @@ export function employeeRecords(
         if (new URL(request.url).origin !== endpoint.origin) throw Error();
         request.headers.set("authorization", "Bearer " + token);
         request.headers.set("x-buildtrack-company", company);
+        if (endpoint.pathname === "/mcp")
+          request.headers.set("x-buildtrack-mode", "direct");
         return fetch(request, {
           redirect: "error",
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(20000)]),

@@ -55,7 +55,7 @@ export default function AgentConsent() {
                   </div>
                 </div>
                 <p className="text-sm">
-                  wants to use BuildTrack as <b>{details.user.email}</b>. It will be able to read and change your company's jobs, contacts, budgets, bids, invoices, bills, procurement and settings, as you, with the same access you have. It asks you before anything that matters, like sending, approving, paying or inviting.
+                  wants to use BuildTrack as <b>{details.user.email}</b>. It will be able to read and change your company's jobs, contacts, budgets, bids, invoices, bills, procurement and settings, as you, with the same access you have. It can also start conversations in your enabled BuildTrack Agent workspace using your connected model. Delegated edits require your review in BuildTrack. Direct tools have separate confirmation rules.
                 </p>
                 <p className="text-xs text-muted-foreground">Only approve agents you started connecting yourself. You can disconnect it any time in Settings → Agents.</p>
                 <div className="flex justify-end gap-2">
