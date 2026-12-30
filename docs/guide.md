@@ -8,6 +8,12 @@ The rules behind each part of the app, in more detail than the [README](../READM
 
 People are standalone records that can belong to several accounts (households, companies, vendors…), and both people and accounts are linked to jobs with a role such as Customer, Architect or Subcontractor.
 
+## Personal connections
+
+Open **Settings → Connections** in your shared workspace. Choose **Connect** beside an enabled provider, authorize your own account and return to the same tab. For Gmail, check the mailbox shown before asking the Agent to search it. Each person signs in separately.
+
+**Pause** suspends access until you resume. **Disconnect** removes the saved credentials from BuildTrack. Revoke consent at the provider to remove its grant too. Neither action removes results already in a conversation. If the page or provider is missing, ask an administrator to check [installation and access](gmail.md#verify-and-troubleshoot).
+
 ## Budgets
 
 A job has no single budget table. Instead, each **proposal** or **change order** is its own budget with its own line items and its own document. A job can have several (e.g. two alternate proposals and three change orders), and the job's contract is the sum of the approved ones.

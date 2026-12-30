@@ -93,6 +93,10 @@ In Supabase **Authentication → URL Configuration**, set the Site URL to `https
 
 Continue with [step 6](self-hosting.md#6-first-sign-in). Sign in, refresh a nested job URL, test a share link and download a PDF. If Chromium fails to launch, check the service logs and [PDF setup](self-hosting.md#pdfs). You can set `CHROME_PATH` in the environment file and restart the service.
 
+## Optional personal connections
+
+The configuration above sends all API traffic to the Node adapter. For [Gmail and other personal connections](gmail.md#route-requests), give the connector service its own routes before the general API handler. Keep the connector port private.
+
 ## Update an installation
 
 This example uses manual releases. A GitHub push alone leaves the server unchanged. Schedule downtime for this in-place update. Back up the database and files first, review migrations and record the old commit with `git rev-parse HEAD`.

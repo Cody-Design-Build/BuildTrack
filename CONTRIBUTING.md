@@ -6,6 +6,17 @@ Keep actual names, account identifiers, local paths, pricing, attachments and ac
 
 The web app and Agent have separate dependency locks. CI builds and tests the software without deploying it. Deployment and rollback procedures belong to the installation operator.
 
+## Document features as you build them
+
+Contributors and coding agents should update public docs in the same change as the feature. Start from a clean clone and assume the reader has no access to the original installation. Keep each procedure in one place and link to it.
+
+- **Using the feature.** Update the [user guide](docs/guide.md) or relevant feature README. Explain where to find it, who can use it, what happens by default and what success looks like.
+- **Installing it.** Link new optional services from the [README](README.md) and [self-hosting guide](docs/self-hosting.md). Cover dependencies, provider registration, callbacks, permissions, migrations, storage and service startup where applicable. Distinguish browser build flags from server settings. Use placeholders and show where secrets belong.
+- **Running it.** Describe differences between a Linux VPS and a Mac mini when they matter. Label unsupported or untested paths. Include a safe check, likely failure symptoms and recovery or rollback steps. Update example configuration when settings change.
+- **Checking it.** Try the documented steps with sample data, check links and state what still needs live verification. If behavior and setup are unchanged, explain why docs were unnecessary in the handoff.
+
+See [Gmail setup](docs/gmail.md) for an example.
+
 ## Engineering workflow
 
 Use a separate Git worktree and branch for each task. From the main checkout, run `git fetch origin` and `git worktree add -b <branch> ../BuildTrack-<task> origin/main`. Work and test there. Install with `npm ci` at the root and `npm ci --prefix agent` when working on the Agent. Keep unrelated edits out of the branch. Remove the worktree once the work is merged and the tree is clean.

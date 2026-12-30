@@ -41,6 +41,8 @@ Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections. Conn
 
 The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. Set BUILDTRACK_CONNECTIONS=1 on the hosted Agent and VITE_CONNECTIONS=1 when building the app. Agent uses /api/connections/reads for approved reads and requires a separate review for each call through /api/connections/mcp. My connections in chat uses the same personal sign-in and disconnect controls as Settings. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. The public BuildTrack /mcp endpoint does not inherit these connections.
 
+For a complete Gmail example including the proxy and service configuration, follow [Connect Gmail on a self-hosted installation](../docs/gmail.md).
+
 ### Provider setup
 
 Owners and admins with workspace access manage role defaults and member overrides in Settings → Connections. Changes atomically replace the private settings.json file. Keep this file writable only by the service user. Configure the providers before granting access. Each member can connect one account per provider. Pause blocks tool use without deleting credentials. Removing an admin grant blocks access but preserves the connection so its owner can still disconnect.
