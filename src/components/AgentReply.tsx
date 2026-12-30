@@ -1,4 +1,3 @@
-import { ArrowUpRight } from 'lucide-react';
 import { memo } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -24,8 +23,8 @@ export const AgentReply = memo(function AgentReply({ text }: { text: string }) {
         if (!href) return children;
         const record = /^\/(jobs|contacts|projects|invoices|budgets)\/|^\/tasks\?id=/.test(href);
         return <a href={href} target="_blank" rel="noopener noreferrer"
-          className={record ? 'inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-2 py-1 font-medium text-primary hover:bg-muted' : 'font-medium underline underline-offset-2 hover:text-primary'}>
-          {children}{record && <ArrowUpRight className="size-3 shrink-0" aria-hidden/>}
+          className={record ? 'font-medium text-primary underline underline-offset-2' : 'font-medium underline underline-offset-2 hover:text-primary'}>
+          {children}
         </a>;
       },
       table: ({children}) => <div className="overflow-x-auto rounded-md border">
