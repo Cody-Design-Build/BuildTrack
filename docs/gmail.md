@@ -97,8 +97,8 @@ Validate and reload Caddy as shown in the [VPS guide](vps.md#serve-the-app-over-
 ## Verify and troubleshoot
 
 1. Run `curl -sS -D - -o /dev/null 'https://app.yourcompany.com/api/connections/gmail/callback?state=probe'`. Expect HTTP 303 to your app's Settings page. This checks routing only. HTML with status 200 usually means the browser fallback caught the request.
-2. Sign in as an eligible owner. Open **Settings → Connections → Connect** beside Gmail. Choose a test mailbox and return in the same tab. Verify the displayed address. For a redirect mismatch, compare the exact scheme, hostname, path and trailing slash with the Google client.
+2. Sign in as an eligible owner. Open **Settings → Connections → My Connections → Connect** beside Gmail. Choose a test mailbox and return in the same tab. Verify the displayed address. For a redirect mismatch, compare the exact scheme, hostname, path and trailing slash with the Google client.
 3. Ask the Agent to find a known sample message by subject and read it. If the page is missing, check the web build flag. If listing connections fails, check the Supabase routes, company UUID and workspace access. If chat lacks the tools, check the Agent flag and restart.
-4. In **Connector access**, enable another role or member. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
+4. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
 
 To disable access, remove the grants and check individual overrides. Disconnect removes local credentials. Revoke Google consent separately if required. To roll back the service, restore the previous build and matching configuration, retaining the original encryption key. See the [connector reference](../connectors/README.md) for other providers.
