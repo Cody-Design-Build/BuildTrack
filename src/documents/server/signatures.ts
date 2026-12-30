@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { json, loadCompany, type SignedIn } from '../../agent/signin';
+import type { Budget } from '../../core/money-in/types';
 import type { StoredFile } from '../../data';
 
 export async function signatureWork(auth: SignedIn, input: unknown, render: (id: string, kind: string) => Promise<Response>,
@@ -14,12 +15,8 @@ export async function signatureWork(auth: SignedIn, input: unknown, render: (id:
   const { db } = await loadCompany(sb, company.id);
   const b = db.budgets.find(x => x.id === id);
   if (!b || b.status !== 'Sent' || b.signedCopy) return error('Use a sent, unsigned proposal or change order.');
-  const prior = b.signatureRequest;
-  const headers = new Headers({ Authorization: 'Bearer ' + SIGN_API_KEY });
-  const root = new URL('/api/v1/envelopes', process.env.SIGN_LOCAL_BRIDGE === '1' ? 'http://127.0.0.1:3815' : SIGN_ORIGIN).href;
-  const key = createHash('sha256').update(JSON.stringify([company.id, b.id, b.statusDates?.Sent])).digest('hex');
-  let response: Response;
-  if (action === 'prepare' && !prior && typeof email === 'string' && typeof name === 'string') {
+  return exchangeSignature(company.id, b, action, save, async (headers, root, key) => {
+    if (typeof email !== 'string' || typeof name !== 'string') return error('Check the signer.');
     const result = await render(b.id, b.kind === 'Proposal' ? 'proposal' : 'change-order');
     if (!result.ok) return result;
     const { fileId, warnings } = await result.json();
@@ -37,7 +34,27 @@ export async function signatureWork(auth: SignedIn, input: unknown, render: (id:
       metadata: { buildtrack: key }, signers: [{ ref: 'customer', name, email }],
       fields: [{ signer: 'customer', type: 'signature', page: doc.getPageCount(), x: .09, y: .30, width: .5, height: .1 }] }));
     headers.set('Idempotency-Key', key);
-    response = await fetch(root, { method: 'POST', headers, body: form, redirect: 'error' });
+    const created = await fetch(root, { method: 'POST', headers, body: form, redirect: 'error' });
+    return created.ok ? created : error('Check the request in the signing service before retrying.');
+  });
+}
+
+type Save = (bytes: Uint8Array, name: string) => Promise<{ fileId: string } | Response>;
+
+export async function exchangeSignature(companyId: string, b: Budget, action: unknown, save: Save,
+  prepare?: (headers: Headers, root: string, key: string) => Promise<Response>) {
+  const { SIGN_ORIGIN, SIGN_API_KEY, SIGN_COMPANY_ID } = process.env;
+  const error = (message: string) => json(400, { error_description: message });
+  if (!SIGN_API_KEY || !SIGN_ORIGIN?.startsWith('https://') || companyId !== SIGN_COMPANY_ID ||
+      b.status !== 'Sent' || b.signedCopy) return error('Signing is unavailable.');
+  const prior = b.signatureRequest;
+  const headers = new Headers({ Authorization: 'Bearer ' + SIGN_API_KEY });
+  const root = new URL('/api/v1/envelopes', process.env.SIGN_LOCAL_BRIDGE === '1' ? 'http://127.0.0.1:3815' : SIGN_ORIGIN).href;
+  const key = createHash('sha256').update(JSON.stringify([companyId, b.id, b.statusDates?.Sent])).digest('hex');
+  let response: Response;
+  if (action === 'prepare' && !prior && prepare) {
+    response = await prepare(headers, root, key);
+    if (!response.ok) return response;
   } else if (action === 'refresh' && prior && /^[a-f0-9-]{36}$/.test(prior.id)) {
     response = await fetch(root + '/' + prior.id, { headers, redirect: 'error' });
   } else return error('Reload the document and try again.');

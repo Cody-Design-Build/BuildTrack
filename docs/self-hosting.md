@@ -102,3 +102,23 @@ How sign-in, invites and email fit together, and what to check when a code doesn
 For optional employee workspaces, see the [Agent service](../agent/README.md).
 
 See [review links and optional SignuDoc setup](guide.md#review-links-and-signudoc-signatures) for packet sharing, server configuration and testing.
+
+## Automatic signature import
+
+After configuring [SignuDoc](guide.md#review-links-and-signudoc-signatures), you can run a separate server task to refresh pending requests even when nobody has BuildTrack open. It checks sent proposals and change orders with linked draft or sent envelopes. It verifies the envelope against the company, document and sent timestamp, then attaches the signed PDF and certificate together. The status stays **Sent** until a team member reviews and approves it. Copies made directly in SignuDoc have no new BuildTrack link.
+
+From a clean checkout with Node 22 and `npm ci`, run `node scripts/build-signature-sync.mjs`. Keep the generated module with its installed dependencies. Rebuild it after upgrades. Give only the worker the following environment in a private, server-side secret store.
+
+```dotenv
+SIGN_COMPANY_ID=<company-id>
+SIGN_ORIGIN=https://sign.example.org
+SIGN_API_KEY=<SignuDoc-key-with-document-download-access>
+SIGN_SYNC_URL=https://supabase.example.org
+SIGN_SYNC_SERVICE_KEY=<Supabase-service-role-key>
+```
+
+The Supabase service role bypasses row security. Keep this key out of the web app, client builds, command lines and logs. Use a trusted Supabase endpoint and restrict worker access to administrators. No schema change or webhook is required.
+
+On Linux, run `node node_modules/.cache/buildtrack/sync-signatures.mjs` from the checkout with a systemd oneshot service and a timer using `OnBootSec=1min` and `OnUnitInactiveSec=1min`. On macOS a launchd job with StartInterval 60 is an untested alternative. Run one instance per company. Stop the timer to disable automation. Manual refresh still works.
+
+First run `node scripts/agent-test.mjs scripts/signature-sync.test.ts` with simulated responses. Then send yourself a nonbinding sample through BuildTrack, close the app, sign it and check the worker log for an import before opening the proposal. Verify both files under **Signed — awaiting review**. Zero checked means no eligible records were found. For failures check the company ID, signing key, storage permissions and network access. Incomplete downloads and concurrent changes are retried if still eligible on the next pass.
