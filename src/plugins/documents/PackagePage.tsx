@@ -42,7 +42,7 @@ import {
 } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
-import { Breadcrumb, RecordReturn, useBack, useJobRecordCrumb } from '../../navigation';
+import { Breadcrumb, RecordReturn, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
 import { useLinkedSource } from '../../components/Attachments';
@@ -207,12 +207,9 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const toggleRecipient = (partyId: string, on: boolean) =>
     update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
   const crumbItems = useJobRecordCrumb(pkg.jobId, pkg.name);
-  const documents = job
-    ? { to: jobHref(job.id, 'documents'), label: 'Job documents' }
+  const parent = job
+    ? { to: jobHref(job.id, 'packets'), label: 'Job packets' }
     : { to: '/documents?view=packets', label: 'Documents · Packets' };
-  const previous = useBack(documents);
-  const fromBilling = job && previous.to.split('?')[0] === jobHref(job.id, 'billing');
-  const parent = fromBilling ? { to: jobHref(job.id, 'billing'), label: 'Job billing' } : documents;
   const sendWhy = missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
   const markSent = async () => {
     if (sendWhy || !bundle) return;
@@ -239,7 +236,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const discard = () => {
     if (!confirm(`Delete ${pkg.name} and its ${parts.length} parts?`)) return;
     update((d) => deletePackage(d, pkg.id));
-    navigate(job ? jobHref(job.id, 'documents') : '/documents?view=packets', { replace: true });
+    navigate(parent.to, { replace: true });
   };
   const resetToDocumentOnly = () => {
     if (!confirm("Remove the extra packet customizations and reset to just this document? The document itself won't be touched.")) return;
@@ -488,7 +485,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     <Page
       className="job-page"
       title={pkg.name}
-      context={job && <JobRecordHeader job={job} section={fromBilling ? 'billing' : 'documents'} record={pkg.name} />}
+      context={job && <JobRecordHeader job={job} section="packets" record={pkg.name} />}
       crumb={job ? 'Packet' : <Breadcrumb items={crumbItems} />}
       actions={actions}
       record={{ collection: 'packages', id: pkg.id }}

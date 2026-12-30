@@ -101,13 +101,13 @@ export default function InvoiceDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${invoiceDisplayName(invoice)}? This draft will be removed.`)) return;
     update((d) => deleteInvoice(d, id));
-    nav(jobHref(invoice.jobId, 'billing'), { replace: true });
+    nav(jobHref(invoice.jobId, 'invoices'), { replace: true });
   };
 
   return (
     <DocPage
-      context={job && <JobRecordHeader job={job} section="billing" record={invoiceLabel(invoice)} />}
-      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(invoice.jobId, 'billing') }]} />}
+      context={job && <JobRecordHeader job={job} section="invoices" record={invoiceLabel(invoice)} />}
+      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Invoices', to: jobHref(invoice.jobId, 'invoices') }]} />}
       title={invoiceDisplayName(invoice)}
       docTitle={invoice.title.trim() ? `${invoice.title.trim()} (${invoice.number})` : invoiceLabel(invoice)}
       record={{ collection: 'invoices', id: invoice.id }}
@@ -131,7 +131,7 @@ export default function InvoiceDetail() {
             </span>
             <span className="text-sm">This invoice <b className="text-base tabular-nums">{fmt(t.amount)}</b></span>
       </>}
-      back={{ to: jobHref(invoice.jobId, 'billing'), label: 'Job billing' }}
+      back={{ to: jobHref(invoice.jobId, 'invoices'), label: 'Job invoices' }}
       status={
         <>
           {invoice.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">Invoice #{invoice.number}</span>}

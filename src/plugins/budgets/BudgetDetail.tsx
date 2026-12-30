@@ -123,6 +123,8 @@ export default function BudgetDetail() {
   const crumbItems = useJobRecordCrumb(budget?.jobId ?? '', budget ? budgetDisplayName(budget) : 'Budget');
   if (!budget) return <DocNotFound noun="Budget" list="/proposals" listLabel="proposals & change orders" />;
   const job = L.job.get(budget.jobId);
+  const section = budget.kind === 'Proposal' ? 'estimating' : 'change-orders';
+  const sectionLabel = budget.kind === 'Proposal' ? 'Proposals' : 'Change orders';
   const party = L.party.get(budget.partyId);
   const shareable = budget.status === 'Sent' || budget.status === 'Approved';
   const lines = db.budgetLines.filter((l) => l.budgetId === id);
@@ -172,12 +174,12 @@ export default function BudgetDetail() {
   const del = () => {
     if (!window.confirm(`Delete ${budgetDisplayName(budget)}? This draft and its lines will be removed.`)) return;
     update((d) => deleteBudget(d, id));
-    nav(jobHref(budget.jobId, 'billing'), { replace: true });
+    nav(jobHref(budget.jobId, section), { replace: true });
   };
   return (
     <DocPage
-      context={job && <JobRecordHeader job={job} section="billing" record={budgetLabel(budget)} />}
-      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: 'Billing', to: jobHref(budget.jobId, 'billing') }]} />}
+      context={job && <JobRecordHeader job={job} section={section} record={budgetLabel(budget)} />}
+      crumb={job ? null : <Breadcrumb items={[...crumbItems.slice(0, -1), { label: sectionLabel, to: jobHref(budget.jobId, section) }]} />}
       title={budgetDisplayName(budget)}
       docTitle={budget.title.trim() ? `${budget.title.trim()} (${budget.number})` : budgetLabel(budget)}
       record={{ collection: 'budgets', id: budget.id }}
@@ -221,7 +223,7 @@ export default function BudgetDetail() {
               <span className="mx-2">·</span>Margin <b className="text-foreground tabular-nums">{pct(t.margin)}</b>
             </span>
       </>}
-      back={{ to: jobHref(budget.jobId, 'billing'), label: 'Job billing' }}
+      back={{ to: jobHref(budget.jobId, section), label: `Job ${sectionLabel.toLowerCase()}` }}
       status={
         <>
           {budget.title.trim() && <span className="text-xs text-muted-foreground tabular-nums">{budget.kind} #{budget.number}</span>}

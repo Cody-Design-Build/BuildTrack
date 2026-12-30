@@ -60,7 +60,7 @@ function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void })
   );
 }
 
-export function JobTasks({ job }: { job: Job }) {
+export function JobTasks({ job, completed = false }: { job: Job; completed?: boolean }) {
   const { db } = useStoreOf<TasksDb>();
   const L = useLookups();
   const [addingProject, setAddingProject] = useState(false);
@@ -71,26 +71,28 @@ export function JobTasks({ job }: { job: Job }) {
   const projects = db.projects
     .filter((p) => p.jobId === job.id)
     .sort((a, b) => Number(isClosedProject(a.status)) - Number(isClosedProject(b.status)) || a.name.localeCompare(b.name));
-  const jobTasks = visibleTasks(db.tasks, me).filter((t) => t.jobId === job.id);
+  const jobTasks = visibleTasks(db.tasks, me).filter((t) => t.jobId === job.id && Boolean(t.done) === completed);
   const looseTasks = jobTasks
     .filter((t) => !t.projectId)
     .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999'));
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
+      {!completed && <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" onClick={() => setAddingTask({})}>
           <Plus /> Task
         </Button>
         <Button size="sm" variant="outline" onClick={() => setAddingProject(true)}>
           <Plus /> Project
         </Button>
-      </div>
+      </div>}
+      {completed && !jobTasks.length && <Empty>No completed tasks.</Empty>}
 
       {projects.map((p) => {
         const tasks = jobTasks
           .filter((t) => t.projectId === p.id)
           .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999'));
+        if (completed && !tasks.length) return null;
         const dates = formatProjectDates(p);
         return (
           <Card key={p.id} className="gap-0 py-0">
@@ -108,15 +110,15 @@ export function JobTasks({ job }: { job: Job }) {
                   </Badge>
                 )}
               </CardTitle>
-              <CardAction>
+              {!completed && <CardAction>
                 <Button size="sm" variant="ghost" onClick={() => setAddingTask({ projectId: p.id })}>
                   <Plus /> Task
                 </Button>
-              </CardAction>
+              </CardAction>}
             </CardHeader>
             <CardContent className="p-2">
               {tasks.length === 0 ? (
-                <Empty>No tasks on this project yet.</Empty>
+                <Empty>No open tasks on this project.</Empty>
               ) : (
                 tasks.map((t) => <JobTaskRow key={t.id} task={t} onEdit={setEditingTask} />)
               )}
@@ -125,10 +127,10 @@ export function JobTasks({ job }: { job: Job }) {
         );
       })}
 
-      {(looseTasks.length > 0 || projects.length === 0) && (
+      {(looseTasks.length > 0 || (!completed && projects.length === 0)) && (
         <Section title={projects.length > 0 ? 'Other tasks' : 'Tasks'} count={looseTasks.length}>
           {looseTasks.length === 0 ? (
-            <Empty>No tasks or projects for this job yet.</Empty>
+            <Empty>No open tasks or projects for this job.</Empty>
           ) : (
             looseTasks.map((t) => <JobTaskRow key={t.id} task={t} onEdit={setEditingTask} />)
           )}

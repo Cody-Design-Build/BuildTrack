@@ -9,7 +9,7 @@ import { DocumentWorkspace } from './DocumentWorkspace';
 import { SentIn } from './SentIn';
 import type { Job } from '../../data';
 
-// Billing needs these lists even in tabs opened before a release. Keep the
+// Keep packet lists available across releases. Keep the
 // full packet editor and Documents hub lazy, including their Markdown renderer.
 import { JobPackages, PackageList, RecordPackages } from './PackageList';
 const DocumentsPage = lazy(() => import('./DocumentsPage').then((m) => ({ default: m.DocumentsPage })));
@@ -27,8 +27,12 @@ export default definePlugin({
     { path: '/files', component: LegacyFilesRedirect },
     { path: '/packages/:id', component: () => <Suspense fallback={loading}><PackagePage /></Suspense> },
   ],
-  jobTabs: [{ id: 'documents', label: 'Documents', order: 85, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobDocuments job={job} /></Suspense> }],
-  jobBilling: [{ id: 'packages', order: 30, component: JobPackages }],
+  jobTabs: [
+    { id: 'documents', label: 'All documents', order: 85, component: ({ job }: { job: Job }) => <Suspense fallback={loading}><JobDocuments job={job} /></Suspense> },
+    { id: 'packets', label: 'Packets', order: 86, component: JobPackages },
+    { id: 'attached', label: 'Signed & attached', order: 87, component: ({ job }) => <Suspense fallback={loading}><AttachedFilesLedger job={job} /></Suspense> },
+  ],
+
   moneyTabs: [
     { id: 'packages', label: 'Packets', flow: 'in', order: 35, component: PackageList },
     { id: 'attached', label: 'Files', flow: 'in', order: 38, component: () => <Suspense fallback={loading}><div className="b-wrap"><AttachedFilesLedger /></div></Suspense> },

@@ -10,7 +10,7 @@ export default definePlugin({
     { path: '/invoices', component: Invoices },
     { path: '/invoices/:id', component: InvoiceDetail },
   ],
-  jobBilling: [{ id: 'invoices', order: 20, component: JobInvoices }],
+  jobTabs: [{ id: 'invoices', label: 'Invoices', order: 20, component: JobInvoices }],
   moneyTabs: [
     { id: 'invoices', label: 'Invoices', flow: 'in', order: 20, component: MoneyInvoices },
     { id: 'payments', label: 'Payments', flow: 'in', order: 30, component: MoneyPayments },

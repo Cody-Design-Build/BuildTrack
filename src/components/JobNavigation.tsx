@@ -8,18 +8,50 @@ import { Breadcrumb, type CrumbItem } from '../navigation';
 import { usePlugins, useSlot } from '../plugins/registry';
 import { jobHref } from '../urls';
 
-/** Built-in Overview, Billing (when any money-in plugin is on), Costs (when any money-out plugin is on), plus plugin tabs. */
-export function useJobTabs() {
+type Section = { id: string; label: string; group: string; component: ComponentType<{ job: Job }> | null };
+
+// Each destination keeps its own URL. Only installed views appear in navigation.
+const groups: [string, [string, string][]][] = [
+  ['Overview', [['overview', 'Details'], ['log', 'Activity log']]],
+  ['Estimating', [['estimating', 'Proposals'], ['change-orders', 'Change orders'], ['bids', 'Subcontractor bids']]],
+  ['Financials', [['financials', 'Summary'], ['invoices', 'Invoices'], ['bills', 'Bills'], ['expenses', 'Expenses'], ['costs', 'Job costing']]],
+  ['Schedule', [['schedule', 'Schedule'], ['crew', 'Crew']]],
+  ['Tasks', [['tasks', 'Open'], ['completed-tasks', 'Completed']]],
+  ['Materials', [['procurement', 'Materials']]],
+  ['Documents', [['documents', 'All documents'], ['packets', 'Packets'], ['attached', 'Signed & attached']]],
+];
+
+export function useJobTabs(): Section[] {
   const plugins = usePlugins();
-  const billingSections = useSlot('jobBilling');
-  const costSections = useSlot('jobCosts');
-  const tabs: { id: string; label: string; order: number; component: ComponentType<{ job: Job }> | null }[] = [
-    { id: 'overview', label: 'Overview', order: 0, component: null },
-    ...(billingSections.length ? [{ id: 'billing', label: 'Billing', order: 20, component: null }] : []),
-    ...(costSections.length ? [{ id: 'costs', label: 'Costs', order: 30, component: null }] : []),
-    ...plugins.flatMap((p) => p.jobTabs ?? []),
+  const billing = useSlot('jobBilling');
+  const costs = useSlot('jobCosts');
+  const views = new Map<string, Section['component']>([['overview', null]]);
+  const registered = plugins.flatMap(p => p.jobTabs ?? []).sort((a, b) => a.order - b.order);
+  for (const tab of registered) views.set(tab.id, tab.component);
+  if (costs.length) views.set('costs', null);
+  if (billing.length || costs.length || ['bills', 'invoices', 'expenses', 'estimating'].some(id => views.has(id))) {
+    views.set('financials', null);
+  }
+  const tabs: Section[] = [];
+  for (const [group, pages] of groups) {
+    for (const [id, label] of pages) {
+      if (views.has(id)) tabs.push({ id, label, group, component: views.get(id) ?? null });
+    }
+  }
+  for (const tab of registered) {
+    if (!tabs.some(t => t.id === tab.id)) tabs.push({ ...tab, group: tab.label });
+  }
+  return tabs;
+}
+
+export function jobTrail(job: Job, tabs: Section[], active: string): CrumbItem[] {
+  const tab = tabs.find(t => t.id === active);
+  if (!tab || active === 'overview') return [];
+  const first = tabs.find(t => t.group === tab.group) ?? tab;
+  return [
+    { label: tab.group, to: jobHref(job.id, first.id) },
+    ...(tab.label === tab.group ? [] : [{ label: tab.label, to: jobHref(job.id, active) }]),
   ];
-  return tabs.sort((x, y) => x.order - y.order);
 }
 
 export function JobBreadcrumb({ job, trail = [] }: { job: Job; trail?: CrumbItem[] }) {
@@ -38,16 +70,32 @@ export function JobSections({ job, tabs, active, replace = false }: {
   active: string;
   replace?: boolean;
 }) {
+  const current = tabs.find(t => t.id === active);
+  const primary = tabs.filter((t, i) => tabs.findIndex(other => other.group === t.group) === i);
+  const secondary = tabs.filter(t => t.group === current?.group);
   return (
-    <nav className="j-tabs md:flex-wrap md:overflow-visible" aria-label="Job sections">
-      {tabs.map(({ id, label }) => (
-        <Link key={id} to={jobHref(job.id, id)} replace={replace}
-          aria-current={id === active ? 'location' : undefined}
-          className={'j-tab inline-flex items-center' + (id === active ? ' active' : '')}>
-          {label}
-        </Link>
-      ))}
-    </nav>
+    <>
+      <nav className="j-tabs flex-wrap" aria-label="Job sections">
+        {primary.map(({ id, group }) => (
+          <Link key={id} to={jobHref(job.id, id)} replace={replace}
+            aria-current={group === current?.group ? 'location' : undefined}
+            className={'j-tab inline-flex items-center' + (group === current?.group ? ' active' : '')}>
+            {group}
+          </Link>
+        ))}
+      </nav>
+      {secondary.length > 1 && (
+        <nav className="flex flex-wrap gap-1 border-b bg-card px-3 py-2 sm:px-5" aria-label="Job views">
+          {secondary.map(({ id, label }) => (
+            <Link key={id} to={jobHref(job.id, id)} replace={replace}
+              aria-current={id === active ? 'location' : undefined}
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-[current=location]:bg-primary/10 aria-[current=location]:text-primary">
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
   );
 }
 
@@ -60,7 +108,7 @@ export function JobRecordHeader({ job, section, record }: { job: Job; section: s
         <div className="min-w-0">
           <div className="crumb">
             <JobBreadcrumb job={job} trail={[
-              { label: tabs.find(t => t.id === section)?.label ?? section, to: jobHref(job.id, section) },
+              ...jobTrail(job, tabs, section),
               { label: record },
             ]} />
           </div>

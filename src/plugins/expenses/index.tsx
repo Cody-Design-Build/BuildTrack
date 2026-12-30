@@ -8,7 +8,7 @@ import { ExpensesPage, MoneyExpenses } from './ExpensesPage';
 export default definePlugin({
   ...base,
   routes: [{ path: '/expenses', component: ExpensesPage }],
-  jobCosts: [{ id: 'expenses', order: 20, component: JobExpenses }],
+  jobTabs: [{ id: 'expenses', label: 'Expenses', order: 20, component: JobExpenses }],
   moneyTabs: [{ id: 'expenses', label: 'Expenses', flow: 'out', order: 60, component: MoneyExpenses }],
   moneyActions: [
     {

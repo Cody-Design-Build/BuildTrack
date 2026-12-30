@@ -36,7 +36,7 @@ The app lists every plugin in `index.ts`; the agent server lists their bases in 
 | ----------------- | ----------------------------------------------------------------------- |
 | `nav`             | Menu entries (group `work`, `records` or `insights`, sorted by `order`) |
 | `routes`          | Pages                                                                   |
-| `jobTabs`         | Tabs on a job page (`id` is what appears in `?tab=`)                    |
+| `jobTabs`         | Job views at `/jobs/:id/:tab`, grouped by `components/JobNavigation.tsx`                    |
 | `jobSummary`      | Rows in the Money card on a job's Overview (render `<SummaryRow>`)      |
 | `accountSections` | Sections on a company's page                                            |
 | `jobActions`      | Buttons at the top of a job's page                                      |

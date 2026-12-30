@@ -244,7 +244,7 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
                           <td className="bt-wrap">
                             <div>{L.party.get(inv.partyId)?.name || '—'}</div>
                             <div className="text-xs text-muted-foreground">
-                              <Link to={jobHref(inv.jobId, 'billing')} className="hover:underline">{L.job.get(inv.jobId)?.name}</Link>
+                              <Link to={jobHref(inv.jobId, 'invoices')} className="hover:underline">{L.job.get(inv.jobId)?.name}</Link>
                             </div>
                           </td>
                           <td className={cn('whitespace-nowrap', stage === 'Overdue' && 'font-medium text-destructive')}>{fmtDate(inv.due)}</td>
@@ -505,7 +505,7 @@ function MoneyTransactions() {
                   </td>
                   <td className="bt-wrap">
                     {r.jobId && r.jobName ? (
-                      <Link to={jobHref(r.jobId, r.kind === 'in' ? 'billing' : 'costs')} className="hover:underline">
+                      <Link to={jobHref(r.jobId, r.kind === 'in' ? 'invoices' : 'costs')} className="hover:underline">
                         {r.jobName}
                       </Link>
                     ) : r.uncoded ? (

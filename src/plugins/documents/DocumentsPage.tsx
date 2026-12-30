@@ -616,67 +616,13 @@ export function DocumentsPage() {
 
 /** Job → Documents tab: Packets, Documents, and Signed & Attached files scoped to one job. */
 export function JobDocuments({ job }: { job: Job }) {
-  const { db } = useStoreOf<DocumentsDb>();
-  const [params, setParams] = useSearchParams();
   const [addingPacket, setAddingPacket] = useState(false);
-
-  const view = normalizeView(params.get('view'));
-  const allDocs = useUnifiedDocuments(job.id);
-  const packetCount = useMemo(() => db.packages.filter((p) => p.jobId === job.id).length, [db.packages, job.id]);
-  const attachedCount = useAttachedLedger(job.id).length;
-
-  const goView = (next: HubView) => {
-    setParams((p) => {
-      const sp = new URLSearchParams(p);
-      if (next === 'all') sp.delete('view');
-      else sp.set('view', next);
-      return sp;
-    }, { replace: true });
-  };
-
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-        <div className="inline-flex flex-wrap items-center gap-1" role="tablist" aria-label="Job documents">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'all'}
-            onClick={() => goView('all')}
-            className={'rounded-md px-3 py-1.5 text-sm font-medium transition-colors ' + (view === 'all' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}
-          >
-            All <span className="ml-1 text-xs opacity-75">{allDocs.length}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'packets'}
-            onClick={() => goView('packets')}
-            className={'rounded-md px-3 py-1.5 text-sm font-medium transition-colors ' + (view === 'packets' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}
-          >
-            Packets <span className="ml-1 text-xs opacity-75">{packetCount}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === 'attached'}
-            onClick={() => goView('attached')}
-            className={'rounded-md px-3 py-1.5 text-sm font-medium transition-colors ' + (view === 'attached' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}
-          >
-            Signed &amp; Attached <span className="ml-1 text-xs opacity-75">{attachedCount}</span>
-          </button>
-        </div>
-
-        <Button size="sm" onClick={() => setAddingPacket(true)}>
-          <Plus className="size-4" />
-          New packet
-        </Button>
-      </div>
-
-      {view === 'all' && <AllDocumentsView job={job} />}
-      {view === 'packets' && <PackageList job={job} hideNewButton />}
-      {view === 'attached' && <AttachedFilesLedger job={job} />}
-
+      <Button className="self-end" size="sm" onClick={() => setAddingPacket(true)}>
+        <Plus className="size-4" /> New packet
+      </Button>
+      <AllDocumentsView job={job} />
       {addingPacket && <NewPackageDialog jobId={job.id} onClose={() => setAddingPacket(false)} />}
     </div>
   );

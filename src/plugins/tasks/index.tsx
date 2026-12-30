@@ -40,7 +40,10 @@ export default definePlugin({
     { path: '/projects/:id', component: ProjectPage },
     { path: '/to-dos', component: LegacyTodosRedirect },
   ],
-  jobTabs: [{ id: 'tasks', label: 'Tasks', order: 80, component: JobTasks }],
+  jobTabs: [
+    { id: 'tasks', label: 'Open', order: 80, component: JobTasks },
+    { id: 'completed-tasks', label: 'Completed', order: 81, component: ({ job }) => <JobTasks job={job} completed /> },
+  ],
   jobActions: [{ id: 'task', order: 10, component: JobTaskButton }],
   jobOverview: [{ id: 'open-tasks', order: 10, component: JobOpenTasks }],
   partyActions: [{ id: 'task', order: 10, component: PartyTaskButton }],

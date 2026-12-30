@@ -245,7 +245,7 @@ export default function Home() {
                         <div className={cn('mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground', i > 0 && 'mt-5')}>{day}</div>
                       )}
                       <Link
-                        to={f.jobId ? jobHref(f.jobId, 'billing') : '/money'}
+                        to={f.jobId ? jobHref(f.jobId, 'financials') : '/money'}
                         className="group relative flex gap-3 rounded-lg pb-4 outline-none"
                       >
                         {!last && <span className="absolute left-[15px] top-8 bottom-0 w-px bg-border" aria-hidden="true" />}

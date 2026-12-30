@@ -12,7 +12,10 @@ export default definePlugin({
     { path: '/budgets', component: Budgets },
     { path: '/budgets/:id', component: BudgetDetail },
   ],
-  jobBilling: [{ id: 'budgets', order: 10, component: JobBudgets }],
+  jobTabs: [
+    { id: 'estimating', label: 'Proposals', order: 10, component: ({ job }) => <JobBudgets job={job} kind="Proposal" /> },
+    { id: 'change-orders', label: 'Change orders', order: 11, component: ({ job }) => <JobBudgets job={job} kind="Change Order" /> },
+  ],
   moneyTabs: [{ id: 'proposals', label: 'Proposals & COs', flow: 'in', order: 10, component: MoneyBudgets }],
   moneyActions: [
     { id: 'proposal', label: 'Proposal', description: 'Main scope of work, or an option to price', flow: 'in', icon: FilePlus2, order: 10, component: NewProposalDialog },

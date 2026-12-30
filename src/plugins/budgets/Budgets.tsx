@@ -161,7 +161,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                 key: jid,
                 label: (
                   <>
-                    <Link to={jobHref(jid, 'billing')} className="font-semibold hover:underline">{L.job.get(jid)?.name ?? 'No job'}</Link>
+                    <Link to={jobHref(jid, 'estimating')} className="font-semibold hover:underline">{L.job.get(jid)?.name ?? 'No job'}</Link>
                     <span className="muted small-text ml-2">{L.customerName(jid)}</span>
                   </>
                 ),
@@ -248,7 +248,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                         <Link to={`/budgets/${b.id}`} className="font-medium text-primary hover:underline"><FileText size={13} className="mr-1 inline" />{budgetDisplayName(b)}</Link>
                         {b.title.trim() && <div className="text-xs text-muted-foreground">{b.kind} #{b.number}</div>}
                       </td>
-                      {showJob && <td><Link to={jobHref(b.jobId, 'billing')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></td>}
+                      {showJob && <td><Link to={jobHref(b.jobId, b.kind === 'Proposal' ? 'estimating' : 'change-orders')} className="hover:underline">{L.job.get(b.jobId)?.name}</Link></td>}
                       <td>{L.party.get(b.partyId)?.name}</td>
                       <td><StatusPill status={b.status} /></td>
                       <td className="num">{money(bt.cost)}</td>
@@ -271,21 +271,24 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
   );
 }
 
-/** Proposals and change orders section inside a job's Billing tab. */
-export function JobBudgets({ job }: { job: Job }) {
+/** One document kind within Estimating. */
+export function JobBudgets({ job, kind }: { job: Job; kind: BudgetKind }) {
   const { db } = useStore();
-  const budgets = db.budgets.filter((b) => b.jobId === job.id);
+  const budgets = db.budgets.filter((b) => b.jobId === job.id && b.kind === kind);
+  const create = useNewBudget();
+  const title = kind === 'Proposal' ? 'Proposals' : 'Change orders';
+  const action = <Button onClick={() => create(job.id, kind)}><Plus /> New {kind.toLowerCase()}</Button>;
   const byBudget = useMemo(() => linesByBudget(db), [db]);
   if (budgets.length === 0) {
     return (
       <section>
         <div className="toolbar b-toolbar">
-          <h2 className="text-base font-semibold">Proposals &amp; change orders</h2>
+          <h2 className="text-base font-semibold">{title}</h2>
           <span className="grow" />
-          <NewBudgetMenu jobId={job.id} label="New proposal / CO" />
+          {action}
         </div>
         <div className="card b-empty">
-          <p>No proposals or change orders yet. Start with a proposal: it holds its own line items and becomes the contract once approved. Add change orders the same way.</p>
+          <p>No {title.toLowerCase()} yet.</p>
         </div>
       </section>
     );
@@ -295,16 +298,16 @@ export function JobBudgets({ job }: { job: Job }) {
     <section>
       <BudgetList
         budgets={budgets}
-        groups={['status', 'kind', 'none']}
+        groups={['status', 'none']}
         storageKey="buildtrack-job-budgets-group"
         defaultSort={{ key: 'number', dir: 1 }}
         toolbar={
           <>
-            <h2 className="text-base font-semibold">Proposals &amp; change orders</h2>
+            <h2 className="text-base font-semibold">{title}</h2>
             <span className="muted small-text">{budgets.length} · {money(approved)} approved</span>
           </>
         }
-        actions={<NewBudgetMenu jobId={job.id} />}
+        actions={action}
       />
     </section>
   );

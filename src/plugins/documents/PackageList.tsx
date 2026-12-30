@@ -1,4 +1,4 @@
-// Packets, on the Documents page, on a job's Documents / Billing tabs, and under Money:
+// Packets, on the Documents page, on a job's Documents tab, and under Money:
 // drafts first, then sent, filtered by status, job and search words, with Flat / By job view.
 // + New packet asks for the job first, since a packet's parts come from one job, and opens the draft.
 import { useMemo, useState } from 'react';
@@ -215,7 +215,7 @@ export function PackageList({ job, hideNewButton }: { job?: Job; hideNewButton?:
   );
 }
 
-/** Packets section inside a job's Billing tab. */
+/** Packets section inside a job's Documents tab. */
 export function JobPackages({ job }: { job: Job }) {
   return (
     <section>

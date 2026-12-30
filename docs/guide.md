@@ -14,6 +14,22 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 **Pause** suspends access until you resume. **Disconnect** removes the saved credentials from BuildTrack. Revoke consent at the provider to remove its grant too. Neither action removes results already in a conversation. If the page or provider is missing, ask an administrator to check [installation and access](gmail.md#verify-and-troubleshoot).
 
+## Finding your way around a job
+
+Anyone with access to a job can open **Jobs**, select the job and use the top row to switch areas. The second row shows views in the selected area. No extra setup or data migration is required. If an area is missing, check which features are enabled under **Settings → Plugins**.
+
+| Area | What you’ll find |
+| --- | --- |
+| Overview | Job details, contacts, notes and the activity log |
+| Estimating | Proposals, change orders and subcontractor bids |
+| Financials | Summary, invoices, vendor bills, expenses and job costing |
+| Schedule | Gantt and list views, plus crew assignments |
+| Tasks | Open and completed tasks |
+| Materials | Selections, orders and items at risk |
+| Documents | All documents, packets and signed or attached files |
+
+To try it with sample data, open **Estimating → Proposals** and select a proposal. Estimating stays highlighted. Choose **Financials → Invoices** to see invoices for the same job, or **Job proposals** to return to its proposals. Older Billing bookmarks open the financial summary. Older budget bookmarks open Proposals.
+
 ## Budgets
 
 A job has no single budget table. Instead, each **proposal** or **change order** is its own budget with its own line items and its own document. A job can have several (e.g. two alternate proposals and three change orders), and the job's contract is the sum of the approved ones.
@@ -50,7 +66,7 @@ A **bid package** (`src/plugins/bids/bids.ts`) is a scope of work on a job sent 
 
 ## Job costing
 
-Each job has a **Costs** tab (`src/plugins/costing/`) with one row per cost code. Click a row to see the budget lines, awarded bids, bills and expenses in it.
+Each job has a **Financials → Job costing** view (`src/plugins/costing/`) with one row per cost code. Click a row to see the budget lines, awarded bids, bills and expenses in it.
 
 - **Budget**: cost (not price) of the job's approved proposal and change-order lines.
 - **Committed**: awarded bids.

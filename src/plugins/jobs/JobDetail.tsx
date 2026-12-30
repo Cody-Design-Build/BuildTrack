@@ -1,12 +1,12 @@
 import { PageEvidence } from '../../components/PageEvidence';
 import { useState } from 'react';
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Archive, Pencil, Plus, RotateCcw } from 'lucide-react';
 import { Modal, Page, PageHeader } from '../../components/Layout';
 import { Field, JobForm, JobLinkForm } from '../../components/Forms';
 import { PartyLink, RoleBadge } from '../../components/Party';
 import { Stat } from '../../components/Stat';
-import { JobBreadcrumb, JobSections, useJobTabs } from '../../components/JobNavigation';
+import { JobBreadcrumb, JobSections, jobTrail, useJobTabs } from '../../components/JobNavigation';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
@@ -21,8 +21,8 @@ import { costEntries, jobProgress, useSlot } from '../registry';
 
 const pctOf = (a: number, b: number) => (b ? (a / b) * 100 : 0);
 
-/** Billing tab: money-in numbers on top, followed by proposals/COs and invoices/payments from active plugins. */
-function JobBillingTab({ job }: { job: Job }) {
+/** Financial overview, with individual ledgers in their own views. */
+function FinancialSummary({ job }: { job: Job }) {
   const { db } = useStore();
   const sections = useSlot('jobBilling');
   const b = jobBilling(db, job.id);
@@ -35,25 +35,31 @@ function JobBillingTab({ job }: { job: Job }) {
         <Stat label="Outstanding" value={money(b.outstanding)} tone={b.overdue > 0 ? 'bad' : undefined} sub={b.overdue > 0 ? `${money(b.overdue)} overdue` : 'Invoiced, not yet received'} />
         <Stat label="Left to bill" value={money(b.left)} sub={b.drafts ? `${money(b.drafts)} in drafts` : `${Math.round(pctOf(b.left, b.contract))}% of contract`} />
       </section>
+      <CostSummary job={job} />
       {sections.map(({ id, component: C }) => <C key={id} job={job} />)}
     </div>
   );
 }
 
-/** Costs tab: money-out numbers on top, followed by budget-vs-actual costing and direct cost sections. */
-function JobCostsTab({ job }: { job: Job }) {
+function CostSummary({ job }: { job: Job }) {
   const { db } = useStore();
-  const sections = useSlot('jobCosts');
   const c = jobCosts(costEntries(db, job.id), db.costCodes);
   return (
-    <div className="b-wrap flex flex-col gap-6">
-      <div className="b-summary">
+      <div className="b-summary summary-strip">
         <Stat label="Budgeted cost" value={money(c.budget)} sub={c.price ? `${pct(((c.price - c.budget) / c.price) * 100)} planned margin` : 'From approved budgets'} />
         <Stat label="Committed" value={money(c.committed)} sub="Awarded subcontractor bids" />
         <Stat label="Actual cost" value={money(c.actual)} sub={`${money(c.paid)} paid out so far`} />
         <Stat label="Projected cost" value={money(c.projected)} sub={c.budget ? (c.variance >= 0 ? `${money(c.variance)} under budget` : `${money(-c.variance)} over budget`) : undefined} tone={c.variance < 0 ? 'bad' : undefined} />
         <Stat label="Projected profit" value={money(c.profit)} sub={`${pct(c.margin)} margin`} tone={c.profit < 0 ? 'bad' : undefined} />
       </div>
+  );
+}
+
+function JobCostsTab({ job }: { job: Job }) {
+  const sections = useSlot('jobCosts');
+  return (
+    <div className="b-wrap flex flex-col gap-6">
+      <CostSummary job={job} />
       {sections.map(({ id, component: C }) => <C key={id} job={job} />)}
     </div>
   );
@@ -69,9 +75,8 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   const links = [...(L.linksByJob.get(job.id) ?? [])].sort(
     (a, b) => order(a.role) - order(b.role) || a.role.localeCompare(b.role) || Number(L.person.has(a.partyId)) - Number(L.person.has(b.partyId)),
   );
-  const billingSections = useSlot('jobBilling');
-  const costSections = useSlot('jobCosts');
-  const showMoneyStrip = billingSections.length > 0 || costSections.length > 0;
+  const tabs = useJobTabs();
+  const showMoneyStrip = tabs.some(t => t.id === 'financials');
   const summary = useSlot('jobSummary');
   const cards = useSlot('jobOverview');
   const progress = jobProgress(db, job);
@@ -80,8 +85,8 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
   const contract = b.contract || c.price;
   const profit = contract - c.projected;
   const margin = contract ? (profit / contract) * 100 : NaN;
-  const billingTo = billingSections.length > 0 ? jobHref(job.id, 'billing') : undefined;
-  const costsTo = costSections.length > 0 ? jobHref(job.id, 'costs') : undefined;
+  const billingTo = jobHref(job.id, tabs.some(t => t.id === 'invoices') ? 'invoices' : 'financials');
+  const costsTo = jobHref(job.id, tabs.some(t => t.id === 'costs') ? 'costs' : 'financials');
 
   return (
     <div className="flex flex-col gap-4">
@@ -113,7 +118,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
             <div className="card-head"><h2>Financial summary</h2></div>
             <div className="divide-y px-4 py-1 text-sm">
               {[
-                { label: 'Contract', value: contract, to: billingTo },
+                { label: 'Contract', value: contract, to: jobHref(job.id, 'financials') },
                 { label: 'Invoiced', value: b.billed, to: billingTo },
                 { label: 'Received', value: b.received, to: billingTo },
                 { label: 'Projected cost', value: c.projected, to: costsTo, warn: c.variance < 0 },
@@ -218,9 +223,13 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
   const [closing, setClosing] = useState(false);
   const actions = useSlot('jobActions');
   const tabs = useJobTabs();
-  const normalized = normalizeJobTab(tabParam);
+  const { search, hash } = useLocation();
+  const params = new URLSearchParams(search);
+  const view = params.get('view');
+  const legacyDocument = tabParam === 'documents' && (view === 'packages' || view === 'packets' || view === 'attached');
+  const normalized = legacyDocument ? (view === 'attached' ? 'attached' : 'packets') : normalizeJobTab(tabParam);
   const tab = tabs.find((t) => t.id === normalized) ?? tabs[0];
-  const Tab = tab.id === 'billing' ? JobBillingTab : tab.id === 'costs' ? JobCostsTab : tab.component;
+  const Tab = tab.id === 'financials' ? FinancialSummary : tab.id === 'costs' ? JobCostsTab : tab.component;
   const go = (t: string) => nav(jobHref(job.id, t), { replace: true });
   const closed = isJobClosed(job);
 
@@ -229,9 +238,10 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
     update((d) => putJob(d, next), { label: `Reopened job ${job.name}`, toast: true });
   };
 
-  // Redirect legacy tab addresses (e.g. /jobs/j2/invoices → /jobs/j2/billing).
+  // Retain filters and anchors from bookmarked job URLs.
   if (tabParam && normalized && normalized !== tabParam) {
-    return <Navigate to={jobHref(job.id, normalized)} replace />;
+    if (legacyDocument) params.delete('view');
+    return <Navigate to={{ pathname: jobHref(job.id, normalized), search: params.toString(), hash }} replace />;
   }
 
   return (
@@ -240,7 +250,7 @@ export default function JobDetail({ job, tabParam }: { job: Job; tabParam?: stri
         rows={[{name:job.name,status:job.status,address:job.address,start:job.start,end:job.end,progress:job.progress,
           contacts:(L.linksByJob.get(job.id)??[]).map(l=>({role:l.role,name:L.party.get(l.partyId)?.name}))}]}/>}
       <PageHeader
-        crumb={<JobBreadcrumb job={job} trail={tab.id === 'overview' ? [] : [{ label: tab.label }]} />}
+        crumb={<JobBreadcrumb job={job} trail={jobTrail(job, tabs, tab.id)} />}
         title={job.name}
         record={{ collection: 'jobs', id: job.id }}
         actions={

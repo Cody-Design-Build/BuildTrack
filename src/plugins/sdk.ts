@@ -333,9 +333,9 @@ export interface Plugin<D extends Db = Db> {
   jobActions?: PageSlot<{ job: Job }>[];
   /** Cards on a job's Overview tab, after Money. `go` opens another of the job's tabs. */
   jobOverview?: PageSlot<{ job: Job; go: (tab: string) => void }>[];
-  /** Sections on a job's Billing tab (proposals & COs, invoices & payments). */
+  /** Additional sections in the job's financial summary. */
   jobBilling?: PageSlot<{ job: Job }>[];
-  /** Sections on a job's Costs tab (budget vs actual, bids, bills). */
+  /** Sections in Financials → Job costing. */
   jobCosts?: PageSlot<{ job: Job }>[];
   /** Type tabs on the company-level Money page, grouped under Money in and Money out. */
   moneyTabs?: MoneyTab[];

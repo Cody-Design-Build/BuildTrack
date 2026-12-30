@@ -113,7 +113,7 @@ function InvoiceTable({ invoices, showJob }: { invoices: Invoice[]; showJob?: bo
                 </td>
                 {showJob && (
                   <td className="bt-wrap">
-                    <div><Link to={jobHref(i.jobId, 'billing')} className="hover:underline">{L.job.get(i.jobId)?.name}</Link></div>
+                    <div><Link to={jobHref(i.jobId, 'invoices')} className="hover:underline">{L.job.get(i.jobId)?.name}</Link></div>
                     <div className="text-xs text-muted-foreground">{L.party.get(i.partyId)?.name}</div>
                   </td>
                 )}
@@ -133,7 +133,7 @@ function InvoiceTable({ invoices, showJob }: { invoices: Invoice[]; showJob?: bo
   );
 }
 
-/** Invoices & payments received section inside a job's Billing tab. */
+/** Invoices and payments received under Financials. */
 export function JobInvoices({ job }: { job: Job }) {
   const { db } = useStore();
   const newInvoice = useNewInvoice();
