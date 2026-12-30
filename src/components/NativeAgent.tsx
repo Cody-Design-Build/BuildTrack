@@ -366,12 +366,13 @@ function SessionPicker({onOpen}:{onOpen?:()=>void}) {
       <PopoverAnchor asChild>
         <div className={onOpen ? "flex items-center gap-1 border-b border-[var(--surface-border)] p-1" : "flex min-w-0"}>
           {inline && <button type="button" title={session.title} aria-label="Rename current session" disabled={w.busy}
-            className="group flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] text-left text-sm font-medium hover:bg-muted"
+            className="min-h-9 flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] text-left text-sm font-medium hover:bg-muted"
             onClick={()=>{onOpen();setEditing(session.id);}}>
-            <span className="line-clamp-2 break-words">{session.title}</span>
+            <span className="line-clamp-2 min-w-0 flex-1 break-words">{session.title}</span>
             {session.settled && <small className="text-muted-foreground">Settled</small>}
-            <Pencil aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>
+            <Pencil aria-hidden="true" className="size-4 shrink-0 text-muted-foreground"/>
           </button>}
+          {inline && <span aria-hidden="true" className="h-6 shrink-0 border-l border-[var(--surface-border)]"/>}
           <PopoverTrigger asChild>
             <button type="button" disabled={w.busy} title="Switch sessions"
               aria-label={'Switch sessions, '+(session?.title || 'New session')}

@@ -57,7 +57,7 @@ In the full **Agent** view, messages scroll between the header and the composer.
 
 With the left session list open, click the conversation title in the header to rename it. With the list collapsed or on a phone, click the title to switch sessions and use the pencil in the list to rename one. The chat follows your Appearance settings.
 
-In the right-hand Agent panel, click the current title to rename it. Hover or focus to reveal the pencil. The chevron opens the session list for switching. To rename another conversation without selecting it, open the full Agent workspace and use the pencil on its row.
+In the right-hand Agent panel, click the current title or its visible pencil to rename it. The chevron across the divider opens the session list for switching. To rename another conversation without selecting it, open the full Agent workspace and use the pencil on its row.
 
 New conversations get a short name from your first message, usually up to seven words and 48 characters. Common introductions are removed. For requests like “Edit this document,” Agent can include the visible page title. This runs locally in the Agent service without an extra model request. Existing names stay unchanged.
 

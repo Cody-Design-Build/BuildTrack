@@ -101,10 +101,22 @@ try {
   };
   await send();
   await panel.getByText(/^Page: Base/).waitFor();
-  await panel.getByLabel('Rename current session').click();
-  await panel.getByLabel('New session name').fill('Sample title');
+  const rename = panel.getByLabel('Rename current session');
+  const checkControls = async () => {
+    await p.mouse.move(0,0);
+    const pencil = rename.locator('svg');
+    assert.equal(await pencil.evaluate(el=>getComputedStyle(el).opacity),'1');
+    const edit = await pencil.boundingBox();
+    const arrow = await panel.getByTitle('Switch sessions').locator('svg').boundingBox();
+    assert.ok(Math.abs(edit.y+edit.height/2-arrow.y-arrow.height/2)<1);
+    assert.equal(await rename.evaluate(el=>getComputedStyle(el.nextElementSibling).borderLeftWidth),'1px');
+  };
+  await checkControls();
+  await rename.click();
+  await panel.getByLabel('New session name').fill('Sample title spanning two lines in the narrow session panel');
   await panel.getByLabel('New session name').press('Enter');
-  await panel.getByTitle('Sample title').waitFor();
+  await panel.getByTitle('Sample title spanning two lines in the narrow session panel').waitFor();
+  await checkControls();
   await checkPicker();
   assert.equal(messages[0].page.rows.length, 1);
   assert.equal(await panel.getByLabel('Page context').count(),0);
