@@ -1,3 +1,4 @@
+import { useWorkspaceStartup } from '../components/NativeAgent';
 import { useEffect, useState } from 'react';
 import { cloud } from '../cloud';
 import { hostedAgent, hostedRequest, WorkspaceError, type ToolRequest } from '../nativeWorkspace';
@@ -25,6 +26,7 @@ const audiences = {
 };
 
 export function SkillSettings() {
+  const startup = useWorkspaceStartup();
   const [library, setLibrary] = useState<Library>();
   const [client, setClient] = useState<ToolRequest>();
   const [draft, setDraft] = useState<Personal>();
@@ -32,14 +34,16 @@ export function SkillSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!cloud || !hostedAgent) return;
+    if (!cloud || !hostedAgent || startup !== 'ready') return;
+    setError('');
     let live = true;
     const auth = cloud.auth;
     void (async () => {
       const {
         data: { session },
       } = await auth.getSession();
-      if (!session || !live) return;
+      if (!live) return;
+      if (!session) throw Error('Sign in again.');
       const id = session.user.id;
       const request: ToolRequest = async (path, body) => {
         const response = await hostedRequest(path, id, body);
@@ -51,7 +55,7 @@ export function SkillSettings() {
       try {
         data = await request<Library>('api/skills');
       } catch (error) {
-        if (!live || !(error instanceof WorkspaceError) || ![401, 403].includes(error.status)) throw error;
+        if (!live || !(error instanceof WorkspaceError) || error.status !== 401) throw error;
         await hostedRequest('auth/handoff', id, undefined, '', session.access_token);
         data = await request<Library>('api/skills');
       }
@@ -65,7 +69,7 @@ export function SkillSettings() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [startup]);
   async function save(body?: object) {
     if (!client) return;
     setBusy(true);
@@ -79,6 +83,12 @@ export function SkillSettings() {
       setBusy(false);
     }
   }
+  if (hostedAgent && startup !== 'ready')
+    return (
+      <SettingsCard title="Skills">
+        {startup === 'failed' ? <p role="alert">Skills unavailable. Check workspace access and reload.</p> : <p>Loading skills…</p>}
+      </SettingsCard>
+    );
   if (!hostedAgent)
     return (
       <SettingsCard title="Skills">

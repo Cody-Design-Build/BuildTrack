@@ -19,10 +19,11 @@ const bundle = await build({
     {
       name: 'sample',
       setup(b) {
-        b.onResolve({ filter: /\/(cloud|nativeWorkspace)$/ }, (args) => ({ path: args.path, namespace: 'fake' }));
+        b.onResolve({ filter: /\/(cloud|nativeWorkspace|NativeAgent)$/ }, (args) => ({ path: args.path, namespace: 'fake' }));
         b.onLoad({ filter: /.*/, namespace: 'fake' }, () => ({
           contents: `
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'a',email:'user@example.org'}}}})}};
+      export const useWorkspaceStartup=()=>'ready';
       export const hostedAgent=true; export class WorkspaceError extends Error {}
       export async function hostedRequest(path,id,body){return fetch('/'+path,{method:body?'POST':'GET',body:JSON.stringify(body)});}`,
         }));

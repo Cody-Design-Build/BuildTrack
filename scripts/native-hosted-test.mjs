@@ -9,6 +9,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     import { createRoot } from 'react-dom/client';
     import { BrowserRouter } from 'react-router-dom';
     import { AgentProvider, AgentPage, Sessions } from './src/components/NativeAgent';
+    import { SkillSettings } from './src/pages/SkillSettings';
     import { closeNativeWorkspace } from './src/nativeWorkspace';
     import { useState } from 'react';
     function Composer() {
@@ -16,6 +17,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
+      {location.pathname === "/settings" && <SkillSettings/>}
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
   plugins:[{name:'fixture',setup(b) {
@@ -28,6 +30,43 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
 });
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || '/usr/bin/chromium'});
 try {
+  // A direct link mounts Settings and AgentProvider together with no workspace cookie.
+  const direct = await browser.newPage();
+  let handoffs = 0, beforeLogin = 0, ready = false, mismatch = false;
+  await direct.route('**/*', async route => {
+    const url = route.request().url();
+    if (url.startsWith(app + '/settings')) return route.fulfill({contentType:'text/html',body:'<body></body>'});
+    const headers = {'Access-Control-Allow-Origin':app,'Access-Control-Allow-Credentials':'true',
+      'Access-Control-Expose-Headers':'X-Employee','X-Employee': mismatch ? 'other@example.org' : 'test@example.org'};
+    if (url === gateway+'auth/handoff') {
+      handoffs++;
+      return route.fulfill({headers,status:204});
+    }
+    if (url === gateway+'auth/codex') {
+      ready = true;
+      return route.fulfill({headers,json:{username:'test@example.org',connected:false}});
+    }
+    if (url === gateway+'api/skills') {
+      if (!ready) beforeLogin++;
+      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:false,company:[],personal:[]}});
+    }
+    return route.abort();
+  });
+  async function openSkills() {
+    ready = false;
+    await direct.goto(app+'/settings?section=skills');
+    await direct.addScriptTag({content:bundle.outputFiles[0].text});
+    await direct.locator('text=/Personal skills|Skills unavailable/').first().waitFor({timeout:5000});
+  }
+  await openSkills();
+  assert.equal(beforeLogin,0,'Skills must wait for the workspace sign-in');
+  assert.equal(handoffs,1);
+  await direct.getByText('Personal skills',{exact:true}).waitFor({timeout:3000});
+  mismatch = true;
+  await openSkills();
+  await direct.getByText(/Skills unavailable/).waitFor({timeout:3000});
+  assert.equal(handoffs,2);
+  await direct.close();
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];

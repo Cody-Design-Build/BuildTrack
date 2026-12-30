@@ -26,7 +26,7 @@ The CLI, Pi and integrations that need the original record tools send `X-BuildTr
 
 ## Skills
 
-Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
+Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
 
 - **Off** removes the skill and workflows that depend on it.
 - **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.

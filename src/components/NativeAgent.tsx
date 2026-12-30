@@ -245,6 +245,13 @@ const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
 type Device = { connected: boolean; username: string; pending?: boolean; code?: string; error?: boolean };
 const Identity = createContext<{reconnect: () => void; device?: Device;account?: Account; change: (name?: string) => void; pending: boolean; failed: boolean} | null>(null);
 
+// The workspace cookie is ready even when the member hasn't connected Codex yet.
+export function useWorkspaceStartup() {
+  const identity = useContext(Identity);
+  if (identity?.failed) return 'failed';
+  return identity?.device ? 'ready' : 'pending';
+}
+
 export function AgentProvider({children}: {children: ReactNode}) {
   const [account, setAccount] = useState<Account>();
   const [pending, setPending] = useState(false);
