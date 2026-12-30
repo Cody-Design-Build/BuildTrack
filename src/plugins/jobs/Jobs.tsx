@@ -4,7 +4,6 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   ChevronRight,
-  ArrowRight,
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
@@ -158,19 +157,9 @@ function JobCard({ job }: { job: Job }) {
           <span className="truncate">{job.address}</span>
         </div>
       )}
-      {job.total > 0 && (
-        <div className="mt-2.5 flex items-center justify-between border-t pt-2 text-xs">
-          <span className="font-semibold tabular-nums text-foreground">{money(job.total)}</span>
-          <Link
-            to={href}
-            className="inline-flex items-center gap-1 font-medium text-muted-foreground opacity-0 transition-opacity hover:text-primary group-hover/card:opacity-100"
-          >
-            Open <ArrowRight className="size-3" />
-          </Link>
-        </div>
-      )}
-      <div className="mt-2">
+      <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2.5">
         <JobStatusSelect job={job} />
+        {job.total > 0 && <span className="text-sm font-semibold tabular-nums">{money(job.total)}</span>}
       </div>
     </div>
   );
@@ -285,7 +274,7 @@ export default function Jobs() {
   const columns = boardColumns(jobs, { statuses: visibleStatuses, hideEmpty });
 
   return (
-    <div className="page fill">
+    <div className="page fill jobs-page">
       <PageEvidence label="Surface · Jobs" scope={{view,query:q,statuses:visibleStatuses,closedFilter,sort}}
         rows={jobs.map(({name,address,status,start,end,progress})=>({name,address,status,start,end,progress}))}/>
       <PageHeader
@@ -297,7 +286,7 @@ export default function Jobs() {
         }
       />
       <div className="flex flex-col gap-2.5 px-4 pb-3 sm:px-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="jobs-tools flex flex-wrap items-center gap-2">
           <Tabs value={view} onValueChange={(v) => setParam('view', v === 'kanban' ? 'kanban' : '')}>
             <TabsList>
               <TabsTrigger value="list">
@@ -308,7 +297,7 @@ export default function Jobs() {
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="w-auto flex-1" />
+          <SearchInput value={q} onChange={(v) => setParam('q', v)} placeholder="Search jobs" className="min-w-48 flex-1" />
           <Tabs
             value={closedFilter}
             onValueChange={(v) => setParam('closed', v === 'open' ? '' : v)}
@@ -329,7 +318,7 @@ export default function Jobs() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status filter">
+        <div className="jobs-stages" role="group" aria-label="Status filter">
           <button
             type="button"
             aria-pressed={allOn}
@@ -341,9 +330,9 @@ export default function Jobs() {
                 : 'border-border bg-card text-foreground hover:bg-muted',
             )}
           >
-            <span>All</span>
+            <span>All stages</span>
             <span className={cn('tabular-nums text-[11px]', allOn ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
-              {searchMatched.length}
+              {allOn ? jobs.length : `${jobs.length}/${searchMatched.length}`}
             </span>
           </button>
 
@@ -372,9 +361,6 @@ export default function Jobs() {
             );
           })}
 
-          <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-            {allOn ? plural(jobs.length, 'job') : `${jobs.length} of ${plural(searchMatched.length, 'job')}`}
-          </span>
         </div>
       </div>
 
@@ -399,20 +385,19 @@ export default function Jobs() {
                   move(e.dataTransfer.getData('text/plain'), s.name);
                 }}
               >
-                <div className="k-head">
-                  <button
-                    type="button"
-                    className="k-toggle"
-                    aria-label={isCollapsed ? 'Expand column' : 'Collapse column'}
-                    onClick={() => setCollapsed((c) => ({ ...c, [s.name]: !c[s.name] }))}
-                  >
-                    <ChevronRight size={14} className={cn('transition-transform', !isCollapsed && 'rotate-90')} />
-                  </button>
+                <button
+                  type="button"
+                  className="k-head"
+                  aria-expanded={!isCollapsed}
+                  aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${s.name}, ${plural(list.length, 'job')}`}
+                  onClick={() => setCollapsed((c) => ({ ...c, [s.name]: !c[s.name] }))}
+                >
+                  <ChevronRight size={16} className={cn('k-toggle transition-transform', !isCollapsed && 'rotate-90')} />
                   <StatusDot status={s.name} />
-                  <span className="k-title truncate">{s.name}</span>
-                  {value > 0 && <span className="text-xs font-normal tabular-nums text-muted-foreground">{money(value)}</span>}
+                  <span className="k-title">{s.name}</span>
                   <span className="k-count">{list.length}</span>
-                </div>
+                  {!isCollapsed && value > 0 && <span className="ml-auto text-xs font-medium tabular-nums text-muted-foreground">{money(value)}</span>}
+                </button>
                 {!isCollapsed && (
                   <div className="k-body">
                     {list.map((j) => (
@@ -429,11 +414,11 @@ export default function Jobs() {
       ) : (
         <div className="table-wrap mx-4 mb-4 rounded-xl border bg-card sm:mx-6">
           <table className="grid-table w-full">
+            <colgroup><col className="w-[40%]" /><col /><col className="w-48" /><col className="w-32" /></colgroup>
             <thead>
               <tr>
                 <SortHeader label="Job" field="name" sort={sort} onSort={handleSort} />
                 <SortHeader label="Customer" field="customer" sort={sort} onSort={handleSort} />
-                <th>Address</th>
                 <SortHeader label="Status" field="pipeline" sort={sort} onSort={handleSort} />
                 <SortHeader label="Total" field="total" sort={sort} align="right" onSort={handleSort} />
               </tr>
@@ -456,7 +441,7 @@ export default function Jobs() {
                     <td className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
                         <Link to={jobHref(j.id)} onClick={(event) => event.stopPropagation()}
-                          className={cn('truncate hover:underline', closed && 'text-muted-foreground')} title={j.name}>
+                          className={cn('job-name font-semibold hover:underline', closed && 'text-muted-foreground')} title={j.name}>
                           {j.name}
                         </Link>
                         {closed && (
@@ -465,6 +450,7 @@ export default function Jobs() {
                           </Badge>
                         )}
                       </div>
+                      {j.address && <div className="mt-0.5 truncate text-xs font-normal text-muted-foreground" title={j.address}>{j.address}</div>}
                       {closed && (j.closedAt || j.closedReason) && (
                         <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground" title={meta}>
                           {meta}
@@ -472,11 +458,10 @@ export default function Jobs() {
                       )}
                     </td>
                     <td className="text-muted-foreground">{L.customerName(j.id)}</td>
-                    <td className="text-muted-foreground">{j.address}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <JobStatusSelect job={j} />
                     </td>
-                    <td className="num tabular-nums">{j.total ? money(j.total) : ''}</td>
+                    <td className="num font-medium tabular-nums">{j.total ? money(j.total) : <span className="text-muted-foreground">—</span>}</td>
                   </tr>
                 );
               })}

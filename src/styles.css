@@ -2823,3 +2823,54 @@ div.job-fields > .field-row { display: contents; }
   body:has(> .agent-print) > :not(.agent-print) { display: none !important; }
   body > .agent-print { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 }
+
+/* Jobs collection */
+.jobs-page { container-type: inline-size; }
+.jobs-page .k-head { width: 100%; text-align: left; }
+.jobs-page .k-head:hover { background: var(--accent); }
+.jobs-page .k-title { flex: none; }
+.jobs-page .k-col.collapsed {
+  flex: 0 0 44px;
+  align-self: stretch;
+  overflow: hidden;
+}
+.jobs-page .collapsed .k-head {
+  flex-direction: column;
+  height: 100%;
+  gap: 12px;
+  padding: 14px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.jobs-page .collapsed .k-title { writing-mode: vertical-rl; white-space: nowrap; }
+.jobs-page .jobs-stages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-block: 2px;
+}
+.jobs-stages button { flex: none; min-height: 30px; }
+.jobs-page .job-name { white-space: normal; overflow-wrap: anywhere; }
+.jobs-page .grid-table td { padding: 10px 16px; }
+.jobs-page .grid-table th { padding-inline: 16px; }
+@container (max-width: 800px) {
+  .jobs-tools > :nth-child(2) { order: -1; flex-basis: 100%; }
+  .jobs-tools { justify-content: space-between; }
+  .jobs-page .grid-table, .jobs-page tbody { display: block; width: 100%; }
+  .jobs-page colgroup { display: none; }
+  .jobs-page thead { display: block; position: sticky; top: 0; z-index: 2; }
+  .jobs-page thead tr { display: flex; background: var(--card); }
+  .jobs-page .grid-table th { flex: 1 0 auto; padding: 0 4px; text-align: center; font-size: 10px; }
+  .jobs-page tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .jobs-page .grid-table td { max-width: none; padding: 0; height: auto; border: 0; }
+  .jobs-page tbody td:first-child, .jobs-page tbody td:nth-child(2) { grid-column: 1 / -1; }
+  .jobs-page tbody td:nth-child(2) { font-size: 12px; }
+  .jobs-page tbody td:nth-child(3), .jobs-page tbody td:last-child { align-self: center; margin-top: 4px; }
+}
