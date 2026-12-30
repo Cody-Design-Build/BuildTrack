@@ -47,6 +47,9 @@ jobs:
           CHROMIUM_PATH: /usr/bin/google-chrome
       # Access rules: every migration on PGlite, then who can see and do what.
       - run: npm run test:db
+      - run: node scripts/native-files-browser.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
       # The agent server: a real MCP client runs every tool on the sample data.
       - run: npm run test:agent
       # Documents: the Standard templates draw every document exactly as the frozen React renderer,
