@@ -15,6 +15,14 @@ try {
   const panel = p.locator('#page-agent');
   const input = panel.getByLabel('Message', {exact:true});
   await input.waitFor();
+  assert.equal(await p.locator('header input[aria-label=Search]').count(),0);
+  const left = p.getByLabel('Collapse sidebar',{exact:true});
+  const right = p.getByLabel('Close Agent',{exact:true});
+  const color = button => button.evaluate(el=>getComputedStyle(el).color);
+  assert.equal(await color(left),await color(right));
+  assert.equal((await left.boundingBox()).x,1400-(await right.boundingBox()).x-(await right.boundingBox()).width);
+  assert.equal(await panel.evaluate(el=>el.getBoundingClientRect().top+parseFloat(getComputedStyle(el,'::before').top)),0);
+  assert.ok(await panel.evaluate(el=>getComputedStyle(el,'::before').borderLeftColor===getComputedStyle(el).borderLeftColor));
   const checkPicker = async () => {
     const trigger = panel.getByTitle('Switch sessions');
     await trigger.click();
@@ -99,7 +107,9 @@ try {
   await send();
   await panel.getByText(/^Page: Base/).nth(1).waitFor();
   assert.equal(messages[1].page.rows.length,0);
-  await p.locator('header input[aria-label=Search]').first().press('Enter');
+  await p.getByLabel('Switch apps').filter({visible:true}).first().click();
+  await p.getByRole('menuitem',{name:'Surface'}).click();
+  await p.locator('#main-sidebar').getByRole('link',{name:'Jobs',exact:true}).click();
   await p.waitForURL('**/jobs**');
   await send();
   await panel.getByText('Page: Surface · Jobs').waitFor();

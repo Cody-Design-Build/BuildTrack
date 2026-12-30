@@ -1,10 +1,11 @@
+import { useSettingsDetail } from '../../components/SettingsContext';
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Eye, FileText, Pencil, RotateCcw } from 'lucide-react';
 import { useStore } from '../../store';
 import { useIsAdmin } from '../../lib/useIsAdmin';
 import { SettingsCard } from '../../pages/SettingsCard';
 import { Field } from '../../components/Page';
-import { activateBundle, activeBundleState, problemText, whyNotActivate } from '../../core/documents/bundle';
+import { activateBundle, activeBundleState, bundleOf, problemText, whyNotActivate } from '../../core/documents/bundle';
 import { dataSources } from '../../core/documents/data';
 import { pageFiles, pageTitle } from '../../documents/pages';
 import { KIT, templatePath } from '../../documents/kit/layout';
@@ -16,7 +17,11 @@ export default function TemplateLibrary() {
   const { db, update } = useStore();
   const admin = useIsAdmin();
   const plugins = usePlugins();
-  const active = useMemo(() => activeBundleState(db), [db]);
+  const [selected, choose] = useState('');
+  const versions = db.documentBundles ?? [];
+  const source = versions.find(v => v.id === selected);
+  const active = useMemo(() => source ? bundleOf(db, source) : activeBundleState(db), [db, source]);
+  const versionId = active.problems.length ? 'standard' : active.version?.id ?? 'standard';
   const files = useMemo(() => libraryFiles(db, active.problems.length ? undefined : active.version), [db, active]);
   const [item, select] = useState<Entry>();
   const [edit, setEdit] = useState(false);
@@ -36,6 +41,14 @@ export default function TemplateLibrary() {
   const blocked = draft?.version.problems.find(p => p.stops);
   const empty = !!item && edit && !value.trim();
   const stale = base !== db.documentBundle;
+  useSettingsDetail(item ? {
+    label: item.label,
+    target: { id: item.id, path: pathOf(item), version: versionId, activeVersion: db.documentBundle ?? 'standard', stale,
+      mode: edit ? 'edit' : 'preview', unsaved: !!changed,
+      inheritedFrom: !files[pathOf(item)] && !item.page ? templatePath(KIT.layout) : undefined },
+    text: edit ? value : original(item),
+  } : { label: 'Template library', target: { version: versionId, mode: 'library',
+    versions: versions.slice(-20).map(v => ({ number: v.number, id: v.id })) } });
   function save(publish: boolean) {
     if (!draft || blocked || stale || (publish && !admin)) return;
     const { version } = draft;
@@ -46,10 +59,18 @@ export default function TemplateLibrary() {
         { offered: dataSources(plugins), known: dataSources(installedPlugins()) }).db;
       return publish && !whyNotActivate(next, version.id) ? activateBundle(next, version.id) : next;
     });
+    choose(publish ? '' : version.id);
     notify(publish ? 'Version ' + version.number + ' activated.' : 'Version ' + version.number + ' saved. Review it in Advanced → Versions.');
     select(undefined);
   }
-  if (!item) return <SettingsCard title="Template library" note={active.bundle.version ? 'Using company version ' + active.bundle.version.number : 'Using BuildTrack’s standard design'}>
+  if (!item) return <SettingsCard title="Template library" note={source && source.id !== db.documentBundle ? 'Reviewing a saved version. Live documents are unchanged.' : active.bundle.version ? 'Using company version ' + active.bundle.version.number : 'Using BuildTrack’s standard design'}>
+    {versions.some(v => v.id !== db.documentBundle) && <Field label="Template version">
+      <select aria-label="Template version" value={source?.id === db.documentBundle ? '' : source?.id ?? ''} onChange={e => choose(e.target.value)}>
+        <option value="">Active version</option>
+        {versions.filter(v => v.id !== db.documentBundle).map(v =>
+          <option key={v.id} value={v.id} disabled={v.problems.some(p => p.stops)}>Version {v.number} · {v.note}</option>)}
+      </select>
+    </Field>}
     {notice && <p role="status" className="mb-3 text-sm">{notice}</p>}
     {['Documents','Written pages'].map((group, i) => <div key={group} className="mb-4 last:mb-0">
       <h3 className="py-2 text-xs font-medium text-muted-foreground">{group}</h3>
@@ -67,13 +88,13 @@ export default function TemplateLibrary() {
     </div>)}
   </SettingsCard>;
 
-  return <SettingsCard title={item.label} action={<button className="btn" onClick={() => {
+  return <SettingsCard title={item.label} note={source ? 'Version ' + source.number : undefined} action={<button className="btn" onClick={() => {
     if (!changed || window.confirm('Discard unsaved changes?')) select(undefined);
   }}><ArrowLeft size={14}/>Library</button>}>
     <div className="space-y-4">
       {!edit ? <button className="btn" onClick={() => setEdit(true)}><Pencil size={14}/>Edit</button> : <>
         {item.page ? <Field label="Page text">
-          <textarea rows={11} className="w-full" value={value} onChange={e => setValue(e.target.value)}/>
+          <textarea data-template-source={pathOf(item)} aria-label="Page text" rows={11} className="w-full" value={value} onChange={e => setValue(e.target.value)}/>
           <span className="form-note">Keep merge fields such as {'{{customer.name}}'} where job details should appear.</span>
         </Field> : <>
           {headingOf(value) !== undefined && <Field label="Document heading">
@@ -84,7 +105,7 @@ export default function TemplateLibrary() {
               onChange={e => setValue(withIntroduction(value, e.target.value))}/>
           </Field>
           <details><summary className="cursor-pointer text-sm">Edit layout source</summary>
-            <textarea aria-label="Layout source" className="mt-2 w-full font-mono text-xs" rows={12} value={value} onChange={e => setValue(e.target.value)}/>
+            <textarea data-template-source={pathOf(item)} aria-label="Layout source" className="mt-2 w-full font-mono text-xs" rows={12} value={value} onChange={e => setValue(e.target.value)}/>
           </details>
         </>}
         <div className="flex flex-wrap gap-2">

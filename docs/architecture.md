@@ -21,7 +21,7 @@ These are responsibilities within the design. They can share a repository, proce
 - A **feature** is a workflow within a module. Most features follow the activation state of their module.
 - A **view** is one way to present or act on data. Replacing a view should leave the underlying records and rules intact.
 
-Construction financials might ship as a unit because estimates, contracts, change orders, invoices and costing rely on common financial rules. Keep that shared model within the construction domain even when several plugins use it. Today's [core areas](../src/core/areas.ts) include shared financial code. Its location alone does not make it a requirement for every future business.
+BuildTrack ships [Construction ERP](../src/plugins/modules.ts) as a required unit because estimates, contracts, change orders, invoices and costing rely on common financial rules. Records supplies the catalog and reports within that unit. Notes belongs to the shared platform. Keep that shared model within the construction domain even when several plugins use it. Today's [core areas](../src/core/areas.ts) include shared financial code. Its location alone does not make it a requirement for every future business.
 
 For a new request, first ask whether a different view is enough. Introduce an alternative implementation when the workflow differs and both implementations can honor a stable contract. Bundle capabilities that must change together to preserve correctness. Ship maintained modules with the project and keep them straightforward to modify in a fork. No marketplace or runtime code loader is required.
 
@@ -60,3 +60,9 @@ For changes that cross boundaries, answer the relevant questions in the change d
 - Can a clean workspace start without sample data or installation-specific files?
 
 Apply these checks incrementally. Prove the foundation with a real second business domain before committing to a standalone platform or a universal schema.
+
+## Settings and Agent
+
+Register every Settings section with a stable ID and label. The shared Settings route supplies that resolved section to Agent, including plugin pages. For a nested editor, call `useSettingsDetail` with its label, stable target ID, source version and unsaved state. Supply text only for content intended to accompany the member’s message. Exclude credentials, raw URLs, tokens and unrelated records. Clear the target on close and test navigation to another section.
+
+Give editable controls accessible names and keep writes behind the same role checks, validation and confirmations as manual edits. Use authorized workspace tools for persistent changes and reviewed page controls for browser state. Support both the pane and expanded workspace. Verify an approved change, a stale target, read-only access and a section switch. Run `node scripts/native-agent.mjs` and then `node scripts/settings-agent-test.mjs` in another terminal with Chromium installed. The local harness uses a scripted account and a simulated review transport.

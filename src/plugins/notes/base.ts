@@ -7,6 +7,7 @@ import type { Note } from '../../core/notes/types';
 export default definePluginBase({
   id: 'buildtrack.notes',
   name: 'Notes',
+  core: true,
   description: 'A running log of calls, emails, meetings, site visits, decisions and notes on jobs, people and companies, beside what happened to their documents, and a small log on each document.',
   collections: ['notes', 'abouts'],
   // a note has no name: say which entry it is, e.g. "Logged a call dated Nov 27, 2026"

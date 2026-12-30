@@ -1,4 +1,4 @@
-# Construction agreement
+# Home Improvement Contract
 
 *This agreement is sample wording, not legal advice. Replace it with your own, checked by your lawyer, before you send it to anyone.*
 

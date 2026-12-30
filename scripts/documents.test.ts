@@ -171,7 +171,7 @@ check('documentRefs filters by party', documentRefs(db, kinds, { partyId: vendor
 const misbuilt = kinds.flatMap((k) => refs.filter((r) => r.kind === k.id).map((r) => findDocument(db, kinds, k.id, r.id)!).filter((f) => f.kind.build(db, f.record).kind !== k.id).map((f) => `${f.kind.id} ${f.record.id}`));
 check('each kind\'s builder sets its kind id on the document', !misbuilt.length, misbuilt.join(', '));
 
-const bidsOff = documentKinds(activeOf(PLUGIN_BASES, normalizeChoices({ off: ['buildtrack.bids'], roles: {} })));
+const bidsOff = documentKinds(PLUGIN_BASES.filter(p => p.id !== 'buildtrack.bids'));
 check('with Bids off, no ref has kind bid-package', !documentRefs(db, bidsOff).some((r) => r.kind === 'bid-package') && !bidsOff.some((k) => k.id === 'bid-package'));
 
 const proposal = db.budgets.find((b) => b.kind === 'Proposal')!;

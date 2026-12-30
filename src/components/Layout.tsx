@@ -1,13 +1,13 @@
 import { PageChat } from './PageEvidence';
 import { useSidebarWidth } from './SidebarResize';
 import { nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
-import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { StatusCorner } from './StatusCorner';
 import { DemoNotice, DemoLinks } from './DemoNotice';
 import { UndoToast } from './UndoToast';
 import { Link, matchPath, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, PanelRight, Search, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
+  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, PanelRight, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
@@ -161,7 +161,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
 
 function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: () => void }) {
   return (
-      <button type="button" className="hidden size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted lg:inline-flex"
+      <button type="button" className="hidden size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary lg:inline-flex"
         aria-controls="main-sidebar" aria-expanded={!collapsed} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onClick}>
         <PanelLeft className="size-[18px]" />
@@ -176,9 +176,9 @@ function SidebarBody({ available, collapsed, onCollapse }: { available: boolean;
   const inAgent = useLocation().pathname === '/agent' && nativeAgent;
   return (
     <div className="flex h-full flex-col">
-      <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border gap-2 pl-4 pr-2', collapsed && 'justify-center px-0')}>
-        <AppSwitcher available={available} collapsed={collapsed} />
+      <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border gap-3 pl-4 pr-2', collapsed && 'justify-center px-0')}>
         {onCollapse && <SidebarToggle collapsed={false} onClick={onCollapse} />}
+        <AppSwitcher available={available} collapsed={collapsed} />
       </div>
       {Sidebar ? <Sidebar collapsed={collapsed} /> : <nav aria-label="Main" className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3">
         <div className={inAgent ? "flex h-full flex-col" : "flex flex-col gap-0.5"}>
@@ -205,23 +205,17 @@ function SidebarBody({ available, collapsed, onCollapse }: { available: boolean;
 
 function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boolean; onMenu: () => void; collapsed: boolean; onCollapse: () => void }) {
   const pilot = useContext(BasePilot);
-  const { db } = useStore();
   const inAgent = useLocation().pathname === '/agent' && nativeAgent;
-  const nav = useNavigate();
   const chat=useContext(PageChat);
-  const [q, setQ] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-
   useEffect(() => {
+    if (!inAgent) return;
     const k = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (inAgent) {
-          const search = document.querySelector<HTMLInputElement>('#main-sidebar input[type=search]');
-          if (search?.offsetWidth) search.focus();
-          else if (window.matchMedia('(min-width: 1024px)').matches) onCollapse();
-          else onMenu();
-        } else input.current?.focus();
+        const search = document.querySelector<HTMLInputElement>('#main-sidebar input[type=search]');
+        if (search?.offsetWidth) search.focus();
+        else if (window.matchMedia('(min-width: 1024px)').matches) onCollapse();
+        else onMenu();
       }
     };
     window.addEventListener('keydown', k);
@@ -236,26 +230,6 @@ function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boole
         <Menu />
       </Button>
       {inAgent && <AgentTitle collapsed={collapsed}/> }
-      {!inAgent && <form
-        className="relative min-w-0 flex-1 max-w-xl"
-        onSubmit={(e) => {
-          e.preventDefault();
-          nav(`/jobs?q=${encodeURIComponent(q)}`);
-        }}
-      >
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <input
-          ref={input}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder={`Search ${db.companyName}…`}
-          aria-label="Search"
-          className="h-9 w-full rounded-lg border border-input bg-card pl-9 pr-2 sm:pr-14 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
-        />
-        <kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 select-none items-center gap-0.5 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-flex">
-          ⌘K
-        </kbd>
-      </form>}
       <div className="ml-auto flex items-center gap-2">
         <DemoLinks />
         {inAgent ? <AgentToolbar /> : available && chat && <button className="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary"

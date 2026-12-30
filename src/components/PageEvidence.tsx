@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 export type Evidence = { jobName?: string; label: string; scope: string; rows: string[] };
 export const PageChat = createContext<{
   open: boolean;
+  show: () => void;
   toggle: () => void;
   publish: (value?: Evidence) => void;
 } | null>(null);

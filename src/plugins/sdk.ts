@@ -1,3 +1,4 @@
+import { inConstructionERP } from './modules';
 // The plugin API. Every feature in BuildTrack (jobs, budgets, bids, bills, invoices, job
 // costing, the schedule, tasks…) is a plugin that describes itself with definePlugin(). The
 // app shell reads these descriptions to build the menu, the pages, the tabs on a job and the
@@ -445,4 +446,5 @@ export type PluginBase<D extends Db = Db> = Omit<
  * The app then holds it like any other plugin; the data it's given always has every list
  * (src/seed.ts), so its hooks do get their view.
  */
-export const definePluginBase = <D extends Db = Db>(p: PluginBase<D>): PluginBase => p as unknown as PluginBase;
+export const definePluginBase = <D extends Db = Db>(p: PluginBase<D>): PluginBase =>
+  (inConstructionERP(p.id) ? { ...p, core: true } : p) as unknown as PluginBase;

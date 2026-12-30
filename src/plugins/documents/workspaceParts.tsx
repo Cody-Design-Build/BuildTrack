@@ -10,6 +10,7 @@ import { isLinked, type StoredFile } from '../../data';
 import type { Lookups } from '../../lookups';
 import { fileSize, MAX_FILE_BYTES, putFile } from '../../files';
 import { uid } from '../../model';
+import { pageTitle } from '../../core/documents/pageTitle';
 import type { DataSource } from '../../core/documents/data';
 import { documentRefs, type DocumentKind, type DocumentRef } from '../../core/documents/kinds';
 import type { Layout, PartSpec } from '../../core/documents/package';
@@ -20,8 +21,7 @@ import type { DocumentsDb, PackagePart } from './types';
 
 const now = () => new Date().toISOString();
 
-/** A page's name as people read it: construction-agreement → Construction agreement. */
-export const pageTitle = (name: string) => name.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+export { pageTitle };
 
 export type WrittenPageDraft = {
   partId?: string;
@@ -134,7 +134,7 @@ export function buildPartOptions({
 export const proposalDefaults: { label: string; part: PartSpec }[] = [
   { label: 'Cover letter', part: { page: 'cover-letter' } },
   { label: 'Proposal', part: { document: 'this' } },
-  { label: 'Construction agreement', part: { page: 'construction-agreement' } },
+  { label: pageTitle('construction-agreement'), part: { page: 'construction-agreement' } },
 ];
 
 export function proposalIndex(part: PartSpec, id: string) {

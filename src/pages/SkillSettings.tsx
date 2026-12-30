@@ -1,3 +1,4 @@
+import { useSettingsDetail } from '../components/SettingsContext';
 import { useWorkspaceStartup } from '../components/NativeAgent';
 import { useEffect, useState } from 'react';
 import { cloud } from '../cloud';
@@ -31,6 +32,8 @@ export function SkillSettings() {
   const [client, setClient] = useState<ToolRequest>();
   const [draft, setDraft] = useState<Personal>();
   const [editing, edit] = useState(false);
+  useSettingsDetail(draft && { label: draft.id || 'New personal skill',
+    target: { id: draft.id, revision: draft.revision, mode: 'edit' } });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
