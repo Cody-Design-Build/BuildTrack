@@ -45,15 +45,17 @@ function sortFor(sorts: Sorts, collection: string, list: Item[], i: number): num
 
 // ---------- Reading ----------
 /** Every row of the company as a Db (empty when it has none), noting each row's sort number in `sorts`. */
-export async function loadRecords(client: SupabaseClient, companyId: string, sorts: Sorts): Promise<AnyDb> {
+export async function loadRecords(client: SupabaseClient, companyId: string, sorts: Sorts, collections?: string[]): Promise<AnyDb> {
   const out: AnyDb = {};
   let known: string[] = [];
   const page = 1000;
   for (let from = 0; ; from += page) {
-    const { data, error } = await client
+    const query = client
       .from('records')
       .select('collection,id,data,sort')
-      .eq('company_id', companyId)
+      .eq('company_id', companyId);
+    if (collections) query.in('collection', collections);
+    const { data, error } = await query
       .order('collection')
       .order('sort')
       .order('id')
@@ -70,6 +72,18 @@ export async function loadRecords(client: SupabaseClient, companyId: string, sor
   }
   for (const k of known) out[k] ??= [];
   return out;
+}
+
+// A missed insert can be recovered without replacing local edits or replaying deletes.
+export function missingJobRows(fresh: AnyDb, sorts: Sorts, ...snapshots: AnyDb[]): Row[] {
+  const rows: Row[] = [];
+  for (const collection of ['people', 'accounts', 'jobs', 'jobLinks']) {
+    const known = new Set(snapshots.flatMap(db => ((db[collection] ?? []) as Item[]).map(item => item.id)));
+    for (const data of (fresh[collection] ?? []) as Item[]) {
+      if (!known.has(data.id)) rows.push({ collection, id: data.id, data, sort: sorts.get(sortKey(collection, data.id)) });
+    }
+  }
+  return rows;
 }
 
 // ---------- Working out what changed ----------

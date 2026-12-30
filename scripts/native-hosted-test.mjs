@@ -75,7 +75,7 @@ try {
   const entered=Promise.withResolvers(), latePoll=Promise.withResolvers();
   let shellNumber=0;
   let commandReviewed=false, shellOpen=false, shellInput='', folder='', saved;
-  let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
+  let setupReviewed=false, reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
     const req = route.request();
     if(req.url()===app+'/agent') return route.fulfill({contentType:'text/html',body:'<body></body>'});
@@ -144,6 +144,7 @@ try {
         control=answer.controls.find(row=>row.label==='Office name').id;
         return reply({});
       }
+      if(id==='setup'){assert.equal(answer,true);setupReviewed=true;return reply({});}
       if(id==='fill'){filled=true;return reply({});}
       assert.deepEqual(req.postDataJSON(),{id:'request',reply:true});
       assert.ok(!reviewed);
@@ -156,12 +157,14 @@ try {
       if(outages>0){outages--;return reply({},503);}
       if(sent&&exchanges<3)return reply({},401);
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'rename_and_create_job',args:{jobId:'example',currentName:'Maple Site',renameTo:'Maple Annex',address:'10 Maple Ct',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:'sample',name:'Rita Moss'}]},expires:Date.now()+90000})):[];
-      if(reviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
-      else if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      if(reviewed&&!setupReviewed) actions.push({conversation:'chat',id:'setup',source:'buildtrack',tool:'create_job_with_owners',
+        args:{name:'Birch Cottage',existingOwners:[{id:'internal-123',name:'Sam Park'}],newOwners:[{firstName:'Lee',lastName:'Park',email:'lee@example.test'}]},expires:Date.now()+90000});
+      if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
+      else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
-        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
+        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
@@ -277,6 +280,12 @@ try {
   assert.equal(await review.getByRole('button',{name:'Decline'}).count(),1);
   assert.equal(await button('Always allow this action').count(),0);
   await button('Approve').click();
+  await review.getByText('Sam Park',{exact:true}).waitFor();
+  assert.match(await review.innerText(),/Lee Park/);
+  assert.match(await review.innerText(),/lee@example.test/);
+  assert.doesNotMatch(await review.innerText(),/internal-123/);
+  assert.match(await review.locator('pre').textContent(),/internal-123/);
+  await button('Approve').click();
   await page.getByText('Run this command in your private workspace?').waitFor();
   await page.getByText('python3 example.py',{exact:true}).waitFor();
   assert.equal(await button('Always allow this action').count(),0);
@@ -292,8 +301,10 @@ try {
   await button('My connections').click();
   await button('Connect Sample app').waitFor();
   assert.ok(reviewed);
+  await page.evaluate(()=>window.addEventListener('buildtrack:jobs-created',()=>window.jobsChanged=true));
   await page.getByText('Stop',{exact:true}).click();
   await page.getByText('Stop',{exact:true}).waitFor({state:'hidden'});
+  await page.waitForFunction(()=>window.jobsChanged,undefined,{timeout:2000});
   const composer=page.getByLabel('Message',{exact:true});
   await composer.fill('Unsent draft');
   const switcher=page.getByRole('button',{name:/^Switch sessions,/});

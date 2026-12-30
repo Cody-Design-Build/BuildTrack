@@ -75,6 +75,8 @@ Approving a BuildTrack review card lets the Agent attempt that change. The Agent
 
 In a review, check the proposed values and the target. Draft budget edits can include a comparison when Agent can read the matching revision. **Technical details** shows the exact arguments. Choose **Approve** or **Decline** within 90 seconds. Page and connected app reviews label the single-use button **Approve once**. If the result is uncertain, check the record before retrying. Payments, sending, deletion, permission changes, clicks, field edits and unrecognized writes still need individual review in Automatic mode.
 
+For a new job with owners, ask Agent for the whole setup together. Try “Create Birch Cottage with Lee Park and Sam Park as owners” in a sample workspace. Include contact details or ask Agent to look them up in connected email. Connected apps may require separate read permission. Check the job, existing names and new contact details on one card in **Ask first** or **Automatic**. Decline to leave everything unchanged. Approval saves the job and links each owner as a Customer. When the active chat finishes, the app checks for new records missed by live updates. If the job is missing, check the Jobs filters and connection before retrying. If a name is stale or an email already exists, check Contacts before retrying. **Read only** blocks setup. Direct MCP and CLI calls to `create_job_with_owners` save immediately.
+
 For a rename and a new job at the same address, ask for both together. For example, in a sample workspace, ask “Rename Maple Site to Maple Annex and create Maple House at that address in Estimating with no customers.” In **Automatic**, both jobs save together without a review. Check that the original job keeps its dates (including blank dates), links and financial history. Automatic also saves individual job creations and edits to names, addresses, dates and progress. Changing an existing job’s status, closing it or reopening it still requires review.
 
 Direct MCP and CLI calls to `rename_and_create_job` save immediately, like `create_job`. Verify the names, address and customers before calling it.
@@ -162,7 +164,7 @@ For [company Dropbox](company-files.md), use `search_company_files` with a path 
 | Schedule | `list_records` on scheduleEntries | `save_schedule_entry` |
 | Backups | `list_backup_checkpoints` (owner or admin, metadata only) | Restore in Settings |
 | Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
-| Jobs | | `create_job`, `rename_and_create_job`, `update_job`, `link_to_job` |
+| Jobs | | `create_job`, `create_job_with_owners`, `rename_and_create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `update_account`, `create_person`, `update_person`, `set_person_employee` |
 | Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
 | Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `update_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
