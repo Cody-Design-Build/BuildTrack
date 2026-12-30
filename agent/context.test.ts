@@ -157,7 +157,8 @@ test(
     await el("#send").click();
     assert.equal((await sent).request().postDataJSON().workflow, "linked");
     await el("button.export").waitFor();
-    const linked = el("#sessions button.session").filter({ hasText: draft });
+    const title = "Compare the two electrical proposals";
+    const linked = el("#sessions button.session").filter({ hasText: title });
     await linked.waitFor();
     assert.match(
       await linked.locator(".subtitle").innerText(),
@@ -168,6 +169,8 @@ test(
       const state = await snapshot();
       return state.sessions.find((s: { id: string }) => s.id === id);
     };
+    assert.equal((await thread()).title, title);
+    assert((await el("#messages article.user").innerText()).includes(draft));
     const links = [
       "demo-job-1",
       "demo-job-2",
