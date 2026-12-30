@@ -82,6 +82,23 @@ function Fields({value, depth=0}: {value: unknown; depth?:number}) {
 
 function reviewFields(action: Action, needsTarget: boolean, jobId?: string, linkedName?: string) {
   const fields = { ...action.args };
+  if (action.source === 'buildtrack' && action.tool === 'create_job_with_owners') {
+    fields.status ??= 'Lead';
+    if (Array.isArray(fields.newOwners)) {
+      fields.newOwners = fields.newOwners.map((owner: unknown) => {
+        if (!owner || typeof owner !== 'object' || !('firstName' in owner)) return owner;
+        const { firstName, ...rest } = owner;
+        const lastName = 'lastName' in rest ? rest.lastName : '';
+        return [firstName, lastName].filter(Boolean).join(' ') + Object.entries(rest)
+          .filter(([key, value]) => key !== 'lastName' && value)
+          .map(([key, value]) => `\n${readable(key)} · ${value}`).join('');
+      });
+    }
+    if (Array.isArray(fields.existingOwners)) {
+      fields.existingOwners = fields.existingOwners.map((owner: unknown) =>
+        owner && typeof owner === 'object' && 'name' in owner && typeof owner.name === 'string' ? owner.name : owner);
+    }
+  }
   if (needsTarget) delete fields.id;
   if (jobId) delete fields.jobId;
   if (linkedName) {
@@ -104,6 +121,7 @@ export function ActionReview({ action, request, owner }: { owner: string; action
   const navigate = useNavigate();
   const chat = useContext(PageChat);
   const page = action.source === 'page';
+  const setup = action.source === 'buildtrack' && action.tool === 'create_job_with_owners';
   const combined = action.source === 'buildtrack' && action.tool === 'rename_and_create_job';
   const jobId = action.source === 'buildtrack' && (combined || action.tool === 'update_job') &&
     typeof action.args.jobId === 'string' ? action.args.jobId : undefined;
@@ -150,7 +168,7 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     {!combined && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
     {jobId && <p className="break-words">Existing job · <a href={jobHref(jobId)} target="_blank" rel="noopener noreferrer"
       className="font-medium text-primary underline underline-offset-2">{linkedName || jobId}</a></p>}
-    <p className="text-muted-foreground">{combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
+    <p className="text-muted-foreground">{setup ? 'One approval creates the job, adds new contacts and links all owners as customers.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
       action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
       action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
     {!!action.changes?.length && <div className="max-h-60 overflow-auto">

@@ -83,8 +83,13 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const current = sessions.find(s => s.id === selected);
   const runningSession = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (current && runningSession.current === current.id && !current.running)
+    if (current && runningSession.current === current.id && !current.running) {
       window.dispatchEvent(new Event('buildtrack:agent-finished'));
+      const turn = current.messages.slice(current.messages.map(m => m.role).lastIndexOf('user') + 1);
+      if (turn.some(m => m.activity?.some(step => step.status === 'returned' &&
+        ['create_job', 'create_job_with_owners', 'rename_and_create_job'].includes(step.tool))))
+        window.dispatchEvent(new Event('buildtrack:jobs-created'));
+    }
     runningSession.current = current?.running ? current.id : undefined;
   }, [current?.id, current?.running]);
   const storageKey=hostedAgent&&account&&snapshot?'bt-agent:'+account.key+':'+snapshot.workspaceId:null;

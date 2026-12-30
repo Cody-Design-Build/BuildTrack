@@ -23,7 +23,7 @@ import { agentContext, eventsFor, mcpHandlerFor, protectedResourceMetadata, type
 import { handlePdfRequest } from '../src/documents/server/http';
 import { packZip } from '../src/documents/kit/zip';
 import type { AgentContext } from '../src/agent/sdk';
-import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, writeChanges, type AnyDb, type Changes } from '../src/records';
+import { adminOnly, AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, missingJobRows, writeChanges, type AnyDb, type Changes } from '../src/records';
 import { describeChange, recordChanges } from '../src/core/history/describe';
 import { describedAs } from '../src/core/history/described';
 import { changeToUndo, notUndone, planUndo, readChange, undoDescription, whyNotUndoBy, type ChangeToUndo, type UndoActor } from '../src/core/history/undo';
@@ -365,6 +365,24 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
     reviews = 0;
     const reviewed = await action('rename_and_create_job', {...pair,currentName:pair.renameTo,renameTo:'Maple West',newJobName:'Maple East'}, true, 'ask');
     check(reviews === 1 && reviewed.created.name === 'Maple East', 'Ask first reviews the combined change once');
+    const setup = { name: 'Birch Cottage', newOwners: [
+      {firstName:'Lee', lastName:'Park', email:'lee@example.test'},
+      {firstName:'Sam', lastName:'Park', phone:'555-0102'},
+    ] };
+    const missing = missingJobRows({jobs:[{id:'old'},{id:'live'},{id:'new'}], people:[{id:'local'},{id:'owner'}],jobLinks:[{id:'link'}]},
+      new Map(), {jobs:[{id:'old'}]}, {jobs:[{id:'live'}]}, {people:[{id:'local'}]});
+    check(missing.map(row => row.id).join() === 'owner,new,link', 'job catch-up skips deletes, realtime arrivals and local edits');
+    const beforeSetup = st.db.people.length;
+    reviews = 0;
+    check((await action('create_job_with_owners', setup, true, 'read-only')).readOnly && !reviews, 'read only blocks job setup');
+    check((await action('create_job_with_owners', setup, false, 'automatic')).declined && st.db.people.length === beforeSetup &&
+      !st.db.jobs.some(j => j.name === setup.name), 'declining setup leaves no records');
+    reviews = 0;
+    const cottage = await action('create_job_with_owners', setup, true, 'automatic');
+    check(reviews === 1 && st.db.people.length === beforeSetup + 2 &&
+      st.db.jobLinks.filter(l => l.jobId === cottage.id && l.role === 'Customer').length === 2, 'one approval creates both owners and links them');
+    check(!!(await call(c,'create_job_with_owners',{...setup,name:'Birch Two',existingOwners:[{id:person.data.id,name:'Stale'}]})).error &&
+      !st.db.jobs.some(j => j.name === 'Birch Two'), 'stale owner blocks setup');
     const proposalId = st.db.budgets.find((b) => b.status === 'Draft' && st.db.budgetLines.some((l) => l.budgetId === b.id))!.id;
     const original = await action('get_budget', { budgetId: proposalId });
     const patch = { budgetId: proposalId, expectedUpdated: original.budget.updated, notes: 'Terms', lines: [{ id: original.lines[0].id, description: 'Scope\n• Work' }] };

@@ -3,9 +3,18 @@ import { z } from 'zod';
 import { checkParty, defineTool, findJob, names, refuseIf, type PluginTools } from '../../agent/sdk';
 import { JOB_ROLES, JOB_STATUSES, type JobStatus } from '../../data';
 import { buildJob, putJob, putJobLink, setJobCustomer, whyNotJobLink, whyNotJobName } from '../../jobs';
+import { buildPerson, putPerson } from '../../contacts';
 import base from './base';
 
 const STATUS = z.enum(JOB_STATUSES.map((s) => s.name) as [JobStatus, ...JobStatus[]]);
+
+const jobFields = z.object({
+  name: z.string().min(1).describe('e.g. "Oak Avenue Bathrooms"'),
+  address: z.string().optional().describe('The job site'),
+  status: STATUS.optional().describe('Default Lead'),
+  start: z.string().optional().describe('yyyy-mm-dd'),
+  end: z.string().optional().describe('yyyy-mm-dd'),
+});
 
 export default {
   plugin: base.id,
@@ -13,21 +22,51 @@ export default {
     defineTool({
       name: 'create_job',
       title: 'Add a job',
-      description: 'Adds a job (a lead, an estimate or work under way), optionally with its customer (a person or account id).',
-      input: z.object({
-        name: z.string().min(1).describe('e.g. "Oak Avenue Bathrooms"'),
-        address: z.string().optional().describe('The job site'),
-        status: STATUS.optional().describe('Default Lead'),
-        customerId: z.string().optional(),
-        start: z.string().optional().describe('yyyy-mm-dd'),
-        end: z.string().optional().describe('yyyy-mm-dd'),
-      }),
+      description: 'Adds a job (a lead, an estimate or work under way), optionally with one existing customer. For owner setup use create_job_with_owners.',
+      input: jobFields.extend({ customerId: z.string().optional() }),
       writes: true,
       run: async (ctx, a) => {
         refuseIf(whyNotJobName(ctx.db, a.name));
         if (a.customerId) checkParty(ctx.db, a.customerId, 'customer');
         const job = buildJob({ name: a.name, address: a.address, status: a.status, start: a.start, end: a.end });
         await ctx.save(setJobCustomer(putJob(ctx.db, job), job.id, a.customerId ?? ''));
+        return job;
+      },
+    }),
+    defineTool({
+      name: 'create_job_with_owners',
+      title: 'Create a job with owners',
+      description: 'Gather contact details and search existing contacts first. Create the job, add missing people and link all owners as customers in one save. No separate contact, link or note calls needed.',
+      input: jobFields.extend({
+        existingOwners: z.array(z.object({ id: z.string().min(1), name: z.string().trim().min(1) }).strict()).optional(),
+        newOwners: z.array(z.object({
+          firstName: z.string().trim().min(1),
+          lastName: z.string().optional(),
+          email: z.string().trim().email().optional(),
+          phone: z.string().optional(),
+          address: z.string().optional(),
+        }).strict()).optional(),
+      }),
+      writes: true,
+      run: async (ctx, { existingOwners = [], newOwners = [], ...fields }) => {
+        const { db } = ctx;
+        if (!existingOwners.length && !newOwners.length) throw Error('Include at least one owner.');
+        refuseIf(whyNotJobName(db, fields.name));
+        const job = buildJob(fields);
+        let next = putJob(db, job);
+        const labels = names(db);
+        for (const owner of existingOwners) {
+          checkParty(db, owner.id, 'owner');
+          if (labels.party(owner.id) !== owner.name) throw Error('Refresh owner names before creating the job.');
+          next = setJobCustomer(next, job.id, owner.id);
+        }
+        for (const fields of newOwners) {
+          const person = buildPerson(fields);
+          if (person.email && next.people.some(p => p.email?.trim().toLowerCase() === person.email.toLowerCase()))
+            throw Error('An owner email is already in use. Check for an existing contact or shared address.');
+          next = setJobCustomer(putPerson(next, person), job.id, person.id);
+        }
+        await ctx.save(next);
         return job;
       },
     }),

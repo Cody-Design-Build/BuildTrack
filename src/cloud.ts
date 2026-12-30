@@ -15,7 +15,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Db } from './data';
 import { setSignedInAccount } from './session';
-import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
+import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, missingJobRows, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
 import { companyProvider } from './companyLogin';
 import { describeChange } from './core/history/describe';
 
@@ -333,11 +333,25 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
       if (data.session) cloud!.realtime.setAuth(data.session.access_token);
       channel.subscribe((s) => void onStatus(s));
     });
+    const catchUpJobs = async () => {
+      const before = synced.current;
+      const sorts: Sorts = new Map();
+      try {
+        const fresh = await loadRecords(cloud!, mine(), sorts, ['jobs', 'people', 'accounts', 'links']);
+        if (closed) return;
+        for (const row of missingJobRows(fresh, sorts, before, synced.current, latest.current as unknown as AnyDb))
+          merge({ type: 'upsert', row });
+      } catch {
+        // Keep the current view and realtime subscription if the fallback read fails.
+      }
+    };
+    window.addEventListener('buildtrack:jobs-created', catchUpJobs);
     const offline = () => setStatus('offline');
     const flushNow = () => flushRef.current();
     window.addEventListener('offline', offline);
     window.addEventListener('pagehide', flushNow);
     return () => {
+      window.removeEventListener('buildtrack:jobs-created', catchUpJobs);
       window.removeEventListener('offline', offline);
       window.removeEventListener('pagehide', flushNow);
       closed = true;
