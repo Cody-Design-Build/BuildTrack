@@ -90,7 +90,7 @@ For [native server storage](files.md#native-server-storage), apply the storage m
 
 For [company Dropbox synchronization](company-files.md), install the index migration and configure its worker before enabling the search tab. See [Files and Dropbox](files.md) for storage, personal OAuth and backup requirements. The optional [company publisher](files.md#automatic-company-publishing) needs a separate Dropbox grant and a scheduled worker.
 
-Google sign-in in step 4 authenticates staff to BuildTrack. Reading mail requires a separate [Gmail connection](gmail.md) for each user. The [connector service](../connectors/README.md) also supports Truss and restricted Gusto access. Install it on the trusted app origin before enabling Connections in the web build.
+Google sign-in in step 4 authenticates staff to BuildTrack. Searching mail and emailing proposal PDFs require a separate [Gmail connection](gmail.md) for each user. The [connector service](../connectors/README.md) also supports Truss and restricted Gusto access. Install it on the trusted app origin before enabling Connections in the web build.
 
 ### PDFs
 

@@ -16,7 +16,7 @@ export async function priceLine(args: unknown) {
 
 export async function requestWorkspaceAction(args: unknown) {
   return (
-    await readGate("/workspace-action", 210000, JSON.stringify(args))
+    await readGate("/workspace-action", 360000, JSON.stringify(args))
   ).toString();
 }
 
