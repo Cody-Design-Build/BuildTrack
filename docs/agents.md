@@ -39,6 +39,10 @@ Create a personal skill with a short lowercase ID such as `weekly-summary` and p
 
 Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” Review the proposal in Skills, edit it and save it to apply. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
 
+### Reviewing subcontractor bids
+
+With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), open Agent → Workflows → **Review bids**. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. Confirm missing details with the vendor before making an award.
+
 ## Using Agent inside BuildTrack
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.

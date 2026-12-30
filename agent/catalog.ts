@@ -18,7 +18,9 @@ export function skillPath(id: string) {
   return (
     "skills/" +
     id +
-    (id === "buildtrack-operations" ? "/HOSTED.md" : "/SKILL.md")
+    (id === "buildtrack-operations" || id === "sub-bid-tracker"
+      ? "/HOSTED.md"
+      : "/SKILL.md")
   );
 }
 const approved = [
@@ -26,6 +28,11 @@ const approved = [
     "buildtrack-operations",
     "BuildTrack Operations",
     "Check job status and work with authorized BuildTrack records.",
+  ],
+  [
+    "sub-bid-tracker",
+    "Sub Bid Tracker",
+    "Review subcontractor quotes for one bid package and flag gaps in scope, price and validity.",
   ],
   [
     "humanizer",

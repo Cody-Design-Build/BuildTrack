@@ -19,11 +19,28 @@ A source update does not migrate a database, deploy a worker or grant file acces
 
 ## Installing company skills
 
-Use one hosted supervisor per team directory. Set `BUILDTRACK_OPERATIONS=/srv/example/operations` to a private directory readable by the service account. To install BuildTrack Operations, create `skills/buildtrack-operations/HOSTED.md` inside it with a short procedure, for example “For job status requests, verify the job, report open tasks and make no edits.” Desktop SKILL.md files for this ID are ignored. The existing humanizer, estimating and company-help entries use SKILL.md. Only approved IDs in [catalog.ts](catalog.ts) load. Keep each file within 64 KiB. If using skills/inventory.json, verify every dependency and reference. A missing or disabled dependency can hide a skill and its workflows.
+Use one hosted supervisor per team directory. Set `BUILDTRACK_OPERATIONS=/srv/example/operations` to a private directory readable by the service account. To install BuildTrack Operations, create `skills/buildtrack-operations/HOSTED.md` inside it with a short procedure, for example “For job status requests, verify the job, report open tasks and make no edits.” For Sub Bid Tracker, create `skills/sub-bid-tracker/HOSTED.md` with your bid review rules. Both IDs ignore desktop SKILL.md files. The existing humanizer, estimating and company-help entries use SKILL.md. Only approved IDs in [catalog.ts](catalog.ts) load. Keep each file within 64 KiB. If using skills/inventory.json, verify every dependency and reference. A missing or disabled dependency can hide a skill and its workflows.
 
-For publication from Settings, use a clean Git checkout with the files committed, set `BUILDTRACK_GIT_RELEASES=1` and `BUILDTRACK_OPERATIONS_REMOTE=git@example.org:team/operations.git` matching its origin, and allow the supervisor to write local releases. Back up the Git refs. Restart the supervisor after installation. Verify [Settings → Skills](../docs/agents.md#skills) as an admin. BuildTrack Operations starts off. Select **Only me · test**, ask for a read-only status on a sample job, then verify another member cannot select the skill. Switch it off to end the test. Check workspace membership and the hosted URL if Settings fails to load. Check the file name, inventory and Git release if a skill is missing.
+For publication from Settings, use a clean Git checkout with the files committed, set `BUILDTRACK_GIT_RELEASES=1` and `BUILDTRACK_OPERATIONS_REMOTE=git@example.org:team/operations.git` matching its origin, and allow the supervisor to write local releases. Back up the Git refs. Restart the supervisor after installation. Verify [Settings → Skills](../docs/agents.md#skills) as an admin. BuildTrack Operations and Sub Bid Tracker start off. Select **Only me · test**, ask for a read-only status on a sample job, then verify another member cannot select the skill. Switch it off to end the test. Check workspace membership and the hosted URL if Settings fails to load. Check the file name, inventory and Git release if a skill is missing.
 
-Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sqlite separately under BUILDTRACK_TEAM while the supervisor is stopped. The employee data backup excludes these root files. Restore them with the matching company, identities and private release before restarting. Losing settings restores the three legacy skills to optional and BuildTrack Operations to off. Linux VPS installations use the same directory layout as a Mac mini with an absolute local path such as /Users/example/operations. The hosted worker sandbox requires Linux. Use a Linux VM on macOS. Mac mini deployment is untested.
+Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sqlite separately under BUILDTRACK_TEAM while the supervisor is stopped. The employee data backup excludes these root files. Restore them with the matching company, identities and private release before restarting. Losing settings restores the three legacy skills to optional and both hosted-only skills to off. Linux VPS installations use the same directory layout as a Mac mini with an absolute local path such as /Users/example/operations. The hosted worker sandbox requires Linux. Use a Linux VM on macOS. Mac mini deployment is untested.
+
+### Review bids
+
+Enable the Bids plugin for the company and verify the test member can read the job and package. Add this entry to the `workflows` array in the private checkout’s `workflows/catalog.json` (use `{"version":1,"workflows":[]}` for a new catalog). Commit it with the hosted procedure before restarting the supervisor.
+
+```json
+{
+  "id": "review-bids",
+  "title": "Review bids",
+  "prompt": "Use bid_comparison on one verified package. Compare scope, exclusions and price. Leave questions unsent.",
+  "skill": "sub-bid-tracker",
+  "requires": ["buildtrack"],
+  "context": ["job"]
+}
+```
+
+Choose **Only me · test** for Sub Bid Tracker. In a read-only chat, run **Review bids** against a sample package with a received quote and a decline. Check the quote against the package and confirm the decline is excluded from price comparisons. A missing workflow can mean the catalog entry is invalid or the skill is outside your audience. If the comparison tool is missing, check plugin access and member permissions. No email or file connector is needed for recorded quotes.
 
 ## Optional personal connections
 

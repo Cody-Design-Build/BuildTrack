@@ -156,3 +156,51 @@ test("Agent can propose but cannot activate company or personal changes", (t) =>
   assert.equal(call("b", false, "read", "personal").enabled, false);
   assert.equal(store.view("b", false).skills.length, 0);
 });
+
+test("Review bids requires hosted Sub Bid Tracker and follows its own audience", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "review-bids-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = "sub-bid-tracker";
+  const dir = join(root, "skills", id);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(root, "workflows"));
+  writeFileSync(join(dir, "SKILL.md"), "Desktop only");
+  writeFileSync(
+    join(root, "workflows/catalog.json"),
+    JSON.stringify({
+      version: 1,
+      workflows: [
+        {
+          id: "review-bids",
+          title: "Review bids",
+          prompt: "Compare quotes",
+          skill: id,
+          context: ["job"],
+          requires: ["buildtrack"],
+        },
+      ],
+    }),
+  );
+  assert.equal(loadCatalog(root).skills.length, 0);
+  writeFileSync(join(dir, "HOSTED.md"), "Compare live quotes");
+  const catalog = loadCatalog(root);
+  const store = skillSettings(root, "example", () => catalog);
+  t.after(() => store.close());
+  assert.equal(store.list("owner", true).company[0]?.audience, "off");
+  assert.equal(store.view("owner", true).workflows.length, 0);
+  assert.equal(
+    store.save("owner", true, {
+      kind: "company",
+      id,
+      revision: 0,
+      audience: "tester",
+    }),
+    200,
+  );
+  const pilot = store.view("owner", true);
+  assert.equal(pilot.workflows[0].id, "review-bids");
+  assert.equal(pilot.instructions.get(id), "Compare live quotes");
+  assert.deepEqual(pilot.externalRequired, []);
+  assert.equal(store.view("other", true).workflows.length, 0);
+  assert.equal(store.view("member", false).instructions.has(id), false);
+});
