@@ -9,3 +9,7 @@ Link the updated user or installation docs, or explain why behavior and setup ar
 ## Verification
 
 List checks run, platforms tested and anything still unverified.
+
+## Integration
+
+List prerequisite PRs, overlapping work and any migration or release order. Confirm the combined diff contains only intended changes and sample data. When authorized, use the GitHub merge queue as described in `CONTRIBUTING.md` after the required checks pass. One owner coordinates release verification.
