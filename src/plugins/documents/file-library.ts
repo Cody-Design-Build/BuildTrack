@@ -56,6 +56,19 @@ const clean = (v: string) =>
     .trim()
     .replace(/^\.+|\.+$/g, '')
     .slice(0, 120);
+export function filedName(
+  file: StoredFile,
+  date: string,
+  label: string,
+  stage: 'Issued' | 'Signed' | 'Certificate',
+) {
+  const extension = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? '';
+  return (
+    [date.slice(0, 10), clean(label), stage, clean(file.fileId).slice(-10)].filter(Boolean).join(' - ') +
+    extension
+  );
+}
+
 export function filing(db: DocumentsDb, use: FileUse) {
   const job = db.jobs.find((j) => j.id === use.jobId);
   const pkg =
@@ -75,13 +88,8 @@ export function filing(db: DocumentsDb, use: FileUse) {
     pkg?.signedCopy?.fileId === use.file.fileId || budget?.signedCopy?.fileId === use.file.fileId;
   const certificate = budget?.signatureRequest?.certificate?.fileId === use.file.fileId;
   const stage = signed ? 'Signed' : issued ? 'Issued' : certificate ? 'Certificate' : undefined;
-  const extension = use.file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? '';
   const date = issued && pkg?.sent ? pkg.sent.at : use.file.uploaded;
-  const name = stage
-    ? [date.slice(0, 10), clean(use.label), stage, clean(use.file.fileId).slice(-10)]
-        .filter(Boolean)
-        .join(' - ') + extension
-    : use.file.name;
+  const name = stage ? filedName(use.file, date, use.label, stage) : use.file.name;
   return { folder, name };
 }
 

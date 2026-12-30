@@ -68,4 +68,4 @@ export interface PackagePart {
 }
 
 /** Core's lists plus the plugin's own, which only it can name. */
-export type DocumentsDb = Db & { libraryFiles?: import('./library').Annotation[]; packages: DocPackage[]; packageParts: PackagePart[] };
+export type DocumentsDb = Db & { libraryFiles?: import('./file-library').Annotation[]; packages: DocPackage[]; packageParts: PackagePart[] };

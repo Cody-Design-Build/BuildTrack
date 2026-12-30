@@ -35,4 +35,65 @@ To disable Dropbox, remove the role grants and individual overrides, then discon
 
 The Agent uses `find_files` and the reviewed `organize_file` action for workspace records. The latter adds tags and links only. Personal `dropbox_list` returns metadata through the hosted Agent’s reads connection. Results can enter the requesting user's chat history. No content, sharing or write scope is requested. The optional [Files skill](../agent/README.md#installing-company-skills) supplies instructions and confers no permissions.
 
-Today BuildTrack storage holds generated originals. Dropbox is a reference source only. For future company publishing, keep a separate admin-selected destination per workspace with an explicit job-to-folder mapping. Never choose a destination from the person who clicked Send. An eligible event must identify an actual stored issued or signed file. Use the full workspace, record, stage and file IDs for retries. Store each provider’s item ID, revision and verified digest separately. Refuse overwrites and flag missing mappings or conflicts for review. A provider outage should leave the original available and the copy pending. Dropbox publishing, provider-only storage, custom rule editing and Google Drive are not implemented.
+BuildTrack holds the original. An optional [company publisher](#automatic-company-publishing) sends an independent copy to Dropbox. Google Drive and Dropbox-only storage are not implemented. The browser and Agent use the same naming rule as the publisher. Only the server operator controls physical delivery. Neither tagging nor browsing a personal account can trigger a copy.
+
+## Automatic company publishing
+
+The publisher is a separate scheduled Node process. Leave it off for BuildTrack-only storage. It reads saved recipient PDFs on sent packets, executed packet copies, and signed proposals and change orders. It excludes previews, signing certificates, ordinary attachments, manual downloads, and records without a saved original. Every distinct recipient PDF goes to the configured company folder. Use internal folders whose entire audience can see every recipient’s terms. A packet that includes several documents follows its primary document's route.
+
+### Connect the company account
+
+1. On a trusted server use Node 22 or newer, run `npm ci` and `node scripts/build-file-publisher.mjs` from the checkout. Rebuild after upgrades. The generated module needs node_modules. Run `node scripts/agent-test.mjs scripts/file-publishing.test.ts` for an offline simulation.
+2. Register a **separate** scoped Full Dropbox app in the [App Console](https://www.dropbox.com/developers/apps) with only `account_info.read`, `files.metadata.read` and `files.content.write`. Authorize a dedicated company account limited to approved folders. Keep the personal app read-only. This uses the [offline code flow](https://developers.dropbox.com/oauth-guide) without a redirect URI. No writable server mount is required.
+3. Set these variables in a private environment for one unprivileged worker. Keep its state directory outside the checkout, mode 0700, with files mode 0600. The Supabase service credential bypasses row policies. Never put it in browser or Agent settings. Use the same business timezone for local timestamps as the installation.
+
+```sh
+FILING_STATE=/var/lib/example/filing
+FILING_CONFIG=/etc/example/filing.json
+FILING_APP_KEY=COMPANY_APP_KEY
+FILING_APP_SECRET=COMPANY_APP_SECRET
+FILING_COMPANY_ID=11111111-1111-4111-8111-111111111111
+FILING_URL=https://supabase.example.org
+FILING_SERVICE_KEY=SUPABASE_SERVER_SERVICE_KEY
+TZ=America/Los_Angeles
+```
+
+4. With these variables exported, run the following in a private Bash terminal. Open the printed URL yourself, verify the company account and enter the one-time code at the hidden prompt. The worker saves a refresh token locally. Keep it and the receipts in encrypted backups.
+
+```bash
+worker=node_modules/.cache/buildtrack/publish-files.mjs
+node "$worker" --authorize
+read -rs -p 'Dropbox code ' code
+printf '%s' "$code" | node "$worker" --exchange
+unset code
+FILING_FOLDER='/Jobs/Example/Agreements' node "$worker" --inspect
+```
+
+### Set filing rules
+
+Use the account ID, namespace root, exact existing folder path and folder ID from the read-only inspection. Inspect each additional folder. Put the following structure in the private configuration file. Replace the example cutoff with your rollout instant in UTC. Earlier originals are skipped. Set a past date only after reviewing the intended backfill.
+
+```json
+{
+  "company": "11111111-1111-4111-8111-111111111111",
+  "since": "2027-01-01T00:00:00Z",
+  "account": "dbid:COMPANY_ACCOUNT",
+  "root": "12345678",
+  "routes": [
+    {"job":"JOB_ID","kind":"proposal","path":"/Jobs/Example/Agreements","id":"id:FOLDER_ID"},
+    {"job":"JOB_ID","kind":"change-order","path":"/Jobs/Example/Agreements","id":"id:FOLDER_ID"}
+  ]
+}
+```
+
+Use a BuildTrack job ID and a document kind such as `invoice`, `bid-package` or `packet` for a standalone packet. Each pair has one route. No fallback folder is inferred. The cutoff applies to the packet’s sent timestamp or the signed file’s upload timestamp.
+
+### Verify and schedule
+
+Run `node "$worker" --plan` first. This reads records and local receipts without downloading or publishing files. Protect the output because it includes names and destinations. Check all planned rows and counts. Test with a disposable workspace and private folder first. The command `node "$worker" --publish` writes **every eligible mapped copy**. Compare the original with the Dropbox copy, run again and check that completed copies are skipped.
+
+For Linux, use one systemd oneshot service with a private EnvironmentFile, the checkout as WorkingDirectory and an absolute ExecStart such as `/usr/bin/node /srv/example/node_modules/.cache/buildtrack/publish-files.mjs --publish`. Pair it with a timer using `OnBootSec=2min` and `OnUnitInactiveSec=5min`. On a Mac mini use launchd with absolute paths, a private environment and StartInterval 300. Mac deployment and live Dropbox uploads have not been tested.
+
+The worker scans current records on each pass. A record undone or removed before a pass will not publish. A completed copy is independent. Later renames, moves or deletions do not propagate in either direction. Back up BuildTrack storage separately. The publisher never edits the source, and it does not add an immutable retention policy to BuildTrack.
+
+Each pending attempt pins the destination, name and source digest. Successful receipts retain the original ID, SHA-256, Dropbox ID, revision, path and [Dropbox content hash](https://www.dropbox.com/developers/reference/content-hash). An identical file at that path counts as delivered. Different content blocks the upload. A failed or unmapped count returns a nonzero exit code. Inspect the private plan and pending files, correct missing routes, credentials or folder permissions and retry. If a pending destination changed, reconcile both locations before archiving its pending file. Never discard receipts during an upgrade. To stop delivery, disable the timer and revoke the company app grant. No database migration or removal of originals is needed.

@@ -9,7 +9,7 @@ import { cloud, currentCompany } from '../../cloud';
 import { useStoreOf } from '../../store';
 import { documentRefs } from '../../core/documents/kinds';
 import { documentKinds, fileUses, usePlugins } from '../registry';
-import { annotate, library, targets, type LibraryItem, type Target } from './library';
+import { annotate, library, targets, type LibraryItem, type Target } from './file-library';
 import type { DocumentsDb } from './types';
 
 type Entry = { id: string; name: string; folder: boolean; path: string; modified?: string; size?: number };

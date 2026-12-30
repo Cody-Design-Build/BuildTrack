@@ -21,7 +21,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Self-hosting](docs/self-hosting.md) covers Supabase, invitations, authentication and deployment.
 - [Agent setup](agent/README.md) covers the optional Linux runtime and its private storage.
 - [Connectors](connectors/README.md) covers optional personal accounts, provider permissions and the private MCP gateway.
-- [Files and Dropbox](docs/files.md) covers workspace uploads, filing rules and personal connections.
+- [Files and Dropbox](docs/files.md) covers workspace uploads, automatic company publishing and personal connections.
 - [Gmail setup](docs/gmail.md) walks through Google registration, the connector service and a read-only test.
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.

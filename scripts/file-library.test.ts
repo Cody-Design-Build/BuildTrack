@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { seed, readyDb } from '../src/seed';
-import { annotate, library, targets } from '../src/plugins/documents/library';
+import { annotate, library, targets } from '../src/plugins/documents/file-library';
 import type { DocumentsDb } from '../src/plugins/documents/types';
 import documents from '../src/plugins/documents/base';
 const db = seed() as DocumentsDb;

@@ -15,7 +15,7 @@ import {
   whyNotFromLayout, whyNotMovePart, whyNotNewPackage, whyNotRemovePart, whyNotSend, type PackageContext,
 } from './packages';
 import base from './base';
-import { annotate, library, targets } from './library';
+import { annotate, library, targets } from './file-library';
 import type { DocPackage, DocumentsDb, PackageSent } from './types';
 
 const defineTool = toolsFor<DocumentsDb>();
