@@ -10,12 +10,15 @@ import {
   User,
   MapPin,
   Columns3,
+  FoldVertical, UnfoldVertical, ChevronDown,
   FoldHorizontal,
   UnfoldHorizontal,
   List,
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { tone } from '../../colors';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuCheckboxItem } from '@/components/ui/dropdown-menu';
 import { SearchInput } from '../../components/Detail';
 import { PageHeader } from '../../components/Layout';
 import { JobForm } from '../../components/Forms';
@@ -174,6 +177,7 @@ export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const userId = meOf(db)?.id ?? 'default';
   const [visibleStatuses, setVisibleStatuses] = useState<JobStatus[]>(() => readVisibleStatuses(userId));
+  const [folded, setFolded] = useState<Set<string>>(new Set());
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
@@ -273,6 +277,30 @@ export default function Jobs() {
     update((d) => ({ ...d, jobs: d.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
   };
 
+  const grouping = params.get('group');
+  const groupBy = grouping === 'customer' || grouping === 'none' ? grouping : 'status';
+  const buckets = new Map<string, Job[]>();
+  if (view === 'list') {
+    for (const job of jobs) {
+      const key = groupBy === 'status' ? job.status : groupBy === 'customer' ? L.customers(job.id)[0]?.id ?? '' : '';
+      const rows = buckets.get(key) ?? [];
+      rows.push(job);
+      buckets.set(key, rows);
+    }
+  }
+  const groups = Array.from(buckets, ([key, rows]) => ({
+    key, rows,
+    label: groupBy === 'customer' ? customerName(rows[0].id) || 'No customer' : key,
+    stage: groupBy === 'status' ? JOB_STATUSES.find(s => s.name === key) : undefined,
+  }));
+  if (groupBy === 'status') {
+    groups.sort((a, b) => ALL_JOB_STATUSES.indexOf(a.rows[0].status) - ALL_JOB_STATUSES.indexOf(b.rows[0].status));
+    if (sort.field === 'pipeline' && sort.dir === 'desc') groups.reverse();
+  } else if (groupBy === 'customer') {
+    groups.sort((a, b) => a.label.localeCompare(b.label));
+    if (sort.field === 'customer' && sort.dir === 'desc') groups.reverse();
+  }
+
   const columns = boardColumns(jobs, { statuses: visibleStatuses, hideEmpty });
 
   const setColumnsCollapsed = (value: boolean) => {
@@ -318,6 +346,42 @@ export default function Jobs() {
               <TabsTrigger value="all">All</TabsTrigger>
             </TabsList>
           </Tabs>
+          {view === 'list' && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className="px-2">{allOn ? 'All stages' : visibleStatuses.length + ' stages'} <ChevronDown /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={handleShowAll}>Show all stages</DropdownMenuItem>
+                  {JOB_STATUSES.map(({ name }) => (
+                    <DropdownMenuCheckboxItem key={name} checked={visibleSet.has(name)}
+                      onSelect={e => e.preventDefault()} onCheckedChange={() => handleToggleStatus(name)}>
+                      <StatusDot status={name} /> {name}
+                      <span className="ml-auto text-muted-foreground">{countByStatus.get(name) ?? 0}</span>
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                Group by
+                <select className="h-9 rounded-md border bg-card px-1 text-sm text-foreground" value={groupBy}
+                  onChange={e => { setFolded(new Set()); setParam('group', e.target.value); }}>
+                  <option value="status">Status</option>
+                  <option value="customer">Customer</option>
+                  <option value="none">None</option>
+                </select>
+              </label>
+              {groupBy !== 'none' && <>
+                <Button variant="outline" size="icon" title="Collapse all" aria-label="Collapse all"
+                  disabled={!groups.some(g => !folded.has(g.key))}
+                  onClick={() => setFolded(new Set(groups.map(g => g.key)))}><FoldVertical /></Button>
+                <Button variant="outline" size="icon" title="Expand all" aria-label="Expand all"
+                  disabled={!groups.some(g => folded.has(g.key))}
+                  onClick={() => setFolded(new Set())}><UnfoldVertical /></Button>
+              </>}
+            </div>
+          )}
           {view === 'kanban' && (
             <>
               <div role="group" aria-label="Board columns" className="inline-flex">
@@ -337,7 +401,7 @@ export default function Jobs() {
           )}
         </div>
 
-        <div className="jobs-stages" role="group" aria-label="Status filter">
+        {view === 'kanban' && <div className="jobs-stages" role="group" aria-label="Status filter">
           <button
             type="button"
             aria-pressed={allOn}
@@ -380,7 +444,7 @@ export default function Jobs() {
             );
           })}
 
-        </div>
+        </div>}
       </div>
 
       {view === 'kanban' ? (
@@ -442,9 +506,29 @@ export default function Jobs() {
                 <SortHeader label="Total" field="total" sort={sort} align="right" onSort={handleSort} />
               </tr>
             </thead>
-            <tbody>
-              {jobs.map((j, idx) => {
-                const statusChanged = sort.field === 'pipeline' && idx > 0 && jobs[idx - 1].status !== j.status;
+            {groups.map(({ key, label, stage, rows }) => (
+            <tbody key={key}>
+              {groupBy !== 'none' && (
+                <tr className="jobs-group">
+                  <td colSpan={4}>
+                    <button type="button" aria-expanded={!folded.has(key)}
+                      style={{ borderLeftColor: tone(stage?.color), backgroundColor: `color-mix(in oklab, ${tone(stage?.color)} 10%, var(--card))` }}
+                      className="flex h-8 w-full items-center gap-2 border-l-[3px] pl-2 pr-4 text-sm font-semibold hover:brightness-105"
+                      onClick={() => setFolded(previous => {
+                        const next = new Set(previous);
+                        if (next.has(key)) next.delete(key);
+                        else next.add(key);
+                        return next;
+                      })}>
+                      <ChevronRight size={14} className={cn('shrink-0', !folded.has(key) && 'rotate-90')} />
+                      <span className="truncate">{label}</span>
+                      <span className="text-xs font-medium text-muted-foreground">{rows.length}</span>
+                      <span className="ml-auto tabular-nums">{money(rows.reduce((sum, job) => sum + job.total, 0))}</span>
+                    </button>
+                  </td>
+                </tr>
+              )}
+              {!folded.has(key) && rows.map((j) => {
                 const closed = isJobClosed(j);
                 const meta = closed ? closedMeta(j) : '';
                 return (
@@ -453,7 +537,6 @@ export default function Jobs() {
                     onClick={() => nav(jobHref(j.id))}
                     className={cn(
                       'clickable',
-                      statusChanged && 'border-t-2 border-border',
                       closed && 'bg-muted/25 text-muted-foreground',
                     )}
                   >
@@ -485,6 +568,7 @@ export default function Jobs() {
                 );
               })}
             </tbody>
+            ))}
           </table>
           {jobs.length === 0 && (
             <div className="wt-empty">

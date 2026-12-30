@@ -14,6 +14,12 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 **Pause** suspends access until you resume. **Disconnect** removes the saved credentials from BuildTrack. Revoke consent at the provider to remove its grant too. Neither action removes results already in a conversation. If the page or provider is missing, ask an administrator to check [installation and access](gmail.md#verify-and-troubleshoot).
 
+## Scanning the jobs list
+
+Anyone with Jobs access can open **Jobs → List** without setup. Jobs start grouped by status. Each heading shows the count and total for matching jobs. Tap a heading to fold it or use **Collapse all** and **Expand all** beside **Group by**. Choose **Customer** to group by primary customer or **None** to sort the whole list together.
+
+Use **All stages** to filter the list. The stage filter also applies to Board. Changing a job’s status in its row saves immediately and moves it to its new group, which may be collapsed or filtered out.
+
 ## Finding your way around a job
 
 Anyone with access to a job can open **Jobs**, select the job and switch areas. On larger screens, use the top row to choose an area and the second row to choose a view.
