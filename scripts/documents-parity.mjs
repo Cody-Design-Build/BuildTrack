@@ -482,6 +482,14 @@ function framedPaper(page, label) {
 /** A rectangle of the page, at 1x, the window `width` wide and tall enough to hold it. Whole rows only. */
 async function clip(page, cdp, r, width) {
   await page.setViewportSize({ width, height: Math.ceil(r.y + r.height) + 40 });
+  // The viewport resize can change compositing layers while a tab is transitioning.
+  // Let Chrome paint the settled frame before comparing every pixel, including the corners.
+  await page.evaluate(async () => {
+    const animations = document.getAnimations().filter(a => a.playState === 'running' &&
+      Number.isFinite(a.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(animations.map(a => a.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { x: r.x, y: r.y, width: r.width, height: Math.floor(r.height), scale: 1 } });
   return Buffer.from(data, 'base64');
 }
