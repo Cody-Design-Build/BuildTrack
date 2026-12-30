@@ -164,7 +164,7 @@ For [company Dropbox](company-files.md), use `search_company_files` with a path 
 | Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `rename_and_create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `update_account`, `create_person`, `update_person`, `set_person_employee` |
-| Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `set_budget_status`\*, `approve_budget`\* |
+| Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `delete_draft_budget`\*, `set_budget_status`\*, `approve_budget`\* |
 | Invoices | `job_billing`, `open_invoices`, `get_invoice` | `create_invoice`, `update_invoice`, `set_invoice_progress`, `set_invoice_status`\*, `record_payment`\* |
 | Bills | `bills_owed` | `create_bill`, `update_bill`, `set_bill_status`\*, `record_bill_payment`\* |
 | Bids | `bid_comparison` | `create_bid_package`, `update_bid_package`, `invite_vendors`, `mark_bids_sent`, `record_bid`, `decline_bid`, `award_bid`\* |
@@ -172,6 +172,8 @@ For [company Dropbox](company-files.md), use `search_company_files` with a path 
 | History | `record_history`, `recent_changes` | `undo_change`\*, `undo_run`\* |
 | Notes | `brief`, `search_notes` | `add_note`, `update_about` |
 | Documents | `list_layouts`, `list_packages`, `list_bundle_files`, `read_bundle_file`, `preview_bundle`, `download_bundle` | `compose`, `add_part`, `move_part`, `remove_part`, `write_page`, `mark_sent`\*, `write_bundle_file`, `upload_bundle`, `delete_bundle_version`\*, `activate_bundle`\*, `reset_bundle`\* |
+
+To remove a misplaced draft, ask the Agent to delete it by job and proposal or change order number. Check the job, title and total before confirming. `delete_draft_budget` requires both IDs and removes the draft and its lines. It refuses locked budgets, signed copies and drafts with linked expenses. Voiding a draft is unavailable.
 
 \* asks the person first. `document_data` returns, for a job and optionally one of its documents, the merge fields and the named data sources a company's own document pages can show (or one source's data), every value already formatted by BuildTrack's rules. `download_pdf` makes a PDF of one document (a proposal, change order, invoice, bill or bid package, by its number or id, with its kind when documents of several kinds share the number), a document wrapped in one of its kind's layouts (`layout`, e.g. `proposal-contract`), or a draft package (`packageId`, with optional recipient `to`), and returns a link to it signed for 10 minutes, with its file name, page count, size and sha256. It asks the PDF function (`/api/pdf`, see [PDFs](#pdfs)) with the person's own token, so it's the same file a person or the command line gets. The token goes only to this deployment's own address (`ownOrigin()` in `src/agent/http.ts`: `APP_URL`, else Vercel's production domain), never to one built from the request's headers; with neither, `download_pdf` refuses. Team changes go through the same database functions as Settings → Members, so only owners and admins can invite or change roles. Recording that something was sent doesn't email anyone. Deleting records isn't offered to agents, apart from versions of the document templates that aren't active (see below).
 

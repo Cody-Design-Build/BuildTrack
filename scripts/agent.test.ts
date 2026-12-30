@@ -498,6 +498,15 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const log = st.db.activity.filter((a) => a.budgetId === bud.data.id).map((a) => a.text);
   check(log.some((t) => t.includes('by Dana Cole')), 'activity says the change was made by the signed-in person');
 
+  const duplicate = await call(c, 'clone_budget', { budgetId: bud.data.id });
+  const cleanup = { budgetId: duplicate.data.id, jobId: newJob.data.id };
+  const review = await call(c, 'delete_draft_budget', cleanup);
+  check(review.data?.needsConfirmation && st.db.budgets.some((b) => b.id === cleanup.budgetId), 'draft deletion asks first');
+  check((await call(c, 'delete_draft_budget', { ...cleanup, jobId: 'wrong', confirmed: true })).error?.includes('job'), 'wrong job refuses deletion');
+  check((await call(c, 'delete_draft_budget', { ...cleanup, budgetId: bud.data.id, confirmed: true })).error?.includes('locked'), 'approved contract is protected');
+  const removed = await call(c, 'delete_draft_budget', { ...cleanup, confirmed: true });
+  check(removed.data?.deleted === cleanup.budgetId && !st.db.budgets.some((b) => b.id === cleanup.budgetId) && !st.db.budgetLines.some((l) => l.budgetId === cleanup.budgetId), 'only the duplicate and its lines are removed');
+
   // bill it, get paid
   const inv = await call(c, 'create_invoice', { jobId: newJob.data.id });
   check(inv.data?.contract === 1250, 'create_invoice bills against the approved budget');
