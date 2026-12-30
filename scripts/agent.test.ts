@@ -326,15 +326,31 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
       if (req.headers.get('authorization') !== 'Bearer synthetic' || req.headers.get('x-buildtrack-company') !== 'c1') throw Error();
       return mcpHandlerFor(await agentContext(st.cloud!.client, {id:'c1',name:st.db.companyName}, USER)).fetch(req);
     };
-    const action = async (tool: string, args: Record<string, unknown>, approve = false) => {
+    let reviews = 0;
+    const action = async (tool: string, args: Record<string, unknown>, approve = false, mode: 'ask'|'automatic'|'read-only' = 'ask') => {
       const result = JSON.parse(await workspaceAction('https://example.test', 'employee',
         async () => ({company:'c1',email:USER.email,token:'synthetic'}),
         {source:'buildtrack',conversation:'crew-test',tool,params:JSON.stringify(args)},
-        async () => approve));
-      if (result.declined) return result;
+        async () => { reviews++; return approve; }, true, mode));
+      if (result.declined || result.readOnly) return result;
       if (result.error || !result.content?.[0]?.text) throw Error('Tool failed: ' + tool);
       return JSON.parse(result.content[0].text);
     };
+    const site = await call(c, 'create_job', {name:'Maple Site',address:'10 Maple Ct'});
+    const pair = {jobId:site.data.id,currentName:'Maple Site',address:'10 Maple Ct',renameTo:'Maple Annex',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:person.data.id,name:'Rita Moss'}]};
+    const beforeJobs = st.db.jobs;
+    check((await action('rename_and_create_job', pair, true, 'read-only')).readOnly && reviews === 0, 'read only blocks both changes before review');
+    await call(c, 'rename_and_create_job', pair);
+    check(isDeepStrictEqual(st.db.jobs,beforeJobs), 'a direct request without confirmation cannot save either job');
+    check((await action('rename_and_create_job', pair, false, 'automatic')).declined && isDeepStrictEqual(st.db.jobs,beforeJobs), 'declining the combined review changes neither job');
+    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:pair.renameTo,confirmed:true})).error &&
+      isDeepStrictEqual(st.db.jobs,beforeJobs), 'invalid new name leaves the existing job alone');
+    reviews = 0;
+    const pairResult = await action('rename_and_create_job', pair, true, 'automatic');
+    check(reviews === 1 && st.db.jobs.find(j=>j.id===pair.jobId)?.name === pair.renameTo &&
+      st.db.jobs.some(j=>j.id===pairResult.created.id && j.address===pair.address && j.status==='Estimating' && j.name===pair.newJobName) &&
+      st.db.jobLinks.some(l=>l.jobId===pairResult.created.id && l.partyId===person.data.id && l.role==='Customer'), 'one review renames and creates at the same site with the requested customer');
+    check(!!(await call(c,'rename_and_create_job',{...pair,newJobName:'Maple Extra',confirmed:true})).error && !st.db.jobs.some(j=>j.name==='Maple Extra'), 'stale combined review cannot create another job');
     const proposalId = st.db.budgets.find((b) => b.status === 'Draft' && st.db.budgetLines.some((l) => l.budgetId === b.id))!.id;
     const original = await action('get_budget', { budgetId: proposalId });
     const patch = { budgetId: proposalId, expectedUpdated: original.budget.updated, notes: 'Terms', lines: [{ id: original.lines[0].id, description: 'Scope\n• Work' }] };
@@ -555,7 +571,7 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const approved = made.filter((h) => h.context?.tool === 'approve_budget');
   const entry = approved.find((h) => h.collection === 'activity')?.after as Activity | undefined;
   check(entry && approved.every((h) => h.description === `${entry.doc}: ${entry.text}`), `approve_budget is described by its activity entry ("${approved[0]?.description}")`);
-  check(made.filter((h) => h.context?.tool === 'create_job').every((h) => h.description === 'Created job Pine Street ADU'), 'create_job is described by the generic words, with the job\'s name');
+  check(isDeepStrictEqual([...new Set(made.filter(h => h.context?.tool === 'create_job').map(h => h.description))].sort(), ['Created job Maple Site', 'Created job Pine Street ADU']), 'create_job is described by the generic words, with the job\'s name');
   check(new Set(made.filter((h) => h.context?.tool === 'create_budget').map((h) => h.change_id)).size === 1, 'one tool call is one change id');
   check(made.find((h) => h.context?.tool === 'set_budget_status')?.context?.confirmed === 'agent', 'a change confirmed with confirmed: true says so');
   check(made.find((h) => h.context?.tool === 'set_invoice_status' && h.context.confirmed === 'form'), 'a change confirmed in a form says so');
