@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import secrets
 import tempfile
 import time
@@ -234,6 +235,13 @@ def urls(cfg, key):
     return dict(client_id=root + "/" + key + ".json", redirect_uri=root + "/callback")
 
 
+def gmail_review_key():
+    key = os.environ.get("BUILDTRACK_GMAIL_REVIEW_KEY", "")
+    if 32 <= len(key) <= 128 and key.isascii() and key.isprintable() and " " not in key:
+        return key
+    return None
+
+
 def start(cfg, uid, key):
     app = APPS[key]
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
@@ -256,7 +264,7 @@ def start(cfg, uid, key):
                 code_challenge=challenge,
                 code_challenge_method="S256",
                 response_type="code",
-                scope=app["scope"],
+                scope=gmail.READ_SCOPE if key == "gmail" and not gmail_review_key() else app["scope"],
                 **(
                     dict(access_type="offline", prompt="consent select_account")
                     if key == "gmail"
@@ -277,9 +285,18 @@ async def exchange(key, data, cfg):
         if key == "dropbox" and (data.get("grant_type") == "authorization_code" or "scope" in tokens):
             if set(tokens.get("scope", "").split()) != set(dropbox_files.SCOPE.split()):
                 raise PermissionError
-        if key == "gmail" and set(tokens.get("scope", "").split()) != {gmail.SCOPE}:
-            raise PermissionError
+        extra = {}
+        if key == "gmail":
+            scopes = set(tokens.get("scope", "").split())
+            if scopes not in ({gmail.READ_SCOPE}, set(gmail.SCOPE.split())):
+                raise PermissionError
+            if data.get("grant_type") == "authorization_code":
+                requested = gmail.SCOPE if gmail_review_key() else gmail.READ_SCOPE
+                if scopes != set(requested.split()):
+                    raise PermissionError
+            extra["compose"] = scopes == set(gmail.SCOPE.split())
         return dict(
+            **extra,
             access=tokens["access_token"],
             refresh=tokens.get("refresh_token", data.get("refresh_token")),
             expires=time.time() + int(tokens.get("expires_in", 3600)),
@@ -402,6 +419,8 @@ async def settings(cfg, uid, allowed, body):
                 disabled=k not in allowed,
                 paused=token.get("paused", False),
                 account=token.get("account"),
+                **({"compose": bool(token.get("compose"))}
+                   if k == "gmail" and gmail_review_key() else {}),
             )
         )
     return items
@@ -429,7 +448,7 @@ async def access_token(cfg, uid, key):
     return token["access"]
 
 
-def personal_server(cfg, uid, allowed, *, reads=False):
+def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=None):
     server = Server("personal-connections")
     routes = {}
 
@@ -444,12 +463,16 @@ def personal_server(cfg, uid, allowed, *, reads=False):
                 continue
             # Rotate on reconnect, keep the same opaque ID across token refreshes.
             binding = {}
-            if reads and key in ("gmail", "truss") and token.get("connection_id"):
+            if (reads or (reviewed and key == "gmail")) and key in ("gmail", "truss") and token.get("connection_id"):
                 binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
             if key in ("gmail", "dropbox"):
                 for tool in (gmail.TOOLS if key == "gmail" else dropbox_files.TOOLS):
                     routes[tool.name] = (key, tool.name)
                     output.append(tool.model_copy(update=binding))
+                if key == "gmail" and reviewed and not reads and token.get("compose") and binding:
+                    for tool in gmail.WRITES:
+                        routes[tool.name] = (key, tool.name)
+                        output.append(tool.model_copy(update=binding))
                 continue
             try:
                 async with session(
@@ -486,12 +509,14 @@ def personal_server(cfg, uid, allowed, *, reads=False):
                                                   load(path(cfg, uid, key))["account_id"], arguments)
                 return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
             if key == "gmail":
-                result = await gmail.read(
-                    await access_token(cfg, uid, key),
-                    load(path(cfg, uid, key))["account"],
-                    remote,
-                    arguments,
-                )
+                access = await access_token(cfg, uid, key)
+                token = load(path(cfg, uid, key))
+                writing = remote in {tool.name for tool in gmail.WRITES}
+                if writing and (not reviewed or reads or not token.get("compose")
+                                or not expected or expected != token.get("connection_id")):
+                    raise PermissionError
+                action = gmail.write if writing else gmail.read
+                result = await action(access, token["account"], remote, arguments)
                 return [
                     TextContent(
                         type="text", text=json.dumps(result, ensure_ascii=False)
@@ -576,15 +601,23 @@ async def handle(req, cfg):
         raise PermissionError
     if not allowed:
         raise PermissionError
+    key = gmail_review_key()
+    reviewed = (
+        url == BASE + "/mcp"
+        and req.headers.get("x-buildtrack-company") == cfg["company"]
+        and key is not None
+        and secrets.compare_digest(key.encode(), req.headers.get("x-buildtrack-gmail-review", "").encode())
+    )
+    expected = req.headers.get("x-buildtrack-connection")
     manager = StreamableHTTPSessionManager(
-        personal_server(cfg, uid, allowed, reads=isolated or url == BASE + "/reads"),
+        personal_server(cfg, uid, allowed, reads=isolated or url == BASE + "/reads",
+                        reviewed=reviewed, expected=expected),
         stateless=True,
         json_response=True,
     )
 
     async def serve(scope, receive, send):
         async with locks.setdefault(uid, asyncio.Lock()), manager.run():
-            expected = req.headers.get("x-buildtrack-connection")
             if expected and not any(
                 path(cfg, uid, key).exists()
                 and load(path(cfg, uid, key)).get("connection_id") == expected

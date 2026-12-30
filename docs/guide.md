@@ -50,6 +50,15 @@ Owners and admins can expand a provider under **Team Connector Permissions**. Th
 
 The indicator beside each person shows **Connected**, **Paused** or **Not connected** based on saved setup. It does not check with the provider or show the linked account address or contents. Reload to see changes made by teammates. If **Status unavailable** persists, check that the connector service is up to date.
 
+### Email a proposal with Gmail
+
+1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Reconnect** and grant both read and compose access.
+2. Open **Estimating → Proposals**, select the proposal and check **Document**. In the hosted Agent, use **Ask first** or **Automatic** and ask “Email the job owners this proposal as a PDF.” To stop after creating a draft, ask for a Gmail draft only.
+3. Choose **Review attached PDF** to inspect the exact file. Check all recipients, the subject and the message before choosing **Save draft**. Recipients come from the job’s Customer links. Decline if anyone is missing or should be excluded. Open **Drafts** in Gmail to inspect the attachment. The draft stays unsent.
+4. For a send request, check the second review and choose **Send email** to send or **Decline** to keep the draft. Even in Automatic, sending requires a separate approval. If you edited the Gmail draft or changed the proposal, decline and request a new draft. If delivery is uncertain, check Gmail **Sent** before retrying.
+
+The job can have up to 20 linked customers. Each needs a valid email address, and any proposal addressee must be among them. Everyone on the To line can see the other addresses. If the PDF has missing files or exceeds 8 MiB, check the saved document before trying again.
+
 ## Scanning the jobs list
 
 Anyone with Jobs access can open **Jobs → List** without setup. Jobs start grouped by status. Each heading shows the count and total for matching jobs. Tap a heading to fold it or use **Collapse all** and **Expand all** beside **Group by**. Choose **Customer** to group by primary customer or **None** to sort the whole list together.
@@ -161,7 +170,7 @@ Expand **Advanced** for ZIP kits, version history and rollback.
 
 ## Previewing Letter PDFs
 
-Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
+Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. While **Updating PDF preview…** appears, you’re seeing the previous version. Wait for the update to finish before checking your edits. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
 
 **Download PDF** reuses the current preview while its temporary link is valid. For multiple recipients choose **Preview and download for** to inspect each copy. Marking a packet sent saves each recipient’s PDF. **Copy for** selects the saved version to view or share. New PDF-backed review links keep their own copy, so later edits do not change what the customer sees.
 

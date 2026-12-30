@@ -7,6 +7,7 @@ const labels = new Map(Object.entries({
   read_current_page: 'Reviewing this page', read_linked_jobs: 'Checking linked jobs',
   get_budget: 'Reading the budget', update_budget: 'Updating the budget',
   add_budget_lines: 'Adding budget items', price_estimate_line: 'Calculating pricing',
+  gmail_email_proposal: 'Preparing proposal email',
   gmail_search: 'Searching email', gmail_read: 'Reading email',
   search_records: 'Searching records', list_records: 'Checking records',
   controls: 'Checking page controls', fill: 'Preparing a page edit', click: 'Using a page control',

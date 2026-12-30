@@ -5,11 +5,15 @@ import wasmUrl from '@hyzyla/pdfium/pdfium.wasm?url';
 const start = async () => (await import('@hyzyla/pdfium')).PDFiumLibrary.init({ wasmUrl });
 let engine: ReturnType<typeof start> | undefined;
 
+export function preparePdfEngine() {
+  return engine ??= start().catch(e => { engine = undefined; throw e; });
+}
+
 // Render only sheets near the viewport. The PDF owns the page geometry, including
 // differently sized plan attachments. CSS scales the whole bitmap without reflow.
 function Sheet({ pdf, index }: { pdf: PDFiumDocument; index: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<PDFiumDocument>();
   useEffect(() => {
     const canvas = ref.current!;
     const page = pdf.getPage(index);
@@ -17,7 +21,9 @@ function Sheet({ pdf, index }: { pdf: PDFiumDocument; index: number }) {
     canvas.style.aspectRatio = originalWidth + ' / ' + originalHeight;
     page.close();
     let generation = 0;
+    let disposed = false;
     const observer = new IntersectionObserver(async ([entry]) => {
+      if (disposed) return;
       const ticket = ++generation;
       if (!entry.isIntersecting) {
         delete canvas.dataset.ready;
@@ -35,15 +41,15 @@ function Sheet({ pdf, index }: { pdf: PDFiumDocument; index: number }) {
         canvas.textContent = sheet.getText();
         canvas.dataset.ready = 'true';
       } catch {
-        if (ticket === generation) setError(true);
+        if (ticket === generation) setError(pdf);
       } finally {
         sheet.close();
       }
     }, { rootMargin: '800px' });
     observer.observe(canvas);
-    return () => { generation++; observer.disconnect(); };
+    return () => { disposed = true; generation++; observer.disconnect(); };
   }, [pdf, index]);
-  return error ? <p role="alert">Could not display page {index + 1}.</p> :
+  return error === pdf ? <p role="alert">Could not display page {index + 1}.</p> :
     <canvas ref={ref} role="img" aria-label={`Page ${index + 1} of ${pdf.getPageCount()}`} className="block w-full bg-white shadow" />;
 }
 
@@ -52,18 +58,20 @@ export function PdfSheets({ file }: { file: Blob }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let closed = false;
-    let opened: PDFiumDocument | undefined;
+
     async function open() {
-      const library = await (engine ??= start().catch(e => { engine = undefined; throw e; }));
+      const library = await preparePdfEngine();
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (closed) return;
-      opened = await library.loadDocument(bytes);
+      const opened = await library.loadDocument(bytes);
       if (closed) opened.destroy();
-      else setPdf(opened);
+      else { setFailed(false); setPdf(opened); }
     }
     open().catch(() => { if (!closed) setFailed(true); });
-    return () => { closed = true; opened?.destroy(); };
+    return () => { closed = true; };
   }, [file]);
+  // The old sheets still use their document until the replacement commits.
+  useEffect(() => () => pdf?.destroy(), [pdf]);
   if (failed) return <p role="alert">Unable to display this PDF. Try downloading it.</p>;
   if (!pdf) return <p role="status">Opening PDF…</p>;
   return <div className="mx-auto grid w-full max-w-[816px] min-w-0 grid-cols-1 gap-4">

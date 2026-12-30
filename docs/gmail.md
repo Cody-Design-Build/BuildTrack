@@ -1,6 +1,6 @@
 # Connect Gmail on a self-hosted installation
 
-Each eligible user can connect one mailbox and ask the hosted Agent to search and read messages. BuildTrack uses the Gmail API with read-only permission. It returns plain text or a snippet. It cannot download attachments, create drafts or send mail. Mail excerpts can remain in private conversation history.
+Each eligible user can connect one mailbox to the hosted Agent. The Agent can search mail, read message text and [email a proposal PDF](guide.md#email-a-proposal-with-gmail). Creating a Gmail draft and sending it require separate approvals. The Agent cannot download attachments from incoming messages. Mail excerpts can remain in private conversation history.
 
 Start with a working [shared installation](self-hosting.md), a confirmed company owner with workspace access and the [hosted Linux Agent](../agent/README.md). The browser demo alone cannot connect mailboxes. Google sign-in for BuildTrack and Gmail authorization are separate.
 
@@ -9,7 +9,7 @@ Start with a working [shared installation](self-hosting.md), a confirmed company
 ## Register the installation once
 
 1. In your own [Google Cloud project](https://console.cloud.google.com/), enable the Gmail API. Configure Google Auth Platform branding, audience and data access. Use an internal audience only if everyone belongs to the same eligible Workspace organization. For external testing, add the intended test accounts. Review Google's [restricted scope requirements](https://developers.google.com/workspace/gmail/api/auth/scopes) before wider rollout.
-2. Add only `https://www.googleapis.com/auth/gmail.readonly`. Under **Clients → Create client**, select **Web application**. A desktop client with a localhost callback won't work here.
+2. Add `https://www.googleapis.com/auth/gmail.readonly` for search and reading and, if enabling proposal email, `https://www.googleapis.com/auth/gmail.compose` for managing drafts and sending mail. Under **Clients → Create client**, select **Web application**. A desktop client with a localhost callback won't work here.
 3. Register exactly `https://app.yourcompany.com/api/connections/gmail/callback`, replacing the hostname with your public app hostname. Keep the path and omit a trailing slash. Use the app origin even when the Agent runs on another domain.
 4. Save the client ID and secret in the private service settings below. Never put them in the repository, chat, browser build or a shared folder. Protect any downloaded JSON as a secret.
 
@@ -73,7 +73,7 @@ sudo systemctl enable --now bt-connections
 
 ## Route requests
 
-In the VPS guide's Caddy site block, insert these handlers **before** the existing `@api` matcher. Exclude the connector paths from the general API handler by replacing its `@api path ...` line with the matcher block below. Keep the existing `handle @api` and static fallback. If your app origin already serves Supabase Auth and REST, omit the Supabase handler. Otherwise substitute your actual Supabase hostname in both places. Preserve the request paths and authorization headers. Disable callback query and request body logging throughout the proxy chain.
+In the VPS guide's Caddy site block, insert these handlers **before** the existing `@api` matcher. Exclude the connector paths from the general API handler by replacing its `@api path ...` line with the matcher block below. Keep the existing `handle @api` and static fallback. If your app origin already serves Supabase Auth and REST, omit the Supabase handler. Otherwise substitute your actual Supabase hostname in both places. Preserve the request paths and authorization headers. Disable callback query, request body and sensitive header logging (including `X-BuildTrack-Gmail-Review`) throughout the proxy chain.
 
 ```caddyfile
 @connections path /api/connections /api/connections/*
@@ -94,11 +94,35 @@ handle @membership {
 
 Validate and reload Caddy as shown in the [VPS guide](vps.md#serve-the-app-over-https). Add `VITE_CONNECTIONS=1` to the **web build** environment, retain `VITE_WORKSPACE_URL` and rebuild the app. Set `BUILDTRACK_CONNECTIONS=1` in the **hosted Agent** service environment and restart that service when idle. Neither flag contains a secret.
 
+## Enable proposal email
+
+Verify [server PDF generation](self-hosting.md#pdfs) with **Download PDF** on a sample proposal. Configure the same private `BUILDTRACK_GMAIL_REVIEW_KEY` in the hosted Agent and personal connector services. This identifies requests from the trusted supervisor. The supervisor checks the member’s approval. Keep this secret separate from the credential encryption key. Never include it in browser variables, chat or Git.
+
+On Linux, create a root-only environment file once on the service host. If the services run on different hosts, securely provision the same value on both.
+
+```sh
+sudo sh -ec 'umask 077; set -C; key=$(openssl rand -hex 32); printf "BUILDTRACK_GMAIL_REVIEW_KEY=%s\n" "$key" > /etc/buildtrack-gmail.env'
+```
+
+Use `sudo systemctl edit bt-connections` and repeat for the hosted Agent unit. Add this to each override.
+
+```ini
+[Service]
+EnvironmentFile=/etc/buildtrack-gmail.env
+```
+
+Reload systemd and restart both services when idle. Without the key, the connector requests read-only Gmail access and the Agent cannot email proposals. Check that the hosted Agent’s `BUILDTRACK_SUPABASE_URL` matches the origin of signed storage links for the proposal PDF. If approvals fail, check that the two services load the same key. If a proxy rejects a draft with HTTP 413, check its body limit on the connector route. An 8 MiB PDF takes about 11 MiB after base64 encoding. Allow 12 MiB for the encoded file and message.
+
+## Upgrade an existing connection
+
+Add the compose scope to the Google project and update the connector, hosted Agent and web build together. [Configure the review key](#enable-proposal-email). Existing read-only grants do not acquire send permission automatically. Each member should choose **Settings → Connections → My Connections → Reconnect** beside Gmail, select the same mailbox and grant both permissions. If search works but drafting fails, check the Google consent screen and reconnect. Keep the existing encryption key.
+
 ## Verify and troubleshoot
 
 1. Run `curl -sS -D - -o /dev/null 'https://app.yourcompany.com/api/connections/gmail/callback?state=probe'`. Expect HTTP 303 to your app's Settings page. This checks routing only. HTML with status 200 usually means the browser fallback caught the request.
 2. Sign in as an eligible owner. Open **Settings → Connections → My Connections → Connect** beside Gmail. Choose a test mailbox and return in the same tab. Verify the displayed address. For a redirect mismatch, compare the exact scheme, hostname, path and trailing slash with the Google client.
 3. Ask the Agent to find a known sample message by subject and read it. If the page is missing, check the web build flag. If listing connections fails, check the Supabase routes, company UUID and workspace access. If chat lacks the tools, check the Agent flag and restart.
-4. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
+4. Use a sample job with a test mailbox as the only customer contact. Follow the [proposal email steps](guide.md#email-a-proposal-with-gmail) and approve draft creation. Verify the recipient, text and PDF in Gmail Drafts. **Decline** the separate send request and check that the message remains in Drafts and is absent from Sent.
+5. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
 
 To disable access, remove the grants and check individual overrides. Disconnect removes local credentials. Revoke Google consent separately if required. To roll back the service, restore the previous build and matching configuration, retaining the original encryption key. See the [connector reference](../connectors/README.md) for other providers.

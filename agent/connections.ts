@@ -10,6 +10,9 @@ import {
   type approvals,
 } from "./actions.ts";
 
+import { emailProposal, mailSchema } from "./gmail-action.ts";
+import { proposalMail, ProposalMailError } from "./proposal-mail.ts";
+
 export type Permission = "ask" | "automatic" | "read-only";
 
 // Only known, reversible edits. Status transitions, payments, deletions,
@@ -54,7 +57,7 @@ export async function workspaceAction(
   personal = true,
   permission: Permission = "ask",
   terminal?: (command: string, conversation: string) => Promise<string>,
-) {
+): Promise<string> {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("Invalid request");
   const {
@@ -167,11 +170,20 @@ export async function workspaceAction(
     { versionNegotiation: { mode: "auto" } },
   );
   let binding = "";
+  const key = process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+  const mailKey =
+    source === "provider" &&
+    key &&
+    /^[!-~]{32,128}$/.test(key) &&
+    ["list", "describe", mailSchema.name].includes(tool)
+      ? key
+      : undefined;
   const transport = new StreamableHTTPClientTransport(endpoint, {
     fetch: async (input, init) => {
       const request = new Request(input, init);
       if (request.url !== endpoint.href) throw Error("Invalid destination");
       const { token, company } = await credential(id);
+      if (mailKey) request.headers.set("x-buildtrack-gmail-review", mailKey);
       if (binding) request.headers.set("x-buildtrack-connection", binding);
       request.headers.set("Authorization", "Bearer " + token);
       request.headers.set("x-buildtrack-company", company);
@@ -196,6 +208,70 @@ export async function workspaceAction(
       const next = await client.listTools({ cursor });
       tools.push(...next.tools);
       cursor = next.nextCursor;
+    }
+    const rawMail = new Set(["gmail_create_draft", "gmail_send_draft"]);
+    const connection = tools.find((t) => t.name === "gmail_create_draft")
+      ?._meta?.["buildtrack/connection"];
+    const available =
+      mailKey &&
+      typeof connection === "string" &&
+      /^[a-f0-9]{32}$/.test(connection) &&
+      tools.some(
+        (t) =>
+          t.name === "gmail_send_draft" &&
+          t._meta?.["buildtrack/connection"] === connection,
+      );
+    for (let i = tools.length - 1; i >= 0; i--)
+      if (rawMail.has(tools[i].name) || tools[i].name === mailSchema.name)
+        tools.splice(i, 1);
+    if (available) tools.push(mailSchema);
+    if (tool === mailSchema.name) {
+      if (!available || !ask || typeof connection !== "string")
+        return JSON.stringify({
+          unavailable: true,
+          next: "Check hosted Gmail setup and reconnect Gmail in Settings → Connections.",
+        });
+      binding = connection;
+      return JSON.stringify(
+        await emailProposal(
+          args,
+          (budgetId) =>
+            proposalMail(
+              app,
+              () => credential(id),
+              budgetId,
+              (input) =>
+                workspaceAction(
+                  app,
+                  id,
+                  credential,
+                  input,
+                  undefined,
+                  false,
+                  "read-only",
+                ),
+            ),
+          (name, preview) => ask(id, conversation, "provider", name, preview),
+          async (name, data) => {
+            await credential(id);
+            const result = await client.callTool({ name, arguments: data });
+            if (
+              result.isError ||
+              !Array.isArray(result.content) ||
+              result.content[0]?.type !== "text"
+            )
+              throw Error();
+            const value: unknown = JSON.parse(result.content[0].text);
+            if (!record(value)) throw Error();
+            return value;
+          },
+        ).catch((error: unknown) => ({
+          error:
+            error instanceof ProposalMailError
+              ? error.message
+              : "Unable to complete proposal email. Check Gmail Drafts and Sent before retrying.",
+        })),
+      );
     }
     const read = (t: (typeof tools)[number]) =>
       source === "reads" ||

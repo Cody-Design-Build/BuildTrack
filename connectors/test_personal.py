@@ -163,12 +163,16 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.cfg["gmail"] = dict(client_id="client", client_secret="private")
         self.cfg["roles"]["member"] = ["gmail"]
         self.assertEqual(p.grants(self.cfg, "b", "member"), {"gmail"})
-        url = p.start(self.cfg, "b", "gmail")
+        with patch.dict(p.os.environ, BUILDTRACK_GMAIL_REVIEW_KEY=""):
+            search = p.start(self.cfg, "b", "gmail")
+            self.assertEqual(parse_qs(urlsplit(search).query)["scope"], [p.gmail.READ_SCOPE])
+        with patch.dict(p.os.environ, BUILDTRACK_GMAIL_REVIEW_KEY="k" * 32):
+            url = p.start(self.cfg, "b", "gmail")
         params = parse_qs(urlsplit(url).query)
         self.assertEqual(params["client_id"], ["client"])
         self.assertNotIn("private", url)
         self.assertEqual(
-            params["scope"], ["https://www.googleapis.com/auth/gmail.readonly"]
+            params["scope"], [p.gmail.READ_SCOPE + " https://www.googleapis.com/auth/gmail.compose"]
         )
         self.assertEqual(params["access_type"], ["offline"])
         self.assertNotIn("resource", params)
@@ -210,6 +214,42 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         p.manage(self.cfg, "admin", {**change, "value": None})
         self.assertFalse(p.grants(self.cfg, "b", "member"))
         self.assertTrue(p.grants(self.cfg, "b", "admin"))
+
+    async def test_gmail_review_boundary(self):
+        file = p.path(self.cfg, "a", "gmail")
+        token = dict(access="private", account="a@example.test",
+                     expires=9999999999, connection_id="a" * 32)
+        p.save(file, token)
+        secret = "k" * 32
+        headers = {"x-buildtrack-gmail-review": secret, "x-buildtrack-company": "one",
+                   "x-buildtrack-connection": token["connection_id"]}
+        with (
+            patch.dict(p.os.environ, BUILDTRACK_GMAIL_REVIEW_KEY=secret),
+            patch.object(p, "identity", AsyncMock(return_value=("a", {"gmail"}))),
+            patch.object(p.gmail, "write", AsyncMock(return_value={"messageId": "ok"})) as write,
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"],
+                headers={"accept": "application/json, text/event-stream"},
+            ) as client:
+                async def call(route, **overrides):
+                    response = await client.post(
+                        p.BASE + route, headers={**headers, **overrides},
+                        json=dict(jsonrpc="2.0", id=1, method="tools/call",
+                                  params=dict(name="gmail_send_draft",
+                                              arguments=dict(draftId="test", digest="b" * 64))),
+                    )
+                    return response.json()["result"]
+
+                self.assertTrue((await call("/mcp"))["isError"])
+                p.save(file, {**token, "compose": True})
+                self.assertTrue((await call("/reads"))["isError"])
+                for key in headers:
+                    self.assertTrue((await call("/mcp", **{key: ""}))["isError"])
+                write.assert_not_awaited()
+                result = await call("/mcp")
+                self.assertEqual(json.loads(result["content"][0]["text"]), {"messageId": "ok"})
+                write.assert_awaited_once()
 
     async def test_mailbox_isolation_and_pause(self):
         import time
