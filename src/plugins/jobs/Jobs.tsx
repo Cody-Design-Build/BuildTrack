@@ -581,7 +581,7 @@ export default function Jobs() {
                   >
                     <td className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
-                        {stage && <GripVertical size={14} aria-hidden className="-ml-2 shrink-0 cursor-grab text-muted-foreground" />}
+                        {stage && <GripVertical size={18} aria-hidden className="job-grip cursor-grab text-muted-foreground" />}
                         <Link draggable={stage ? false : undefined} to={jobHref(j.id)} onClick={(event) => event.stopPropagation()}
                           className={cn('job-name font-semibold hover:underline', closed && 'text-muted-foreground')} title={j.name}>
                           {j.name}

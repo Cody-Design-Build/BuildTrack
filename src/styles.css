@@ -2858,6 +2858,16 @@ div.job-fields > .field-row { display: contents; }
 .jobs-stages button { flex: none; min-height: 30px; }
 .jobs-page .job-name { white-space: normal; overflow-wrap: anywhere; }
 .jobs-page .grid-table td { padding: 4px 16px; }
+.jobs-page .grid-table tr[draggable="true"] td:first-child {
+  position: relative;
+  padding-left: 48px;
+}
+.jobs-page .grid-table .job-grip {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+}
 .jobs-page .grid-table .jobs-group { position: sticky; top: 40px; z-index: 1; display: table-row; padding: 0; }
 .jobs-page .grid-table .jobs-group td { padding: 0; height: auto; margin: 0; }
 .jobs-page .jobs-drop-target .jobs-group button { outline: 2px solid var(--primary); outline-offset: -2px; }
@@ -2869,6 +2879,9 @@ div.job-fields > .field-row { display: contents; }
   .jobs-tools { justify-content: space-between; }
   .jobs-page .grid-table, .jobs-page tbody { display: block; width: 100%; }
   .jobs-page .grid-table .jobs-group, .jobs-page .grid-table .jobs-group td { display: block; }
+  .jobs-page .grid-table tr[draggable="true"] td:first-child,
+  .jobs-page .grid-table tr[draggable="true"] td:nth-child(2) { padding-left: 32px; }
+  .jobs-page .grid-table .job-grip { left: 0; }
   .jobs-page colgroup { display: none; }
   .jobs-page thead { display: block; position: sticky; top: 0; z-index: 2; }
   .jobs-page thead tr { display: flex; background: var(--card); }
