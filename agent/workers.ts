@@ -71,6 +71,7 @@ function sandbox(home: string, run: string, offline: boolean) {
   for (const name of [
     "server.ts",
     "runtime.ts",
+    "crew-skill.ts",
     "session-context.ts",
     "files.ts",
     "catalog.ts",

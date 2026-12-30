@@ -1,5 +1,5 @@
 import { checkShifts, isReport, matchingAssignments } from './boardRules';
-import type { Command, CrewState, Shift } from './types';
+import type { Command, CrewAction, CrewState, Shift } from './types';
 
 export const pacificDay = () =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
@@ -43,5 +43,50 @@ export async function submitReport(
     return result;
   } catch {
     throw Error('Hours saved. Submission could not be verified. Check Board → Review before retrying.');
+  }
+}
+
+// Both the board and chat return submitted time to draft through the same scoped, revision-checked RPC.
+export async function correctReport(
+  before: CrewState,
+  command: Extract<CrewAction, { type: 'correct' }>,
+  write: (command: Command, revision: number) => Promise<CrewState>,
+) {
+  const { id, reason, replacement } = command;
+  const old = before.entries.find((e) => e.id === id);
+  if (
+    !old ||
+    old.status !== 'submitted' ||
+    old.locked ||
+    before.batches.some((b) => !b.void && b.allocations.some((a) => a.entryId === id))
+  )
+    throw Error('Choose an unlocked submitted entry.');
+  if (!reason.trim()) throw Error('Give a reason for the correction.');
+  if (replacement) {
+    const row = replacement.row;
+    if (
+      row.site.trim().length > 300 ||
+      (row.start ?? 0) < 0 ||
+      (row.start ?? 0) + row.minutes + (row.breakMinutes ?? 0) > 1440
+    )
+      throw Error('Check the site and split overnight hours at midnight.');
+    const check = checkShifts(
+      [row],
+      before.entries.filter((e) => e.id !== id && isReport(e)),
+      false,
+    );
+    if (check.error) throw Error(check.error);
+    if (row.day > pacificDay() || (old.assignmentId && (row.day !== old.day || row.personId !== old.personId)))
+      throw Error('Check the date and linked assignment.');
+  }
+  const draft = await write({ type: 'transition', ids: [id], status: 'draft', reason }, before.revision);
+  try {
+    return replacement
+      ? await submitReport(draft, [replacement.row], replacement.source, write, id)
+      : await write({ type: 'transition', ids: [id], status: 'cancelled', reason }, draft.revision);
+  } catch (error) {
+    throw Error(
+      'Hours were reopened. Check Board for a draft before retrying. ' + (error instanceof Error ? error.message : ''),
+    );
   }
 }
