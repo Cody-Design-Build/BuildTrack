@@ -99,6 +99,7 @@ function reviewFields(action: Action, needsTarget: boolean, jobId?: string, link
         owner && typeof owner === 'object' && 'name' in owner && typeof owner.name === 'string' ? owner.name : owner);
     }
   }
+  if (action.tool === 'gmail_create_draft' || action.tool === 'gmail_send_draft') delete fields.proposalPdf;
   if (needsTarget) delete fields.id;
   if (jobId) delete fields.jobId;
   if (linkedName) {
@@ -163,7 +164,7 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
-    <strong>{terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
+    <strong>{action.tool === 'gmail_send_draft' ? 'Send this email and attached PDF now?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
     {!combined && !terminal && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
@@ -181,11 +182,14 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     {terminal ? <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{String(action.args.command)}</pre> : <div className={combined
       ? '[overflow-wrap:anywhere] [&_dl>div]:grid [&_dl>div]:grid-cols-[7rem_1fr] [&_dd]:min-w-0'
       : 'max-h-64 overflow-auto [overflow-wrap:anywhere]'}><Fields value={reviewFields(action, needsTarget, jobId, linkedName)}/></div>}
+    {(action.tool === 'gmail_create_draft' || action.tool === 'gmail_send_draft') &&
+      typeof action.args.proposalPdf === 'string' && action.args.proposalPdf.startsWith('https://') &&
+      <a className="block font-medium underline" href={action.args.proposalPdf} target="_blank" rel="noopener noreferrer">Review attached PDF</a>}
     {unavailable && <p>This control changed. Decline and ask Agent to refresh the page controls.</p>}
     <details><summary className="cursor-pointer text-muted-foreground">Technical details</summary><pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(action.args, null, 2)}</pre></details>
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button type="button" className="btn" onClick={() => void answer(false)}>Decline</button>
-      <button type="button" className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{action.source === 'buildtrack' ? 'Approve' : 'Approve once'}</button>
+      <button type="button" className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{action.tool === 'gmail_send_draft' ? 'Send email' : action.tool === 'gmail_create_draft' ? 'Save draft' : action.source === 'buildtrack' ? 'Approve' : 'Approve once'}</button>
       {action.rememberable && <>
         <button className="btn" onClick={()=>void answer(true,'chat')}>Allow for this chat</button>
         <button className="btn" onClick={()=>void answer(true,'always')}>Always allow this action</button>

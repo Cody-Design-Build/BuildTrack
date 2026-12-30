@@ -4,7 +4,7 @@ import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cl
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { SettingsCard } from './SettingsCard';
 
-type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean };
+type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean; compose?: boolean };
 type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant' | 'statuses';
 const pending = 'buildtrack.connection.state';
 
@@ -36,6 +36,12 @@ async function load() {
   sessionStorage.removeItem(pending);
   if (!state || state !== expected || !code) throw new Error();
   return connections(await request('finish', { state, code, provider: params.get('provider') ?? 'truss' }));
+}
+
+function gmailDescription(item: Connection) {
+  if (typeof item.compose !== 'boolean') return 'Search and read mail';
+  if (item.connected && !item.compose) return 'Search and read mail · Reconnect to email proposals';
+  return 'Search and read mail · Draft and send proposals with approval';
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {
@@ -79,7 +85,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
             <div className="break-all text-sm">{item.account}</div>
             <div className="text-sm text-muted-foreground">
               {item.disabled ? 'Access removed' : item.paused ? 'Paused' : item.connected ? 'Connected' : 'Not connected'}
-              {' · '}{item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? 'Search and read email' : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
+              {' · '}{item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? gmailDescription(item) : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
