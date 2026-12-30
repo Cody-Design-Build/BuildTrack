@@ -13,6 +13,7 @@ import AgentCode from './pages/AgentCode';
 import SharePage from './pages/SharePage';
 import '@fontsource-variable/inter';
 import './index.css';
+import '@xterm/xterm/css/xterm.css';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/jetbrains-mono';

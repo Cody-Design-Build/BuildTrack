@@ -20,6 +20,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [User guide](docs/guide.md) covers everyday work.
 - [Self-hosting](docs/self-hosting.md) covers Supabase, invitations, authentication and deployment.
 - [Agent setup](agent/README.md) covers the optional Linux runtime and its private storage.
+- [Personal workspace](docs/guide.md#personal-workspace) covers private files, Bash, Python and Node in the hosted Agent.
 - [Connectors](connectors/README.md) covers optional personal accounts, provider permissions and the private MCP gateway.
 - [Company file sync](docs/company-files.md) covers Dropbox search, automatic job tags and approved renames.
 - [Files and Dropbox](docs/files.md) covers [native server storage](docs/files.md#native-server-storage), [pilot access](docs/files.md#enable-files), workspace uploads, automatic company publishing and personal connections.

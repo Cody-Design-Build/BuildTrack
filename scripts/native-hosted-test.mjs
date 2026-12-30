@@ -72,6 +72,9 @@ try {
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
   let control, filled=false, outages=0, denied=false;
+  const entered=Promise.withResolvers(), latePoll=Promise.withResolvers();
+  let shellNumber=0;
+  let commandReviewed=false, shellOpen=false, shellInput='', folder='', saved;
   let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
     const req = route.request();
@@ -97,7 +100,28 @@ try {
       if(req.method()==='POST'){started=true;return reply({username:'test@example.org',pending:true,code:'TEST-ONLY'});}
       return reply({username:'test@example.org',connected:started});
     }
-    if(path==='auth/me')return reply({manageCatalog:true});
+    if(path==='auth/me')return reply({manageCatalog:true,terminal:true});
+    if(path==='api/terminal'){
+      assert.equal(req.headers()['x-workspace'],'private');
+      const body=req.postDataJSON();
+      switch(body.action){
+        case 'list': return reply({files:body.path ? saved?[{name:'example.py',directory:false,size:9}]:[] : folder?[{name:folder,directory:true,size:0}]:[]});
+        case 'mkdir': folder=body.path; return reply({});
+        case 'write': saved=body; return reply({});
+        case 'read': return reply({data:saved.data});
+        case 'start': shellOpen=true; return reply({id:String(++shellNumber)});
+        case 'poll':
+          if(body.id==='1'){
+            await latePoll.promise;
+            return reply({error:'Terminal closed.'},400);
+          }
+          await new Promise(done=>setTimeout(done,100));
+          return reply({output:'$ '});
+        case 'input': assert.equal(body.id,String(shellNumber));shellInput+=body.input;if(shellInput.endsWith('\r'))entered.resolve();return reply({});
+        case 'stop': assert.equal(body.id,String(shellNumber));shellOpen=false;return reply({});
+        default: throw Error(body.action);
+      }
+    }
     if(path==='api/reviews'||path==='api/copies')return reply([]);
     if(path==='api/admin/catalog')return reply({revision:'sample',release:{enabled:false,head:'v1',history:[]},drafts:[],skills:[],reviews:[],workflows:[]});
     if(path==='api/workflows'){
@@ -109,6 +133,11 @@ try {
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
       const {id,reply:answer}=req.postDataJSON();
+      if(id==='run'){
+        assert.equal(answer,true);
+        commandReviewed=true;
+        return reply({});
+      }
       if(id==='controls'){
         assert.equal(req.postDataJSON().scope,'chat');
         assert.ok(!answer.controls.some(row=>['Private','Approve once','Message'].includes(row.label)));
@@ -127,7 +156,8 @@ try {
       if(outages>0){outages--;return reply({},503);}
       if(sent&&exchanges<3)return reply({},401);
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'rename_and_create_job',args:{jobId:'example',currentName:'Maple Site',renameTo:'Maple Annex',address:'10 Maple Ct',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:'sample',name:'Rita Moss'}]},expires:Date.now()+90000})):[];
-      if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      if(reviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
+      else if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
@@ -148,6 +178,46 @@ try {
   await page.getByText('TEST-ONLY').waitFor();
   const button=name=>page.getByRole('button',{name,exact:true});
   await page.getByLabel('Message',{exact:true}).fill('Add Avery Reed as an employee');
+  await button('Terminal and private files').click();
+  await button('New folder').click();
+  await page.getByLabel('Folder name').fill('Scripts');
+  await button('Create folder').click();
+  await button('Scripts').click();
+  await page.getByText('/work/Scripts',{exact:true}).waitFor();
+  await page.getByLabel('Upload private files').setInputFiles({name:'example.py',mimeType:'text/plain',buffer:Buffer.from('print(42)')});
+  await button('Edit example.py').click();
+  assert.equal(saved.path,'Scripts/example.py');
+  await page.getByLabel('File contents').fill('print(43)');
+  await button('Save file').click();
+  const downloaded=page.waitForEvent('download');
+  await button('Download example.py').click();
+  const file=await downloaded;
+  assert.equal(file.suggestedFilename(),'example.py');
+  assert.equal((await import('node:fs')).readFileSync(await file.path(),'utf8'),'print(43)');
+  await button('Start terminal').click();
+  await page.locator('.xterm-helper-textarea').waitFor({state:'attached'});
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('pwd');
+  await page.keyboard.press('Enter');
+  await Promise.race([entered.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('Missing terminal input')),5000))]);
+  assert.equal(shellOpen,true);
+  await button('Stop terminal').click();
+  await button('Start terminal').waitFor();
+  assert.equal(shellOpen,false);
+  assert.equal(shellInput,'pwd\r');
+  await button('Start terminal').click();
+  await button('Stop terminal').waitFor();
+  const delayed=page.waitForResponse(r=>r.url().endsWith('/api/terminal')&&r.status()===400);
+  latePoll.resolve();
+  await delayed;
+  await page.waitForRequest(r=>r.url().endsWith('/api/terminal')&&r.postDataJSON()?.action==='poll');
+  assert.equal(shellOpen,true);
+  assert.equal(await page.getByText('Terminal closed.').count(),0);
+  const closing=page.waitForResponse(r=>r.url().endsWith('/api/terminal')&&r.request().postDataJSON()?.action==='stop');
+  await button('Close').click();
+  await closing;
+  assert.equal(shellOpen,false);
+  assert.equal(sent,false);
   await button('Workflows').click();
   assert.equal(sent,false);
   await button('Manage skills').click();
@@ -155,6 +225,9 @@ try {
   await button('Back').click();
   await button('Close').click();
   await button('Show sidebar').click();
+  await button('Terminal and private files').click();
+  await button('Scripts').waitFor();
+  await button('Close').click();
   const context = page.getByLabel('Page context', {exact:true});
   assert.equal(await context.count(),0);
   assert.equal(await button('Workflows').count(),1);
@@ -204,6 +277,11 @@ try {
   assert.equal(await review.getByRole('button',{name:'Decline'}).count(),1);
   assert.equal(await button('Always allow this action').count(),0);
   await button('Approve').click();
+  await page.getByText('Run this command in your private workspace?').waitFor();
+  await page.getByText('python3 example.py',{exact:true}).waitFor();
+  assert.equal(await button('Always allow this action').count(),0);
+  assert.equal(await button('Allow for this chat').count(),0);
+  await button('Approve once').click();
   await page.getByText('Share visible control labels with Agent?').waitFor();
   await button('Allow for this chat').click();
   await page.getByText('fill Office name').waitFor();
@@ -270,5 +348,5 @@ try {
   await loggedOut;
   assert.ok(stopped && logout && exchanges===3);
   assert.deepEqual(errors,[]);
-  console.log('PASS hosted handoff, personal Codex flow, send, renewal, stop and logout');
+  console.log('PASS hosted sign-in, private files, terminal, command review, send, renewal, stop and logout');
 } finally {await browser.close();}

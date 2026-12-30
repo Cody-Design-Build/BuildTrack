@@ -9,6 +9,7 @@ import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
 import { Pencil, MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
+import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -651,6 +652,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(!settingsOpen);}}><Settings className="size-4"/></button>}
+        {ready && hostedAgent && w.snapshot && <AgentTerminal key={account.key + ':' + w.snapshot.workspaceId} request={w.tool}/>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
           busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
           propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
