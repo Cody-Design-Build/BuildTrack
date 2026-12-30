@@ -7,7 +7,7 @@ import { PDFiumLibrary } from '@hyzyla/pdfium';
 
 let library: Promise<PDFiumLibrary> | undefined;
 /** PDFium, loaded once per instance (about 20 ms). */
-const pdfium = () => (library ??= PDFiumLibrary.init().catch((e) => { library = undefined; throw e; }));
+export const pdfium = () => (library ??= PDFiumLibrary.init().catch((e) => { library = undefined; throw e; }));
 
 export interface PageImage {
   png: Uint8Array;

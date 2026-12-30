@@ -1,3 +1,4 @@
+import { ContractDetails } from './ContractDetails';
 import { budgetSeries, nextNumber } from '../../core/money-in/numbering';
 import { JobRecordHeader } from '../../components/JobNavigation';
 import { SignatureRequest } from './SignatureRequest';
@@ -71,8 +72,9 @@ function BudgetDisplayOptions({ budget, change, clone }: {
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 [&_dt]:text-muted-foreground [&_dd]:text-right">
           <dt>Pricing</dt><dd>{pricing.find(p => p.id === display.detail)?.label}</dd>
           {showQty && <><dt>Quantities</dt><dd>{display.quantities ? 'Shown' : 'Hidden'}</dd></>}
-          {proposal && <><dt>Signatures</dt><dd>{agreement ? 'Agreement only' : signatures ? 'On proposal' : 'None'}</dd></>}
+          <dt>Signatures</dt><dd>{agreement ? 'Agreement only' : signatures ? 'On document' : 'None'}</dd>
         </dl>
+        {proposal && agreement && budget.contract && <ContractDetails budget={budget}/>}
         <div className="flex items-center justify-between border-t pt-2">
           <LockedBadge />
           <button type="button" className="btn btn-sm" onClick={clone}><Copy size={14} /> Clone to edit</button>
@@ -90,8 +92,8 @@ function BudgetDisplayOptions({ budget, change, clone }: {
         Show quantities
         <Switch aria-label="Show quantities" checked={display.quantities} onCheckedChange={quantities => change({ quantities })} />
       </label>}
-      {proposal && (agreement
-        ? <p className="text-xs text-muted-foreground">Signatures appear on the agreement only.</p>
+      {(proposal && agreement
+        ? <ContractDetails budget={budget}/>
         : <label className="flex cursor-pointer items-center justify-between">
             Signature lines
             <Switch aria-label="Signature lines" checked={signatures} onCheckedChange={proposalSignatures => change({ proposalSignatures })} />

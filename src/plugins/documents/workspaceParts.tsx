@@ -85,7 +85,9 @@ export function buildPartOptions({
   allow: (part: PartSpec) => boolean;
 }): PartOptionGroup[] {
   const writtenKeys = bundle
-    ? Object.keys({ ...STANDARD_PAGES.written, ...bundle.pages?.written }).sort()
+    ? Object.keys({ ...STANDARD_PAGES.written, ...bundle.pages?.written }).filter(key =>
+      !bundle.pages?.written?.['construction-agreement']?.includes('{{! attach-cancellation }}') ||
+      !['three-day-cancellation','five-day-cancellation','seven-day-cancellation'].includes(key)).sort()
     : [];
   const dataMap = bundle ? { ...STANDARD_PAGES.data, ...bundle.pages?.data } : undefined;
   const dataPages = dataMap ? sources.filter((s) => dataMap[s.id] !== undefined) : [];

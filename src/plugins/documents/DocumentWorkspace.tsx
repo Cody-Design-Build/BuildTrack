@@ -1,3 +1,4 @@
+import { PrepareContract } from './PrepareContract';
 // Always-open 2-column Customize + Preview workspace rendered inside every document page's
 // Document view (Proposals, Change Orders, Invoices, Vendor Bills, Bid Packages).
 //
@@ -130,6 +131,7 @@ export function DocumentWorkspace({
     jobId: found.record.jobId,
     attachmentSources,
     allow: (part: PartSpec) => {
+      if (found.kind.id==='change-order' && 'page' in part && ['cover-letter','construction-agreement'].includes(part.page)) return false;
       if (proposal && proposalIndex(part, id) >= 0) return false;
       if ('document' in part && part.document !== 'this' && part.document.kind === found.kind.id && part.document.id === id) {
         return false;
@@ -271,9 +273,12 @@ export function DocumentWorkspace({
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
                 {proposal ? proposalDefaults.map(({ label }, choice) => (
                   <li key={label} className="flex items-center rounded-md border px-2 py-1 pl-7">
-                    <ProposalChoice choice={choice} checked={choice === 1} disabled={busy || !bundle} onToggle={() => toggleDefault(choice)} />
+                    {choice === 2 ? <PrepareContract id={id} ctx={{kinds,sources,files}} /> :
+                      <ProposalChoice choice={choice} checked={choice === 1} disabled={busy || !bundle} onToggle={() => toggleDefault(choice)} />}
                   </li>
-                )) : <li
+                )) : <>
+                {found.kind.id === 'change-order' && <li><ProposalChoice choice={0} checked={false} disabled={busy || !bundle} onToggle={() => toggleDefault(0)} /></li>}
+                <li
                   aria-label={ref?.name ?? found.kind.label}
                   className="flex items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-sm"
                 >
@@ -282,7 +287,7 @@ export function DocumentWorkspace({
                     <span className="block truncate font-medium">{ref?.name ?? found.kind.label}</span>
                     <span className="block text-xs text-muted-foreground">Document</span>
                   </span>
-                </li>}
+                </li></>}
               </ol>
 
               <PartsAddControls

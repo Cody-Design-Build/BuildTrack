@@ -1,3 +1,4 @@
+import { PrepareContract } from './PrepareContract';
 import type { PacketActions } from '../sdk';
 import { JobRecordHeader } from '../../components/JobNavigation';
 // The packet page, /packages/:id: a draft packet put together from one job. Its parts on the left
@@ -155,6 +156,9 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const about = aboutRef(db, kinds, pkg);
   const parts = partsOf(db, pkg.id);
   const proposalId = !pkg.sent && about?.kind === 'proposal' ? about.id : undefined;
+  const agreement = hasConstructionAgreement(parts.map(p=>p.part));
+  const managed = agreement && bundle?.pages?.written?.['construction-agreement']?.includes('{{! attach-cancellation }}');
+  const changeOrder = !pkg.sent && about?.kind === 'change-order';
   const missingProposal = !!proposalId && !parts.some(p => proposalIndex(p.part, proposalId) === 1);
   const locked = whyNotEditPackage(db, pkg.id);
   const server = hasPdfServer();
@@ -171,7 +175,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     bundle,
     jobId: pkg.jobId,
     attachmentSources,
-    allow: (part: PartSpec) => (!proposalId || proposalIndex(part, proposalId) < 0) && !whyNotAddPart(db, ctx, pkg.id, part),
+    allow: (part: PartSpec) => !(changeOrder && 'page' in part && ['cover-letter','construction-agreement'].includes(part.page)) && (!proposalId || proposalIndex(part, proposalId) < 0) && !whyNotAddPart(db, ctx, pkg.id, part),
   });
 
   const add = (key: string) => {
@@ -210,7 +214,8 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const parent = job
     ? { to: jobHref(job.id, 'packets'), label: 'Job packets' }
     : { to: '/documents?view=packets', label: 'Documents · Packets' };
-  const sendWhy = missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
+  const issues = drawn ? [...drawn.warnings, ...drawn.parts.flatMap(p => p.warnings)] : [];
+  const sendWhy = managed && issues.length ? issues[0] : missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
   const markSent = async () => {
     if (sendWhy || !bundle) return;
     const moves = sentDocuments(db, ctx, pkg).map((d) => kinds.find((k) => k.id === d.kind)?.sent ? documentRefs(db, kinds, { jobId: pkg.jobId }).find((r) => r.kind === d.kind && r.id === d.id)?.name : undefined).filter(Boolean);
@@ -246,6 +251,7 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
 
   const downloadPdf = () => {
     if (!bundle || missingProposal) return;
+    if (managed && issues.length) return setProblem(issues.join(' '));
     setBusy(true);
     const done = server
       ? (() => {
@@ -294,17 +300,22 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
       <div data-document-workspace className="grid gap-4 xl:grid-cols-[312px_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-4">
           {embedded && !pkg.sent && (
-            <PdfControls onShare={embedded.onShare && (() => embedded.onShare?.(() => reviewPages(drawn?.parts ?? [])))} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
+            <PdfControls onShare={embedded.onShare && (() => {
+              if (managed && warnings.length) return setProblem(warnings.join(' '));
+              embedded.onShare?.(() => reviewPages(drawn?.parts ?? []));
+            })} status={embedded.status} server={server} busy={busy} disabled={!bundle || !parts.length || missingProposal} onDownload={downloadPdf} />
           )}
 
+          {managed && proposalId && about?.status === 'Sent' && issues.length > 0 &&
+            <PrepareContract id={proposalId} ctx={ctx} />}
           {embedded && !pkg.sent && embedded.signatureControls && (() => {
             const ask = packageAsk(db, ctx, pkg, layout?.numbering ?? true);
-            return typeof ask === 'string' || missingProposal ? null : embedded.signatureControls(ask);
+            return typeof ask === 'string' || missingProposal || (managed && issues.length) ? null : embedded.signatureControls(ask);
           })()}
 
           {embedded && !pkg.sent && embedded.documentOptions &&
             !missingProposal && (
-              <AgreementAttached.Provider value={hasConstructionAgreement(parts.map(p => p.part))}>
+              <AgreementAttached.Provider value={agreement}>
                 <DisplayOptionsCard>{embedded.documentOptions}</DisplayOptionsCard>
               </AgreementAttached.Provider>
             )}
@@ -336,10 +347,15 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
               {missingProposal && <p className="text-sm text-muted-foreground">Restore the required proposal before downloading.</p>}
               {!missingProposal && parts.length === 0 && <p className="text-sm text-muted-foreground">Add a part to start your PDF.</p>}
               <ol aria-label="Parts" className="flex flex-col gap-1.5">
+                {changeOrder && !parts.some(p => proposalIndex(p.part, about!.id) === 0) && <li>
+                  <ProposalChoice choice={0} checked={false} disabled={busy || !!locked || !bundle}
+                    onToggle={()=>{const key=uid('pp'); update(d=>movePart(addPart(d,ctx,pkg.id,{page:'cover-letter'},key),key,0));}} />
+                </li>}
                 {partRows(parts, proposalId).map(({ record: p, index: i, choice }) => {
                   if (!p) return (
                     <li key={proposalDefaults[choice].label} className="flex items-center rounded-md border px-2 py-1 pl-7">
-                      <ProposalChoice choice={choice} checked={false} disabled={busy || !!locked || !bundle} onToggle={() => include(choice, i)} />
+                       {choice === 2 && proposalId ? <PrepareContract id={proposalId} ctx={ctx} /> :
+                        <ProposalChoice choice={choice} checked={false} disabled={busy || !!locked || !bundle} onToggle={() => include(choice, i)} />}
                     </li>
                   );
                   const shown = drawn?.parts.find((x) => x.record.id === p.id);
@@ -357,7 +373,9 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
                       className={'flex items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 text-sm ' + (dragging === p.id ? 'opacity-50' : '')}
                     >
                       {!locked && <GripVertical size={14} className="mt-0.5 shrink-0 cursor-grab text-muted-foreground" aria-hidden />}
-                      {choice >= 0 ? (
+                      {changeOrder && 'page' in p.part && p.part.page === 'cover-letter' ?
+                        <ProposalChoice choice={0} checked disabled={busy || !!locked} onToggle={() => remove(p.id)} /> :
+                        choice >= 0 ? (
                         <ProposalChoice choice={choice} checked disabled={busy || !!locked} onToggle={() => remove(p.id)} />
                       ) : <>
                         <span className="mt-0.5 w-4 shrink-0 text-right text-xs text-muted-foreground">{i + 1}</span>

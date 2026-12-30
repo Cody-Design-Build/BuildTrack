@@ -1,3 +1,4 @@
+import { cancellationDeadline, contractProblem } from '../money-in/contract';
 // Merge fields: the facts any written page can name ({{customer.name}}, {{job.about}}, {{today}}),
 // every one a string formatted as documents format it. MERGE_FIELDS describes them, as a source's
 // `fields` does (src/core/documents/data.ts), so a page is checked against it.
@@ -16,6 +17,14 @@ const PARTY = {
 };
 
 export const MERGE_FIELDS = {
+  contract: group('Proposal contract details', {
+    electronic: text('Electronic signature fields replace paper lines'), transaction: text('Buyer signing date'), deadline: text('Cancellation deadline'), period: text('Three, Five or Seven'),
+    ordinal: text('third, fifth or seventh'), start: text('Start date'), end: text('Completion date'),
+    commencement: text('Substantial commencement'), subcontractors: text('Use of subcontractors'),
+    salesperson: text('Salesperson and registration'), progress: text('Weekly billing selected'),
+    completion: text('Payment on completion selected'), milestone: text('Milestone billing selected'),
+    problem: text('Internal readiness warning'),
+  }),
   company: group('The company sending it', { name: text('Its name'), license: text("Its contractor's licence number") }),
   customer: group("The job's customer, as the job's page shows it: an account linked as Customer before a person. The same on every document of the job", PARTY),
   party: group("Who this document is addressed to: the one named for this copy, else the document's own customer or vendor, else the job's customer", PARTY),
@@ -57,8 +66,22 @@ export function mergeFields(db: Db, at: DataAt): DataOf<typeof MERGE_FIELDS> {
   const job = db.jobs.find((j) => j.id === at.jobId);
   const customer = customerOf(db, at.jobId);
   const ref = at.document?.ref;
+  const proposal = ref?.kind === 'proposal' ? db.budgets.find(b => b.id === ref.id) : undefined;
+  const c = proposal?.contract;
+  const days = c?.days;
+  const deadline = cancellationDeadline(c?.receipt, days);
   const me = meOf(db) ?? signedInAccount();
   return {
+    contract: {
+      electronic: '', transaction: longDate(c?.transaction), deadline: longDate(deadline),
+      period: days ? ({3:'Three',5:'Five',7:'Seven'})[days] : '',
+      ordinal: days ? ({3:'third',5:'fifth',7:'seventh'})[days] : '',
+      start: longDate(c?.start ?? job?.start), end: longDate(c?.end ?? job?.end),
+      commencement: c?.commencement ?? '', subcontractors: c?.subcontractors === 'yes' ? '[X] Yes   [ ] No' : c?.subcontractors === 'no' ? '[ ] Yes   [X] No' : '',
+      salesperson: c?.salesperson?.trim() || 'N/A', progress: c?.billing === 'progress' ? 'yes' : '',
+      completion: c?.billing === 'completion' ? 'yes' : '', milestone: c?.billing === 'milestone' ? 'yes' : '',
+      problem: proposal ? contractProblem(db,proposal) : 'Choose a proposal for the contract.',
+    },
     company: { name: db.companyName, license: db.companyLicense ?? '' },
     customer: partyFields(db, customer),
     party: partyFields(db, at.partyId || ref?.partyId || customer),

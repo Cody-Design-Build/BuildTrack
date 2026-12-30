@@ -1,3 +1,4 @@
+import { pageTitle } from '../../core/documents/pageTitle';
 // Draft packages: the rules for putting one together on the package page (and, later, by agents'
 // tools). A package is for one job, usually around one of its documents; its parts are records of
 // their own, in the list's order, so two people adding parts to one draft keep both, and moving a
@@ -48,7 +49,7 @@ export function partName(db: D, ctx: Pick<PackageContext, 'kinds' | 'sources'>, 
     return refOf(db, ctx.kinds, doc)?.name ?? `${ctx.kinds.find((k) => k.id === doc.kind)?.label ?? nameAsWords(doc.kind)} ${doc.id}`;
   }
   if ('data' in part) return ctx.sources.find((s) => s.id === part.data)?.label ?? nameAsWords(part.data.replace(/_/g, '-'));
-  if ('page' in part) return nameAsWords(part.page);
+  if ('page' in part) return pageTitle(part.page);
   if ('text' in part) return part.title;
   return part.file.name;
 }

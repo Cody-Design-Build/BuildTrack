@@ -114,7 +114,7 @@ export function syncJobTotal(d: Db, jobId: string): Db {
 /** Adds a new draft budget to a job. Pass the id in so callers can open it straight away. */
 export function createBudget(d: Db, jobId: string, kind: BudgetKind, partyId: string, id = uid('bud')): Db {
   const t = nowIso();
-  const b: Budget = { id, jobId, kind, number: nextNumber(d, budgetSeries(kind)), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t, ...NEW_BUDGET_RULE };
+  const b: Budget = { id, jobId, kind, ...(kind === 'Change Order' ? {display:{...DEFAULT_DISPLAY,proposalSignatures:false}} : {}), number: nextNumber(d, budgetSeries(kind)), title: '', status: 'Draft', partyId, notes: '', created: t, updated: t, ...NEW_BUDGET_RULE };
   const next = { ...d, budgets: [...d.budgets, b] };
   return { ...next, activity: [...next.activity, logBudget(next, b, 'Created')] };
 }
@@ -133,6 +133,8 @@ export function cloneBudget(d: Db, id: string, newId = uid('bud')): Db {
     created: t,
     updated: t,
     clonedFromId: src.id,
+    contract: undefined,
+    display: { ...(src.display ?? DEFAULT_DISPLAY), proposalSignatures: false },
     statusDates: {},
     approval: undefined,
     signedCopy: undefined,
@@ -246,7 +248,10 @@ export function editBudget(d: Db, id: string, fn: (b: Budget, lines: BudgetLine[
   const b = d.budgets.find((x) => x.id === id)!;
   const own = d.budgetLines.filter((l) => l.budgetId === id);
   const res = fn(b, own);
-  const budgets = d.budgets.map((x) => (x.id === id ? { ...x, ...res.budget, updated: nowIso() } : x));
+  const patch = { ...res.budget };
+  if (b.contract && (res.lines || patch.paymentSchedule || 'paymentSchedule' in patch || 'partyId' in patch || 'title' in patch || 'notes' in patch))
+    patch.contract = { ...(patch.contract ?? b.contract), reviewed: false };
+  const budgets = d.budgets.map((x) => (x.id === id ? { ...x, ...patch, updated: nowIso() } : x));
   if (!res.lines) return { ...d, budgets };
   // keep the budget's lines together, in their new order, where the first one used to be
   const first = d.budgetLines.findIndex((l) => l.budgetId === id);

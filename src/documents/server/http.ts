@@ -171,7 +171,7 @@ export async function handlePdfRequest(request: Request, env: PdfEnv, signIn: Si
           && p.document.kind === kind && p.document.id === id)) {
           return Promise.resolve(json(400, { error_description: 'The signature packet must include this document.' }));
         }
-        return makePackage(signedIn, ask);
+        return makePackage(signedIn, ask, true);
       },
         (bytes, name) => store(sb, company.id, bytes, name));
     } catch {
@@ -250,7 +250,7 @@ async function renderPartsPdf(
   { sb, company, user }: SignedIn,
   { db, plugins }: { db: Db; plugins: PluginBase[] },
   { bundle, bytes: fontBytes, look }: { bundle: Bundle; bytes: number; look: string },
-  opts: { jobId: string; ref?: DocumentRef; parts: PartSpec[]; numbering: boolean; to?: string; date: string; name: string },
+  opts: { electronic?: boolean; jobId: string; ref?: DocumentRef; parts: PartSpec[]; numbering: boolean; to?: string; date: string; name: string },
 ): Promise<PdfReply | Response> {
   const t0 = performance.now();
   const kinds = plugins.flatMap((p) => p.documentKinds ?? []);
@@ -260,8 +260,12 @@ async function renderPartsPdf(
   // who sends it: the person asking, as the team knows them (the server has no signed-in session of its own)
   const me = db.team.find((t) => t.email?.toLowerCase() === user.email);
   const fields = { ...mergeFields(db, at), sender: { name: me?.name ?? user.name, email: me?.email ?? user.email } };
+  if (opts.electronic) fields.contract.electronic = 'yes';
   const drawn = drawParts(resolved.pages, fields, Object.fromEntries(sources.map((s) => [s.id, s.build(db, at)])), bundle);
   const warnings = [...resolved.warnings, ...drawn.warnings];
+  if (warnings.length && opts.parts.some(p=>'page' in p && p.page==='construction-agreement') &&
+      bundle.pages?.written?.['construction-agreement']?.includes('{{! attach-cancellation }}'))
+    return json(422,{error:'contract_incomplete',error_description:warnings.join(' ')});
   const t1 = performance.now();
 
   for (const part of drawn.parts) {
@@ -311,7 +315,7 @@ async function renderPartsPdf(
  * templates', else Standard's) or from the parts asked for. Each document and page is drawn on its
  * own, files are read from the company's folder, and everything is merged in order.
  */
-async function makePackage(signedIn: SignedIn, ask: Asked): Promise<Response> {
+async function makePackage(signedIn: SignedIn, ask: Asked, electronic = false): Promise<Response> {
   const { sb, company } = signedIn;
   const loaded = await loadCompany(sb, company.id);
   const { db, plugins } = loaded;
@@ -331,6 +335,6 @@ async function makePackage(signedIn: SignedIn, ask: Asked): Promise<Response> {
   }
   if (ask.to && !db.people.some((p) => p.id === ask.to) && !db.accounts.some((a) => a.id === ask.to)) return json(404, { error: 'not_found', error_description: `No person or company "${ask.to}" in ${company.name}.` });
   const name = ask.name ? `${ask.name}.pdf` : `${ref.name} - ${label}.pdf`;
-  const reply = await renderPartsPdf(signedIn, loaded, loadedBundle, { jobId: ref.jobId, ref, parts, numbering, to: ask.to, date: ref.date, name });
+  const reply = await renderPartsPdf(signedIn, loaded, loadedBundle, { electronic, jobId: ref.jobId, ref, parts, numbering, to: ask.to, date: ref.date, name });
   return reply instanceof Response ? reply : json(200, reply);
 }

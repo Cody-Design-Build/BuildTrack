@@ -52,6 +52,7 @@ export interface Budget {
   moneyRule?: 2;
   /** A proposal's payments, in order (schedule.ts). Missing or empty means it has none; a change order never has one. */
   paymentSchedule?: PaymentStep[];
+  contract?: import('./contract').ContractDetails;
 }
 
 /**

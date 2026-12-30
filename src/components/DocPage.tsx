@@ -139,7 +139,7 @@ export function DocPage<V extends string>({ context, crumb, title, docTitle, act
         </>
       }
     >
-      {chat?.open && <DocumentEvidence doc={doc} view={view} label={docTitle}/>}
+      {chat?.open && <DocumentEvidence recordId={record.id} doc={doc} view={view} label={docTitle}/>}
       {printProblem && <p role="alert" className="mb-3 text-sm text-destructive">{printProblem}</p>}
       {look.problems.length > 0 && (
         <div role="alert" className="mb-3 rounded-md border border-[var(--warning)] p-3 text-sm">
@@ -174,9 +174,9 @@ export function DocNotFound({ noun, list, listLabel }: { noun: string; list: str
   );
 }
 
-function DocumentEvidence({doc,view,label}:{doc:DocumentModel;view:string;label:string}) {
+function DocumentEvidence({doc,view,label,recordId}:{recordId:string;doc:DocumentModel;view:string;label:string}) {
   const {body,meta,parties,totals,notes,stamp,title}=documentView(doc);
   const lines=body && 'table' in body ? body.table?.sections.flatMap(section=>section.rows) : undefined;
-  return <PageEvidence label={'Surface · '+label} scope={{view,coverage:'Current document',columns:body && 'table' in body?body.table?.columns:undefined}}
+  return <PageEvidence label={'Surface · '+label} scope={{view,recordId,kind:doc.kind,coverage:'Current document',columns:body && 'table' in body?body.table?.columns:undefined}}
     rows={[{title,stamp,meta,parties,totals,notes},...(lines??[body])]}/>;
 }

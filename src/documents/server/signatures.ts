@@ -1,3 +1,7 @@
+import { contractFields } from './contractFields';
+import { contractProblem } from '../../core/money-in/contract';
+import { activeBundle } from '../../core/documents/bundle';
+import { includesAcceptance } from '../../core/documents/budget';
 import { createHash } from 'node:crypto';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { json, loadCompany, type SignedIn } from '../../agent/signin';
@@ -17,22 +21,37 @@ export async function signatureWork(auth: SignedIn, input: unknown, render: (id:
   if (!b || b.status !== 'Sent' || b.signedCopy) return error('Use a sent, unsigned proposal or change order.');
   return exchangeSignature(company.id, b, action, save, async (headers, root, key) => {
     if (typeof email !== 'string' || typeof name !== 'string') return error('Check the signer.');
+    const parts = (input as {packet?:{parts?:unknown[]}}).packet?.parts;
+    const agreement = Array.isArray(parts) && parts.some(p=>p && typeof p==='object' && 'page' in p && p.page==='construction-agreement');
+    const managed = agreement && activeBundle(db).pages?.written?.['construction-agreement']?.includes('{{! attach-cancellation }}');
+    if (!agreement && !includesAcceptance(b)) return error('This is a review copy. Prepare a contract or enable signature lines first.');
+    if (managed && contractProblem(db,b)) return error(contractProblem(db,b));
     const result = await render(b.id, b.kind === 'Proposal' ? 'proposal' : 'change-order');
     if (!result.ok) return result;
     const { fileId, warnings } = await result.json();
     if (warnings?.length) return error('Resolve the PDF warnings before signing: ' + warnings.join(' '));
     const { data } = await sb.storage.from('files').download(company.id + '/' + fileId);
     if (!data) return error('Could not retrieve the document PDF.');
-    const doc = await PDFDocument.load(await data.arrayBuffer(), { updateMetadata: false });
-    const page = doc.addPage([612,792]);
-    page.drawText(b.kind + ' acceptance', { x: 54, y: 700, size: 22 });
-    page.drawText('I accept the terms of the preceding document.', { x: 54, y: 650, size: 13 });
-    page.drawText('Customer signature', { x: 54, y: 570, size: 12 });
+    const bytes = new Uint8Array(await data.arrayBuffer());
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    const signers = [{ ref: 'customer', name, email }];
+    let fields;
+    if (managed) {
+      if (!b.contract?.days || email.toLowerCase()===user.email.toLowerCase()) return error('Choose a buyer distinct from the contractor.');
+      fields = await contractFields(bytes,doc,b.contract.days);
+      if (!fields) return error('Check the receipt, cancellation forms and signing space before preparing this contract.');
+      signers.push({ref:'contractor', name:user.name || db.companyName, email:user.email});
+    } else {
+      const page = doc.addPage([612,792]);
+      page.drawText(b.kind + ' acceptance', { x: 54, y: 700, size: 22 });
+      page.drawText('I accept the terms of the preceding document.', { x: 54, y: 650, size: 13 });
+      page.drawText('Customer signature', { x: 54, y: 570, size: 12 });
+      fields = [{ signer: 'customer', type: 'signature', page: doc.getPageCount(), x: .09, y: .30, width: .5, height: .1 }];
+    }
     const form = new FormData();
     form.set('file', new Blob([new Uint8Array(await doc.save())], { type: 'application/pdf' }), 'packet.pdf');
     form.set('data', JSON.stringify({ title: (b.kind + ' ' + b.number + ' - ' + b.title).slice(0,120),
-      metadata: { buildtrack: key }, signers: [{ ref: 'customer', name, email }],
-      fields: [{ signer: 'customer', type: 'signature', page: doc.getPageCount(), x: .09, y: .30, width: .5, height: .1 }] }));
+      metadata: { buildtrack: key }, signers, fields }));
     headers.set('Idempotency-Key', key);
     const created = await fetch(root, { method: 'POST', headers, body: form, redirect: 'error' });
     return created.ok ? created : error('Check the request in the signing service before retrying.');
