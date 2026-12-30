@@ -1,3 +1,5 @@
+import { prepareContract } from './prepareContract';
+import { contractProblem } from '../../core/money-in/contract';
 // Agent tools for assembling and sending document packages. Every change goes through ./packages.ts;
 // freezing a sent package (snapshot + per-recipient PDFs) runs on the PDF function ({ freeze }).
 import { z } from 'zod';
@@ -127,6 +129,18 @@ const tools = [
       const next=annotate(ctx.db,row,[...row.tags,...args.tags],[...row.links,...args.links],choices);
       await ctx.save(next,{description:'Organize file'});
       return {id:row.id, tags:next.libraryFiles?.find(m=>m.id===row.id)?.tags??[], links:next.libraryFiles?.find(m=>m.id===row.id)?.links??[]};
+    },
+  }),
+  defineTool({
+    name:'prepare_contract', title:'Prepare a proposal contract draft',
+    description:'Attach the Home Improvement Contract to a draft proposal, or create a numbered draft from an unsigned sent option. Suggest payments from scope. Never sends, signs or approves. Ask the member to confirm cancellation and billing details.',
+    input:z.object({id:z.string().describe('Proposal record ID'), billing:z.enum(['progress','milestone','completion']).optional()}),
+    writes:true,
+    run:async(ctx,{id,billing})=>{
+      const result=prepareContract(ctx.db,pctxOf(ctx),id,billing);
+      const b=result.db.budgets.find(x=>x.id===result.id)!;
+      await ctx.save(result.db,{description:'Prepared contract draft for '+b.number});
+      return {id:b.id,number:b.number,packageId:result.pkgId,steps:b.paymentSchedule,review:contractProblem(result.db,b),link:'/budgets/'+b.id};
     },
   }),
   defineTool({

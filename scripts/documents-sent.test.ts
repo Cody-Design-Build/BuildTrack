@@ -64,7 +64,7 @@ const sent = send(proposalDraft, 'pk-p');
   const pages = drawSnapshot(packet, 'c6', STANDARD).map(p => p.drawn && 'body' in p.drawn ? p.drawn.body : '');
   check('the frozen packet signs only on the agreement', !pages[1].includes('By signing below') && !pages[1].includes('bd-sign-grid') && pages[2].includes('bd-sign-grid'));
   check('legacy locked proposals retain signature lines', !!budgetDocument(db, { ...draft, status: 'Sent', display: undefined }).signatures);
-  check('change orders retain their own acceptance', !!budgetDocument(db, { ...draft, kind: 'Change Order' }).signatures);
+  check('change orders can toggle acceptance', !budgetDocument(db, { ...draft, kind: 'Change Order', display:{...DEFAULT_DISPLAY,proposalSignatures:false} }).signatures && !!budgetDocument(db, { ...signable, kind: 'Change Order' }).signatures);
 }
 
 {

@@ -13,7 +13,7 @@ export const showsQuantities = (display: BudgetDisplay) => display.quantities &&
 
 // Existing locked proposals were rendered with acceptance lines before the option existed.
 export const includesAcceptance = (budget: Budget) =>
-  budget.kind === 'Change Order' || (budget.display?.proposalSignatures ?? budget.status !== 'Draft');
+  budget.display?.proposalSignatures ?? (budget.kind === 'Change Order' || budget.status !== 'Draft');
 
 export function budgetDocument(db: Db, budget: Budget): DocumentModel {
   const display = budget.display ?? DEFAULT_DISPLAY;

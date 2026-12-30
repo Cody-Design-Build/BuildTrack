@@ -116,9 +116,21 @@ function drawn(files: PageFiles, content: string, fields: object, sources: PageS
  */
 export function renderPage(markdown: string, fields: object, sources: PageSources, bundle?: Bundle): DrawnPage {
   const files = pageFiles(bundle);
+  const issues: string[] = [];
+  const marker = '{{! attach-cancellation }}';
+  if (markdown.includes(marker)) {
+    const period = valueAt({ ...fields }, 'contract.period');
+    const problem = valueAt({ ...fields }, 'contract.problem');
+    if (typeof problem === 'string' && problem) issues.push(problem);
+    const notice = typeof period === 'string' && ['Three','Five','Seven'].includes(period)
+      ? files.written[period.toLowerCase() + '-day-cancellation'] : undefined;
+    if (!notice) issues.push('The required cancellation notice is missing. Choose a period and check the template library.');
+    markdown = markdown.replace(marker, () => notice ?? '');
+  }
   const { template, dropped } = pageTemplate(markdown);
   const off = blocksIn(template).filter((id) => !(id in sources));
   const warnings = [
+    ...issues,
     ...(markdown.includes('{{! review-payment-schedule }}') ? [sources.payment_schedule
       ? 'Review the job payment schedule against the contract terms before sending. Resolve any differences in amounts or due dates.'
       : 'Complete the phase amounts and due dates before sending this contract.'] : []),

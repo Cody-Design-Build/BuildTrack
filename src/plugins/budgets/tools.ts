@@ -1,3 +1,4 @@
+import { contractProblem } from '../../core/money-in/contract';
 // Agent tools for budgets (server only, see src/agent/sdk.ts).
 import { z } from 'zod';
 import { checkCostCode, checkParty, defineTool, find, findJob, jobCustomer, names, refuseIf, usd, type PluginTools } from '../../agent/sdk';
@@ -127,6 +128,7 @@ export default {
       input: z.object({ budgetId: z.string() }),
       run: ({ db }, { budgetId }) => ({
         budget: find(db.budgets, budgetId, 'budget'),
+        contractReview: db.budgets.find(b=>b.id===budgetId)?.contract ? contractProblem(db,find(db.budgets,budgetId,'budget')) : undefined,
         lines: db.budgetLines.filter((l) => l.budgetId === budgetId),
         totals: summary(db, budgetId),
       }),

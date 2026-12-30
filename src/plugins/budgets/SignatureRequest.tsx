@@ -1,3 +1,5 @@
+import { hasConstructionAgreement } from '../../core/documents/package';
+import { includesAcceptance } from '../../core/documents/budget';
 import { useEffect, useState } from 'react';
 import { cloud, currentCompany, savedOrWhyNot } from '../../cloud';
 import { useStore } from '../../store';
@@ -44,7 +46,7 @@ export function SignatureRequest({ budget, review, packet }: { budget: Budget; p
     window.addEventListener('focus', refresh);
     return () => window.removeEventListener('focus', refresh);
   });
-  if (!pending && !request) return null;
+  if (!request && (!pending || (!includesAcceptance(budget) && !hasConstructionAgreement(packet?.parts ?? [])))) return null;
   return <section className="card grid gap-2 p-4 text-sm">
     <strong>{request?.state === 'completed' && budget.status === 'Sent' ? 'Signed — awaiting review' : request ? 'SignuDoc' : 'Request signature'}</strong>
     {!request && <div className="flex flex-wrap items-center gap-2">
