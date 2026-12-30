@@ -64,7 +64,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   check('… with the layout\'s parts in order', JSON.stringify(partsOf(made, 'pk-test').map((p) => p.part)) === JSON.stringify(layout.parts), partsOf(made, 'pk-test'));
   const alone = customize(db, ctx, documentRefs(db, kinds).find((r) => r.kind === 'invoice')!, undefined, 'pk-inv', at);
   check('Customize… on a kind with no layout makes a draft of the document alone', JSON.stringify(partsOf(alone, 'pk-inv').map((p) => p.part)) === '[{"document":"this"}]');
-  check('the change has its own words for history', givenDescription(made) === 'Created package Proposal 2-1 - Proposal + contract', givenDescription(made));
+  check('the change has its own words for history', givenDescription(made) === 'Created package 697 Ridge - Remodel - Sam Ortiz - Proposal + contract - 2-1', givenDescription(made));
 }
 
 // ---- parts come from one job ----
@@ -115,7 +115,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   const gone = deletePackage(two, 'pk-test');
   check('deleting a package deletes it and its parts', !gone.packages.some((p) => p.id === 'pk-test') && !gone.packageParts.some((p) => p.packageId === 'pk-test'));
   check('… and leaves other packages\' parts', gone.packageParts.length === db.packageParts.length && gone.packages.length === db.packages.length);
-  check('… in one change, with its own words', givenDescription(gone) === 'Deleted package Proposal 2-1 - Proposal + contract');
+  check('… in one change, with its own words', givenDescription(gone) === 'Deleted package 697 Ridge - Remodel - Sam Ortiz - Proposal + contract - 2-1');
 }
 
 // ---- drawing: a source whose feature is off ----
@@ -182,7 +182,7 @@ const made = customize(db, ctx, proposal, layout, 'pk-test', at);
   check('updateTextPart updates title and body on a draft written page', (() => {
     const edited = updateTextPart(withPage, 'pp-note', 'Updated cover note', 'Hi {{customer.name}} — ready to start.');
     const part = edited.packageParts.find((p) => p.id === 'pp-note')?.part;
-    return !!part && 'text' in part && part.title === 'Updated cover note' && part.text === 'Hi {{customer.name}} — ready to start.' && givenDescription(edited) === 'Edited Updated cover note in Proposal 2-1 - Proposal + contract';
+    return !!part && 'text' in part && part.title === 'Updated cover note' && part.text === 'Hi {{customer.name}} — ready to start.' && givenDescription(edited) === 'Edited Updated cover note in 697 Ridge - Remodel - Sam Ortiz - Proposal + contract - 2-1';
   })());
   check('updateTextPart refuses empty title', whyNotUpdateTextPart(withPage, 'pp-note', '   ', 'body').includes('title'));
   const sentPkg: PackageSent = { at, by: 'u1', bundle: 'standard', copies: [{ to: 'c6' }], snapshot: file('fsnap-text', 'snapshot.json') };
