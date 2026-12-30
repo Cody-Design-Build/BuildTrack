@@ -59,6 +59,8 @@ With the left session list open, click the conversation title in the header to r
 
 In the right-hand Agent panel, click the current title or its visible pencil to rename it. The chevron across the divider opens the session list for switching. Choose **+** beside the chevron to start a new session directly. Switch back to the previous conversation to resume its unsent draft. The button is dimmed when you’re already in a new session. To rename another conversation without selecting it, open the full Agent workspace and use the pencil on its row.
 
+To move a conversation out of **Active**, open the session list with the chevron and choose **Settle** beside its name. To bring it back, open **Settled** and choose **Reopen**. Neither action switches conversations or clears your draft. If Agent is working, wait for the reply or stop it first.
+
 New conversations get a short name from your first message, usually up to seven words and 48 characters. Common introductions are removed. For requests like “Edit this document,” Agent can include the visible page title. This runs locally in the Agent service without an extra model request. Existing names stay unchanged.
 
 To save a custom title, use either rename control. Enter a name up to 120 characters and press Enter or choose the checkmark. Escape cancels. You can rename a settled session without reopening it.
