@@ -89,7 +89,7 @@ function launch(
     "usr/lib",
     "/lib",
     ...(process.env.BUILDTRACK_UBUNTU === "1"
-      ? ["--ro-bind", "/usr/lib64", "/usr/lib64"]
+      ? ["--ro-bind", "/usr/lib64", "/usr/lib64", "--symlink", "usr/lib64", "/lib64"]
       : ["--symlink", "usr/lib", "/lib64"]),
     "--ro-bind",
     process.execPath,
