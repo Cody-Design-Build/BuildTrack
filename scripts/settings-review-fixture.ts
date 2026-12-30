@@ -1,0 +1,5 @@
+// Use the app's React and router instances when mounting a review in the offline harness.
+export { createElement as el } from 'react';
+export { createRoot } from 'react-dom/client';
+export { MemoryRouter } from 'react-router-dom';
+export { ActionReview } from '../src/components/ActionReview';

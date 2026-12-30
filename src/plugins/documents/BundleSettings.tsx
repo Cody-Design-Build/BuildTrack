@@ -22,7 +22,7 @@ const KIT_PARTS: [string, string][] = [
   ['GUIDE.md', 'how the templates work, every field a document gives them, and a worked example for each kind'],
   ['theme/', 'the stylesheet, its fonts, and any images (a logo) it uses'],
   ['documents/', 'the templates'],
-  ['pages/', 'written pages in Markdown (a cover letter, terms, a construction agreement) and the frame every page is drawn in'],
+  ['pages/', 'written pages in Markdown (a cover letter, terms, a Home Improvement Contract) and the frame every page is drawn in'],
   ['data-pages/ and blocks/', "how each kind of data (a contract summary, a payment schedule…) is laid out on a page of its own and inside a written page"],
   ['layouts/', 'packages Download PDF offers, a document with pages around it as one PDF (Proposal + contract)'],
   ['samples/', 'sample documents of every kind, awkward ones included'],
@@ -102,9 +102,9 @@ export default function BundleSettings() {
   return (
     <>
       <Suspense fallback={<p role="status">Loading templates…</p>}>
-        <TemplateLibrary />
+        <div onFocusCapture={() => setPreview(undefined)}><TemplateLibrary /></div>
       </Suspense>
-      <details className="space-y-4">
+      <details className="space-y-4" onToggle={e => { if (!e.currentTarget.open) setPreview(undefined); }}>
         <summary className="cursor-pointer py-3 text-sm font-medium">Advanced · Template kits and version history</summary>
       <SettingsCard
         title="In use"

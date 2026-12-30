@@ -1,3 +1,4 @@
+import { SettingsContext } from '../components/SettingsContext';
 import { SkillSettings } from './SkillSettings';
 import { defaultStarts, nextNumber, series } from '../core/money-in/numbering';
 import { Connections } from './Connections';
@@ -66,7 +67,7 @@ export default function SettingsPage() {
           ))}
         </nav>
         <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-[var(--section-gap,16px)]">
-          <Page key={page.id} />
+          <SettingsContext key={page.id} section={page.id} label={page.label}><Page /></SettingsContext>
         </div>
       </div>
     </div>

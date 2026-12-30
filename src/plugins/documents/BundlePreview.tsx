@@ -4,6 +4,8 @@
 // features that are on, with one of the job's documents when one is chosen (a payment schedule
 // needs its proposal). Loaded only when someone opens a preview, so micromark (src/documents/
 // pages.ts) loads only here.
+import { useSettingsDetail } from '../../components/SettingsContext';
+import { pagePath, templatePath } from '../../documents/kit/layout';
 import { useMemo, useState } from 'react';
 import type { Db } from '../../data';
 import { seed } from '../../seed';
@@ -70,6 +72,11 @@ export default function BundlePreview({ version, draft, item }: { version?: Bund
     return drawn && bundle ? { body: drawn.body, html: (fonts: string) => pageHtml(drawn.body, drawn.title, bundle, fonts) } : undefined;
   }, [drawn, look.bundle]);
 
+  useSettingsDetail(!item && version ? {
+    label: page ? pageTitle(page) : source?.label ?? kind?.label ?? 'Version preview',
+    target: { mode: 'preview', version: version.id, number: version.number,
+      path: page ? pagePath(page) : source ? 'data-pages/' + source.id + '.mustache' : kind && templatePath(kind.id) },
+  } : undefined, 'preview');
   if (!db.jobs.length) return <p className="text-sm text-muted-foreground">There are no jobs to preview on yet.</p>;
   const what = drawingPage ? drawn?.title ?? '' : model?.name ?? '';
   return (

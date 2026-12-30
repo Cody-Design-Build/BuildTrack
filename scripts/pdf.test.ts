@@ -203,7 +203,7 @@ function pdfText(pdf: Uint8Array): string | undefined {
     const res = await prepare([{ page: 'cover-letter' }, { document }, { page: 'construction-agreement' }]);
     const reply = await res.json();
     const words = submitted.length ? pdfText(submitted) ?? '' : '';
-    check(res.ok && calls === 1 && words.includes(budget.number) && words.includes('Construction agreement') && words.includes('Proposal acceptance'), 'SignuDoc receives proposal and agreement with an acceptance page', JSON.stringify(reply));
+    check(res.ok && calls === 1 && words.includes(budget.number) && words.includes('Home Improvement Contract') && words.includes('Proposal acceptance'), 'SignuDoc receives proposal and agreement with an acceptance page', JSON.stringify(reply));
     if (reply.request) {
       const waiting = recordSignature(db, budget.id, reply.request);
       const saveState = (a: AnyDb, b: AnyDb) => writeChanges(fake.client, A.id, diffRecords(a, b, new Map(), 'test'), { id: 'sign', description: 'Signature fixture' });
@@ -721,11 +721,11 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   check(resPc.status === 200 && px === 0 && withStamp > 0 && withStamp !== Infinity, `the proposal's ${single.pages} page(s) after a cover letter equal "Proposal only" at ${px} pixels apart from the stamp (control: ${withStamp} pixels differ with the stamp's half inch counted)`);
   const all = pdfText(fPc) ?? '';
   check((all.match(/Customer signature/g) ?? []).length === 1 && !all.includes('By signing below')
-    && all.indexOf('Customer signature') > all.indexOf('Construction agreement'),
+    && all.indexOf('Customer signature') > all.indexOf('Home Improvement Contract'),
     'only the construction agreement asks for signatures, even on a previously signable proposal');
   const total = amount(budgetTotals(linesByBudget(db), proposal).price);
   const lastPage = pageText(fPc, pc.pages);
-  check(pc.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Construction agreement') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,
+  check(pc.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Home Improvement Contract') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,
     `"${pc.name}": the cover letter, the proposal and the agreement in order (${pc.pages} pages), the contract price ${total} equal to the proposal's total, the last page "Page ${pc.pages} of ${pc.pages}", no warnings`, JSON.stringify(pc.warnings));
   const pcAgain = await (await ask({ document: doc, layout: 'proposal-contract' })).json();
   check(pcAgain.sha256 === pc.sha256, 'the same package asked twice is the same file');

@@ -331,7 +331,7 @@ export function AgentProvider({children}: {children: ReactNode}) {
     finally { setPending(false); }
   }
   return <Identity.Provider value={{account, change, pending, failed, device, reconnect: () => { setAccount(undefined); setDevice(undefined); setConnect(false); }}}>
-    <PageChat.Provider value={{open:open && !full,toggle:()=>setOpen(v=>!v),publish}}>
+    <PageChat.Provider value={{open:open && !full,show:()=>setOpen(true),toggle:()=>setOpen(v=>!v),publish}}>
       <Employee key={epoch} active={active} account={account}>
         <EvidenceContext.Provider value={evidence}>{children}</EvidenceContext.Provider>
       </Employee>
@@ -415,13 +415,19 @@ const panelViews = [
 
 export function PageAssistant() {
   const chat=useContext(PageChat);
+  const { pathname } = useLocation();
+  const [expanded, expand] = useState(false);
   if(!chat?.open)return null;
+  if (expanded && pathname === '/settings') return <div className="fixed inset-0 z-[51] flex flex-col bg-background" data-agent-ui>
+    <button className="btn self-start" onClick={() => expand(false)}>Return to Settings</button>
+    <AgentPage settingsWorkspace />
+  </div>;
   return <RightSidebar flush id="page-agent" label="Page Agent">
-    <AgentPage compact/>
+    <AgentPage compact expandSettings={() => expand(true)}/>
   </RightSidebar>;
 }
 
-export function AgentPage({compact=false}:{compact?:boolean}={}) {
+export function AgentPage({compact=false, settingsWorkspace=false, expandSettings}:{compact?:boolean; settingsWorkspace?:boolean; expandSettings?:()=>void}={}) {
   const header=useContext(AgentHeader);
   const evidence=useContext(EvidenceContext);
   const { pathname } = useLocation();
@@ -466,7 +472,9 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   }
   const settings = <div className="divide-y text-sm">
     <div className="space-y-3 py-3">
-      {compact && <Link className="block underline" to="/agent">Open full workspace</Link>}
+      {compact && (pathname === '/settings'
+        ? <button className="block underline" onClick={expandSettings}>Open full workspace</button>
+        : <Link className="block underline" to="/agent">Open full workspace</Link>)}
       {hostedAgent && <label className="block font-medium">Permissions
         <select aria-label="Permissions" className="mt-1 block w-full rounded-md border bg-background p-2" disabled={w.busy || w.current?.running}
           value={w.permission} onChange={e=>w.changePermission(e.target.value)}>
@@ -562,7 +570,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         if (!canSend) return;
         if (compact) setView('Files');
         followLatest.current = true;
-        void w.send(compact ? currentPage(pathname, evidence) : undefined);
+        void w.send(compact || settingsWorkspace ? currentPage(pathname, evidence) : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}

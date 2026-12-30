@@ -120,6 +120,12 @@ function standardKit(): BundleInput {
 // ---- Empty merge fields, and sources that are off, when drawn ----
 {
   const { fields, sources: data } = at(job.id, approved.id);
+  const review = '{{! review-payment-schedule }}\n\nContract';
+  const missing = renderPage(review, fields, { ...data, payment_schedule: undefined });
+  const scheduled = renderPage(review, fields, { ...data, payment_schedule: {} });
+  check('schedule review stays outside the contract and distinguishes missing schedules',
+    missing.warnings[0]?.includes('Complete the phase') && scheduled.warnings[0]?.includes('Review the job') &&
+    missing.body === scheduled.body && !scheduled.body.includes('review-payment-schedule'), scheduled.warnings);
   const empty = renderPage('Call {{customer.phone}} or {{sender.email}}.\n\n{{#customer.phone}}Hidden when empty: {{customer.phone}}{{/customer.phone}}\n', { ...fields, customer: { ...fields.customer, phone: '' }, sender: { ...fields.sender, email: '' } }, data);
   check('a page with an empty merge field renders, and reports a warning that names it (not for one inside a section)',
     empty.body.includes('<p>Call  or .</p>') && empty.warnings.length === 2 && empty.warnings.some((w) => w.startsWith('{{customer.phone}} is empty')) && empty.warnings.some((w) => w.startsWith('{{sender.email}} is empty')), empty.warnings);

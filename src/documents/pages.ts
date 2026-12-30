@@ -35,8 +35,7 @@ export function pageFiles(bundle?: Bundle): PageFiles {
   };
 }
 
-/** A page's name as people read it: construction-agreement → Construction agreement. */
-export const pageTitle = (name: string) => name.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+export { pageTitle } from '../core/documents/pageTitle';
 
 /** A block alone on its line, as Markdown draws it: in a paragraph of its own (the check refuses one anywhere else). */
 const BLOCK = /<p>\{\{block ([a-z0-9_]+)\}\}<\/p>/g;
@@ -120,6 +119,9 @@ export function renderPage(markdown: string, fields: object, sources: PageSource
   const { template, dropped } = pageTemplate(markdown);
   const off = blocksIn(template).filter((id) => !(id in sources));
   const warnings = [
+    ...(markdown.includes('{{! review-payment-schedule }}') ? [sources.payment_schedule
+      ? 'Review the job payment schedule against the contract terms before sending. Resolve any differences in amounts or due dates.'
+      : 'Complete the phase amounts and due dates before sending this contract.'] : []),
     ...off.map((id) => `{{block ${id}}} shows nothing: no feature that's on offers the source ${id}.`),
     ...blanks(template, { ...sources, ...fields }).filter((w) => !off.some((id) => w.startsWith(`{{${id}.`))),
     ...dropped,

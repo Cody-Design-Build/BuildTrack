@@ -85,7 +85,7 @@ function layoutsSection(files: string[]): string {
   const layouts = files.filter((f) => f.startsWith(KIT.packageLayouts) && f.endsWith('.json'));
   return `## Package layouts
 
-A **package layout** sends a document with pages around it as one PDF: a cover letter, the proposal, the construction agreement. Download PDF on a document's page offers one entry per layout for its kind (\`Proposal + contract\`), under \`Proposal only\`. The PDF numbers its pages through, "Page 3 of 9" at the bottom right of each, unless the layout says not to.
+A **package layout** sends a document with pages around it as one PDF: a cover letter, the proposal, the Home Improvement Contract. Download PDF on a document's page offers one entry per layout for its kind (\`Proposal + contract\`), under \`Proposal only\`. The PDF numbers its pages through, "Page 3 of 9" at the bottom right of each, unless the layout says not to.
 
 | Path | What it is |
 |---|---|

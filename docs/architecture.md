@@ -60,3 +60,9 @@ For changes that cross boundaries, answer the relevant questions in the change d
 - Can a clean workspace start without sample data or installation-specific files?
 
 Apply these checks incrementally. Prove the foundation with a real second business domain before committing to a standalone platform or a universal schema.
+
+## Settings and Agent
+
+Register every Settings section with a stable ID and label. The shared Settings route supplies that resolved section to Agent, including plugin pages. For a nested editor, call `useSettingsDetail` with its label, stable target ID, source version and unsaved state. Supply text only for content intended to accompany the member’s message. Exclude credentials, raw URLs, tokens and unrelated records. Clear the target on close and test navigation to another section.
+
+Give editable controls accessible names and keep writes behind the same role checks, validation and confirmations as manual edits. Use authorized workspace tools for persistent changes and reviewed page controls for browser state. Support both the pane and expanded workspace. Verify an approved change, a stale target, read-only access and a section switch. Run `node scripts/native-agent.mjs` and then `node scripts/settings-agent-test.mjs` in another terminal with Chromium installed. The local harness uses a scripted account and a simulated review transport.
