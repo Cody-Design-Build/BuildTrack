@@ -17,6 +17,12 @@ Contributors and coding agents should update public docs in the same change as t
 
 See [Gmail setup](docs/gmail.md) for an example.
 
+## Instructions for coding agents
+
+[AGENTS.md](AGENTS.md) contains the shared project rules. Claude Code imports the same file through CLAUDE.md. If your tool does not load repository instructions automatically, point it to AGENTS.md.
+
+Operators can put private deployment instructions in `~/.config/buildtrack/operator.md` on each development machine. This optional file applies to local worktrees for that user. Keep secrets in your credential store. Git only distributes the shared rules. After pulling changes, start a fresh agent session or reload its instructions.
+
 ## Engineering workflow
 
 Use a separate Git worktree and branch for each task. From the main checkout, run `git fetch origin` and `git worktree add -b <branch> ../BuildTrack-<task> origin/main`. Work and test there. Install with `npm ci` at the root and `npm ci --prefix agent` when working on the Agent. Keep unrelated edits out of the branch. Remove the worktree once the work is merged and the tree is clean.
