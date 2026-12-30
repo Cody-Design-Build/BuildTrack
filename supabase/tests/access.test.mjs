@@ -132,6 +132,10 @@ ok(isDeepStrictEqual(await access(OWN), [{ company_id: nc[0].id, user_id: OWN[0]
   const page=(generation,items,reset=false,complete=true)=>({op:'page',generation,reset,complete,binding:'a',cursor:'secret-'+generation,items});
   const file=(id,path)=>({type:'file',key:path.toLowerCase(),id,path,rev:'123',autoTags:['permit']});
   const deleted=key=>({type:'deleted',key});
+  ok((await files(search)).error,'No Files access before opt-in');
+  await db.query('insert into files_private.rollout values ($1,$2)',[cdb.id,BUILDER_OWNER[0]]);
+  ok((await files(search)).ready===false && (await files({op:'edit'})).error?.includes('Workspace access required'),'Pilot can only search');
+  await db.query('update files_private.rollout set pilot_user=null where company_id=$1',[cdb.id]);
   ok((await files(search)).ready===false,'No connected index on fresh workspace');
   ok((await as(...BUILDER_OWNER,"select public.sync_company_files($1,'{}')",[cdb.id])).error,'Even owners cannot submit Dropbox pages');
   ok((await as(...BUILDER_OWNER,"select * from files_private.sources")).error,'Provider cursors are private');

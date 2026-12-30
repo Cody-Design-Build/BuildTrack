@@ -2,6 +2,21 @@
 create schema files_private;
 revoke all on schema files_private from public, anon, authenticated, service_role;
 
+-- Operator opt-in. A missing row, including after a membership is removed, denies access.
+create table files_private.rollout (
+  company_id uuid primary key references public.companies on delete cascade,
+  pilot_user uuid,
+  foreign key (company_id,pilot_user) references public.company_members(company_id,user_id) on delete cascade
+);
+create function public.files_access(company uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select coalesce((select case when r.pilot_user is null then 'team' else 'pilot' end
+    from files_private.rollout r join public.workspace_access() a on a.company_id=r.company_id
+    where r.company_id=company and (r.pilot_user is null or r.pilot_user=a.user_id)), 'off')
+$$;
+revoke all on function public.files_access(uuid) from public,anon,service_role;
+grant execute on function public.files_access(uuid) to authenticated;
+
 create table files_private.sources (
   company_id uuid primary key references public.companies on delete cascade,
   binding text not null, checkpoint text, generation bigint not null default 0,
@@ -115,7 +130,8 @@ declare
   q text := lower(trim(coalesce(command->>'query','')));
   job text := nullif(command->>'job','');
 begin
-  if not exists(select from public.workspace_access() a where a.company_id=company) then
+  if public.files_access(company)='off' or
+     (public.files_access(company)='pilot' and command->>'op' is distinct from 'search') then
     raise exception 'Workspace access required' using errcode='42501';
   end if;
   select * into src from files_private.sources where company_id=company for share;
@@ -123,7 +139,7 @@ begin
     if command->>'op'='search' then return '{"ready":false,"files":[]}'::jsonb; end if;
     raise exception 'Index unavailable';
   end if;
-  can_rename:=src.allow_rename and exists(select from public.company_members m
+  can_rename:=public.files_access(company)='team' and src.allow_rename and exists(select from public.company_members m
     where m.company_id=company and m.user_id=auth.uid() and m.role in ('owner','admin'));
   if command->>'op' in ('edit','rename') then
     select * into row_data from files_private.items where company_id=company

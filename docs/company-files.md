@@ -2,7 +2,7 @@
 
 **Files → Company search** lets workspace members find Dropbox files by path, filename, tag or job. From **Job files**, select **Company search** to keep the current job filter. An open search checks for updates once a minute while visible. Select a filename to open Dropbox with your own browser account. **Organize** edits BuildTrack tags and record links. Dropbox permissions, names and contents stay unchanged when you edit those details.
 
-**Who can see the index?** Everyone with enabled workspace access in that company can see all indexed names, paths, revisions, tags and links. Opening content still requires Dropbox access. The index does not reproduce per-person Dropbox folder permissions. Choose a folder whose entire tree is suitable for all workspace users. Exclude private, payroll and restricted subfolders by choosing a narrower root. Rules classify files, they do not restrict visibility.
+**Who can see the index?** After [operator opt-in](files.md#enable-files), only the selected pilot member or, in team mode, everyone with enabled workspace access in that company can see all indexed names, paths, revisions, tags and links. Opening content still requires Dropbox access. The index does not reproduce per-person Dropbox folder permissions. Choose a folder whose entire tree is suitable for all workspace users. Exclude private, payroll and restricted subfolders by choosing a narrower root. Rules classify files, they do not restrict visibility.
 
 ## How files move between systems
 
@@ -46,7 +46,7 @@ The index is optional and starts off. It uses the company's authorization indepe
 
    Rule folders are relative to the indexed folder. Whole folder names match without regard to case. The most specific matching job wins and tags accumulate from matching parent folders. Unmatched files are still indexed. Use job IDs from BuildTrack. A rule change triggers a rescan. Source paths are Dropbox paths, independent of local mount paths.
 
-4. Build with `node scripts/build-file-publisher.mjs`. Set `worker=node_modules/.cache/buildtrack/publish-files.mjs` in the same shell. Run `node "$worker" --index`. This reads Dropbox and writes metadata to the configured database. It never uploads or renames. Build the web client with `VITE_COMPANY_FILES=1` and deploy the matching Agent tools. That flag only controls the tab. Backend authorization and index activation control access.
+4. Build with `node scripts/build-file-publisher.mjs`. Set `worker=node_modules/.cache/buildtrack/publish-files.mjs` in the same shell. Run `node "$worker" --index`. This reads Dropbox and writes metadata to the configured database. It never uploads or renames. Build the web client with `VITE_COMPANY_FILES=1` and deploy the matching Agent tools. That flag controls the tab in team mode. A pilot automatically sees the tab. Backend authorization and index activation control access.
 5. For read-only synchronization, use the [service](examples/buildtrack-filing.service) with **--index** in place of **--publish**, and the [timer](examples/buildtrack-filing.timer). For outgoing copies and optional approved renames use **--publish** after reviewing the routes with **--plan**. The plan covers outgoing document copies only. Use one scheduler. Linux VPS setup uses systemd. On a Mac mini use launchd with absolute paths and a five-minute interval. The Mac path and live Dropbox changes remain untested.
 
 ## Verify and recover

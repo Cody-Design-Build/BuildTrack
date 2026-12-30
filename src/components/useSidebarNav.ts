@@ -1,5 +1,6 @@
 // Live reactive hook binding per-user sidebar preferences (src/sidebarNav.ts) to React components.
 import { useMemo, useSyncExternalStore } from 'react';
+import { useFilesAccess } from '../useFilesAccess';
 import { useStore } from '../store';
 import { meOf } from '../model';
 import { usePlugins } from '../plugins/registry';
@@ -56,9 +57,10 @@ export function useCurrentUserId(): string {
 
 export function useAvailableSidebarItems(): PluginNavItem[] {
   const plugins = usePlugins();
+  const access = useFilesAccess();
   return useMemo(
-    () => plugins.flatMap((p) => p.nav ?? []).sort((a, b) => a.order - b.order),
-    [plugins],
+    () => plugins.flatMap((p) => p.nav ?? []).filter(item => item.to !== '/files' || access === 'team' || access === 'pilot').sort((a, b) => a.order - b.order),
+    [plugins, access],
   );
 }
 

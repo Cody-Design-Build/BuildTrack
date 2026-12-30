@@ -134,6 +134,8 @@ export async function syncIndex(
     }
     const items = page.entries.flatMap((entry): Record<string, unknown>[] => {
       const key = entry.path_lower;
+      // Recursive Dropbox listings can repeat the selected folder itself.
+      if (entry[".tag"] === "folder" && key === folder.path_lower) return [];
       if (!key.startsWith(folder.path_lower + '/')) throw Error('Entry outside indexed root');
       if (entry['.tag'] === 'folder') return [];
       if (entry['.tag'] === 'deleted') return [{ type: 'deleted', key }];

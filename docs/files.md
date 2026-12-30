@@ -1,5 +1,20 @@
 # Files and Dropbox
 
+## Enable Files
+
+The offline demo includes Files. On a shared installation, apply the [company files migration](../supabase/migrations/20261230120000_company_files.sql). Files starts hidden. As the database operator, substitute the workspace and member UUIDs from `public.company_members` and run the following once in a private SQL session.
+
+```sql
+insert into files_private.rollout (company_id, pilot_user)
+values ('<company-uuid>', '<member-uuid>');
+```
+
+The selected member needs workspace access and Documents enabled. Reload and open **Files** in the sidebar. The pilot includes read-only Library, Company search and the hosted team browser when configured. Check that a different member has no Files entry and that opening `/files` returns them to Documents. The pilot hides personal browsing, uploads, organization and write tools. Existing company attachments retain their normal sharing rules. This setting does not stop a separate publishing worker. Run only `--index` during a read-only trial.
+
+To disable Files, delete the rollout row for that company. For a full rollout, review the indexed folder and permissions first. Set `pilot_user` to SQL `null` on that row to grant all workspace members access including editing. Reload after changes. Removing a pilot membership removes its rollout row. The index checks access on every request.
+
+## Using the full library
+
 For shared folders, [set up Company search](company-files.md) to index Dropbox changes and manage tags, job links and approved renames. The optional index requires its own migration. The library below works independently.
 
 Open **Files** in the main menu, or **Job files** from a job’s Documents page. The library belongs to the workspace. Use **Upload file** for a nonempty file up to 25 MiB. Uploading with a job selected links the file to that job. Choose **Organize** to add comma-separated tags or link a job, company, packet or document. Search by name, tag or record and narrow the list by job or folder. You can remove manual links. The record that owns an attachment controls its original link.

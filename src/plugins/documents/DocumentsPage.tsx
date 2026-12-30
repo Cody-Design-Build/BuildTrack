@@ -1,3 +1,4 @@
+import { useFilesAccess } from '../../useFilesAccess';
 // Unified Documents hub (/documents) and Job → Documents tab:
 // 1. All (default): Proposals, Change Orders, Invoices, Bid Packages, Bills, and Packets in one
 //    searchable, filterable table with Flat and By job grouping.
@@ -616,11 +617,12 @@ export function DocumentsPage() {
 
 /** Job → Documents tab: Packets, Documents, and Signed & Attached files scoped to one job. */
 export function JobDocuments({ job }: { job: Job }) {
+  const access = useFilesAccess();
   const [addingPacket, setAddingPacket] = useState(false);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex justify-end gap-2">
-      <Button variant="outline" size="sm" asChild><Link to={'/files?job='+encodeURIComponent(job.id)}>Job files</Link></Button>
+      {(access === 'pilot' || access === 'team') && <Button variant="outline" size="sm" asChild><Link to={'/files?job='+encodeURIComponent(job.id)}>Job files</Link></Button>}
       <Button size="sm" onClick={() => setAddingPacket(true)}>
         <Plus className="size-4" /> New packet
       </Button>

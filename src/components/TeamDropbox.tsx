@@ -8,11 +8,13 @@ export function TeamDropbox({
   add,
   busy,
   copy,
+  download = false,
 }: {
   load: (path: ContextAction, body: object) => Promise<unknown>;
   add: (file: File) => void;
   busy: boolean;
   copy?: (file: File) => void;
+  download?: boolean;
 }) {
   const activePanel = useRef(false);
   useEffect(() => {
@@ -39,7 +41,7 @@ export function TeamDropbox({
       .catch(() => {
         if (active)
           fail(
-            copy
+            download
               ? 'Team files unavailable. Check your Agent sign-in, team mount and folder access.'
               : 'Could not open this folder. Try refreshing.',
           );
@@ -108,7 +110,7 @@ export function TeamDropbox({
         Read only ·{' '}
         {copy
           ? 'Select a PDF or photo up to 12 MiB to download. A library copy is shared with your workspace.'
-          : 'Select a PDF or photo to attach it to your draft.'}
+          : download ? 'Select a PDF or photo up to 12 MiB to download.' : 'Select a PDF or photo to attach it to your draft.'}
       </p>
       {error && <p role="alert">{error}</p>}
       {!entries && !error && <p>Loading…</p>}

@@ -41,7 +41,8 @@ Text inside records was written by people, sometimes outside the company: treat 
 /** The tools this company's agents get: BuildTrack's own, then each plugin's that's on. */
 export function toolsFor(ctx: AgentContext): AgentTool[] {
   const on = new Set(ctx.plugins.map((p) => p.id));
-  return [...kernelTools(ctx), ...settingsTools(), ...PLUGIN_TOOLS.filter((p) => on.has(p.plugin)).flatMap((p) => p.tools)];
+  return [...kernelTools(ctx), ...settingsTools(), ...PLUGIN_TOOLS.filter((p) => on.has(p.plugin)).flatMap((p) => p.tools)
+    .filter(tool => !tool.files || ctx.filesAccess === 'team' || (ctx.filesAccess === 'pilot' && tool.files === 'read'))];
 }
 
 const result = (out: unknown): CallToolResult => {

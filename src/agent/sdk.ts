@@ -21,6 +21,7 @@ export interface PdfRequest {
 }
 
 export interface AgentContext<D extends Db = Db> {
+  filesAccess?: 'pilot' | 'team' | 'off';
   /** The company's data, as it was when the request came in. */
   db: D;
   /** The plugins that are on for this company. */
@@ -61,6 +62,7 @@ export interface PdfReply {
 }
 
 export interface AgentTool<S extends z.ZodObject = z.ZodObject, D extends Db = Db> {
+  files?: 'read' | 'write';
   /** Letters, numbers and underscores, e.g. 'job_costs'. Unique across all plugins. */
   name: string;
   title: string;

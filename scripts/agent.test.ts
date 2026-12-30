@@ -35,7 +35,7 @@ import type { Activity } from '../src/data';
 import { FakeSupabase } from './fake-supabase';
 import { signedInAccount } from '../src/session';
 import { isOn } from '../src/plugins/registry';
-import { runTool } from '../src/agent/server';
+import { runTool, toolsFor as offeredTools } from '../src/agent/server';
 import { defineTool } from '../src/agent/sdk';
 import { z } from 'zod';
 import { todayYmd } from '../src/model';
@@ -63,6 +63,7 @@ type ConnectOptions = { user?: AgentContext['user']; ask?: AskPdf; modern?: bool
 
 const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
+  if (fn === 'files_access') return 'off';
   (store.rpcs ??= []).push({ fn, args });
   if (fn === 'crew') return emptyCrew();
   const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
@@ -1511,6 +1512,10 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
     save: async () => {}, rpc: async <T,>() => null as T, history: async () => [],
     pdf: async () => { throw new Error('no pdf'); }, templates: async () => { throw new Error('no templates'); },
   });
+  const files = (filesAccess: AgentContext['filesAccess']) =>
+    offeredTools({...ctxFor(USER, []), filesAccess}).filter(t => t.files).map(t => t.name).sort().join();
+  check(!files(undefined) && !files('off'), 'Files tools require explicit access');
+  check(files('pilot') === 'find_files,search_company_files' && files('team').includes('organize_file'), 'Pilot tools are read only');
   // a tool that reads the shared rules' answers after waiting, while the other request runs
   const probe = defineTool({
     name: 'probe', title: 'Probe', description: '', input: z.object({ wait: z.number() }),

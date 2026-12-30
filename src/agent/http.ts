@@ -50,10 +50,14 @@ const unauthorized = (request: Request, error: string, description: string) =>
  */
 export async function agentContext(sb: SupabaseClient, company: { id: string; name: string }, user: AgentContext['user'], ask?: AskPdf): Promise<AgentContext> {
   const loaded = await loadCompany(sb, company.id);
+  const access = await sb.rpc('files_access', { company: company.id }).then(
+    ({ data, error }) => error ? null : data, () => null,
+  );
   const { db, plugins, sorts } = loaded;
   let stored = loaded.stored; // what the database holds
   const callPdf = ask ?? noPdf;
   return {
+    filesAccess: access === 'pilot' || access === 'team' ? access : 'off',
     db,
     plugins,
     company,

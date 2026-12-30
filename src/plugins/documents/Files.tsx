@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useFilesAccess } from '../../useFilesAccess';
+import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import { FileText, Folder, FolderOpen, ChevronRight, ExternalLink, Tags, Cloud } from 'lucide-react';
 import { PageHeader, Modal } from '../../components/Layout';
 import { getFile, putFile, MAX_FILE_BYTES, MISSING_FILE } from '../../files';
@@ -218,10 +219,12 @@ async function companyCommand(command: Record<string, unknown>) {
   return data;
 }
 function IndexedFiles({
+  pilot,
   choices,
   job,
   setJob,
 }: {
+  pilot: boolean;
   choices: Target[];
   job: string;
   setJob: (id: string) => void;
@@ -402,10 +405,10 @@ function IndexedFiles({
                       ))}
                     </div>
                   </div>
-                  <button className="btn btn-sm" aria-label={'Organize ' + name} onClick={() => edit(f)}>
+                  {!pilot && <button className="btn btn-sm" aria-label={'Organize ' + name} onClick={() => edit(f)}>
                     <Tags size={16} />
                     <span className="hidden sm:inline">Organize</span>
-                  </button>
+                  </button>}
                 </div>
               );
             })}
@@ -580,6 +583,13 @@ function Editor({
   );
 }
 export default function Files() {
+  const access = useFilesAccess();
+  if (!access) return <p role="status">Checking Files access…</p>;
+  if (access === 'off') return <Navigate replace to="/documents" />;
+  return <Library pilot={access === 'pilot'} />;
+}
+
+function Library({pilot}: {pilot: boolean}) {
   const { db, update } = useStoreOf<DocumentsDb>(),
     plugins = usePlugins();
   const [params, setParams] = useSearchParams();
@@ -589,9 +599,9 @@ export default function Files() {
   const choices = useMemo(() => targets(db, documentRefs(db, documentKinds(plugins))), [db, plugins]);
   const rows = useMemo(() => library(db, fileUses(db), choices), [db, choices]);
   const job = params.get('job') || '',
-    indexed = !!cloud && import.meta.env.VITE_COMPANY_FILES === '1' && params.get('source') === 'index',
+    indexed = !!cloud && (pilot || import.meta.env.VITE_COMPANY_FILES === '1') && params.get('source') === 'index',
     team = hostedAgent && params.get('source') === 'team',
-    personal = cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
+    personal = !pilot && cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
   const [uploading, setUploading] = useState(false);
   async function upload(file: File) {
     if (!file.size || file.size > MAX_FILE_BYTES) return window.alert('Choose a nonempty file up to 25 MiB.');
@@ -642,7 +652,7 @@ export default function Files() {
         title="Files"
         actions={
           <>
-            <label className="btn btn-primary cursor-pointer">
+            {!pilot && <label className="btn btn-primary cursor-pointer">
               {uploading ? 'Uploading…' : indexed || personal || team ? 'Upload to library' : 'Upload file'}
               <input
                 className="sr-only"
@@ -654,7 +664,7 @@ export default function Files() {
                   if (file) void upload(file);
                 }}
               />
-            </label>
+            </label>}
             <Link className="btn" to="/documents">
               Documents
             </Link>
@@ -668,7 +678,7 @@ export default function Files() {
         >
           Library
         </button>
-        {cloud && import.meta.env.VITE_COMPANY_FILES === '1' && (
+        {cloud && (pilot || import.meta.env.VITE_COMPANY_FILES === '1') && (
           <button
             className={'j-tab ' + (indexed ? 'active' : '')}
             onClick={() => setParams({ source: 'index', ...(job ? { job } : {}) })}
@@ -681,7 +691,7 @@ export default function Files() {
             Team Dropbox
           </button>
         )}
-        {cloud && import.meta.env.VITE_CONNECTIONS === '1' && (
+        {!pilot && cloud && import.meta.env.VITE_CONNECTIONS === '1' && (
           <button
             className={'j-tab ' + (personal ? 'active' : '')}
             onClick={() => setParams({ source: 'dropbox' })}
@@ -693,6 +703,7 @@ export default function Files() {
       <div className="detail space-y-4">
         {indexed ? (
           <IndexedFiles
+            pilot={pilot}
             key={currentCompany()}
             choices={choices}
             job={job}
@@ -701,10 +712,11 @@ export default function Files() {
         ) : team ? (
           <div data-agent-ui>
             <TeamDropbox
+              download
               busy={uploading}
               load={teamRead}
               add={(file) => saveDownload(file, file.name)}
-              copy={(file) => {
+              copy={pilot ? undefined : (file) => {
                 if (
                   window.confirm('Save a separate copy of ' + file.name + ' for everyone in this workspace?')
                 )
@@ -790,14 +802,14 @@ export default function Files() {
                       ))}
                     </div>
                   </div>
-                  <button
+                  {!pilot && <button
                     className="btn btn-sm"
                     onClick={() => edit(row)}
                     aria-label={'Organize ' + row.name}
                   >
                     <Tags size={16} />
                     <span className="hidden sm:inline">Organize</span>
-                  </button>
+                  </button>}
                 </div>
               ))}
             </div>

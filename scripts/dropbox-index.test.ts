@@ -51,7 +51,7 @@ const request: typeof fetch = async (input, init) => {
   if (path.endsWith('list_folder')) {
     assert.equal(body.path, 'id:folder');
     assert.equal(body.recursive, true);
-    return Response.json({ entries: [folderChild, first], cursor: 'first', has_more: true });
+    return Response.json({ entries: [folder, folderChild, first], cursor: 'first', has_more: true });
   }
   assert.ok(path.endsWith('/continue'));
   if (mode === 'expired' && body.cursor === 'next')
