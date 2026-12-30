@@ -143,6 +143,7 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
   let allowed = true;
   let checks = 0;
   const runtime = await openRuntime(dir, true, {
+    connected: async () => "{}",
     skills: [
       {
         id: "humanizer",
@@ -176,7 +177,8 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
     }
     throw Error("No tool reply");
   }
-  assert.equal(await ask("List available skills"), "Natural writing");
+  assert.equal(await ask("List available skills"), "Natural writing, Crew scheduling and hours");
+  assert.equal(await ask("Load skill buildtrack-crew"), "Loaded buildtrack-crew");
   assert.equal(await ask("Load skill humanizer"), "Loaded humanizer");
   assert.equal(await ask("Load skill other"), "Unavailable");
   assert.equal(await ask("Load skill ../humanizer"), "Unavailable");
@@ -194,6 +196,7 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
     "Unavailable",
   );
   assert.equal(await ask("Load skill humanizer"), "Unavailable");
+  assert.equal(await ask("Load skill buildtrack-crew"), "Unavailable");
   assert.equal(await ask("List available skills"), "Unavailable");
   assert.ok(checks >= 4);
   assert.doesNotMatch(

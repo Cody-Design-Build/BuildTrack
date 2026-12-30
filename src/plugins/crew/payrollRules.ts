@@ -129,3 +129,24 @@ export function dayStatus(state: Pick<CrewState, 'entries' | 'payments' | 'batch
   }
   return !paid ? 'Unpaid' : paid === worked ? 'Paid' : 'Partially paid';
 }
+
+export function payrollLines(
+  state: CrewState,
+  pending: Entry[],
+  premiums: Record<string, Premium>,
+  nameOf: (id: string) => string,
+) {
+  return pending.map((entry) => {
+    const { id, personId } = entry;
+    const premium = premiums[id] ?? { overtime: 0, double: 0 };
+    const cents = state.snapshots[id];
+    const employeeId = state.mappings[personId];
+    const parts = allocate(entry, { worker: entry.worker || nameOf(personId), cents, employeeId }, premium);
+    let issue = '';
+    if (entry.status !== 'approved') issue = 'Needs approval';
+    else if (!cents || rateOn(state.rates, entry) !== cents) issue = 'Check rate and reapprove';
+    else if (!employeeId) issue = 'Link Gusto employee';
+    else if (!parts.length) issue = 'Check premium minutes';
+    return { entry, issue, premium, parts: issue ? [] : parts };
+  });
+}

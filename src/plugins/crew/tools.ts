@@ -1,3 +1,4 @@
+import { chatTools } from './chatTools';
 import { submitReport, pacificDay } from './report';
 import { z } from 'zod';
 import { defineTool, type PluginTools } from '../../agent/sdk';
@@ -31,6 +32,7 @@ const command = z.discriminatedUnion('type', [
 export default {
   plugin: base.id,
   tools: [
+    ...chatTools,
     defineTool({
       name: 'report_crew_hours',
       title: 'Submit worked hours for review',
@@ -40,10 +42,7 @@ export default {
       input: z.object({
         revision: z.int().nonnegative(),
         source: z.string().default('Crew report'),
-        rows: z
-          .array(shift.pick({ personId: true, day: true, jobId: true, site: true, minutes: true }))
-          .min(1)
-          .max(500),
+        rows: z.array(shift).min(1).max(500),
       }),
       async run(ctx, { revision, source, rows }) {
         const before = crewState.parse(await ctx.rpc('crew', { command: { type: 'read' } }));

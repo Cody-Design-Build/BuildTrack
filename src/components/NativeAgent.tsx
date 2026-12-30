@@ -81,6 +81,12 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const [revision, refresh] = useState(0);
   const sessions = snapshot?.sessions ?? [];
   const current = sessions.find(s => s.id === selected);
+  const runningSession = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (current && runningSession.current === current.id && !current.running)
+      window.dispatchEvent(new Event('buildtrack:agent-finished'));
+    runningSession.current = current?.running ? current.id : undefined;
+  }, [current?.id, current?.running]);
   const storageKey=hostedAgent&&account&&snapshot?'bt-agent:'+account.key+':'+snapshot.workspaceId:null;
   const [reconnecting,setReconnecting]=useState(false);
   const [permissions,setPermissions]=useState<Record<string,string>>({});

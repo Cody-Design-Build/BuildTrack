@@ -7,7 +7,7 @@ import { downloadCsv } from '../../lib/downloads';
 import { addDays, fmtDate, money, plural } from '../../model';
 import { hoursLabel, isReport } from './boardRules';
 import {
-  allocate,
+  payrollLines,
   dayStatus,
   gross,
   paidFor,
@@ -215,19 +215,7 @@ function Prepare({
       !all.some((line) => line.assignmentId === e.id),
   );
   const employees = Array.from(new Set(pending.map((e) => e.personId)));
-  const lines = pending.map((entry) => {
-    const { id, personId } = entry;
-    const premium = premiums[id] ?? { overtime: 0, double: 0 };
-    const cents = state.snapshots[id];
-    const employeeId = state.mappings[personId];
-    const parts = allocate(entry, { worker: entry.worker || workerName(db, personId), cents, employeeId }, premium);
-    let issue = '';
-    if (entry.status !== 'approved') issue = 'Needs approval';
-    else if (!cents || rateOn(state.rates, entry) !== cents) issue = 'Check rate and reapprove';
-    else if (!employeeId) issue = 'Link Gusto employee';
-    else if (!parts.length) issue = 'Check premium minutes';
-    return { entry, issue, premium, parts: issue ? [] : parts };
-  });
+  const lines = payrollLines(state, pending, premiums, id => workerName(db, id));
   const allocations = lines.flatMap((l) => l.parts);
   const issues = lines.filter((l) => l.issue).length;
   const minutes = (entries: Entry[]) => entries.reduce((n, e) => n + e.minutes, 0);

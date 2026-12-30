@@ -6,6 +6,20 @@ In Ask Agent, type “Mark Avery Reed and Jordan Lee as employees.” The hosted
 
 Ask Agent receives the visible Crew context, excluding private pay, access settings and notes. The daily page shares saved reports only.
 
+## Manage Crew in chat
+
+Open **Ask Agent** in the signed-in app with Crew and the [hosted Agent](agents.md) enabled. The Agent loads **Crew scheduling and hours** when needed. Deploy the app and Agent worker together. No extra connector or migration is required. The same job scope, approval permissions and payroll locks apply in chat. Crew records require an active app session.
+
+Try a read first. Ask “Which scheduled shifts are missing reports this week?” Compare the names and dates with **Board → Both**. Then try requests like these with your own employees and jobs.
+
+- “Copy last week’s schedule into empty days next week.”
+- “Report six hours for Alex Chen at Oak Street yesterday and two at the shop.”
+- “Correct Alex’s shop report to one hour because the crew left early.”
+- “Delete the duplicate Oak Street report for Tuesday and keep the schedule.”
+- “Show the payroll blockers for last week.” Payroll staff can also prepare worksheets, review rates and mappings, and reconcile documented payments. Owners can manage location grants.
+
+Check requested changes in the review card. If several shifts match, specify the date, employee and site. After a connection failure, check **Review** for a draft before resubmitting. Refresh Crew if the screen is stale. If a tool is unavailable, check the active company, Crew permissions and worker version.
+
 ## Set up access
 
 Owners can open **Crew → Settings**. Select a signed-in company member. Project managers schedule and submit hours for selected jobs. Grant non-job access separately for the shop or other sites. Time reviewers can also approve or return hours. Both roles see a lock on frozen time. Payroll staff and owners see all jobs, rates, worksheets and payments. Only owners grant access. Company admins need an explicit grant.
