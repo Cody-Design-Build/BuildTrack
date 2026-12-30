@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { PdfSheets } from '../../components/PdfSheets';
+import { currentCompany } from '../../cloud';
+import { PdfSheets, preparePdfEngine } from '../../components/PdfSheets';
 import type { PdfAsk } from '../../documents/pdf-client';
 import { getFile } from '../../files';
 import { workspacePdf } from './DownloadPdf';
@@ -32,28 +33,36 @@ export async function reviewPdf(source: PdfAsk | string, db: DocumentsDb) {
 }
 
 export function PdfPreview({ source, db }: { source: PdfAsk | string; db: DocumentsDb }) {
+  // Never carry a previous copy across companies, documents or recipients.
+  const identity = typeof source === 'string' ? source : [source.document, source.to];
+  return <Preview key={JSON.stringify([currentCompany(), identity])} source={source} db={db} />;
+}
+
+function Preview({ source, db }: { source: PdfAsk | string; db: DocumentsDb }) {
   const key = JSON.stringify(source);
+  const revision = typeof source === 'string' ? null : db;
   const [attempt, retry] = useState(0);
-  const [result, setResult] = useState<{ db: DocumentsDb; key: string; file: Blob; warnings?: string[] }>();
+  const [result, setResult] = useState<{ revision: DocumentsDb | null; key: string; file: Blob; warnings?: string[] }>();
   const [problem, setProblem] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setResult(undefined);
+    void preparePdfEngine().catch(() => {}); // PdfSheets retries and reports failures.
     setProblem('');
     const timer = setTimeout(async () => {
       try {
         const { file, warnings } = await load(source, db, signal);
-        if (!signal.aborted) setResult({ db, key, file, warnings });
+        if (!signal.aborted) setResult({ revision, key, file, warnings });
       } catch (e) {
         if (!signal.aborted) setProblem(e instanceof Error ? e.message : 'PDF unavailable.');
       }
-    }, 300);
+    }, result ? 300 : 0);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [key, db, attempt]); // The key captures the complete request, including recipient and parts.
+  }, [key, revision, attempt]); // The key captures the complete request, including recipient and parts.
   if (problem) return <p role="alert">{problem} <button className="btn" onClick={() => retry(n => n + 1)}>Retry preview</button></p>;
-  if (!result || result.db !== db || result.key !== key) return <p role="status">Preparing PDF preview…</p>;
+  if (!result) return <p role="status">Preparing PDF preview…</p>;
   return <>
+    {(result.revision !== revision || result.key !== key) && <p role="status">Updating PDF preview…</p>}
     {result.warnings?.map((warning, i) => <p key={i} role="alert">{warning}</p>)}
     <PdfSheets file={result.file} />
   </>;

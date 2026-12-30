@@ -38,6 +38,11 @@ try {
   assert.equal(await readFile(await (await standalone).path(), 'base64'), pdf);
   assert.deepEqual(JSON.parse(requests.at(-1)), { document: { kind: 'proposal', id: 'bud-j2' } });
   assert.ok(await p.getByRole('checkbox', { name: 'Cover letter', exact: true }).isChecked());
+  const refresh = p.waitForRequest('**/api/pdf');
+  await p.getByRole('checkbox', { name: 'Cover letter', exact: true }).click();
+  await refresh;
+  assert.ok(await sheet.count(), 'Keep the rendered sheet during refresh');
+  await p.locator('[aria-label="Preview"] canvas[aria-label="Page 1 of 1"][data-ready]').waitFor();
   await p.route('**/api/pdf', route => {
     const ask = route.request().postDataJSON();
     return ask.parts && ask.document.id === 'bud-j12'
