@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate } from 'react-router-dom';
+import { FolderOpen } from 'lucide-react';
 import { FileText } from 'lucide-react';
 import { definePlugin } from '../sdk';
 import base from './base';
@@ -18,13 +18,14 @@ const AttachedFilesLedger = lazy(() => import('./DocumentsPage').then((m) => ({ 
 const PackagePage = lazy(() => import('./PackagePage'));
 const loading = <p className="px-6 text-sm text-muted-foreground" role="status">Loading…</p>;
 
-const LegacyFilesRedirect = () => <Navigate to="/documents?view=attached" replace />;
+const Files = lazy(() => import('./Files'));
 
 export default definePlugin({
   ...base,
+  nav: [{ to: '/files', label: 'Files', icon: FolderOpen, group: 'operations', order: 55 }],
   routes: [
     { path: '/documents', component: () => <Suspense fallback={loading}><DocumentsPage /></Suspense> },
-    { path: '/files', component: LegacyFilesRedirect },
+    { path: '/files', component: () => <Suspense fallback={loading}><Files /></Suspense> },
     { path: '/packages/:id', component: () => <Suspense fallback={loading}><PackagePage /></Suspense> },
   ],
   jobTabs: [

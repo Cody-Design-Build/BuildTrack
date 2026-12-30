@@ -52,6 +52,7 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 ```json
 {
   "companies": {"truss": "TRUSS_COMPANY_UID", "gusto": "GUSTO_COMPANY_UUID"},
+  "dropbox": {"client_id": "DROPBOX_APP_KEY", "client_secret": "DROPBOX_APP_SECRET"},
   "gmail": {"client_id": "GOOGLE_WEB_CLIENT_ID", "client_secret": "GOOGLE_WEB_CLIENT_SECRET"},
   "gusto": {
     "client_id": "GUSTO_CLIENT_ID", "client_secret": "GUSTO_CLIENT_SECRET",
@@ -60,6 +61,7 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 }
 ```
 
+- [Personal Dropbox](../docs/files.md#optional-dropbox-setup) supports folder listings and file metadata only.
 - Gmail uses a Google web OAuth client and the Gmail API. Enable the API, configure the consent audience, and register the exact HTTPS origin plus /api/connections/gmail/callback. Request gmail.readonly only. The harness offers gmail_search and gmail_read through personal MCP. Search returns IDs and pagination. Read returns headers and up to 24,000 characters of plain text, falling back to snippets. The partial flag marks incomplete results. Attachments, drafts and sends are unavailable.
 - Gusto requires a confidential client supporting client_secret_post and PKCE. Register the HTTPS origin plus /api/connections/gusto/callback. Only mapped owners and admins with a matching company and administrator identity may connect. Request companies:read and pay_schedules:read. Settings reads pay schedules via /api/connections/gusto in isolation. Never add this route to the normal agent tool catalog. The private owner gateway remains separate.
 - Test with two workspace users before rollout. Grant one user access, connect and verify the account, run a read, then check that the second user cannot discover those tools. Verify pause, resume, admin denial and disconnect. Confirm Gusto schedules only appear in Settings and reviewed tool fingerprints match the upstream schemas. Keep callback query strings and OAuth tokens out of proxy logs.

@@ -15,6 +15,7 @@ import {
   whyNotFromLayout, whyNotMovePart, whyNotNewPackage, whyNotRemovePart, whyNotSend, type PackageContext,
 } from './packages';
 import base from './base';
+import { annotate, library, targets } from './library';
 import type { DocPackage, DocumentsDb, PackageSent } from './types';
 
 const defineTool = toolsFor<DocumentsDb>();
@@ -68,7 +69,40 @@ function statusChanges(db: DocumentsDb, pctx: PackageContext, pkg: DocPackage) {
   });
 }
 
+function filesFor(ctx: AgentContext<DocumentsDb>) {
+  const {kinds,files} = pctxOf(ctx);
+  const choices = targets(ctx.db, documentRefs(ctx.db, kinds));
+  return { choices, rows: library(ctx.db, files, choices) };
+}
+
 const tools = [
+  defineTool({
+    name: 'find_files',
+    title: 'Find workspace files',
+    description: 'Find issued and signed copies, uploads and linked references by name, folder, tag or record. No access to personal storage. Follow nextOffset.',
+    input: z.object({ query: z.string().default(''), jobId: z.string().optional(), offset: z.number().int().nonnegative().default(0) }),
+    run: (ctx, {query, jobId, offset}) => {
+      const matches = filesFor(ctx).rows.filter(r => (!jobId || r.records.some(t => t.jobId === jobId)) &&
+        [r.name, ...r.folders, ...r.tags, ...r.records.map(t => t.label)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+      return { files: matches.slice(offset, offset+30).map(({file, upload, ...row}) => ({...row, uploaded:file?.uploaded, size:file?.size})),
+        nextOffset: offset+30<matches.length?offset+30:null };
+    },
+  }),
+  defineTool({
+    name: 'organize_file',
+    title: 'Add workspace file tags and links',
+    description: 'Add tags and record links to a file found by find_files. Links use collection:id for jobs, documents, companies or packets. Does not move or share file contents.',
+    writes: true,
+    input: z.object({ fileId:z.string(), tags:z.array(z.string()).max(30).default([]), links:z.array(z.string()).max(100).default([]) }),
+    run: async (ctx, args) => {
+      const {rows,choices}=filesFor(ctx);
+      const row=rows.find(r=>r.id===args.fileId);
+      if(!row)throw Error('File unavailable');
+      const next=annotate(ctx.db,row,[...row.tags,...args.tags],[...row.links,...args.links],choices);
+      await ctx.save(next,{description:'Organize file'});
+      return {id:row.id, tags:next.libraryFiles?.find(m=>m.id===row.id)?.tags??[], links:next.libraryFiles?.find(m=>m.id===row.id)?.links??[]};
+    },
+  }),
   defineTool({
     name: 'list_layouts',
     title: 'List package layouts',

@@ -9,9 +9,10 @@
 //   → { showing, version, pages, shown, images: [{ page, url, width, height, bytes }], warnings }
 //
 // Drawn exactly as a PDF is (./guard.ts: JavaScript off, offline, every request but data: refused),
-// then each page rasterised (./png.ts) and stored like PDFs, as <company>/preview-<sha256>, with a
+// then each page rasterised (./png.ts) and stored like PDFs, as <company>/preview-tmp/<time>-<sha256>, with a
 // link signed for 10 minutes. It changes no data. A version with a problem that stops is refused
 // rather than drawn as Standard, so a preview never shows something other than what was asked.
+import { collectPreviews, previewFolder } from './preview-storage';
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Db } from '../../data';
@@ -117,9 +118,10 @@ export async function preview(s: Signed, l: Loaded, asked: Record<string, unknow
   const { browser: b } = await browser();
   const { pages, images } = await pageImages(await renderPdf(b, page.html), MAX_PREVIEW_PAGES);
   const files = s.sb.storage.from('files');
+  await collectPreviews(files, s.company.id).catch(() => undefined);
   const out = [];
   for (const [i, img] of images.entries()) {
-    const path = `${s.company.id}/preview-${createHash('sha256').update(img.png).digest('hex')}`;
+    const path = `${previewFolder(s.company.id)}/${Date.now()}-${createHash('sha256').update(img.png).digest('hex')}`;
     const up = await files.upload(path, img.png, { contentType: 'image/png', upsert: true });
     if (up.error) throw new Error(`The preview couldn't be stored: ${up.error.message}`);
     const signed = await files.createSignedUrl(path, LINK_SECONDS);

@@ -20,6 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 import gmail
+import dropbox_files
 import gusto
 import inventory
 from paths import PERSONAL_DIR
@@ -27,6 +28,12 @@ from paths import PERSONAL_DIR
 HOME = PERSONAL_DIR
 BASE = "/api/connections"
 APPS = {
+    "dropbox": dict(
+        name="Dropbox",
+        authorize="https://www.dropbox.com/oauth2/authorize",
+        token="https://api.dropboxapi.com/oauth2/token",
+        scope=dropbox_files.SCOPE,
+    ),
     "gmail": dict(
         name="Gmail",
         authorize="https://accounts.google.com/o/oauth2/v2/auth",
@@ -221,6 +228,7 @@ def start(cfg, uid, key):
                 **(
                     dict(access_type="offline", prompt="consent select_account")
                     if key == "gmail"
+                    else dict(token_access_type="offline") if key == "dropbox"
                     else dict(resource=app["url"])
                 ),
             )
@@ -234,6 +242,9 @@ async def exchange(key, data, cfg):
     async with httpx.AsyncClient(trust_env=False, timeout=15) as client:
         r = await client.post(APPS[key]["token"], data=data)
         tokens = r.raise_for_status().json()
+        if key == "dropbox" and (data.get("grant_type") == "authorization_code" or "scope" in tokens):
+            if set(tokens.get("scope", "").split()) != set(dropbox_files.SCOPE.split()):
+                raise PermissionError
         if key == "gmail" and set(tokens.get("scope", "").split()) != {gmail.SCOPE}:
             raise PermissionError
         return dict(
@@ -299,7 +310,12 @@ async def finish(cfg, uid, allowed, body):
             ),
             cfg,
         )
-        if key == "gmail":
+        if key == "dropbox":
+            if not tokens["refresh"]:
+                raise PermissionError
+            async with httpx.AsyncClient(trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}) as http:
+                tokens["account_id"], tokens["account"], _ = await dropbox_files.profile(http)
+        elif key == "gmail":
             async with httpx.AsyncClient(
                 trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}
             ) as http:
@@ -324,6 +340,9 @@ async def settings(cfg, uid, allowed, body):
         key = body["id"]
         if key not in APPS or (key not in allowed and action != "disconnect"):
             raise PermissionError
+        if action == "browse" and key == "dropbox":
+            return await dropbox_files.read(await access_token(cfg, uid, key),
+                                            load(path(cfg, uid, key))["account_id"], body["args"])
         if action == "start":
             return dict(url=start(cfg, uid, key))
         if action in ("pause", "resume"):
@@ -389,8 +408,8 @@ def personal_server(cfg, uid, allowed, *, reads=False):
                 continue
             if load(path(cfg, uid, key)).get("paused"):
                 continue
-            if key == "gmail":
-                for tool in gmail.TOOLS:
+            if key in ("gmail", "dropbox"):
+                for tool in (gmail.TOOLS if key == "gmail" else dropbox_files.TOOLS):
                     routes[tool.name] = (key, tool.name)
                     output.append(tool)
                 continue
@@ -424,6 +443,10 @@ def personal_server(cfg, uid, allowed, *, reads=False):
     async def call(name, arguments):
         try:
             key, remote = routes[name]
+            if key == "dropbox":
+                result = await dropbox_files.read(await access_token(cfg, uid, key),
+                                                  load(path(cfg, uid, key))["account_id"], arguments)
+                return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
             if key == "gmail":
                 result = await gmail.read(
                     await access_token(cfg, uid, key),
@@ -451,6 +474,7 @@ async def handle(req, cfg):
     if req.method == "GET" and url in (
         BASE + "/callback",
         BASE + "/gmail/callback",
+        BASE + "/dropbox/callback",
         BASE + "/gusto/callback",
     ):
         provider = "truss" if url == BASE + "/callback" else url.split("/")[-2]
@@ -458,6 +482,7 @@ async def handle(req, cfg):
         issuer = {
             "truss": APPS["truss"]["issuer"],
             "gmail": "https://accounts.google.com",
+            "dropbox": "https://www.dropbox.com",
             "gusto": "https://mcp.api.gusto.com",
         }[provider]
         if q.get("iss", issuer) != issuer:

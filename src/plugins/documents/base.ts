@@ -59,8 +59,9 @@ export default definePluginBase<DocumentsDb>({
   description: "Download any document as a PDF, alone or as a package from a layout (Proposal + contract), put packages together from a job's documents, pages and files, and design how documents look: download the templates as a kit, upload your own design, preview it on your documents and activate it.",
   core: true,
   explorerRows: db => ({ packages: db.packages, packageParts: db.packageParts }),
-  collections: ['packages', 'packageParts'],
+  collections: ['packages', 'packageParts', 'libraryFiles'],
   collectionNotes: [
+    { key: 'libraryFiles', label: 'library files', what: 'Shared tags, file references and record links', after: 'packageParts' },
     { key: 'packages', label: 'packages', what: 'Packages being put together to send as one PDF: the job, the document it is about, who it goes to, the layout it started from and its status', after: 'bundleFiles' },
     { key: 'packageParts', label: 'package parts', what: 'The parts of each package, in order: a document of the job, a data page, a written or one-off page, or a file of the job', after: 'packages' },
   ],
@@ -75,6 +76,7 @@ export default definePluginBase<DocumentsDb>({
   },
   // a file in a package is the file a record of the job holds; keep this browser's copy while a package names it, and every sent package's snapshot, PDFs and executed copy
   filesInUse: (db) => [
+    ...(db.libraryFiles ?? []).flatMap(m => m.upload ? [m.upload.fileId] : []),
     ...db.packageParts.flatMap((p) => ('file' in p.part ? [p.part.file.fileId] : [])),
     ...db.packages.flatMap((p) => [
       ...(p.signedCopy ? [p.signedCopy.fileId] : []),

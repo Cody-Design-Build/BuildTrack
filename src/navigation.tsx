@@ -153,6 +153,7 @@ function labelForLocation(
   if (p === '/bids') return 'Bids';
   if (p.startsWith('/bids/')) return 'Bid package';
   if (p.startsWith('/packages/')) return 'Packet';
+  if (p === '/files') return 'Files';
   if (p === '/documents') {
     const view = sp.get('view');
     return view === 'packets' || view === 'packages' ? 'Documents · Packets' : view === 'attached' ? 'Documents · Signed & Attached' : 'Documents';

@@ -78,7 +78,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
             <div className="break-all text-sm">{item.account}</div>
             <div className="text-sm text-muted-foreground">
               {item.disabled ? 'Access removed' : item.paused ? 'Paused' : item.connected ? 'Connected' : 'Not connected'}
-              {' · '}{item.id === 'gmail' ? 'Search and read email' : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
+              {' · '}{item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? 'Search and read email' : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">

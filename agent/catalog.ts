@@ -15,6 +15,7 @@ export function source(root: string, relative: string, trim = true) {
   }
 }
 export function skillPath(id: string) {
+  if (id === "dropbox") return "skills/dropbox/HOSTED.md";
   if (id === "email-drafting") return "skills/humanizer/HOSTED.md";
   return (
     "skills/" +
@@ -25,6 +26,7 @@ export function skillPath(id: string) {
   );
 }
 const approved = [
+  ["dropbox", "Files", "Find workspace documents and browse authorized storage."],
   [
     "buildtrack-operations",
     "BuildTrack Operations",

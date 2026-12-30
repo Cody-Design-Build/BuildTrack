@@ -619,9 +619,12 @@ export function JobDocuments({ job }: { job: Job }) {
   const [addingPacket, setAddingPacket] = useState(false);
   return (
     <div className="flex flex-col gap-4">
-      <Button className="self-end" size="sm" onClick={() => setAddingPacket(true)}>
+      <div className="flex justify-end gap-2">
+      <Button variant="outline" size="sm" asChild><Link to={'/files?job='+encodeURIComponent(job.id)}>Job files</Link></Button>
+      <Button size="sm" onClick={() => setAddingPacket(true)}>
         <Plus className="size-4" /> New packet
       </Button>
+      </div>
       <AllDocumentsView job={job} />
       {addingPacket && <NewPackageDialog jobId={job.id} onClose={() => setAddingPacket(false)} />}
     </div>

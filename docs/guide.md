@@ -28,6 +28,7 @@ On phones, tap the bar showing your current area and view below the job name. Th
 | Schedule | Gantt and list views, plus crew assignments |
 | Tasks | Open and completed tasks |
 | Materials | Selections, orders and items at risk |
+| [Files](files.md) | Upload, tag and link workspace files or browse your own Dropbox |
 | Documents | All documents, packets and signed or attached files |
 
 To try it with sample data, open **Estimating → Proposals** and select a proposal. Estimating stays highlighted. Choose **Financials → Invoices** to see invoices for the same job, or **Job proposals** to return to its proposals. Older Billing bookmarks open the financial summary. Older budget bookmarks open Proposals.

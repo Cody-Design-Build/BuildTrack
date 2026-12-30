@@ -157,7 +157,7 @@ can read it. Data only one plugin needs is that plugin's alone:
   saved and synced like core's.
 
 The Schedule owns `scheduleEntries`, Tasks owns `tasks`, Bids owns `bidPackages` and `bids`, and
-Files owns `fileTags`, `fileTaggings`, `fileLinks` and `fileRefs`, and Documents owns `packages` and
+Documents owns `libraryFiles` (uploads, tags and manual record links), `packages` and
 `packageParts` (draft packages, changed only through its `packages.ts` rules; a file in a package
 is one a record of the job holds, read through fileUses/v1) this way. Job costing
 gets awarded bids as costs/v1 `committed` entries, and a bill keeps the `bidId` of the award it was

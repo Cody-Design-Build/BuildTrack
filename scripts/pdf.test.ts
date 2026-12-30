@@ -837,7 +837,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const decoded = await Promise.all(images.map((i: { url: string }) => png(i.url)));
   check(!standard.error && live.data.pages >= 2 && standard.data.pages === live.data.pages && images.length === live.data.pages && decoded.every((d, i) => d.width === images[i].width && d.width === 918 && d.height === 1188),
     `preview_bundle returns one image per page: ${images.length} PNGs, 918 × 1188, for the invoice's ${live.data?.pages}-page PDF`, standard.error || JSON.stringify(standard.data).slice(0, 200));
-  check(images.every((i: { url: string }) => new URL(i.url).pathname.startsWith(`/object/sign/files/${A.id}/preview-`) && new URL(i.url).searchParams.get('token') === 'expires-in-600'), "each image is stored in the company's folder as preview-<sha256>, its link signed for 10 minutes");
+  check(images.every((i: { url: string }) => new URL(i.url).pathname.startsWith(`/object/sign/files/${A.id}/preview-tmp/`) && new URL(i.url).searchParams.get('token') === 'expires-in-600'), "each image is stored in the company's folder as preview-tmp/<time>-<sha256>, its link signed for 10 minutes");
 
   // a draft from Standard with one colour changed, previewed on the invoice; documents keep their look
   const css = (await run('read_bundle_file', { version: 'standard', path: 'theme/style.css' })).data.text;
