@@ -1,3 +1,4 @@
+import { submitReport, pacificDay } from './report';
 import { z } from 'zod';
 import { defineTool, type PluginTools } from '../../agent/sdk';
 import base from './base';
@@ -31,6 +32,45 @@ export default {
   plugin: base.id,
   tools: [
     defineTool({
+      name: 'report_crew_hours',
+      title: 'Submit worked hours for review',
+      writes: true,
+      description:
+        'For a natural-language time report, resolve employee IDs from people and job IDs from jobs. Ask about ambiguous names. Read crew entries first for revision and Pacific date. Enter one row per employee, date and location. Convert hours to minutes. Use job address or name for site, or empty jobId with site for non-job work. No schedule required. Verify returned entries. Never retry without checking Timesheets. Does not approve or pay.',
+      input: z.object({
+        revision: z.int().nonnegative(),
+        source: z.string().default('Crew report'),
+        rows: z
+          .array(shift.pick({ personId: true, day: true, jobId: true, site: true, minutes: true }))
+          .min(1)
+          .max(500),
+      }),
+      async run(ctx, { revision, source, rows }) {
+        const before = crewState.parse(await ctx.rpc('crew', { command: { type: 'read' } }));
+        if (before.revision !== revision) throw Error('Crew changed. Check entries before submitting.');
+        if (rows.some((r) => !ctx.db.people.some((p) => p.isEmployee && p.id === r.personId)))
+          throw Error('Choose a current employee.');
+        const result = await submitReport(before, rows, source, async (command, revision) =>
+          crewState.parse(await ctx.rpc('crew', { command: { ...command, revision, requestId: crypto.randomUUID() } })),
+        );
+        const known = new Set(before.entries.map((e) => e.id));
+        return {
+          revision: result.revision,
+          entries: result.entries
+            .filter((e) => !known.has(e.id))
+            .map(({ id, personId, day, jobId, site, minutes, status }) => ({
+              id,
+              personId,
+              day,
+              jobId,
+              site,
+              minutes,
+              status,
+            })),
+        };
+      },
+    }),
+    defineTool({
       name: 'read_crew',
       title: 'Read Crew records',
       description:
@@ -46,6 +86,7 @@ export default {
         const rows = Array.isArray(value) ? value : typeof value === 'object' ? Object.entries(value) : [value];
         return {
           revision: state.revision,
+          todayPacific: pacificDay(),
           role: state.role,
           section,
           total: rows.length,

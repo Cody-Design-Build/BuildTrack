@@ -36,10 +36,14 @@ type Scope = { day: string; personId?: string; jobId?: string; site?: string };
 type Detail = { title: string; ids: string[]; scope?: Scope };
 type Range = 'Day' | 'Week' | 'Range';
 
-export default function Board(props: CrewProps) {
+export default function Board(props: CrewProps & { view?: string }) {
+  const schedule = props.view === 'Schedule';
+  const timesheets = props.view === 'Timesheets';
   const { db, state, jobId, personId } = props;
   const today = pacific.format(new Date());
-  const [period, setPeriod] = useState<Range>(() => (window.matchMedia('(max-width: 700px)').matches ? 'Day' : 'Week'));
+  const [period, setPeriod] = useState<Range>(() =>
+    !timesheets && window.matchMedia('(max-width: 700px)').matches ? 'Day' : 'Week',
+  );
   const [anchor, setAnchor] = useState(today);
   const [until, setUntil] = useState(today);
   const [person, setPerson] = useState('');
@@ -76,7 +80,7 @@ export default function Board(props: CrewProps) {
       (!selectedPerson || e.personId === selectedPerson) &&
       (selectedJob === undefined || e.jobId === selectedJob),
   );
-  const entries = records.filter((e) => e.status !== 'cancelled');
+  const entries = records.filter((e) => e.status !== 'cancelled' && (!schedule || !isReport(e)));
   const plans = entries.filter((e) => e.status === 'planned');
   const reports = entries.filter(isReport);
   const pending = reports.filter((e) => e.status === 'draft' || e.status === 'submitted');
@@ -108,6 +112,7 @@ export default function Board(props: CrewProps) {
     });
   }
   for (const e of entries) {
+    if (timesheets && e.status === 'planned' && !missing(e)) continue;
     const key = groupKey(e);
     if (!groups.has(key))
       groups.set(key, {
@@ -117,8 +122,8 @@ export default function Board(props: CrewProps) {
       });
     groups.get(key)?.rows.push(e);
   }
-  const roster = new Map(db.people.map(p => [p.id, personName(p)]));
-  const visiblePeople = byJob ? new Set(entries.map(e => e.personId)) : new Set(groups.keys());
+  const roster = new Map(db.people.map((p) => [p.id, personName(p)]));
+  const visiblePeople = byJob ? new Set(entries.map((e) => e.personId)) : new Set(groups.keys());
   const employeeName = (id: string) => roster.get(id) || 'Former employee';
   function jump(day: string) {
     if (!day) return;
@@ -145,17 +150,29 @@ export default function Board(props: CrewProps) {
         label="Crew board"
         jobName={selectedJob ? jobNames.get(selectedJob) : undefined}
         scope={{
-          start, end, timeZone: 'America/Los_Angeles', groupBy: byJob ? 'site' : 'employee',
+          start,
+          end,
+          timeZone: 'America/Los_Angeles',
+          groupBy: byJob ? 'site' : 'employee',
           employee: selectedPerson ? employeeName(selectedPerson) : undefined,
           site: selectedJob === '' ? 'Non-job sites' : jobNames.get(selectedJob ?? ''),
-          scheduled: sum(plans), reported: sum(reports), approved: sum(reports.filter(e => e.status === 'approved')),
-          coverage: 'Visible crew only. Approval is included in reported hours. Empty days have no report. Use Employee contacts to mark existing people.',
+          scheduled: sum(plans),
+          reported: sum(reports),
+          approved: sum(reports.filter((e) => e.status === 'approved')),
+          coverage:
+            'Visible crew only. Approval is included in reported hours. Empty days have no report. Use Employee contacts to mark existing people.',
         }}
         rows={[
-          ...Array.from(visiblePeople, id => ({ employee: employeeName(id) })),
-          ...entries.map(e => ({
-            employee: employeeName(e.personId), day: e.day, job: jobOf(e), site: e.site,
-            minutes: e.minutes, status: e.status, missingReport: missing(e), changedSite: changedSite(e),
+          ...Array.from(visiblePeople, (id) => ({ employee: employeeName(id) })),
+          ...entries.map((e) => ({
+            employee: employeeName(e.personId),
+            day: e.day,
+            job: jobOf(e),
+            site: e.site,
+            minutes: e.minutes,
+            status: e.status,
+            missingReport: missing(e),
+            changedSite: changedSite(e),
           })),
         ]}
       />
@@ -174,18 +191,24 @@ export default function Board(props: CrewProps) {
             </button>
           ))}
         </div>
-        <Button variant="outline" disabled={!pending.length} onClick={() => open('Review hours', pending)}>
-          <ClipboardCheck />
-          Review ({pending.length})
-        </Button>
-        <Button variant="outline" onClick={() => create(true)}>
-          <CalendarPlus />
-          Schedule crew
-        </Button>
-        <Button onClick={() => create(false, { ...defaultScope, day: start > today ? today : defaultScope.day })}>
-          <Plus />
-          Log hours
-        </Button>
+        {!schedule && (
+          <Button variant="outline" disabled={!pending.length} onClick={() => open('Review hours', pending)}>
+            <ClipboardCheck />
+            Review ({pending.length})
+          </Button>
+        )}
+        {!timesheets && (
+          <Button variant="outline" onClick={() => create(true)}>
+            <CalendarPlus />
+            Schedule crew
+          </Button>
+        )}
+        {!schedule && (
+          <Button onClick={() => create(false, { ...defaultScope, day: start > today ? today : defaultScope.day })}>
+            <Plus />
+            Log hours
+          </Button>
+        )}
       </div>
       <div className="crew-actions">
         {period !== 'Range' && (
@@ -254,12 +277,16 @@ export default function Board(props: CrewProps) {
         <span>
           Scheduled <b>{sum(plans)}</b>
         </span>
-        <span>
-          Reported <b>{sum(reports)}</b>
-        </span>
-        <span>
-          Approved <b>{sum(reports.filter((e) => e.status === 'approved'))}</b>
-        </span>
+        {!schedule && (
+          <>
+            <span>
+              Reported <b>{sum(reports)}</b>
+            </span>
+            <span>
+              Approved <b>{sum(reports.filter((e) => e.status === 'approved'))}</b>
+            </span>
+          </>
+        )}
         {gaps.length > 0 && (
           <button className="text-destructive underline" onClick={() => open('Missing reports', gaps)}>
             {gaps.length} missing
@@ -304,14 +331,21 @@ export default function Board(props: CrewProps) {
                     </button>
                   </th>
                 ))}
-                {days.length > 1 && <th>Reported</th>}
+                {days.length > 1 && <th>{schedule ? 'Scheduled' : 'Reported'}</th>}
               </tr>
             </thead>
             <tbody>
               {[...groups].map(([key, { label, rows, filter }]) => (
                 <tr key={key}>
-                  <th scope="row">{!byJob && db.people.some(p => p.id === key)
-                    ? <Link className="hover:underline" to={contactHref('person', key)}>{label}</Link> : label}</th>
+                  <th scope="row">
+                    {!byJob && db.people.some((p) => p.id === key) ? (
+                      <Link className="hover:underline" to={contactHref('person', key)}>
+                        {label}
+                      </Link>
+                    ) : (
+                      label
+                    )}
+                  </th>
                   {days.map((day) => {
                     const cell = rows
                       .filter((e) => e.day === day)
@@ -322,6 +356,7 @@ export default function Board(props: CrewProps) {
                       <td key={day} data-today={day === today}>
                         <button
                           className="crew-cell"
+                          disabled={timesheets && !cell.length && day > today}
                           aria-label={
                             label +
                             ' · ' +
@@ -334,7 +369,9 @@ export default function Board(props: CrewProps) {
                               : ' · Add')
                           }
                           onClick={() =>
-                            cell.length ? open(label + ' · ' + fmtDate(day), cell, scope) : create(day > today, scope)
+                            cell.length
+                              ? open(label + ' · ' + fmtDate(day), cell, scope)
+                              : create(schedule || day > today, scope)
                           }
                         >
                           {!cell.length && (
@@ -368,7 +405,11 @@ export default function Board(props: CrewProps) {
                       </td>
                     );
                   })}
-                  {days.length > 1 && <td className="crew-total">{sum(rows.filter(isReport))}</td>}
+                  {days.length > 1 && (
+                    <td className="crew-total">
+                      {sum(rows.filter((e) => (schedule ? e.status === 'planned' : isReport(e))))}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

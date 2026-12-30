@@ -1,6 +1,7 @@
+import { submitReport } from './report';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cloud, currentCompany } from '../../cloud';
-import { entry, crewState, type Command, type CrewState } from './types';
+import { entry, crewState, type Command, type CrewState, type Shift } from './types';
 import { applySample, emptyCrew, previewKey as key } from './sample';
 
 async function request(command: Command, revision: number): Promise<CrewState> {
@@ -34,13 +35,16 @@ export function useCrew() {
   const [error, setError] = useState('');
   const pending = useRef(false);
   const send = useCallback(
-    async (command: Command) => {
+    async (command: Command | { type: 'report'; rows: Shift[]; source: string }) => {
       if (pending.current) return false;
       pending.current = true;
       setBusy(true);
       setError('');
       try {
-        setState(await request(command, state?.revision ?? 0));
+        if (command.type === 'report') {
+          if (!state) return false;
+          setState(await submitReport(state, command.rows, command.source, request));
+        } else setState(await request(command, state?.revision ?? 0));
         return true;
       } catch (e) {
         if (command.type === 'read') setState(undefined);
@@ -58,7 +62,7 @@ export function useCrew() {
         setBusy(false);
       }
     },
-    [state?.revision],
+    [state],
   );
   useEffect(() => {
     const refresh = () => void send({ type: 'read' });

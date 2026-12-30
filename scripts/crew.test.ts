@@ -69,3 +69,19 @@ import { seed } from '../src/seed';
   assert.equal(putPerson(saved,{...person,isEmployee:false}).people[0].teamMemberId,undefined);
   assert.equal(putPerson(db,{...person,teamMemberId:undefined}).team[0].title,undefined);
 }
+
+import { submitReport } from '../src/plugins/crew/report';
+{
+  const existing = applySample(initial,{type:'save',planned:false,rows:[shift],source:'Earlier'});
+  let current=existing;
+  const result=await submitReport(existing,[{...shift,minutes:120,site:'Another'}],'Today',async (command,revision)=>{
+    assert.equal(revision,current.revision);
+    return current=applySample(current,command);
+  });
+  assert.deepEqual(result.entries.map(e=>e.status),['draft','submitted']);
+  await assert.rejects(submitReport(existing,[shift],'',async()=>existing),/duplicate/i);
+  await assert.rejects(submitReport(initial,[shift],'',async c=>{
+    if(c.type==='transition')throw Error('changed');
+    return applySample(initial,c);
+  }),/Timesheets/);
+}

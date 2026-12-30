@@ -1,7 +1,7 @@
 import './document-numbering.test';
 import { documentBody } from '../src/documents/render';
 import { budgetDocument } from '../src/core/documents/budget';
-import { emptyCrew } from '../src/plugins/crew/sample';
+import { applySample, emptyCrew } from '../src/plugins/crew/sample';
 import { workspaceAction } from '../agent/connections';
 import { domainRow, storageChanges } from '../src/link-storage';
 // Tests the agent server end to end on the sample data: a real MCP client connects over HTTP
@@ -58,14 +58,17 @@ const check = (ok: unknown, what: string) => {
  * server does (agentContext, src/records.ts); `store.db` then reads the table back. Without, saves
  * go straight back into `store.db`.
  */
-type Store = { db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[]; cloud?: FakeSupabase };
+type Store = { crew?: ReturnType<typeof emptyCrew>; db: Db; rpcs?: { fn: string; args?: Record<string, unknown> }[]; cloud?: FakeSupabase };
 type ConnectOptions = { user?: AgentContext['user']; ask?: AskPdf; modern?: boolean; elicit?: 'accept' | 'decline'; asked?: string[]; bus?: ServerEventBus; onToolsChanged?: (names: string[]) => void };
 
 const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   if (fn === 'files_access') return 'off';
   (store.rpcs ??= []).push({ fn, args });
-  if (fn === 'crew') return emptyCrew();
+  if (fn === 'crew') {
+    const command = args?.p_command as Parameters<typeof applySample>[1];
+    return store.crew = applySample(store.crew ?? emptyCrew(), command);
+  }
   const team = [{ user_id: 'u-dana', email: 'dana@example.com', role: 'owner', since: '2026-11-01', pending: false, expires_at: null }, { user_id: null, email: 'new@example.com', role: 'member', since: '2026-11-20', pending: true, expires_at: '2026-11-27' }];
   return fn === 'company_team' ? team : fn === 'history_clients' ? [{ client_id: 'claude', name: 'Claude', uri: 'https://claude.ai' }, { client_id: 'cli-laptop', name: 'BuildTrack CLI · laptop', uri: CLI_MARKER }] : fn === 'invite_member' ? '2026-12-04T00:00:00Z' : null;
 };
@@ -340,7 +343,9 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
     check(saved.budget.notes === patch.notes && saved.lines[0].description === patch.lines[0].description && saved.totals.price === original.totals.price, 'panel reads back approved edits without changing price');
     const roster = await action('read_crew', {section:'entries'});
     check((roster as {total:number}).total === 0 && st.rpcs?.at(-1)?.args?.p_company === 'c1', 'Crew reads use the signed-in company');
-    const change = {revision:0,requestId:crypto.randomUUID(),command:{type:'rate',rate:{personId:person.data.id,day:'2026-12-01',cents:2500}}};
+    const time = await action('report_crew_hours', {revision:0,rows:[{personId:hire.data.id,day:'2025-02-03',jobId:'',site:'Shop',minutes:450}]},true);
+    check(time.entries?.length===1 && time.entries[0].status==='submitted' && time.entries[0].minutes===450, 'hosted Agent reports unscheduled time for review');
+    const change = {revision:time.revision,requestId:crypto.randomUUID(),command:{type:'rate',rate:{personId:person.data.id,day:'2026-12-01',cents:2500}}};
     const before = st.rpcs?.length;
     const proposal = await action('update_crew', change);
     check(proposal.declined && st.rpcs?.length === before, 'Crew pay changes wait for confirmation before writing');

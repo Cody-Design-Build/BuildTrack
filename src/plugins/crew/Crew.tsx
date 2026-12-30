@@ -1,3 +1,6 @@
+import Daily from './Daily';
+import { useRef } from 'react';
+
 import { Link, useSearchParams } from 'react-router-dom';
 import { RefreshCw, X } from 'lucide-react';
 import { useStore } from '../../store';
@@ -46,13 +49,22 @@ function Milestones({ state, db, jobId }: CrewProps) {
 
 export default function Crew({ jobId }: { jobId?: string }) {
   const { db } = useStore();
+  const body = useRef<HTMLDivElement>(null);
+  const leave = () =>
+    !body.current?.querySelector('[data-unsaved=true]') || confirm('Discard unsaved hours and notes?');
   const [params, setParams] = useSearchParams();
   const { state, busy, send, error, clearError } = useCrew();
   const personId = jobId ? undefined : (params.get('person') ?? undefined);
   const payroll = state?.role === 'owner' || state?.role === 'payroll';
-  const panel = jobId ? 'Board' : (params.get('panel') ?? (personId && payroll ? 'Payroll' : 'Board'));
+  const panel = jobId ? 'Board' : (params.get('panel') ?? (personId && payroll ? 'Payroll' : 'Report hours'));
   const props = state && { db, state, busy, send, jobId, personId };
-  const tabs = ['Board', ...(payroll ? ['Payroll'] : []), ...(state?.role === 'owner' ? ['Access'] : [])];
+  const tabs = [
+    'Report hours',
+    'Schedule',
+    'Timesheets',
+    ...(payroll ? ['Payroll'] : []),
+    ...(state?.role === 'owner' ? ['Access'] : []),
+  ];
   const refresh = (
     <button className="btn" disabled={busy} onClick={() => void send({ type: 'read' })}>
       <RefreshCw size={14} />
@@ -63,7 +75,7 @@ export default function Crew({ jobId }: { jobId?: string }) {
   return (
     <div className={jobId ? 'crew' : 'page scroll crew'}>
       {!jobId && <PageHeader title="Crew" actions={refresh} />}
-      <div className={jobId ? 'crew-inline' : 'crew-body'}>
+      <div ref={body} className={jobId ? 'crew-inline' : 'crew-body'}>
         {error && (
           <div className={state ? 'crew-alert' : 'crew-message'} role="alert">
             {error}
@@ -86,22 +98,33 @@ export default function Crew({ jobId }: { jobId?: string }) {
                   <button
                     key={t}
                     aria-current={panel === t ? 'page' : undefined}
-                    onClick={() => setParams({ panel: t })}
+                    onClick={() => {
+                      if (t !== panel && leave()) setParams({ panel: t });
+                    }}
                   >
                     {t}
                   </button>
                 ))}
-                <Link to="/contacts?tab=people">Employee contacts</Link>
+                <Link
+                  to="/contacts?tab=people"
+                  onClick={(e) => {
+                    if (!leave()) e.preventDefault();
+                  }}
+                >
+                  Employee contacts
+                </Link>
               </nav>
             )}
-            {panel === 'Access' && state.role === 'owner' ? (
+            {panel === 'Report hours' ? (
+              <Daily {...props} send={send} />
+            ) : panel === 'Access' && state.role === 'owner' ? (
               <Access key={state.revision} {...props} />
             ) : panel === 'Payroll' && payroll ? (
               <Payroll {...props} />
             ) : (
               <>
-                <Board {...props} />
-                <Milestones {...props} />
+                <Board key={panel} {...props} view={panel} />
+                {panel !== 'Timesheets' && <Milestones {...props} />}
               </>
             )}
           </>

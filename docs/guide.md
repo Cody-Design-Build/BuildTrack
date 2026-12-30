@@ -43,6 +43,7 @@ On phones, tap the bar showing your current area and view below the job name. Th
 | Overview | Job details, contacts, notes and the activity log |
 | Estimating | Proposals, change orders and subcontractor bids |
 | Financials | Summary, invoices, vendor bills, expenses and job costing |
+| [Crew](crew.md) | Report hours, schedule employees, review timesheets and prepare payroll |
 | Schedule | Gantt and list views, plus crew assignments |
 | Tasks | Open and completed tasks |
 | Procurement | Selections, orders and items at risk for this job. Use Procurement in the sidebar to see all jobs. |

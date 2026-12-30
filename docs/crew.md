@@ -4,7 +4,7 @@ Open **Crew** in Operations. Use **Contacts → People** to mark employees. Each
 
 In Ask Agent, type “Mark Avery Reed and Jordan Lee as employees.” The hosted Agent searches existing contacts, asks you to approve changes to unique matches and checks the saved employee flags. Give an email or another identifying detail if a name is ambiguous. This does not invite anyone or assign pay.
 
-On the Crew board, Ask Agent follows the visible date range and filters. Expand the page summary to review the roster, sites and time entries before sending. Pay, access settings, contact details and notes are excluded. Pin freezes the current snapshot. Choose Follow current page to see later changes.
+Ask Agent receives the visible Crew context, excluding private pay, access settings and notes. The daily page shares saved reports only.
 
 ## Set up access
 
@@ -12,11 +12,22 @@ Owners can open **Crew → Access**. Select a signed-in company member. Project 
 
 Match employees to Schedule team members to show upcoming project milestones on the board. A connection does not create hours. Open **Schedule → Crew assignments** to see upcoming shifts.
 
-## Plan the week and enter time
+## Report hours
 
-1. Choose **Schedule crew**. Set a date range and weekdays, choose a job or enter a site, and select employees. Adjust individual rows. Review conflicts before saving. To move one assignment, open its day and edit it.
+Crew opens on **Report hours**. No schedule is required. Owners, payroll staff, reviewers and project managers can report time within their assigned scope. An employee contact alone does not grant access.
+
+1. Check the work date (today in Pacific time by default). Choose a job and enter hours for each person who worked. Leave the rest blank. For non-job work, choose **Other site or office** and name the site.
+2. Select several employees or the whole roster and choose **Add shift** to append the same location and duration. Use **Split** to add a second location for one person. Enter 7.5 or 7:30 for seven and a half hours.
+3. **Copy yesterday** copies reported durations and locations, skipping people already reported or filled in. **Use schedule** fills empty rows from unconfirmed assignments. Check the actual hours, clear unwanted shifts and add an optional report note.
+4. **Submit hours** sends new rows to **Timesheets** for review. It does not approve or pay them. If submission is interrupted, check **Timesheets → Review** for saved drafts before retrying. Use **Log hours** there for start and end times, breaks or corrections.
+
+With a connected hosted Agent, try “Report Alex Chen’s time yesterday, six hours at Oak Street and two at the shop.” Confirm the intended employees, jobs and date when asked. Verify the submitted rows in Timesheets. For a safe test, use the local sample workspace with fictional employees. Submit a split day, reload and verify the total under Timesheets. No additional service or migration is needed.
+
+## Schedule and review
+
+1. Open **Schedule → Schedule crew** in Crew. Set a date range and weekdays, choose a job or enter a site, and select employees. Adjust individual rows. Review conflicts before saving. To move one assignment, open its day and edit it.
 2. Open an assignment and choose **Confirm worked** or **Did not work**. Confirming opens an editable draft. For unscheduled time choose **Log hours**. Enter the day worked, even for a late report. Use **Add site** to split the day. Enter 7.5 or 7:30 for seven and a half hours. Timed overnight work splits at midnight. Choose which day includes the break.
-3. Use **Review** to submit drafts and approve submitted rows. Return unlocked time to draft with a reason. Review entries on a job's Crew tab or filter the board by employee or site. The board uses Pacific dates, shows up to 31 days at a time and accepts up to 500 rows per save. Refresh after other users make changes. A stale save is rejected.
+3. In **Timesheets**, use **Review** to submit drafts and approve submitted rows. Return unlocked time to draft with a reason. Review entries on a job's Crew tab or filter the board by employee or site. The board uses Pacific dates, shows up to 31 days at a time and accepts up to 500 rows per save. Refresh after other users make changes. A stale save is rejected.
 4. Location reflects a plan or a report. BuildTrack does not track devices.
 
 ## Prepare payroll
