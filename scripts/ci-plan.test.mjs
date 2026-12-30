@@ -34,3 +34,11 @@ test('unexpected skips, missing results and failures block build', () => {
     assert.ok(!passed(all.slice(0, 2), { ...results, app: result }));
   }
 });
+
+test('unrelated PRs defer visual tests, but mixed changes and queue candidates keep coverage', () => {
+  const chat = ['src/components/NativeAgent.tsx', 'src/components/ActionReview.tsx', 'agent/runtime.ts', 'src/plugins/jobs/tools.ts'];
+  assert.deepEqual(plan('pull_request', chat), ['app', 'agent-tests']);
+  assert.deepEqual(plan('pull_request', [...chat, 'src/styles.css']), all.slice(0, 3));
+  assert.deepEqual(plan('pull_request', ['src/plugins/documents/tools.ts']), all.slice(0, 3));
+  assert.deepEqual(plan('merge_group', chat), all);
+});

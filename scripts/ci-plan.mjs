@@ -17,7 +17,12 @@ export function plan(event, paths, verified = false) {
     if (!/^(src|agent|cli|api|supabase)\//.test(file)) return suites;
     selected.add('app');
     selected.add('agent-tests');
-    if (!/^(cli|agent|supabase)\//.test(file)) selected.add('documents');
+    // Server-only tools and Agent chat UI do not render documents. Keep the
+    // full queue run and default to visual checks for shared or unknown paths.
+    if (/^(cli|agent|supabase|src\/agent)\//.test(file)) continue;
+    if (/^src\/components\/(NativeAgent|ActionReview|AgentReply|AgentActivity|AgentContext|AgentWorkflows|SessionRail)\.tsx$/.test(file)) continue;
+    if (/^src\/plugins\/(?!documents\/)[^/]+\/tools\.ts$/.test(file)) continue;
+    selected.add('documents');
   }
   return suites.filter(name => selected.has(name));
 }

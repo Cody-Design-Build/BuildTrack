@@ -71,17 +71,17 @@ const kinds = PLUGIN_BASES.flatMap((p) => p.documentKinds ?? []);
 // Each sample drawn as its record's own page shows it has that page's route: a budget's own display, not the other three.
 const routes = new Map(documentRefs(sampleDb, kinds).flatMap((r) => [[`${r.kind}-${r.id}`, r.href], [`${r.kind}-${r.id}-own`, r.href]]));
 const samples = sampleDocuments(sampleDb, kinds).map((d) => ({ ...d, route: routes.get(d.id) }));
-const docs = [...samples, ...madeUpDocuments(samples)];
-console.log(`${docs.length} documents: ${samples.length} samples and ${docs.length - samples.length} made up`);
+const corpus = [...samples, ...madeUpDocuments(samples)];
+console.log(`${corpus.length} documents: ${samples.length} samples and ${corpus.length - samples.length} made up`);
 
 // The documents are pinned too: their ids, and a sha256 of each one's model. The list lives in
 // src/documents/kit/samples.ts, shared with the kit, so an edit there (or to the sample data) could
 // quietly shrink what this proves. `--pin` rewrites the list after a change meant to make.
 {
-  const lines = docs.map((d) => `${createHash('sha256').update(JSON.stringify(d.model)).digest('hex')}  ${d.id}`);
+  const lines = corpus.map((d) => `${createHash('sha256').update(JSON.stringify(d.model)).digest('hex')}  ${d.id}`);
   if (process.argv.includes('--pin')) {
     fs.writeFileSync(LIST, `${lines.join('\n')}\n`);
-    console.log(`Pinned ${docs.length} documents in ${path.relative(ROOT, LIST)}`);
+    console.log(`Pinned ${corpus.length} documents in ${path.relative(ROOT, LIST)}`);
     process.exit(0);
   }
   const pinned = new Map(fs.readFileSync(LIST, 'utf8').trim().split('\n').map((l) => l.split(/\s+/).reverse()));
@@ -91,7 +91,7 @@ console.log(`${docs.length} documents: ${samples.length} samples and ${docs.leng
     ...[...actual.keys()].filter((id) => !pinned.has(id)).map((id) => `${id} is new`),
     ...[...actual].filter(([id, hash]) => pinned.has(id) && pinned.get(id) !== hash).map(([id]) => `${id} changed`),
   ];
-  check(`the ${docs.length} documents drawn are the ${pinned.size} pinned in scripts/documents.sha256`, !off.length,
+  check(`the ${corpus.length} documents drawn are the ${pinned.size} pinned in scripts/documents.sha256`, !off.length,
     `${off.slice(0, 8).join('; ')}${off.length > 8 ? ` and ${off.length - 8} more` : ''}. This guard proves the documents in that list and no others, so one removed or changed (in src/documents/kit/samples.ts or the sample data) shrinks what it proves without a word. If the change is meant, run node scripts/agent-test.mjs scripts/documents-parity.mjs --pin and commit the list, where a reviewer sees it`);
 }
 
@@ -130,9 +130,9 @@ const PINNED_POLICY = (fonts) => `default-src 'none'; style-src 'unsafe-inline';
   const sandboxes = [...frame.matchAll(/sandbox(?:=\{|', )(\w+)/g)].map((m) => m[1]);
   check(`DocumentFrame.tsx: the sandbox is "${PINNED_SANDBOX}", both frames use it, and "allow-scripts" appears nowhere`,
     frame.includes(`DOCUMENT_SANDBOX = '${PINNED_SANDBOX}'`) && sandboxes.length === 2 && sandboxes.every((v) => v === 'DOCUMENT_SANDBOX') && !frame.includes('allow-scripts'), `sandbox values: ${sandboxes.join(', ')}`);
-  const head = renderDocument(docs[0].model).match(/<head>(<meta[^>]*>)/)?.[1];
+  const head = renderDocument(corpus[0].model).match(/<head>(<meta[^>]*>)/)?.[1];
   const dir = 'https://app.example/assets/';
-  const screenHead = renderDocument(docs[0].model, STANDARD_FILES, dir).match(/<head>(<meta[^>]*>)/)?.[1];
+  const screenHead = renderDocument(corpus[0].model, STANDARD_FILES, dir).match(/<head>(<meta[^>]*>)/)?.[1];
   check('the policy is pinned (fonts from data: on the server, from one directory on screen) and is the first thing in every document page\'s <head>',
     DOCUMENT_POLICY === PINNED_POLICY('data:') && documentPolicy(dir) === PINNED_POLICY(dir) && head === `<meta http-equiv="Content-Security-Policy" content="${PINNED_POLICY('data:')}">` && screenHead === `<meta http-equiv="Content-Security-Policy" content="${PINNED_POLICY(dir)}">`, `${head} ${screenHead}`);
 }
@@ -146,17 +146,17 @@ function keyProblems(value, schema, at = 'view') {
   const extra = Object.keys(value).filter((k) => !(k in schema)).map((k) => `${at}.${k} is not in VIEW_SCHEMA`);
   return [...extra, ...Object.keys(schema).flatMap((k) => keyProblems(value[k], schema[k], `${at}.${k}`))];
 }
-const missing = docs.flatMap((d) => keyProblems(documentView(d.model), VIEW_SCHEMA).map((p) => `${d.id}: ${p}`));
-check(`every key of DocumentViewData is present on all ${docs.length} views`, !missing.length, missing.slice(0, 5).join('; '));
+const missing = corpus.flatMap((d) => keyProblems(documentView(d.model), VIEW_SCHEMA).map((p) => `${d.id}: ${p}`));
+check(`every key of DocumentViewData is present on all ${corpus.length} views`, !missing.length, missing.slice(0, 5).join('; '));
 
 // renderDocument, warm: every document drawn 3 times first, then 20 times each.
-for (let n = 0; n < 3; n++) for (const d of docs) renderDocument(d.model, STANDARD);
-const perDoc = docs.map((d) => {
+for (let n = 0; n < 3; n++) for (const d of corpus) renderDocument(d.model, STANDARD);
+const perDoc = corpus.map((d) => {
   const t0 = performance.now();
   for (let n = 0; n < 20; n++) renderDocument(d.model, STANDARD);
   return ((performance.now() - t0) / 20) * 1000;
 }).sort((a, b) => a - b);
-console.log(`  renderDocument, warm: median ${perDoc[perDoc.length >> 1].toFixed(0)} µs per document (range ${perDoc[0].toFixed(0)}–${perDoc[perDoc.length - 1].toFixed(0)} µs over ${docs.length})`);
+console.log(`  renderDocument, warm: median ${perDoc[perDoc.length >> 1].toFixed(0)} µs per document (range ${perDoc[0].toFixed(0)}–${perDoc[perDoc.length - 1].toFixed(0)} µs over ${corpus.length})`);
 phase('documents and checks');
 
 // ---- The controls: the same bundle with one glyph, one colour, or keep, changed ----
@@ -167,7 +167,13 @@ function changed(text, from, to) {
 }
 const glyphControl = { ...STANDARD, document: changed(STANDARD.document, '<!----> subtotal', '<!----> subtotaI') };
 const colourControl = { ...STANDARD, css: changed(STANDARD.css, '--bd-muted: #6b7280;', '--bd-muted: #6b7281;') };
-// Every document has muted text, so the colour control needs only one document of each kind.
+// Pin the whole corpus before splitting captures. Keep the full set for print selection.
+const shard = process.env.DOCUMENT_SHARD;
+if (shard !== undefined && shard !== '1' && shard !== '2') throw Error('Expected DOCUMENT_SHARD 1 or 2');
+const partition = items => shard ? items.filter((_, i) => i % 2 === Number(shard) - 1) : items;
+const docs = partition(corpus);
+if (shard) console.log(`Document shard ${shard}/2: ${docs.length} of ${corpus.length}`);
+// Exercise the colour control for each kind in this partition.
 const colourDocs = new Set(Object.values(Object.groupBy(docs, (d) => d.model.kind)).map((g) => g[0].id));
 // keep wrong: the totals and closing kept on one page where they should not be, and the reverse.
 if (STANDARD.document.split('{{#keep}}').length !== 3) throw new Error('control: expected {{#keep}} twice');
@@ -415,7 +421,8 @@ function pdfDrawsText(pdf) {
 
 // ---- The app: the paper in its sealed frame, at 1440 px ----
 
-const appDocs = samples.filter((d) => d.route);
+const routed = samples.filter((d) => d.route);
+const appDocs = partition(routed);
 
 /**
  * The app's own dev server on sample data: no Supabase settings from the shell or any .env file.
@@ -664,7 +671,7 @@ async function appPrints(browser, base) {
       await new Promise((x) => setTimeout(x, 10000));
       await r.continue().catch(() => {});
     });
-    const doc = appDocs[0];
+    const doc = routed[0];
     const t0 = performance.now();
     await openPage(p, doc.route, 'Document');
     const paper = await framedPaper(p, `${documentView(doc.model).name} document`).catch(() => null);
@@ -690,7 +697,7 @@ async function appPrints(browser, base) {
     await (await ctx.newCDPSession(p)).send('Network.setCacheDisabled', { cacheDisabled: true });
     let held = 0;
     await ctx.route(/\.woff2$/, async (r) => { held++; await new Promise((x) => setTimeout(x, 2000)); await r.continue().catch(() => {}); });
-    await openPage(p, appDocs[0].route, null);
+    await openPage(p, routed[0].route, null);
     await p.getByRole('heading', { level: 1 }).first().waitFor();
     const t0 = performance.now();
     const got = await printed(p);
@@ -705,7 +712,7 @@ async function appPrints(browser, base) {
     const p = await ctx.newPage();
     await p.goto(`${base}/`);
     await p.locator('nav[aria-label="Main"]').waitFor({ state: 'attached', timeout: 60000 });
-    await openPage(p, appDocs[0].route, 'Document');
+    await openPage(p, routed[0].route, 'Document');
     await p.getByRole('heading', { level: 1 }).first().waitFor();
     const got = await printed(p, 8000);
     out.push(['Print / PDF with Inter\'s files failing does not print in another font: it says why instead', !got.html && /font/i.test(got.said ?? ''), got.html ? `printed with fonts ${got.fonts.join(', ') || 'none'}` : `said ${JSON.stringify(got.said)}`]);
@@ -717,8 +724,8 @@ async function appPrints(browser, base) {
 
 /** One document of each kind, and the longest bill or budget, which prints on more than one page. */
 function printedDocs() {
-  const kinds = Object.values(Object.groupBy(appDocs, (d) => d.kind)).map((g) => g[0]);
-  const longest = appDocs.filter((d) => !kinds.includes(d)).sort((a, b) => JSON.stringify(b.model).length - JSON.stringify(a.model).length)[0];
+  const kinds = Object.values(Object.groupBy(routed, (d) => d.kind)).map((g) => g[0]);
+  const longest = routed.filter((d) => !kinds.includes(d)).sort((a, b) => JSON.stringify(b.model).length - JSON.stringify(a.model).length)[0];
   return { kinds, longest };
 }
 
@@ -982,9 +989,11 @@ const appRun = (async () => {
   const [vite, wide, narrow] = await Promise.all([startApp(), chromium.launch({ executablePath: chrome() }), chromium.launch({ executablePath: chrome() })]);
   const base = vite.resolvedUrls.local[0].replace(/\/$/, '');
   const timed = async (fn) => { const t0 = performance.now(); const r = await fn(); return [r, (performance.now() - t0) / 1000]; };
+  // Each shard covers both widths. Run the whole-corpus print and isolation checks once.
+  const onShard = (id, fn) => !shard || shard === id ? timed(fn) : [[], 0];
   const [[[at1440, s1440], [checks, sHostile], [menu, sMenu]], [[at1024, s1024], [prints, sPrints]]] = await Promise.all([
-    (async () => [await timed(() => appCaptures(wide, base, 1440)), await timed(async () => [...await hostile(wide, base), ...await hostile(wide, base, true)]), await timed(() => menuPrints(wide, base))])(),
-    (async () => [await timed(() => appCaptures(narrow, base, 1024)), await timed(() => appPrints(narrow, base))])(),
+    (async () => [await timed(() => appCaptures(wide, base, 1440)), await onShard('1', async () => [...await hostile(wide, base), ...await hostile(wide, base, true)]), await onShard('1', () => menuPrints(wide, base))])(),
+    (async () => [await timed(() => appCaptures(narrow, base, 1024)), await onShard('2', () => appPrints(narrow, base))])(),
   ]);
   await Promise.all([wide.close(), narrow.close()]);
   await vite.close();
@@ -1056,7 +1065,7 @@ console.log(`  phases: ${phases.join(', ')}`);
 console.log(`  worker time: ${Object.entries(steps).map(([k, ms]) => `${k} ${(ms / 1000).toFixed(1)} s`).join(', ')}`);
 console.log(`  ${((performance.now() - started) / 1000).toFixed(1)} s`);
 if (failed) {
-  console.log(`\nDiffering captures are saved in ${path.relative(ROOT, DIFFS)} (on GitHub, the run's document-diffs artifact).`);
+  console.log(`\nDiffering captures are saved in ${path.relative(ROOT, DIFFS)} (on GitHub, the run's document-diffs artifact for this shard).`);
   if (results.pdf.length) console.log(pdftoppm ? 'Each differing PDF\'s pixels at 150 dpi are counted above.' : 'pdftoppm is not installed, so differing PDFs\' pixels were not counted: install poppler-utils (e.g. sudo apt-get install poppler-utils) and rerun, or run pdftoppm -r 150 -png on the saved PDFs to see them.');
   console.log(`\n${failed} document parity check(s) failed`);
   process.exit(1);
