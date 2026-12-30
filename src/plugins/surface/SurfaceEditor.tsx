@@ -38,7 +38,7 @@ export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next
       Ask Agent to design these pages or edit the JSON below. Messages sent from this editor include the draft.
       Save to apply changes in this browser.
     </p>
-    <textarea aria-label="Surface definition" data-template-source="surface" spellCheck={false}
+    <textarea aria-label="Surface definition" data-template-source="surface" data-unsaved={draft !== initial} spellCheck={false}
       className="w-full rounded-md border bg-background p-3 font-mono text-sm" rows={18}
       value={draft} onChange={event => { setPreview(undefined); setDraft(event.target.value); setError(''); }} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

@@ -1,3 +1,4 @@
+import { SidebarReview } from './SidebarReview';
 import { jobHref } from '../urls';
 import { readable } from './AgentActivity';
 import { PageChat } from './PageEvidence';
@@ -114,6 +115,11 @@ function reviewFields(action: Action, needsTarget: boolean, jobId?: string, link
 }
 
 export function ActionReview({ action, request, owner }: { owner: string; action: Action; request: ToolRequest }) {
+  if (action.source === "page" && action.tool.startsWith("sidebar_")) return <SidebarReview key={action.id} action={action} request={request}/>;
+  return <StandardReview action={action} request={request} owner={owner}/>;
+}
+
+function StandardReview({ action, request, owner }: { owner: string; action: Action; request: ToolRequest }) {
   const [status, setStatus] = useState('');
   const review = useRef<HTMLElement>(null);
   useEffect(() => {

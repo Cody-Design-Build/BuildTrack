@@ -1,4 +1,5 @@
 // Exercise the production-only client with every network request intercepted.
+import { loaders } from './loaders.mjs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
@@ -20,7 +21,12 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       {location.pathname === "/settings" && <SkillSettings/>}
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
-  plugins:[{name:'fixture',setup(b) {
+  resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
+    // This isolated chat harness has no StoreProvider. Surface integration runs in surface-agent-test.
+    b.onResolve({filter:/\/store$/},({importer}) => importer.endsWith('/useSurfaces.ts')
+      ? {path:'store',namespace:'fixture'} : undefined);
+    b.onLoad({filter:/^store$/,namespace:'fixture'},()=>({contents:
+      'export const useStore = () => ({ db: { team: [] } });'}));
     b.onResolve({filter:/\/cloud$/},()=>({path:'cloud',namespace:'fixture'}));
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
