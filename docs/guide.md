@@ -143,7 +143,7 @@ Open **Settings → Modules & features** to see what is available. Owners and ad
 
 **Construction ERP** is required. Expand **View 14 included features** to see the workflows that share jobs and financial records. Estimating, budgets, cost codes, proposals, change orders, catalog, bids, bills, expenses, invoices, payments, job costing and financial reports stay available together. **Platform** includes shared features such as Notes, Contacts, Documents and History.
 
-**Optional modules** has five independent switches for Base, Crew, Procurement, Schedule and Tasks. Review the company-wide change before confirming. Turning a module off keeps its records and does not change permissions.
+**Optional modules** has five independent switches for Base, Crew, Procurement, Schedule and Tasks. Review the company-wide change in the confirmation dialog. Choose the named action (for example, **Turn off Tasks**) to apply it, or choose **Cancel** or press Escape to leave settings unchanged. Turning a module off keeps its records and does not change permissions.
 
 **Upgrading** automatically makes Construction ERP and Notes available again, even if someone previously switched off individual features. Existing records and optional module choices are preserved. No migration or extra setup is required.
 
