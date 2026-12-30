@@ -257,12 +257,23 @@ export async function workspaceAction(
           ? { ...args, confirmed: true }
           : args,
     });
+    // Reviewed BuildTrack writes always require a fresh decision.
+    // Keep this decision outside tool content and independent of write success.
+    const reviewCard =
+      source === "buildtrack" && !read(selected)
+        ? needsReview ? "approved" : "not_required"
+        : undefined;
     const text = JSON.stringify({
+      reviewCard,
       error: !!result.isError,
       content: result.content,
     });
     if (text.length > 64000)
-      return '{"tooLarge":true,"next":"Check the result before retrying. Narrow the request."}';
+      return JSON.stringify({
+        reviewCard,
+        tooLarge: true,
+        next: "Check the result before retrying. Narrow the request.",
+      });
     return text;
   } finally {
     await client.close();
