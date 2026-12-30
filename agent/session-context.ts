@@ -130,6 +130,7 @@ export function resolveSession(
   return result([], job.id);
 }
 export type SessionRead = {
+  rename?: (id: string, title: string) => Promise<string>;
   turn?: string;
   delegated?: boolean;
   permission?: "automatic" | "read-only" | "ask";

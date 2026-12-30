@@ -43,6 +43,10 @@ Try asking Agent to “Draft a personal skill called weekly-summary that groups 
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.
 
+To rename one of your saved conversations, open the session picker at the top of the chat or the session list in Agent. Hover over a row or focus it with the keyboard and choose the pencil. Enter a name up to 120 characters and press Enter or choose the checkmark. Escape cancels. You can rename a settled session without reopening it.
+
+In Automatic mode, try “Rename this session to Project review” in chat. Check the title in the picker. Only the current conversation changes. If the name stays the same, use the pencil, which also works in Ask first and Read only. No additional setup is required.
+
 Open the gear beside Workflows to choose **Permissions**. Automatic is the default for new web sessions. It saves routine edits directly, including draft prices and quantities. Ask first pauses before each write. Read only blocks agent writes. The browser remembers your choice for this member and workspace. A message keeps the mode it started with. Skill selection is independent.
 
 Payments, sending, deletion, permission changes, browser interactions and unrecognized writes still need review in Automatic mode. Agent discovers tools from the active company's MCP server. Review the tool name and arguments before choosing **Approve once**. Decline to leave the change unapplied. Each request expires after 90 seconds. If the result is uncertain, check the record before trying again.

@@ -157,6 +157,18 @@ try {
     await rail.getByLabel('Search sessions').fill('Project review');
     await rail.getByText(/^(Done|Now)$/).first().waitFor();
     await rail.getByLabel('Search sessions').clear();
+    await rail.getByLabel('Rename Project review',{exact:true}).click();
+    await rail.getByLabel('New session name').fill('Site review');
+    await rail.getByLabel('New session name').press('Enter');
+    await rail.getByLabel('Rename Site review',{exact:true}).waitFor();
+    // The local harness has no hosted permission selector.
+    await page.route('**/__agent/api/send', route=>route.continue({
+      postData:JSON.stringify({...route.request().postDataJSON(),permission:'automatic'})
+    }),{times:1});
+    await box.fill('Rename this session to Project review');
+    await page.getByRole('button',{name:'Send',exact:true}).click();
+    await page.getByText('Offline preview rename finished').waitFor();
+    await rail.getByLabel('Rename Project review',{exact:true}).waitFor();
     await box.fill('Who are the homeowners?');
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Offline preview Rowan Lee').waitFor();

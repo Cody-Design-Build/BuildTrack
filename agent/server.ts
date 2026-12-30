@@ -301,6 +301,14 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
     delegated,
     jobs: [],
     ask: resolved.ask,
+    rename: (session, title) =>
+      serial(async () => {
+        // The authorized turn outlives the HTTP grant. Only its own sidebar row is writable.
+        const name = field(title, 120);
+        const result = db.prepare("UPDATE sidebar SET title=? WHERE id=?").run(name, session);
+        if (!result.changes) throw new InputError("Unknown session");
+        return name;
+      }),
     turn: String(req.headers["x-grant"] ?? ""),
     permission:
       data.permission === "automatic" || data.permission === "read-only"

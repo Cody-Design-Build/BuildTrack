@@ -1,6 +1,6 @@
 import type { Recipe } from './AgentWorkflows';
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, CircleDashed, FolderTree, MessageSquare, Pin, Plus, RotateCcw, Search } from 'lucide-react';
+import { Check, ChevronRight, CircleDashed, FolderTree, MessageSquare, Pencil, Pin, Plus, X, RotateCcw, Search } from 'lucide-react';
 import type { Receipt } from './AgentContext';
 
 export type Session = {
@@ -31,6 +31,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
   jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
   busy: boolean; collapsed: boolean; save: Save; picker?: boolean;
 }) {
+  const [editing,setEditing] = useState<string|null>(null);
   const [search,setSearch] = useState('');
   const [settled,setSettled] = useState(false);
   const [folded,setFolded] = useState<string[]>([]);
@@ -76,6 +77,17 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
             <ChevronRight className={expanded?'size-3 rotate-90':'size-3'}/><span className="truncate">{name}</span><span className="ml-auto">{rows.length}</span>
           </button>}
           {expanded && rows.map(s=>{
+            if (!collapsed && editing===s.id) return <form key={s.id} className="flex items-center gap-1 p-1" onSubmit={async e=>{
+              e.preventDefault();
+              const title=String(new FormData(e.currentTarget).get('title')).trim();
+              if (title && await save(s.id,{title})) {setEditing(null);setSearch('');}
+            }}>
+              <input autoFocus name="title" aria-label="New session name" required pattern=".*\S.*" maxLength={120} defaultValue={s.title}
+                className="min-w-0 flex-1 rounded-md border bg-background p-1" onFocus={e=>e.target.select()}
+                onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setEditing(null);}}}/>
+              <button disabled={busy} aria-label="Save name" className="p-1"><Check className="size-4"/></button>
+              <button type="button" aria-label="Cancel rename" className="p-1" onClick={()=>setEditing(null)}><X className="size-4"/></button>
+            </form>;
             const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
             const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
             const Action=s.settled?RotateCcw:Check;
@@ -89,12 +101,14 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
                     <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
                     {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>
-                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')+(!picker && !s.running?' lg:group-hover:invisible lg:group-focus-within:invisible':'')}>
+                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
                     {s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
                   </small>
                 </>}
               </button>
-              {!picker && !collapsed && !s.running && <button className="right-1 rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:absolute lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+              {!collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+                aria-label={'Rename '+s.title} title="Rename session" disabled={busy} onClick={()=>setEditing(s.id)}><Pencil className="size-4"/></button>}
+              {!picker && !collapsed && !s.running && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}
                 onClick={()=>void save(s.id,{settled:!s.settled})}><Action className="size-4"/></button>}
             </div>;
@@ -118,7 +132,7 @@ export function SessionSettings({session, save, draft, change}: { session?:Sessi
     }}>
       <label className="block font-semibold">Instructions for this session<textarea name="instructions" rows={4} maxLength={2000} defaultValue={session?.instructions ?? draft}
         placeholder="For example, use the homeowner’s terminology and flag open decisions." className="mt-2 font-normal w-full rounded-md border bg-background p-2"/></label>
-      {session && <label className="block">Session title<input name="title" required maxLength={120} defaultValue={session.title} className="mt-1 w-full rounded-md border bg-background p-2"/></label>}
+      {session && <label className="block">Session title<input key={session.title} name="title" required maxLength={120} defaultValue={session.title} className="mt-1 w-full rounded-md border bg-background p-2"/></label>}
       <div className="flex flex-wrap items-center gap-3">
         {session && <><label><input name="pin" type="checkbox" defaultChecked={session.pinned}/> Pin</label>
           <button type="button" className="btn" disabled={session.running} onClick={()=>void save(session.id,{settled:!session.settled})}>{session.settled?'Reopen':'Settle'}</button></>}
