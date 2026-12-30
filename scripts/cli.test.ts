@@ -294,7 +294,10 @@ const pdfDir = join(home, 'pdfs');
 mkdirSync(pdfDir);
 const isPdf = (f: string) => existsSync(f) && readFileSync(f).subarray(0, 5).toString() === '%PDF-';
 const named = await cli(['pdf', unique], { cwd: pdfDir });
-check(named.code === 0 && isPdf(join(pdfDir, `Invoice ${unique}.pdf`)) && named.stdout.includes(`Saved Invoice ${unique}.pdf`), `pdf ${unique} finds the invoice by its number and writes "Invoice ${unique}.pdf", a file that starts with %PDF`);
+const [invoiceFile] = readdirSync(pdfDir);
+check(named.code === 0 && !!invoiceFile && invoiceFile.endsWith(` - Invoice - ${unique}.pdf`) &&
+  invoiceFile.split(' - ').length >= 4 && isPdf(join(pdfDir, invoiceFile)) && named.stdout.includes(`Saved ${invoiceFile}`),
+  `pdf ${unique} finds the invoice by number and saves a PDF named for its job, customer, type and number`);
 const pdfAgain = await cli(['pdf', unique], { cwd: pdfDir });
 check(pdfAgain.code === 2 && pdfAgain.stderr.includes('--force'), 'pdf refuses to replace an existing file without --force (exit 2)');
 check((await cli(['pdf', unique, '--force'], { cwd: pdfDir })).code === 0, '…and replaces it with --force');

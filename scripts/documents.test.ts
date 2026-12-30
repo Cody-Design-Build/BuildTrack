@@ -1,3 +1,4 @@
+import { documentTitle } from "../src/core/documents/title";
 // Every document says what core's rules say: for each sample record, the totals its document
 // builder (src/core/documents/) puts on the page equal the rule's own figures.
 // Run with `npm run test:agent` (bundled by scripts/agent-test.mjs).
@@ -43,6 +44,12 @@ const column = (doc: DocumentModel, i: number) =>
     : 0;
 
 const db = seed();
+{
+  const job = db.jobs[0];
+  const customer = db.accounts[0];
+  const sample = { ...db, jobs: [{ ...job, name: "Oak / Hill" }], accounts: [{ ...customer, name: "Smith" }], jobLinks: [{ id: "sample", jobId: job.id, partyId: customer.id, role: "Customer" as const }] };
+  check("PDF name keeps job, customer, type and option number", documentTitle(sample, job.id, "Proposal", "42-2") === "Oak - Hill - Smith - Proposal - 42-2");
+}
 
 check('the sample data has bills', db.bills.length > 0);
 for (const bill of db.bills) {

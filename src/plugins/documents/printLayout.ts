@@ -1,3 +1,4 @@
+import { documentTitle } from '../../core/documents/title';
 // Prints a package where there's no server to make its PDF (local, a preview, the demo): its
 // documents and pages drawn in one sealed frame, in order, and printed from there, as Print / PDF
 // prints a document. Job files can't go in a print, nor can "Page N of M" run through it; only the
@@ -24,4 +25,4 @@ export async function printParts(db: Db, kinds: DocumentKind[], sources: DataSou
 
 /** Prints `layout` for the document `ref`. Returns what was left out and why. */
 export const printLayout = (db: Db, kinds: DocumentKind[], sources: DataSource[], ref: DocumentRef, layout: Layout, bundle: Bundle) =>
-  printParts(db, kinds, sources, dataAt(db, kinds, ref.jobId, ref), layout.parts, `${ref.name} - ${layout.label}`, bundle);
+  printParts(db, kinds, sources, dataAt(db, kinds, ref.jobId, ref), layout.parts, documentTitle(db, ref.jobId, layout.label, ref.number || ref.id), bundle);

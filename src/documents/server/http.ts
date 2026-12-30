@@ -1,3 +1,4 @@
+import { documentTitle } from '../../core/documents/title';
 // The PDF function, /api/pdf (api/pdf.js): a PDF of any document, the same file whether a person,
 // an agent (download_pdf) or the command line asks.
 //
@@ -227,14 +228,14 @@ async function makePdf(sb: SupabaseClient, company: { id: string; name: string }
   const pdf = stampDate(await renderPdf(b, html), date);
   const t2 = performance.now();
 
-  const name = `${model.name}.pdf`;
+  const name = `${documentTitle(db, found.record.jobId, found.kind.label, found.record.number || found.record.id)}.pdf`;
   const kept = await store(sb, company.id, pdf, name);
   if (kept instanceof Response) return kept;
   const t3 = performance.now();
 
   const reply: PdfReply = { url: kept.url, pages: pdfPages(pdf), bytes: pdf.length, sha256: kept.sha256, name, fileId: kept.fileId };
   const ms = (a: number, b: number) => Math.round(b - a);
-  console.log(JSON.stringify({ pdf: name, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
+  console.log(JSON.stringify({ pdf: found.kind.id, pages: reply.pages, bytes: reply.bytes, htmlBytes: html.length, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2), store: ms(t2, t3) } }));
   return json(200, reply);
 }
 
@@ -306,7 +307,7 @@ async function renderPartsPdf(
 
   const reply: PdfReply = { url: kept.url, pages: merged.pages, bytes: merged.bytes.length, sha256: kept.sha256, name: opts.name, fileId: kept.fileId, warnings };
   const ms = (a: number, b: number) => Math.round(b - a);
-  console.log(JSON.stringify({ pdf: opts.name, pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
+  console.log(JSON.stringify({ pdf: opts.ref?.kind ?? "package", pages: reply.pages, bytes: reply.bytes, parts: drawn.parts.length, warnings: warnings.length, htmlBytes, fontBytes, look, ms: { load: ms(t0, t1), render: ms(t1, t2) - Math.round(fileMs), files: Math.round(fileMs), merge: ms(t2, t3), store: ms(t3, t4), total: ms(t0, t4) } }));
   return reply;
 }
 
@@ -334,7 +335,7 @@ async function makePackage(signedIn: SignedIn, ask: Asked, electronic = false): 
     ({ parts, numbering, label } = layout);
   }
   if (ask.to && !db.people.some((p) => p.id === ask.to) && !db.accounts.some((a) => a.id === ask.to)) return json(404, { error: 'not_found', error_description: `No person or company "${ask.to}" in ${company.name}.` });
-  const name = ask.name ? `${ask.name}.pdf` : `${ref.name} - ${label}.pdf`;
+  const name = ask.name ? `${ask.name}.pdf` : `${documentTitle(db, ref.jobId, ask.layout ? label : found.kind.label + ' package', ref.number || ref.id)}.pdf`;
   const reply = await renderPartsPdf(signedIn, loaded, loadedBundle, { electronic, jobId: ref.jobId, ref, parts, numbering, to: ask.to, date: ref.date, name });
   return reply instanceof Response ? reply : json(200, reply);
 }

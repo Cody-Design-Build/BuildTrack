@@ -298,7 +298,7 @@ export function NewPackageDialog({ jobId: initial, onClose }: { jobId: string; o
         </Field>
       )}
       <Field label="Name">
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={doc ? `${doc.name} packet` : 'Named after the job'} />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Use automatic name" />
       </Field>
       {why && jobId && <p role="alert" className="text-sm text-destructive">{why}</p>}
       <div className="flex justify-end gap-2">
