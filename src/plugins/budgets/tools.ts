@@ -7,7 +7,7 @@ import { BUDGET_KINDS, COST_TYPES, type BudgetLine, type PaymentStep } from '../
 import { scheduleOf, scheduleProblem, whyNotSchedule } from '../../core/money-in/schedule';
 import base from './base';
 import {
-  approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
+  approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, deleteBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
   setPaymentSchedule, whyNotBudgetStatus, whyNotEditBudget,
 } from '../../core/money-in/budgets';
 
@@ -70,6 +70,18 @@ const summary = (db: Parameters<typeof linesByBudget>[0], id: string) => {
   const t = budgetTotals(linesByBudget(db), b);
   return { id, label: budgetLabel(b), status: b.status, cost: round2(t.cost), price: round2(t.price) };
 };
+
+function draftForDeletion(db: Parameters<typeof deleteBudget>[0], jobId: string, budgetId: string) {
+  const b = find(db.budgets, budgetId, 'budget');
+  if (b.jobId !== jobId) throw new Error('This budget belongs to a different job.');
+  refuseIf(whyNotEditBudget(db, budgetId));
+  if (b.signedCopy) throw new Error('This draft has a signed copy.');
+  const lines = new Set(db.budgetLines.filter((l) => l.budgetId === budgetId).map((l) => l.id));
+  if (db.expenses.some((e) => e.budgetLineId && lines.has(e.budgetLineId))) {
+    throw new Error('This draft has linked expenses. Review them before deleting it.');
+  }
+  return b;
+}
 
 export default {
   plugin: base.id,
@@ -242,9 +254,27 @@ export default {
     }),
 
     defineTool({
+      name: 'delete_draft_budget',
+      title: 'Delete a draft budget',
+      description: 'Remove one explicitly unwanted draft proposal or change order and its lines. Verify the job and draft with job_budgets and get_budget first. Drafts cannot be voided.',
+      input: z.object({ jobId: z.string(), budgetId: z.string() }),
+      writes: true,
+      confirm: ({ db }, { jobId, budgetId }) => {
+        const b = draftForDeletion(db, jobId, budgetId);
+        const s = summary(db, budgetId);
+        return `Delete draft ${s.label} "${b.title}" (${usd(s.price)}) and all its lines on ${names(db).job(jobId)}?`;
+      },
+      run: async (ctx, { jobId, budgetId }) => {
+        draftForDeletion(ctx.db, jobId, budgetId);
+        await ctx.save(deleteBudget(ctx.db, budgetId));
+        return { deleted: budgetId, jobId };
+      },
+    }),
+
+    defineTool({
       name: 'set_budget_status',
       title: 'Send, decline or void a budget',
-      description: 'Marks a budget Sent (locks it so it matches what the customer saw), Declined or Void. Recording that it was sent does not email anyone. For a signed budget use approve_budget.',
+      description: 'Marks a budget Sent (locks it so it matches what the customer saw), Declined or Void. Recording that it was sent does not email anyone. For an unwanted draft use delete_draft_budget. For a signed budget use approve_budget.',
       input: z.object({ budgetId: z.string(), status: z.enum(['Sent', 'Declined', 'Void']) }),
       writes: true,
       confirm: ({ db }, { budgetId, status }) => {
