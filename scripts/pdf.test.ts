@@ -900,6 +900,11 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
     check(!composed.error && !note.error && !pkgDl.error && pkgBytes && Buffer.from(pkgBytes.subarray(0, 5)).toString() === '%PDF-' && pkgTxt.includes(noteText) && pkgTxt.includes(draftProp.number) && /Page 1 of/.test(pkgTxt),
       `download_pdf({ packageId }) downloads the draft package (${pkgDl.data?.pages} pages) with the one-off note and page numbers`, composed.error || note.error || pkgDl.error || pkgTxt.slice(0, 200));
 
+    const byNumber = await run('download_pdf', { kind: 'proposal', document: draftProp.number });
+    check(!byNumber.error && byNumber.data?.sha256 === pkgDl.data?.sha256
+      && byNumber.data?.name === `${documentTitle(db, draftProp.jobId, 'Proposal package', draftProp.number)}.pdf`,
+      'download_pdf by number returns the same numbered packet bytes with the Document tab filename', byNumber.error || byNumber.data?.name);
+
     // mark_sent freezes the snapshot JSON and recipient PDF into storage, locks the package and moves the proposal to Sent
     const sent = await run('mark_sent', { packageId: pkgId, confirmed: true });
     const pkgRow = fake.of(A.id).find((r) => r.collection === 'packages' && r.id === pkgId)?.data as { status?: string; sent?: { bundle: string; snapshot: { fileId: string }; copies: { to: string; pdf?: { fileId: string } }[] } } | undefined;

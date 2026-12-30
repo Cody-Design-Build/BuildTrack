@@ -1,4 +1,5 @@
 import './document-numbering.test';
+import { isDeepStrictEqual } from 'node:util';
 import { documentBody } from '../src/documents/render';
 import { budgetDocument } from '../src/core/documents/budget';
 import { applySample, emptyCrew } from '../src/plugins/crew/sample';
@@ -1718,6 +1719,11 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const dlPkg = await call(cPdf, 'download_pdf', { packageId: pkgId });
   check(!dlLayout.error && pdfRequests[0]?.layout === 'proposal-contract' && (pdfRequests[0]?.document as { id: string })?.id === proposal.id, 'download_pdf with layout forwards { document, layout } to /api/pdf');
   check(!dlPkg.error && Array.isArray(pdfRequests[1]?.parts) && (pdfRequests[1]?.parts as unknown[]).length === 5 && pdfRequests[1]?.name === composed.data.name, 'download_pdf with packageId forwards the draft package parts and name to /api/pdf');
+
+  const byDocument = await call(cPdf, 'download_pdf', { kind: 'proposal', document: proposal.number });
+  const { name: _packageName, ...expected } = pdfRequests[1];
+  check(!byDocument.error && isDeepStrictEqual(pdfRequests[2], expected),
+    'download_pdf by document uses the draft packet parts, numbering and recipient with the Document tab filename');
 
   // mark_sent: refuses invalid package before asking; asks first without changing anything; confirmed marks sent and moves proposal to Sent
   const emptyPkg = await call(c, 'compose', { jobId: proposal.jobId, name: 'Empty draft', parts: [] });

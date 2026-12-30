@@ -15,7 +15,7 @@ import { bidPackageDocument } from '../src/plugins/bids/document';
 import type { BidsDb } from '../src/plugins/bids/types';
 import type { DocumentModel } from '../src/core/documents/model';
 import { documentOf, documentRefs, findDocument, pdfChoices } from '../src/core/documents/kinds';
-import { layoutsFor } from '../src/core/documents/package';
+import { latestDraftFor, layoutsFor } from '../src/core/documents/package';
 import { documentKinds } from '../src/plugins/registry';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
@@ -42,6 +42,19 @@ const column = (doc: DocumentModel, i: number) =>
   doc.body.kind === 'table'
     ? doc.body.sections.flat().reduce((s, r) => s + (r.kind === 'line' ? Number(r.cells[i]) : r.kind === 'group' ? Number(r.cells[i - 1]) : 0), 0)
     : 0;
+
+{
+  const about = { kind: 'proposal', id: 'sample' };
+  const latest = { about, status: 'Draft', updated: '2026-04-02' };
+  const unrelated = [
+    { ...latest, status: 'Sent', updated: '2026-04-03' },
+    { ...latest, about: { ...about, id: 'other' }, updated: '2026-04-04' },
+    { ...latest, about: { ...about, kind: 'invoice' }, updated: '2026-04-05' },
+  ];
+  check('a document alone ignores sent packets and drafts for other documents', !latestDraftFor(unrelated, about));
+  const drafts = [{ ...latest, updated: '2026-04-01' }, latest, ...unrelated];
+  check('the Document tab and agent choose the most recently updated matching draft', latestDraftFor(drafts, about) === latest);
+}
 
 const db = seed();
 {
