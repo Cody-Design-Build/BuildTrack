@@ -164,7 +164,7 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
-    <strong>{action.tool === 'gmail_send_draft' ? 'Send this email and attached PDF now?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
+    <strong>{action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
     {!combined && !terminal && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}

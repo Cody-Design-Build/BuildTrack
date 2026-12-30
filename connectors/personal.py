@@ -21,6 +21,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 import gmail
+import gmail_modify
 import dropbox_files
 import gusto
 import inventory
@@ -39,7 +40,7 @@ APPS = {
         name="Gmail",
         authorize="https://accounts.google.com/o/oauth2/v2/auth",
         token="https://oauth2.googleapis.com/token",
-        scope=gmail.SCOPE,
+        scope=gmail_modify.SCOPE,
     ),
     "gusto": dict(
         name="Gusto",
@@ -288,13 +289,14 @@ async def exchange(key, data, cfg):
         extra = {}
         if key == "gmail":
             scopes = set(tokens.get("scope", "").split())
-            if scopes not in ({gmail.READ_SCOPE}, set(gmail.SCOPE.split())):
+            if scopes not in ({gmail.READ_SCOPE}, set(gmail.SCOPE.split()), {gmail_modify.SCOPE}):
                 raise PermissionError
             if data.get("grant_type") == "authorization_code":
-                requested = gmail.SCOPE if gmail_review_key() else gmail.READ_SCOPE
+                requested = gmail_modify.SCOPE if gmail_review_key() else gmail.READ_SCOPE
                 if scopes != set(requested.split()):
                     raise PermissionError
-            extra["compose"] = scopes == set(gmail.SCOPE.split())
+            extra["compose"] = scopes != {gmail.READ_SCOPE}
+            extra["modify"] = scopes == {gmail_modify.SCOPE}
         return dict(
             **extra,
             access=tokens["access_token"],
@@ -419,7 +421,7 @@ async def settings(cfg, uid, allowed, body):
                 disabled=k not in allowed,
                 paused=token.get("paused", False),
                 account=token.get("account"),
-                **({"compose": bool(token.get("compose"))}
+                **({"compose": bool(token.get("compose")), "modify": bool(token.get("modify"))}
                    if k == "gmail" and gmail_review_key() else {}),
             )
         )
@@ -470,7 +472,7 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                     routes[tool.name] = (key, tool.name)
                     output.append(tool.model_copy(update=binding))
                 if key == "gmail" and reviewed and not reads and token.get("compose") and binding:
-                    for tool in gmail.WRITES:
+                    for tool in gmail.WRITES + (gmail_modify.TOOLS if token.get("modify") else []):
                         routes[tool.name] = (key, tool.name)
                         output.append(tool.model_copy(update=binding))
                 continue
@@ -511,11 +513,16 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
             if key == "gmail":
                 access = await access_token(cfg, uid, key)
                 token = load(path(cfg, uid, key))
-                writing = remote in {tool.name for tool in gmail.WRITES}
+                modifying = remote in {tool.name for tool in gmail_modify.TOOLS}
+                if modifying and not token.get("modify"):
+                    raise PermissionError
+                writing = modifying or remote in {tool.name for tool in gmail.WRITES}
                 if writing and (not reviewed or reads or not token.get("compose")
                                 or not expected or expected != token.get("connection_id")):
                     raise PermissionError
                 action = gmail.write if writing else gmail.read
+                if modifying:
+                    action = gmail_modify.run
                 result = await action(access, token["account"], remote, arguments)
                 return [
                     TextContent(

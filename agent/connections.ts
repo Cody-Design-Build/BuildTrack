@@ -10,7 +10,12 @@ import {
   type approvals,
 } from "./actions.ts";
 
-import { emailProposal, mailSchema } from "./gmail-action.ts";
+import {
+  mailboxAction,
+  composeSchemas,
+  emailProposal,
+  mailSchema,
+} from "./gmail-action.ts";
 import { proposalMail, ProposalMailError } from "./proposal-mail.ts";
 
 export type Permission = "ask" | "automatic" | "read-only";
@@ -163,11 +168,17 @@ export async function workspaceAction(
   );
   let binding = "";
   const key = process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+  const modify = "gmail_modify_message";
+  const managed = [
+    mailSchema.name,
+    modify,
+    ...composeSchemas.map((t) => t.name),
+  ];
   const mailKey =
     source === "provider" &&
     key &&
     /^[!-~]{32,128}$/.test(key) &&
-    ["list", "describe", mailSchema.name].includes(tool)
+    ["list", "describe", ...managed].includes(tool)
       ? key
       : undefined;
   const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -201,7 +212,14 @@ export async function workspaceAction(
       tools.push(...next.tools);
       cursor = next.nextCursor;
     }
-    const rawMail = new Set(["gmail_create_draft", "gmail_send_draft"]);
+    const rawMail = new Set([
+      "gmail_create_draft",
+      "gmail_send_draft",
+      "gmail_prepare_reply",
+      "gmail_preview_modify",
+      ...managed,
+    ]);
+    const change = tools.find((t) => t.name === modify);
     const connection = tools.find((t) => t.name === "gmail_create_draft")
       ?._meta?.["buildtrack/connection"];
     const available =
@@ -213,55 +231,76 @@ export async function workspaceAction(
           t.name === "gmail_send_draft" &&
           t._meta?.["buildtrack/connection"] === connection,
       );
+    const bound = (name: string) =>
+      tools.some(
+        (t) =>
+          t.name === name && t._meta?.["buildtrack/connection"] === connection,
+      );
+    const compose = available && bound("gmail_prepare_reply");
+    const editable =
+      available && bound(modify) && bound("gmail_preview_modify");
     for (let i = tools.length - 1; i >= 0; i--)
-      if (rawMail.has(tools[i].name) || tools[i].name === mailSchema.name)
-        tools.splice(i, 1);
+      if (rawMail.has(tools[i].name)) tools.splice(i, 1);
     if (available) tools.push(mailSchema);
-    if (tool === mailSchema.name) {
-      if (!available || !ask || typeof connection !== "string")
+    if (compose) tools.push(...composeSchemas);
+    if (editable && change) tools.push(change);
+    if (managed.includes(tool)) {
+      if (
+        !available ||
+        !ask ||
+        typeof connection !== "string" ||
+        !tools.some((t) => t.name === tool)
+      )
         return JSON.stringify({
           unavailable: true,
           next: "Check hosted Gmail setup and reconnect Gmail in Settings → Connections.",
         });
       binding = connection;
-      return JSON.stringify(
-        await emailProposal(
-          args,
-          (budgetId) =>
-            proposalMail(
-              app,
-              () => credential(id),
-              budgetId,
-              (input) =>
-                workspaceAction(
+      const reviewMail = (name: string, preview: Record<string, unknown>) =>
+        ask(id, conversation, "provider", name, preview);
+      const invoke = async (name: string, data: Record<string, unknown>) => {
+        await credential(id);
+        const result = await client.callTool({ name, arguments: data });
+        if (
+          result.isError ||
+          !Array.isArray(result.content) ||
+          result.content[0]?.type !== "text"
+        )
+          throw Error();
+        const value: unknown = JSON.parse(result.content[0].text);
+        if (!record(value)) throw Error();
+        return value;
+      };
+      const action =
+        tool === mailSchema.name
+          ? emailProposal(
+              args,
+              (budgetId) =>
+                proposalMail(
                   app,
-                  id,
-                  credential,
-                  input,
-                  undefined,
-                  false,
-                  "read-only",
+                  () => credential(id),
+                  budgetId,
+                  (input) =>
+                    workspaceAction(
+                      app,
+                      id,
+                      credential,
+                      input,
+                      undefined,
+                      false,
+                      "read-only",
+                    ),
                 ),
-            ),
-          (name, preview) => ask(id, conversation, "provider", name, preview),
-          async (name, data) => {
-            await credential(id);
-            const result = await client.callTool({ name, arguments: data });
-            if (
-              result.isError ||
-              !Array.isArray(result.content) ||
-              result.content[0]?.type !== "text"
+              reviewMail,
+              invoke,
             )
-              throw Error();
-            const value: unknown = JSON.parse(result.content[0].text);
-            if (!record(value)) throw Error();
-            return value;
-          },
-        ).catch((error: unknown) => ({
+          : mailboxAction(tool, args, reviewMail, invoke);
+      return JSON.stringify(
+        await action.catch((error: unknown) => ({
           error:
             error instanceof ProposalMailError
               ? error.message
-              : "Unable to complete proposal email. Check Gmail Drafts and Sent before retrying.",
+              : "Could not complete the Gmail action. Check the mailbox before retrying.",
         })),
       );
     }

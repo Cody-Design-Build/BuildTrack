@@ -73,6 +73,7 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
   const url =
     app + "/storage/v1/object/sign/files/company/pdf-" + sha256 + "?token=test";
   const events: string[] = [];
+  let expanded = false;
   t.mock.method(globalThis, "fetch", async (req: Request | URL) => {
     if (req instanceof URL) {
       assert.equal(req.href, url);
@@ -100,7 +101,17 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
     if (rpc.method === "tools/list")
       return reply({
         tools: (provider
-          ? ["gmail_create_draft", "gmail_send_draft"]
+          ? [
+              "gmail_create_draft",
+              "gmail_send_draft",
+              ...(expanded
+                ? [
+                    "gmail_prepare_reply",
+                    "gmail_preview_modify",
+                    "gmail_modify_message",
+                  ]
+                : []),
+            ]
           : ["get_record", "list_records", "download_pdf"]
         ).map((name) => ({
           name,
@@ -116,6 +127,15 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
       assert.equal(req.headers.get("x-buildtrack-gmail-review"), key);
       assert.equal(req.headers.get("x-buildtrack-connection"), binding);
       events.push(name);
+      if (name === "gmail_preview_modify")
+        return response({
+          ...data,
+          account: "me@example.test",
+          subject: "Sample",
+          from: "other@example.test",
+        });
+      if (name === "gmail_modify_message")
+        return response({ ...data, verified: true });
       return response(
         name === "gmail_create_draft"
           ? { ...data, from: "me@example.test", draftId: "abc", digest: "123" }
@@ -184,4 +204,112 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
     "review gmail_send_draft",
     "gmail_send_draft",
   ]);
+  expanded = true;
+  events.length = 0;
+  assert.deepEqual(
+    JSON.parse(await call("list", {})).map((t: { name: string }) => t.name),
+    [
+      "gmail_email_proposal",
+      "gmail_compose",
+      "gmail_reply",
+      "gmail_modify_message",
+    ],
+  );
+  await assert.rejects(call("gmail_prepare_reply", {}));
+  assert.match(
+    await call(
+      "gmail_modify_message",
+      { id: "id", action: "archive" },
+      "read-only",
+    ),
+    /readOnly/,
+  );
+  assert.equal(
+    JSON.parse(
+      await call("gmail_modify_message", { id: "id", action: "archive" }),
+    ).verified,
+    true,
+  );
+  assert.equal(
+    JSON.parse(
+      await call("gmail_compose", {
+        to: ["one@example.test"],
+        bcc: ["two@example.test"],
+        subject: "Test",
+        body: "Sample",
+        send: true,
+      }),
+    ).sent,
+    true,
+  );
+  assert.deepEqual(events, [
+    "gmail_preview_modify",
+    "review gmail_modify_message",
+    "gmail_modify_message",
+    "review gmail_create_draft",
+    "gmail_create_draft",
+    "review gmail_send_draft",
+    "gmail_send_draft",
+  ]);
+});
+
+import { mailboxAction } from "./gmail-action.ts";
+test("reply-all uses only connector recipients and never sends on preview mismatch", async () => {
+  const calls: string[] = [];
+  const result = await mailboxAction(
+    "gmail_reply",
+    { messageId: "abc", replyAll: true, body: "Thanks", send: true },
+    async (name, data) => {
+      calls.push(name);
+      assert.deepEqual(data.to, ["sender@example.test"]);
+      return true;
+    },
+    async (name, data) => {
+      calls.push(name);
+      if (name === "gmail_prepare_reply")
+        return {
+          from: "me@example.test",
+          to: ["sender@example.test"],
+          cc: [],
+          subject: "Re: Project",
+          replyTo: "abc",
+          replyAll: true,
+          threadId: "def",
+        };
+      return {
+        ...data,
+        cc: ["other@example.test"],
+        draftId: "a",
+        digest: "b",
+        from: "me@example.test",
+      };
+    },
+  );
+  assert.ok("error" in result);
+  assert.deepEqual(calls, [
+    "gmail_prepare_reply",
+    "gmail_create_draft",
+    "gmail_create_draft",
+  ]);
+});
+test("declining a mailbox change leaves the message untouched", async () => {
+  const data = { action: "trash", id: "abc" };
+  const result = await mailboxAction(
+    "gmail_modify_message",
+    data,
+    async (_, preview) => {
+      assert.equal(preview.subject, "Example");
+      return false;
+    },
+    async (name) => {
+      assert.equal(name, "gmail_preview_modify");
+      return {
+        ...data,
+        account: "me@example.test",
+        subject: "Example",
+        from: "sender@example.test",
+      };
+    },
+  );
+  assert.equal("declined" in result && result.declined, true);
 });
