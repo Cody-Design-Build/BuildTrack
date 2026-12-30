@@ -81,6 +81,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
             const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
             const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
             const Action=s.settled?RotateCcw:Check;
+            const actionLabel=s.settled?'Reopen':'Settle';
             return <div key={s.id} className={'group relative flex items-center rounded-md hover:bg-sidebar-accent '+(selected===s.id?'bg-sidebar-accent text-sidebar-accent-foreground':'')}>
               <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
                 className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left">
@@ -98,9 +99,10 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
               </button>
               {allowRename && !collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={'Rename '+s.title} title="Rename session" disabled={busy} onClick={()=>setEditing(s.id)}><Pencil className="size-4"/></button>}
-              {!picker && !collapsed && !s.running && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
-                aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}
-                onClick={()=>void save(s.id,{settled:!s.settled})}><Action className="size-4"/></button>}
+              {!collapsed && !s.running && <button type="button"
+                className={'shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground '+(picker?'px-2 py-2 text-xs font-medium':'p-1 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100')}
+                aria-label={actionLabel+' '+s.title} title={actionLabel} disabled={busy}
+                onClick={()=>void save(s.id,{settled:!s.settled})}>{picker?actionLabel:<Action className="size-4"/>}</button>}
             </div>;
           })}
         </section>;
