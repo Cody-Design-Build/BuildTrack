@@ -128,7 +128,15 @@ try {
   assert.equal(uploads, 0);
   assert.equal(downloads, 0);
   assert.ok(requests.every((path) => path === '/rest/v1/records'));
+  writeFileSync(config, JSON.stringify({ ...cfg, routes: [{ ...target, job: 'other' }] }));
+  await run('--publish');
+  assert.equal(process.exitCode, 1);
+  assert.equal(downloads, 0);
+  assert.equal(uploads, 0);
+  process.exitCode = 0;
+  writeFileSync(config, JSON.stringify(cfg));
   await assert.rejects(connect('sample', 'wrong', '12'));
+  await assert.rejects(connect('sample', 'company', 'other'));
   const send = await connect('sample', 'company', '12');
   folderId = 'id:other';
   await assert.rejects(publish(plan, target, bytes, send));
@@ -139,6 +147,12 @@ try {
   assert.equal(process.exitCode, 1);
   process.exitCode = 0;
   assert.equal(uploads, 1);
+  writeFileSync(config, JSON.stringify({ ...cfg, routes: [{ ...target, path: '/Another folder' }] }));
+  await run('--publish');
+  assert.equal(process.exitCode, 1);
+  assert.equal(uploads, 1);
+  process.exitCode = 0;
+  writeFileSync(config, JSON.stringify(cfg));
   attempt = 'different';
   await run('--publish');
   assert.equal(process.exitCode, 1);
@@ -151,7 +165,7 @@ try {
   assert.equal(receipt.rev, 'abc');
   await run('--publish');
   assert.equal(uploads, 3);
-  assert.equal(downloads, 3);
+  assert.equal(downloads, 4);
   attempt = 'ok';
   assert.equal((await publish(plan, target, bytes, send)).id, saved.id);
   console.log('PASS company publishing, identity, original integrity, retries, conflicts and receipts');

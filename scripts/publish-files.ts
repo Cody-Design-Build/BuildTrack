@@ -156,13 +156,24 @@ export async function run(mode = process.argv[2] ?? '--plan') {
             }
             const target = routes.get(JSON.stringify([plan.job, plan.kind]));
             if (!target) {
+              if (!send)
+                console.log(
+                  JSON.stringify({ unmapped: true, job: plan.job, kind: plan.kind, key: plan.key }),
+                );
               totals.unmapped++;
               continue;
             }
             if (!send) {
               totals.pending++;
               console.log(
-                JSON.stringify({ key: plan.key, stage: plan.stage, folder: target.path, name: plan.name }),
+                JSON.stringify({
+                  key: plan.key,
+                  job: plan.job,
+                  kind: plan.kind,
+                  stage: plan.stage,
+                  folder: target.path,
+                  name: plan.name,
+                }),
               );
               continue;
             }

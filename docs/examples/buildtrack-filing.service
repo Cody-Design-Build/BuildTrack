@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish issued and signed BuildTrack copies to company Dropbox
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=buildtrack-filing
+WorkingDirectory=/srv/example
+EnvironmentFile=/etc/example/filing.env
+StateDirectory=example/filing
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node /srv/example/node_modules/.cache/buildtrack/publish-files.mjs --publish
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=15min
