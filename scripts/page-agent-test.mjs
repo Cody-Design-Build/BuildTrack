@@ -23,10 +23,22 @@ try {
     await picker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
     const [row, menu] = await Promise.all([trigger.boundingBox(), picker.boundingBox()]);
     assert.ok(Math.abs(menu.x-row.x) < 1 && Math.abs(menu.width-row.width) < 1);
-    assert.ok(Math.abs(menu.y+menu.height-row.y) < 1);
-    assert.ok(row.width > (await input.boundingBox()).width - 2);
+    const bounds = await panel.boundingBox();
+    assert.ok(Math.abs(menu.y-row.y-row.height) < 1);
+    assert.ok(Math.abs(row.y-bounds.y) < 1 && Math.abs(row.x-bounds.x-1) < 1);
+    assert.ok(Math.abs(row.width-bounds.width+1) < 1);
+    const history = panel.locator('.overflow-y-auto.overscroll-contain').first();
+    assert.ok((await history.boundingBox()).y >= row.y+row.height-1);
     await p.keyboard.press('Escape');
     await picker.waitFor({state:'hidden'});
+    const scroll = await history.evaluate(node => {
+      node.firstElementChild.style.minHeight = '200vh';
+      node.scrollTop = 200;
+      return node.scrollTop;
+    });
+    assert.ok(scroll > 0);
+    assert.equal((await trigger.boundingBox()).y, row.y);
+    await history.evaluate(node => node.firstElementChild.style.removeProperty('min-height'));
   };
   await checkPicker();
   const measure = () => input.evaluate(node => {

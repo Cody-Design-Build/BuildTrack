@@ -143,7 +143,7 @@ try {
   assert.equal(await page.getByRole('link',{name:'Details'}).getAttribute('href'),'/jobs');
   assert.equal(await page.getByRole('cell',{name:'Gutter'}).count(),1);
   assert.equal(await page.locator('a[href^="javascript:"],img[src*="example.invalid"]').count(),0);
-  assert.equal(await page.locator('form:has(textarea[aria-label="Message"]) button[title="Switch sessions"]').count(),1);
+  assert.equal(await page.locator('section:has(textarea[aria-label="Message"]) button[title="Switch sessions"]').count(),1);
   await button('Approve once').click();
   await page.getByText('Share visible control labels with Agent?').waitFor();
   await button('Approve once').click();

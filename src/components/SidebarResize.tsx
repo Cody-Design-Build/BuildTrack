@@ -73,12 +73,14 @@ export function RightSidebar({
   label,
   hidden,
   fullHeight,
+  flush,
   children,
 }: {
   id: string;
   label: string;
   hidden?: boolean;
   fullHeight?: boolean;
+  flush?: boolean;
   children: ReactNode;
 }) {
   const right = useSidebarWidth('right');
@@ -91,7 +93,7 @@ export function RightSidebar({
       className={"fixed top-14 bottom-[var(--tabs-h)] sm:bottom-0 right-0 z-30 w-[22rem] lg:w-[var(--right-width)] max-w-full shrink-0 border-l bg-background lg:sticky lg:z-auto " + (fullHeight ? "lg:top-0 lg:h-dvh" : "lg:top-14 lg:h-[calc(100dvh-3.5rem)]")}
     >
       {right.handle}
-      <div className="h-full space-y-4 overflow-auto p-3">{children}</div>
+      <div className={flush ? 'h-full overflow-hidden' : 'h-full space-y-4 overflow-auto p-3'}>{children}</div>
     </aside>
   );
 }

@@ -347,7 +347,7 @@ const panelViews = [
 export function PageAssistant() {
   const chat=useContext(PageChat);
   if(!chat?.open)return null;
-  return <RightSidebar id="page-agent" label="Page Agent">
+  return <RightSidebar flush id="page-agent" label="Page Agent">
     <AgentPage compact/>
   </RightSidebar>;
 }
@@ -435,7 +435,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
   return <div data-agent-ui className={compact ? 'flex h-full min-w-0' : 'flex min-w-0 items-start'}>
   <div className="min-w-0 flex-1">
   {!compact && header}
-  <section className={"mx-auto flex min-w-0 w-full max-w-3xl flex-col "+(compact?"h-full gap-[var(--row-pad-y)]":"gap-5 p-6")}>
+  <section className={"mx-auto flex min-w-0 w-full flex-col "+(compact?(ready?"h-full gap-[var(--row-pad-y)]":"h-full overflow-auto gap-5 p-3"):"max-w-3xl gap-5 p-6")}>
     <h1 className="sr-only">Agent</h1>
     {hostedAgent && !account && (failed || (!pending && device)) ? <>
       {failed ? <><p role="alert">Couldn’t open Agent. Check your access or try again.</p>
@@ -455,7 +455,31 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
       {failed && <p role="alert">Couldn’t change accounts. Try again.</p>}
     </> : !w.ready && w.error ? <><p role="alert">{w.error}</p><button className="btn" onClick={w.retry}>Retry</button></> : <>
 
-      <div ref={history} className={compact ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'contents'}
+        {compact && ready && <div className="w-full min-w-0 shrink-0 bg-card">
+          <Popover open={switching} onOpenChange={open=>{
+            if (open) setView('Files');
+            setSwitching(open);
+          }}>
+            <PopoverTrigger asChild>
+              <button type="button" disabled={w.busy} title="Switch sessions"
+                aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
+                className="flex w-full items-center gap-2 border-b border-[var(--surface-border)] px-3 py-[var(--row-pad-y)] text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted">
+                <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
+                <span className="truncate">{w.current?.title || 'New session'}</span>
+                {w.current?.settled && <span>· Settled</span>}
+                <ChevronDown className="ml-auto size-3.5 shrink-0"/>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
+              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-t-none border-t-0 p-2">
+              <SessionRail {...w} picker collapsed={false} select={id=>{
+                w.select(id);
+                setSwitching(false);
+              }}/>
+            </PopoverContent>
+          </Popover>
+        </div>}
+      <div ref={history} className={compact ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain px-3' : 'contents'}
         onScroll={e=>{
           const node=e.currentTarget;
           followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight < 32;
@@ -482,7 +506,7 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
 
       </div>
       </div>
-      <div className={compact ? 'relative shrink-0' : 'sticky bottom-16 sm:bottom-4'}
+      <div className={compact ? 'relative mx-3 mb-3 shrink-0' : 'sticky bottom-16 sm:bottom-4'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
         {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
       <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
@@ -492,30 +516,6 @@ export function AgentPage({compact=false}:{compact?:boolean}={}) {
         followLatest.current = true;
         void w.send(compact ? currentPage(pathname, evidence) : undefined);
       }}>
-        {compact && ready && <div className="w-full min-w-0 border-b pb-1">
-          <Popover open={switching} onOpenChange={open=>{
-            if (open) setView('Files');
-            setSwitching(open);
-          }}>
-            <PopoverTrigger asChild>
-              <button type="button" disabled={w.busy} title="Switch sessions"
-                aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:rounded-t-none data-[state=open]:bg-muted">
-                <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
-                <span className="truncate">{w.current?.title || 'New session'}</span>
-                {w.current?.settled && <span>· Settled</span>}
-                <ChevronDown className="ml-auto size-3.5 shrink-0"/>
-              </button>
-            </PopoverTrigger>
-            <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="top" sideOffset={0} collisionPadding={12}
-              className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-b-none p-2">
-              <SessionRail {...w} picker collapsed={false} select={id=>{
-                w.select(id);
-                setSwitching(false);
-              }}/>
-            </PopoverContent>
-          </Popover>
-        </div>}
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
