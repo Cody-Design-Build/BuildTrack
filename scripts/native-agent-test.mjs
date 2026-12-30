@@ -154,6 +154,12 @@ try {
     await switchTo('Agent');
     assert.equal(await page.getByRole('spinbutton').inputValue(),'2');
     await page.getByRole('button',{name:'Send',exact:true}).click();
+    await page.locator('[data-chat-row]').getByRole('button',{name:'Preview',exact:true}).click();
+    const preview = page.locator('iframe[title="sample.pdf"]');
+    await preview.waitFor();
+    assert.match(await preview.getAttribute('src'),/^blob:.*#page=2$/);
+    await click('Close preview');
+    await preview.waitFor({state:'detached'});
     const download = page.waitForEvent('download');
     await click('Download sample.pdf · page 2');
     const {readFile} = await import('node:fs/promises');

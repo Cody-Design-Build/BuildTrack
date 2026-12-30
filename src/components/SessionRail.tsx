@@ -8,7 +8,7 @@ export type Session = {
   external?:string;
   unread?:boolean;
   id: string; title: string; running: boolean; error?: string;
-  messages: {skill?:string;pageLabel?:string; role: string; text: string; files?: Receipt[]}[];
+  messages: {activity?: import('./AgentActivity').Step[];skill?:string;pageLabel?:string; role: string; text: string; files?: Receipt[]}[];
   pinned: boolean; settled: boolean; updated: number; started: number; instructions: string;
 };
 type Change = Partial<Pick<Session,'title'|'instructions'|'pinned'|'settled'>>;

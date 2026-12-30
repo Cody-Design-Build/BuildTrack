@@ -1,3 +1,4 @@
+import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
 import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
@@ -59,7 +60,8 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const [snapshot, setSnapshot] = useState<Library & {actions?:Action[];workspaceId: string; sessions: Session[]}>();
+  const positions = useRef(new Map<string, {index:number; offset:number}>());
+  const [snapshot, setSnapshot] = useState<Library & {actions?:Action[];rules?:{conversation:string;source:string;tool:string}[];workspaceId: string; sessions: Session[]}>();
   const [selected, select] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [choices,setChoices]=useState<Record<string,string>>({});
@@ -247,7 +249,13 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     setDrafts(old=>({...old,new:next}));
     select(null);
   }
-  return { permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  async function forget() {
+    try {
+      await tool('api/action',{forget:true});
+      setSnapshot(old=>old && {...old,rules:[]});
+    } catch { setError('Could not clear permissions. Reconnect and try again.'); }
+  }
+  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -462,11 +470,31 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
   const settingsOpen = view==='Session settings' && (compact || panel);
   const last = w.current?.messages.slice(-1)[0];
+  const currentStep = last?.activity?.find(step=>step.status==='pending');
+  const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected);
   const history = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   useLayoutEffect(() => {
-    followLatest.current = true;
-  }, [w.selected]);
+    const node = history.current;
+    const id = w.selected;
+    const positions = w.positions.current;
+    const saved = id && positions.get(id);
+    followLatest.current = !saved;
+    const rows = () => node?.querySelectorAll<HTMLElement>('[data-chat-row]');
+    if (saved && node) {
+      const row = rows()?.[saved.index];
+      if (row) node.scrollTop += row.getBoundingClientRect().top-node.getBoundingClientRect().top-saved.offset;
+    }
+    return ()=>{
+      if (!node || !id) return;
+      if (followLatest.current) {positions.delete(id);return}
+      const top=node.getBoundingClientRect().top;
+      rows()?.forEach((row,index)=>{
+        const rect=row.getBoundingClientRect();
+        if(rect.top<=top+10 && rect.bottom>=top-10)positions.set(id,{index,offset:rect.top-top});
+      });
+    };
+  }, [w.selected,compact,ready]);
   useLayoutEffect(() => {
     const node = history.current;
     if (!node) return;
@@ -503,6 +531,11 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       {hostedAgent && <p className="text-xs text-muted-foreground">{w.permission==='automatic'
         ? 'Routine edits, including draft prices and quantities, save immediately. Sensitive actions still require approval.'
         : w.permission==='ask' ? 'Review every change before it is applied.' : 'Agent can read records and suggest changes only.'}</p>}
+      {!!w.snapshot?.rules?.length && <details className="text-sm">
+        <summary className="cursor-pointer">Remembered permissions ({w.snapshot.rules.length})</summary>
+        {w.snapshot.rules.map(rule=><p key={JSON.stringify(rule)}>{readable(rule.tool)} · {rule.conversation ? (w.sessions.find(s=>s.id===rule.conversation)?.title || 'One chat') : 'All chats'}</p>)}
+        <button className="btn" onClick={()=>void w.forget()}>Forget all permissions</button>
+      </details>}
       {!!w.snapshot?.skills?.length && <span className="block font-medium">Skill</span>}
         {!!w.snapshot?.skills?.length && <select aria-label="Skill" disabled={w.busy} className="w-full bg-background text-sm" value={w.skill} onChange={e=>w.choose(e.target.value)}>
           <option value="">{w.snapshot.skillDiscovery?'Choose automatically':'No skill'}</option>
@@ -566,16 +599,17 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       </div>}
       <div className="flex flex-1 flex-col gap-[var(--section-gap)]">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
-        {w.current?.messages.map((m,i) => <div key={i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
+        {w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
+          {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
           {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
-          <button key={file.id} className="btn mt-2 block" onClick={() => void w.download(file)}>Download {file.name}{file.page ? ' · page ' + file.page : ''}</button>)}</div>)}
+          <ChatFile key={file.id} file={file} load={()=>w.context('api/file',{id:w.selected,file:file.id})} download={()=>void w.download(file)}/>)}</div>)}
         {ready && w.current?.running && w.snapshot?.actions?.filter(a=>a.conversation===w.selected).map(action=>
           <ActionReview owner={account.key} key={action.id} action={action} request={w.tool}/>)}
         {hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && ready && showConnections &&
           <div data-agent-ui><Connections inline /></div>}
-        {w.current?.running && <p role="status">Working {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
+        {w.current?.running && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><span className="size-2 rounded-full bg-primary motion-safe:animate-pulse"/>{reviewing?'Waiting for your review':currentStep?activityLabel(currentStep):'Working'} · {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
         {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
       </div>
 

@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { skillAction, skillSettings } from "./skill-settings.ts";
 import { delegations } from "./delegation.ts";
 import { approvals } from "./actions.ts";
@@ -70,7 +71,12 @@ function pruneInvites() {
 }
 const accounts = cloud ? null : openAccounts(root);
 const devices = deviceLogins(root);
-const reviews = approvals();
+const reviews = cloud
+  ? approvals(
+      new DatabaseSync(join(root, "agent-permissions.sqlite")),
+      process.env.BUILDTRACK_COMPANY_ID!,
+    )
+  : approvals();
 const pool = cloud
   ? workers(
       root,
@@ -107,7 +113,10 @@ const pool = cloud
           id,
           (employee) => cloud.credential(employee, delegatedSession),
           input,
-          reviews.ask,
+          delegatedSession
+            ? (user, chat, source, tool, args) =>
+                reviews.ask(user, chat, source, tool, args)
+            : reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
           permission,
         );
@@ -460,9 +469,11 @@ const server = createServer(async (req, res) => {
         !devices.connected(user.id) ||
         employee !== user.id ||
         (await cloud.verify(token))?.id !== user.id ||
-        !reviews.answer(user.id, data.id, data.reply)
+        (data.forget !== true &&
+          !reviews.answer(user.id, data.id, data.reply, data.scope))
       )
         return fail(409, "This review expired.");
+      if (data.forget === true) reviews.forget(user.id);
       res.end("{}");
       return;
     }
@@ -879,6 +890,7 @@ const server = createServer(async (req, res) => {
         JSON.stringify({
           ...tasks!.annotate(user.id, JSON.parse(result.bytes.toString())),
           actions: reviews.list(user.id),
+          rules: reviews.rules(user.id),
         }),
       );
       return;

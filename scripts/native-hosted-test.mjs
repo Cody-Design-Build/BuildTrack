@@ -110,6 +110,7 @@ try {
     if(path==='api/action'){
       const {id,reply:answer}=req.postDataJSON();
       if(id==='controls'){
+        assert.equal(req.postDataJSON().scope,'chat');
         assert.ok(!answer.controls.some(row=>['Private','Approve once','Message'].includes(row.label)));
         control=answer.controls.find(row=>row.label==='Office name').id;
         return reply({});
@@ -126,11 +127,11 @@ try {
       if(outages>0){outages--;return reply({},503);}
       if(sent&&exchanges<3)return reply({},401);
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'set_company_details',args:{companyName:'Sample'},expires:Date.now()+90000})):[];
-      if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
-        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',text:'Test reply\n\n## Scope\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
+        {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
@@ -186,9 +187,17 @@ try {
   assert.equal(await page.getByRole('cell',{name:'Gutter'}).count(),1);
   assert.equal(await page.locator('a[href^="javascript:"],img[src*="example.invalid"]').count(),0);
   assert.equal(await page.locator('section:has(textarea[aria-label="Message"]) button[title="Switch sessions"]').count(),1);
+  assert.equal(await page.getByText('print(42)').isVisible(),false);
+  assert.equal(await page.getByRole('link',{name:'Open job'}).getAttribute('href'),'/jobs/example');
+  await page.locator('summary').filter({hasText:'1 step'}).click();
+  await page.getByText('Reading the budget',{exact:true}).waitFor();
+  const review=page.getByRole('region',{name:'Review Agent action'});
+  assert.equal(await review.locator('pre').isVisible(),false);
+  await review.getByText('Company Name').waitFor();
+  assert.equal(await button('Always allow this action').count(),0);
   await button('Approve once').click();
   await page.getByText('Share visible control labels with Agent?').waitFor();
-  await button('Approve once').click();
+  await button('Allow for this chat').click();
   await page.getByText('fill Office name').waitFor();
   await button('Approve once').click();
   await page.getByText('fill Office name').waitFor({state:'hidden'});

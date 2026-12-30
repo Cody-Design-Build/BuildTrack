@@ -194,7 +194,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         import time
 
         token = dict(
-            access="private", account="a@example.test", expires=time.time() + 500
+            access="private", account="a@example.test", expires=time.time() + 500, connection_id="a"*32
         )
         p.save(p.path(self.cfg, "a", "gmail"), token)
         with (
@@ -229,7 +229,12 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                     method="tools/call",
                     params=dict(name="gmail_read", arguments={"id": "abc"}),
                 )
-                response = await c.post(p.BASE + "/reads", json=call)
+                listed = await c.post(p.BASE + "/reads", json=dict(jsonrpc="2.0", id=2, method="tools/list", params={}))
+                self.assertEqual(listed.json()["result"]["tools"][0]["_meta"]["buildtrack/connection"], "a"*32)
+                stale = await c.post(p.BASE + "/reads", json=call, headers={"x-buildtrack-connection":"b"*32})
+                self.assertEqual(stale.status_code, 403)
+                read.assert_not_awaited()
+                response = await c.post(p.BASE + "/reads", json=call, headers={"x-buildtrack-connection":"a"*32})
                 self.assertFalse(response.json()["result"]["isError"])
                 read.assert_awaited_once_with(
                     "private", "a@example.test", "gmail_read", {"id": "abc"}

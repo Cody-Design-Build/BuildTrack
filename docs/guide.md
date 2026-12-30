@@ -6,6 +6,10 @@ The rules behind each part of the app, in more detail than the [README](../READM
 
 Use the buttons at the outer edges of the top bar to toggle navigation on the left and Agent on the right. Open panels use your theme’s accent color. When Agent is available, the session picker stays just below the top bar. To search jobs, open **Jobs** and use its search field. Other views, including Schedule, keep their own search controls.
 
+## Working in Agent chat
+
+Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
+
 ## Working with Agent in Settings
 
 Members with Agent access can open any Settings section and ask “Which settings am I looking at?” The right pane sends the selected section with each message. In **Document templates**, opening a template also shares its name, file, version and current source, including unsaved edits. Keep secrets out of template text. **Open full workspace** keeps this editor open. **Return to Settings** brings you back to the draft. A separate session can open Settings with your approval. It cannot see unsaved changes in another tab.

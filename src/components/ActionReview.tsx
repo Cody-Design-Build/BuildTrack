@@ -1,9 +1,10 @@
+import { readable } from './AgentActivity';
 import { PageChat } from './PageEvidence';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ToolRequest } from '../nativeWorkspace';
 
-export type Action = { id: string; conversation: string; source: string; tool: string; args: Record<string, unknown>; expires: number };
+export type Action = { changes?: {label:string; before:string; after:string}[]; automatic?: boolean; rememberable?: boolean; preapproved?: boolean; id: string; conversation: string; source: string; tool: string; args: Record<string, unknown>; expires: number };
 type Target = { draft?: string; path?: string; owner: string; href?: string; conversation: string; expires: number; node: HTMLElement; page: string; label: string };
 const targets = new Map<string, Target>();
 
@@ -67,6 +68,17 @@ function apply(target: Target, action: Action) {
   node.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+function Fields({value, depth=0}: {value: unknown; depth?:number}) {
+  if (value === null) return <>Clear value</>;
+  if (typeof value !== 'object') return <span className="whitespace-pre-wrap">{value === '' ? 'Empty text' : String(value)}</span>;
+  if (depth>=8) return <strong>Nested values — review technical details before approving</strong>;
+  if (Array.isArray(value)) return <ol className="list-decimal space-y-2 pl-5">{value.length ? value.map((v,i)=><li key={i}><Fields value={v} depth={depth+1}/></li>) : 'Empty list'}</ol>;
+  return <dl>{Object.entries(value).map(([key,v])=><div key={key} className="border-t py-1">
+    <dt className="text-xs font-medium text-muted-foreground">{key==='find'?'Replace':key==='value'?'New value':readable(key)}</dt>
+    <dd className="pl-2"><Fields value={v} depth={depth+1}/></dd>
+  </div>)}</dl>;
+}
+
 export function ActionReview({ action, request, owner }: { owner: string; action: Action; request: ToolRequest }) {
   const [status, setStatus] = useState('');
   const review = useRef<HTMLElement>(null);
@@ -82,14 +94,25 @@ export function ActionReview({ action, request, owner }: { owner: string; action
   const find = action.args.find;
   const unavailable = needsTarget && (!valid(target) || (find !== undefined &&
     (!target.path || typeof find !== 'string' || !find || target.draft?.split(find).length !== 2)));
-  async function answer(approve: boolean) {
-    if ((approve && unavailable) || status || Date.now() >= action.expires) return;
+  const submitted = useRef(false);
+  useEffect(()=>{
+    if (!action.preapproved || !page || action.tool!=='controls') return;
+    function share() {
+      if (document.visibilityState==='visible' && document.hasFocus()) void answer(true);
+    }
+    share();
+    window.addEventListener('focus',share);
+    return ()=>window.removeEventListener('focus',share);
+  },[action.id]);
+  async function answer(approve: boolean, scope?: 'chat'|'always') {
+    if ((approve && unavailable) || submitted.current || Date.now() >= action.expires) return;
+    submitted.current=true;
     setStatus('Working…');
     try {
       if (approve && needsTarget && !valid(target)) throw Error();
       const reply = approve && page && action.tool === 'controls' ? controls(action, owner) :
         approve && page ? { approved: true, verifyResult: true } : approve;
-      await request('api/action', { id: action.id, reply });
+      await request('api/action', { id: action.id, reply, scope });
       if (approve && page) {
         if (action.tool === 'settings') {
           chat?.show();
@@ -104,12 +127,26 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     <strong>{page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
-    <div>{action.tool} {target?.label}</div>
+    <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>
+    <p className="text-muted-foreground">{page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
+      action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
+      action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
+    {!!action.changes?.length && <div className="max-h-60 overflow-auto">
+      <table className="w-full table-fixed text-left [overflow-wrap:anywhere]"><thead><tr><th>Item</th><th>Current</th><th>Proposed</th></tr></thead>
+        <tbody>{action.changes.map((change,i)=><tr key={i} className="border-t align-top whitespace-pre-wrap">
+          <td>{change.label}</td><td>{change.before}</td><td>{change.after}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    <div className="max-h-64 overflow-auto [overflow-wrap:anywhere]"><Fields value={Object.fromEntries(Object.entries(action.args).filter(([key])=>!needsTarget || key!=='id'))}/></div>
     {unavailable && <p>This control changed. Decline and ask Agent to refresh the page controls.</p>}
-    <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(action.args, null, 2)}</pre>
-    {status ? <p role="status">{status}</p> : <div className="flex gap-2">
+    <details><summary className="cursor-pointer text-muted-foreground">Technical details</summary><pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(action.args, null, 2)}</pre></details>
+    {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button type="button" className="btn" onClick={() => void answer(false)}>Decline</button>
       <button type="button" className="btn btn-primary" disabled={unavailable} onClick={() => void answer(true)}>Approve once</button>
+      {action.rememberable && <>
+        <button className="btn" onClick={()=>void answer(true,'chat')}>Allow for this chat</button>
+        <button className="btn" onClick={()=>void answer(true,'always')}>Always allow this action</button>
+      </>}
     </div>}
   </section>;
 }

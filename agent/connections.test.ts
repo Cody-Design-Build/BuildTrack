@@ -1,6 +1,7 @@
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { workspaceAction } from "./connections.ts";
+import { budgetChanges, workspaceAction } from "./connections.ts";
 
 test("personal reads send only the current member session to the fixed read route", async (t) => {
   const calls: string[] = [];
@@ -168,4 +169,112 @@ test("writes require review and a fresh credential before dispatch", async (t) =
   await run(true);
   await assert.rejects(run(true, "{}", true));
   assert.deepEqual(writes, [{ confirmed: true }]);
+});
+
+test("remembered access respects chat, owner, company, permission and operation", async () => {
+  const db = new DatabaseSync(":memory:");
+  const reviews = approvals(db, "sample");
+  const ask = (chat: string, tool = "gmail_read", automatic = true) =>
+    reviews.ask(
+      "member",
+      chat,
+      "provider",
+      tool,
+      {},
+      automatic,
+      "a".repeat(32),
+    );
+  const first = ask("one");
+  const pending = reviews.list("member")[0];
+  assert.equal(pending.rememberable, true);
+  assert.equal(reviews.answer("other", pending.id, true, "chat"), false);
+  assert.equal(reviews.answer("member", pending.id, true, "chat"), true);
+  assert.equal(await first, true);
+  assert.equal(await ask("one"), true);
+  const second = ask("two");
+  assert.equal(reviews.list("member").length, 1);
+  reviews.answer("member", reviews.list("member")[0].id, true, "always");
+  await second;
+  assert.equal(
+    await approvals(db, "sample").ask(
+      "member",
+      "three",
+      "provider",
+      "gmail_read",
+      {},
+      true,
+      "a".repeat(32),
+    ),
+    true,
+  );
+  const replaced = reviews.ask(
+    "member",
+    "three",
+    "provider",
+    "gmail_read",
+    {},
+    true,
+    "b".repeat(32),
+  );
+  assert.equal(reviews.list("member").length, 1);
+  reviews.cancel("member");
+  assert.equal(await replaced, false);
+  assert.equal(approvals(db, "second").rules("member").length, 0);
+  assert.equal(reviews.rules("other").length, 0);
+  for (const request of [
+    () => ask("one", "gmail_send"),
+    () => ask("one", "gmail_read", false),
+    () => reviews.ask("member", "one", "page", "click", {}, true),
+  ]) {
+    const result = request();
+    const action = reviews.list("member")[0];
+    assert.equal(action.rememberable, false);
+    assert.equal(reviews.answer("member", action.id, true, "always"), false);
+    reviews.cancel("member");
+    assert.equal(await result, false);
+  }
+  reviews.forget("member");
+  assert.equal(reviews.rules("member").length, 0);
+  db.close();
+});
+
+test("budget comparisons require the same revision and line", () => {
+  const current = {
+    budget: { id: "sample", updated: "v1" },
+    lines: [{ id: "one", name: "Finish", unitCost: 12 }],
+  };
+  const patch = {
+    budgetId: "sample",
+    expectedUpdated: "v1",
+    lines: [{ id: "one", unitCost: 15 }],
+  };
+  assert.deepEqual(budgetChanges(patch, current), [
+    { label: "Finish · unit cost", before: "12", after: "15" },
+  ]);
+  assert.equal(
+    budgetChanges({ ...patch, expectedUpdated: "v0" }, current),
+    undefined,
+  );
+  assert.equal(
+    budgetChanges({ ...patch, lines: [{ id: "other" }] }, current),
+    undefined,
+  );
+});
+
+test("a saved label grant still requires the browser and revocation cancels pending sharing", async () => {
+  const db = new DatabaseSync(":memory:");
+  const reviews = approvals(db, "sample");
+  const ask = () => reviews.ask("member", "chat", "page", "controls", {}, true);
+  const first = ask();
+  const [action] = reviews.list("member");
+  assert.equal(reviews.answer("member", action.id, true, "always"), false);
+  assert.ok(reviews.answer("member", action.id, { controls: [] }, "always"));
+  await first;
+  const next = ask();
+  const [automatic] = reviews.list("member");
+  assert.equal(automatic.preapproved, true);
+  reviews.forget("member");
+  assert.equal(await next, false);
+  assert.equal(reviews.answer("member", automatic.id, { controls: [] }), false);
+  db.close();
 });

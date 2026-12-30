@@ -3,7 +3,12 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { httpsOrigin } from "./installation.ts";
-import { reviewExpired, type approvals } from "./actions.ts";
+import {
+  providerReads,
+  reviewExpired,
+  type Change,
+  type approvals,
+} from "./actions.ts";
 
 export type Permission = "ask" | "automatic" | "read-only";
 
@@ -73,7 +78,14 @@ export async function workspaceAction(
     if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
       throw Error();
     await credential(id);
-    const result = await ask(id, conversation, source, tool, args);
+    const result = await ask(
+      id,
+      conversation,
+      source,
+      tool,
+      args,
+      permission === "automatic",
+    );
     await credential(id);
     if (result === reviewExpired) return expired;
     return JSON.stringify(result || { declined: true });
@@ -111,7 +123,9 @@ export async function workspaceAction(
     source === "buildtrack"
       ? "/mcp"
       : source === "provider"
-        ? "/api/connections/mcp"
+        ? providerReads.has(tool)
+          ? "/api/connections/reads"
+          : "/api/connections/mcp"
         : source === "reads"
           ? "/api/connections/reads"
           : null;
@@ -121,11 +135,13 @@ export async function workspaceAction(
     { name: "buildtrack-connections", version: "1" },
     { versionNegotiation: { mode: "auto" } },
   );
+  let binding = "";
   const transport = new StreamableHTTPClientTransport(endpoint, {
     fetch: async (input, init) => {
       const request = new Request(input, init);
       if (request.url !== endpoint.href) throw Error("Invalid destination");
       const { token, company } = await credential(id);
+      if (binding) request.headers.set("x-buildtrack-connection", binding);
       request.headers.set("Authorization", "Bearer " + token);
       request.headers.set("x-buildtrack-company", company);
       if (endpoint.pathname === "/mcp")
@@ -188,7 +204,38 @@ export async function workspaceAction(
     if (!read(selected) && permission === "read-only") return blocked;
     const needsReview = review(selected);
     if (needsReview) {
-      const decision = await ask?.(id, conversation, source, tool, args);
+      const connection = selected._meta?.["buildtrack/connection"];
+      if (
+        source === "provider" &&
+        providerReads.has(tool) &&
+        typeof connection === "string" &&
+        /^[a-f0-9]{32}$/.test(connection)
+      )
+        binding = connection;
+      let changes: Change[] | undefined;
+      if (
+        source === "buildtrack" &&
+        tool === "update_budget" &&
+        typeof args.budgetId === "string" &&
+        tools.some((t) => t.name === "get_budget" && read(t))
+      ) {
+        const current = await client.callTool({
+          name: "get_budget",
+          arguments: { budgetId: args.budgetId },
+        });
+        if (!current.isError)
+          changes = budgetChanges(args, current.structuredContent);
+      }
+      const decision = await ask?.(
+        id,
+        conversation,
+        source,
+        tool,
+        args,
+        permission === "automatic",
+        binding,
+        changes,
+      );
       if (decision === reviewExpired) return expired;
       if (decision !== true) return '{"declined":true}';
       await credential(id);
@@ -212,4 +259,53 @@ export async function workspaceAction(
   } finally {
     await client.close();
   }
+}
+
+// Compare only fields in the patch against the matching authorized version.
+// The write itself still enforces expectedUpdated after review.
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+export function budgetChanges(args: Record<string, unknown>, current: unknown) {
+  if (
+    !record(current) ||
+    !record(current.budget) ||
+    !Array.isArray(current.lines) ||
+    current.budget.id !== args.budgetId ||
+    typeof args.expectedUpdated !== "string" ||
+    current.budget.updated !== args.expectedUpdated
+  )
+    return;
+  const changes: Change[] = [];
+  function compare(
+    label: string,
+    before: Record<string, unknown>,
+    patch: Record<string, unknown>,
+  ) {
+    for (const [field, value] of Object.entries(patch)) {
+      if (["budgetId", "expectedUpdated", "lines", "id"].includes(field))
+        continue;
+      if (before[field] === value) continue;
+      changes.push({
+        label:
+          label +
+          " · " +
+          field.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(),
+        before: String(before[field] ?? "—"),
+        after: String(value),
+      });
+    }
+  }
+  compare(String(current.budget.title ?? args.budgetId), current.budget, args);
+  const lines = new Map(
+    current.lines.filter(record).map((line) => [line.id, line]),
+  );
+  if (Array.isArray(args.lines))
+    for (const patch of args.lines) {
+      if (!record(patch)) return;
+      const line = lines.get(patch.id);
+      if (!line) return;
+      compare(String(line.name ?? patch.id), line, patch);
+    }
+  return changes;
 }

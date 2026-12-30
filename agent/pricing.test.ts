@@ -87,6 +87,10 @@ test("price tool requires reviewed bytes, validated fields and current access", 
     for (let i = 0; i < 100 && (await get()).sessions[0].running; i++)
       await delay(100);
     assert.equal((await get()).sessions[0].messages[1].text, "40.00");
+    assert.equal(
+      (await get()).sessions[0].messages[1].activity[0].tool,
+      "price_estimate_line",
+    );
   } finally {
     await pool.close();
     for (const key of ["BUILDTRACK_OPERATIONS", "BUILDTRACK_PRICE_HELPER"])

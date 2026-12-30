@@ -325,6 +325,7 @@ async def finish(cfg, uid, allowed, body):
         else:
             async with session(key, tokens["access"], cfg, uid):
                 pass
+        tokens["connection_id"] = secrets.token_hex(16)
         save(file, tokens)
         return
     raise PermissionError
@@ -406,12 +407,17 @@ def personal_server(cfg, uid, allowed, *, reads=False):
         for key in allowed:
             if not path(cfg, uid, key).exists():
                 continue
-            if load(path(cfg, uid, key)).get("paused"):
+            token = load(path(cfg, uid, key))
+            if token.get("paused"):
                 continue
+            # Rotate on reconnect, keep the same opaque ID across token refreshes.
+            binding = {}
+            if reads and key in ("gmail", "truss") and token.get("connection_id"):
+                binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
             if key in ("gmail", "dropbox"):
                 for tool in (gmail.TOOLS if key == "gmail" else dropbox_files.TOOLS):
                     routes[tool.name] = (key, tool.name)
-                    output.append(tool)
+                    output.append(tool.model_copy(update=binding))
                 continue
             try:
                 async with session(
@@ -436,7 +442,7 @@ def personal_server(cfg, uid, allowed, *, reads=False):
                     continue
                 name = key + "_" + t.name.removesuffix("ViaIntegration")
                 routes[name] = (key, t.name)
-                output.append(t.model_copy(update={"name": name}))
+                output.append(t.model_copy(update={"name": name, **binding}))
         return output
 
     @server.call_tool()
@@ -541,6 +547,13 @@ async def handle(req, cfg):
 
     async def serve(scope, receive, send):
         async with locks.setdefault(uid, asyncio.Lock()), manager.run():
+            expected = req.headers.get("x-buildtrack-connection")
+            if expected and not any(
+                path(cfg, uid, key).exists()
+                and load(path(cfg, uid, key)).get("connection_id") == expected
+                for key in allowed
+            ):
+                return await Response(status_code=403)(scope, receive, send)
             await manager.handle_request(scope, receive, send)
 
     return serve
