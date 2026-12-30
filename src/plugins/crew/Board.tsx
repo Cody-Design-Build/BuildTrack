@@ -632,7 +632,15 @@ function Review({
       setError('Crew changed. Reopen the review before updating these rows.');
       return;
     }
-    if (await send({ type: 'transition', ids, status, reason: reason.trim() || undefined })) close();
+    const deleting = status === 'cancelled' && rows.some((e) => e.id === ids[0] && e.status === 'submitted');
+    if (
+      await send(
+        deleting
+          ? { type: 'correct', id: ids[0], reason: reason.trim() }
+          : { type: 'transition', ids, status, reason: reason.trim() || undefined },
+      )
+    )
+      close();
     else setError('Could not update these entries. Refresh the board and try again.');
   }
   return (
@@ -645,7 +653,9 @@ function Review({
                 ? 'Did not work'
                 : action.status === 'draft'
                   ? 'Return to draft'
-                  : 'Cancel entry'}{' '}
+                  : rows.some((e) => e.id === action.ids[0] && e.status === 'submitted')
+                    ? 'Delete hours from totals (keeps history)'
+                    : 'Cancel entry'}{' '}
               ·{' '}
               {rows
                 .filter((e) => action.ids.includes(e.id))
@@ -689,7 +699,12 @@ function Review({
             {rows.map((e) => {
               const locked =
                 e.locked || state.batches.some((b) => !b.void && b.allocations.some((a) => a.entryId === e.id));
-              const canEdit = !locked && (e.status === 'draft' || (e.status === 'planned' && !confirmed.has(e.id)));
+              const submittedHours = e.status === 'submitted';
+              const canEdit =
+                !locked &&
+                ((submittedHours && reviewer) ||
+                  e.status === 'draft' ||
+                  (e.status === 'planned' && !confirmed.has(e.id)));
               const selectable = !locked && (e.status === 'draft' || (e.status === 'submitted' && reviewer));
               return (
                 <div key={e.id} className="crew-entry">
@@ -768,17 +783,25 @@ function Review({
                     )}
                     {canEdit && (
                       <>
-                        <Button size="sm" variant="outline" onClick={() => edit({ kind: 'edit', entry: e })}>
-                          Edit
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy || revision !== state.revision}
+                          onClick={() => edit({ kind: 'edit', entry: e })}
+                        >
+                          {submittedHours ? 'Edit hours' : 'Edit'}
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => setAction({ ids: [e.id], status: 'cancelled' })}
                         >
-                          Cancel entry
+                          {submittedHours ? 'Delete hours' : 'Cancel entry'}
                         </Button>
                       </>
+                    )}
+                    {!locked && submittedHours && !reviewer && (
+                      <p>Ask a time reviewer to edit or delete submitted hours.</p>
                     )}
                     {!locked && reviewer && (e.status === 'approved' || e.status === 'submitted') && (
                       <Button size="sm" variant="outline" onClick={() => setAction({ ids: [e.id], status: 'draft' })}>

@@ -99,10 +99,14 @@ export type Command =
   | { type: 'batch'; batch: Batch }
   | { type: 'void'; batchId: string }
   | { type: 'payment'; payment: Payment };
+export type CrewAction =
+  | Command
+  | { type: 'report'; rows: Shift[]; source: string }
+  | { type: 'correct'; id: string; reason: string; replacement?: { row: Shift; source: string } };
 export type CrewProps = {
   db: Db;
   state: CrewState;
-  send: (command: Command | {type:'report';rows:Shift[];source:string}) => Promise<boolean>;
+  send: (command: CrewAction) => Promise<boolean>;
   busy: boolean;
   jobId?: string;
   personId?: string;
