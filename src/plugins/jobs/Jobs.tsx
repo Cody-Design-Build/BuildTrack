@@ -10,6 +10,8 @@ import {
   User,
   MapPin,
   Columns3,
+  FoldHorizontal,
+  UnfoldHorizontal,
   List,
   Eye,
   EyeOff,
@@ -273,6 +275,13 @@ export default function Jobs() {
 
   const columns = boardColumns(jobs, { statuses: visibleStatuses, hideEmpty });
 
+  const setColumnsCollapsed = (value: boolean) => {
+    setCollapsed((previous) => ({
+      ...previous,
+      ...Object.fromEntries(columns.map(({ name }) => [name, value])),
+    }));
+  };
+
   return (
     <div className="page fill jobs-page">
       <PageEvidence label="Surface · Jobs" scope={{view,query:q,statuses:visibleStatuses,closedFilter,sort}}
@@ -310,11 +319,21 @@ export default function Jobs() {
             </TabsList>
           </Tabs>
           {view === 'kanban' && (
-            <div className="flex flex-wrap items-center gap-2">
+            <>
+              <div role="group" aria-label="Board columns" className="inline-flex">
+                <Button variant="outline" className="rounded-r-none px-3" disabled={!columns.some(s => !collapsed[s.name])}
+                  onClick={() => setColumnsCollapsed(true)}>
+                  <FoldHorizontal /> Collapse all
+                </Button>
+                <Button variant="outline" className="-ml-px rounded-l-none px-3" disabled={!columns.some(s => collapsed[s.name])}
+                  onClick={() => setColumnsCollapsed(false)}>
+                  <UnfoldHorizontal /> Expand all
+                </Button>
+              </div>
               <Button variant="outline" className={cn(hideEmpty && 'bg-muted')} aria-pressed={hideEmpty} onClick={() => setHideEmpty((h) => !h)}>
                 {hideEmpty ? <Eye /> : <EyeOff />} {hideEmpty ? 'Show empty' : 'Hide empty'}
               </Button>
-            </div>
+            </>
           )}
         </div>
 
