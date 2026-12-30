@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  symlinkSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plans, publish, contentHash, connect, type Source } from './file-publishing';
+import { folderPublisher } from './folder-publisher';
 import { run } from './publish-files';
 const company = '12345678-1234-4123-8123-123456789abc';
 const bytes = Buffer.from('%PDF-Example frozen document');
@@ -168,6 +177,51 @@ try {
   assert.equal(downloads, 4);
   attempt = 'ok';
   assert.equal((await publish(plan, target, bytes, send)).id, saved.id);
+  const local = join(dir, 'local');
+  const state = join(dir, 'private');
+  mkdirSync(state);
+  mkdirSync(local + target.path, { recursive: true });
+  const folder = await folderPublisher(local, state);
+  await assert.rejects(folderPublisher(local, local + target.path));
+  await assert.rejects(folder({ path: '/../private' }, plan.name, bytes));
+  await assert.rejects(folder(target, '../private', bytes));
+  await assert.rejects(folder({ path: '/missing' }, plan.name, bytes));
+  symlinkSync(state, local + '/shortcut');
+  await assert.rejects(folder({ path: '/shortcut' }, plan.name, bytes));
+  symlinkSync(config, local + target.path + '/link');
+  await assert.rejects(folder(target, 'link', bytes));
+  const destination = local + target.path + '/' + plan.name;
+  writeFileSync(
+    config,
+    JSON.stringify({
+      company,
+      since: cfg.since,
+      folderRoot: local,
+      routes: [{ job: plan.job, kind: plan.kind, path: target.path }],
+    }),
+  );
+  process.env.FILING_STATE = state;
+  delete process.env.FILING_APP_KEY;
+  delete process.env.FILING_APP_SECRET;
+  requests.length = 0;
+  await run('--plan');
+  assert.ok(!existsSync(destination));
+  await run('--publish');
+  assert.deepEqual(readFileSync(destination), bytes);
+  const localReceipt = JSON.parse(readFileSync(join(state, plan.key + '.json'), 'utf8'));
+  assert.equal(localReceipt.local, true);
+  assert.equal(localReceipt.rev, undefined);
+  assert.equal(localReceipt.sha256, sha);
+  await folder(target, plan.name, bytes);
+  await assert.rejects(folder(target, plan.name, Buffer.alloc(bytes.length)));
+  assert.deepEqual(readFileSync(destination), bytes);
+  rmSync(destination);
+  await run('--publish');
+  assert.ok(!existsSync(destination));
+  assert.ok(requests.every((path) => path.startsWith('/rest/') || path.startsWith('/storage/')));
+  console.log(
+    'PASS local publishing without a Dropbox app, traversal, links, conflicts and independent copies',
+  );
   console.log('PASS company publishing, identity, original integrity, retries, conflicts and receipts');
 } finally {
   globalThis.fetch = originalFetch;

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
+import { folderPublisher } from './folder-publisher';
 import { connect, plans, publish, scope, type Source } from './file-publishing';
 
 const env = process.env;
@@ -13,12 +14,11 @@ function required(key: string) {
   return value;
 }
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
-const schema = z
+const common = z
   .object({
     company: z.string().uuid(),
     since: z.string().datetime(),
-    account: z.string().min(1),
-    root: z.string().regex(/^\d+$/),
+
     routes: z
       .array(
         z
@@ -34,7 +34,10 @@ const schema = z
                   .split('/')
                   .every((c) => c && c !== '.' && c !== '..'),
               ),
-            id: z.string().regex(/^id:.+$/),
+            id: z
+              .string()
+              .regex(/^id:.+$/)
+              .optional(),
           })
           .strict(),
       )
@@ -42,6 +45,16 @@ const schema = z
   })
   .strict();
 
+const schema = z.union([
+  common
+    .extend({ folderRoot: z.string().min(1) })
+    .strict()
+    .refine((c) => c.routes.every((r) => !r.id)),
+  common
+    .extend({ account: z.string().min(1), root: z.string().regex(/^\d+$/) })
+    .strict()
+    .refine((c) => c.routes.every((r) => r.id)),
+]);
 async function token(grant: Record<string, string>) {
   const res = await fetch('https://api.dropboxapi.com/oauth2/token', {
     method: 'POST',
@@ -126,8 +139,18 @@ export async function run(mode = process.argv[2] ?? '--plan') {
   const sb = createClient(required('FILING_URL'), required('FILING_SERVICE_KEY'), {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const send = mode === '--publish' ? await connect(await access(), cfg.account, cfg.root) : null;
-  const totals = { pending: 0, completed: 0, published: 0, unmapped: 0, failed: 0 };
+  const local = 'folderRoot' in cfg;
+  const folder = local ? await folderPublisher(cfg.folderRoot, state) : null;
+  const send =
+    mode !== '--publish' ? null : local ? folder : await connect(await access(), cfg.account, cfg.root);
+  const totals = {
+    destination: local ? 'local-folder' : 'dropbox-api',
+    pending: 0,
+    completed: 0,
+    published: 0,
+    unmapped: 0,
+    failed: 0,
+  };
   for (const collection of ['packages', 'budgets'] as const) {
     let cursor = '';
     for (;;) {
@@ -150,7 +173,12 @@ export async function run(mode = process.argv[2] ?? '--plan') {
             const done = join(state, plan.key + '.json');
             if (existsSync(done)) {
               const receipt = read(done);
-              if (receipt.key !== plan.key || !receipt.rev || !receipt.sha256) throw Error();
+              if (
+                receipt.key !== plan.key ||
+                !receipt.sha256 ||
+                (local ? receipt.local !== true || receipt.folderRoot !== cfg.folderRoot : !receipt.rev)
+              )
+                throw Error();
               totals.completed++;
               continue;
             }
@@ -194,8 +222,7 @@ export async function run(mode = process.argv[2] ?? '--plan') {
               const intent = JSON.stringify({
                 key: plan.key,
                 sha256: createHash('sha256').update(bytes).digest('hex'),
-                account: cfg.account,
-                root: cfg.root,
+                ...(local ? { folderRoot: cfg.folderRoot } : { account: cfg.account, root: cfg.root }),
                 target,
                 name: plan.name,
               });
@@ -209,6 +236,7 @@ export async function run(mode = process.argv[2] ?? '--plan') {
                   job: plan.job,
                   stage: plan.stage,
                   original: plan.file.fileId,
+                  ...(local ? { folderRoot: cfg.folderRoot } : {}),
                   ...receipt,
                 }),
               );

@@ -3,6 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { FileText, Folder, FolderOpen, ChevronRight, ExternalLink, Tags, Cloud } from 'lucide-react';
 import { PageHeader, Modal } from '../../components/Layout';
 import { getFile, putFile, MAX_FILE_BYTES, MISSING_FILE } from '../../files';
+import { TeamDropbox } from '../../components/TeamDropbox';
+import { hostedAgent, hostedRequest, WorkspaceError } from '../../nativeWorkspace';
 import { uid } from '../../model';
 
 import { cloud, currentCompany } from '../../cloud';
@@ -34,11 +36,31 @@ async function download(id: string, name: string) {
   const blob = await getFile(id).catch(() => undefined);
   if (company !== currentCompany()) return;
   if (!blob) return window.alert(MISSING_FILE);
+  saveDownload(blob, name);
+}
+function saveDownload(blob: Blob, name: string) {
   const anchor = document.createElement('a');
   anchor.href = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'));
   anchor.download = name;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 60000);
+}
+async function teamRead(_path: string, body: object) {
+  const company = currentCompany();
+  const session = (await cloud?.auth.getSession())?.data.session;
+  if (!session?.user.email || !company) throw Error();
+  const id = session.user.id;
+  const request = () => hostedRequest('api/dropbox', id, body);
+  const response = await request().catch(async (e) => {
+    if (!(e instanceof WorkspaceError) || e.status !== 401 || currentCompany() !== company) throw e;
+    await hostedRequest('auth/handoff', id, undefined, '', session.access_token);
+    return request();
+  });
+  if (response.headers.get('X-Employee')?.toLowerCase() !== session.user.email.toLowerCase()) throw Error();
+  const result = 'file' in body ? await response.blob() : await response.json();
+  if (company !== currentCompany() || (await cloud?.auth.getSession())?.data.session?.user.id !== id)
+    throw Error();
+  return result;
 }
 async function openDropbox(id: string) {
   const tab = window.open('', '_blank');
@@ -301,7 +323,8 @@ export default function Files() {
   const choices = useMemo(() => targets(db, documentRefs(db, documentKinds(plugins))), [db, plugins]);
   const rows = useMemo(() => library(db, fileUses(db), choices), [db, choices]);
   const job = params.get('job') || '',
-    personal = params.get('source') === 'dropbox';
+    team = hostedAgent && params.get('source') === 'team',
+    personal = cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
   const [uploading, setUploading] = useState(false);
   async function upload(file: File) {
     if (!file.size || file.size > MAX_FILE_BYTES) return window.alert('Choose a nonempty file up to 25 MiB.');
@@ -372,9 +395,14 @@ export default function Files() {
         }
       />
       <nav className="j-tabs" aria-label="File sources">
-        <button className={'j-tab ' + (!personal ? 'active' : '')} onClick={() => setParams({})}>
+        <button className={'j-tab ' + (!personal && !team ? 'active' : '')} onClick={() => setParams({})}>
           Library
         </button>
+        {hostedAgent && (
+          <button className={'j-tab ' + (team ? 'active' : '')} onClick={() => setParams({ source: 'team' })}>
+            Team Dropbox
+          </button>
+        )}
         {cloud && import.meta.env.VITE_CONNECTIONS === '1' && (
           <button
             className={'j-tab ' + (personal ? 'active' : '')}
@@ -385,7 +413,21 @@ export default function Files() {
         )}
       </nav>
       <div className="detail space-y-4">
-        {personal && cloud && import.meta.env.VITE_CONNECTIONS === '1' ? (
+        {team ? (
+          <div data-agent-ui>
+            <TeamDropbox
+              busy={uploading}
+              load={teamRead}
+              add={(file) => saveDownload(file, file.name)}
+              copy={(file) => {
+                if (
+                  window.confirm('Save a separate copy of ' + file.name + ' for everyone in this workspace?')
+                )
+                  void upload(file);
+              }}
+            />
+          </div>
+        ) : personal ? (
           <Dropbox rows={rows} edit={edit} />
         ) : (
           <>

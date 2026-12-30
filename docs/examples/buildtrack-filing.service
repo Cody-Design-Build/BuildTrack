@@ -1,5 +1,5 @@
 [Unit]
-Description=Publish issued and signed BuildTrack copies to company Dropbox
+Description=Publish issued and signed BuildTrack copies to company storage
 After=network-online.target
 Wants=network-online.target
 
@@ -14,6 +14,8 @@ UMask=0077
 ExecStart=/usr/bin/node /srv/example/node_modules/.cache/buildtrack/publish-files.mjs --publish
 NoNewPrivileges=yes
 ProtectSystem=strict
+# For local folder mode, uncomment and set the exact writable root.
+# ReadWritePaths=/srv/example-sync/Dropbox/Approved
 ProtectHome=yes
 PrivateTmp=yes
 TimeoutStartSec=15min

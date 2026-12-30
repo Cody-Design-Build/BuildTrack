@@ -7,7 +7,7 @@ import { filedName } from '../src/plugins/documents/file-library';
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
 export type Source = { collection: 'packages'; data: DocPackage } | { collection: 'budgets'; data: Budget };
-export type Target = { path: string; id: string };
+export type Target = { path: string; id?: string };
 export type Plan = {
   key: string;
   file: StoredFile;
@@ -16,7 +16,10 @@ export type Plan = {
   kind: string;
   stage: 'Issued' | 'Signed';
 };
-export type Receipt = { id: string; rev: string; digest: string; path: string };
+export type Receipt = { digest: string; path: string } & (
+  | { id: string; rev: string; local?: false }
+  | { local: true; id?: never; rev?: never }
+);
 export type Publisher = (target: Target, name: string, bytes: Uint8Array) => Promise<Receipt>;
 
 export function plans(company: string, row: Source, since: number): Plan[] {
@@ -110,7 +113,12 @@ export async function connect(
   return async (target, name, bytes) => {
     if (!name || /[\\/\x00-\x1f]/.test(name) || name === '.' || name === '..') throw Error('Invalid name');
     const folder = await metadata(target.path);
-    if (folder['.tag'] !== 'folder' || folder.id !== target.id || folder.path_display !== target.path)
+    if (
+      !target.id ||
+      folder['.tag'] !== 'folder' ||
+      folder.id !== target.id ||
+      folder.path_display !== target.path
+    )
       throw Error('Folder mismatch');
     const path = target.path + '/' + name;
     const digest = contentHash(bytes);
