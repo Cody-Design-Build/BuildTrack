@@ -6,6 +6,24 @@ The rules behind each part of the app, in more detail than the [README](../READM
 
 Use the buttons at the outer edges of the top bar to toggle navigation on the left and Agent on the right. Open panels use your theme’s accent color. When Agent is available, the session picker stays just below the top bar. To search jobs, open **Jobs** and use its search field. Other views, including Schedule, keep their own search controls.
 
+## Personal workspace
+
+If your operator has [enabled the employee terminal](../agent/README.md#employee-terminal), open **Terminal and private files** beside the Agent composer in the right pane or full workspace. Choose **Upload** to copy files from your device, or create a folder or text file. Each transfer supports up to 12 MiB. Your original local files stay on your device. Other members cannot browse your workspace. The server operator controls the storage and backups.
+
+Choose **Start terminal** and try these commands with sample data.
+
+```bash
+printf 'quantity\n2\n3\n' > sample.csv
+python3 -c 'print(sum(map(int, open("sample.csv").readlines()[1:])))' > total.txt
+node -p 'require("fs").readFileSync("total.txt", "utf8")'
+```
+
+Expect 5. Refresh the file list and download total.txt. **Stop terminal** or close the window to end Bash. Files under /work persist across sessions and chats. Use the shell to rename or remove files. Refresh after making changes. Avoid editing the same file from two places. The browser lists up to 2,000 entries per directory and skips symbolic links.
+
+To work through chat, ask “Read sample.csv in my private workspace and write the sum to result.txt.” Review each command before approving it, even in Automatic mode. Agent starts a fresh shell for each command. It can read, modify or delete any workspace file, and its output goes to the model and may be stored in chat. Keep credentials out of this folder. Decline commands you don't understand. Read only mode and external delegation block Agent commands. You can still type commands yourself. Stopping a command does not undo completed writes.
+
+There is no internet access, desktop folder sync or automatic access to team files. Upload any needed copies first.
+
 ## Working in Agent chat
 
 Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Underlined record links in replies and job reviews open in a new tab. For a proposed BuildTrack change, choose **Approve** or **Decline** on its review card. A same-address job rename and creation can share one card. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.

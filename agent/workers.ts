@@ -143,6 +143,7 @@ function launch(
       required: published.required,
       externalRequired: published.externalRequired,
       connections: !!connected,
+      terminal: !!connected && process.env.BUILDTRACK_TERMINAL === "1",
       workflows,
       instructions: [...instructions],
       references: [...references],

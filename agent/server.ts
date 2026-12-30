@@ -81,6 +81,7 @@ let generation = 0;
 function workerCatalog(version = 0): ReturnType<typeof loadCatalog> & {
   pricing: boolean;
   connections: boolean;
+  terminal: boolean;
 } {
   const c = JSON.parse(
     readFileSync(
@@ -98,6 +99,7 @@ function workerCatalog(version = 0): ReturnType<typeof loadCatalog> & {
 }
 const catalog = worker ? workerCatalog() : loadCatalog();
 const runtime = await openRuntime(dir, offline, {
+  terminal: worker && "terminal" in catalog && catalog.terminal === true,
   connected:
     worker && "connections" in catalog && catalog.connections === true
       ? requestWorkspaceAction
