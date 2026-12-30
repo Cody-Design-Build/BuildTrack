@@ -3,7 +3,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { combined, source, loadCatalog, type Workflow } from "./catalog.ts";
+import {
+  skillPath,
+  combined,
+  source,
+  loadCatalog,
+  type Workflow,
+} from "./catalog.ts";
 
 type Changes = Map<string, string | null>;
 export function releases(
@@ -123,7 +129,7 @@ export function releases(
         revision,
         "refs/remotes/origin/main",
       ]);
-      const path = "skills/" + id + "/SKILL.md";
+      const path = skillPath(id);
       if (!git(["ls-tree", revision, "--", path]).startsWith("100644 blob "))
         throw Error("Not a document");
       const markdown = git(["show", revision + ":" + path]);
@@ -202,7 +208,7 @@ export function releases(
           );
         }
         for (const [skill, text] of next)
-          if (text !== null) stage("skills/" + skill + "/SKILL.md", text);
+          if (text !== null) stage(skillPath(skill), text);
         if (entries.length)
           stage(
             "workflows/catalog.json",

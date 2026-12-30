@@ -150,6 +150,8 @@ function authorize(req: IncomingMessage) {
     const next = workerCatalog(version);
     catalog.skills.splice(0, catalog.skills.length, ...next.skills);
     catalog.workflows = next.workflows;
+    catalog.required = next.required;
+    catalog.externalRequired = next.externalRequired;
     catalog.instructions.clear();
     catalog.references.clear();
     for (const [k, v] of next.instructions) catalog.instructions.set(k, v);
@@ -282,6 +284,10 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
     throw new InputError("Wait for the current reply or stop it first.");
   const skill = data.skill === undefined ? undefined : field(data.skill, 80);
   const procedure = skill && catalog.instructions.get(skill);
+  const delegated = req.headers["x-delegated"] === "1";
+  const required = (delegated ? catalog.externalRequired : catalog.required)
+    .map((id) => catalog.instructions.get(id))
+    .join("\n\n");
   if (skill && !procedure) throw new InputError("That skill is unavailable.");
   const refs = await links.validate(req, data.links);
   const original = id ? links.saved(id) : [];
@@ -292,6 +298,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
     : [];
   const resolved = resolveSession(directory.records, saved, text, pending);
   const linked: SessionRead = {
+    delegated,
     jobs: [],
     ask: resolved.ask,
     turn: String(req.headers["x-grant"] ?? ""),
@@ -362,7 +369,9 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       );
   }
   // The visible page is a reference for this message, never a session filter.
-  const scoped = resolved.focus ? jobs.filter((j) => j.id === resolved.focus) : jobs;
+  const scoped = resolved.focus
+    ? jobs.filter((j) => j.id === resolved.focus)
+    : jobs;
   if (scoped.length > 1) linked.ask = jobs.map((j) => j.name);
   else
     linked.jobs = await Promise.all(
@@ -407,6 +416,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       skill && procedure ? { id: skill, instructions: procedure } : undefined,
       linked,
       instructions,
+      required,
     );
     begin(actual, text);
     if (run) personal.record(actual, run, submission || crypto.randomUUID());

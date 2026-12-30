@@ -39,7 +39,7 @@ export async function closeNativeWorkspace() {
   if (data.session) await hostedRequest('auth/logout', data.session.user.id, {});
 }
 
-export type ToolPath = 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
+export type ToolPath = 'api/skills' | 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
   | 'api/admin/catalog' | 'api/admin/reviews' | 'api/admin/drafts'
   | `api/admin/drafts/${string}`;
 export type ToolRequest = <T>(path:ToolPath, body?:object)=>Promise<T>;

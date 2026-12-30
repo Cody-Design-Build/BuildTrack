@@ -24,6 +24,21 @@ A task belongs to the company, member and OAuth client that submitted it. Client
 
 The CLI, Pi and integrations that need the original record tools send `X-BuildTrack-Mode: direct` with each MCP request. Direct mode retains its own confirmation rules. This header selects a tool catalog and grants no extra permissions. Installations without a hosted workspace retain direct mode. Explicit `X-BuildTrack-Mode: agent` requires a configured workspace.
 
+## Skills
+
+Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
+
+- **Off** removes the skill and workflows that depend on it.
+- **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.
+- **Admins only** applies it to owners and admins.
+- **Everyone** applies it to all workspace members. Individuals cannot opt out.
+
+Agent receives required instructions automatically on each new turn. Previously optional skills stay selectable until an admin sets an audience. Changing the audience affects the published version. For private testing of a replacement, narrow the audience before publishing, which also removes the previous version from other members. Changes leave earlier conversations and work already in progress intact. Start a new chat to test. Skills guide model behavior. Tool permissions and review rules still apply.
+
+Create a personal skill with a short lowercase ID such as `weekly-summary` and plain Markdown. Each member can keep up to 32 personal skills of 12,000 bytes each. Enable one to select it in chat. Personal skills belong to your account and cannot replace required company instructions. Keep secrets out of skills and conversations.
+
+Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” Review the proposal in Skills, edit it and save it to apply. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
+
 ## Using Agent inside BuildTrack
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.

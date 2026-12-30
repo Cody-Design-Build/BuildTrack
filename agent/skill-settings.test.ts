@@ -1,0 +1,158 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { skillSettings, skillAction } from "./skill-settings.ts";
+import { loadCatalog } from "./catalog.ts";
+
+test("hosted guidance must be explicit and follows audience changes across workers", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "audience-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = "buildtrack-operations",
+    dir = join(root, "skills", id);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(root, "workflows"));
+  writeFileSync(join(dir, "SKILL.md"), "desktop only");
+  assert.equal(loadCatalog(root).skills.length, 0);
+  writeFileSync(join(dir, "HOSTED.md"), "hosted");
+  mkdirSync(join(root, "skills/humanizer"));
+  writeFileSync(join(root, "skills/humanizer/SKILL.md"), "writing");
+  mkdirSync(join(dir, "references"));
+  writeFileSync(join(dir, "references/notes.md"), "private");
+  writeFileSync(
+    join(root, "skills/inventory.json"),
+    JSON.stringify({
+      version: 1,
+      skills: [
+        { id, references: ["references/notes.md"] },
+        { id: "humanizer", dependsOn: [id] },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(root, "workflows/catalog.json"),
+    JSON.stringify({
+      version: 1,
+      workflows: [
+        {
+          id: "check",
+          title: "Check",
+          prompt: "Read",
+          skills: [id, "humanizer"],
+        },
+      ],
+    }),
+  );
+  const base = loadCatalog(root);
+  const store = skillSettings(root, "company", () => base);
+  const update = (audience: string, revision: number, admin = true) =>
+    store.save("a", admin, { kind: "company", audience, revision, id });
+  assert.equal(store.view("a", true).skills.length, 0);
+  assert.equal(update("everyone", 0, false), 403);
+  assert.equal(update("tester", 0), 200);
+  assert.equal(update("everyone", 0), 409);
+  assert.deepEqual(store.view("a", true).required, [id]);
+  assert.equal(store.view("a", true).workflows.length, 1);
+  assert.equal(store.view("b", true).skills.length, 0);
+  assert.equal(store.view("a", false).instructions.size, 0);
+  assert.equal(store.view("b", false).references.size, 0);
+  assert.equal(update("admins", 1), 200);
+  assert.equal(store.view("b", true).instructions.get(id), "hosted");
+  assert.equal(store.view("b", false).skills.length, 0);
+  assert.equal(update("everyone", 2), 200);
+  const member = store.view("b", false);
+  assert.deepEqual(member.required, [id]);
+  assert.equal(store.view("b", false), member);
+  assert.equal(update("off", 3), 200);
+  assert.notEqual(store.view("b", false), member);
+  assert.equal(store.view("b", false).instructions.size, 0);
+  assert.equal(store.view("a", true).references.size, 0);
+  store.close();
+});
+test("personal drafts are private and inert until reviewed, survive restart and cannot replace company guidance", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "personal-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const base = loadCatalog(root);
+  const store = skillSettings(root, "one", () => base);
+  const row = {
+    kind: "personal",
+    id: "humanizer",
+    markdown: "sample",
+    revision: 0,
+    enabled: true,
+  };
+  assert.equal(store.save("a", false, row, true), 200);
+  assert.equal(store.view("a", false).skills.length, 0);
+  assert.equal(store.list("a", false).personal[0].proposal, "sample");
+  assert.equal(store.save("a", false, { ...row, revision: 1 }), 200);
+  assert.equal(
+    store.save("a", false, { ...row, revision: 2, markdown: "pending" }, true),
+    200,
+  );
+  assert.equal(
+    store.view("a", false).instructions.get("personal:humanizer"),
+    "sample",
+  );
+  assert.equal(store.view("b", true).skills.length, 0);
+  assert.equal(store.list("b", true).personal.length, 0);
+  assert.equal(store.save("a", true, { ...row, kind: "company" }, true), 403);
+  store.close();
+  const again = skillSettings(root, "one", () => base);
+  assert.equal(again.list("a", false).personal[0].revision, 3);
+  assert.equal(
+    again.save("a", false, { ...row, revision: 3, enabled: false }),
+    200,
+  );
+  assert.equal(again.view("a", false).skills.length, 0);
+  again.close();
+});
+
+import { openDrafts } from "./drafts.ts";
+test("Agent can propose but cannot activate company or personal changes", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "proposal-"));
+  const store = skillSettings(root, "one", () => loadCatalog(root));
+  const drafts = openDrafts(root, "one");
+  t.after(() => {
+    store.close();
+    drafts.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const call = (
+    user: string,
+    admin: boolean,
+    tool: string,
+    kind: string,
+    permission = "automatic",
+  ) =>
+    JSON.parse(
+      skillAction(
+        store,
+        drafts,
+        user,
+        admin,
+        {
+          tool,
+          params: JSON.stringify({
+            kind,
+            id: "humanizer",
+            markdown: "proposed",
+            enabled: true,
+            revision: 0,
+          }),
+        },
+        permission,
+      ),
+    );
+  assert.throws(() => call("a", true, "propose", "company", "read-only"));
+  assert.equal(call("a", false, "propose", "company").saved, false);
+  assert.equal(call("a", true, "propose", "company").saved, true);
+  assert.equal(call("a", true, "propose", "company").saved, false);
+  assert.equal(call("a", true, "read", "company").markdown, "proposed");
+  assert.equal(call("b", true, "read", "company").unavailable, true);
+  assert.throws(() => call("a", false, "read", "company"));
+  assert.equal(call("b", false, "propose", "personal").saved, true);
+  assert.equal(call("a", true, "read", "personal").unavailable, true);
+  assert.equal(call("b", false, "read", "personal").enabled, false);
+  assert.equal(store.view("b", false).skills.length, 0);
+});

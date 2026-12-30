@@ -139,6 +139,8 @@ function launch(
     JSON.stringify({
       skills,
       pricing: !!price,
+      required: published.required,
+      externalRequired: published.externalRequired,
       connections: !!connected,
       workflows,
       instructions: [...instructions],
@@ -294,6 +296,8 @@ function launch(
           JSON.stringify({
             skills,
             workflows,
+            required: next.required,
+            externalRequired: next.externalRequired,
             instructions: [...instructions],
             references: [...references],
           }),
@@ -343,6 +347,7 @@ function launch(
               headers: {
                 host: "127.0.0.1:4317",
                 "x-grant": grant,
+                "x-delegated": delegatedSession ? "1" : "0",
                 "x-catalog": String(version),
                 "x-workspace": workspace,
                 "content-type": "application/json",
@@ -382,7 +387,7 @@ export function workers(
   connectorFor: (id: string) => ReturnType<typeof connector> = (id) =>
     connector(id, offline),
   verifySkills: (id: string) => Promise<boolean> = async (id) => active(id),
-  source?: () => ReturnType<typeof loadCatalog>,
+  source?: (id: string) => ReturnType<typeof loadCatalog>,
   connected?: (
     id: string,
     input: unknown,
@@ -411,7 +416,7 @@ export function workers(
           offline,
           connectorFor(id),
           () => verifySkills(id),
-          source ?? (() => initial!),
+          source ? () => source(id) : () => initial!,
           connected,
         );
         pool.set(id, worker);

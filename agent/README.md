@@ -17,6 +17,14 @@ Keep settings in the service manager and private data outside the checkout. The 
 
 A source update does not migrate a database, deploy a worker or grant file access. Preserve the old service and its configuration until the new installation passes authenticated checks.
 
+## Installing company skills
+
+Use one hosted supervisor per team directory. Set `BUILDTRACK_OPERATIONS=/srv/example/operations` to a private directory readable by the service account. To install BuildTrack Operations, create `skills/buildtrack-operations/HOSTED.md` inside it with a short procedure, for example “For job status requests, verify the job, report open tasks and make no edits.” Desktop SKILL.md files for this ID are ignored. The existing humanizer, estimating and company-help entries use SKILL.md. Only approved IDs in [catalog.ts](catalog.ts) load. Keep each file within 64 KiB. If using skills/inventory.json, verify every dependency and reference. A missing or disabled dependency can hide a skill and its workflows.
+
+For publication from Settings, use a clean Git checkout with the files committed, set `BUILDTRACK_GIT_RELEASES=1` and `BUILDTRACK_OPERATIONS_REMOTE=git@example.org:team/operations.git` matching its origin, and allow the supervisor to write local releases. Back up the Git refs. Restart the supervisor after installation. Verify [Settings → Skills](../docs/agents.md#skills) as an admin. BuildTrack Operations starts off. Select **Only me · test**, ask for a read-only status on a sample job, then verify another member cannot select the skill. Switch it off to end the test. Check workspace membership and the hosted URL if Settings fails to load. Check the file name, inventory and Git release if a skill is missing.
+
+Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sqlite separately under BUILDTRACK_TEAM while the supervisor is stopped. The employee data backup excludes these root files. Restore them with the matching company, identities and private release before restarting. Losing settings restores the three legacy skills to optional and BuildTrack Operations to off. Linux VPS installations use the same directory layout as a Mac mini with an absolute local path such as /Users/example/operations. The hosted worker sandbox requires Linux. Use a Linux VM on macOS. Mac mini deployment is untested.
+
 ## Optional personal connections
 
 Set BUILDTRACK_CONNECTIONS=1 only after deploying the [connector service](../connectors/README.md) on the trusted app origin. The hosted supervisor supplies a session for each read. Local and offline workers have no connector tools.

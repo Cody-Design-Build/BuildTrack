@@ -99,7 +99,7 @@ Every feature is a plugin in `src/plugins/`: each adds its own menu items, pages
 
 ## AI agents and skills
 
-Claude and other AI agents can connect to BuildTrack and answer questions about your jobs using each plugin's tools, as the person who connected them. They also read the company's **skills**: written guides to how you work, which anyone can change in **Settings → Agents** (or by asking an agent). See [AI agents and skills](agents.md).
+Open **Settings → Skills** in a hosted workspace to review company instructions and manage your personal skills. Owners and admins control company edits and rollout. See [Skills](agents.md#skills) and [connecting an external agent](agents.md#delegating-to-buildtrack-agent).
 
 ## Review links and SignuDoc signatures
 

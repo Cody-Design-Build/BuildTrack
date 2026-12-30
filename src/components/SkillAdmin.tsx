@@ -65,8 +65,8 @@ export function SkillAdmin({ request, back }: { request: ToolRequest; back: () =
     }
   }
   const head = data?.release.head;
-  function change(action: 'disable' | 'restore' | 'publish', id: string) {
-    if (!confirm(action + ' ' + id + ' for the whole company?')) return;
+  function change(action: 'restore' | 'publish', id: string) {
+    if (!confirm(action + ' ' + id + '? Existing audiences keep their access. New skills start off.')) return;
     void act(async () => {
       await request(`api/admin/drafts/${action}`, { id, head, revision: draft?.revision });
       edit();
@@ -280,11 +280,7 @@ export function SkillAdmin({ request, back }: { request: ToolRequest; back: () =
                   >
                     Edit private draft
                   </button>
-                  {data.release.enabled && (
-                    <button className="btn" onClick={() => change('disable', s.id)}>
-                      Disable company skill
-                    </button>
-                  )}
+                  <p>Manage availability in Settings → Skills.</p>
                 </details>
               ))}
             <details>

@@ -131,6 +131,7 @@ export function resolveSession(
 }
 export type SessionRead = {
   turn?: string;
+  delegated?: boolean;
   permission?: "automatic" | "read-only" | "ask";
   page?: { label: string; scope: string; rows: string[] };
   jobs: {

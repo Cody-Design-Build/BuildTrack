@@ -1,9 +1,10 @@
+import { SkillSettings } from './SkillSettings';
 import { defaultStarts, nextNumber, series } from '../core/money-in/numbering';
 import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Bot, Plug, Building2, Database, Hash, Palette, PanelLeft, Users } from 'lucide-react';
+import { BookOpen, Bot, Plug, Building2, Database, Hash, Palette, PanelLeft, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -26,6 +27,7 @@ const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
   { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
+  { id: 'skills', label: 'Skills', icon: BookOpen, order: 26, component: SkillSettings },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'navigation', label: 'Navigation', icon: PanelLeft, order: 32, component: NavigationSettings },
   { id: 'cost-codes', label: 'Cost codes', icon: Hash, order: 40, component: CostCodesSettings },

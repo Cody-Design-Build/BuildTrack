@@ -116,6 +116,13 @@ export function identities(config: Config, send: typeof fetch = fetch) {
       sessions.set(sid, session);
       return sid;
     },
+    async managerFor(id: string) {
+      for (const [sid, s] of sessions) {
+        if (s.id === id && !s.delegated && current(sid))
+          return this.canManageCatalog(sid);
+      }
+      return false;
+    },
     async canManageCatalog(sid: string) {
       const session = await verify(sid);
       if (!session) return false;

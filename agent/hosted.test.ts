@@ -295,6 +295,36 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
     assert.equal(auth.status, 204);
     assert.match(auth.cookie, /^__Host-cdbNative=.*Secure; HttpOnly/);
     const active = auth.cookie.split(";")[0];
+    const skillsPath = "/native/api/skills";
+    const access = {
+      kind: "company",
+      id: "humanizer",
+      audience: "tester",
+      revision: 0,
+    };
+    const personalSkill = {
+      kind: "personal",
+      id: "mine",
+      revision: 0,
+      markdown: "private editor text",
+      enabled: true,
+    };
+    assert.equal(
+      (await call(skillsPath, "POST", bt, active, "", a, access)).status,
+      200,
+    );
+    assert.equal(
+      (await call(skillsPath, "POST", bt, active, "", a, access)).status,
+      409,
+    );
+    assert.equal(
+      (await call(skillsPath, "POST", bt, active, "", a, personalSkill)).status,
+      200,
+    );
+    assert.equal(
+      (await call(skillsPath, "GET", bt, active, "", b)).status,
+      403,
+    );
     const catalogPath = "/native/api/admin/catalog";
     assert.equal((await call(catalogPath, "GET", bt, active)).status, 200);
     assert.equal((await call(catalogPath, "GET", bt, sid)).status, 401);
@@ -369,6 +399,26 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
     const second = (await call(native, "POST", bt, "", b, b)).cookie.split(
       ";",
     )[0];
+    const memberSkills = await call(skillsPath, "GET", bt, second, "", b);
+    assert.equal(memberSkills.status, 200);
+    assert.deepEqual(JSON.parse(memberSkills.data), {
+      admin: false,
+      personal: [],
+      company: [],
+    });
+    assert.equal(
+      (
+        await call(skillsPath, "POST", bt, second, "", b, {
+          ...access,
+          revision: 1,
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await call(skillsPath, "POST", bt, second, "", b, personalSkill)).status,
+      200,
+    );
     assert.equal(
       (await call(catalogPath, "GET", bt, second, "", b)).status,
       403,

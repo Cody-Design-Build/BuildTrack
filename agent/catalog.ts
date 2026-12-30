@@ -14,7 +14,19 @@ export function source(root: string, relative: string, trim = true) {
     return "";
   }
 }
+export function skillPath(id: string) {
+  return (
+    "skills/" +
+    id +
+    (id === "buildtrack-operations" ? "/HOSTED.md" : "/SKILL.md")
+  );
+}
 const approved = [
+  [
+    "buildtrack-operations",
+    "BuildTrack Operations",
+    "Check job status and work with authorized BuildTrack records.",
+  ],
   [
     "humanizer",
     "Natural writing",
@@ -246,7 +258,7 @@ export function loadCatalog(
     .map((p) => source(root, p))
     .filter(Boolean);
   for (const [id] of approved) {
-    const content = source(root, "skills/" + id + "/SKILL.md");
+    const content = source(root, skillPath(id));
     if (content) bodies.set(id, content);
   }
   let order: Map<string, string[]>;
@@ -330,7 +342,16 @@ export function loadCatalog(
     if (skill && selection && !instructions.has(skill))
       compile(skill, selection);
   }
-  return { skills, ...parsed, instructions, references, order, bodies };
+  return {
+    required: [] as string[],
+    externalRequired: [] as string[],
+    skills,
+    ...parsed,
+    instructions,
+    references,
+    order,
+    bodies,
+  };
 }
 
 export function combined(raw: string, additions: Workflow[]) {

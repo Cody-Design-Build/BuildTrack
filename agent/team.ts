@@ -1,3 +1,4 @@
+import { skillAction, skillSettings } from "./skill-settings.ts";
 import { delegations } from "./delegation.ts";
 import { approvals } from "./actions.ts";
 import { workspaceAction } from "./connections.ts";
@@ -45,6 +46,18 @@ const drafts = cloud
   ? openDrafts(root, process.env.BUILDTRACK_COMPANY_ID!)
   : null;
 const library = cloud ? releases(process.env.BUILDTRACK_COMPANY_ID!) : null;
+const preferences = library
+  ? skillSettings(root, process.env.BUILDTRACK_COMPANY_ID!, library.snapshot)
+  : null;
+const managers = new Set<string>();
+async function refreshManager(id: string, sid?: string) {
+  const allowed = sid
+    ? await cloud!.canManageCatalog(sid)
+    : await cloud!.managerFor(id);
+  if (allowed) managers.add(id);
+  else managers.delete(id);
+  return allowed;
+}
 const tested = new Map<string, string>();
 let testing = false;
 const invites = new Map<
@@ -66,19 +79,39 @@ const pool = cloud
       (id) => employeeRecords(appOrigin, id, cloud.credential),
       async (id) => {
         await cloud.credential(id);
+        if (managers.has(id)) await refreshManager(id);
         return cloud.active(id);
       },
-      library!.snapshot,
-      (id, input, permission, delegatedSession) =>
-        workspaceAction(
+      (id) => preferences!.view(id, managers.has(id)),
+      async (id, input, permission, delegatedSession) => {
+        if (
+          input &&
+          typeof input === "object" &&
+          "source" in input &&
+          input.source === "skills"
+        ) {
+          if (delegatedSession) throw Error("Unavailable");
+          await cloud.credential(id);
+          const admin = await cloud.managerFor(id);
+          return skillAction(
+            preferences!,
+            drafts!,
+            id,
+            admin,
+            input,
+            permission,
+          );
+        }
+        return workspaceAction(
           appOrigin,
           id,
-          (employee) => cloud.credential(employee,delegatedSession),
+          (employee) => cloud.credential(employee, delegatedSession),
           input,
           reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
           permission,
-        ),
+        );
+      },
     )
   : workers(root, offline, accounts!.active);
 const standaloneCookie = cloud ? "__Host-cdbWorkspace" : "cdbTeam" + port;
@@ -127,6 +160,7 @@ async function payload(req: IncomingMessage) {
       : path === "/api/send"
         ? 17 * 1024 * 1024
         : [
+              "/api/skills",
               "/api/admin/drafts",
               "/api/admin/drafts/stage",
               "/api/workflows",
@@ -244,6 +278,7 @@ const server = createServer(async (req, res) => {
             ["/api/action", ["POST"]],
             ["/api/copies", ["GET", "POST"]],
             ["/api/reviews", ["GET", "POST"]],
+            ["/api/skills", ["GET", "POST"]],
             ["/api/admin/catalog", ["GET"]],
             ["/api/admin/reviews", ["POST"]],
             ["/api/admin/drafts", ["POST"]],
@@ -401,6 +436,24 @@ const server = createServer(async (req, res) => {
     if (!user) return fail(401, "Sign in to continue.");
     const username = "username" in user ? user.username : user.email;
     if (native) res.setHeader("X-Employee", username);
+    if (native && cloud && preferences && path === "/api/skills") {
+      const data =
+        req.method === "POST"
+          ? JSON.parse((await payload(req)).toString())
+          : undefined;
+      const admin = await cloud.canManageCatalog(token);
+      if ((await cloud.verify(token))?.id !== user.id)
+        return fail(403, "Account changed");
+      if (req.method === "POST") {
+        if (!data || typeof data !== "object")
+          return fail(400, "Invalid skill");
+        const status = preferences.save(user.id, admin, data);
+        if (status !== 200)
+          return fail(status, "Check access and refresh skills");
+      }
+      res.end(JSON.stringify(preferences.list(user.id, admin)));
+      return;
+    }
     if (native && cloud && path === "/api/action") {
       const data = JSON.parse((await payload(req)).toString());
       if (
@@ -460,7 +513,12 @@ const server = createServer(async (req, res) => {
           ...(skill ? { skill } : {}),
         });
         if (
-          (skill && !library.snapshot().skills.some((s) => s.id === skill)) ||
+          (skill &&
+            !preferences!
+              .view(user.id, false)
+              .skills.some(
+                (s) => s.id === skill && !s.id.startsWith("personal:"),
+              )) ||
           /https?:|@|bearer |password|secret|api[_ -]?key|sk-[a-z0-9]{12}|[a-f0-9]{8}-[a-f0-9-]{27}|\d{7}/i.test(
             body,
           )
@@ -759,21 +817,19 @@ const server = createServer(async (req, res) => {
         : native && path === "/api"
           ? "/api/activity"
           : path;
-    if (
-      !(
-        (req.method === "GET" &&
-          (workerPath === "/api" || workerPath === "/api/activity")) ||
-        (req.method === "POST" &&
-          [
-            "/api/workflows",
-            "/api/send",
-            "/api/stop",
-            "/api/update",
-            "/api/file",
-            "/api/brief",
-          ].includes(path))
-      )
-    )
+    if (!(
+      (req.method === "GET" &&
+        (workerPath === "/api" || workerPath === "/api/activity")) ||
+      (req.method === "POST" &&
+        [
+          "/api/workflows",
+          "/api/send",
+          "/api/stop",
+          "/api/update",
+          "/api/file",
+          "/api/brief",
+        ].includes(path))
+    ))
       return fail(404, "Not found");
     const valid = () => !res.destroyed && current(token)?.id === user.id;
     const body = await payload(req);
@@ -800,6 +856,8 @@ const server = createServer(async (req, res) => {
         return fail(400, "Expected session settings");
     }
     if (!valid()) return fail(401, "Sign in to continue.");
+    if (cloud && preferences?.restricted())
+      await refreshManager(user.id, token);
     const result = await pool
       .get(user.id)
       .forward(
