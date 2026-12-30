@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { NativeFiles } from './NativeFiles';
+import { nativeStorage, saveDownload } from './native-storage';
 import { useFilesAccess } from '../../useFilesAccess';
 import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import { FileText, Folder, FolderOpen, ChevronRight, ExternalLink, Tags, Cloud } from 'lucide-react';
@@ -39,13 +41,6 @@ async function download(id: string, name: string) {
   if (company !== currentCompany()) return;
   if (!blob) return window.alert(MISSING_FILE);
   saveDownload(blob, name);
-}
-function saveDownload(blob: Blob, name: string) {
-  const anchor = document.createElement('a');
-  anchor.href = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'));
-  anchor.download = name;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(anchor.href), 60000);
 }
 async function teamRead(_path: string, body: object) {
   const company = currentCompany();
@@ -589,7 +584,7 @@ export default function Files() {
   return <Library pilot={access === 'pilot'} />;
 }
 
-function Library({pilot}: {pilot: boolean}) {
+function Library({ pilot }: { pilot: boolean }) {
   const { db, update } = useStoreOf<DocumentsDb>(),
     plugins = usePlugins();
   const [params, setParams] = useSearchParams();
@@ -598,10 +593,31 @@ function Library({pilot}: {pilot: boolean}) {
     [folder, setFolder] = useState('');
   const choices = useMemo(() => targets(db, documentRefs(db, documentKinds(plugins))), [db, plugins]);
   const rows = useMemo(() => library(db, fileUses(db), choices), [db, choices]);
+  const storage = useMemo(() => nativeStorage(pilot), [pilot]);
+  const [enabled, enable] = useState<boolean | undefined>(cloud ? undefined : false);
+  useEffect(() => {
+    let live = true;
+    if (cloud)
+      void storage.enabled().then(
+        (value) => {
+          if (live) enable(value);
+        },
+        () => {
+          if (live) enable(false);
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [storage]);
+  const source = params.get('source');
+  const native = enabled && (source === 'native' || (!source && !params.get('job')));
   const job = params.get('job') || '',
-    indexed = !!cloud && (pilot || import.meta.env.VITE_COMPANY_FILES === '1') && params.get('source') === 'index',
+    indexed =
+      !!cloud && (pilot || import.meta.env.VITE_COMPANY_FILES === '1') && params.get('source') === 'index',
     team = hostedAgent && params.get('source') === 'team',
-    personal = !pilot && cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
+    personal =
+      !pilot && cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
   const [uploading, setUploading] = useState(false);
   async function upload(file: File) {
     if (!file.size || file.size > MAX_FILE_BYTES) return window.alert('Choose a nonempty file up to 25 MiB.');
@@ -628,7 +644,7 @@ function Library({pilot}: {pilot: boolean}) {
         }),
         'Upload file',
       );
-      setParams(job ? { job } : {});
+      setParams({source:'library', ...(job ? {job} : {})});
       setFolder('');
       search('');
     } catch {
@@ -637,6 +653,7 @@ function Library({pilot}: {pilot: boolean}) {
       setUploading(false);
     }
   }
+  if (!source && !job && enabled === undefined) return <p role="status">Checking storage…</p>;
   const shown = rows.filter(
     (r) =>
       (!folder || r.folders.includes(folder)) &&
@@ -652,19 +669,21 @@ function Library({pilot}: {pilot: boolean}) {
         title="Files"
         actions={
           <>
-            {!pilot && <label className="btn btn-primary cursor-pointer">
-              {uploading ? 'Uploading…' : indexed || personal || team ? 'Upload to library' : 'Upload file'}
-              <input
-                className="sr-only"
-                type="file"
-                disabled={uploading}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void upload(file);
-                }}
-              />
-            </label>}
+            {!native && source !== 'native' && !pilot && (
+              <label className="btn btn-primary cursor-pointer">
+                {uploading ? 'Uploading…' : indexed || personal || team ? 'Upload to library' : 'Upload file'}
+                <input
+                  className="sr-only"
+                  type="file"
+                  disabled={uploading}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void upload(file);
+                  }}
+                />
+              </label>
+            )}
             <Link className="btn" to="/documents">
               Documents
             </Link>
@@ -672,9 +691,17 @@ function Library({pilot}: {pilot: boolean}) {
         }
       />
       <nav className="j-tabs" aria-label="File sources">
+        {enabled && (
+          <button
+            className={'j-tab ' + (native ? 'active' : '')}
+            onClick={() => setParams({ source: 'native' })}
+          >
+            {pilot ? 'Pilot files' : 'Company files'}
+          </button>
+        )}
         <button
-          className={'j-tab ' + (!personal && !team && !indexed ? 'active' : '')}
-          onClick={() => setParams({})}
+          className={'j-tab ' + (!native && !personal && !team && !indexed ? 'active' : '')}
+          onClick={() => setParams({ source: 'library' })}
         >
           Library
         </button>
@@ -701,7 +728,15 @@ function Library({pilot}: {pilot: boolean}) {
         )}
       </nav>
       <div className="detail space-y-4">
-        {indexed ? (
+        {native ? (
+          <NativeFiles storage={storage} pilot={pilot} />
+        ) : source === 'native' ? (
+          <p role="status">
+            {enabled === undefined
+              ? 'Checking storage…'
+              : 'Server storage unavailable. Check setup and access.'}
+          </p>
+        ) : indexed ? (
           <IndexedFiles
             pilot={pilot}
             key={currentCompany()}
@@ -740,7 +775,7 @@ function Library({pilot}: {pilot: boolean}) {
                 className={field}
                 aria-label="Job"
                 value={job}
-                onChange={(e) => setParams(e.target.value ? { job: e.target.value } : {})}
+                onChange={(e) => setParams({source:'library', ...(e.target.value ? {job:e.target.value} : {})})}
               >
                 <option value="">All jobs</option>
                 {db.jobs.map((j) => (

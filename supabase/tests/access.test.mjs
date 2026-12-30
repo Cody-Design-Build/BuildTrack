@@ -135,7 +135,97 @@ ok(isDeepStrictEqual(await access(OWN), [{ company_id: nc[0].id, user_id: OWN[0]
   ok((await files(search)).error,'No Files access before opt-in');
   await db.query('insert into files_private.rollout values ($1,$2)',[cdb.id,BUILDER_OWNER[0]]);
   ok((await files(search)).ready===false && (await files({op:'edit'})).error?.includes('Workspace access required'),'Pilot can only search');
-  await db.query('update files_private.rollout set pilot_user=null where company_id=$1',[cdb.id]);
+  {
+    let scope = 'pilot';
+    const native = async (command, user = BUILDER_OWNER, client = '') => {
+      const result = await as(
+        ...user,
+        'select public.native_files($1,$2) r',
+        [cdb.id, JSON.stringify({ scope, ...command })],
+        client,
+      );
+      return result.error ? result : result[0].r;
+    };
+    const root = { op: 'list' };
+    ok((await native(root)).error, 'Existing pilot does not automatically gain native uploads');
+    await db.query('insert into files_private.spaces(company_id,pilot_user) values ($1,$2)', [
+      cdb.id,
+      BUILDER_OWNER[0],
+    ]);
+    ok(
+      (await native(root, WILE)).error && (await native(root, BUILDER_OWNER, 'app')).error,
+      'Other companies and OAuth clients cannot list native folders',
+    );
+    const plans = await native({ op: 'folder', name: 'Plans' });
+    const drawings = await native({ op: 'folder', name: 'Drawings', parent: plans.id });
+    ok(
+      drawings.id && (await native({ op: 'folder', name: ' plans ' })).error,
+      'Nested folders and unique sibling names',
+    );
+    ok(
+      (await native({ op: 'folder', name: '../escape' })).error &&
+        (await native({ op: 'move', ...plans, parent: drawings.id })).error,
+      'No path traversal or cyclic moves',
+    );
+    ok((await native({ op: 'trash', ...plans })).error, 'Nonempty folder cannot be trashed');
+    const file = await native({ op: 'reserve', parent: plans.id, name: 'Site.pdf' });
+    const key = cdb.id + '/' + file.id;
+    ok((await native({ op: 'reserve', parent: plans.id, name: 'SITE.pdf' })).error, 'Pending upload locks its name');
+    const empty = await native({ op: 'folder', name: 'Empty' });
+    const temp = await native({ op: 'reserve', parent: empty.id, name: 'Temp' });
+    ok((await native({ op: 'trash', ...empty })).error, 'Upload holds destination folder');
+    await db.query("update files_private.nodes set changed=now()-interval '2 hours' where id=$1", [temp.id]);
+    ok((await native({ op: 'trash', ...empty })).id === empty.id, 'Expired upload releases folder');
+    const upload = "insert into storage.objects(bucket_id,name,metadata) values ('native-files',$1,'{\"size\":42}')";
+    const read = "select id from storage.objects where bucket_id='native-files' and name=$1";
+    ok(
+      (await native(root)).filter((n) => !n.trash).length === 2 && (await native({ op: 'finish', ...file })).error,
+      'No phantom files before bytes arrive',
+    );
+    ok(
+      (await as(...WILE, upload, [key])).error && (await as(...BUILDER_OWNER, upload, [key + '/other'])).error,
+      'Native uploads require an exact reservation',
+    );
+    ok(!(await as(...BUILDER_OWNER, upload, [key])).error, 'Owner can upload reserved bytes');
+    const ready = await native({ op: 'finish', ...file });
+    ok(
+      ready.revision === 2 &&
+        (await native(root)).some((n) => n.bytes === 42) &&
+        (await as(...BUILDER_OWNER, read, [key])).length === 1,
+      'Verified server size and readable bytes',
+    );
+    ok(
+      (await as(...WILE, read, [key])).length === 0 && (await as(...BUILDER_OWNER, read, [key], 'app')).length === 0,
+      'Foreign and delegated readers denied',
+    );
+    ok(
+      (await as(...BUILDER_OWNER, 'delete from storage.objects where name=$1 returning id', [key])).length === 0,
+      'Originals cannot be deleted directly',
+    );
+    const moved = await native({ op: 'move', ...ready, parent: null });
+    const renamed = await native({ op: 'rename', ...moved, name: 'Final.pdf' });
+    ok(
+      (await native({ op: 'trash', ...moved })).error &&
+        (await native(root)).some((n) => n.name === 'Final.pdf' && !n.parent),
+      'Move and rename preserve ID and reject stale edits',
+    );
+    const trashed = await native({ op: 'trash', ...renamed });
+    ok(
+      (await as(...BUILDER_OWNER, read, [key])).length === 0 &&
+        (await native({ op: 'restore', ...trashed })).id === file.id,
+      'Trash hides bytes and restore keeps identity',
+    );
+    await db.query('update files_private.rollout set pilot_user=null where company_id=$1', [cdb.id]);
+    await db.query('insert into files_private.spaces(company_id) values ($1)', [cdb.id]);
+    ok((await native({ op: 'reserve', name: 'Private.pdf' })).error, 'Stale pilot cannot upload into team space');
+    scope = 'team';
+    ok(
+      (await native(root)).length === 0 &&
+        (await as(...BUILDER_OWNER, read, [key])).length === 0 &&
+        (await native({ op: 'folder', parent: plans.id, name: 'Cross-space' })).error,
+      'Enabling team storage does not publish pilot files or expose folders',
+    );
+  }
   ok((await files(search)).ready===false,'No connected index on fresh workspace');
   ok((await as(...BUILDER_OWNER,"select public.sync_company_files($1,'{}')",[cdb.id])).error,'Even owners cannot submit Dropbox pages');
   ok((await as(...BUILDER_OWNER,"select * from files_private.sources")).error,'Provider cursors are private');

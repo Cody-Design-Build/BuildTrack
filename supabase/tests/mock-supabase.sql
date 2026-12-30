@@ -22,8 +22,8 @@ create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_
   'session_id', nullif(current_setting('test.session_id', true), ''))) $$;
 create table auth.sessions (id text primary key, user_id uuid not null);
 create table auth.oauth_clients (id uuid primary key, client_name text, client_uri text, deleted_at timestamptz);
-create table storage.buckets (id text primary key, name text, public boolean);
-create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint);
+create table storage.objects (id uuid primary key default gen_random_uuid(), bucket_id text, name text, metadata jsonb);
 alter table storage.objects enable row level security;
 grant select, insert, update, delete on storage.objects to authenticated;
 create publication supabase_realtime;

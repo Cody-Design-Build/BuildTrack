@@ -9,9 +9,37 @@ insert into files_private.rollout (company_id, pilot_user)
 values ('<company-uuid>', '<member-uuid>');
 ```
 
-The selected member needs workspace access and Documents enabled. Reload and open **Files** in the sidebar. The pilot includes read-only Library, Company search and the hosted team browser when configured. Check that a different member has no Files entry and that opening `/files` returns them to Documents. The pilot hides personal browsing, uploads, organization and write tools. Existing company attachments retain their normal sharing rules. This setting does not stop a separate publishing worker. Run only `--index` during a read-only trial.
+The selected member needs workspace access and Documents enabled. Reload and open **Files** in the sidebar. The pilot includes read-only Library, Company search and the hosted team browser when configured. Check that a different member has no Files entry and that opening `/files` returns them to Documents. The pilot hides personal browsing, shared Library uploads, organization and write tools. A separate, optional [native space](#native-server-storage) allows private uploads. Existing company attachments retain their normal sharing rules. This setting does not stop a separate publishing worker. Run only `--index` during a read-only trial.
 
 To disable Files, delete the rollout row for that company. For a full rollout, review the indexed folder and permissions first. Set `pilot_user` to SQL `null` on that row to grant all workspace members access including editing. Reload after changes. Removing a pilot membership removes its rollout row. The index checks access on every request.
+
+## Native server storage
+
+Open **Files** in the main sidebar. When configured, **Pilot files** or **Company files** opens first. Choose **Library** for existing attachments. Job links still open the job’s Library. The server folder tree is separate from attachments, Dropbox, the Agent and the offline demo. Nothing is imported or mirrored automatically.
+
+Choose **New folder**, open it and use **Upload** or drop files onto the page. Select multiple files for sequential uploads, each nonempty and at most 25 MiB. The first failure stops the batch and leaves completed files intact. Refresh after an interruption. Names must be unique within a folder, ignoring case. Slashes, control characters, `.` and `..` are invalid. Opening an image (PNG or JPEG) or PDF offers a preview where supported. Other formats can be downloaded.
+
+Search by name across the current space. Clear search to upload. Use the row menu to download, rename, move or put an item in **Trash**. Only empty folders can be trashed. Restore the parent first and resolve any duplicate name in the original folder before restoring a child. Trash keeps the bytes. There is no permanent delete, version history, per-folder access control or background device sync. Refresh or return focus to the window to see other editors’ changes. A stale edit requires a refresh.
+
+### Installation and access
+
+1. Apply all [database migrations](self-hosting.md) through [native files](../supabase/migrations/20261230170000_native_files.sql) on PostgreSQL 15 or newer with Supabase Auth and Storage. Run the normal web and Storage services. No Dropbox account, extra daemon, API key or browser build flag is needed. The migration creates a private `native-files` bucket and installs its access policies. Leave it private. Ensure the Storage and reverse proxy limits accommodate a 25 MiB file plus multipart overhead.
+2. [Enable Files](#enable-files) for one test user first. That setting alone keeps native uploads off. As the database operator, run the following in a private SQL session with the same IDs. Verify one row is inserted.
+
+```sql
+insert into files_private.spaces (company_id, pilot_user)
+select company_id, pilot_user from files_private.rollout
+where company_id = '<company-uuid>' and pilot_user = '<member-uuid>';
+```
+
+3. Reload `/files?source=native`. Upload a disposable text file in a new folder, reload, download and compare the contents. Rename it and restore it from trash. Verify a non-enrolled account cannot access Files. On a clean clone use `npm ci`, `npm run test:db` and `node scripts/native-files-browser.mjs` for disposable SQL and desktop/mobile browser tests. Set `CHROMIUM_PATH` if Chromium is outside `/usr/bin/chromium`. Browser tests simulate the object transfer and use real migration policies in PGlite.
+4. For optional team use, review the broader Files rollout first, including Dropbox visibility. After setting the rollout to team mode, insert a separate space with `insert into files_private.spaces (company_id) values ('<company-uuid>');`. Every workspace-enabled member with an active app session can read and organize everything in that team space. No file is published from a pilot space. Returning to the same pilot restores access to its original space. Delegated OAuth sessions are excluded.
+
+### Operations and recovery
+
+Use persistent storage on the Linux VPS or Mac mini. With local Supabase Storage, keep the Storage volume on a durable disk. With an external Storage backend, verify where bytes are actually written. Back up the bucket contents, Storage metadata and PostgreSQL database including `files_private` together. Test restoring them into an isolated installation. Settings exports omit the bytes. Monitor capacity, including trash and incomplete uploads. Live Storage transfers, restore and Mac mini deployment need installation-specific verification.
+
+If the tab is missing, check the migration, matching rollout and space rows, and workspace access. If an upload fails, check disk space, file size, Storage policy errors and proxy limits. A pending upload reserves its name for up to an hour. If a transfer reached Storage but confirmation failed, an operator can compare pending `files_private.nodes` with the private bucket key `<company-uuid>/<node-uuid>`. Retain unconfirmed objects for recovery. No automatic cleanup runs. To suspend access remove the rollout row, which disables all Files views. Preserve the space, database and bucket. Do not change the ownership of a space to share its contents.
 
 ## Using the full library
 
@@ -19,7 +47,7 @@ For shared folders, [set up Company search](company-files.md) to index Dropbox c
 
 Open **Files** in the main menu, or **Job files** from a job’s Documents page. The library belongs to the workspace. Use **Upload file** for a nonempty file up to 25 MiB. Uploading with a job selected links the file to that job. Choose **Organize** to add comma-separated tags or link a job, company, packet or document. Search by name, tag or record and narrow the list by job or folder. You can remove manual links. The record that owns an attachment controls its original link.
 
-Shared installations use the existing private Supabase files bucket and company membership rules. Workspace members who can edit records can organize files. The Documents module owns the new libraryFiles collection, stored through normal record sync. No extra SQL migration is required. A disabled source module stops contributing attachments. Annotations alone do not restore access to missing source records. Back up both the database and the private bucket. Settings exports do not include file bytes. Browser-only demos store uploads in that browser. An offline upload can remain local until the next successful sync.
+Shared installations use the existing private Supabase files bucket and company membership rules. Workspace members who can edit records can organize files. The Documents module owns the new libraryFiles collection, stored through normal record sync. No additional Library migration is required after enabling Files. A disabled source module stops contributing attachments. Annotations alone do not restore access to missing source records. Back up both the database and the private bucket. Settings exports do not include file bytes. Browser-only demos store uploads in that browser. An offline upload can remain local until the next successful sync.
 
 ## Filing rules
 
