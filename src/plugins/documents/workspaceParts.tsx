@@ -201,7 +201,8 @@ export function recipientCandidates(L: Lookups, jobId: string, selectedIds: stri
 }
 
 /** Display options card for the left column (e.g. Customer sees, Show quantities / qty / unit). */
-export function PdfControls({ onShare, status, server, busy, disabled, onDownload }: {
+export function PdfControls({ proposalOnly, onShare, status, server, busy, disabled, onDownload }: {
+  proposalOnly?: ReactNode;
   onShare?: () => void;
   status?: ReactNode; server: boolean; busy: boolean; disabled?: boolean; onDownload: () => void;
 }) {
@@ -219,6 +220,7 @@ export function PdfControls({ onShare, status, server, busy, disabled, onDownloa
           {server ? <Download size={15} /> : <Printer size={15} />}
           {busy ? 'Preparing PDF…' : server ? 'Download PDF' : 'Print / PDF'}
         </button>
+        {proposalOnly}
         {onShare && <button type="button" className="btn btn-sm grow justify-center" disabled={busy || disabled} onClick={() => onShare()}>
           <Share2 size={15} /> Share link
         </button>}
