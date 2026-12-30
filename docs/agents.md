@@ -57,9 +57,13 @@ In the full **Agent** view, messages scroll between the header and the composer.
 
 With the left session list open, click the conversation title in the header to rename it. With the list collapsed or on a phone, click the title to switch sessions and use the pencil in the list to rename one. The chat follows your Appearance settings.
 
-To rename one of your saved conversations, open the session picker at the top of the chat or the session list in Agent. Hover over a row or focus it with the keyboard and choose the pencil. Enter a name up to 120 characters and press Enter or choose the checkmark. Escape cancels. You can rename a settled session without reopening it.
+In the right-hand Agent panel, click the current title to rename it. Hover or focus to reveal the pencil. The chevron opens the session list for switching. To rename another conversation without selecting it, open the full Agent workspace and use the pencil on its row.
 
-In Automatic mode, try “Rename this session to Project review” in chat. Check the title in the picker. Only the current conversation changes. If the name stays the same, use the pencil, which also works in Ask first and Read only. No additional setup is required.
+New conversations get a short name from your first message, usually up to seven words and 48 characters. Common introductions are removed. For requests like “Edit this document,” Agent can include the visible page title. This runs locally in the Agent service without an extra model request. Existing names stay unchanged.
+
+To save a custom title, use either rename control. Enter a name up to 120 characters and press Enter or choose the checkmark. Escape cancels. You can rename a settled session without reopening it.
+
+In Automatic mode, try “Rename this session to Project review” in chat. Check the title in the picker. Only the current conversation changes. If the name stays the same, use the title editor, which also works in Ask first and Read only. No additional setup is required.
 
 Open the gear beside Workflows to choose **Permissions**. Automatic is the default for new web sessions. It saves routine edits directly, including draft prices and quantities. Ask first pauses before each write. Read only blocks agent writes. The browser remembers your choice for this member and workspace. A message keeps the mode it started with. Skill selection is independent.
 

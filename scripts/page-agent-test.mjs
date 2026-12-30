@@ -25,11 +25,12 @@ try {
   assert.ok(await panel.evaluate(el=>getComputedStyle(el,'::before').borderLeftColor===getComputedStyle(el).borderLeftColor));
   const checkPicker = async () => {
     const trigger = panel.getByTitle('Switch sessions');
+    const anchor = trigger.locator('..');
     await trigger.click();
     const picker = p.getByRole('dialog',{name:'Switch sessions'});
     await picker.waitFor();
     await picker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
-    const [row, menu] = await Promise.all([trigger.boundingBox(), picker.boundingBox()]);
+    const [row, menu] = await Promise.all([anchor.boundingBox(), picker.boundingBox()]);
     assert.ok(Math.abs(menu.x-row.x) < 1 && Math.abs(menu.width-row.width) < 1);
     const bounds = await panel.boundingBox();
     assert.ok(Math.abs(menu.y-row.y-row.height) < 1);
@@ -45,7 +46,7 @@ try {
       return node.scrollTop;
     });
     assert.ok(scroll > 0);
-    assert.equal((await trigger.boundingBox()).y, row.y);
+    assert.equal((await anchor.boundingBox()).y, row.y);
     await history.evaluate(node => node.firstElementChild.style.removeProperty('min-height'));
   };
   await checkPicker();
@@ -100,6 +101,11 @@ try {
   };
   await send();
   await panel.getByText(/^Page: Base/).waitFor();
+  await panel.getByLabel('Rename current session').click();
+  await panel.getByLabel('New session name').fill('Sample title');
+  await panel.getByLabel('New session name').press('Enter');
+  await panel.getByTitle('Sample title').waitFor();
+  await checkPicker();
   assert.equal(messages[0].page.rows.length, 1);
   assert.equal(await panel.getByLabel('Page context').count(),0);
   await p.getByText(/Clear selection ·/).click();

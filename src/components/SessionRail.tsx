@@ -27,9 +27,9 @@ function recent(updated: number) {
   return new Date(updated).toLocaleDateString(undefined, {month:'short',day:'numeric'});
 }
 
-export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save, picker = false}: {
+export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save, allowRename = true, picker = false}: {
   jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
-  busy: boolean; collapsed: boolean; save: Save; picker?: boolean;
+  busy: boolean; collapsed: boolean; save: Save; picker?: boolean; allowRename?: boolean;
 }) {
   const [editing,setEditing] = useState<string|null>(null);
   const [search,setSearch] = useState('');
@@ -96,7 +96,7 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
                   </small>
                 </>}
               </button>
-              {!collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+              {allowRename && !collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={'Rename '+s.title} title="Rename session" disabled={busy} onClick={()=>setEditing(s.id)}><Pencil className="size-4"/></button>}
               {!picker && !collapsed && !s.running && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={(s.settled?'Reopen ':'Settle ')+s.title} title={s.settled?'Reopen':'Settle'} disabled={busy}

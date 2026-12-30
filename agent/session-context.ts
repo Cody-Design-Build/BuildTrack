@@ -142,3 +142,18 @@ export type SessionRead = {
   }[];
   ask: string[];
 };
+
+// Derive a short label once, without sending a second request to the model.
+export function sessionTitle(text: string, page?: string) {
+  const first = text.trim().split(/\n|[.!?](?=\s|$)/, 1)[0].trim();
+  const topic = first.replace(/^(?:(?:please|can you|could you|would you|help me|go ahead and|i need (?:you )?to|let['’]s)\s+)+/i, "") || first;
+  const label = page?.replace(/^(Surface|Base)\s*·\s*/i, "").trim();
+  const subject = label && !label.startsWith("/") && /^(edit|review|update|check|summarize|explain) (this|the current)( (page|document|proposal|record|job|invoice|estimate))?$/i.test(topic)
+    ? topic.split(" ")[0] + " " + label
+    : topic;
+  const words = subject.split(/\s+/).slice(0, 7);
+  while (words.length > 1 && (words.join(" ").length > 48 || /^(and|or|for|to|the|a|an|with|of|in|on|at|·|—|-)$/i.test(words.at(-1)!)))
+    words.pop();
+  const title = Array.from(words.join(" ")).slice(0, 48).join("").replace(/[,;:]+$/, "");
+  return title ? title[0].toUpperCase() + title.slice(1) : "New session";
+}
