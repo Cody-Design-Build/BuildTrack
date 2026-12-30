@@ -1,3 +1,4 @@
+import { documentTitle } from '../../core/documents/title';
 // After a document is downloaded or printed from its page: "Sent this to Maya Harper? Mark as sent",
 // a small bar in the corner that can be closed. Mark as sent saves a sent package of what was just
 // downloaded (the document alone, or the layout's package) in one change, as the package page's
@@ -46,9 +47,9 @@ export function SentBar({ offer, bundle, onClose }: { offer: Offer; bundle?: Bun
       const ctx = (d: DocumentsDb) => ({ kinds: documentKinds(plugins), sources: dataSources(plugins), files: fileUses(d) });
       const id = uid('pk');
       const at = new Date().toISOString();
-      const name = layout ? `${doc.name} - ${layout.label}` : doc.name;
-      const make = (d: DocumentsDb) => customize(d, ctx(d), doc, layout, id, at, name);
       const now = latest.current;
+      const name = documentTitle(now, doc.jobId, layout?.label ?? documentKinds(plugins).find((k) => k.id === doc.kind)?.label ?? 'Document', doc.number || doc.id);
+      const make = (d: DocumentsDb) => customize(d, ctx(d), doc, layout, id, at, name);
       const draft = make(now);
       const pkg = draft.packages.find((p) => p.id === id);
       const refused = pkg ? whyNotSend(draft, ctx(draft), pkg) : `${doc.name} couldn't be put in a package.`;

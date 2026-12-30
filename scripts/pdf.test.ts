@@ -21,6 +21,7 @@ import { seed } from '../src/seed';
 import { diffRecords, writeChanges, type AnyDb } from '../src/records';
 import { activeOf, normalizeChoices } from '../src/plugins/activation';
 import { PLUGIN_BASES } from '../src/plugins/bases';
+import { documentTitle } from '../src/core/documents/title';
 import { documentRefs } from '../src/core/documents/kinds';
 import { renderDocument } from '../src/documents/render';
 import { STANDARD } from '../src/documents/standard';
@@ -259,7 +260,7 @@ for (const [i, ref] of refs.entries()) {
   if (!file) { differing.push(`${ref.name}: ${res.status} ${reply.error_description ?? ''}`); continue; }
   firstReply ??= { kind: ref.kind, id: ref.id, sha256: reply.sha256, date: ref.date, bytes: file.bytes };
   const sha = createHash('sha256').update(file.bytes).digest('hex');
-  if (sha !== reply.sha256 || file.bytes.length !== reply.bytes || reply.pages !== pdfPages(file.bytes) || reply.name !== `${ref.name}.pdf` || file.contentType !== 'application/pdf') {
+  if (sha !== reply.sha256 || file.bytes.length !== reply.bytes || reply.pages !== pdfPages(file.bytes) || reply.name !== `${documentTitle(db, ref.jobId, kinds.find((k) => k.id === ref.kind)!.label, ref.number || ref.id)}.pdf` || file.contentType !== 'application/pdf') {
     differing.push(`${ref.name}: the reply doesn't describe the stored file`);
     continue;
   }
@@ -524,7 +525,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
     return { error: !!res.isError, reply: (res.isError ? {} : JSON.parse(text)) as { name?: string; pages?: number }, text };
   };
   const [alone, pkg] = [await asked({ kind: 'proposal', document: proposal.number }), await asked({ kind: 'proposal', document: proposal.number, layout: 'proposal-contract' })];
-  check(!alone.error && !pkg.error && pkg.reply.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && pkg.reply.pages! > alone.reply.pages!, `download_pdf with layout "proposal-contract" gives the package (${pkg.reply.pages} pages against ${alone.reply.pages})`, pkg.text);
+  check(!alone.error && !pkg.error && pkg.reply.name === `${documentTitle(db, proposal.jobId, 'Proposal + contract', proposal.number)}.pdf` && pkg.reply.pages! > alone.reply.pages!, `download_pdf with layout "proposal-contract" gives the package (${pkg.reply.pages} pages against ${alone.reply.pages})`, pkg.text);
   const unknownLayout = await asked({ kind: 'invoice', document: invoice.number, layout: 'proposal-contract' });
   check(unknownLayout.error && /No layout "proposal-contract"/.test(unknownLayout.text), 'a layout not for its kind is refused, saying so', unknownLayout.text);
   const shared = db.invoices.find((i) => i.number && db.budgets.some((b) => b.number === i.number))!;
@@ -533,7 +534,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const onlyOne = db.invoices.find((i) => i.number && ![...db.budgets, ...db.bills, ...db.bidPackages].some((b) => b.number === i.number));
   if (onlyOne) {
     const found = await asked({ document: onlyOne.number });
-    check(!found.error && found.reply.name === `Invoice ${onlyOne.number}.pdf`, `without kind, a number only one document has finds it (${found.reply.name})`, found.text);
+    check(!found.error && found.reply.name === `${documentTitle(db, onlyOne.jobId, 'Invoice', onlyOne.number)}.pdf`, `without kind, a number only one document has finds it (${found.reply.name})`, found.text);
   }
   await client.close();
 
@@ -567,7 +568,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   const direct = await (await ask({ document: invoice })).json();
   const files = fake.objects.size;
   const got = await askPdf({ document: invoice }, signedIn, viaFunction);
-  check(got.sha256 === direct.sha256 && got.name === direct.name && /^Invoice .+\.pdf$/.test(got.name) && new URL(got.url).searchParams.get('download') === got.name,
+  check(got.sha256 === direct.sha256 && got.name === direct.name && /Invoice - .+\.pdf$/.test(got.name) && new URL(got.url).searchParams.get('download') === got.name,
     `the app's request gets the file an agent gets, named after the document (${got.name}), by a link that says to save it under that name`, `${got.sha256} against ${direct.sha256}, ${got.url}`);
   check(fake.objects.size === files && !!stored(got.sha256), 'and it is the one stored file: asking again stores nothing new');
   const why = (asked: Promise<unknown>) => asked.then(() => 'it answered', (e: unknown) => (e instanceof PdfFailure ? e.message : `threw ${String(e)}`));
@@ -670,7 +671,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
   check(res21.status === 200 && f21 && r21.pages === 21 && pdfPages(f21) === 21 && /Page 3 of 21/.test(p3) && /PLAN SHEET A-102/.test(p3) && /Page 8 of 21/.test(p8) && /A-107/.test(p8),
     `a package with a 10-page PDF and two images gives 21 pages, and pdftotext reads "Page 3 of 21" on a page from the PDF (and "Page 8 of 21" on its turned sheet)`, `${res21.status} ${JSON.stringify(r21).slice(0, 300)} | ${p3.trim().slice(0, 120)}`);
   const stamps = f21 ? Array.from({ length: 21 }, (_, i) => new RegExp(`Page ${i + 1} of 21`).test(pageText(f21, i + 1))) : [];
-  check(stamps.length === 21 && stamps.every(Boolean) && r21.name === `${proposal.number ? `Proposal ${proposal.number}` : ''} - Package.pdf` && Array.isArray(r21.warnings),
+  check(stamps.length === 21 && stamps.every(Boolean) && r21.name === `${documentTitle(db, proposal.jobId, 'Proposal package', proposal.number || proposal.id)}.pdf` && Array.isArray(r21.warnings),
     `every page of it is stamped, the photos' pages too; it's named "${r21.name}"`, stamps.map((x, i) => (x ? '' : i + 1)).filter(Boolean).join(','));
   console.log(`  the 21-page package: ${r21.bytes?.toLocaleString()} bytes, ${Math.round(ms21)} ms request to reply; the function's log: ${JSON.stringify(log21.ms)}`);
 
@@ -725,7 +726,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
     'only the construction agreement asks for signatures, even on a previously signable proposal');
   const total = amount(budgetTotals(linesByBudget(db), proposal).price);
   const lastPage = pageText(fPc, pc.pages);
-  check(pc.name === `Proposal ${proposal.number} - Proposal + contract.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Home Improvement Contract') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,
+  check(pc.name === `${documentTitle(db, proposal.jobId, 'Proposal + contract', proposal.number)}.pdf` && all.indexOf('Dear') < all.indexOf(`Proposal ${proposal.number}`) && all.indexOf(`Proposal ${proposal.number}`) < all.indexOf('Home Improvement Contract') && all.includes(`The contract price is ${total}`) && new RegExp(`Page ${pc.pages} of ${pc.pages}`).test(lastPage) && !pc.warnings.length,
     `"${pc.name}": the cover letter, the proposal and the agreement in order (${pc.pages} pages), the contract price ${total} equal to the proposal's total, the last page "Page ${pc.pages} of ${pc.pages}", no warnings`, JSON.stringify(pc.warnings));
   const pcAgain = await (await ask({ document: doc, layout: 'proposal-contract' })).json();
   check(pcAgain.sha256 === pc.sha256, 'the same package asked twice is the same file');

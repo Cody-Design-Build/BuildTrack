@@ -1,3 +1,4 @@
+import { documentTitle } from '../../core/documents/title';
 import { prepareContract } from './prepareContract';
 import { contractProblem } from '../../core/money-in/contract';
 // Agent tools for assembling and sending document packages. Every change goes through ./packages.ts;
@@ -234,10 +235,9 @@ const tools = [
       if (a.layout && !layout) throw new Error(`No layout called "${a.layout}". Use list_layouts to see the layouts available.`);
 
       const f = about ? findDocument(ctx.db, pctx.kinds, about.kind, about.id) : undefined;
-      const aboutName = f && documentRefs(ctx.db, [f.kind], { jobId: f.record.jobId }).find((r) => r.id === f.record.id)?.name;
       const id = uid('pk');
       const at = new Date().toISOString();
-      const input = { id, jobId, about, to: a.to, name: a.name?.trim() || (layout && aboutName ? `${aboutName} - ${layout.label}` : undefined), by: meOf(ctx.db)?.id ?? '', at };
+      const input = { id, jobId, about, to: a.to, name: a.name?.trim() || (layout && f ? documentTitle(ctx.db, jobId, layout.label, f.record.number || f.record.id) : undefined), by: meOf(ctx.db)?.id ?? '', at };
       refuseIf(whyNotNewPackage(ctx.db, pctx, input));
       let next = newPackage(ctx.db, pctx, input);
       if (layout) {

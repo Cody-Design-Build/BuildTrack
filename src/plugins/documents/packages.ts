@@ -1,3 +1,4 @@
+import { documentTitle } from '../../core/documents/title';
 import { pageTitle } from '../../core/documents/pageTitle';
 // Draft packages: the rules for putting one together on the package page (and, later, by agents'
 // tools). A package is for one job, usually around one of its documents; its parts are records of
@@ -131,14 +132,14 @@ export function whyNotNewPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, inpu
 export function newPackage(db: D, ctx: Pick<PackageContext, 'kinds'>, input: NewPackage): D {
   if (whyNotNewPackage(db, ctx, input)) return db;
   const ref = input.about && refOf(db, ctx.kinds, input.about);
-  const job = db.jobs.find((j) => j.id === input.jobId)!;
+  const kind = ctx.kinds.find((k) => k.id === ref?.kind);
   // its kind's usual recipients (a bid package's vendors), else the document's party, else the job's customer
   const usual = ref && usualRecipients(db, ctx.kinds, ref);
   const party = ref?.partyId || customerOf(db, input.jobId);
   const pkg: DocPackage = {
     id: input.id,
     jobId: input.jobId,
-    name: input.name?.trim() || (ref ? `${ref.name} package` : `${job.name} package`),
+    name: input.name?.trim() || documentTitle(db, input.jobId, kind ? kind.label + ' package' : 'Package', ref?.number || input.id),
     ...(ref ? { about: { kind: ref.kind, id: ref.id } } : {}),
     to: input.to ?? (usual?.length ? usual : party ? [party] : []),
     status: 'Draft',
@@ -307,7 +308,7 @@ export function deletePackage(db: D, packageId: string): D {
  * the document when its kind has none). Also the package Mark as sent saves after a one-click
  * download, named `name` (the document's name for the document alone).
  */
-export function customize(db: D, ctx: PackageContext, doc: DocumentRef, layout: Layout | undefined, id: string, at: string, name = `${doc.name} - ${layout?.label ?? 'Package'}`): D {
+export function customize(db: D, ctx: PackageContext, doc: DocumentRef, layout: Layout | undefined, id: string, at: string, name = layout && documentTitle(db, doc.jobId, layout.label, doc.number || doc.id)): D {
   const by = meOf(db)?.id ?? '';
   const made = newPackage(db, ctx, { id, jobId: doc.jobId, about: { kind: doc.kind, id: doc.id }, name, by, at });
   if (made === db) return db;

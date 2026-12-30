@@ -183,3 +183,9 @@ Open **Document** on a proposal or change order. Choose the pages under **Parts*
 On a VPS or Mac mini, configure the server process handling /api/pdf with SIGN_ORIGIN (the HTTPS SignuDoc origin), SIGN_API_KEY (a dedicated envelope write key with document download access), SIGN_COMPANY_ID (the BuildTrack company ID) and SIGN_OPERATOR (the authorized operator's lowercase login email). Restart the PDF process. Keep these settings out of browser builds. Leave SIGN_LOCAL_BRIDGE unset unless a private proxy is listening on port 3815 inside the handler's network environment. No webhook is required. Review links use the existing Supabase share_links migration and /api/share route independently of SignuDoc.
 
 Use a sample job and a test inbox you control. Open a new link in a private window, check the page order and **Review only**, then revoke it and reload. Prepare a test envelope and verify it remains a draft. If preparation fails, check the operator, company, PDF warnings and service availability. Check SignuDoc for an existing draft before retrying. Disable new requests by removing the signing key and restarting the PDF process. This does not revoke existing links or invitations.
+
+### Generated document names
+
+When you download a document or create a package, BuildTrack defaults to the job, linked customer, document type and number, for example **Oak Hill - Smith - Proposal - 42-2.pdf**. A layout uses its label. Missing customers are skipped. Unnumbered documents use their record ID and standalone packages use their package ID. Long names are shortened and unsafe filename characters are replaced. Check the name before sharing externally because it can identify the customer.
+
+Custom package names, existing packages and previously saved files keep their names. No setup is required.
