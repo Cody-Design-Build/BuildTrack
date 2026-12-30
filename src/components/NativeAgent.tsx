@@ -115,9 +115,22 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     let stopped = false;
     let failures = 0;
     let timer: number;
-    async function poll(renew = true) {
+    // Keep renewal and the follow-up read inside the same retry boundary.
+    async function readConversations() {
       try {
-        const data = await request('api', account);
+        return await request('api', account);
+      } catch (e) {
+        if (stopped || !cloud || !account || !(e instanceof WorkspaceError) || e.status !== 401) throw e;
+        const { data: { session } } = await cloud.auth.getSession();
+        if (stopped || session?.user.id !== account.key) throw e;
+        await hostedRequest('auth/handoff', account.key, undefined, '', session.access_token);
+        if (stopped) return;
+        return request('api', account);
+      }
+    }
+    async function poll() {
+      try {
+        const data = await readConversations();
         if (stopped) return;
         if (!data.workspaceId || (snapshot && snapshot.workspaceId !== data.workspaceId)) throw Error();
         failures = 0;
@@ -127,7 +140,9 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         if (active) timer = window.setTimeout(poll, data.sessions.some((s: Session) => s.running) ? 450 : 2500);
       } catch (e) {
         if (stopped) return;
-        if (hostedAgent && transient(e) && (active || failures < 2)) {
+        // A truncated JSON response can recover on the next read. Bound retries for invalid data.
+        const retryable = transient(e) ? active || failures < 2 : e instanceof SyntaxError && failures < 2;
+        if (hostedAgent && retryable) {
           if (++failures >= 3) setReconnecting(true);
           timer = window.setTimeout(poll, Math.min(5000, failures * 600));
           return;
@@ -141,15 +156,6 @@ function useWorkspace(account: Account | undefined, active:boolean) {
               return;
             }
           } catch { /* Show the access error below. */ }
-        }
-        if (renew && cloud && account && e instanceof WorkspaceError && e.status === 401) {
-          try {
-            const { data: { session } } = await cloud.auth.getSession();
-            if (stopped || session?.user.id !== account.key) throw Error();
-            await hostedRequest('auth/handoff', account.key, undefined, '', session.access_token);
-            if (!stopped) await poll(false);
-            return;
-          } catch { /* Let the employee retry explicitly. */ }
         }
         if (!stopped) {
           setReconnecting(false);

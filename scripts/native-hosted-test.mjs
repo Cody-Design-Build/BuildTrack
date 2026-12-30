@@ -32,8 +32,8 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
-  let control, filled=false, outages=0;
-  let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0, expired=false;
+  let control, filled=false, outages=0, denied=false;
+  let reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
     const req = route.request();
     if(req.url()===app+'/agent') return route.fulfill({contentType:'text/html',body:'<body></body>'});
@@ -50,6 +50,7 @@ try {
       assert.equal(req.headers().authorization,'Bearer example');
       assert.equal(req.headers()['x-buildtrack-company'],'company');
       exchanges++;
+      if(exchanges===2)return reply({},503); // Temporary outage while renewing an expired session.
       return route.fulfill({headers,status:204});
     }
     assert.equal(req.headers().authorization,undefined);
@@ -81,8 +82,10 @@ try {
       return reply({});
     }
     if(path==='api'){
+      if(denied)return reply({},403);
+      if(outages===3){outages--;return route.fulfill({headers,body:'{"sessions":['});}
       if(outages>0){outages--;return reply({},503);}
-      if(sent&&!expired){expired=true;return reply({},401);}
+      if(sent&&exchanges<3)return reply({},401);
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'set_company_details',args:{companyName:'Sample'},expires:Date.now()+90000})):[];
       if(reviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
@@ -194,10 +197,13 @@ try {
   await button('Add attachment').click();
   await (await picker).setFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from('example')});
   await page.getByText('Choose a nonempty JPEG, PNG, HEIC, HEIF or PDF.').waitFor();
+  denied=true;
+  await page.getByText(/Couldn’t load conversations/).waitFor();
+  assert.equal(await page.getByText('Test reply').count(),0);
   const loggedOut = page.waitForResponse(gateway+'auth/logout');
   await page.getByText('Logout').click();
   await loggedOut;
-  assert.ok(stopped && logout && exchanges===2);
+  assert.ok(stopped && logout && exchanges===3);
   assert.deepEqual(errors,[]);
   console.log('PASS hosted handoff, personal Codex flow, send, renewal, stop and logout');
 } finally {await browser.close();}
