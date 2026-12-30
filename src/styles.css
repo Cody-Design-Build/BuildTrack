@@ -2860,6 +2860,8 @@ div.job-fields > .field-row { display: contents; }
 .jobs-page .grid-table td { padding: 4px 16px; }
 .jobs-page .grid-table .jobs-group { position: sticky; top: 40px; z-index: 1; display: table-row; padding: 0; }
 .jobs-page .grid-table .jobs-group td { padding: 0; height: auto; margin: 0; }
+.jobs-page .jobs-drop-target .jobs-group button { outline: 2px solid var(--primary); outline-offset: -2px; }
+.jobs-page .jobs-drop-target tr.clickable td { background: color-mix(in oklab, var(--primary) 9%, var(--card)); }
 .jobs-page .grid-table thead th { z-index: 2; }
 .jobs-page .grid-table th { padding-inline: 16px; }
 @container (max-width: 800px) {

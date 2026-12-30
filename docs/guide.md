@@ -18,6 +18,8 @@ Open **Settings → Connections** in your shared workspace. Choose **Connect** b
 
 Anyone with Jobs access can open **Jobs → List** without setup. Jobs start grouped by status. Each heading shows the count and total for matching jobs. Tap a heading to fold it or use **Collapse all** and **Expand all** beside **Group by**. Choose **Customer** to group by primary customer or **None** to sort the whole list together.
 
+When grouped by **Status**, drag a job row onto another group’s heading or rows to save its new status immediately. Collapsed headings accept drops too. Empty stages appear at the bottom while dragging. On touchscreens or with a keyboard, use the row’s status menu.
+
 Use **All stages** to filter the list. The stage filter also applies to Board. Changing a job’s status in its row saves immediately and moves it to its new group, which may be collapsed or filtered out.
 
 ## Finding your way around a job

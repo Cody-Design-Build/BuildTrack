@@ -10,6 +10,7 @@ import {
   User,
   MapPin,
   Columns3,
+  GripVertical,
   FoldVertical, UnfoldVertical, ChevronDown,
   FoldHorizontal,
   UnfoldHorizontal,
@@ -182,6 +183,11 @@ export default function Jobs() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState<Job | null>(null);
   const [creating, setCreating] = useState<JobStatus | null>(null);
+  const [draggedJob, setDraggedJob] = useState<Job | null>(null);
+  const endDrag = () => {
+    setDraggedJob(null);
+    setOver('');
+  };
   const [over, setOver] = useState<string>('');
 
   // Reload per-user saved status toggles whenever the signed-in user changes.
@@ -296,6 +302,14 @@ export default function Jobs() {
   if (groupBy === 'status') {
     groups.sort((a, b) => ALL_JOB_STATUSES.indexOf(a.rows[0].status) - ALL_JOB_STATUSES.indexOf(b.rows[0].status));
     if (sort.field === 'pipeline' && sort.dir === 'desc') groups.reverse();
+    // Append empty targets so the existing rows stay under the pointer.
+    if (draggedJob) {
+      for (const stage of JOB_STATUSES) {
+        if (visibleSet.has(stage.name) && !buckets.has(stage.name)) {
+          groups.push({ key: stage.name, label: stage.name, stage, rows: [] });
+        }
+      }
+    }
   } else if (groupBy === 'customer') {
     groups.sort((a, b) => a.label.localeCompare(b.label));
     if (sort.field === 'customer' && sort.dir === 'desc') groups.reverse();
@@ -507,7 +521,24 @@ export default function Jobs() {
               </tr>
             </thead>
             {groups.map(({ key, label, stage, rows }) => (
-            <tbody key={key}>
+            <tbody key={key}
+              className={draggedJob && over === key ? 'jobs-drop-target' : undefined}
+              onDragOver={e => {
+                if (!stage || !draggedJob || draggedJob.status === stage.name) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                setOver(key);
+              }}
+              onDragLeave={e => {
+                if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver('');
+              }}
+              onDrop={e => {
+                if (!stage || !draggedJob) return;
+                e.preventDefault();
+                move(draggedJob.id, stage.name);
+                endDrag();
+              }}
+            >
               {groupBy !== 'none' && (
                 <tr className="jobs-group">
                   <td colSpan={4}>
@@ -534,6 +565,14 @@ export default function Jobs() {
                 return (
                   <tr
                     key={j.id}
+                    draggable={!!stage}
+                    onDragStart={e => {
+                      if (!stage) return;
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('application/x-buildtrack-job', j.id);
+                      setDraggedJob(j);
+                    }}
+                    onDragEnd={endDrag}
                     onClick={() => nav(jobHref(j.id))}
                     className={cn(
                       'clickable',
@@ -542,7 +581,8 @@ export default function Jobs() {
                   >
                     <td className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
-                        <Link to={jobHref(j.id)} onClick={(event) => event.stopPropagation()}
+                        {stage && <GripVertical size={14} aria-hidden className="-ml-2 shrink-0 cursor-grab text-muted-foreground" />}
+                        <Link draggable={stage ? false : undefined} to={jobHref(j.id)} onClick={(event) => event.stopPropagation()}
                           className={cn('job-name font-semibold hover:underline', closed && 'text-muted-foreground')} title={j.name}>
                           {j.name}
                         </Link>
