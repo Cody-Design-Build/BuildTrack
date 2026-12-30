@@ -203,12 +203,13 @@ try {
   await composer.fill('Unsent draft');
   const switcher=page.getByRole('button',{name:/^Switch sessions,/});
   const menu=page.getByRole('dialog',{name:'Switch sessions'});
+  await button('Rename current session').click();
+  await page.getByLabel('New session name').fill('Cancelled');
+  await button('Cancel rename').click();
   await switcher.click();
   assert.equal(await menu.getByText('Archived estimate').count(),0);
   assert.equal(await menu.getByRole('region').getByRole('button').first().getAttribute('title'),'Weekly review');
-  await menu.getByLabel('Rename Weekly review').click();
-  await menu.getByLabel('New session name').fill('Cancelled');
-  await menu.getByLabel('Cancel rename').click();
+  assert.equal(await menu.getByTitle('Rename session').count(),0);
   assert.equal(await menu.getByText('Weekly review').count(),1);
   assert.equal(await composer.inputValue(),'Unsent draft');
   await menu.getByRole('button',{name:'Settled',exact:true}).click();

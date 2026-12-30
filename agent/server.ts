@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { priceLine, requestWorkspaceAction } from "./gate.ts";
-import { resolveSession, type SessionRead } from "./session-context.ts";
+import { sessionTitle, resolveSession, type SessionRead } from "./session-context.ts";
 import { recordLinks, LinkError } from "./links.ts";
 import { personalWorkflows, WorkflowError } from "./personal.ts";
 import { loadCatalog } from "./catalog.ts";
@@ -203,12 +203,12 @@ async function body(req: IncomingMessage) {
     throw new InputError("Invalid input");
   return value as Record<string, unknown>;
 }
-function begin(id: string, text: string) {
+function begin(id: string, text: string, page?: string) {
   const row = read.get(id);
   const now = Date.now();
   write.run(
     id,
-    row?.title ?? text.replace(/\s+/g, " ").slice(0, 72),
+    row?.title ?? sessionTitle(text, page),
     now,
     now,
     0,
@@ -426,7 +426,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       instructions,
       required,
     );
-    begin(actual, text);
+    begin(actual, text, linked.page?.label);
     if (run) personal.record(actual, run, submission || crypto.randomUUID());
     setChoices.run(actual, JSON.stringify(resolved.pending));
     if (!id && instructions) setPreferences.run(actual, instructions);

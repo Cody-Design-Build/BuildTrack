@@ -5,7 +5,7 @@ import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
 import { Pencil, MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Settings2, PanelRight } from 'lucide-react';
 import { TeamDropbox } from './TeamDropbox';
@@ -353,24 +353,42 @@ export const AgentHeader = createContext<ReactNode>(null);
 function SessionPicker({onOpen}:{onOpen?:()=>void}) {
   const w=useContext(Workspace)!;
   const [switching,setSwitching]=useState(false);
+  const [editing,setEditing]=useState<string>();
+  const session=w.current;
+  const inline=onOpen && session;
+  useEffect(()=>setEditing(undefined),[w.selected]);
+  if (inline && editing===session.id) return <RenameSession session={session} busy={w.busy} save={w.save} close={()=>setEditing(undefined)}/>;
   return (
     <Popover open={switching} onOpenChange={open=>{
       if (open) onOpen?.();
       setSwitching(open);
     }}>
-      <PopoverTrigger asChild>
-        <button type="button" disabled={w.busy} title="Switch sessions"
-          aria-label={'Switch sessions, '+(w.current?.title || 'New session')}
-          className={onOpen ? "flex w-full items-center gap-2 border-b border-[var(--surface-border)] px-3 py-[var(--row-pad-y)] text-sm font-medium text-card-foreground hover:bg-muted data-[state=open]:bg-muted" : "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] font-medium hover:bg-muted"}>
-          <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>
-          <span className="truncate">{w.current?.title || 'New session'}</span>
-          {w.current?.settled && <span>· Settled</span>}
-          <ChevronDown className="ml-auto size-3.5 shrink-0"/>
-        </button>
-      </PopoverTrigger>
+      <PopoverAnchor asChild>
+        <div className={onOpen ? "flex items-center gap-1 border-b border-[var(--surface-border)] p-1" : "flex min-w-0"}>
+          {inline && <button type="button" title={session.title} aria-label="Rename current session" disabled={w.busy}
+            className="group flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] text-left text-sm font-medium hover:bg-muted"
+            onClick={()=>{onOpen();setEditing(session.id);}}>
+            <span className="line-clamp-2 break-words">{session.title}</span>
+            {session.settled && <small className="text-muted-foreground">Settled</small>}
+            <Pencil aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>
+          </button>}
+          <PopoverTrigger asChild>
+            <button type="button" disabled={w.busy} title="Switch sessions"
+              aria-label={'Switch sessions, '+(session?.title || 'New session')}
+              className={'flex items-center gap-2 rounded-md hover:bg-muted data-[state=open]:bg-muted '+(inline?'size-9 shrink-0 justify-center':'w-full min-w-0 px-2 py-[var(--row-pad-y)] font-medium')}>
+              {!inline && <>
+                {!onOpen && <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden="true"/>}
+                <span className="truncate">{session?.title || 'New session'}</span>
+                {session?.settled && <span>· Settled</span>}
+              </>}
+              <ChevronDown className="size-4 shrink-0 ml-auto only:mr-auto"/>
+            </button>
+          </PopoverTrigger>
+        </div>
+      </PopoverAnchor>
       <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
         style={onOpen ? undefined : {width:"min(22rem, 94vw)"}} className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-t-none border-t-0 p-2">
-        <SessionRail {...w} picker collapsed={false} select={id=>{
+        <SessionRail {...w} picker allowRename={!onOpen} collapsed={false} select={id=>{
           w.select(id);
           setSwitching(false);
         }}/>

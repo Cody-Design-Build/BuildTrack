@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveSession } from "./session-context.ts";
+import { sessionTitle, resolveSession } from "./session-context.ts";
 import type { Choice } from "./buildtrack.ts";
 const records: Choice[] = [
   { id: "a", kind: "job", name: "77 Exampleton - Addition & Remodel" },
@@ -137,4 +137,12 @@ test("a short job reference searches visible names and addresses before reusing 
   assert.deepEqual(resolveSession(jobs, [], "second", options.pending).ids, [
     "b",
   ]);
+});
+
+test("short session names preserve the topic and document number", () => {
+  assert.equal(sessionTitle("Can you please edit this document?", "Surface · Cedar proposal #14"), "Edit Cedar proposal #14");
+  assert.equal(sessionTitle("Please review invoice #42. Check the dates."), "Review invoice #42");
+  assert.equal(sessionTitle("Could you help me compare costs for the garage addition and tell me more"), "Compare costs for the garage addition");
+  assert.equal(sessionTitle("Check this", "/jobs/123"), "Check this");
+  assert.equal(sessionTitle("x".repeat(100)).length, 48);
 });
