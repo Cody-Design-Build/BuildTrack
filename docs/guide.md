@@ -88,7 +88,13 @@ Bills are what we owe vendors and subcontractors on a job (`src/core/money-out/b
 
 ## Document templates
 
-Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. In **Settings → Document templates**:
+Every document (proposals, change orders, invoices, bills, bid packages) on screen, printed and as a PDF is drawn from the company's **document templates**: BuildTrack's own design, **Standard**, until you activate your own. Open **Settings → Document templates** to see the template library. It works without any uploads or setup.
+
+- **Preview** opens a sample job. Choose a job and document to check your own data. For a written page, **With document** supplies details such as the proposal total. A job without a matching document can still be previewed by switching back to the sample.
+- **Edit** changes a written page’s wording or a document’s introductory message and standard heading. Keep merge fields and blocks where you need live values. Custom layouts without the standard heading can be edited under **Edit layout source**. The preview updates as you type. **Restore default** replaces the current editor text with the built-in template for that item. Shared styles and other templates stay in place.
+- **Save version** lets a team member save a complete set of templates for review without changing the active design. Each edit starts from the active design. To build on a saved change, activate it first. Owners and admins can **Save and activate** for everyone. Check the preview first, since existing records use the new templates when rendered again. Previously exported files stay unchanged.
+
+Expand **Advanced** for ZIP kits, version history and rollback.
 
 - **Download kit** saves the templates as a zip: HTML templates, a stylesheet, its fonts, a `GUIDE.md` listing every field a document gives them, sample documents of every kind, and a `preview.html` that shows your changes from disk. Change them by hand or with an AI agent; add a logo or fonts in `theme/assets/`.
 - The kit also holds **pages**: written pages in Markdown (`pages/`: a sample cover letter, About page, terms and construction agreement, all sample wording to replace with your own), and for each kind of data BuildTrack offers (a contract summary, a payment schedule, allowances, the scope by area, billing, the job, its schedule, signature lines) a **data page** of its own (`data-pages/`) and a **block** a written page places with `{{block contract_summary}}` (`blocks/`). A page fills in merge fields such as `{{customer.name}}` or `{{contract_summary.total}}`; every figure comes from BuildTrack, already worked out. `GUIDE.md` lists every merge field and data source. What someone typed into a name or address prints as typed: it can't change the page.
