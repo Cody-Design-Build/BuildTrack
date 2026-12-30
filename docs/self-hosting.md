@@ -86,7 +86,7 @@ To let your team connect Claude and other AI agents (see [AI agents and skills](
 
 ### Personal accounts (optional)
 
-See [Files and Dropbox](files.md) for storage, personal OAuth and backup requirements. The optional [company publisher](files.md#automatic-company-publishing) needs a separate Dropbox grant and a scheduled worker.
+For [company Dropbox synchronization](company-files.md), install the index migration and configure its worker before enabling the search tab. See [Files and Dropbox](files.md) for storage, personal OAuth and backup requirements. The optional [company publisher](files.md#automatic-company-publishing) needs a separate Dropbox grant and a scheduled worker.
 
 Google sign-in in step 4 authenticates staff to BuildTrack. Reading mail requires a separate [Gmail connection](gmail.md) for each user. The [connector service](../connectors/README.md) also supports Truss and restricted Gusto access. Install it on the trusted app origin before enabling Connections in the web build.
 

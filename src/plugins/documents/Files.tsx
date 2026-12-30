@@ -12,6 +12,7 @@ import { useStoreOf } from '../../store';
 import { documentRefs } from '../../core/documents/kinds';
 import { documentKinds, fileUses, usePlugins } from '../registry';
 import { annotate, library, targets, type LibraryItem, type Target } from './file-library';
+import { renameCompanyFile, searchCompanyFiles, editCompanyFile, type CompanyFile } from './company-files';
 import type { DocumentsDb } from './types';
 
 type Entry = { id: string; name: string; folder: boolean; path: string; modified?: string; size?: number };
@@ -208,26 +209,291 @@ function Dropbox({ rows, edit }: { rows: LibraryItem[]; edit: (row: LibraryItem)
     </div>
   );
 }
-function Editor({ item, choices, close }: { item: LibraryItem; choices: Target[]; close: () => void }) {
+async function companyCommand(command: Record<string, unknown>) {
+  if (!cloud) throw Error('Sign in to a workspace.');
+  const company = currentCompany();
+  const { data, error } = await cloud.rpc('company_files', { company, command });
+  if (error || currentCompany() !== company)
+    throw Error('Could not access this version. Refresh and check your workspace access.');
+  return data;
+}
+function IndexedFiles({
+  choices,
+  job,
+  setJob,
+}: {
+  choices: Target[];
+  job: string;
+  setJob: (id: string) => void;
+}) {
+  const [query, search] = useState(''),
+    [after, advance] = useState(''),
+    [refresh, reload] = useState(0);
+  const [response, show] = useState<Awaited<ReturnType<typeof searchCompanyFiles>>>();
+  const [failed, fail] = useState(false),
+    [editing, edit] = useState<CompanyFile>();
+  useEffect(() => {
+    let live = true;
+    let timer: number;
+    show(undefined);
+    fail(false);
+    async function load() {
+      try {
+        if (document.hidden) return;
+        const result = await searchCompanyFiles(companyCommand, { query, job, after });
+        if (live) {
+          show(result);
+          fail(false);
+          if (!result.ready) edit(undefined);
+        }
+      } catch {
+        if (live) {
+          fail(true);
+          show(undefined);
+          edit(undefined);
+        }
+      } finally {
+        if (live) timer = window.setTimeout(load, 60000);
+      }
+    }
+    timer = window.setTimeout(load, 200);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [query, job, after, refresh]);
+  const labels = useMemo(() => new Map(choices.map((c) => [c.key, c])), [choices]);
+  return (
+    <section className="space-y-4" data-agent-ui>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          maxLength={256}
+          className={field + ' sm:flex-1'}
+          placeholder="Search Dropbox paths and tags"
+          value={query}
+          onChange={(e) => {
+            advance('');
+            search(e.target.value);
+          }}
+        />
+        <select
+          className={field + ' sm:max-w-64'}
+          aria-label="Job"
+          value={job}
+          onChange={(e) => {
+            advance('');
+            setJob(e.target.value);
+          }}
+        >
+          <option value="">All jobs</option>
+          {choices
+            .filter((c) => c.key.startsWith('jobs:'))
+            .map((c) => (
+              <option key={c.key} value={c.jobId}>
+                {c.label}
+              </option>
+            ))}
+        </select>
+        <button
+          className="btn"
+          onClick={() => {
+            advance('');
+            reload((n) => n + 1);
+          }}
+        >
+          Refresh
+        </button>
+      </div>
+      {failed ? (
+        <p role="alert">Company search unavailable. Check your workspace access and index setup.</p>
+      ) : !response ? (
+        <p role="status">Searching company files…</p>
+      ) : !response.ready ? (
+        <p role="status">The index is offline or updating. Refresh after the next sync.</p>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Last synced {new Date(response.checked).toLocaleString()} · Opening a file requires Dropbox
+            access.
+          </p>
+          {!response.files.length && <p>No files found.</p>}
+          <div className="divide-y rounded-xl border bg-card">
+            {response.files.map((f) => {
+              const parts = f.path.split('/'),
+                name = parts.pop()!;
+              const href =
+                'https://www.dropbox.com/home' +
+                parts.map(encodeURIComponent).join('/') +
+                '?preview=' +
+                encodeURIComponent(name);
+              const keys = new Set([...f.links, ...(f.job ? ['jobs:' + f.job] : [])]);
+              return (
+                <div key={f.id} className="flex gap-3 p-4 items-start">
+                  <FileText className="shrink-0 mt-1 text-primary" size={19} />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium hover:underline break-all"
+                    >
+                      {name} <ExternalLink className="inline" size={12} />
+                    </a>
+                    <p className="text-xs text-muted-foreground break-all">
+                      {parts.join('/')} · {f.modified.slice(0, 10)}
+                    </p>
+                    {f.rename && (
+                      <p className="text-sm break-all">
+                        Rename {f.rename.status} · {f.rename.name}
+                      </p>
+                    )}
+                    {response.canRename && f.rename?.status !== 'queued' && (
+                      <button
+                        className={link}
+                        onClick={async () => {
+                          const next = window
+                            .prompt('New Dropbox filename, including the extension', name)
+                            ?.trim();
+                          if (
+                            !next ||
+                            next === name ||
+                            !window.confirm(
+                              'Rename ' +
+                                f.path +
+                                ' to ' +
+                                next +
+                                ' for everyone on the next publishing run?',
+                            )
+                          )
+                            return;
+                          try {
+                            await renameCompanyFile(companyCommand, {
+                              id: f.id,
+                              version: f.version,
+                              name: next,
+                            });
+                            reload((n) => n + 1);
+                          } catch {
+                            window.alert(
+                              'Could not queue rename. Refresh and check the filename, extension and permissions.',
+                            );
+                          }
+                        }}
+                      >
+                        Rename in Dropbox
+                      </button>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {[...keys].map((k) => {
+                        const record = labels.get(k);
+                        return (
+                          record && (
+                            <Link className={link} key={k} to={record.href}>
+                              {record.label}
+                            </Link>
+                          )
+                        );
+                      })}
+                      {[...new Set([...f.autoTags, ...f.tags])].map((t) => (
+                        <span key={t} className="rounded bg-muted px-2 py-1 text-xs">
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <button className="btn btn-sm" aria-label={'Organize ' + name} onClick={() => edit(f)}>
+                    <Tags size={16} />
+                    <span className="hidden sm:inline">Organize</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex gap-2">
+            {after && (
+              <button className="btn" onClick={() => advance('')}>
+                First page
+              </button>
+            )}
+            {response.next && (
+              <button className="btn" onClick={() => advance(response.next!)}>
+                Next page
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {editing && (
+        <Editor
+          choices={choices}
+          close={() => edit(undefined)}
+          item={{
+            id: editing.id,
+            source: 'buildtrack',
+            name: editing.path,
+            tags: editing.tags,
+            links: editing.links,
+            records: [],
+            folders: [],
+          }}
+          indexed={editing}
+          saved={() => reload((n) => n + 1)}
+        />
+      )}
+    </section>
+  );
+}
+function Editor({
+  item,
+  choices,
+  close,
+  indexed,
+  saved,
+}: {
+  item: LibraryItem;
+  choices: Target[];
+  close: () => void;
+  indexed?: CompanyFile;
+  saved?: () => void;
+}) {
   const { db, update } = useStoreOf<DocumentsDb>();
   const [tags, setTags] = useState(item.tags.join(', ')),
     [links, setLinks] = useState(item.links),
     [q, search] = useState(''),
     [name, rename] = useState(item.name),
     [error, fail] = useState('');
-  function save() {
+  const [saving, setSaving] = useState(false);
+  async function save() {
     try {
+      if (indexed) {
+        setSaving(true);
+        await editCompanyFile(companyCommand, {
+          id: indexed.id,
+          version: indexed.version,
+          tags: tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+          links,
+        });
+        saved?.();
+        close();
+        return;
+      }
       const change = (d: DocumentsDb) => annotate(d, { ...item, name }, tags.split(','), links, choices);
       change(db);
       update(change, 'Organize file');
       close();
     } catch (e) {
+      setSaving(false);
       fail((e as Error).message);
     }
   }
   return (
     <Modal title="File details" onClose={close}>
       <div data-agent-ui className="space-y-4 text-sm">
+        {indexed && <p>Editing shared details only. Folder rules stay in effect.</p>}
         {item.source === 'dropbox' ? (
           <label className="block">
             Team label
@@ -305,7 +571,7 @@ function Editor({ item, choices, close }: { item: LibraryItem; choices: Target[]
           <button className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={save}>
+          <button className="btn btn-primary" disabled={saving} onClick={save}>
             Save details
           </button>
         </div>
@@ -323,6 +589,7 @@ export default function Files() {
   const choices = useMemo(() => targets(db, documentRefs(db, documentKinds(plugins))), [db, plugins]);
   const rows = useMemo(() => library(db, fileUses(db), choices), [db, choices]);
   const job = params.get('job') || '',
+    indexed = !!cloud && import.meta.env.VITE_COMPANY_FILES === '1' && params.get('source') === 'index',
     team = hostedAgent && params.get('source') === 'team',
     personal = cloud && import.meta.env.VITE_CONNECTIONS === '1' && params.get('source') === 'dropbox';
   const [uploading, setUploading] = useState(false);
@@ -376,7 +643,7 @@ export default function Files() {
         actions={
           <>
             <label className="btn btn-primary cursor-pointer">
-              {uploading ? 'Uploading…' : 'Upload file'}
+              {uploading ? 'Uploading…' : indexed || personal || team ? 'Upload to library' : 'Upload file'}
               <input
                 className="sr-only"
                 type="file"
@@ -395,9 +662,20 @@ export default function Files() {
         }
       />
       <nav className="j-tabs" aria-label="File sources">
-        <button className={'j-tab ' + (!personal && !team ? 'active' : '')} onClick={() => setParams({})}>
+        <button
+          className={'j-tab ' + (!personal && !team && !indexed ? 'active' : '')}
+          onClick={() => setParams({})}
+        >
           Library
         </button>
+        {cloud && import.meta.env.VITE_COMPANY_FILES === '1' && (
+          <button
+            className={'j-tab ' + (indexed ? 'active' : '')}
+            onClick={() => setParams({ source: 'index', ...(job ? { job } : {}) })}
+          >
+            Company search
+          </button>
+        )}
         {hostedAgent && (
           <button className={'j-tab ' + (team ? 'active' : '')} onClick={() => setParams({ source: 'team' })}>
             Team Dropbox
@@ -413,7 +691,14 @@ export default function Files() {
         )}
       </nav>
       <div className="detail space-y-4">
-        {team ? (
+        {indexed ? (
+          <IndexedFiles
+            key={currentCompany()}
+            choices={choices}
+            job={job}
+            setJob={(value) => setParams({ source: 'index', ...(value ? { job: value } : {}) })}
+          />
+        ) : team ? (
           <div data-agent-ui>
             <TeamDropbox
               busy={uploading}

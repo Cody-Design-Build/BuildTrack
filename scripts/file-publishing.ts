@@ -87,12 +87,9 @@ export function contentHash(bytes: Uint8Array) {
 const api = 'https://api.dropboxapi.com/2/';
 export const scope = 'account_info.read files.metadata.read files.content.write';
 
-export async function connect(
-  token: string,
-  account: string,
-  root: string,
-  request = fetch,
-): Promise<Publisher> {
+export class CursorReset extends Error {}
+
+export async function dropboxApi(token: string, account: string, root: string, request = fetch) {
   const headers = { Authorization: 'Bearer ' + token };
   async function post(method: string, body: unknown, extra: Record<string, string> = {}) {
     const r = await request(api + method, {
@@ -102,6 +99,12 @@ export async function connect(
       headers: { ...headers, ...extra, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    if (
+      method === 'files/list_folder/continue' &&
+      r.status === 409 &&
+      (await r.json()).error?.['.tag'] === 'reset'
+    )
+      throw new CursorReset();
     if (!r.ok) throw Error('Dropbox metadata unavailable');
     return r.json();
   }
@@ -110,6 +113,30 @@ export async function connect(
     throw Error('Wrong Dropbox account or namespace');
   const namespace = { 'Dropbox-API-Path-Root': JSON.stringify({ '.tag': 'root', root }) };
   const metadata = (path: string) => post('files/get_metadata', { path }, namespace);
+  const rename = async (id: string, path: string) =>
+    (await post('files/move_v2', { from_path: id, to_path: path, autorename: false }, namespace)).metadata;
+  return {
+    headers,
+    namespace,
+    metadata,
+    rename,
+    list: (id: string, cursor: string | null): Promise<unknown> =>
+      cursor
+        ? post('files/list_folder/continue', { cursor }, namespace)
+        : post(
+            'files/list_folder',
+            { path: id, recursive: true, include_deleted: true, limit: 500 },
+            namespace,
+          ),
+  };
+}
+export async function connect(
+  token: string,
+  account: string,
+  root: string,
+  request = fetch,
+): Promise<Publisher> {
+  const { headers, namespace, metadata } = await dropboxApi(token, account, root, request);
   return async (target, name, bytes) => {
     if (!name || /[\\/\x00-\x1f]/.test(name) || name === '.' || name === '..') throw Error('Invalid name');
     const folder = await metadata(target.path);

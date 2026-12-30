@@ -1,4 +1,6 @@
-# Files and personal Dropbox accounts
+# Files and Dropbox
+
+For shared folders, [set up Company search](company-files.md) to index Dropbox changes and manage tags, job links and approved renames. The optional index requires its own migration. The library below works independently.
 
 Open **Files** in the main menu, or **Job files** from a job’s Documents page. The library belongs to the workspace. Use **Upload file** for a nonempty file up to 25 MiB. Uploading with a job selected links the file to that job. Choose **Organize** to add comma-separated tags or link a job, company, packet or document. Search by name, tag or record and narrow the list by job or folder. You can remove manual links. The record that owns an attachment controls its original link.
 

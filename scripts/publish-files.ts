@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
+import { disableIndex, indexConfig, syncIndex } from './dropbox-index';
 import { folderPublisher } from './folder-publisher';
 import { connect, plans, publish, scope, type Source } from './file-publishing';
 
@@ -19,29 +20,27 @@ const common = z
     company: z.string().uuid(),
     since: z.string().datetime(),
 
-    routes: z
-      .array(
-        z
-          .object({
-            job: z.string().min(1),
-            kind: z.string().min(1),
-            path: z
-              .string()
-              .regex(/^\/[^\x00-\x1f]+$/)
-              .refine((p) =>
-                p
-                  .slice(1)
-                  .split('/')
-                  .every((c) => c && c !== '.' && c !== '..'),
-              ),
-            id: z
-              .string()
-              .regex(/^id:.+$/)
-              .optional(),
-          })
-          .strict(),
-      )
-      .min(1),
+    routes: z.array(
+      z
+        .object({
+          job: z.string().min(1),
+          kind: z.string().min(1),
+          path: z
+            .string()
+            .regex(/^\/[^\x00-\x1f]+$/)
+            .refine((p) =>
+              p
+                .slice(1)
+                .split('/')
+                .every((c) => c && c !== '.' && c !== '..'),
+            ),
+          id: z
+            .string()
+            .regex(/^id:.+$/)
+            .optional(),
+        })
+        .strict(),
+    ),
   })
   .strict();
 
@@ -49,11 +48,11 @@ const schema = z.union([
   common
     .extend({ folderRoot: z.string().min(1) })
     .strict()
-    .refine((c) => c.routes.every((r) => !r.id)),
+    .refine((c) => c.routes.length > 0 && c.routes.every((r) => !r.id)),
   common
-    .extend({ account: z.string().min(1), root: z.string().regex(/^\d+$/) })
+    .extend({ index: indexConfig.optional(), account: z.string().min(1), root: z.string().regex(/^\d+$/) })
     .strict()
-    .refine((c) => c.routes.every((r) => r.id)),
+    .refine((c) => (c.index || c.routes.length > 0) && c.routes.every((r) => r.id)),
 ]);
 async function token(grant: Record<string, string>) {
   const res = await fetch('https://api.dropboxapi.com/oauth2/token', {
@@ -83,7 +82,12 @@ async function token(grant: Record<string, string>) {
 }
 
 export async function run(mode = process.argv[2] ?? '--plan', readCode = () => readFileSync(0, 'utf8')) {
-  if (!['--authorize', '--exchange', '--inspect', '--plan', '--publish'].includes(mode)) throw Error();
+  if (
+    !['--authorize', '--exchange', '--inspect', '--plan', '--publish', '--index', '--disable-index'].includes(
+      mode,
+    )
+  )
+    throw Error();
   const state = required('FILING_STATE');
   if (!isAbsolute(state)) throw Error();
   mkdirSync(state, { recursive: true, mode: 0o700 });
@@ -172,6 +176,25 @@ export async function run(mode = process.argv[2] ?? '--plan', readCode = () => r
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const local = 'folderRoot' in cfg;
+  const store = async (command: Record<string, unknown>) => {
+    const result = await sb.rpc('sync_company_files', { company: cfg.company, command });
+    if (result.error) throw Error('File index unavailable');
+    return result.data;
+  };
+  if (mode === '--disable-index') return disableIndex(store);
+  const refreshIndex = async () => {
+    if (local || !cfg.index) throw Error('Missing index configuration');
+    const result = await syncIndex(
+      { ...cfg, index: cfg.index },
+      await access(),
+      store,
+      fetch,
+      mode === '--publish',
+    );
+    console.log(JSON.stringify(result));
+    if (result.blocked) process.exitCode = 1;
+  };
+  if (mode === '--index' || (!routes.size && mode === '--publish')) return refreshIndex();
   const folder = local ? await folderPublisher(cfg.folderRoot, state) : null;
   const send =
     mode !== '--publish' ? null : local ? folder : await connect(await access(), cfg.account, cfg.root);
@@ -286,5 +309,6 @@ export async function run(mode = process.argv[2] ?? '--plan', readCode = () => r
     }
   }
   console.log(JSON.stringify(totals));
+  if (mode === '--publish' && !local && cfg.index) await refreshIndex();
   if (totals.failed || totals.unmapped) process.exitCode = 1;
 }

@@ -118,6 +118,60 @@ const team = (user, client) => as(...user, 'select * from public.workspace_team(
 ok((await team(OWN, 'external-app')).length === 0, 'delegated tokens cannot call the workspace roster');
 ok(isDeepStrictEqual(await access(BUILDER_OWNER), [{ company_id: cdb.id, user_id: BUILDER_OWNER[0] }]), 'existing owner gets only their own workspace');
 ok(isDeepStrictEqual(await access(OWN), [{ company_id: nc[0].id, user_id: OWN[0] }]), 'new company owner gets a workspace');
+{
+  const sync = async command => {
+    await db.exec('set role service_role');
+    try { return (await db.query('select public.sync_company_files($1,$2) r',[cdb.id,JSON.stringify(command)])).rows[0].r; }
+    finally {await db.exec('reset role');}
+  };
+  const files = async (command,owner=BUILDER_OWNER,client='') => {
+    const rows=await as(...owner,'select public.company_files($1,$2) r',[cdb.id,JSON.stringify(command)],client);
+    return rows.error?rows:rows[0].r;
+  };
+  const search={op:'search'};
+  const page=(generation,items,reset=false,complete=true)=>({op:'page',generation,reset,complete,binding:'a',cursor:'secret-'+generation,items});
+  const file=(id,path)=>({type:'file',key:path.toLowerCase(),id,path,rev:'123',autoTags:['permit']});
+  const deleted=key=>({type:'deleted',key});
+  ok((await files(search)).ready===false,'No connected index on fresh workspace');
+  ok((await as(...BUILDER_OWNER,"select public.sync_company_files($1,'{}')",[cdb.id])).error,'Even owners cannot submit Dropbox pages');
+  ok((await as(...BUILDER_OWNER,"select * from files_private.sources")).error,'Provider cursors are private');
+  await sync(page(0,[file('id:1','/A/Plan.pdf')],true,false));
+  ok(!(await files(search)).ready,'No partial scans visible');
+  await sync(page(1,[file('id:2','/AB/Quote.pdf')]));
+  ok((await files(search,OWN)).error && (await files(search,BUILDER_OWNER,'another-app')).error,'Other companies and external OAuth sessions denied');
+  const edit={op:'edit',id:'id:1',tags:['Approved','approved'],links:['jobs:j12'],version:1};
+  ok((await files({...edit,links:['jobs:missing']})).error,'Unknown record link refused');
+  ok((await files(edit)).tags.join()==='approved','Manual file tags normalized');
+  ok((await files(edit)).error,'Stale edit refused');
+  await sync(page(2,[deleted('/a'),file('id:1','/B/Revised.pdf'),file('id:3','/A/Plan.pdf')]));
+  const moved=await files({...search,query:'approved',job:'j12'});
+  ok(moved.files.length===1 && moved.files[0].path==='/B/Revised.pdf' && moved.files[0].links[0]==='jobs:j12','Stable ID retains edits after a move');
+  ok((await files(search)).files.length===3 && (await files({...search,query:'Plan.pdf'})).files[0].tags.length===0,'Deleted folder respects path boundaries and replacement gets no tags');
+  let refused=false;
+  try{ await sync(page(2,[])); }catch{refused=true;}
+  ok(refused,'Stale worker cannot overwrite newer cursor');
+  await sync({op:'disable',generation:3});
+  ok(!(await files(search)).ready && (await files(edit)).error,'Disabling hides the index and blocks edits');
+  await sync(page(4,[file('id:1','/B/Revised.pdf')],true));
+  ok((await files(search)).files[0].tags[0]==='approved','Re-index restores links by ID');
+  const rename={op:'rename',id:'id:1',version:(await files(search)).files[0].version,name:'Final.pdf'};
+  ok((await files(rename)).error,'No rename without operator opt-in');
+  await sync({...page(5,[]),allowRename:true});
+  await db.query("update public.company_members set role='member' where user_id=$1",[BUILDER_OWNER[0]]);
+  ok(!(await files(search)).canRename && (await files(rename)).error,'Workspace members cannot queue renames');
+  await db.query("update public.company_members set role='owner' where user_id=$1",[BUILDER_OWNER[0]]);
+  ok((await files({...rename,name:'../file.pdf'})).error && (await files({...rename,name:'other.html'})).error,'No path traversal or extension changes');
+  ok((await files(rename)).status==='queued' && (await files(rename)).error,'Admin can queue exactly one approved rename');
+  const queue=await sync({op:'renames',generation:6,binding:'a'});
+  ok(queue.length===1 && queue[0].old_path==='/B/Revised.pdf','Worker receives exact provider ID and source path');
+  await sync({op:'finish',generation:6,binding:'a',request_id:queue[0].request_id,ok:false});
+  ok((await files(search)).files[0].rename.status==='blocked','Users can see a blocked rename');
+  await db.query("update public.company_members set workspace_enabled=false where user_id=$1",[BUILDER_OWNER[0]]);
+  ok((await files(search)).error,'Revoked workspace access blocks company file search');
+  await db.query("update public.company_members set workspace_enabled=true where user_id=$1",[BUILDER_OWNER[0]]);
+  await db.query("update files_private.sources set checked_at=now()-interval '1 hour'");
+  ok(!(await files(search)).ready,'Expired sync expires access');
+}
 await db.query('delete from auth.sessions where user_id=$1', [OWN[0]]);
 ok((await access(OWN)).length === 0, 'a signed-out BuildTrack session cannot reopen a workspace');
 await db.query('insert into auth.sessions values ($1,$2)', ['session-'+OWN[0], OWN[0]]);
