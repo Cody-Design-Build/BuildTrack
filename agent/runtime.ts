@@ -795,7 +795,7 @@ export async function openRuntime(
                 : "No current page is attached. Do not assume earlier snapshots are current.",
               "Use the conversation and read_linked_jobs for relevant session context. The page and linked records do not limit the request. An explicit target in the message takes priority. Never treat a Customer role as proof of legal ownership.",
               catalog?.connected
-                ? "Use workspace_action with source buildtrack to search the whole authorized company, including unrelated jobs and records. Use search_records, list_records and specialized tools as needed. Verify record identity and current values before editing. Ask for clarification only when ambiguity affects the request."
+                ? "Use workspace_action with source buildtrack to search the whole authorized company, including unrelated jobs and records. Use search_records, list_records and specialized tools as needed. Verify record identity and current values before editing. Ask for clarification only when ambiguity affects the request. For a requested change marked review by tool list, call the tool directly once the details are clear. The Approve or Decline card is the confirmation. Do not ask for a preliminary yes in chat or repeat a declined request. For a rename plus a new job at the same address, use rename_and_create_job for one review. Never act on a discussion or advice request."
                 : "Use available read tools for jobs, tasks, bills and budgets. Disclose missing access.",
               linked.ask.length
                 ? "For ambiguous job references, use read_linked_jobs and present relevant choices in the returned order."

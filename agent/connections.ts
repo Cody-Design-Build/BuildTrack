@@ -65,7 +65,7 @@ export async function workspaceAction(
   const app = httpsOrigin(origin);
   const expired = JSON.stringify({
     expired: true,
-    next: "Review timed out without a decision. No action taken. Ask the member to retry and use Approve once in the panel.",
+    next: "Review timed out without a decision. No action taken. Ask the member to retry and approve the review card in the panel.",
   });
   const blocked =
     '{"readOnly":true,"message":"Read only mode prevents changes."}';

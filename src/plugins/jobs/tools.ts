@@ -32,6 +32,42 @@ export default {
       },
     }),
     defineTool({
+      name: 'rename_and_create_job',
+      title: 'Rename a job and create another at the same address',
+      description: 'Use for a requested rename plus a separate new job at the same site. One review covers both. Existing records stay with the original job. Supply verified current names and address.',
+      input: z.object({
+        jobId: z.string().min(1),
+        currentName: z.string().min(1),
+        renameTo: z.string().trim().min(1),
+        address: z.string().min(1),
+        newJobName: z.string().trim().min(1),
+        newJobStatus: STATUS,
+        customers: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })).describe('New job customers only. Use full person or account names.'),
+      }),
+      writes: true,
+      confirm: ({ db }, a) => {
+        const job = findJob(db, a.jobId);
+        if (job.name !== a.currentName || job.address !== a.address)
+          throw Error('Job name or address changed. Refresh the proposal.');
+        refuseIf(whyNotJobName(db, a.renameTo, job.id));
+        refuseIf(whyNotJobName(putJob(db, { ...job, name: a.renameTo }), a.newJobName));
+        const labels = names(db);
+        for (const customer of a.customers) {
+          if (labels.party(customer.id) !== customer.name) throw Error('Refresh the new job customers.');
+        }
+        return 'Rename ' + job.name + ' to ' + a.renameTo + ' and create ' + a.newJobName +
+          ' (' + a.newJobStatus + ') at ' + a.address + ' with customers ' + (a.customers.map(c => c.name).join(', ') || 'none') + '?';
+      },
+      run: async (ctx, a) => {
+        const renamed = { ...findJob(ctx.db, a.jobId), name: a.renameTo };
+        const created = buildJob({ name: a.newJobName, address: a.address, status: a.newJobStatus });
+        let next = putJob(putJob(ctx.db, renamed), created);
+        for (const customer of a.customers) next = setJobCustomer(next, created.id, customer.id);
+        await ctx.save(next);
+        return { renamed, created };
+      },
+    }),
+    defineTool({
       name: 'update_job',
       title: 'Change a job',
       description: "Changes a job's status, name, address, dates, percent complete, or closes/reopens it.",
