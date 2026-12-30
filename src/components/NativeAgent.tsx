@@ -393,6 +393,11 @@ function SessionPicker({onOpen}:{onOpen?:()=>void}) {
               <ChevronDown className="size-4 shrink-0 ml-auto only:mr-auto"/>
             </button>
           </PopoverTrigger>
+          {onOpen && <button type="button" title="New session" aria-label="New session" disabled={w.busy || !session}
+            className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-muted disabled:opacity-40"
+            onClick={()=>{onOpen();w.select(null);}}>
+            <Plus className="size-4" aria-hidden="true"/>
+          </button>}
         </div>
       </PopoverAnchor>
       <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
