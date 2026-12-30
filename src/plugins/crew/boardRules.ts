@@ -121,3 +121,30 @@ export function matchingAssignments(rows: Shift[], entries: Entry[]) {
     return same.length === 1 ? same[0].id : undefined;
   });
 }
+
+/** Copy plans only, leaving every occupied target day alone. */
+export function copyWeek(entries: Entry[], start: string, employees: string[], jobId?: string): Shift[] {
+  const from = addDays(start, -7);
+  const occupied = new Set(
+    entries.filter((e) => e.status !== 'cancelled').map((e) => JSON.stringify([e.personId, e.day])),
+  );
+  return entries
+    .filter(
+      (e) =>
+        e.status === 'planned' &&
+        e.day >= from &&
+        e.day < start &&
+        employees.includes(e.personId) &&
+        (jobId === undefined || jobId === e.jobId) &&
+        !occupied.has(JSON.stringify([e.personId, addDays(e.day, 7)])),
+    )
+    .map(({ personId, day, minutes, site, jobId, start, breakMinutes }) => ({
+      personId,
+      day: addDays(day, 7),
+      minutes,
+      site,
+      jobId,
+      start,
+      breakMinutes,
+    }));
+}

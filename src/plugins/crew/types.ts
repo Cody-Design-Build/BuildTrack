@@ -102,7 +102,7 @@ export type Command =
 export type CrewProps = {
   db: Db;
   state: CrewState;
-  send: (command: Command) => Promise<boolean>;
+  send: (command: Command | {type:'report';rows:Shift[];source:string}) => Promise<boolean>;
   busy: boolean;
   jobId?: string;
   personId?: string;

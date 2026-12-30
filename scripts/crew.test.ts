@@ -83,5 +83,5 @@ import { submitReport } from '../src/plugins/crew/report';
   await assert.rejects(submitReport(initial,[shift],'',async c=>{
     if(c.type==='transition')throw Error('changed');
     return applySample(initial,c);
-  }),/Timesheets/);
+  }),/Board/);
 }

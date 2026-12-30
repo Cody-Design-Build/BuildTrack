@@ -9,7 +9,7 @@ try {
     p.setDefaultTimeout(6000);
     const button = (name) => p.getByRole('button', { name, exact: true });
     const field = (name) => p.getByLabel(name, { exact: true });
-    await p.goto('http://127.0.0.1:' + (process.env.TEST_PORT || 4173) + '/crew');
+    await p.goto('http://127.0.0.1:' + (process.env.TEST_PORT || 4173) + '/crew?panel=Report%20hours');
     await field('Work date').waitFor();
     await button('Previous day').click();
     await field('Select all employees').check();
@@ -28,13 +28,14 @@ try {
     assert.equal(await field('Hours for Alex Chen 2').inputValue(), '01:30');
     await button('Submit hours').click();
     await p.getByText(/submitted for review/).waitFor();
-    await button('Timesheets').click();
+    await button('Board').click();
     await p
       .getByText('Review (8)', { exact: true })
       .or(p.getByText('Review (4)', { exact: true }))
       .waitFor();
+    await button('Filters & tools').click();
     await button('By job').click();
-    await button('Schedule').click();
+    await button('Scheduled').click();
     await button('Schedule crew').click();
     await p.getByText('Assignment note', { exact: true }).waitFor();
     assert.deepEqual(errors, []);

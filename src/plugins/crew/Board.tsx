@@ -1,3 +1,4 @@
+import { CellEditor, type Cell } from './CellEditor';
 import { Link } from 'react-router-dom';
 import { contactHref } from '../../urls';
 import { PageEvidence } from '../../components/PageEvidence';
@@ -7,7 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Field, Modal } from '../../components/Page';
 import { addDays, fmtDate } from '../../model';
 import { personName } from '../../lookups';
-import { boardDates, clockText, hoursLabel, isReport, weekStart } from './boardRules';
+import { boardDates, copyWeek, clockText, hoursLabel, isReport, weekStart } from './boardRules';
 import { CrewEditor, type EditTarget } from './CrewEditor';
 import { dayStatus } from './payrollRules';
 import type { CrewProps, Entry } from './types';
@@ -37,13 +38,18 @@ type Detail = { title: string; ids: string[]; scope?: Scope };
 type Range = 'Day' | 'Week' | 'Range';
 
 export default function Board(props: CrewProps & { view?: string }) {
-  const schedule = props.view === 'Schedule';
-  const timesheets = props.view === 'Timesheets';
+  const [mode, setMode] = useState<'Both' | 'Scheduled' | 'Worked'>(
+    props.view === 'Schedule' ? 'Scheduled' : props.view === 'Timesheets' ? 'Worked' : 'Both',
+  );
+  const schedule = mode === 'Scheduled',
+    timesheets = mode === 'Worked';
   const { db, state, jobId, personId } = props;
   const today = pacific.format(new Date());
-  const [period, setPeriod] = useState<Range>(() =>
-    !timesheets && window.matchMedia('(max-width: 700px)').matches ? 'Day' : 'Week',
-  );
+  const [period, setPeriod] = useState<Range>('Week');
+  const [selection, setSelection] = useState<Cell[]>();
+  const [quick, setQuick] = useState<{ cells: Cell[]; planned: boolean }>();
+  const [copying, setCopying] = useState(false);
+  const [more, setMore] = useState(false);
   const [anchor, setAnchor] = useState(today);
   const [until, setUntil] = useState(today);
   const [person, setPerson] = useState('');
@@ -80,7 +86,9 @@ export default function Board(props: CrewProps & { view?: string }) {
       (!selectedPerson || e.personId === selectedPerson) &&
       (selectedJob === undefined || e.jobId === selectedJob),
   );
-  const entries = records.filter((e) => e.status !== 'cancelled' && (!schedule || !isReport(e)));
+  const entries = records.filter(
+    (e) => e.status !== 'cancelled' && (schedule ? !isReport(e) : timesheets ? isReport(e) : true),
+  );
   const plans = entries.filter((e) => e.status === 'planned');
   const reports = entries.filter(isReport);
   const pending = reports.filter((e) => e.status === 'draft' || e.status === 'submitted');
@@ -92,7 +100,7 @@ export default function Board(props: CrewProps & { view?: string }) {
     return scheduled.length > 0 && !scheduled.some((p) => p.jobId === e.jobId && p.site === e.site);
   };
   const missing = (e: Entry) => e.status === 'planned' && e.day < today && !confirmed.has(e.id);
-  const gaps = plans.filter(missing);
+  const gaps = records.filter(missing);
   const last = reports
     .map((e) => e.updated)
     .sort()
@@ -112,7 +120,6 @@ export default function Board(props: CrewProps & { view?: string }) {
     });
   }
   for (const e of entries) {
-    if (timesheets && e.status === 'planned' && !missing(e)) continue;
     const key = groupKey(e);
     if (!groups.has(key))
       groups.set(key, {
@@ -128,7 +135,7 @@ export default function Board(props: CrewProps & { view?: string }) {
   function jump(day: string) {
     if (!day) return;
     setAnchor(day);
-    if (period === 'Range' && (day > until || addDays(day, 30) < until)) setUntil(addDays(day, 6));
+    if (period === 'Range') setUntil(addDays(day, days.length - 1));
   }
   function open(title: string, rows: Entry[], scope?: Scope) {
     setDetail({ title, ids: rows.map((e) => e.id), scope });
@@ -140,9 +147,20 @@ export default function Board(props: CrewProps & { view?: string }) {
   };
   const create = (planned: boolean, scope: Scope = defaultScope) => {
     setDetail(undefined);
-    setEditor({ kind: 'new', planned, ...scope });
+    if (scope.personId && workers.has(scope.personId) && !byJob)
+      setQuick({ cells: [{ personId: scope.personId, day: scope.day }], planned });
+    else setEditor({ kind: 'new', planned, ...scope });
   };
-  const step = period === 'Week' ? 7 : 1;
+  const copies =
+    period === 'Week'
+      ? copyWeek(
+          state.entries,
+          start,
+          [...workers.keys()].filter((id) => !selectedPerson || selectedPerson === id),
+          selectedJob,
+        )
+      : [];
+  const step = period === 'Week' ? 7 : period === 'Range' ? days.length : 1;
 
   return (
     <section className="crew-board" aria-label="Crew board">
@@ -177,49 +195,101 @@ export default function Board(props: CrewProps & { view?: string }) {
         ]}
       />
       <div className="crew-actions">
-        <div className="crew-options mr-auto">
-          {(['Day', 'Week', 'Range'] as const).map((mode) => (
-            <button
-              key={mode}
-              aria-pressed={period === mode}
-              onClick={() => {
-                if (mode === 'Range') setUntil(addDays(anchor, 6));
-                setPeriod(mode);
-              }}
-            >
-              {mode}
+        <Button
+          variant="outline"
+          size="icon"
+          disabled={!!selection}
+          aria-label="Previous"
+          onClick={() => jump(addDays(anchor, -step))}
+        >
+          <ChevronLeft />
+        </Button>
+        <strong className="crew-week-label">
+          {fmtDate(start)}
+          {end !== start ? ' – ' + fmtDate(end) : ''}
+        </strong>
+        <Button
+          variant="outline"
+          size="icon"
+          disabled={!!selection}
+          aria-label="Next"
+          onClick={() => jump(addDays(anchor, step))}
+        >
+          <ChevronRight />
+        </Button>
+        <Button variant="ghost" disabled={!!selection} onClick={() => jump(today)}>
+          Today
+        </Button>
+        <div className="crew-options ml-auto">
+          {(['Both', 'Scheduled', 'Worked'] as const).map((m) => (
+            <button key={m} disabled={!!selection} aria-pressed={mode === m} onClick={() => setMode(m)}>
+              {m}
             </button>
           ))}
         </div>
-        {!schedule && (
-          <Button variant="outline" disabled={!pending.length} onClick={() => open('Review hours', pending)}>
-            <ClipboardCheck />
-            Review ({pending.length})
-          </Button>
-        )}
-        {!timesheets && (
-          <Button variant="outline" onClick={() => create(true)}>
-            <CalendarPlus />
-            Schedule crew
-          </Button>
-        )}
-        {!schedule && (
-          <Button onClick={() => create(false, { ...defaultScope, day: start > today ? today : defaultScope.day })}>
-            <Plus />
-            Log hours
-          </Button>
-        )}
       </div>
       <div className="crew-actions">
-        {period !== 'Range' && (
-          <Button variant="outline" size="icon" aria-label="Previous" onClick={() => jump(addDays(anchor, -step))}>
-            <ChevronLeft />
-          </Button>
-        )}
-        <input type="date" aria-label="Board date" value={anchor} onChange={(e) => jump(e.target.value)} />
-        {period === 'Range' ? (
+        {selection ? (
           <>
-            to{' '}
+            <Button variant="outline" onClick={() => setSelection(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!selection.length}
+              onClick={() => setQuick({ cells: selection, planned: schedule || selection.some((c) => c.day > today) })}
+            >
+              Fill selection ({selection.length})
+            </Button>
+            <span className="crew-note">Select employee days for the same shift.</span>
+          </>
+        ) : (
+          <>
+            {!byJob && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setMore(false);
+                  setSelection([]);
+                }}
+              >
+                Select cells
+              </Button>
+            )}
+            {period === 'Week' && !timesheets && (
+              <Button variant="outline" disabled={!copies.length} onClick={() => setCopying(true)}>
+                Copy previous week
+              </Button>
+            )}
+            <Button variant="ghost" aria-expanded={more} onClick={() => setMore(!more)}>
+              Filters &amp; tools
+            </Button>
+            {!schedule && (
+              <Button className="ml-auto" disabled={!pending.length} onClick={() => open('Review hours', pending)}>
+                <ClipboardCheck />
+                Review ({pending.length})
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {more && (
+        <div className="crew-actions">
+          <div className="crew-options">
+            {(['Day', 'Week', 'Range'] as const).map((m) => (
+              <button
+                key={m}
+                aria-pressed={period === m}
+                onClick={() => {
+                  if (m === 'Range') setUntil(addDays(anchor, 6));
+                  setPeriod(m);
+                }}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          <input type="date" aria-label="Board date" value={anchor} onChange={(e) => jump(e.target.value)} />
+          {period === 'Range' && (
             <input
               type="date"
               aria-label="Through"
@@ -230,53 +300,64 @@ export default function Board(props: CrewProps & { view?: string }) {
                 if (e.target.value >= anchor && e.target.value <= addDays(anchor, 30)) setUntil(e.target.value);
               }}
             />
-          </>
-        ) : (
-          <Button variant="outline" size="icon" aria-label="Next" onClick={() => jump(addDays(anchor, step))}>
-            <ChevronRight />
+          )}
+          <div className="crew-options">
+            <button aria-pressed={!byJob} onClick={() => setByJob(false)}>
+              By employee
+            </button>
+            <button aria-pressed={byJob} onClick={() => setByJob(true)}>
+              By job
+            </button>
+          </div>
+          {!personId && (
+            <select value={person} aria-label="Filter by employee" onChange={(e) => setPerson(e.target.value)}>
+              <option value="">All employees</option>
+              {[...workers].map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
+          {jobId === undefined && (
+            <select
+              value={job === undefined ? '*' : job}
+              aria-label="Filter by job"
+              onChange={(e) => setJob(e.target.value === '*' ? undefined : e.target.value)}
+            >
+              <option value="*">All sites</option>
+              {shop && <option value="">Non-job sites</option>}
+              {jobs.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button variant="outline" onClick={() => setEditor({ kind: 'new', planned: true, ...defaultScope })}>
+            Schedule crew
           </Button>
-        )}
-        <Button variant="ghost" onClick={() => jump(today)}>
-          Today
-        </Button>
-        <div className="crew-options">
-          <button aria-pressed={!byJob} onClick={() => setByJob(false)}>
-            By employee
-          </button>
-          <button aria-pressed={byJob} onClick={() => setByJob(true)}>
-            By job
-          </button>
-        </div>
-        {!personId && (
-          <select value={person} aria-label="Filter by employee" onChange={(e) => setPerson(e.target.value)}>
-            <option value="">All employees</option>
-            {[...workers].map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        )}
-        {jobId === undefined && (
-          <select
-            value={job === undefined ? '*' : job}
-            aria-label="Filter by job"
-            onChange={(e) => setJob(e.target.value === '*' ? undefined : e.target.value)}
+          <Button
+            variant="outline"
+            onClick={() =>
+              setEditor({ kind: 'new', planned: false, ...defaultScope, day: start > today ? today : defaultScope.day })
+            }
           >
-            <option value="*">All sites</option>
-            {shop && <option value="">Non-job sites</option>}
-            {jobs.map((j) => (
-              <option key={j.id} value={j.id}>
-                {j.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
+            Log hours
+          </Button>
+          {!jobId && (
+            <Link className="underline" to="/crew?panel=Report%20hours">
+              Daily entry
+            </Link>
+          )}
+        </div>
+      )}
       <div className="crew-summary">
-        <span>
-          Scheduled <b>{sum(plans)}</b>
-        </span>
+        {!timesheets && (
+          <span>
+            Scheduled <b>{sum(plans)}</b>
+          </span>
+        )}
         {!schedule && (
           <>
             <span>
@@ -323,8 +404,10 @@ export default function Board(props: CrewProps & { view?: string }) {
                   <th key={day} data-today={day === today}>
                     <button
                       onClick={() => {
-                        jump(day);
-                        setPeriod('Day');
+                        if (!selection) {
+                          jump(day);
+                          setPeriod(period === 'Day' ? 'Week' : 'Day');
+                        }
                       }}
                     >
                       {weekday.format(new Date(day + 'T12:00'))}
@@ -356,7 +439,10 @@ export default function Board(props: CrewProps & { view?: string }) {
                       <td key={day} data-today={day === today}>
                         <button
                           className="crew-cell"
-                          disabled={timesheets && !cell.length && day > today}
+                          aria-pressed={
+                            selection ? selection.some((c) => c.personId === key && c.day === day) : undefined
+                          }
+                          disabled={(timesheets && day > today) || (!!selection && !workers.has(key))}
                           aria-label={
                             label +
                             ' · ' +
@@ -369,9 +455,15 @@ export default function Board(props: CrewProps & { view?: string }) {
                               : ' · Add')
                           }
                           onClick={() =>
-                            cell.length
-                              ? open(label + ' · ' + fmtDate(day), cell, scope)
-                              : create(schedule || day > today, scope)
+                            selection
+                              ? setSelection(
+                                  selection.some((c) => c.personId === key && c.day === day)
+                                    ? selection.filter((c) => c.personId !== key || c.day !== day)
+                                    : [...selection, { personId: key, day }],
+                                )
+                              : cell.length
+                                ? open(label + ' · ' + fmtDate(day), cell, scope)
+                                : create(schedule || day > today, scope)
                           }
                         >
                           {!cell.length && (
@@ -387,7 +479,7 @@ export default function Board(props: CrewProps & { view?: string }) {
                               title={e.site}
                             >
                               <strong>{byJob ? nameOf(e.personId) : jobOf(e)}</strong>
-                              {!byJob && e.site !== jobOf(e) && <span>{e.site}</span>}
+
                               {changedSite(e) && <span>Different site</span>}
                               <span>
                                 {e.start != null && clockText(e.start) + ' · '}
@@ -398,7 +490,7 @@ export default function Board(props: CrewProps & { view?: string }) {
                           ))}
                           {paid && (
                             <small className="crew-pay-state" data-paid={paid === 'Paid'}>
-                              {paid}
+                              {paid === 'Paid' ? '🔒 Paid' : paid}
                             </small>
                           )}
                         </button>
@@ -408,6 +500,11 @@ export default function Board(props: CrewProps & { view?: string }) {
                   {days.length > 1 && (
                     <td className="crew-total">
                       {sum(rows.filter((e) => (schedule ? e.status === 'planned' : isReport(e))))}
+                      {mode === 'Both' && (
+                        <small className="block text-muted-foreground">
+                          {sum(rows.filter((e) => e.status === 'planned'))} planned
+                        </small>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -417,9 +514,49 @@ export default function Board(props: CrewProps & { view?: string }) {
         </div>
       )}
       <p className="crew-note">
-        Pacific time · Select a day to see details. Empty cells have no report or assignment. Approved time counts
-        toward reported hours.
+        Pacific time · Click a cell to add a shift or review its details. Only worked hours count toward reported
+        totals.
       </p>
+      {quick && (
+        <CellEditor
+          {...props}
+          {...quick}
+          jobs={jobs}
+          shop={shop}
+          jobId={selectedJob}
+          today={today}
+          nameOf={nameOf}
+          close={() => setQuick(undefined)}
+          saved={(plan) => {
+            setSelection(undefined);
+            setQuick(undefined);
+            if ((plan && timesheets) || (!plan && schedule)) setMode('Both');
+          }}
+        />
+      )}
+      {copying && (
+        <Modal title="Copy previous week" onClose={() => setCopying(false)}>
+          <div className="crew-stack">
+            <p>Copy scheduled shifts to empty days only. No worked hours will be created.</p>
+            <div className="crew-selection">
+              {copies.map((r, i) => (
+                <div key={i}>
+                  {fmtDate(r.day)} · {nameOf(r.personId)} · {r.site} · {hoursLabel(r.minutes)}
+                </div>
+              ))}
+            </div>
+            <Button
+              disabled={props.busy || !copies.length || copies.length > 500}
+              onClick={async () => {
+                if (await props.send({ type: 'save', planned: true, source: 'Previous week', rows: copies }))
+                  setCopying(false);
+              }}
+            >
+              Copy {copies.length} shifts
+            </Button>
+          </div>
+        </Modal>
+      )}
       {editor && (
         <CrewEditor
           {...props}
@@ -596,8 +733,29 @@ function Review({
                   <div className="crew-actions">
                     {canEdit && e.status === 'planned' && e.day <= today && (
                       <>
-                        <Button size="sm" onClick={() => edit({ kind: 'confirm', entry: e })}>
-                          Confirm worked
+                        {e.minutes > 0 && (
+                          <Button
+                            size="sm"
+                            disabled={busy || revision !== state.revision}
+                            onClick={async () => {
+                              const { day, personId, jobId, site, minutes, start, breakMinutes } = e;
+                              if (
+                                await send({
+                                  type: 'report',
+                                  source: 'Confirmed schedule',
+                                  rows: [
+                                    { day, personId, jobId, site, minutes, start, breakMinutes, assignmentId: e.id },
+                                  ],
+                                })
+                              )
+                                close();
+                            }}
+                          >
+                            Confirm worked
+                          </Button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => edit({ kind: 'confirm', entry: e })}>
+                          Adjust hours
                         </Button>
                         <Button
                           size="sm"
