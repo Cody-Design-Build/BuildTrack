@@ -8,11 +8,11 @@
 //   an 824 px preview column, centering the full 816 px (8.5 in US Letter) paper at left = 332 px
 //   (312 + 16 + 4).
 // - At 1024 px (`< 1280 px`, content column 736 px): columns stack cleanly so the preview stays
-//   full width (728 px paper at left = 4 px).
+//   full width (816 px paper scaled to 736 px at left = 0 px).
 //
 // The guard compares the app's frame with these, so a frame that moves or narrows the paper fails
 // even though the reference is drawn in a column as wide as the frame.
 export const PAPER_BOX = {
   1440: { left: 332, width: 816 },
-  1024: { left: 4, width: 728 },
+  1024: { left: 0, width: 736 },
 };
