@@ -1,3 +1,4 @@
+import { JobRecordHeader } from '../../components/JobNavigation';
 // The packet page, /packages/:id: a draft packet put together from one job. Its parts on the left
 // (add a document of the job, a data page, a template page, a job file, a directly uploaded
 // PDF/image, or an inline written Markdown page; edit written
@@ -40,7 +41,7 @@ import {
 } from 'lucide-react';
 import { Modal, Page } from '../../components/Layout';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
-import { Breadcrumb, RecordReturn, useJobRecordCrumb } from '../../navigation';
+import { Breadcrumb, RecordReturn, useBack, useJobRecordCrumb } from '../../navigation';
 import { jobHref } from '../../urls';
 import { Pill } from '../../components/Status';
 import { useLinkedSource } from '../../components/Attachments';
@@ -206,6 +207,12 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
   const toggleRecipient = (partyId: string, on: boolean) =>
     update((d) => setRecipients(d, pkg.id, on ? [...pkg.to, partyId] : pkg.to.filter((x) => x !== partyId), now()));
   const crumbItems = useJobRecordCrumb(pkg.jobId, pkg.name);
+  const documents = job
+    ? { to: jobHref(job.id, 'documents'), label: 'Job documents' }
+    : { to: '/documents?view=packets', label: 'Documents · Packets' };
+  const previous = useBack(documents);
+  const fromBilling = job && previous.to.split('?')[0] === jobHref(job.id, 'billing');
+  const parent = fromBilling ? { to: jobHref(job.id, 'billing'), label: 'Job billing' } : documents;
   const sendWhy = missingProposal ? 'Restore the proposal first.' : whyNotSend(db, ctx, pkg);
   const markSent = async () => {
     if (sendWhy || !bundle) return;
@@ -476,12 +483,13 @@ function PackageEditor({ pkg, embedded }: { pkg: DocPackage; embedded?: Embedded
     <Page
       className="job-page"
       title={pkg.name}
-      crumb={<Breadcrumb items={crumbItems} />}
+      context={job && <JobRecordHeader job={job} section={fromBilling ? 'billing' : 'documents'} record={pkg.name} />}
+      crumb={job ? 'Packet' : <Breadcrumb items={crumbItems} />}
       actions={actions}
       record={{ collection: 'packages', id: pkg.id }}
       bar={
         <div className="j-bar flex-wrap">
-          <RecordReturn parent={{ to: job ? jobHref(job.id, 'documents') : '/documents?view=packets', label: job ? 'Job documents' : 'Documents · Packets' }} />
+          <RecordReturn parent={parent} />
           <Pill label={pkg.status} color={PACKAGE_STATUS_COLOR[pkg.status]} />
         </div>
       }

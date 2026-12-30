@@ -30,8 +30,11 @@ try {
     await proposal.click();
     await returns.getByText('Proposals').click();
     await page.waitForURL('**/proposals*');
-    for (const [collection, section] of [['invoices', 'Billing'], ['bills', 'Bills']]) {
-      const parent = '/jobs/j11/' + section.toLowerCase();
+    for (const [collection, section, job] of [
+      ['invoices', 'Billing', 'j11'], ['bills', 'Bills', 'j11'], ['bids', 'Bids', 'j12'],
+      ['packages', 'Documents', 'j12'], ['packages', 'Billing', 'j12'],
+    ]) {
+      const parent = '/jobs/' + job + '/' + section.toLowerCase();
       await page.goto(parent);
       const link = page.locator(`a[href^="/${collection}/"]`).first();
       const href = await link.getAttribute('href');
@@ -44,7 +47,7 @@ try {
       await page.waitForURL('**' + parent);
       await page.goto(href);
       await tab('Overview').click();
-      await page.waitForURL('**/jobs/j11');
+      await page.waitForURL('**/jobs/' + job);
     }
     await page.close();
     console.log('Job navigation passed at', width);

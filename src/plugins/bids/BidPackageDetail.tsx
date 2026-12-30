@@ -1,3 +1,4 @@
+import { JobRecordHeader } from '../../components/JobNavigation';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -121,7 +122,8 @@ export default function BidPackageDetail() {
 
   return (
     <DocPage
-      crumb={<Breadcrumb items={crumbItems} />}
+      context={job && <JobRecordHeader job={job} section="bids" record={packageLabel(pkg)} />}
+      crumb={job ? 'Bid package' : <Breadcrumb items={crumbItems} />}
       title={`${packageLabel(pkg)}${pkg.title ? ` · ${pkg.title}` : ''}`}
       docTitle={`${packageLabel(pkg)}${pkg.title ? ` - ${pkg.title}` : ''}`}
       record={{ collection: 'bidPackages', id: pkg.id }}
