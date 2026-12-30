@@ -34,7 +34,7 @@ export default {
     defineTool({
       name: 'rename_and_create_job',
       title: 'Rename a job and create another at the same address',
-      description: 'Use for a requested rename plus a separate new job at the same site. One review covers both. Existing records stay with the original job. Supply verified current names and address.',
+      description: 'Use for a requested rename plus a separate new job at the same site. Both save together. Existing records stay with the original job. Supply verified current names and address.',
       input: z.object({
         jobId: z.string().min(1),
         currentName: z.string().min(1),
@@ -45,7 +45,8 @@ export default {
         customers: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })).describe('New job customers only. Use full person or account names.'),
       }),
       writes: true,
-      confirm: ({ db }, a) => {
+      run: async (ctx, a) => {
+        const { db } = ctx;
         const job = findJob(db, a.jobId);
         if (job.name !== a.currentName || job.address !== a.address)
           throw Error('Job name or address changed. Refresh the proposal.');
@@ -53,13 +54,10 @@ export default {
         refuseIf(whyNotJobName(putJob(db, { ...job, name: a.renameTo }), a.newJobName));
         const labels = names(db);
         for (const customer of a.customers) {
+          checkParty(db, customer.id, 'customer');
           if (labels.party(customer.id) !== customer.name) throw Error('Refresh the new job customers.');
         }
-        return 'Rename ' + job.name + ' to ' + a.renameTo + ' and create ' + a.newJobName +
-          ' (' + a.newJobStatus + ') at ' + a.address + ' with customers ' + (a.customers.map(c => c.name).join(', ') || 'none') + '?';
-      },
-      run: async (ctx, a) => {
-        const renamed = { ...findJob(ctx.db, a.jobId), name: a.renameTo };
+        const renamed = { ...job, name: a.renameTo };
         const created = buildJob({ name: a.newJobName, address: a.address, status: a.newJobStatus });
         let next = putJob(putJob(ctx.db, renamed), created);
         for (const customer of a.customers) next = setJobCustomer(next, created.id, customer.id);
