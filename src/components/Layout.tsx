@@ -1,3 +1,4 @@
+import { useSurfaces } from '../useSurfaces';
 import { PageChat } from './PageEvidence';
 import { useSidebarWidth } from './SidebarResize';
 import { nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
@@ -38,11 +39,11 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const inAgent = useLocation().pathname === '/agent' && nativeAgent;
   const inBase = !!matchPath('/base/*', useLocation().pathname) && pilot;
   const { db } = useStore();
+  const { items } = useSurfaces();
+  const surface = matchPath('/surface/:id/*', useLocation().pathname);
   const name = brandName(db.workspaceBrand);
   const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={inAgent ? 'Agent' : inBase ? 'Base' : 'Surface'} />;
   const style = 'flex min-w-0 items-center gap-2 rounded-md text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
-  if (!available && !pilot) return <Link to="/" className={cn(style, 'flex-1', collapsed && 'justify-center')} aria-label={name + ' home'}>{brand}</Link>;
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger aria-label="Switch apps" className={cn(style, 'h-11 hover:bg-muted data-[state=open]:bg-muted', collapsed ? 'px-2' : '-mx-2 flex-1 px-2')}>
@@ -52,7 +53,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
       <DropdownMenuContent align="start" className="w-56">
         <DropdownMenuLabel className="truncate" title={name}>{name}</DropdownMenuLabel>
         <DropdownMenuItem asChild>
-          <Link to="/" aria-current={!inBase && !inAgent}><Layers /> Surface {!inBase && !inAgent && <Check className="ml-auto" />}</Link>
+          <Link to="/" aria-current={!surface && !inBase && !inAgent}><Layers /> Surface {!surface && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
         </DropdownMenuItem>
         {available && <DropdownMenuItem asChild>
           {nativeAgent ? <Link to="/agent" aria-current={inAgent}><Bot /> Agent {inAgent && <Check className="ml-auto" />}</Link> : <a href="/?workspace=1"><Bot /> Agent</a>}
@@ -64,6 +65,17 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
         ) : <DropdownMenuItem disabled className="text-muted-foreground data-[disabled]:opacity-100">
           <Database /> Base <span className="ml-auto text-xs">Coming soon</span>
         </DropdownMenuItem>}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>My sidebars</DropdownMenuLabel>
+        {items?.map(({ id, versions: [current] }) => (
+          <DropdownMenuItem asChild key={id}>
+            <Link to={`/surface/${id}/${current.pages[0].id}`}>
+              <Layers /><span className="truncate">{current.name}</span>
+              {surface?.params.id === id && <Check className="ml-auto" />}
+            </Link>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuItem asChild><Link to="/surface/new">+ New sidebar</Link></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

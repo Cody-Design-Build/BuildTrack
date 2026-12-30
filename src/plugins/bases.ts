@@ -1,3 +1,4 @@
+import surface from './surface/base';
 // Every installed plugin without its screens (each folder's base.ts). The agent server
 // (src/agent/) uses this list; the app uses index.ts, which adds the screens. Keep the two in step:
 // `npm run test:agent` checks they list the same plugins.
@@ -21,4 +22,4 @@ import notes from './notes/base';
 import documents from './documents/base';
 import procurement from './procurement/base';
 
-export const PLUGIN_BASES: PluginBase[] = [home, base, jobs, contacts, records, tasks, schedule, crew, budgets, bids, invoices, bills, expenses, costing, history, notes, documents, procurement];
+export const PLUGIN_BASES: PluginBase[] = [home, surface, base, jobs, contacts, records, tasks, schedule, crew, budgets, bids, invoices, bills, expenses, costing, history, notes, documents, procurement];
