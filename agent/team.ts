@@ -1,3 +1,5 @@
+import { terminals } from "./terminal.ts";
+import { TerminalError } from "./terminal-files.ts";
 import { DatabaseSync } from "node:sqlite";
 import { skillAction, skillSettings } from "./skill-settings.ts";
 import { delegations } from "./delegation.ts";
@@ -33,6 +35,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65535)
 const host = "127.0.0.1:" + port;
 const offline = process.argv.includes("--offline");
 const lock = teamLock(root);
+const terminal =
+  process.env.BUILDTRACK_TERMINAL === "1" && process.platform === "linux"
+    ? terminals(root)
+    : undefined;
 const hosted = process.argv.includes("--supabase");
 if (hosted && (offline || !process.env.BUILDTRACK_TEAM))
   throw Error("Hosted mode requires a dedicated team directory");
@@ -119,6 +125,10 @@ const pool = cloud
             : reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
           permission,
+          !delegatedSession && terminal
+            ? (command, conversation) =>
+                terminal.command(id, command, conversation)
+            : undefined,
         );
       },
     )
@@ -126,15 +136,21 @@ const pool = cloud
 const standaloneCookie = cloud ? "__Host-cdbWorkspace" : "cdbTeam" + port;
 const tick = cloud
   ? setInterval(() => {
-      void cloud.sweep();
+      void cloud
+        .sweep()
+        .then(() =>
+          terminal?.sweep((sid) => !!cloud.current(sid), cloud.active),
+        );
       pruneInvites();
       devices.sweep(cloud.current);
     }, 15000)
   : undefined;
 const current = (sid: string) =>
   cloud ? cloud.current(sid) : accounts!.verify(sid);
-const logout = (sid: string) =>
+const logout = (sid: string) => {
+  terminal?.revoke(sid);
   cloud ? cloud.logout(sid) : accounts!.logout(sid);
+};
 const appOrigin = hosted ? httpsOrigin(process.env.BUILDTRACK_APP_ORIGIN) : "";
 const workspace = hosted
   ? httpsOrigin(process.env.BUILDTRACK_AGENT_ORIGIN)
@@ -166,7 +182,7 @@ async function payload(req: IncomingMessage) {
   const limit =
     path === "/api/delegate"
       ? 200000
-      : path === "/api/send"
+      : path === "/api/send" || path === "/api/terminal"
         ? 17 * 1024 * 1024
         : [
               "/api/skills",
@@ -306,6 +322,7 @@ const server = createServer(async (req, res) => {
             ["/api/file", ["POST"]],
             ["/api/brief", ["POST"]],
             ["/api/dropbox", ["POST"]],
+            ["/api/terminal", ["POST"]],
             ["/api/update", ["POST"]],
           ]).get(path);
       if (!methods) return fail(404, "Not found");
@@ -392,14 +409,20 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && path === "/auth/logout") {
       await payload(req);
       const leaving = current(token);
-      if (leaving) reviews.cancel(leaving.id);
+      if (leaving) {
+        reviews.cancel(leaving.id);
+        terminal?.cancel(leaving.id);
+      }
       logout(token);
       set("");
       res.end("{}");
       return;
     }
     const user = cloud
-      ? await cloud.verify(token, req.method === "GET" && path !== "/")
+      ? await cloud.verify(
+          token,
+          (req.method === "GET" && path !== "/") || path === "/api/terminal",
+        )
       : accounts!.verify(token);
     if (req.method === "GET" && file) {
       if (!user && (path === "/" || path === "/codex")) {
@@ -799,9 +822,29 @@ const server = createServer(async (req, res) => {
         JSON.stringify({
           username,
           actor: cloud ? user.id : undefined,
+          terminal: native && !!terminal,
           manageCatalog: cloud ? await cloud.canManageCatalog(token) : false,
         }),
       );
+      return;
+    }
+    if (native && path === "/api/terminal") {
+      if (!terminal || !("delegated" in user) || user.delegated)
+        return fail(403, "Terminal unavailable.");
+      const body: unknown = JSON.parse((await payload(req)).toString());
+      const cached =
+        !!body &&
+        typeof body === "object" &&
+        "action" in body &&
+        (body.action === "poll" || body.action === "input");
+      if (res.destroyed || (await cloud.verify(token, cached))?.id !== user.id)
+        return fail(401, "Sign in to continue.");
+      const result = await terminal.request(user.id, token, body);
+      if (cloud.current(token)?.id !== user.id) {
+        terminal.revoke(token);
+        return fail(401, "Sign in to continue.");
+      }
+      res.end(JSON.stringify(result));
       return;
     }
     if (native && path === "/api/dropbox") {
@@ -844,8 +887,11 @@ const server = createServer(async (req, res) => {
       return fail(404, "Not found");
     const valid = () => !res.destroyed && current(token)?.id === user.id;
     const body = await payload(req);
-    if (native && path === "/api/stop")
-      reviews.cancel(user.id, JSON.parse(body.toString()).id);
+    if (native && path === "/api/stop") {
+      const chat = JSON.parse(body.toString()).id;
+      reviews.cancel(user.id, chat);
+      if (typeof chat === "string") terminal?.cancel(user.id, chat);
+    }
     if (native && path === "/api/update") {
       const update = JSON.parse(body.toString());
       if (
@@ -897,6 +943,8 @@ const server = createServer(async (req, res) => {
     }
     res.writeHead(result.status).end(result.bytes);
   } catch (e) {
+    if (e instanceof TerminalError)
+      return fail(e.message === "Name already exists." ? 409 : 400, e.message);
     if (e instanceof Invalid || e instanceof SyntaxError)
       return fail(400, "Invalid request");
     if (token && !current(token)) return fail(401, "Sign in to continue.");
@@ -909,6 +957,7 @@ server.listen(port, "127.0.0.1", () =>
   ),
 );
 function shutdown() {
+  terminal?.shutdown();
   server.close(async () => {
     await pool.close();
     clearInterval(tick);

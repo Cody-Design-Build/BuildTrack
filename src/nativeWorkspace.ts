@@ -29,6 +29,12 @@ export async function hostedRequest(path: ToolPath | ContextAction | 'auth/hando
     credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     signal: AbortSignal.timeout(path === 'auth/logout' ? 3000 : path === 'api/send' ? 100000 : path === 'api' ? 20000 : 65000),
   });
+  if (!response.ok && path === 'api/terminal' && response.headers.get('X-Employee')) {
+    const problem: unknown = await response.json().catch(() => null);
+    if (problem && typeof problem === 'object' && 'error' in problem && typeof problem.error === 'string') {
+      throw Error(problem.error);
+    }
+  }
   if (!response.ok) throw new WorkspaceError(response.status);
   return response;
 }
@@ -39,7 +45,7 @@ export async function closeNativeWorkspace() {
   if (data.session) await hostedRequest('auth/logout', data.session.user.id, {});
 }
 
-export type ToolPath = 'api/skills' | 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
+export type ToolPath = 'api/terminal' | 'api/skills' | 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
   | 'api/admin/catalog' | 'api/admin/reviews' | 'api/admin/drafts'
   | `api/admin/drafts/${string}`;
 export type ToolRequest = <T>(path:ToolPath, body?:object)=>Promise<T>;

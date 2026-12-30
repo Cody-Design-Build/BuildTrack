@@ -32,6 +32,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@sparticuz/chromium": "158.0.0",
     "@supabase/supabase-js": "^2.119.2",
+    "@xterm/xterm": "6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",

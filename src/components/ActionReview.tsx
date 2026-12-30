@@ -103,6 +103,7 @@ export function ActionReview({ action, request, owner }: { owner: string; action
   }, [action.id]);
   const navigate = useNavigate();
   const chat = useContext(PageChat);
+  const terminal = action.source === 'terminal';
   const page = action.source === 'page';
   const combined = action.source === 'buildtrack' && action.tool === 'rename_and_create_job';
   const jobId = action.source === 'buildtrack' && (combined || action.tool === 'update_job') &&
@@ -144,13 +145,13 @@ export function ActionReview({ action, request, owner }: { owner: string; action
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
-    <strong>{combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
+    <strong>{terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
-    {!combined && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
+    {!combined && !terminal && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
     {jobId && <p className="break-words">Existing job · <a href={jobHref(jobId)} target="_blank" rel="noopener noreferrer"
       className="font-medium text-primary underline underline-offset-2">{linkedName || jobId}</a></p>}
-    <p className="text-muted-foreground">{combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
+    <p className="text-muted-foreground">{terminal ? 'This command can read, change or delete any file in your private workspace. Its output goes to the AI model and may appear in chat history.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
       action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
       action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
     {!!action.changes?.length && <div className="max-h-60 overflow-auto">
@@ -159,9 +160,9 @@ export function ActionReview({ action, request, owner }: { owner: string; action
           <td>{change.label}</td><td>{change.before}</td><td>{change.after}</td>
         </tr>)}</tbody>
       </table></div>}
-    <div className={combined
+    {terminal ? <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{String(action.args.command)}</pre> : <div className={combined
       ? '[overflow-wrap:anywhere] [&_dl>div]:grid [&_dl>div]:grid-cols-[7rem_1fr] [&_dd]:min-w-0'
-      : 'max-h-64 overflow-auto [overflow-wrap:anywhere]'}><Fields value={reviewFields(action, needsTarget, jobId, linkedName)}/></div>
+      : 'max-h-64 overflow-auto [overflow-wrap:anywhere]'}><Fields value={reviewFields(action, needsTarget, jobId, linkedName)}/></div>}
     {unavailable && <p>This control changed. Decline and ask Agent to refresh the page controls.</p>}
     <details><summary className="cursor-pointer text-muted-foreground">Technical details</summary><pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(action.args, null, 2)}</pre></details>
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">

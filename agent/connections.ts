@@ -45,6 +45,7 @@ export async function workspaceAction(
   ask?: Ask,
   personal = true,
   permission: Permission = "ask",
+  terminal?: (command: string, conversation: string) => Promise<string>,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("Invalid request");
@@ -79,6 +80,23 @@ export async function workspaceAction(
     (source === "provider" || (source === "page" && tool !== "controls"))
   )
     return blocked;
+  if (source === "terminal") {
+    if (permission === "read-only") return blocked;
+    const { command } = args;
+    if (
+      !terminal || !ask || tool !== "run" ||
+      typeof command !== "string" || !command.trim() ||
+      Object.keys(args).length !== 1 ||
+      // Keep the reviewed text legible. Allow tabs and line feeds for scripts.
+      /[\p{C}\p{Zl}\p{Zp}]/u.test(command.replace(/[\t\n]/g, ""))
+    ) throw Error("Invalid or unavailable terminal command");
+    await credential(id);
+    const result = await ask(id, conversation, source, tool, { command });
+    if (result === reviewExpired) return expired;
+    if (result !== true) return '{"declined":true}';
+    await credential(id);
+    return JSON.stringify({ output: await terminal(command, conversation) });
+  }
   if (source === "page") {
     if (!ask || !["controls", "click", "fill", "settings"].includes(tool))
       throw Error();

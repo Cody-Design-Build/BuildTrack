@@ -103,7 +103,7 @@ After deploying, `curl https://<a preview deployment>/api/pdf?probe=1` should an
 How sign-in, invites and email fit together, and what to check when a code doesn't arrive, is in [Accounts, sign-in and email](accounts-and-email.md).
 
 
-For optional employee workspaces, see the [Agent service](../agent/README.md).
+For optional employee workspaces, see the [Agent service](../agent/README.md). For isolated script execution, follow the [employee terminal setup](../agent/README.md#employee-terminal).
 
 See [review links and optional SignuDoc setup](guide.md#review-links-and-signudoc-signatures) for packet sharing, server configuration and testing.
 

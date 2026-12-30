@@ -278,3 +278,63 @@ test("a saved label grant still requires the browser and revocation cancels pend
   assert.equal(reviews.answer("member", automatic.id, { controls: [] }), false);
   db.close();
 });
+
+test("terminal checks membership again after one-time review, even in automatic mode", async () => {
+  const db = new DatabaseSync(":memory:");
+  const reviews = approvals(db, "acme");
+  const command = "cat > report.py <<'PY'\nprint(42)\nPY\npython3 report.py";
+  const ran: string[] = [];
+  let active = true;
+  const execute = (
+    mode: "automatic" | "ask" | "read-only",
+    enabled = true,
+    script = command,
+  ) =>
+    workspaceAction(
+      "https://app.example.test",
+      "alice",
+      async () => {
+        if (!active) throw Error("revoked");
+        return { company: "acme", token: "sample" };
+      },
+      {
+        source: "terminal",
+        tool: "run",
+        conversation: "chat",
+        params: JSON.stringify({ command: script }),
+      },
+      reviews.ask,
+      false,
+      mode,
+      enabled
+        ? async (text) => {
+            ran.push(text);
+            return "42";
+          }
+        : undefined,
+    );
+
+  assert.match(await execute("read-only"), /readOnly/);
+  await assert.rejects(execute("automatic", false));
+  await assert.rejects(execute("ask", true, "echo test\u202e"));
+  assert.deepEqual(reviews.list("alice"), []);
+
+  for (const reply of [false, { approved: true }, true]) {
+    const result = execute("automatic");
+    await Promise.resolve();
+    const [card] = reviews.list("alice");
+    assert.deepEqual(card.args, { command });
+    assert.equal(card.rememberable, false);
+    assert.equal(reviews.answer("bob", card.id, true), false);
+    assert.equal(reviews.answer("alice", card.id, true, "always"), false);
+    assert.equal(reviews.answer("alice", card.id, reply), true);
+    assert.match(await result, reply === true ? /42/ : /declined/);
+  }
+  const revoked = execute("ask");
+  await Promise.resolve();
+  active = false;
+  reviews.answer("alice", reviews.list("alice")[0].id, true);
+  await assert.rejects(revoked, /revoked/);
+  assert.deepEqual(ran, [command]);
+  db.close();
+});
