@@ -24,6 +24,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Gmail setup](docs/gmail.md) walks through Google registration, the connector service and a read-only test.
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
+- [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
 - [Development](docs/development.md) describes the code and tests.
 
 Keep private data, secrets, uploaded files, pricing tables, company procedures and deployment configuration outside the source tree. Start with [.env.example](.env.example). Anything prefixed with VITE_ is visible to the browser. The repository contains no hosted account, production database, signing service or private procedure library.

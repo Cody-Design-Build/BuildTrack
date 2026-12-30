@@ -6,6 +6,10 @@ Keep actual names, account identifiers, local paths, pricing, attachments and ac
 
 The web app and Agent have separate dependency locks. CI builds and tests the software without deploying it. Deployment and rollback procedures belong to the installation operator.
 
+## Architecture review
+
+Use the [architecture guidelines](docs/architecture.md) when a change affects module boundaries, shared data, business operations, agents or views. Include answers to the relevant review questions in your change description.
+
 ## Document features as you build them
 
 Contributors and coding agents should update public docs in the same change as the feature. Start from a clean clone and assume the reader has no access to the original installation. Keep each procedure in one place and link to it.

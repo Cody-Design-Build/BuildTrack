@@ -1,5 +1,7 @@
 # Plugins
 
+See the [architecture guidelines](../../docs/architecture.md) for how source plugins can work together as a business module.
+
 Everything in BuildTrack is a plugin. The app itself (the "kernel") is only:
 
 - the record store, undo, saved files and backups (`src/store.tsx`, `src/files.ts`, `src/data.ts`)
