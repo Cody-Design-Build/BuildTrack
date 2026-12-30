@@ -15,6 +15,7 @@ export function source(root: string, relative: string, trim = true) {
   }
 }
 export function skillPath(id: string) {
+  if (id === "email-drafting") return "skills/humanizer/HOSTED.md";
   return (
     "skills/" +
     id +
@@ -33,6 +34,11 @@ const approved = [
     "sub-bid-tracker",
     "Sub Bid Tracker",
     "Review subcontractor quotes for one bid package and flag gaps in scope, price and validity.",
+  ],
+  [
+    "email-drafting",
+    "Email drafting",
+    "Draft or revise an email in chat for review, without sending it.",
   ],
   [
     "humanizer",

@@ -25,6 +25,16 @@ For publication from Settings, use a clean Git checkout with the files committed
 
 Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sqlite separately under BUILDTRACK_TEAM while the supervisor is stopped. The employee data backup excludes these root files. Restore them with the matching company, identities and private release before restarting. Losing settings restores the three legacy skills to optional and both hosted-only skills to off. Linux VPS installations use the same directory layout as a Mac mini with an absolute local path such as /Users/example/operations. The hosted worker sandbox requires Linux. Use a Linux VM on macOS. Mac mini deployment is untested.
 
+### Email drafting
+
+Install `skills/humanizer/HOSTED.md` with your email writing and review rules. For example, ask Agent to compose in chat, preserve names and amounts, and flag missing facts. This registers `email-drafting` separately from the optional Natural writing skill in `skills/humanizer/SKILL.md`. Add the entry below to the `workflows` array in `workflows/catalog.json`, include the new ID in the skill inventory if used, commit both files and restart the supervisor.
+
+```json
+{"id":"draft-email-in-chat","title":"Draft email in chat","skill":"email-drafting","prompt":"Draft an unsent email in chat. Ask for missing details."}
+```
+
+The skill starts off. Select **Only me · test** and try fictional details in Read only mode. Verify the proposed subject and body in chat. No Gmail account is required. If only Natural writing appears, check the hosted filename and active release. Use permission settings to block writes. Skill instructions alone cannot enforce a read-only session.
+
 ### Review bids
 
 Enable the Bids plugin for the company and verify the test member can read the job and package. Add this entry to the `workflows` array in the private checkout’s `workflows/catalog.json` (use `{"version":1,"workflows":[]}` for a new catalog). Commit it with the hosted procedure before restarting the supervisor.

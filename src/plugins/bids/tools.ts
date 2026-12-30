@@ -4,7 +4,7 @@ import { checkCostCode, checkParty, find, findJob, names, refuseIf, toolsFor, us
 import { round2, uid, todayYmd } from '../../model';
 import base from './base';
 import {
-  editPackage, isPackageOpen, awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
+  bidStatusLabel, editPackage, isPackageOpen, awardBid, createPackage, declineBid, importItems, inviteVendors, markSent, packageBids, packageLabel, packageSummary, recordBid,
   whyNotAward, whyNotDecline, whyNotInvite, whyNotMarkSent, whyNotRecordBid,
 } from './bids';
 import type { BidsDb as Db } from './types';
@@ -16,7 +16,7 @@ const pkgSummary = (db: Db, id: string) => {
   const n = names(db);
   return {
     id, label: packageLabel(p), title: p.title, status: p.status, job: n.job(p.jobId), costCode: n.code(p.costCodeId), due: p.due, items: p.items,
-    bids: packageBids(db, id).map((b) => ({ id: b.id, vendor: n.party(b.vendorId), status: b.status, sent: b.invited, amount: b.amount })),
+    bids: packageBids(db, id).map((b) => ({ id: b.id, vendor: n.party(b.vendorId), status: bidStatusLabel(b), sent: b.invited, amount: b.amount })),
   };
 };
 const bidOf = (db: Db, bidId: string) => find(db.bids, bidId, 'bid', 'bid_comparison or list_records with collection "bids" lists them.');
@@ -77,7 +77,7 @@ export default {
           bids: s.bids.map((b) => {
             const standing = db.accounts.find((a) => a.id === b.vendorId)?.vendorStanding;
             return {
-              id: b.id, vendor: n.party(b.vendorId), ...(standing ? { vendorStanding: standing } : {}), status: b.status, amount: b.amount, vsBudget: s.budget ? round2(b.amount - s.budget) : null,
+              id: b.id, vendor: n.party(b.vendorId), ...(standing ? { vendorStanding: standing } : {}), status: bidStatusLabel(b), sent: b.invited, amount: b.amount, vsBudget: s.budget ? round2(b.amount - s.budget) : null,
               received: b.received, validUntil: b.validUntil, expired: !!b.validUntil && b.validUntil < today,
               inclusions: b.inclusions, exclusions: b.exclusions, notes: b.notes,
             };

@@ -39,9 +39,13 @@ Create a personal skill with a short lowercase ID such as `weekly-summary` and p
 
 Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” Review the proposal in Skills, edit it and save it to apply. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
 
+### Drafting an email in chat
+
+With [Email drafting installed](../agent/README.md#email-drafting), open Agent → Workflows → **Draft email in chat**. Give the recipient, purpose, facts and requested action. Check the proposed subject, wording and any missing details. Drafting in chat requires no mailbox connection. Saving a mailbox draft and sending a message are separate actions.
+
 ### Reviewing subcontractor bids
 
-With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), open Agent → Workflows → **Review bids**. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. Confirm missing details with the vendor before making an award.
+With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), open Agent → Workflows → **Review bids**. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
 
 ## Using Agent inside BuildTrack
 

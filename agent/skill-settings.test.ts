@@ -204,3 +204,42 @@ test("Review bids requires hosted Sub Bid Tracker and follows its own audience",
   assert.equal(store.view("other", true).workflows.length, 0);
   assert.equal(store.view("member", false).instructions.has(id), false);
 });
+
+test("hosted email drafting stays separate from optional desktop writing", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "email-"));
+  const dir = join(root, "skills", "humanizer");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "SKILL.md"), "Legacy writing");
+  assert.deepEqual(
+    loadCatalog(root).skills.map((s) => s.id),
+    ["humanizer"],
+  );
+  writeFileSync(join(dir, "HOSTED.md"), "Draft in chat");
+  const catalog = loadCatalog(root);
+  const store = skillSettings(root, "example", () => catalog);
+  t.after(() => {
+    store.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const id = "email-drafting";
+  assert.equal(
+    store.list("admin", true).company.find((s) => s.id === id)?.audience,
+    "off",
+  );
+  assert.equal(
+    store.save("admin", true, {
+      kind: "company",
+      id,
+      revision: 0,
+      audience: "tester",
+    }),
+    200,
+  );
+  assert.equal(store.view("admin", true).instructions.get(id), "Draft in chat");
+  assert.deepEqual(store.view("admin", true).externalRequired, []);
+  assert.equal(store.view("member", false).instructions.has(id), false);
+  assert.equal(
+    store.view("member", false).instructions.get("humanizer"),
+    "Legacy writing",
+  );
+});

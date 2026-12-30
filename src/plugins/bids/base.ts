@@ -1,5 +1,5 @@
 import { definePluginBase } from '../sdk';
-import { bidCostEntries, dropUnawardedBills, packageLabel, PACKAGE_STATUS_COLOR, sendToVendorsOn, vendorsToSend, whyNotSendToVendors, whyNotUndoAward } from './bids';
+import { bidStatusLabel, bidCostEntries, dropUnawardedBills, packageLabel, PACKAGE_STATUS_COLOR, sendToVendorsOn, vendorsToSend, whyNotSendToVendors, whyNotUndoAward } from './bids';
 import { bidPackageDocument } from './document';
 import { sampleBids } from './sample';
 import type { Bid, BidPackage, BidsDb } from './types';
@@ -34,7 +34,9 @@ export default definePluginBase<BidsDb>({
   describe: (e, db) => {
     if (e.collection !== 'bids' || e.op !== 'insert') return undefined;
     const b = e.after as Bid;
-    return `Invited ${partyName(db, b.vendorId) || 'a vendor'} to bid on ${db.bidPackages.find((p) => p.id === b.packageId)?.title ?? 'a bid package'}`;
+    const vendor = partyName(db, b.vendorId) || 'a vendor';
+    const title = db.bidPackages.find((p) => p.id === b.packageId)?.title ?? 'a bid package';
+    return bidStatusLabel(b) === 'Not sent' ? `Added ${vendor} to ${title} (not sent)` : `Invited ${vendor} to bid on ${title}`;
   },
   whyNotUndo: whyNotUndoAward,
   afterUndo: dropUnawardedBills,
@@ -59,7 +61,7 @@ export default definePluginBase<BidsDb>({
               vendorId: b.vendorId,
               vendorName: partyName(db, b.vendorId) || 'Unknown vendor',
               ...(acct?.vendorStanding ? { vendorStanding: acct.vendorStanding } : {}),
-              status: b.status,
+              status: bidStatusLabel(b),
               ...(b.invited ? { invited: b.invited } : {}),
               ...(b.received ? { received: b.received } : {}),
               amount: b.amount,

@@ -479,7 +479,14 @@ check(
   check((await call(c, 'update_invoice', { invoiceId: inv.data.id, title: 'Late' })).error.includes('locked'), 'locked invoice');
   const invited = await call(c, 'invite_vendors', { packageId: pkg.data.id, vendorIds: [acct.data.id] });
   check(invited.data?.bids.length === 1, 'invite_vendors adds the sub');
+  const compare = () => call(c, 'bid_comparison', { packageId: pkg.data.id });
+  const unsent = (await compare()).data.bids[0];
+  check(invited.data.bids[0].status === 'Not sent' && unsent.status === 'Not sent' && !unsent.sent, 'A vendor on the list has not yet been sent a request');
+  const briefBefore = await call(c, 'brief', { about: { collection: 'jobs', id: job.id } });
+  check(briefBefore.data.bidPackages.find((p: {id: string}) => p.id === pkg.data.id)?.bids[0].status === 'Not sent', 'Job brief distinguishes unsent invitations');
   check((await call(c, 'mark_bids_sent', { packageId: pkg.data.id })).data?.status === 'Out for bid', 'mark_bids_sent puts the package out for bid');
+  const sentBid = (await compare()).data.bids[0];
+  check(sentBid.status === 'Invited' && !!sentBid.sent, 'Sent invitations retain their status and date');
   const bidId = invited.data.bids[0].id;
   check((await call(c, 'record_bid', { bidId, amount: 1800, exclusions: 'Hardware' })).data?.bids[0].amount === 1800, 'record_bid enters the price');
   const award = await call(c, 'award_bid', { bidId, confirmed: true });
