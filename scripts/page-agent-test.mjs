@@ -22,6 +22,7 @@ try {
   assert.equal(await color(left),await color(right));
   assert.equal((await left.boundingBox()).x,1400-(await right.boundingBox()).x-(await right.boundingBox()).width);
   assert.equal(await panel.evaluate(el=>el.getBoundingClientRect().top+parseFloat(getComputedStyle(el,'::before').top)),0);
+  assert.ok(await panel.evaluate(el=>getComputedStyle(el,'::before').borderLeftColor===getComputedStyle(el).borderLeftColor));
   const checkPicker = async () => {
     const trigger = panel.getByTitle('Switch sessions');
     await trigger.click();
