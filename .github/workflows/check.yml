@@ -12,7 +12,27 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node --test scripts/ci-plan.test.mjs
+      - id: select
+        run: node scripts/ci-plan.mjs
+        env:
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+
   connectors:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'connectors')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,9 +42,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: connectors/requirements.txt
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest
   app:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'app')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +57,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check
+      # The agent-tests job builds and exercises the API bundles and CLI.
+      - run: npm run check:web
       - run: node scripts/skill-settings-test.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
@@ -63,6 +88,8 @@ jobs:
           CHROMIUM_PATH: /usr/bin/google-chrome
 
   agent-tests:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'agent-tests')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,8 +104,12 @@ jobs:
       - run: node scripts/build-agent.mjs
       # The agent server: a real MCP client runs every tool on the sample data.
       - run: npm run test:agent
+        env:
+          BUILDTRACK_API_BUILT: '1'
 
   documents:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.suites), 'documents')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,18 +133,16 @@ jobs:
           path: node_modules/.cache/documents-parity/diffs
           if-no-files-found: ignore
 
-  # Keep the branch rules' required check. A skipped dependency must never
-  # turn into a successful skipped gate.
+  # A skipped suite counts only when the plan explicitly omitted it.
   build:
-    needs: [app, agent-tests, documents]
+    needs: [plan, app, agent-tests, documents, connectors]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every suite to pass
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require every selected suite to pass
+        run: node scripts/ci-plan.mjs gate
         env:
-          APP: ${{ needs.app.result }}
-          AGENT: ${{ needs.agent-tests.result }}
-          DOCUMENTS: ${{ needs.documents.result }}
-        run: |
-          echo "app=$APP agent-tests=$AGENT documents=$DOCUMENTS"
-          test "$APP" = success && test "$AGENT" = success && test "$DOCUMENTS" = success
+          RESULTS: ${{ toJSON(needs) }}

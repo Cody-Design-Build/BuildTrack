@@ -938,7 +938,7 @@ check(ownOrigin({ APP_URL: 'javascript:alert(1)' }) === undefined && ownOrigin({
 }
 
 // ---- /mcp's bundle holds no browser ----
-execFileSync(process.execPath, ['scripts/build-agent.mjs'], { stdio: 'ignore' });
+if (process.env.BUILDTRACK_API_BUILT !== '1') execFileSync(process.execPath, ['scripts/build-agent.mjs'], { stdio: 'ignore' });
 const agentBundle = fs.readFileSync('api/_agent.mjs', 'utf8');
 const pdfBundle = fs.readFileSync('api/_pdf.mjs', 'utf8');
 check(!/puppeteer|chromium|pdf-lib/i.test(agentBundle) && /puppeteer-core/.test(pdfBundle) && /@cantoo\/pdf-lib/.test(pdfBundle), `api/_agent.mjs (${agentBundle.length.toLocaleString()} bytes) contains neither puppeteer, chromium nor pdf-lib; api/_pdf.mjs does`);
