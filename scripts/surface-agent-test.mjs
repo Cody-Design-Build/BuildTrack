@@ -64,6 +64,45 @@ try {
   await p.getByRole("heading", { name: "Weekly review" }).waitFor();
   await p.getByLabel("Switch apps").first().click();
   await p.getByText("Planning", { exact: true }).last().waitFor();
+  // Start a fresh review outside the editor, with the same store and registry as the app.
+  await p.goto(new URL('/', p.url()).href);
+  await p.getByLabel('Open Agent', { exact: true }).waitFor();
+  await p.evaluate(async () => {
+    const { ActionReview, el, createRoot, MemoryRouter, StoreProvider } = await import('/scripts/settings-review-fixture.ts');
+    const host = document.body.appendChild(document.createElement('div'));
+    host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:380px;z-index:100;background:white';
+    const root = createRoot(host);
+    window.review = (tool, args) => {
+      const action = {id:crypto.randomUUID(),source:'page',tool,args,conversation:'demo',expires:Date.now()+60000};
+      root.render(el(MemoryRouter, {}, el(StoreProvider, {}, el(ActionReview, {key:action.id,owner:'demo',action,
+        request: async (_, body) => {window.reply = body.reply;} }))));
+    };
+  });
+  const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
+  const definition = JSON.parse(source);
+  await review('sidebar_create', { definition });
+  await p.getByText('Morning dashboard', { exact: true }).waitFor();
+  await p.getByText('Decline', { exact: true }).click();
+  await p.getByText('Declined', { exact: true }).waitFor();
+  const list = async () => {
+    await review('sidebar_list', {});
+    await p.getByText('Share once').click();
+    await p.getByText('Approved', { exact: true }).waitFor();
+    return p.evaluate(() => window.reply.sidebars);
+  };
+  assert.equal((await list()).length, 1);
+  await review('sidebar_create', { definition });
+  await p.getByText('Approve and save').click();
+  await p.getByText('Approved', { exact: true }).waitFor();
+  const saved = (await list()).find(s => s.name === definition.name);
+  assert.ok(saved);
+  await review('sidebar_update', { ...saved, definition: { ...definition, name: 'Changed' } });
+  await p.getByText('Approve and save').click();
+  await p.getByText('Approved', { exact: true }).waitFor();
+  await review('sidebar_undo', saved);
+  await p.getByText(/Sidebar missing or changed/).waitFor();
+  assert.equal((await list()).find(s => s.id === saved.id).name, 'Changed');
+  console.log('PASS sidebar preview, decline, create, list, update and stale undo outside editor');
   console.log('PASS Surface editor context, reviewed fill, stale edit rejection and member save');
 } finally {
   await browser.close();

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sidebarProposal } from '../src/sidebarProposal';
 import { parseSurface, readLibrary, revise, type Surface } from '../src/surface';
 
 const id = crypto.randomUUID();
@@ -22,3 +23,20 @@ const restored = revise(readLibrary(JSON.stringify(items)), id, items[0].version
 assert.equal(restored[0].versions[0].name, '11');
 assert.equal(restored[0].versions[1].name, '12');
 console.log('PASS Surface definitions, storage and rollback');
+
+const legacy = [{ id, versions: [value] }];
+const target = { id, revision: id };
+const update = sidebarProposal(legacy, 'sidebar_update', { ...target, definition: { ...value, name: 'New' } });
+assert.equal(update.saveId, id);
+assert.ok(update.preview);
+const changed = revise(legacy, id, update.preview);
+assert.throws(() => sidebarProposal(changed, 'sidebar_update', { ...target, definition: value }));
+assert.throws(() => sidebarProposal(legacy, 'sidebar_undo', target));
+assert.throws(() => sidebarProposal(legacy, 'sidebar_create', { definition: {} }));
+const latest = { id, revision: changed[0].revision };
+assert.deepEqual(sidebarProposal(changed, 'sidebar_undo', latest).preview, value);
+const copy = sidebarProposal(changed, 'sidebar_duplicate', { ...latest, name: 'Copy' });
+assert.notEqual(copy.saveId, id);
+assert.equal(copy.preview?.name, 'Copy');
+assert.deepEqual(sidebarProposal(changed, 'sidebar_read', { id }).reply, { ...latest, definition: update.preview });
+assert.deepEqual(sidebarProposal(changed, 'sidebar_list', {}).reply, { sidebars: [{ ...latest, name: 'New', canUndo: true }] });

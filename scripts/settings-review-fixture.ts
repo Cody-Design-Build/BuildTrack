@@ -3,3 +3,4 @@ export { createElement as el } from 'react';
 export { createRoot } from 'react-dom/client';
 export { MemoryRouter } from 'react-router-dom';
 export { ActionReview } from '../src/components/ActionReview';
+export { StoreProvider } from '../src/store';

@@ -320,6 +320,7 @@ export interface Plugin<D extends Db = Db> {
   collectionNotes?: { key: Exclude<keyof D, keyof Db> & string; label: string; one?: string; what: string; after?: keyof D & string }[];
 
   nav?: PluginNavItem[];
+  surfacePage?: ComponentType<{ page: import("../surface").SurfacePage }>;
   explorerCell?: ComponentType<{ collection: string; id: string; field: string; children: ReactNode }>;
   routes?: PluginRoute[];
   resetPreview?: () => void;
