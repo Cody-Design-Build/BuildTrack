@@ -263,10 +263,24 @@ function inventory(root: string, bodies: Map<string, string>) {
   for (const id of dependencies.keys()) resolve(id);
   return { order: ordered, references };
 }
+const jobWorkflow = {
+  id: "create-new-job",
+  title: 'Create a New Job',
+  description: 'Check for duplicates, link the customer and record the scope of work.',
+  steps: [
+    'Ask for missing details before creating anything. Gather the customer name, any co-owners, contact details if available, full site address and a short description of the work.',
+    'Search existing contacts and jobs by name and address. Resolve possible duplicates with me. Reuse verified contacts and stop if the job already exists.',
+    'Suggest a job name and status (Lead if undecided). Include known dates and the next step if provided. Show the full summary and wait for my confirmation before saving.',
+    'Create the job with all confirmed owners linked. Log the agreed scope on the job and update its About summary from the log.',
+    'Read back the job, owners, address and scope. Give me the job link and list anything unfinished. If a step fails, check what was saved before retrying. Do not send messages.',
+  ],
+};
+
 export function loadCatalog(
   root = process.env.BUILDTRACK_OPERATIONS ?? "",
   changes: ReadonlyMap<string, string | null> = new Map(),
   additions: Workflow[] = [],
+  hosted = false,
 ) {
   const bodies = new Map<string, string>();
   const policy = ["_shared/business-safety.md", "_shared/privacy-boundaries.md"]
@@ -286,6 +300,12 @@ export function loadCatalog(
     invalid = true;
   }
   const reviewed: (readonly [string, string, string])[] = [...approved];
+  if (hosted && !invalid) {
+    const {id, title, description, steps} = jobWorkflow;
+    reviewed.push([id, title, description]);
+    order.set(id, [id]);
+    bodies.set(id, steps.map((step, i) => `${i+1}. ${step}`).join("\n"));
+  }
   for (const [id, value] of changes) {
     if (!order.has(id)) {
       // Admin-authored text may introduce a new name, never reactivate installed files.
@@ -331,6 +351,7 @@ export function loadCatalog(
       id,
       title,
       description,
+      ...(hosted && id === jobWorkflow.id ? { workflow: true } : {}),
       references: [...references.keys()]
         .filter((key) => key.startsWith(id + "/"))
         .map((key) => key.slice(id.length + 1)),

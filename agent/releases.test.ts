@@ -59,7 +59,7 @@ test("company release survives reopening and rejects stale writers and installed
     "Draft only",
   );
   fresh.commit(fresh.info().head, actor, "disable", "change-orders");
-  assert.equal(open().snapshot().skills.length, 0);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job"]);
   fresh.commit(fresh.info().head, actor, "restore", base);
-  assert.equal(open().snapshot().skills.length, 0);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job"]);
 });

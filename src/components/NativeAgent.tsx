@@ -5,7 +5,7 @@ import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
-import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
+import { AgentWorkflows, type Library, type SkillOption } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
@@ -65,7 +65,6 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const [selected, select] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [choices,setChoices]=useState<Record<string,string>>({});
-  const [run,setRun]=useState<{workflow:string;revision?:number;submission:string}>();
   const skill=choices[selected??'new']||'';
   function choose(value:string){setChoices(old=>({...old,[selected??'new']:value}))}
   const [uploads, setUploads] = useState<Record<string, Upload[]>>({});
@@ -128,7 +127,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     void context('api/update',{id:current.id,unread:false}).catch(()=>{});
   },[active,current]);
   const draft = drafts[selected ?? 'new'] ?? '';
-  function edit(value: string) { if(!selected&&!value.trim())setRun(undefined);setDrafts(old => ({ ...old, [selected ?? 'new']: value })); }
+  function edit(value: string) { setDrafts(old => ({ ...old, [selected ?? 'new']: value })); }
   useEffect(() => {
     if (!account) {
       if (hostedAgent) { setSnapshot(undefined); setReconnecting(false); }
@@ -210,14 +209,17 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       if (!mounted.current) return;
       const result = await request('api/send', account, {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
-        skill:skill||undefined,...(!selected?run:{}),
+        skill:skill||undefined,
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),
         ...(!selected && instructions ? {instructions} : {}),
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);
       attach([]);
-      if(!selected) choose('');
+      if (!selected) {
+        const workflow = snapshot.skills?.some(item => item.id === skill && item.workflow);
+        setChoices(old => ({ ...old, new: '', ...(workflow ? { [result.id]: skill } : {}) }));
+      }
       if (!selected) {setLinks([]);setInstructions('');}
       edit('');
       if (!selected) started?.(result.id);
@@ -265,12 +267,12 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     if(res.headers.get('X-Employee')!==account.username)throw Error('Account changed.');
     return res.json();
   };
-  function start(item:Recipe,text:string){
-    const next=[drafts.new,text].filter(Boolean).join('\n\n');
-    if(run && drafts.new?.trim() && !confirm('Keep the current text and switch workflow tracking to this workflow?'))return;
+  function start(item: SkillOption){
+    const prompt = `Start the “${item.title}” workflow. Ask me for any missing details.`;
+    const existing = drafts.new ?? '';
+    const next = existing.includes(prompt) ? existing : [existing,prompt].filter(Boolean).join('\n\n');
     if(next.length>32000){setError('Shorten the new session draft first.');return}
-    setRun(item.id?{workflow:item.id,revision:item.revision??item.companyRevision,submission:crypto.randomUUID()}:undefined);
-    setChoices(old=>({...old,new:item.skill||''}));
+    setChoices(old=>({...old,new:item.id}));
     setDrafts(old=>({...old,new:next}));
     select(null);
   }
@@ -643,10 +645,6 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight < 32;
         }}>
       <div className={'flex min-h-full flex-col gap-[var(--section-gap)] '+(compact?'':'mx-auto max-w-[calc(48rem-1.5rem)] py-[var(--pad-card)]')}>
-      {ready && !w.selected && !w.draft && !!w.snapshot?.personal?.some(item=>item.favorite&&!item.inputs?.length) && <div className="flex flex-wrap gap-2">
-        {w.snapshot?.personal?.filter(item=>item.favorite&&!item.inputs?.length&&(!item.skill||w.snapshot?.skills?.some(s=>s.id===item.skill))).map(item=>
-          <button className="btn" key={item.id} disabled={w.busy} onClick={()=>w.start(item,[item.prompt,item.review&&'Review: '+item.review,item.completion&&'Done when: '+item.completion].filter(Boolean).join('\n'))}>{item.title}</button>)}
-      </div>}
       <div className="flex flex-1 flex-col gap-[var(--section-gap)]">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
         {messages}
@@ -690,9 +688,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(!settingsOpen);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentTerminal key={account.key + ':' + w.snapshot.workspaceId} request={w.tool}/>}
-        {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} library={w.snapshot} request={w.tool}
-          busy={w.busy} current={w.current} sessions={w.sessions} refresh={w.retry} select={w.select} start={w.start}
-          propose={()=>w.edit([w.draft,'Use create_workflow to propose reusable steps from this conversation. Replace private details with input labels. Exclude names, IDs, credentials and attachments. Stop at a private proposal.'].filter(Boolean).join('\n\n'))}/>}
+        {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} busy={w.busy} skills={w.snapshot.skills} start={w.start}/>}
         {!!w.files.length && <button type="button" className="text-xs text-muted-foreground underline" onClick={revealAttachments}>{w.files.length} file{w.files.length===1?'':'s'} attached</button>}
         <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-[var(--control-h-sm)] place-items-center rounded-md bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
       </form>

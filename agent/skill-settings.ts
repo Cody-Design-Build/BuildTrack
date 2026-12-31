@@ -51,7 +51,7 @@ export function skillSettings(
   function rule(id: string): Rule {
     return (
       rules.get(id) ?? {
-        audience: ["humanizer", "company-help", "estimating"].includes(id)
+        audience: source().skills.some(s => s.id === id && s.workflow) || ["humanizer", "company-help", "estimating"].includes(id)
           ? "optional"
           : "off",
         tester: "",
@@ -87,7 +87,7 @@ export function skillSettings(
       [...base.references].filter(([key]) => permitted(key.split("/")[0])),
     );
     const required = skills
-      .filter((s) => rule(s.id).audience !== "optional")
+      .filter((s) => !s.workflow && rule(s.id).audience !== "optional")
       .map((s) => s.id);
     for (const item of read<Personal>(user).values()) {
       if (!item.enabled) continue;

@@ -65,7 +65,7 @@ try {
     }
     if (url === gateway+'api/skills') {
       if (!ready) beforeLogin++;
-      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:false,company:[],personal:[]}});
+      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:false,company:[{id:'create-new-job',title:'Create a New Job',workflow:true,markdown:'Check site address'},{id:'notes',title:'Notes guidance'}],personal:[]}});
     }
     return route.abort();
   });
@@ -79,6 +79,13 @@ try {
   assert.equal(beforeLogin,0,'Skills must wait for the workspace sign-in');
   assert.equal(handoffs,1);
   await direct.getByText('Personal skills',{exact:true}).waitFor({timeout:3000});
+  await direct.getByRole('group',{name:'Filter skills'}).getByText('Workflows').click();
+  await direct.locator('summary').filter({hasText:'Create a New Job'}).click();
+  await direct.getByText('Check site address').waitFor();
+  assert.equal(await direct.getByText('Notes guidance').count(),0);
+  await direct.getByText('Knowledge',{exact:true}).click();
+  await direct.getByText('Notes guidance').waitFor();
+  assert.equal(await direct.locator('summary').filter({hasText:'Create a New Job'}).count(),0);
   mismatch = true;
   await openSkills();
   await direct.getByText(/Skills unavailable/).waitFor({timeout:3000});
@@ -184,11 +191,6 @@ try {
     }
     if(path==='api/reviews'||path==='api/copies')return reply([]);
     if(path==='api/admin/catalog')return reply({revision:'sample',release:{enabled:false,head:'v1',history:[]},drafts:[],skills:[],reviews:[],workflows:[]});
-    if(path==='api/workflows'){
-      assert.equal(req.postDataJSON().title,'Personal example');
-      assert.equal(req.headers()['x-workspace'],'private');
-      return reply({});
-    }
     if(path==='api/dropbox'){assert.deepEqual(req.postDataJSON(),{parts:[]});return reply([]);}
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
@@ -227,7 +229,7 @@ try {
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
-      return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
+      return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
         {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
@@ -236,9 +238,9 @@ try {
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
       assert.equal(data.surfaceEnabled,undefined);
-      assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
-      assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
-      assert.ok(data.submission);sent=true;return reply({id:'chat'});}
+      assert.equal(data.text,draft);
+      assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,undefined);assert.equal(data.skill,'create-new-job');
+      sent=true;return reply({id:'chat'});}
     if(path==='api/stop'){stopped=true;return reply({});}
     throw Error(path);
   });
@@ -247,7 +249,7 @@ try {
   await page.getByText('Connect my Codex account').click();
   await page.getByText('TEST-ONLY').waitFor();
   const button=name=>page.getByRole('button',{name,exact:true});
-  await page.getByLabel('Message',{exact:true}).fill('Add Avery Reed as an employee');
+  await page.getByLabel('Message',{exact:true}).fill('Maple remodel');
   await button('Terminal and private files').click();
   await button('New folder').click();
   await page.getByLabel('Folder name').fill('Scripts');
@@ -290,9 +292,9 @@ try {
   assert.equal(sent,false);
   await button('Workflows').click();
   assert.equal(sent,false);
-  await button('Manage skills').click();
-  await page.getByText('Company catalog · sample').waitFor();
-  await button('Back').click();
+  await button('Create a New Job').waitFor();
+  assert.equal(await button('BuildTrack Operations').count(),0);
+  assert.equal(await page.getByText('Example starter',{exact:false}).count(),0);
   await button('Close').click();
   await button('Show sidebar').click();
   await button('Terminal and private files').click();
@@ -302,21 +304,13 @@ try {
   assert.equal(await context.count(),0);
   assert.equal(await button('Workflows').count(),1);
   await button('Workflows').click();
-  await button('Manage skills').click();
-  await page.getByText('Company catalog · sample').waitFor();
-  await button('Back').click();
-  await button('New workflow').click();
-  await page.getByLabel('title',{exact:true}).fill('Personal example');
-  await page.getByLabel('prompt',{exact:true}).fill('Private example');
-  await button('Save privately').click();
-  await page.getByText('Saved privately.').waitFor();
-  await button('Start').click();
-  await page.getByLabel('Trade').fill('Framing');
-  await button('Insert into new session').click();
+  await button('Create a New Job').click();
   assert.equal(sent,false);
-  assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
+  const draft = await page.getByLabel('Message',{exact:true}).inputValue();
+  assert.match(draft,/Maple remodel/);
+  assert.match(draft,/Create a New Job/);
   assert.equal(await context.count(),0);
-  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'create-new-job');
   const permissions=page.getByLabel('Permissions',{exact:true});
   assert.equal(await permissions.inputValue(),'automatic');
   await permissions.selectOption('read-only');
@@ -324,6 +318,7 @@ try {
   await permissions.selectOption('automatic');
   await button('Send').click();
   await page.getByText('Test reply').waitFor();
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'create-new-job');
   await page.getByRole('heading',{name:'Scope'}).waitFor();
   assert.equal(await page.locator('li strong').textContent(),'Copper');
   assert.equal(await page.getByRole('link',{name:'Details'}).getAttribute('href'),'/jobs');
