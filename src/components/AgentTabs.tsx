@@ -2,18 +2,18 @@ import { useLayoutEffect, useState } from 'react';
 import { z } from 'zod';
 import {
   Bookmark,
-  Check,
   Plus,
   Sparkles,
   X,
   Folder,
-  Briefcase,
-  Users,
-  ListChecks,
-  Package,
   CalendarDays,
   Clock,
+  Settings,
+  Settings2,
+  ArrowUpRight,
+  PanelsTopLeft,
 } from 'lucide-react';
+import { useVisibleSidebarItems } from './useSidebarNav';
 import { agentViewSchema, type AgentView } from '../agent-view';
 import { useSurfaces } from '../useSurfaces';
 import { usePlugins } from '../plugins/registry';
@@ -34,14 +34,10 @@ const session = z.object({
 });
 const saved = z.array(agentViewSchema);
 const empty = { active: '', tabs: [] };
-const presets: AgentView[] = [
-  { title: 'Jobs', source: 'jobs' },
-  { title: 'Tasks', source: 'tasks' },
-  { title: 'Contacts', source: 'contacts' },
-  { title: 'Procurement', source: 'procurement' },
-  { title: 'Overdue tasks', source: 'tasks', due: 'overdue', groupBy: 'job' },
-  { title: 'Next two weeks', source: 'tasks', due: 'lookahead', groupBy: 'job' },
-];
+const shortcuts = [
+  { icon: Clock, view: { title: 'Overdue tasks', source: 'tasks', due: 'overdue', groupBy: 'job' } },
+  { icon: CalendarDays, view: { title: 'Next two weeks', source: 'tasks', due: 'lookahead', groupBy: 'job' } },
+] satisfies { icon: typeof Clock; view: AgentView }[];
 
 // Persist definitions and references only. A key change must never write the old session into the new one.
 function useLocal<T>(key: string, schema: z.ZodType<T>, fallback: T) {
@@ -90,10 +86,13 @@ export function useAgentTabs(owner: string, conversation: string | null) {
     const id = crypto.randomUUID();
     local.store({ active: id, tabs: [...tabs, { id, content: value }] });
   }
-  function close() {
-    const index = tabs.findIndex((t) => t.id === active);
-    const rest = tabs.filter((t) => t.id !== active);
-    local.store({ active: rest[index]?.id ?? rest[rest.length - 1]?.id ?? empty.active, tabs: rest });
+  function close(id: string) {
+    const index = tabs.findIndex((t) => t.id === id);
+    const rest = tabs.filter((t) => t.id !== id);
+    local.store({
+      active: id !== active ? active : (rest[index]?.id ?? rest[rest.length - 1]?.id ?? empty.active),
+      tabs: rest,
+    });
   }
   function started(id: string) {
     if (!owner || conversation) return;
@@ -150,68 +149,98 @@ export function AgentTabLabels({ workspace }: { workspace: Workspace }) {
           : (dashboards.find((d) => d.library === content.library && d.page.id === content.page)?.page.title ??
             'Unavailable');
     return (
-      <TabsTrigger key={id} value={id} title={title}>
-        <span className="max-w-40 truncate">{title}</span>
-      </TabsTrigger>
+      <div
+        key={id}
+        className={
+          'flex h-full shrink-0 items-center border-b-2 px-1 ' +
+          (workspace.active === id ? 'border-primary bg-muted' : 'border-transparent hover:bg-muted/60')
+        }
+      >
+        <TabsTrigger
+          value={id}
+          title={title}
+          className="h-8 rounded-sm after:hidden"
+          onKeyDown={(e) => {
+            if (e.key === 'Delete') {
+              e.preventDefault();
+              workspace.close(id);
+            }
+          }}
+        >
+          <span className="max-w-36 truncate">{title}</span>
+        </TabsTrigger>
+        <button
+          aria-label={'Close ' + title}
+          title={'Close ' + title}
+          onClick={() => workspace.close(id)}
+          className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
     );
   });
 }
 
-export function OpenAgentTab({
-  workspace,
-  ask,
-  inline = false,
-}: {
-  workspace: Workspace;
-  ask: () => void;
-  inline?: boolean;
-}) {
-  const dashboards = useDashboards();
-  const [visible, setVisible] = useState(false);
-  const button = 'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted';
+type LauncherProps = { workspace: Workspace; ask: () => void; settings: () => void };
+
+function ViewMenu({ workspace, ask, settings, done }: LauncherProps & { done: () => void }) {
+  const items = useVisibleSidebarItems();
+  const { items: surfaces } = useSurfaces();
+  const button =
+    'flex w-full items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0';
+  const heading = 'mt-3 border-t px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground';
   function choose(value: Content) {
     workspace.open(value);
-    setVisible(false);
+    done();
   }
-  const choices = (
+  // Prefer an in-pane reader when the active module has a supported data source.
+  function destination(to: string, title: string, Icon: typeof Folder, key: string) {
+    const parsed = agentViewSchema.safeParse({ source: to.slice(1), title });
+    if (parsed.success)
+      return (
+        <button key={key} className={button} onClick={() => choose({ kind: 'data', view: parsed.data })}>
+          <Icon />
+          {title}
+        </button>
+      );
+    return (
+      <a key={key} className={button} href={to} target="_blank" rel="noopener" onClick={done}>
+        <Icon />
+        {title}
+        <ArrowUpRight className="ml-auto text-muted-foreground" />
+      </a>
+    );
+  }
+  return (
     <>
+      <h2 className="px-2 pb-2 font-medium">What would you like to open?</h2>
       <button
         className={button}
         onClick={() => {
-          setVisible(false);
+          done();
           ask();
         }}
       >
-        <Sparkles className="size-4" />
+        <Sparkles />
         Create a view with Agent
       </button>
       <button className={button} onClick={() => choose({ kind: 'files' })}>
-        <Folder className="size-4" />
+        <Folder />
         Files
       </button>
-      {presets.map((view) => {
-        const Icon =
-          view.source === 'tasks'
-            ? view.due === 'overdue'
-              ? Clock
-              : view.due
-                ? CalendarDays
-                : ListChecks
-            : view.source === 'jobs'
-              ? Briefcase
-              : view.source === 'contacts'
-                ? Users
-                : Package;
-        return (
-          <button key={view.title} className={button} onClick={() => choose({ kind: 'data', view })}>
-            <Icon className="size-4" />
-            {view.title}
-          </button>
-        );
-      })}
-      {!!workspace.library.value.length && (
-        <h3 className="border-t p-2 text-xs text-muted-foreground">Saved in Agent</h3>
-      )}
+      <button
+        className={button}
+        onClick={() => {
+          done();
+          settings();
+        }}
+      >
+        <Settings2 />
+        Session settings
+      </button>
+      {destination('/settings', 'Settings', Settings, 'settings')}
+      {!!workspace.library.value.length && <h3 className={heading}>Saved views</h3>}
       {workspace.library.value.map((view, i) => (
         <div key={i} className="flex items-center">
           <button
@@ -219,6 +248,7 @@ export function OpenAgentTab({
             className={button}
             onClick={() => choose({ kind: 'data', view })}
           >
+            <Bookmark />
             {view.title}
           </button>
           <button
@@ -230,36 +260,58 @@ export function OpenAgentTab({
           </button>
         </div>
       ))}
-      {!!dashboards.length && <h3 className="border-t p-2 text-xs text-muted-foreground">Surface dashboards</h3>}
-      {dashboards.map(({ library, page, name }) => (
-        <button
-          key={library + page.id}
-          className={button}
-          onClick={() => choose({ kind: 'dashboard', library, page: page.id })}
-        >
-          {name} / {page.title}
-        </button>
+      {surfaces?.map(({ id, versions: [surface] }) => (
+        <section key={id}>
+          <h3 className={heading}>{surface.name}</h3>
+          {surface.pages.map((page) => {
+            const title = surface.name + ' / ' + page.title;
+            if (!page.to)
+              return (
+                <button
+                  key={page.id}
+                  aria-label={title}
+                  className={button}
+                  onClick={() => choose({ kind: 'dashboard', library: id, page: page.id })}
+                >
+                  <PanelsTopLeft />
+                  {page.title}
+                </button>
+              );
+            const item = items.find((i) => i.to === page.to);
+            return item && destination(item.to, page.title, item.icon, page.id);
+          })}
+        </section>
       ))}
+      <h3 className={heading}>Surface</h3>
+      {items.map((item) =>
+        destination(item.to, item.to === '/files' ? 'Company files' : item.label, item.icon, item.to),
+      )}
+      {items.some((i) => i.to === '/tasks') &&
+        shortcuts.map(({ view, icon: Icon }) => (
+          <button key={view.title} className={button} onClick={() => choose({ kind: 'data', view })}>
+            <Icon />
+            {view.title}
+          </button>
+        ))}
     </>
   );
-  if (inline)
-    return (
-      <div className="m-auto w-full max-w-xs p-5">
-        <h2 className="mb-3 px-2 font-medium">Open a view</h2>
-        {choices}
-      </div>
-    );
+}
+
+export function OpenAgentTab({ inline = false, ...props }: LauncherProps & { inline?: boolean }) {
+  const [visible, setVisible] = useState(false);
+  const menu = <ViewMenu {...props} done={() => setVisible(false)} />;
+  if (inline) return <div className="m-auto w-full max-w-sm px-6 py-8">{menu}</div>;
   return (
     <Popover open={visible} onOpenChange={setVisible}>
       <PopoverTrigger
         aria-label="Open workspace tab"
         title="Open workspace tab"
-        className="rounded-md p-2 hover:bg-muted"
+        className="shrink-0 rounded-md p-2 hover:bg-muted"
       >
         <Plus className="size-4" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[70dvh] overflow-auto p-2">
-        {choices}
+      <PopoverContent align="start" className="max-h-[70dvh] overflow-auto p-3">
+        {menu}
       </PopoverContent>
     </Popover>
   );
@@ -273,28 +325,31 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
   const dashboard =
     selected.kind === 'dashboard' &&
     dashboards.find((d) => d.library === selected.library && d.page.id === selected.page);
+  const custom =
+    selected.kind === 'data' &&
+    Object.keys(selected.view).length > 2 &&
+    !shortcuts.some(({ view }) => JSON.stringify(agentViewSchema.parse(view)) === JSON.stringify(selected.view));
   const bookmarked =
     selected.kind === 'data' && library.value.some((v) => JSON.stringify(v) === JSON.stringify(selected.view));
   return (
-    <TabsContent value={workspace.active} key={workspace.active} className="min-w-0 space-y-3">
-      <div className="flex justify-end gap-2">
-        {selected.kind === 'data' && (
-          <button
-            className="btn"
-            disabled={bookmarked}
-            onClick={() => library.store([...library.value, selected.view])}
-          >
-            {bookmarked ? <Check className="size-4" /> : <Bookmark className="size-4" />}
-            {bookmarked ? 'Saved' : 'Save in Agent'}
-          </button>
-        )}
-        <button className="btn" onClick={workspace.close}>
-          <X className="size-4" />
-          Close tab
-        </button>
-      </div>
+    <TabsContent value={workspace.active} key={workspace.active} className="min-w-0">
       {selected.kind === 'data' ? (
-        <AgentDataView view={selected.view} />
+        <AgentDataView
+          view={selected.view}
+          action={
+            custom &&
+            !bookmarked && (
+              <button
+                className="rounded p-1 hover:bg-muted"
+                title="Bookmark view"
+                aria-label="Bookmark view"
+                onClick={() => library.store([...library.value, selected.view])}
+              >
+                <Bookmark className="size-4" />
+              </button>
+            )
+          }
+        />
       ) : dashboard && Page ? (
         <div
           onClickCapture={(event) => {

@@ -10,6 +10,7 @@ try {
   p.on('pageerror', (error) => errors.push(error.message));
   const button = (name) => p.getByRole('button', { name, exact: true });
   const tab = (name) => p.getByRole('tab', { name, exact: true });
+  const closeActive = () => p.locator('#agent-tabs [aria-selected=true] + button').click();
   const open = async (name) => {
     await button('Open workspace tab').click();
     await p.getByRole('dialog').getByRole('button', { name, exact: true }).click();
@@ -30,26 +31,42 @@ try {
   await p.goto('http://127.0.0.1:5197/agent');
   await button('Open field').click();
   await button('Open views').waitFor();
-  assert.equal(await tab('Chat').count(),0);
-  assert.equal(await p.locator('#agent-views').isVisible(),false);
+  assert.equal(await tab('Chat').count(), 0);
+  assert.equal(await p.locator('#agent-views').isVisible(), false);
   await button('Open views').click();
-  await p.getByRole('heading',{name:'Open a view'}).waitFor();
+  await p.getByRole('heading', { name: 'What would you like to open?' }).waitFor();
+  await p.getByRole('link', { name: 'Settings', exact: true }).waitFor();
+  await p.getByRole('button', { name: 'Session settings', exact: true }).click();
+  await button('Close settings').click();
+  await button('Open views').click();
   assert.equal(await tab('Context').count(), 0);
   assert.equal(await tab('Files').count(), 0);
   await p.getByLabel('Message', { exact: true }).fill('Keep my draft');
   await open('Files');
   await tab('Files').waitFor();
-  await button('Close tab').click();
+  await closeActive();
   assert.equal(await p.getByLabel('Message', { exact: true }).inputValue(), 'Keep my draft');
   await open('Sample / Weekly');
   await p.getByRole('heading', { name: 'Weekly' }).waitFor();
-  await button('Close tab').click();
+  await closeActive();
   for (const name of ['Jobs', 'Contacts', 'Procurement', 'Tasks']) {
     await open(name);
+    if (name === 'Jobs') {
+      assert.equal(await button('Bookmark view').count(), 0);
+      assert.equal(
+        await p
+          .locator('#agent-tabs')
+          .evaluate((e) => e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth),
+        true,
+      );
+    }
     await p.getByRole('region', { name, exact: true }).waitFor();
   }
+  await button('Close Jobs').click();
+  assert.equal(await tab('Jobs').count(), 0);
+  assert.equal(await tab('Tasks').getAttribute('aria-selected'), 'true');
   await button('Hide views').click();
-  await p.getByLabel('Message',{exact:true}).waitFor();
+  await p.getByLabel('Message', { exact: true }).waitFor();
   await button('Open views').click();
   const sent = p.waitForRequest((r) => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', { exact: true }).fill('Preview overdue tasks tab');
@@ -59,27 +76,27 @@ try {
   assert.equal(JSON.parse(page.scope).view.source, 'tasks');
   await button('Open Overdue tasks').click();
   await tab('Overdue tasks').waitFor();
-  await button('Save in Agent').click();
+  await button('Bookmark view').click();
   await tab('Tasks').click();
   await button('Expand views').click();
-  assert.equal(await p.getByLabel('Message',{exact:true}).isVisible(),false);
+  assert.equal(await p.getByLabel('Message', { exact: true }).isVisible(), false);
   await button('Restore split').click();
   await button('Replace current tab').click();
   assert.equal(await tab('Tasks').count(), 0);
-  await button('Close tab').click();
+  await closeActive();
   await button('New session').first().click();
   assert.equal(await tab('Contacts').count(), 0);
   await open('Saved view Overdue tasks');
-  await button('Close tab').click();
+  await closeActive();
   await p.locator('nav button').filter({ hasText: 'Preview overdue tasks tab' }).first().click();
   await tab('Contacts').waitFor();
   await button('Hide views').click();
-  await p.getByLabel('Message',{exact:true}).waitFor();
+  await p.getByLabel('Message', { exact: true }).waitFor();
   await button('Open views').click();
   await tab('Contacts').click();
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
-  await button('Close tab').click();
+  await closeActive();
   assert.deepEqual(await surface(), original);
   assert.deepEqual(errors, []);
   console.log('PASS Agent tabs, saved dashboard, suggestions, session isolation, mobile and unchanged Surface storage');

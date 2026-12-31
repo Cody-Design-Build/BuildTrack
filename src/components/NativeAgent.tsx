@@ -738,20 +738,23 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const workspace = full && ready && <RightSidebar fullHeight flush workspace expanded={wide} id="agent-views" hidden={!w.views} label="Views">
   <Tabs value={tabs.active} className="h-full min-w-0 gap-0" onValueChange={tabs.focus}>
     <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2">
-      <TabsList id="agent-tabs" variant="line" aria-label="Agent views" className="min-w-0 shrink justify-start overflow-x-auto">
+      <TabsList id="agent-tabs" variant="line" onWheel={event=>{
+        const strip=event.currentTarget;
+        if (!event.deltaX && strip.scrollWidth>strip.clientWidth) strip.scrollLeft+=event.deltaY;
+      }} aria-label="Agent views" className="h-full min-w-0 shrink justify-start overflow-x-auto overflow-y-hidden rounded-none p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <AgentTabLabels workspace={tabs}/>
       </TabsList>
-      <OpenAgentTab workspace={tabs} ask={askForView}/>
+      <OpenAgentTab workspace={tabs} settings={()=>show(true)} ask={askForView}/>
       <button className="ml-auto hidden rounded-md p-2 hover:bg-muted lg:block" aria-label={wide?'Restore split':'Expand views'}
         title={wide?'Restore split':'Expand views'} onClick={()=>setExpanded(!expanded)}>{wide?<Minimize2 className="size-4"/>:<Maximize2 className="size-4"/>}</button>
       <button className="rounded-md bg-muted p-2" aria-label="Hide views" title="Hide views" onClick={()=>{setExpanded(false);w.showViews(false);}}><PanelRight className="size-[18px]"/></button>
     </div>
     {tabs.failed && <p role="alert">Browser storage unavailable. Changes may not persist.</p>}
     <div className="flex min-h-0 flex-1 overflow-auto">
-      {!tabs.selected && <OpenAgentTab inline workspace={tabs} ask={askForView}/>}
+      {w.views && !tabs.selected && <OpenAgentTab inline workspace={tabs} settings={()=>show(true)} ask={askForView}/>}
       {tabs.selected && tabs.selected.kind!=='files' && <div className="min-w-0 flex-1 overflow-auto p-3"><AgentTabBody workspace={tabs}/></div>}
       {filesTab && <TabsContent forceMount value={filesTab.id} className="min-w-0 space-y-3 overflow-auto p-3 data-[state=inactive]:hidden">
-        <div className="flex justify-end"><button className="btn" onClick={tabs.close}>Close tab</button></div>
+
         {fileBrowser}
       </TabsContent>}
     </div>
