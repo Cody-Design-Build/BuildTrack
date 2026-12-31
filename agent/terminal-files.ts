@@ -6,7 +6,18 @@ import { randomUUID } from "node:crypto";
 export class TerminalError extends Error {}
 export async function workspaceDirectory(root: string, id: string) {
   const directory = join(root, "employees", id, "workspace");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (process.env.BUILDTRACK_TERMINAL_REQUIRE_MOUNT === "1") {
+    // The operator provisions a separate filesystem. Never fall back to the host disk.
+    const home = join(root, "employees", id);
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const volume = await lstat(directory).catch(() => undefined);
+    if (!volume?.isDirectory() || volume.dev === (await lstat(home)).dev)
+      throw new TerminalError(
+        "Private storage is not ready. Try again shortly or contact your administrator.",
+      );
+  } else {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+  }
   return directory;
 }
 const limit = 12 * 1024 * 1024;

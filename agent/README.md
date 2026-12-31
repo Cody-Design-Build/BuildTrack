@@ -85,3 +85,11 @@ This optional feature runs arbitrary employee code. It is off by default. Enabli
 5. Use the [sample commands](../docs/guide.md#personal-workspace) as a test member. Verify a second member sees an empty directory. Confirm a declined Agent command creates no file. If the button is missing, check hosted sign-in, Codex connection and supervisor settings, then reload. If the shell exits immediately check the service account, cgroup delegation and Bubblewrap path. Native macOS is unsupported. A Linux VM on a Mac mini and production VPS configuration are untested.
 
 Each member can run one interactive shell and one approved command concurrently. Each process tree gets one CPU, 512 MiB of memory, 64 tasks and a 64 MiB file size limit. The interactive shell ends after 30 minutes, 2 MiB of output or 45 seconds without client contact. An Agent command has 60 seconds and 64 KiB of output. Each starts with a clean environment, no external network, no supervisor socket and only /work as persistent writable storage. Commands can change any of that member's files. These limits do not reserve capacity across members. Size the host for expected concurrency.
+
+### Automatic storage provisioning
+
+For installations with a dedicated filesystem per employee, set `BUILDTRACK_TERMINAL_REQUIRE_MOUNT=1` on the hosted supervisor and restart it. Leave it unset for installations using directory quotas. No database migration is needed. The setting requires a different filesystem device from the employee home. A same-device bind mount does not qualify.
+
+Have a host storage service watch `$BUILDTRACK_TEAM/employees` for new member directories and reconcile them on startup and periodically. Mount a separate, size-limited filesystem at each member's empty `workspace` directory, visible in the supervisor's mount namespace and writable only by its service account. Never mount over existing files. Preserve volumes across restarts and include new mounts in backups. The supervisor has no mount privileges.
+
+Test with a sample member. Before mounting, file access and shell startup should report that storage is not ready. After mounting, retry and create a sample file. Verify it survives a restart. If access remains blocked, check available disk space, ownership and the device numbers inside the service namespace. Keep the guard enabled during storage outages.
