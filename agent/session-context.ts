@@ -129,11 +129,22 @@ export function resolveSession(
     return result(selected.length ? selected : orders, job.id);
   return result([], job.id);
 }
+// Selection is a hint for this message only. Reading the definition still needs review.
+export function activeView(value: unknown) {
+  if (!value || typeof value !== "object" || !("id" in value)) return;
+  const { id } = value;
+  if (typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) return;
+  const page = "page" in value ? value.page : undefined;
+  if (page === undefined) return { id };
+  if (typeof page === "string" && /^[a-z0-9-]{1,60}$/.test(page)) return { id, page };
+}
+
 export type SessionRead = {
   rename?: (id: string, title: string) => Promise<string>;
   turn?: string;
   delegated?: boolean;
   surfaceEnabled?: boolean;
+  activeView?: ReturnType<typeof activeView>;
   permission?: "automatic" | "read-only" | "ask";
   page?: { label: string; scope: string; rows: string[] };
   jobs: {

@@ -28,7 +28,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Gmail setup](docs/gmail.md) walks through Google registration, [Gmail in chat](docs/guide.md#use-gmail-in-agent-chat), the connector service and a proposal email test that stops before sending.
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
-- [Personal Surface sidebars (private preview)](docs/surface.md) covers creating, previewing and restoring pages with Agent.
+- [Personal views (private preview)](docs/surface.md) covers creating, previewing and restoring pages with Agent.
 - [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
 - [Development](docs/development.md) describes the code and tests.
 

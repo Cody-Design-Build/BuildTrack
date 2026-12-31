@@ -25,6 +25,10 @@ const bundle = await build({
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'a',email:'user@example.org'}}}})}};
       export const useWorkspaceStartup=()=>'ready';
       export const hostedAgent=true; export class WorkspaceError extends Error {}
+      export async function openAgentSettings(path){
+        const request=async(route,body)=>(await hostedRequest(route,"a",body)).json();
+        return { request, data: await request(path) };
+      }
       export async function hostedRequest(path,id,body){return fetch('/'+path,{method:body?'POST':'GET',body:JSON.stringify(body)});}`,
         }));
       },

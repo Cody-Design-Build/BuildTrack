@@ -1,3 +1,4 @@
+import { ActiveViewProvider } from './useActiveView';
 import { AgentPage, AgentProvider, nativeAgent } from './components/NativeAgent';
 import { BasePilotProvider } from "./components/BasePilot";
 import { Fragment, StrictMode, useLayoutEffect, type ReactNode } from 'react';
@@ -82,9 +83,9 @@ createRoot(document.getElementById('root')!).render(
         <NavigationTracker />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
-        <BasePilotProvider><AppWorkspace><Shell>
+        <BasePilotProvider><ActiveViewProvider><AppWorkspace><Shell>
           <AppRoutes />
-        </Shell></AppWorkspace></BasePilotProvider>
+        </Shell></AppWorkspace></ActiveViewProvider></BasePilotProvider>
         </TooltipProvider>
       </BrowserRouter>
       </PluginChoicesSync>

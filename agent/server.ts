@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { fromGateway, priceLine, requestWorkspaceAction } from "./gate.ts";
-import { sessionTitle, resolveSession, type SessionRead } from "./session-context.ts";
+import { activeView, sessionTitle, resolveSession, type SessionRead } from "./session-context.ts";
 import { recordLinks, LinkError } from "./links.ts";
 import { personalWorkflows, WorkflowError } from "./personal.ts";
 import { loadCatalog } from "./catalog.ts";
@@ -318,6 +318,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
         ? data.permission
         : "ask",
   };
+  if (linked.surfaceEnabled) linked.activeView = activeView(data.activeView);
   // Page evidence is supplied by the user. It never authorizes a record lookup.
   if (data.page !== undefined) {
     const page = data.page as NonNullable<SessionRead["page"]>;

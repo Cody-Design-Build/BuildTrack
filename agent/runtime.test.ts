@@ -119,10 +119,12 @@ test("page evidence belongs to one turn and is not a durable job link", async (t
   const ask = async (
     id: string | null,
     page?: { label: string; scope: string; rows: string[] },
+    view?: { surfaceEnabled: boolean; activeView: { id: string; page: string }; delegated?: boolean },
   ) => {
     const key = await r.send(id, "What page is this?", [], undefined, {
       ask: [],
       jobs: [],
+      ...view,
       page,
     });
     for (let i = 0; i < 100 && (await r.list()).some((s) => s.running); i++)
@@ -135,7 +137,12 @@ test("page evidence belongs to one turn and is not a durable job link", async (t
     rows: ["sample"],
   });
   assert.match(first.messages.at(-1)!.text, /Base jobs/);
-  assert.match((await ask(first.id)).messages.at(-1)!.text, /Unavailable/);
+  const view = { surfaceEnabled: true, activeView: { id: crypto.randomUUID(), page: "late" } };
+  const personal = await ask(first.id, undefined, view);
+  assert.match(personal.messages.at(-1)!.text, /Personal view/);
+  assert.doesNotMatch(JSON.stringify(personal.messages), new RegExp(view.activeView.id));
+  for (const hint of [undefined, { ...view, surfaceEnabled: false }, { ...view, delegated: true }])
+    assert.match((await ask(first.id, undefined, hint)).messages.at(-1)!.text, /Unavailable/);
 });
 
 test("Durable discovers skills, loads only named procedures and rechecks access", async (t) => {

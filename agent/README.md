@@ -56,7 +56,7 @@ Choose **Only me · test** for Sub Bid Tracker. In a read-only chat, run **Revie
 
 ## Optional personal connections
 
-Set BUILDTRACK_CONNECTIONS=1 only after deploying the [connector service](../connectors/README.md) on the trusted app origin. The hosted supervisor supplies the member session. For Gmail writes, [configure the private review key](../docs/gmail.md#enable-proposal-email) on both services and ask each member to reconnect Gmail. Local and offline workers have no connector tools.
+Set BUILDTRACK_CONNECTIONS=1 only after deploying the [connector service](../connectors/README.md) on the trusted app origin. The hosted supervisor supplies the member session. For Gmail writes, [configure the private review key](../docs/gmail.md#enable-proposal-email) on both services and ask each member to choose **Update permissions** if offered for Gmail. Local and offline workers have no connector tools.
 
 ### Hosted workspace actions
 

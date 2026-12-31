@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sessionTitle, resolveSession } from "./session-context.ts";
+import { activeView, sessionTitle, resolveSession } from "./session-context.ts";
 import type { Choice } from "./buildtrack.ts";
+test("personal view hints keep only the view ID and valid page slug", () => {
+  const id = crypto.randomUUID();
+  assert.deepEqual(activeView({ id, pages: ["private"], rows: ["private"] }), { id });
+  assert.deepEqual(activeView({ id, page: "past-due", name: "private" }), { id, page: "past-due" });
+  for (const input of [null, {}, { id: "bad" }, { id, page: "/jobs?secret" }, { id, page: [] }])
+    assert.equal(activeView(input), undefined);
+});
+
 const records: Choice[] = [
   { id: "a", kind: "job", name: "77 Exampleton - Addition & Remodel" },
   { id: "b", kind: "job", name: "177 Exampleton" },

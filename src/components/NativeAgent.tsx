@@ -1,4 +1,5 @@
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
+import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
@@ -45,6 +46,7 @@ function transient(error: unknown) {
 
 function useWorkspace(account: Account | undefined, active:boolean) {
   const { enabled: surfaceEnabled } = useSurfaceAccess();
+  const view = useActiveView();
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(()=>{
@@ -203,6 +205,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,...(!selected?run:{}),
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
+        ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),
         ...(!selected && instructions ? {instructions} : {}),
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);
@@ -274,6 +277,17 @@ function useWorkspace(account: Account | undefined, active:boolean) {
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
 type Device = { connected: boolean; username: string; pending?: boolean; code?: string; error?: boolean };
+/** Open an unsent suggestion without overwriting an existing conversation draft. */
+export function useNewViewDraft() {
+  const workspace = useContext(Workspace);
+  const chat = useContext(PageChat);
+  if (!workspace || !chat || workspace.busy || workspace.draft || workspace.current?.running || workspace.files.length) return;
+  return () => {
+    workspace.edit('Create a private view named Surface 2 with Home, Jobs and Tasks, plus a morning dashboard showing overdue tasks.');
+    chat.show();
+  };
+}
+
 const Identity = createContext<{reconnect: () => void; device?: Device;account?: Account; change: (name?: string) => void; pending: boolean; failed: boolean} | null>(null);
 
 // The workspace cookie is ready even when the member hasn't connected Codex yet.

@@ -61,6 +61,18 @@ function Records({ rows, jobs, title }: { rows: Rows; jobs: boolean; title: stri
 }
 
 export function Page({ page }: { page: SurfacePage }) {
+  const plugins = usePlugins();
+  if (page.to) {
+    const target = plugins.flatMap(plugin => plugin.nav ?? []).find(item => item.to === page.to);
+    return <section className="rounded-lg border bg-card p-4">
+      <h2 className="font-semibold">{page.title}</h2>
+      <p className="text-sm text-muted-foreground">Built-in page · {target?.label ?? 'Module unavailable'} ({page.to})</p>
+    </section>;
+  }
+  return <CustomPage page={page}/>;
+}
+
+function CustomPage({ page }: { page: SurfacePage }) {
   const { db } = useStore();
   const plugins = usePlugins();
   const [today, setToday] = useState(todayYmd);

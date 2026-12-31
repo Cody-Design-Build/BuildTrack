@@ -1,12 +1,24 @@
+import { Wrench } from 'lucide-react';
 import assert from 'node:assert/strict';
 import { sidebarProposal } from '../src/sidebarProposal';
-import { parseSurface, readLibrary, revise, type Surface } from '../src/surface';
+import { parseSurface, readLibrary, revise, viewLinks, type Surface } from '../src/surface';
 
 const id = crypto.randomUUID();
 const page = { id: 'first', title: 'First', blocks: [] };
 const value: Surface = { name: 'Personal', pages: [page] };
 const parse = (input: unknown) => parseSurface(JSON.stringify(input));
 assert.deepEqual(parse(value), value);
+const mixed = parse({ name: 'Surface 2', pages: [
+  page, { ...page, id: 'work', title: 'My jobs', to: '/jobs' }, { ...page, id: 'library', to: '/files' },
+] });
+assert.equal(mixed.pages[1].to, '/jobs');
+assert.deepEqual(viewLinks(mixed, []).map(link => link.page.id), ['first']);
+assert.deepEqual(viewLinks(mixed, [
+  { to: '/jobs', label: 'Jobs', group: 'operations', order: 10, icon: Wrench },
+]).map(link => link.page.id), ['first', 'work']);
+for (const to of ['https://example.org', '/surface/new', '/settings', 'javascript:void(0)', '/jobs?tab=1'])
+  assert.throws(() => parse({ ...value, pages: [{ ...page, to }] }));
+assert.throws(() => parse({ ...value, pages: [{ ...page, to: '/jobs', blocks: [{ kind: 'text', text: 'Hidden' }] }] }));
 for (const pages of [[], [page, page], [{ ...page, id: '../jobs' }],
   [{ ...page, blocks: [{ kind: 'link', title: 'Bad', to: 'javascript:alert(1)' }] }],
   [{ ...page, blocks: [{ kind: 'card', title: 'Bad', source: 'payroll' }] }],
