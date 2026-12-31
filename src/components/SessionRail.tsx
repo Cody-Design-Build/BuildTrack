@@ -38,7 +38,7 @@ export function SessionMenu({session, busy, rename, save, open, rail=false}: {
       title="Session actions" className={'rounded-md hover:bg-muted focus-visible:opacity-100 '+(rail?'p-1 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100':'p-2')}>
       <Ellipsis className="size-4"/>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" onCloseAutoFocus={e=>{if(document.querySelector('dialog[open]'))e.preventDefault();}}>
+    <DropdownMenuContent style={{animation:"none"}} align="end" onCloseAutoFocus={e=>{if(document.querySelector('dialog[open]'))e.preventDefault();}}>
       {session && <DropdownMenuItem onSelect={rename}>Rename session</DropdownMenuItem>}
       <DropdownMenuItem onSelect={()=>open('instructions')}>Session instructions</DropdownMenuItem>
       <DropdownMenuItem onSelect={()=>open('links')}>Linked records</DropdownMenuItem>

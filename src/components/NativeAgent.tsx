@@ -709,7 +709,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           }}/>
         {full && ready && <DropdownMenu modal={false}>
           <DropdownMenuTrigger aria-label="Add to message" title="Add to message" disabled={w.busy} className="rounded-md p-2 hover:bg-muted"><Plus className="size-4"/></DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top">
+          <DropdownMenuContent style={{animation:"none"}} align="start" side="top">
             <DropdownMenuItem onSelect={()=>fileInput.current?.click()}>Attach files</DropdownMenuItem>
             <DropdownMenuItem onSelect={()=>w.openSettings('links')}>Link records</DropdownMenuItem>
           </DropdownMenuContent>
