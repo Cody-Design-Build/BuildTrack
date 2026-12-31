@@ -37,13 +37,13 @@ try {
     const settingsPanel=page.locator('#session-sidebar');
     const openSettings=async()=>{ if (!await settingsPanel.isVisible()) await page.getByLabel('Toggle session settings').click(); };
     const openFiles=async()=>{
+      await page.getByLabel('Open views',{exact:true}).click();
       await page.getByLabel('Open workspace tab').click();
       await page.getByRole('dialog').getByRole('button',{name:'Files',exact:true}).click();
     };
     await openFiles();
     await page.getByRole('tab',{name:'Files',selected:true}).waitFor();
     await click('Drawings');
-    await page.getByRole('tab',{name:'Chat'}).click();
     for (const side of ['left','right']) {
       const grip = page.getByRole('separator',{name:'Resize '+side+' sidebar'});
       await grip.hover();
@@ -59,9 +59,10 @@ try {
     }
     await openSettings();
     await page.getByLabel('Instructions for this session').fill('Draft instructions');
-    await click('Files');
+    await page.getByLabel('Open views',{exact:true}).click();
+    await page.getByRole('tab',{name:'Files'}).click();
     await click('Sample.pdf');
-    await openSettings();
+    await page.getByLabel('Remove Sample.pdf').waitFor();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Draft instructions');
     await page.getByLabel('Instructions for this session').fill('');
     const settings = page.locator('#session-sidebar');
@@ -106,9 +107,8 @@ try {
     await page.getByLabel('New session name').press('Enter');
     await page.getByLabel('Rename current session').getByText(text+' renamed').waitFor();
     await page.getByLabel('Collapse sidebar').click();
-    await page.getByTitle('Switch sessions').click();
-    await page.getByRole('dialog',{name:'Switch sessions'}).waitFor();
-    await page.keyboard.press('Escape');
+    assert.equal(await page.getByTitle('Switch sessions').count(),0);
+    await page.getByLabel('Rename current session').waitFor();
     await page.getByLabel('Expand sidebar').click();
     await box.fill('Private draft');
     await switchTo('Surface');
@@ -237,7 +237,7 @@ try {
     await click('Close settings');
     await openFiles();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
-    await page.getByRole('tab',{name:'Chat'}).click();
+    await page.getByLabel('Hide views').click();
     await page.getByLabel('Message',{exact:true}).fill('Mobile draft');
     await page.getByLabel('Message',{exact:true}).press('Enter');
     assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Mobile draft\n');

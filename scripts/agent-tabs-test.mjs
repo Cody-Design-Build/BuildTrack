@@ -29,7 +29,11 @@ try {
   assert.equal(original.length, 1);
   await p.goto('http://127.0.0.1:5197/agent');
   await button('Open field').click();
-  await tab('Chat').waitFor();
+  await button('Open views').waitFor();
+  assert.equal(await tab('Chat').count(),0);
+  assert.equal(await p.locator('#agent-views').isVisible(),false);
+  await button('Open views').click();
+  await p.getByRole('heading',{name:'Open a view'}).waitFor();
   assert.equal(await tab('Context').count(), 0);
   assert.equal(await tab('Files').count(), 0);
   await p.getByLabel('Message', { exact: true }).fill('Keep my draft');
@@ -44,7 +48,9 @@ try {
     await open(name);
     await p.getByRole('region', { name, exact: true }).waitFor();
   }
-  await tab('Chat').click();
+  await button('Hide views').click();
+  await p.getByLabel('Message',{exact:true}).waitFor();
+  await button('Open views').click();
   const sent = p.waitForRequest((r) => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', { exact: true }).fill('Preview overdue tasks tab');
   await button('Send').click();
@@ -55,7 +61,9 @@ try {
   await tab('Overdue tasks').waitFor();
   await button('Save in Agent').click();
   await tab('Tasks').click();
-  await button('Show chat alongside').click();
+  await button('Expand views').click();
+  assert.equal(await p.getByLabel('Message',{exact:true}).isVisible(),false);
+  await button('Restore split').click();
   await button('Replace current tab').click();
   assert.equal(await tab('Tasks').count(), 0);
   await button('Close tab').click();
@@ -65,7 +73,9 @@ try {
   await button('Close tab').click();
   await p.locator('nav button').filter({ hasText: 'Preview overdue tasks tab' }).first().click();
   await tab('Contacts').waitFor();
-  await tab('Chat').click();
+  await button('Hide views').click();
+  await p.getByLabel('Message',{exact:true}).waitFor();
+  await button('Open views').click();
   await tab('Contacts').click();
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);

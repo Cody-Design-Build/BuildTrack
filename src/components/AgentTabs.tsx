@@ -1,6 +1,19 @@
 import { useLayoutEffect, useState } from 'react';
 import { z } from 'zod';
-import { Bookmark, Check, Plus, Sparkles, X } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  Plus,
+  Sparkles,
+  X,
+  Folder,
+  Briefcase,
+  Users,
+  ListChecks,
+  Package,
+  CalendarDays,
+  Clock,
+} from 'lucide-react';
 import { agentViewSchema, type AgentView } from '../agent-view';
 import { useSurfaces } from '../useSurfaces';
 import { usePlugins } from '../plugins/registry';
@@ -16,11 +29,11 @@ const content = z.discriminatedUnion('kind', [
 type Content = z.infer<typeof content>;
 const session = z.object({
   active: z.string(),
-  previous: z.uuid().optional(),
+
   tabs: z.array(z.object({ id: z.uuid(), content })),
 });
 const saved = z.array(agentViewSchema);
-const empty = { active: 'Chat', tabs: [] };
+const empty = { active: '', tabs: [] };
 const presets: AgentView[] = [
   { title: 'Jobs', source: 'jobs' },
   { title: 'Tasks', source: 'tasks' },
@@ -58,21 +71,19 @@ export function useAgentTabs(owner: string, conversation: string | null) {
   const key = (id: string | null) => owner && 'bt-agent-tabs.v1:' + JSON.stringify([owner, id]);
   const local = useLocal(key(conversation), session, empty);
   const library = useLocal(owner && 'bt-agent-views.v1:' + owner, saved, []);
-  const { tabs, previous } = local.value;
-  const active = tabs.some((t) => t.id === local.value.active) ? local.value.active : 'Chat';
-  const target = active === 'Chat' ? previous : active;
+  const { tabs, active: savedActive } = local.value;
+  const active = tabs.find((t) => t.id === savedActive)?.id ?? tabs[0]?.id ?? '';
   const selected = tabs.find((t) => t.id === active)?.content;
-  const editing = tabs.find((t) => t.id === target)?.content;
   function focus(id: string) {
-    local.store({ active: id, tabs, previous: id === 'Chat' && selected?.kind === 'data' ? active : undefined });
+    local.store({ active: id, tabs });
   }
   function open(value: Content, replace = false) {
     const existing = tabs.find((t) => JSON.stringify(t.content) === JSON.stringify(value));
     if (existing && !replace) return focus(existing.id);
-    if (replace && editing?.kind === 'data') {
+    if (replace && selected?.kind === 'data') {
       local.store({
-        active: target ?? active,
-        tabs: tabs.map((t) => (t.id === target ? { ...t, content: value } : t)),
+        active,
+        tabs: tabs.map((t) => (t.id === active ? { ...t, content: value } : t)),
       });
       return;
     }
@@ -100,7 +111,6 @@ export function useAgentTabs(owner: string, conversation: string | null) {
     tabs,
     active,
     selected,
-    editing,
     focus,
     open,
     close,
@@ -147,7 +157,15 @@ export function AgentTabLabels({ workspace }: { workspace: Workspace }) {
   });
 }
 
-export function OpenAgentTab({ workspace, ask }: { workspace: Workspace; ask: () => void }) {
+export function OpenAgentTab({
+  workspace,
+  ask,
+  inline = false,
+}: {
+  workspace: Workspace;
+  ask: () => void;
+  inline?: boolean;
+}) {
   const dashboards = useDashboards();
   const [visible, setVisible] = useState(false);
   const button = 'flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted';
@@ -155,6 +173,82 @@ export function OpenAgentTab({ workspace, ask }: { workspace: Workspace; ask: ()
     workspace.open(value);
     setVisible(false);
   }
+  const choices = (
+    <>
+      <button
+        className={button}
+        onClick={() => {
+          setVisible(false);
+          ask();
+        }}
+      >
+        <Sparkles className="size-4" />
+        Create a view with Agent
+      </button>
+      <button className={button} onClick={() => choose({ kind: 'files' })}>
+        <Folder className="size-4" />
+        Files
+      </button>
+      {presets.map((view) => {
+        const Icon =
+          view.source === 'tasks'
+            ? view.due === 'overdue'
+              ? Clock
+              : view.due
+                ? CalendarDays
+                : ListChecks
+            : view.source === 'jobs'
+              ? Briefcase
+              : view.source === 'contacts'
+                ? Users
+                : Package;
+        return (
+          <button key={view.title} className={button} onClick={() => choose({ kind: 'data', view })}>
+            <Icon className="size-4" />
+            {view.title}
+          </button>
+        );
+      })}
+      {!!workspace.library.value.length && (
+        <h3 className="border-t p-2 text-xs text-muted-foreground">Saved in Agent</h3>
+      )}
+      {workspace.library.value.map((view, i) => (
+        <div key={i} className="flex items-center">
+          <button
+            aria-label={'Saved view ' + view.title}
+            className={button}
+            onClick={() => choose({ kind: 'data', view })}
+          >
+            {view.title}
+          </button>
+          <button
+            className="p-2"
+            aria-label={'Unsave ' + view.title}
+            onClick={() => workspace.library.store(workspace.library.value.filter((_, j) => j !== i))}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ))}
+      {!!dashboards.length && <h3 className="border-t p-2 text-xs text-muted-foreground">Surface dashboards</h3>}
+      {dashboards.map(({ library, page, name }) => (
+        <button
+          key={library + page.id}
+          className={button}
+          onClick={() => choose({ kind: 'dashboard', library, page: page.id })}
+        >
+          {name} / {page.title}
+        </button>
+      ))}
+    </>
+  );
+  if (inline)
+    return (
+      <div className="m-auto w-full max-w-xs p-5">
+        <h2 className="mb-3 px-2 font-medium">Open a view</h2>
+        {choices}
+      </div>
+    );
   return (
     <Popover open={visible} onOpenChange={setVisible}>
       <PopoverTrigger
@@ -165,55 +259,7 @@ export function OpenAgentTab({ workspace, ask }: { workspace: Workspace; ask: ()
         <Plus className="size-4" />
       </PopoverTrigger>
       <PopoverContent align="end" className="max-h-[70dvh] overflow-auto p-2">
-        <button
-          className={button}
-          onClick={() => {
-            setVisible(false);
-            ask();
-          }}
-        >
-          <Sparkles className="size-4" />
-          Create a view with Agent
-        </button>
-        <button className={button} onClick={() => choose({ kind: 'files' })}>
-          Files
-        </button>
-        {presets.map((view) => (
-          <button key={view.title} className={button} onClick={() => choose({ kind: 'data', view })}>
-            {view.title}
-          </button>
-        ))}
-        {!!workspace.library.value.length && (
-          <h3 className="border-t p-2 text-xs text-muted-foreground">Saved in Agent</h3>
-        )}
-        {workspace.library.value.map((view, i) => (
-          <div key={i} className="flex items-center">
-            <button
-              aria-label={'Saved view ' + view.title}
-              className={button}
-              onClick={() => choose({ kind: 'data', view })}
-            >
-              {view.title}
-            </button>
-            <button
-              className="p-2"
-              aria-label={'Unsave ' + view.title}
-              onClick={() => workspace.library.store(workspace.library.value.filter((_, j) => j !== i))}
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-        ))}
-        {!!dashboards.length && <h3 className="border-t p-2 text-xs text-muted-foreground">Surface dashboards</h3>}
-        {dashboards.map(({ library, page, name }) => (
-          <button
-            key={library + page.id}
-            className={button}
-            onClick={() => choose({ kind: 'dashboard', library, page: page.id })}
-          >
-            {name} / {page.title}
-          </button>
-        ))}
+        {choices}
       </PopoverContent>
     </Popover>
   );
