@@ -67,11 +67,12 @@ try {
   assert.equal(await row('member').locator('select option:checked').innerText(), 'Default (allowed)');
   await row('other').getByText('Status unavailable').waitFor();
   await button('Connect Example').click();
-  await button('Disconnect Example').waitFor();
+  await button('Manage Example').waitFor();
   assert.equal(page.url(), settings);
   await page.reload();
   await page.locator('summary').click();
   await row('owner').getByText('Connected', { exact: true }).waitFor();
+  await button('Manage Example').click();
   await button('Disconnect Example').click();
   await row('owner').getByText('Not connected').waitFor();
   await button('Connect Example').waitFor();
