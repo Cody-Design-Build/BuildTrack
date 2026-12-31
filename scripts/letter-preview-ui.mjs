@@ -21,6 +21,12 @@ try {
     assert.ok(box && box.width <= width && Math.abs(box.width * 22 / 17 - box.height) < 1);
     assert.ok(await sheet.evaluate((c, data) => c.toDataURL() === data, pixels));
   }
+  const fetched = () => p.evaluate(() => performance.getEntriesByType('resource').filter(r => r.initiatorType === 'fetch').length);
+  const initial = await fetched();
+  await p.getByText('Lines', {exact:true}).first().click();
+  await p.getByText('Document', {exact:true}).first().click();
+  await sheet.waitFor();
+  assert.equal(await fetched(), initial, 'Reopening the same revision reuses the PDF');
   const downloaded = p.waitForEvent('download');
   await p.getByRole('button', { name: 'Download PDF', exact: true }).click();
   const pdf = await readFile(await (await downloaded).path(), 'base64');
@@ -38,10 +44,12 @@ try {
   assert.equal(await readFile(await (await standalone).path(), 'base64'), pdf);
   assert.deepEqual(JSON.parse(requests.at(-1)), { document: { kind: 'proposal', id: 'bud-j2' } });
   assert.ok(await p.getByRole('checkbox', { name: 'Cover letter', exact: true }).isChecked());
+  const beforeRefresh = await sheet.evaluate(c => c.getBoundingClientRect().top - c.closest('[aria-label="Preview"]').getBoundingClientRect().top);
   const refresh = p.waitForRequest('**/api/pdf');
   await p.getByRole('checkbox', { name: 'Cover letter', exact: true }).click();
   await refresh;
   assert.ok(await sheet.count(), 'Keep the rendered sheet during refresh');
+  assert.equal(await sheet.evaluate(c => c.getBoundingClientRect().top - c.closest('[aria-label="Preview"]').getBoundingClientRect().top), beforeRefresh);
   await p.locator('[aria-label="Preview"] canvas[aria-label="Page 1 of 1"][data-ready]').waitFor();
   await p.route('**/api/pdf', route => {
     const ask = route.request().postDataJSON();

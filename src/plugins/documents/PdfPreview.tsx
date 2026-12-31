@@ -6,6 +6,9 @@ import { getFile } from '../../files';
 import { workspacePdf } from './DownloadPdf';
 import type { DocumentsDb } from './types';
 
+// Reuse only the exact cached server reply, within its workspace revision and link lifetime.
+const files = new WeakMap<import('../../agent/sdk').PdfReply, Blob>();
+
 async function load(source: PdfAsk | string, db: DocumentsDb, signal?: AbortSignal) {
   if (typeof source === 'string') {
     const file = await getFile(source);
@@ -14,9 +17,13 @@ async function load(source: PdfAsk | string, db: DocumentsDb, signal?: AbortSign
   }
   const reply = await workspacePdf(source, db);
   signal?.throwIfAborted();
+  const cached = files.get(reply);
+  if (cached) return { file: cached, warnings: reply.warnings };
   const response = await fetch(reply.url, { signal });
   if (!response.ok) throw Error('Could not load the PDF.');
-  return { file: await response.blob(), warnings: reply.warnings };
+  const file = await response.blob();
+  if (file.size <= 16 * 1024 * 1024) files.set(reply, file);
+  return { file, warnings: reply.warnings };
 }
 
 
@@ -61,9 +68,9 @@ function Preview({ source, db }: { source: PdfAsk | string; db: DocumentsDb }) {
   }, [key, revision, attempt]); // The key captures the complete request, including recipient and parts.
   if (problem) return <p role="alert">{problem} <button className="btn" onClick={() => retry(n => n + 1)}>Retry preview</button></p>;
   if (!result) return <p role="status">Preparing PDF preview…</p>;
-  return <>
-    {(result.revision !== revision || result.key !== key) && <p role="status">Updating PDF preview…</p>}
+  return <div className="relative">
+    {(result.revision !== revision || result.key !== key) && <p role="status" className="absolute right-2 top-2 z-10 rounded bg-background px-2 py-1 text-xs shadow">Updating PDF preview…</p>}
     {result.warnings?.map((warning, i) => <p key={i} role="alert">{warning}</p>)}
     <PdfSheets file={result.file} />
-  </>;
+  </div>;
 }
