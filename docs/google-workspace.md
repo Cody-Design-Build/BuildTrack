@@ -1,6 +1,6 @@
 # Connect Google Workspace to Agent chat
 
-Workspace is an optional personal connection for reading Drive, Docs, Sheets, Slides, Calendar and saved contacts. Each eligible member connects one Google account. Google sign-in and Gmail are separate. Enabling Workspace does not change a Gmail grant or require the Gmail review key.
+Workspace is an optional personal connection for reading and optionally editing Drive, Docs, Sheets, Slides, Calendar and saved contacts. Each eligible member connects one Google account. Google sign-in and Gmail are separate. Connecting Workspace does not change Gmail grants. Reads work without a review key.
 
 ## Register Google access
 
@@ -18,7 +18,7 @@ https://www.googleapis.com/auth/contacts.readonly
 
 ## Install and grant access
 
-Use the existing [personal connector service](gmail.md#install-the-connector-service) and [proxy routes](gmail.md#route-requests). Skip Gmail registration for a Workspace-only installation. On a Linux VPS, deploy the complete connectors directory, including all three workspace modules and the upstream license notice. Keep the existing private encryption key. The hosted Agent needs Linux isolation. A Linux VM on a Mac mini is untested.
+Use the existing [personal connector service](gmail.md#install-the-connector-service) and [proxy routes](gmail.md#route-requests). Skip Gmail registration for a Workspace-only installation. On a Linux VPS, deploy the complete connectors directory, including all workspace modules, including workspace_edits.py, workspace_file_edits.py and workspace_people_edits.py and the upstream license notice. Keep the existing private encryption key. The hosted Agent needs Linux isolation. A Linux VM on a Mac mini is untested.
 
 Merge this example into the private settings file, preserving existing roles, providers and member overrides. The example initially allows only owners.
 
@@ -37,6 +37,22 @@ Merge this example into the private settings file, preserving existing roles, pr
 ```
 
 Set `VITE_CONNECTIONS=1` in the web build and `BUILDTRACK_CONNECTIONS=1` in the hosted Agent environment. Rebuild the web client and restart the connector and hosted Agent when idle. Owners and admins can grant access under **Settings → Connections → Team Connector Permissions**. Each user must also authorize Google.
+
+## Enable reviewed edits
+
+Enable the Docs and Slides APIs in addition to the four read APIs. Keep the original read scopes registered. Add the following permissions to the same Workspace OAuth client’s project for users who choose editing.
+
+```text
+https://www.googleapis.com/auth/drive
+https://www.googleapis.com/auth/calendar.events
+https://www.googleapis.com/auth/contacts
+```
+
+Editing requests these scopes plus `openid`, `userinfo.email` and `calendar.readonly`. The Drive permission covers existing editable files across the account. The Agent offers only the [listed operations](guide.md#edit-google-workspace), with no delete, sharing or invitation tools.
+
+Configure the [shared supervisor review key](gmail.md#enable-proposal-email) in both services. The existing variable name `BUILDTRACK_GMAIL_REVIEW_KEY` applies to both providers. No Gmail authorization or proposal PDF setup is required for Workspace. Deploy the connector, Agent and web app together. Existing grants remain read-only until each member chooses **Enable editing**. If that button is missing, check the key and whether the account is paused.
+
+The connector rebuilds the preview immediately before writing and checks the account, input and version. Docs, Slides, Calendar and Contacts also check revisions at Google. Drive renames and Sheets writes can race with another editor between the last check and the write. Avoid concurrent changes to the same cells. To disable an individual grant, disconnect Workspace or remove that member’s access.
 
 ## Verify and troubleshoot
 

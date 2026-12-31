@@ -473,3 +473,128 @@ test("Workspace discovery and reads stay on the member read route in read-only m
   for (const name of tools) assert.match(await run(name), new RegExp(name));
   await assert.rejects(run("calendar_delete"));
 });
+
+test("Workspace edits require a fresh bound preview and a one-time decision", async (t) => {
+  const key = "k".repeat(40),
+    binding = "a".repeat(32);
+  const previous = process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+  process.env.BUILDTRACK_GMAIL_REVIEW_KEY = key;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+    else process.env.BUILDTRACK_GMAIL_REVIEW_KEY = previous;
+  });
+  const edit = "docs_append",
+    prepare = "workspace_preview_edit";
+  const args = { id: "sample", text: "Updated" };
+  const preview = { account: "member@example.test", action: edit, title: "Sample doc", append: args.text };
+  const calls: string[] = [];
+  let otherAccount = false;
+  t.mock.method(globalThis, "fetch", async (req: Request) => {
+    const rpc = await req.json();
+    if (rpc.method === "server/discover")
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        error: { code: -32601, message: "unknown" },
+      });
+    if (rpc.id === undefined) return new Response(null, { status: 202 });
+    const reply = (result: unknown) =>
+      Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+    if (rpc.method === "initialize")
+      return reply({
+        protocolVersion: rpc.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "sample", version: "1" },
+      });
+    if (rpc.method === "tools/list")
+      return reply({
+        tools: [prepare, edit].map((name) => ({
+          name,
+          inputSchema: {
+            type: "object",
+            properties: {
+              text: { type: "string" },
+              reviewRevision: { type: "string" },
+            },
+            required: ["text", "reviewRevision"],
+          },
+          _meta: {
+            "buildtrack/connection":
+              otherAccount && name === prepare ? "b".repeat(32) : binding,
+            "buildtrack/workspaceEdit": name === edit,
+          },
+        })),
+      });
+    assert.equal(req.url, "https://app.example.test/api/connections/mcp");
+    assert.equal(req.headers.get("x-buildtrack-gmail-review"), key);
+    assert.equal(req.headers.get("x-buildtrack-connection"), binding);
+    const { name, arguments: data } = rpc.params;
+    calls.push(name);
+    assert.deepEqual(
+      data,
+      name === prepare
+        ? { name: edit, args }
+        : { ...args, reviewRevision: "b".repeat(64) },
+    );
+    return reply({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            name === prepare
+              ? { preview, revision: "b".repeat(64) }
+              : { saved: true },
+          ),
+        },
+      ],
+    });
+  });
+  let decision: unknown = false;
+  const run = (
+    tool: string,
+    params: object = args,
+    source = "provider",
+    mode: "automatic" | "read-only" = "automatic",
+  ) =>
+    workspaceAction(
+      "https://app.example.test",
+      "member",
+      async () => ({ company: "company", token: "member-token" }),
+      { source, tool, params: JSON.stringify(params), conversation: "chat" },
+      async (_id, _chat, _source, name, shown, automatic) => {
+        calls.push("review");
+        assert.equal(name, edit);
+        assert.deepEqual(shown, { ...preview, requested: args });
+        assert.ok(!automatic);
+        return decision;
+      },
+      true,
+      mode,
+    );
+  assert.deepEqual(JSON.parse(await run("list")), [
+    { name: edit, review: true, blocked: false },
+  ]);
+  assert.doesNotMatch(await run("describe", { name: edit }), /reviewRevision/);
+  assert.match(await run(edit, args, "provider", "read-only"), /readOnly/);
+  await assert.rejects(run(prepare));
+  await assert.rejects(run(edit, { ...args, reviewRevision: "fake" }));
+  await assert.rejects(run(edit, args, "reads"));
+  otherAccount = true;
+  await assert.rejects(run(edit));
+  otherAccount = false;
+  assert.deepEqual(calls, []);
+  assert.match(await run(edit), /declined/);
+  decision = reviewExpired;
+  assert.match(await run(edit), /expired/);
+  decision = true;
+  assert.match(await run(edit), /saved/);
+  assert.deepEqual(calls, [
+    prepare,
+    "review",
+    prepare,
+    "review",
+    prepare,
+    "review",
+    edit,
+  ]);
+});

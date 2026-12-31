@@ -20,6 +20,7 @@ from mcp.types import TextContent
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+import workspace_edits
 import workspace_drive
 import workspace_calendar
 import workspace_contacts
@@ -30,6 +31,13 @@ import gusto
 import inventory
 from paths import PERSONAL_DIR
 
+WORKSPACE_EDIT_SCOPE = (
+    "openid https://www.googleapis.com/auth/userinfo.email "
+    "https://www.googleapis.com/auth/drive "
+    "https://www.googleapis.com/auth/calendar.readonly "
+    "https://www.googleapis.com/auth/calendar.events "
+    "https://www.googleapis.com/auth/contacts"
+)
 HOME = PERSONAL_DIR
 BASE = "/api/connections"
 WORKSPACE_TOOLS = {
@@ -260,12 +268,14 @@ def gmail_review_key():
     return None
 
 
-def start(cfg, uid, key):
+def start(cfg, uid, key, *, edit=False):
+    if edit and (key != "workspace" or not gmail_review_key()):
+        raise PermissionError
     app = APPS[key]
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     save(
         path(cfg, uid, key).with_suffix(".pending"),
-        dict(state=state, verifier=verifier, expires=time.time() + 600),
+        dict(state=state, verifier=verifier, expires=time.time() + 600, edit=edit),
     )
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -282,7 +292,9 @@ def start(cfg, uid, key):
                 code_challenge=challenge,
                 code_challenge_method="S256",
                 response_type="code",
-                scope=gmail.READ_SCOPE if key == "gmail" and not gmail_review_key() else app["scope"],
+                scope=WORKSPACE_EDIT_SCOPE if edit else (
+                    gmail.READ_SCOPE if key == "gmail" and not gmail_review_key() else app["scope"]
+                ),
                 **(
                     dict(access_type="offline", prompt="consent select_account")
                     if key in ("gmail", "workspace")
@@ -303,10 +315,12 @@ async def exchange(key, data, cfg):
         if key == "dropbox" and (data.get("grant_type") == "authorization_code" or "scope" in tokens):
             if set(tokens.get("scope", "").split()) != set(dropbox_files.SCOPE.split()):
                 raise PermissionError
-        if key == "workspace":
-            if set(tokens.get("scope", "").split()) != set(APPS[key]["scope"].split()):
-                raise PermissionError
         extra = {}
+        if key == "workspace":
+            scopes = set(tokens.get("scope", "").split())
+            if scopes not in (set(APPS[key]["scope"].split()), set(WORKSPACE_EDIT_SCOPE.split())):
+                raise PermissionError
+            extra["edit"] = scopes == set(WORKSPACE_EDIT_SCOPE.split())
         if key == "gmail":
             scopes = set(tokens.get("scope", "").split())
             if scopes not in ({gmail.READ_SCOPE}, set(gmail.SCOPE.split()), {gmail_modify.SCOPE}):
@@ -399,6 +413,8 @@ async def finish(cfg, uid, allowed, body):
                 trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}
             ) as http:
                 if key == "workspace":
+                    if tokens["edit"] != item.get("edit", False):
+                        raise PermissionError
                     tokens["account_id"], tokens["account"] = await workspace_profile(http)
                 else:
                     tokens["account"] = await gmail.profile(http)
@@ -427,7 +443,7 @@ async def settings(cfg, uid, allowed, body):
             return await dropbox_files.read(await access_token(cfg, uid, key),
                                             load(path(cfg, uid, key))["account_id"], body["args"])
         if action == "start":
-            return dict(url=start(cfg, uid, key))
+            return dict(url=start(cfg, uid, key, edit=body.get("edit") is True))
         if action in ("pause", "resume"):
             file = path(cfg, uid, key)
             save(file, {**load(file), "paused": action == "pause"})
@@ -452,6 +468,7 @@ async def settings(cfg, uid, allowed, body):
                 disabled=k not in allowed,
                 paused=token.get("paused", False),
                 account=token.get("account"),
+                **({"edit": bool(token.get("edit"))} if k == "workspace" and gmail_review_key() else {}),
                 **({"compose": bool(token.get("compose")), "modify": bool(token.get("modify"))}
                    if k == "gmail" and gmail_review_key() else {}),
             )
@@ -476,6 +493,8 @@ async def access_token(cfg, uid, key):
             ),
             cfg,
         )
+        if key == "workspace" and renewed.get("edit", False) != token.get("edit", False):
+            raise PermissionError
         token.update(renewed)
         save(file, token)
     return token["access"]
@@ -496,9 +515,13 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                 continue
             # Rotate on reconnect, keep the same opaque ID across token refreshes.
             binding = {}
-            if (reads or (reviewed and key == "gmail")) and key in ("gmail", "truss", "workspace") and token.get("connection_id"):
+            if (reads or (reviewed and key in ("gmail", "workspace"))) and key in ("gmail", "truss", "workspace") and token.get("connection_id"):
                 binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
             if key == "workspace":
+                if reviewed and not reads and token.get("edit") and binding:
+                    for tool in workspace_edits.tools(token["connection_id"]):
+                        routes[tool.name] = (key, tool.name)
+                        output.append(tool)
                 for tool, _ in WORKSPACE_TOOLS.values():
                     routes[tool.name] = (key, tool.name)
                     output.append(tool.model_copy(update=binding))
@@ -550,8 +573,14 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                 ) as http:
                     if await workspace_profile(http) != (token["account_id"], token["account"]):
                         raise PermissionError
-                    _, module = WORKSPACE_TOOLS[remote]
-                    result = await module.read(http, remote, arguments)
+                    if remote in WORKSPACE_TOOLS:
+                        _, module = WORKSPACE_TOOLS[remote]
+                        result = await module.read(http, remote, arguments)
+                    else:
+                        if (not reviewed or reads or not token.get("edit") or not expected
+                                or token.get("connection_id") != expected):
+                            raise PermissionError
+                        result = await workspace_edits.run(http, token["account"], expected, remote, arguments)
                 return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
             if key == "dropbox":
                 result = await dropbox_files.read(await access_token(cfg, uid, key),
