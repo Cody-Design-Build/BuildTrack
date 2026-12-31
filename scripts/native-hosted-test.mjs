@@ -162,6 +162,7 @@ try {
       changes:[{label:'Paint',before:'300',after:'150'}]})),
   ];
   let commandReviewed=false, shellOpen=false, shellInput='', folder='', saved;
+  const extendedUntil = Date.now() + 300000;
   let setupReviewed=false, reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
     const req = route.request();
@@ -215,6 +216,11 @@ try {
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
       const {id,reply:answer}=req.postDataJSON();
+      if (req.postDataJSON().opened) {
+        assert.deepEqual(req.postDataJSON(), {id:'request', opened:true});
+        assert.equal(reviewed,false);
+        return reply({expires:extendedUntil});
+      }
       if (id===queue[0]?.tool+'-'+queue.length) {
         assert.deepEqual(req.postDataJSON(),{id,reply:queue[0].tool!=='forget'});
         queue.shift();
@@ -243,7 +249,7 @@ try {
       if(outages===3){outages--;return route.fulfill({headers,body:'{"sessions":['});}
       if(outages>0){outages--;return reply({},503);}
       if(sent&&exchanges<3)return reply({},401);
-      const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',conversation,source:'buildtrack',tool:'rename_and_create_job',args:{jobId:'example',currentName:'Maple Site',renameTo:'Maple Annex',address:'10 Maple Ct',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:'sample',name:'Rita Moss'}]},expires:Date.now()+90000})):[];
+      const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',awaitingDisplay:true,conversation,source:'buildtrack',tool:'rename_and_create_job',args:{jobId:'example',currentName:'Maple Site',renameTo:'Maple Annex',address:'10 Maple Ct',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:'sample',name:'Rita Moss'}]},expires:Date.now()+90000})):[];
       if(reviewed&&!setupReviewed) actions.push({conversation:'chat',id:'setup',source:'buildtrack',tool:'create_job_with_owners',
         args:{name:'Birch Cottage',existingOwners:[{id:'internal-123',name:'Sam Park'}],newOwners:[{firstName:'Lee',lastName:'Park',email:'lee@example.test'}]},expires:Date.now()+90000});
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
@@ -363,6 +369,8 @@ try {
   const review=page.getByRole('region',{name:'Review Agent action'});
   assert.equal(await review.locator('pre').isVisible(),false);
   assert.equal(await review.getByRole('link',{name:'Maple Site'}).getAttribute('href'),'/jobs/example');
+  const deadline = await page.evaluate(ms=>new Date(ms).toLocaleTimeString(),extendedUntil);
+  await review.getByText('Review by '+deadline+' to continue.',{exact:true}).waitFor();
   await review.getByText('Maple Annex',{exact:true}).waitFor();
   await review.getByText('Maple House',{exact:true}).waitFor();
   await review.getByText('Rita Moss',{exact:true}).waitFor();
