@@ -30,7 +30,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     b.onResolve({filter:/\/cloud$/},()=>({path:'cloud',namespace:'fixture'}));
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
-      export const workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
+      export const surfaceAccount=()=>null, workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
       export const currentCompany=()=> 'company';`}));
   }}], bundle:true, jsx:'automatic', write:false, define:{'import.meta.env.VITE_CONNECTIONS':'"1"','import.meta.env.DEV':'false','import.meta.env.VITE_WORKSPACE_URL':JSON.stringify('https://ai.example.test'),'import.meta.env.VITE_NATIVE_AGENT':'false'},
 });
@@ -175,6 +175,7 @@ try {
     if(path==='auth/logout'){logout=true;return reply({});}
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
+      assert.equal(data.surfaceEnabled,undefined);
       assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
       assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
       assert.ok(data.submission);sent=true;return reply({id:'chat'});}

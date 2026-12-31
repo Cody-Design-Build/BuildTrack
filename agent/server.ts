@@ -301,6 +301,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
   const resolved = resolveSession(directory.records, saved, text, pending);
   const linked: SessionRead = {
     delegated,
+    surfaceEnabled: !delegated && data.surfaceEnabled === true,
     jobs: [],
     ask: resolved.ask,
     rename: (session, title) =>

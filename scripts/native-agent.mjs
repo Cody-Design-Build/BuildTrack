@@ -18,7 +18,7 @@ for (const user of accounts) execFileSync(process.execPath, ['accounts.ts', 'add
 const child = spawn(process.execPath, ['team.ts', '--offline'], { cwd, env, stdio: ['ignore','pipe','inherit'] });
 await Promise.race([once(child.stdout, 'data'), once(child,'exit').then(() => { throw Error('Gateway failed'); })]);
 const server = await createServer({
-  define: { 'import.meta.env.VITE_NATIVE_AGENT': 'true' },
+  define: { 'import.meta.env.VITE_TEST_SURFACES': '"1"', 'import.meta.env.VITE_NATIVE_AGENT': 'true' },
   server: { host: '127.0.0.1', port: 5197, strictPort: true },
   plugins: [{ name: 'offline-agent', configureServer(vite) {
     vite.middlewares.use('/__agent', async (req, res) => {

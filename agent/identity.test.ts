@@ -130,3 +130,31 @@ test("OAuth clients can delegate but cannot obtain a browser approval session", 
   assert.equal(await auth.open(token, company, true), sid);
   assert.equal(await auth.open(token, company), undefined);
 });
+
+test("sidebar opt-in requires a verified company entitlement and a browser session", async () => {
+  let surfaceCompany: unknown;
+  const auth = identities(
+    { company, url: "https://test.invalid", key: "public" },
+    async (input) => Response.json(
+      String(input).endsWith("/user")
+        ? { id, email: "member@example.org", email_confirmed_at: "today",
+            user_metadata: { surface_company: company },
+            app_metadata: { surface_company: surfaceCompany } }
+        : [{ user_id: id, company_id: company }],
+    ),
+  );
+  const sid = await auth.open("sample", company);
+  assert.ok(sid);
+  assert.equal(await auth.surfaceEnabled(sid, true), false);
+  surfaceCompany = crypto.randomUUID();
+  assert.equal(await auth.surfaceEnabled(sid, true), false);
+  surfaceCompany = company;
+  assert.equal(await auth.surfaceEnabled(sid, false), false);
+  assert.equal(await auth.surfaceEnabled(sid, "true"), false);
+  assert.equal(await auth.surfaceEnabled(sid, true), true);
+  const delegated = await auth.open("delegated", company, true);
+  assert.ok(delegated);
+  assert.equal(await auth.surfaceEnabled(delegated, true), false);
+  auth.logout(sid);
+  assert.equal(await auth.surfaceEnabled(sid, true), false);
+});

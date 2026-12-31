@@ -1,4 +1,5 @@
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
+import { useSurfaceAccess } from '../useSurfaceAccess';
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
 import { AgentWorkflows, type Library, type Recipe } from './AgentWorkflows';
@@ -43,6 +44,7 @@ function transient(error: unknown) {
 }
 
 function useWorkspace(account: Account | undefined, active:boolean) {
+  const { enabled: surfaceEnabled } = useSurfaceAccess();
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(()=>{
@@ -200,7 +202,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       const result = await request('api/send', account, {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,...(!selected?run:{}),
-        permission, files: encoded, page,
+        permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(!selected && instructions ? {instructions} : {}),
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);

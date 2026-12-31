@@ -1,5 +1,13 @@
 # Personal Surface sidebars
 
+## Private preview
+
+Only an account enrolled by the installation operator sees **Settings → Modules & features → Personal sidebars**. It starts on for that account in the selected company. Turning it off hides the switcher entries, redirects sidebar bookmarks home and disables sidebar actions in Agent on this browser. Turn it back on to restore the menu and saved pages. Standard navigation and everyone else's workspace stay unchanged.
+
+To enroll one member, use the Supabase Auth admin interface or server-side admin API to merge `{"surface_company":"<company-uuid>"}` into that verified user's **app_metadata**. Preserve the other fields. Never put this in user-editable metadata. Clear that field to revoke enrollment. Owner and admin roles alone do not grant access. Reload BuildTrack after enrollment changes. Agent also requires normal workspace access and checks enrollment on each opted-in message.
+
+To verify, compare the enrolled account with a second member in a separate browser profile. The second member should see no switch or **My sidebars** menu and opening `/surface/new` should return home. If the switch is missing for the enrolled user, verify the active company ID and reload. Existing local definitions remain on the device after access is disabled. The public demo and ordinary unsigned local builds omit the preview.
+
 ## Start in chat
 
 With [Agent configured](agents.md), open the pane on any page or use the full Agent workspace. Try “Create a Field Work sidebar with an overdue count and a second page listing tasks due in the next two weeks.”
@@ -10,7 +18,7 @@ Agent asks before reading your sidebar list or a saved definition. **Share once*
 
 ## Start in the editor
 
-Open **Switch apps** at the top of the left sidebar and choose **New sidebar**. Every member can try the Project Management starter. No database setup or extra service is required. Each page title becomes a sidebar link in the order shown in the definition.
+Open **Switch apps** at the top of the left sidebar and choose **New sidebar**. The editor opens with a Project Management starter. Each page title becomes a sidebar link in the order shown in the definition.
 
 1. Choose **Preview pages** to check the morning dashboard and two-week lookahead. The preview is read-only.
 2. Edit the JSON or open the [Agent pane](agents.md) while the editor is open. If Agent is configured, try “Edit the open draft. Rename this sidebar Field Work and add a page called Past due with an overdue count and table.” Messages from this editor include the draft. Keep sensitive notes and credentials out of it.
