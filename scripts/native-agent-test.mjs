@@ -34,9 +34,16 @@ try {
     assert(searchBox.x + searchBox.width <= plus.x && Math.abs(searchBox.y + searchBox.height/2 - plus.y - plus.height/2) < 2);
     assert.equal(await createSession.innerText(),"");
     assert.equal(await page.locator('header input[aria-label=Search]').count(),0);
-    await page.getByRole('tab',{name:'Context'}).press('ArrowRight');
+    const settingsPanel=page.locator('#session-sidebar');
+    const openSettings=async()=>{ if (!await settingsPanel.isVisible()) await page.getByLabel('Toggle session settings').click(); };
+    const openFiles=async()=>{
+      await page.getByLabel('Open workspace tab').click();
+      await page.getByRole('dialog').getByRole('button',{name:'Files',exact:true}).click();
+    };
+    await openFiles();
     await page.getByRole('tab',{name:'Files',selected:true}).waitFor();
     await click('Drawings');
+    await page.getByRole('tab',{name:'Chat'}).click();
     for (const side of ['left','right']) {
       const grip = page.getByRole('separator',{name:'Resize '+side+' sidebar'});
       await grip.hover();
@@ -50,19 +57,19 @@ try {
       await grip.press('Home');
       assert.equal(await grip.getAttribute('aria-valuenow'),width);
     }
-    await click('Context');
+    await openSettings();
     await page.getByLabel('Instructions for this session').fill('Draft instructions');
     await click('Files');
     await click('Sample.pdf');
-    await click('Context');
+    await openSettings();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Draft instructions');
     await page.getByLabel('Instructions for this session').fill('');
     const settings = page.locator('#session-sidebar');
     const composer = page.locator('form').filter({has:page.getByLabel('Message',{exact:true})});
     assert.equal(await composer.locator('input[type=file],fieldset').count(),0);
     await settings.getByLabel('Remove Sample.pdf').click();
-    await page.locator('header').getByLabel('Toggle session sidebar').click();
-    await page.getByLabel('Session sidebar',{exact:true}).waitFor({state:'hidden'});
+    await page.locator('header').getByLabel('Toggle session settings').click();
+    await page.locator('#session-sidebar').waitFor({state:'hidden'});
     await page.locator('aside').getByRole('button',{name:/^Build /}).click();
     await page.getByText('Running',{exact:true}).waitFor();
     await page.keyboard.press('Escape');
@@ -107,15 +114,15 @@ try {
     await switchTo('Surface');
     await switchTo('Agent');
     assert.equal(await box.inputValue(),'Private draft');
-    await click('Context');
+    await openSettings();
     await click('field · Sign out');
     await click('Open office');
     assert.equal(await box.inputValue(),'');
     assert.ok(!(await page.locator('body').innerText()).includes(text));
-    await click('Context');
+    await openSettings();
     await click('office · Sign out');
     await click('Open field');
-    await page.locator('#session-sidebar').waitFor();
+    await openSettings();
     assert.equal((await page.locator('#session-sidebar').boundingBox()).y,0);
     assert.equal(await page.locator('header input[aria-label=Search]').count(),0);
     await page.locator('nav button').filter({hasText:text}).first().click();
@@ -155,7 +162,7 @@ try {
     await settings.locator('input[type=file]').setInputFiles(['sample.pdf','extra.pdf'].map(name=>({name,mimeType:'application/pdf',buffer})));
     await settings.getByLabel('Remove extra.pdf').click();
     await settings.getByRole('spinbutton').fill('');
-    await page.getByLabel('Toggle session sidebar').click();
+    await page.getByLabel('Toggle session settings').click();
     assert.ok(await composer.getByRole('button',{name:'Send',exact:true}).isDisabled());
     await page.getByLabel('Open session settings').click();
     await page.getByRole('spinbutton').fill('2');
@@ -179,7 +186,7 @@ try {
     await box.fill("We are working on the job Cedar House.");
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByLabel('Unlink Cedar House').waitFor();
-    await page.getByRole('tab',{name:'Context',exact:true}).click();
+    await openSettings();
     await page.getByLabel('Session title').fill('Project review');
     await page.getByLabel('Instructions for this session').fill('Use short answers.');
     await click('Save settings');
@@ -210,7 +217,7 @@ try {
     await page.getByRole('button',{name:'Settle Project review',exact:true}).first().click();
     await page.getByRole('button',{name:/^Settled/}).first().click();
     await page.getByRole('button',{name:'Reopen Project review',exact:true}).first().click();
-    await page.getByRole('tab',{name:'Context',exact:true}).click();
+    await openSettings();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
     await box.fill('Use change order 12-2.');
     await page.getByRole('button',{name:'Send',exact:true}).click();
@@ -224,12 +231,13 @@ try {
     await history.evaluate(el=>el.scrollTop=0);
     assert.equal((await composer.boundingBox()).y,beforeScroll.y);
     await page.setViewportSize({width:390,height:844});
-    await page.getByLabel('Toggle session sidebar').click();
+    await page.getByLabel('Toggle session settings').click();
     await page.getByLabel('Open session settings').click();
-    await page.getByRole('tab',{name:'Context',selected:true}).waitFor();
-    await page.getByRole('tab',{name:'Files'}).click();
+    await settingsPanel.waitFor();
+    await click('Close settings');
+    await openFiles();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
-    await page.getByLabel('Toggle session sidebar').click();
+    await page.getByRole('tab',{name:'Chat'}).click();
     await page.getByLabel('Message',{exact:true}).fill('Mobile draft');
     await page.getByLabel('Message',{exact:true}).press('Enter');
     assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Mobile draft\n');

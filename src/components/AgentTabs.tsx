@@ -9,16 +9,18 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { TabsContent, TabsTrigger } from './ui/tabs';
 
 const content = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('files') }),
   z.object({ kind: z.literal('data'), view: agentViewSchema }),
   z.object({ kind: z.literal('dashboard'), library: z.uuid(), page: z.string() }),
 ]);
 type Content = z.infer<typeof content>;
 const session = z.object({
   active: z.string(),
+  previous: z.uuid().optional(),
   tabs: z.array(z.object({ id: z.uuid(), content })),
 });
 const saved = z.array(agentViewSchema);
-const empty = { active: 'Session settings', tabs: [] };
+const empty = { active: 'Chat', tabs: [] };
 const presets: AgentView[] = [
   { title: 'Jobs', source: 'jobs' },
   { title: 'Tasks', source: 'tasks' },
@@ -56,16 +58,22 @@ export function useAgentTabs(owner: string, conversation: string | null) {
   const key = (id: string | null) => owner && 'bt-agent-tabs.v1:' + JSON.stringify([owner, id]);
   const local = useLocal(key(conversation), session, empty);
   const library = useLocal(owner && 'bt-agent-views.v1:' + owner, saved, []);
-  const { tabs, active } = local.value;
+  const { tabs, previous } = local.value;
+  const active = tabs.some((t) => t.id === local.value.active) ? local.value.active : 'Chat';
+  const target = active === 'Chat' ? previous : active;
   const selected = tabs.find((t) => t.id === active)?.content;
+  const editing = tabs.find((t) => t.id === target)?.content;
   function focus(id: string) {
-    local.store({ active: id, tabs });
+    local.store({ active: id, tabs, previous: id === 'Chat' && selected?.kind === 'data' ? active : undefined });
   }
   function open(value: Content, replace = false) {
     const existing = tabs.find((t) => JSON.stringify(t.content) === JSON.stringify(value));
     if (existing && !replace) return focus(existing.id);
-    if (replace && selected?.kind === 'data') {
-      local.store({ active, tabs: tabs.map((t) => (t.id === active ? { ...t, content: value } : t)) });
+    if (replace && editing?.kind === 'data') {
+      local.store({
+        active: target ?? active,
+        tabs: tabs.map((t) => (t.id === target ? { ...t, content: value } : t)),
+      });
       return;
     }
     const id = crypto.randomUUID();
@@ -88,7 +96,18 @@ export function useAgentTabs(owner: string, conversation: string | null) {
       /* Storage is optional. */
     }
   }
-  return { tabs, active, selected, focus, open, close, started, library, failed: local.failed || library.failed };
+  return {
+    tabs,
+    active,
+    selected,
+    editing,
+    focus,
+    open,
+    close,
+    started,
+    library,
+    failed: local.failed || library.failed,
+  };
 }
 type Workspace = ReturnType<typeof useAgentTabs>;
 
@@ -109,15 +128,17 @@ export function AgentTabLabels({ workspace }: { workspace: Workspace }) {
   const dashboards = useDashboards();
   useLayoutEffect(() => {
     document
-      .querySelector('#session-sidebar [role="tab"][aria-selected="true"]')
+      .querySelector('#agent-tabs [role="tab"][aria-selected="true"]')
       ?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }, [workspace.active]);
   return workspace.tabs.map(({ id, content }) => {
     const title =
-      content.kind === 'data'
-        ? content.view.title
-        : (dashboards.find((d) => d.library === content.library && d.page.id === content.page)?.page.title ??
-          'Unavailable');
+      content.kind === 'files'
+        ? 'Files'
+        : content.kind === 'data'
+          ? content.view.title
+          : (dashboards.find((d) => d.library === content.library && d.page.id === content.page)?.page.title ??
+            'Unavailable');
     return (
       <TabsTrigger key={id} value={id} title={title}>
         <span className="max-w-40 truncate">{title}</span>
@@ -153,6 +174,9 @@ export function OpenAgentTab({ workspace, ask }: { workspace: Workspace; ask: ()
         >
           <Sparkles className="size-4" />
           Create a view with Agent
+        </button>
+        <button className={button} onClick={() => choose({ kind: 'files' })}>
+          Files
         </button>
         {presets.map((view) => (
           <button key={view.title} className={button} onClick={() => choose({ kind: 'data', view })}>
@@ -199,7 +223,7 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
   const dashboards = useDashboards();
   const Page = usePlugins().find((p) => p.surfacePage)?.surfacePage;
   const { selected, library } = workspace;
-  if (!selected) return null;
+  if (!selected || selected.kind === 'files') return null;
   const dashboard =
     selected.kind === 'dashboard' &&
     dashboards.find((d) => d.library === selected.library && d.page.id === selected.page);

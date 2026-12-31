@@ -17,21 +17,26 @@ try {
   const surface = () =>
     p.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('buildtrack.surfaces.')));
   await p.goto('http://127.0.0.1:5197/surface/new');
-  await p
-    .getByLabel('Surface definition')
-    .fill(
-      JSON.stringify({
-        name: 'Sample',
-        pages: [{ id: 'week', title: 'Weekly', blocks: [{ kind: 'card', title: 'Late', source: 'overdue' }] }],
-      }),
-    );
+  await p.getByLabel('Surface definition').fill(
+    JSON.stringify({
+      name: 'Sample',
+      pages: [{ id: 'week', title: 'Weekly', blocks: [{ kind: 'card', title: 'Late', source: 'overdue' }] }],
+    }),
+  );
   await button('Save view').click();
   await p.waitForURL(/\/week$/);
   const original = await surface();
   assert.equal(original.length, 1);
   await p.goto('http://127.0.0.1:5197/agent');
   await button('Open field').click();
-  await button('Toggle session sidebar').click();
+  await tab('Chat').waitFor();
+  assert.equal(await tab('Context').count(), 0);
+  assert.equal(await tab('Files').count(), 0);
+  await p.getByLabel('Message', { exact: true }).fill('Keep my draft');
+  await open('Files');
+  await tab('Files').waitFor();
+  await button('Close tab').click();
+  assert.equal(await p.getByLabel('Message', { exact: true }).inputValue(), 'Keep my draft');
   await open('Sample / Weekly');
   await p.getByRole('heading', { name: 'Weekly' }).waitFor();
   await button('Close tab').click();
@@ -39,6 +44,7 @@ try {
     await open(name);
     await p.getByRole('region', { name, exact: true }).waitFor();
   }
+  await tab('Chat').click();
   const sent = p.waitForRequest((r) => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', { exact: true }).fill('Preview overdue tasks tab');
   await button('Send').click();
@@ -49,6 +55,7 @@ try {
   await tab('Overdue tasks').waitFor();
   await button('Save in Agent').click();
   await tab('Tasks').click();
+  await button('Show chat alongside').click();
   await button('Replace current tab').click();
   assert.equal(await tab('Tasks').count(), 0);
   await button('Close tab').click();
@@ -58,8 +65,7 @@ try {
   await button('Close tab').click();
   await p.locator('nav button').filter({ hasText: 'Preview overdue tasks tab' }).first().click();
   await tab('Contacts').waitFor();
-  await button('Toggle session sidebar').click();
-  await button('Toggle session sidebar').click();
+  await tab('Chat').click();
   await tab('Contacts').click();
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
