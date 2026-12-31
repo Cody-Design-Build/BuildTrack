@@ -76,6 +76,14 @@ Connect your mailbox in **Settings → Connections → My Connections**. A **Con
 
 Use **Ask first** or **Automatic** for changes. Neither mode remembers approval for a Gmail write. If an action times out, check the mailbox before retrying. The Agent sends plain text and supports attachments through the proposal workflow below.
 
+### Find job correspondence
+
+With Gmail connected, open hosted Agent and ask “What did the owners want changed in the Oak Street proposal?” Agent can check correspondence when the answer depends on customer feedback, a commitment or a prior discussion. It skips ordinary edits. Say “use only BuildTrack records” to exclude mail. No inbox runs in the background.
+
+When you send a proposal through BuildTrack, Agent remembers the Gmail thread for that proposal and job. Replies on that thread can be found even if the subject never mentions the site. For other correspondence, Agent can search by job name, street address and document number, then check the people and details. Similar matches remain unconfirmed. Ask for sender, subject and date to verify an answer. A missing search result cannot establish that nobody replied.
+
+Links belong to your current Gmail connection. Other employees do not inherit them. Saved drafts, messages sent later from Gmail and older mail are searchable but have no automatic link. Reconnecting starts a new set of links. Agent does not automatically write email summaries to About or the shared Log. As with other Gmail reads, excerpts can remain in private chat history.
+
 ### Email a proposal with Gmail
 
 1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Update permissions** and grant the requested mailbox access.

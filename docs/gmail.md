@@ -129,3 +129,13 @@ Add the modify scope to the Google project and update the connector, hosted Agen
 6. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
 
 To disable access, remove the grants and check individual overrides. Disconnect removes local credentials. Revoke Google consent separately if required. To roll back the service, restore the previous build and matching configuration, retaining the original encryption key. See the [connector reference](../connectors/README.md) for other providers.
+
+## Job correspondence in hosted Agent
+
+Deploy the current connector and hosted Agent together. Existing Gmail read permissions support lookup. The existing reviewed send setup is required to associate new proposals automatically. No new OAuth scopes, webhook, scheduled task or shared database migration is needed. Standalone, delegated and offline sessions lack the job lookup tool.
+
+The supervisor creates `$BUILDTRACK_TEAM/job-mail.sqlite`. Protect it and its sidecars like the other team databases and back it up with the service stopped. Each link holds the company, member, connection, job, proposal and Gmail thread IDs. This index contains no message text. Disconnecting or switching mailboxes makes old links inaccessible through the tool. Old rows stay on disk. Permissions and record visibility are checked on lookup.
+
+For a read-only check, choose a sample job with existing mail, then ask “What did the customer request for this job? Cite the subject and date.” Verify the result against Gmail. To check persistence, use a proposal already delivered through the updated integration and repeat the lookup in a fresh conversation. A draft alone should never create a link. If send succeeds but indexing fails, search Sent manually and do not resend. If lookup is missing, check the member's Gmail connection, connector version and Agent settings. Reconnect legacy accounts that lack a connection identifier.
+
+The hosted Linux service is the target. Tests simulate Gmail and the signed-in member. Live Google delivery and Mac mini hosting have not been tested for this feature.

@@ -1,3 +1,4 @@
+import { findJobMail, jobMailTool, type JobMail } from "./job-mail.ts";
 import {
   Client,
   StreamableHTTPClientTransport,
@@ -63,6 +64,7 @@ export async function workspaceAction(
   personal = true,
   permission: Permission = "ask",
   terminal?: (command: string, conversation: string) => Promise<string>,
+  mailLinks?: JobMail,
 ): Promise<string> {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("Invalid request");
@@ -101,12 +103,16 @@ export async function workspaceAction(
     if (permission === "read-only") return blocked;
     const { command } = args;
     if (
-      !terminal || !ask || tool !== "run" ||
-      typeof command !== "string" || !command.trim() ||
+      !terminal ||
+      !ask ||
+      tool !== "run" ||
+      typeof command !== "string" ||
+      !command.trim() ||
       Object.keys(args).length !== 1 ||
       // Keep the reviewed text legible. Allow tabs and line feeds for scripts.
       /[\p{C}\p{Zl}\p{Zp}]/u.test(command.replace(/[\t\n]/g, ""))
-    ) throw Error("Invalid or unavailable terminal command");
+    )
+      throw Error("Invalid or unavailable terminal command");
     await credential(id);
     const result = await ask(id, conversation, source, tool, { command });
     if (result === reviewExpired) return expired;
@@ -115,8 +121,7 @@ export async function workspaceAction(
     return JSON.stringify({ output: await terminal(command, conversation) });
   }
   if (source === "page") {
-    if (!ask || (!pageReads.has(tool) && !pageChanges.has(tool)))
-      throw Error();
+    if (!ask || (!pageReads.has(tool) && !pageChanges.has(tool))) throw Error();
     await credential(id);
     const result = await ask(
       id,
@@ -221,6 +226,64 @@ export async function workspaceAction(
       tools.push(...next.tools);
       cursor = next.nextCursor;
     }
+    const gmail = tools.find((t) => t.name === "gmail_search")?._meta?.[
+      "buildtrack/connection"
+    ];
+    if (
+      source === "reads" &&
+      mailLinks &&
+      typeof gmail === "string" &&
+      /^[a-f0-9]{32}$/.test(gmail) &&
+      tools.some(
+        (t) =>
+          t.name === "gmail_read_thread" &&
+          t._meta?.["buildtrack/connection"] === gmail,
+      )
+    ) {
+      tools.push(jobMailTool);
+      if (tool === jobMailTool.name) {
+        binding = gmail;
+        const { company } = await credential(id);
+        const result = await findJobMail(
+          mailLinks,
+          { company, member: id, connection: gmail },
+          args,
+          async (collection, recordId) => {
+            const reply = JSON.parse(
+              await workspaceAction(
+                app,
+                id,
+                credential,
+                {
+                  source: "buildtrack",
+                  tool: "get_record",
+                  params: JSON.stringify({ collection, id: recordId }),
+                },
+                undefined,
+                false,
+                "read-only",
+              ),
+            );
+            if (reply.error) throw Error("Record unavailable");
+            return JSON.parse(reply.content[0].text);
+          },
+          async (query) => {
+            const result = await client.callTool({
+              name: "gmail_search",
+              arguments: { query },
+            });
+            if (
+              result.isError ||
+              !Array.isArray(result.content) ||
+              result.content[0]?.type !== "text"
+            )
+              throw Error();
+            return JSON.parse(result.content[0].text);
+          },
+        );
+        return JSON.stringify(result);
+      }
+    }
     const rawMail = new Set([
       "gmail_create_draft",
       "gmail_send_draft",
@@ -265,6 +328,7 @@ export async function workspaceAction(
           next: "Check hosted Gmail setup and look for Update permissions in Settings → Connections.",
         });
       binding = connection;
+      const { company } = await credential(id);
       const reviewMail = (name: string, preview: Record<string, unknown>) =>
         ask(id, conversation, "provider", name, preview);
       const invoke = async (name: string, data: Record<string, unknown>) => {
@@ -302,6 +366,15 @@ export async function workspaceAction(
                 ),
               reviewMail,
               invoke,
+              mailLinks
+                ? (job, budget, thread) =>
+                    mailLinks.save(
+                      { company, member: id, connection },
+                      job,
+                      budget,
+                      thread,
+                    )
+                : undefined,
             )
           : mailboxAction(tool, args, reviewMail, invoke);
       return JSON.stringify(

@@ -56,12 +56,12 @@ class GmailTests(unittest.IsolatedAsyncioTestCase):
                     http.post.return_value = httpx.Response(
                         200,
                         request=httpx.Request("POST", gmail.ROOT),
-                        json={"id": "sent"},
+                        json={"id": "sent", "threadId": "conversation"},
                     )
                     result = await gmail.write(
                         "token", account, "gmail_send_draft", send
                     )
-                    self.assertEqual(result, {"messageId": "sent"})
+                    self.assertEqual(result, {"messageId": "sent", "threadId": "conversation"})
                     http.post.assert_awaited_with(
                         gmail.ROOT + "drafts/send",
                         json={"id": "draft", "message": {"raw": raw}},

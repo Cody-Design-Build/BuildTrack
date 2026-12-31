@@ -73,6 +73,7 @@ test("prepare only customer contacts and the exact authorized proposal packet", 
       read,
     );
   assert.deepEqual(await go(), {
+    jobId: "j",
     to: ["one@example.test", "two@example.test"],
     filename: "Proposal P-1.pdf",
     url,
