@@ -2,10 +2,10 @@ import { Page } from './Page';
 import { useState } from 'react';
 import { PageEvidence } from '../../components/PageEvidence';
 import { Button } from '../../components/ui/button';
-import { parseSurface, type Surface } from '../../surface';
+import { nativeRoute, parseSurface, type Surface } from '../../surface';
 
 const format = {
-  name: 'Sidebar name',
+  name: 'View name',
   pages: [{
     id: 'unique-lowercase-slug',
     title: 'Page title',
@@ -20,7 +20,7 @@ const format = {
 
 export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next: Surface) => void }) {
   const pretty = JSON.stringify(value, null, 2);
-  const initial = pretty.length > 50000 ? JSON.stringify(value) : pretty;
+  const [initial] = useState(() => pretty.length > 50000 ? JSON.stringify(value) : pretty);
   const [draft, setDraft] = useState(initial);
   const [preview, setPreview] = useState<Surface>();
   const [error, setError] = useState('');
@@ -32,7 +32,7 @@ export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next
   return <div className="space-y-3">
     <PageEvidence label="Surface · Sidebar editor" rows={rows} scope={{
       unsaved: draft !== initial, truncated: draft.length > 72000, example: format,
-      sources: { jobs: 'active jobs', tasks: 'open tasks', overdue: 'overdue open tasks', lookahead: 'open tasks due today through the next 13 days' }, links: ['/jobs', '/tasks', '/schedule'], error,
+      sources: { jobs: 'active jobs', tasks: 'open tasks', overdue: 'overdue open tasks', lookahead: 'open tasks due today through the next 13 days' }, links: ['/jobs', '/tasks', '/schedule'], nativePages: nativeRoute.options, error,
     }} />
     <p className="text-sm text-muted-foreground">
       Ask Agent to design these pages or edit the JSON below. Messages sent from this editor include the draft.
@@ -50,7 +50,7 @@ export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next
     <Button key={draft} onClick={() => {
       try { onSave(parseSurface(draft)); }
       catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save sidebar.'); }
-    }}>Save sidebar</Button>
+    }}>Save view</Button>
     </div>
     {preview && <section aria-label="Page preview" className="space-y-6 border-t pt-5">
       <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Preview · {preview.name}</h2>

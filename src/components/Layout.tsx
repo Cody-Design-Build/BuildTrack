@@ -1,7 +1,9 @@
+import { useActiveView } from '../useActiveView';
+import { viewLinks } from '../surface';
 import { useSurfaces } from '../useSurfaces';
 import { PageChat } from './PageEvidence';
 import { useSidebarWidth } from './SidebarResize';
-import { nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
+import { useNewViewDraft, nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
 import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { StatusCorner } from './StatusCorner';
 import { DemoNotice, DemoLinks } from './DemoNotice';
@@ -14,13 +16,13 @@ import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
 import { usePlugins, useSlot } from '../plugins/registry';
-import { useRenderedSidebar, useVisibleSidebarItems } from './useSidebarNav';
+import { useAvailableSidebarItems, useRenderedSidebar, useVisibleSidebarItems } from './useSidebarNav';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { BasePilot } from './BasePilot';
 import { useWorkspaceAccess } from './WorkspaceLaunch';
 import { signOut } from './CloudGate';
-import { Layers } from 'lucide-react';
-import { WorkspaceBrand, brandName } from './WorkspaceBrand';
+import { FileText, Layers, Pencil, Plus } from 'lucide-react';
+import { WorkspaceBrand } from './WorkspaceBrand';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Modal, PageHeaderView, PageView } from './Page';
@@ -40,20 +42,23 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const inBase = !!matchPath('/base/*', useLocation().pathname) && pilot;
   const { db } = useStore();
   const { items, enabled } = useSurfaces();
-  const surface = matchPath('/surface/:id/*', useLocation().pathname);
-  const name = brandName(db.workspaceBrand);
-  const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={inAgent ? 'Agent' : inBase ? 'Base' : 'Surface'} />;
+  const { entry, page } = useActiveView();
+  const availableItems = useAvailableSidebarItems();
+  const draftView = useNewViewDraft();
+  const personal = !inAgent && !inBase && entry;
+  const creating = useLocation().pathname === '/surface/new';
+  const view = inAgent ? 'Agent' : inBase ? 'Base' : creating ? 'New view' : entry?.versions[0].name ?? 'Surface';
+  const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={view} />;
   const style = 'flex min-w-0 items-center gap-2 rounded-md text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label="Switch apps" className={cn(style, 'h-11 hover:bg-muted data-[state=open]:bg-muted', collapsed ? 'px-2' : '-mx-2 flex-1 px-2')}>
+      <DropdownMenuTrigger aria-label="Switch apps" title={view} className={cn(style, 'h-11 hover:bg-muted data-[state=open]:bg-muted', collapsed ? 'px-2' : '-mx-2 flex-1 px-2')}>
         {brand}
         {!collapsed && <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
-        <DropdownMenuLabel className="truncate" title={name}>{name}</DropdownMenuLabel>
+      <DropdownMenuContent align="start" className="max-h-[75vh] w-56 overflow-y-auto">
         <DropdownMenuItem asChild>
-          <Link to="/" aria-current={!surface && !inBase && !inAgent}><Layers /> Surface {!surface && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
+          <Link to="/" state={{ surfaceId: null }} aria-current={!entry && !creating && !inBase && !inAgent}><Layers /> Surface {!entry && !creating && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
         </DropdownMenuItem>
         {available && <DropdownMenuItem asChild>
           {nativeAgent ? <Link to="/agent" aria-current={inAgent}><Bot /> Agent {inAgent && <Check className="ml-auto" />}</Link> : <a href="/?workspace=1"><Bot /> Agent</a>}
@@ -66,17 +71,20 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
           <Database /> Base <span className="ml-auto text-xs">Coming soon</span>
         </DropdownMenuItem>}
         {enabled && <>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>My sidebars</DropdownMenuLabel>
-        {items?.map(({ id, versions: [current] }) => (
-          <DropdownMenuItem asChild key={id}>
-            <Link to={`/surface/${id}/${current.pages[0].id}`}>
-              <Layers /><span className="truncate">{current.name}</span>
-              {surface?.params.id === id && <Check className="ml-auto" />}
-            </Link>
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuItem asChild><Link to="/surface/new">+ New sidebar</Link></DropdownMenuItem>
+          {items?.map(({ id, versions: [current] }) => (
+            <DropdownMenuItem asChild key={id}>
+              <Link to={`/surface/${id}/${(viewLinks(current, availableItems)[0]?.page ?? current.pages[0]).id}`}>
+                <Layers /><span className="truncate">{current.name}</span>
+                {personal && personal.id === id && <Check className="ml-auto" />}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          {available && draftView && <DropdownMenuItem onSelect={draftView}><Bot /> Create with Agent</DropdownMenuItem>}
+          <DropdownMenuItem asChild><Link to="/surface/new"><Plus /> New view</Link></DropdownMenuItem>
+          {personal && page && <DropdownMenuItem asChild>
+            <Link to={`/surface/${personal.id}/${page}/edit`}><Pencil /> Edit view</Link>
+          </DropdownMenuItem>}
         </>}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -185,7 +193,11 @@ function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: ()
 
 function SidebarBody({ available, collapsed, onCollapse }: { available: boolean; collapsed: boolean; onCollapse?: () => void }) {
   const { pathname } = useLocation();
-  const Sidebar = usePlugins().flatMap(p => p.routes ?? []).find(r => r.sidebar && matchPath(r.path, pathname))?.sidebar;
+  const { entry } = useActiveView();
+  const routes = usePlugins().flatMap(p => p.routes ?? []);
+  const Sidebar = entry && pathname !== '/agent'
+    ? routes.find(r => r.path === '/surface/:id/:page')?.sidebar
+    : routes.find(r => r.sidebar && matchPath(r.path, pathname))?.sidebar;
   const entries = useRenderedSidebar();
   const inAgent = useLocation().pathname === '/agent' && nativeAgent;
   return (
@@ -259,10 +271,15 @@ function BottomTabs() {
   const [more, setMore] = useState(false);
   const loc = useLocation();
   useEffect(() => setMore(false), [loc.pathname]);
-  const nav: NavItem[] = useVisibleSidebarItems();
+  const defaults = useVisibleSidebarItems();
+  const available = useAvailableSidebarItems();
+  const { entry } = useActiveView();
+  const nav: NavItem[] = entry && loc.pathname !== '/agent' ? viewLinks(entry.versions[0], available).map(({ page, item }) => ({
+    to: page.to ?? `/surface/${entry.id}/${page.id}`, label: page.title, icon: item?.icon ?? FileText,
+  })) : defaults;
   const primary = nav.slice(0, 4);
   const rest = nav.slice(4).concat([{ to: '/profile', label: 'Profile', icon: User }]);
-  const tab = 'flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors';
+  const tab = 'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors';
   return (
     <>
       <Sheet open={more} onOpenChange={setMore}>
@@ -290,7 +307,7 @@ function BottomTabs() {
         {primary.map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => cn(tab, isActive && !more && 'text-primary')}>
             <Icon className="size-5" strokeWidth={1.8} />
-            <span>{label}</span>
+            <span className="max-w-full truncate">{label}</span>
           </NavLink>
         ))}
         <button type="button" className={cn(tab, more && 'text-primary')} onClick={() => setMore((m) => !m)}>
@@ -319,7 +336,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const agentPage = nativeAgent && loc.pathname === '/agent';
   const topBar = <TopBar available={available} onMenu={() => setDrawer(true)} collapsed={collapsed} onCollapse={() => setCollapsed(false)} />;
-  useEffect(() => setDrawer(false), [loc.pathname]);
+  useEffect(() => setDrawer(false), [loc.pathname, chat?.open]);
   useEffect(() => {
     try {
       localStorage.setItem('bt-sidebar-collapsed', collapsed ? '1' : '0');

@@ -8,7 +8,7 @@ export function sidebarProposal(items: Library | null, tool: string, args: Recor
     const sidebars = items.map(({ id, revision, versions }) => ({
       id, revision: revision ?? id, name: versions[0].name, canUndo: versions.length > 1,
     }));
-    return { title: 'Share sidebar names and IDs with Agent?', reply: { sidebars } };
+    return { title: 'Share personal view names and IDs with Agent?', reply: { sidebars } };
   }
   const old = items.find(item => item.id === args.id);
   if (tool === 'sidebar_read' && old) {
@@ -18,7 +18,7 @@ export function sidebarProposal(items: Library | null, tool: string, args: Recor
   function write(title: string, preview: Surface, saveId: string = crypto.randomUUID()): Proposal {
     return { title, preview, saveId, reply: { approved: true, verifyResult: true, id: saveId } };
   }
-  if (tool === 'sidebar_create') return write('Create sidebar?', parseSurface(JSON.stringify(args.definition)));
+  if (tool === 'sidebar_create') return write('Create private view?', parseSurface(JSON.stringify(args.definition)));
   if (!old || args.revision !== (old.revision ?? old.id)) throw Error('Sidebar missing or changed. Ask Agent to refresh.');
   const [current, previous] = old.versions;
   switch (tool) {
