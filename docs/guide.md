@@ -8,6 +8,8 @@ Use the buttons at the outer edges of the top bar to toggle navigation on the le
 
 ## Personal workspace
 
+On hosts with automatic storage provisioning, first sign-in starts setup. If you see “Private storage is not ready,” close and reopen the workspace after a few seconds. Contact the operator if the message persists.
+
 If your operator has [enabled the employee terminal](../agent/README.md#employee-terminal), open **Terminal and private files** beside the Agent composer in the right pane or full workspace. Choose **Upload** to copy files from your device, or create a folder or text file. Each transfer supports up to 12 MiB. Your original local files stay on your device. Other members cannot browse your workspace. The server operator controls the storage and backups.
 
 Choose **Start terminal** and try these commands with sample data.

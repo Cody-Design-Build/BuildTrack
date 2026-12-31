@@ -38,3 +38,27 @@ test("private files round trip, reject collisions and never follow shell-created
   }
   await assert.rejects(readFile(join(root, "file")));
 });
+
+test("managed storage rejects an ordinary directory without writing files", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "managed-terminal-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prior = process.env.BUILDTRACK_TERMINAL_REQUIRE_MOUNT;
+  t.after(() => {
+    if (prior === undefined)
+      delete process.env.BUILDTRACK_TERMINAL_REQUIRE_MOUNT;
+    else process.env.BUILDTRACK_TERMINAL_REQUIRE_MOUNT = prior;
+  });
+  await workspaceFiles(root, "a", { action: "list", path: "" });
+  process.env.BUILDTRACK_TERMINAL_REQUIRE_MOUNT = "1";
+  await assert.rejects(
+    workspaceFiles(root, "a", {
+      action: "write",
+      path: "example",
+      data: "YQ==",
+    }),
+    /storage is not ready/,
+  );
+  await assert.rejects(
+    readFile(join(root, "employees", "a", "workspace", "example")),
+  );
+});
