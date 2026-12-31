@@ -11,6 +11,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     import { BrowserRouter } from 'react-router-dom';
     import { AgentProvider, AgentPage, Sessions } from './src/components/NativeAgent';
     import { MemorySettings } from './src/pages/MemorySettings';
+    import { WorkflowSettings } from './src/pages/WorkflowSettings';
     import { SkillSettings } from './src/pages/SkillSettings';
     import { closeNativeWorkspace } from './src/nativeWorkspace';
     import { useState } from 'react';
@@ -19,7 +20,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
-      {location.pathname === "/settings" && (location.search === "?section=memory" ? <MemorySettings/> : <SkillSettings/>)}
+      {location.pathname === "/settings" && (location.search === "?section=memory" ? <MemorySettings/> : location.search === "?section=workflows" ? <WorkflowSettings/> : <SkillSettings/>)}
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
   resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
@@ -75,6 +76,11 @@ try {
     await direct.addScriptTag({content:bundle.outputFiles[0].text});
     await direct.locator('text=/Personal skills|Skills unavailable/').first().waitFor({timeout:5000});
   }
+  await direct.goto(app+'/settings?section=workflows');
+  await direct.addScriptTag({content:bundle.outputFiles[0].text});
+  await direct.locator('summary').filter({hasText:'Create a New Job'}).click({timeout:3000});
+  await direct.getByText(/site address/).first().waitFor();
+  handoffs = 0;
   await openSkills();
   assert.equal(beforeLogin,0,'Skills must wait for the workspace sign-in');
   assert.equal(handoffs,1);
@@ -184,11 +190,6 @@ try {
     }
     if(path==='api/reviews'||path==='api/copies')return reply([]);
     if(path==='api/admin/catalog')return reply({revision:'sample',release:{enabled:false,head:'v1',history:[]},drafts:[],skills:[],reviews:[],workflows:[]});
-    if(path==='api/workflows'){
-      assert.equal(req.postDataJSON().title,'Personal example');
-      assert.equal(req.headers()['x-workspace'],'private');
-      return reply({});
-    }
     if(path==='api/dropbox'){assert.deepEqual(req.postDataJSON(),{parts:[]});return reply([]);}
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
@@ -227,7 +228,7 @@ try {
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
-      return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
+      return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
         {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
@@ -236,9 +237,9 @@ try {
     assert.equal(req.headers()['x-workspace'],'private');
     if(path==='api/send'){const data=req.postDataJSON();
       assert.equal(data.surfaceEnabled,undefined);
-      assert.equal(data.text,'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
-      assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,'example');assert.equal(data.revision,4);assert.equal(data.skill,'summary');
-      assert.ok(data.submission);sent=true;return reply({id:'chat'});}
+      assert.equal(data.text,draft);
+      assert.equal(JSON.parse(data.page.scope).path,'/agent');assert.equal(data.permission,'automatic');assert.equal(data.workflow,undefined);assert.equal(data.skill,'buildtrack-operations');
+      sent=true;return reply({id:'chat'});}
     if(path==='api/stop'){stopped=true;return reply({});}
     throw Error(path);
   });
@@ -247,7 +248,7 @@ try {
   await page.getByText('Connect my Codex account').click();
   await page.getByText('TEST-ONLY').waitFor();
   const button=name=>page.getByRole('button',{name,exact:true});
-  await page.getByLabel('Message',{exact:true}).fill('Add Avery Reed as an employee');
+  await page.getByLabel('Message',{exact:true}).fill('Maple remodel');
   await button('Terminal and private files').click();
   await button('New folder').click();
   await page.getByLabel('Folder name').fill('Scripts');
@@ -290,9 +291,8 @@ try {
   assert.equal(sent,false);
   await button('Workflows').click();
   assert.equal(sent,false);
-  await button('Manage skills').click();
-  await page.getByText('Company catalog · sample').waitFor();
-  await button('Back').click();
+  await page.getByText('Create a New Job',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Example starter',{exact:false}).count(),0);
   await button('Close').click();
   await button('Show sidebar').click();
   await button('Terminal and private files').click();
@@ -302,21 +302,14 @@ try {
   assert.equal(await context.count(),0);
   assert.equal(await button('Workflows').count(),1);
   await button('Workflows').click();
-  await button('Manage skills').click();
-  await page.getByText('Company catalog · sample').waitFor();
-  await button('Back').click();
-  await button('New workflow').click();
-  await page.getByLabel('title',{exact:true}).fill('Personal example');
-  await page.getByLabel('prompt',{exact:true}).fill('Private example');
-  await button('Save privately').click();
-  await page.getByText('Saved privately.').waitFor();
-  await button('Start').click();
-  await page.getByLabel('Trade').fill('Framing');
-  await button('Insert into new session').click();
+  await button('Create a New Job').click();
   assert.equal(sent,false);
-  assert.equal(await page.getByLabel('Message',{exact:true}).inputValue(),'Add Avery Reed as an employee\n\nHello\n\nTrade: Framing');
+  const draft = await page.getByLabel('Message',{exact:true}).inputValue();
+  assert.match(draft,/Maple remodel/);
+  assert.match(draft,/site address/);
+  assert.match(draft,/before saving/);
   assert.equal(await context.count(),0);
-  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'summary');
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'buildtrack-operations');
   const permissions=page.getByLabel('Permissions',{exact:true});
   assert.equal(await permissions.inputValue(),'automatic');
   await permissions.selectOption('read-only');

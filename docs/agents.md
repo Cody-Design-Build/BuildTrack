@@ -24,6 +24,14 @@ A task belongs to the company, member and OAuth client that submitted it. Client
 
 The CLI, Pi and integrations that need the original record tools send `X-BuildTrack-Mode: direct` with each MCP request. Direct mode retains its own confirmation rules. This header selects a tool catalog and grants no extra permissions. Installations without a hosted workspace retain direct mode. Explicit `X-BuildTrack-Mode: agent` requires a configured workspace.
 
+## Workflows
+
+Open **Settings → Workflows** (`/settings?section=workflows`) and expand **Create a New Job** to read the checklist. In a hosted Agent workspace, choose **Workflows → Create a New Job** beside the chat gear. This adds instructions to the new conversation draft and selects BuildTrack Operations when available. Review any existing draft text before sending. The starter requires no catalog installation.
+
+Provide the customer, site address and scope. Agent should check for duplicates, confirm owners, job name and status with you, then save and verify the linked job, log and About summary. Check the returned job link and any unfinished steps. The checklist guides Agent. Your permissions still govern writes. Try fictional details in **Read only** or use **Ask first** to review each change.
+
+The web picker shows this one built-in workflow. Previous company entries and private workflows remain stored, but the picker no longer displays favorites, editing, sharing or proposals. Manage skills in Settings.
+
 ## Skills
 
 Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
@@ -41,11 +49,11 @@ Try asking Agent to “Draft a personal skill called weekly-summary that groups 
 
 ### Drafting an email in chat
 
-With [Email drafting installed](../agent/README.md#email-drafting), open Agent → Workflows → **Draft email in chat**. Give the recipient, purpose, facts and requested action. Check the proposed subject, wording and any missing details. Drafting in chat requires no mailbox connection. Saving a mailbox draft and sending a message are separate actions.
+With [Email drafting installed](../agent/README.md#email-drafting), ask Agent to draft an unsent email in chat. Give the recipient, purpose, facts and requested action. Check the proposed subject, wording and any missing details. Drafting in chat requires no mailbox connection. Saving a mailbox draft and sending a message are separate actions.
 
 ### Reviewing subcontractor bids
 
-With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), open Agent → Workflows → **Review bids**. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
+With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), ask Agent to review bids. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
 
 ## Using Agent inside BuildTrack
 
@@ -53,7 +61,7 @@ Ask Agent to find an overdue invoice, change company settings or help connect an
 
 If the hosted Agent shows **Reconnecting…**, leave the chat open. It retries temporary connection failures, including interruptions while renewing your sign-in. Your draft stays in place. If **Retry** appears, check your connection and workspace access, then select it to reload conversations.
 
-In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear for saved procedures. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
+In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear to start job setup. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
 
 In full **Agent**, open the right panel and choose **+** to open a read-only tab alongside chat. Choose Jobs, Tasks, Contacts or Procurement selections. Members with [personal views](surface.md) can also open existing custom dashboards. Dashboard links open separately. Built-in Surface editors stay in Surface.
 
