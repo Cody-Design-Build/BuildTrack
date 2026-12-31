@@ -151,6 +151,7 @@ export async function proposalMail(
     throw new ProposalMailError("Unable to verify the proposal PDF.");
   const number = budget.number.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 100);
   return {
+    jobId: budget.jobId,
     to: [...emails.values()],
     filename: "Proposal " + number + ".pdf",
     pdf: pdf.toString("base64"),

@@ -1,7 +1,13 @@
 import { reviewExpired } from "./actions.ts";
 
 type Fields = Record<string, unknown>;
-type Attachment = { url: string; filename: string; pdf: string; to: string[] };
+type Attachment = {
+  jobId: string;
+  url: string;
+  filename: string;
+  pdf: string;
+  to: string[];
+};
 export const mailSchema = {
   name: "gmail_email_proposal",
   description:
@@ -24,6 +30,7 @@ export async function emailProposal(
   prepare: (id: string) => Promise<Attachment>,
   review: (tool: string, preview: Fields) => Promise<unknown>,
   invoke: (tool: string, data: Fields) => Promise<Fields>,
+  link?: (job: string, budget: string, thread: string) => void,
 ) {
   const { budgetId, subject, body, send } = args;
   if (
@@ -41,9 +48,28 @@ export async function emailProposal(
     typeof send !== "boolean"
   )
     throw Error("Invalid proposal email");
-  const { pdf, filename, to, url } = await prepare(budgetId);
+  const { jobId, pdf, filename, to, url } = await prepare(budgetId);
   const preview = { to, subject, body, filename };
-  return reviewedDraft(preview, send, review, invoke, { pdf, url });
+  const result = await reviewedDraft(preview, send, review, invoke, {
+    pdf,
+    url,
+  });
+  if (result.sent && link) {
+    // Indexing is best effort. Never turn confirmed delivery into a retry.
+    try {
+      if (
+        !("threadId" in result) ||
+        typeof result.threadId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,512}$/.test(result.threadId)
+      )
+        return { ...result, threadLinked: false };
+      link(jobId, budgetId, result.threadId);
+      return { ...result, threadLinked: true };
+    } catch {
+      return { ...result, threadLinked: false };
+    }
+  }
+  return result;
 }
 
 type Review = (tool: string, preview: Fields) => Promise<unknown>;
@@ -122,7 +148,12 @@ async function reviewedDraft(
       error:
         "Send unverified. Check Gmail Sent and Drafts. Do not retry automatically.",
     };
-  return { ...saved, sent: true, messageId: result.messageId };
+  return {
+    ...saved,
+    sent: true,
+    messageId: result.messageId,
+    threadId: result.threadId,
+  };
 }
 
 const addresses = {

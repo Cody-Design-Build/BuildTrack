@@ -1,3 +1,4 @@
+import { jobMail } from "./job-mail.ts";
 import { personalMemory } from "./memory.ts";
 import { terminals } from "./terminal.ts";
 import { TerminalError } from "./terminal-files.ts";
@@ -78,6 +79,7 @@ function pruneInvites() {
 }
 const accounts = cloud ? null : openAccounts(root);
 const devices = deviceLogins(root);
+const mailLinks = cloud ? jobMail(join(root, "job-mail.sqlite")) : undefined;
 const memory = cloud
   ? personalMemory(root, process.env.BUILDTRACK_COMPANY_ID!)
   : null;
@@ -139,6 +141,7 @@ const pool = cloud
             ? (command, conversation) =>
                 terminal.command(id, command, conversation)
             : undefined,
+          delegatedSession ? undefined : mailLinks,
         );
       },
       memory!.guidance,

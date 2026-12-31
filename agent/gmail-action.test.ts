@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { jobMail } from "./job-mail.ts";
 import { emailProposal } from "./gmail-action.ts";
 import { reviewExpired } from "./actions.ts";
 
 const attachment = {
+  jobId: "job",
   url: "https://example.test/file",
   filename: "Proposal.pdf",
   pdf: "private",
@@ -35,7 +37,11 @@ for (const answer of [false, reviewExpired, true]) {
               draftId: "123",
               digest: "abc",
             }
-          : { messageId: "456" };
+          : { messageId: "456", threadId: "ok" };
+      },
+      () => {
+        calls.push("index");
+        throw Error("disk full");
       },
     );
     assert.equal(result.sent, answer === true);
@@ -43,7 +49,7 @@ for (const answer of [false, reviewExpired, true]) {
       "review gmail_create_draft",
       "gmail_create_draft",
       "review gmail_send_draft",
-      ...(answer === true ? ["gmail_send_draft"] : []),
+      ...(answer === true ? ["gmail_send_draft", "index"] : []),
     ]);
   });
 }
@@ -63,6 +69,8 @@ import { workspaceAction } from "./connections.ts";
 import { createHash } from "node:crypto";
 
 test("Automatic mode exposes only the reviewed action and binds both writes to one mailbox", async (t) => {
+  const links = jobMail(":memory:");
+  t.after(() => links.close());
   const key = "k".repeat(40),
     binding = "a".repeat(32);
   process.env.BUILDTRACK_GMAIL_REVIEW_KEY = key;
@@ -88,6 +96,7 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
       });
     if (rpc.id === undefined) return new Response(null, { status: 202 });
     const provider = req.url === app + "/api/connections/mcp";
+    const reads = req.url === app + "/api/connections/reads";
     if (!provider)
       assert.equal(req.headers.has("x-buildtrack-gmail-review"), false);
     const reply = (result: unknown) =>
@@ -112,7 +121,9 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
                   ]
                 : []),
             ]
-          : ["get_record", "list_records", "download_pdf"]
+          : reads
+            ? ["gmail_search", "gmail_read_thread"]
+            : ["get_record", "list_records", "download_pdf"]
         ).map((name) => ({
           name,
           inputSchema: { type: "object" },
@@ -139,9 +150,23 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
       return response(
         name === "gmail_create_draft"
           ? { ...data, from: "me@example.test", draftId: "abc", digest: "123" }
-          : { messageId: "sent" },
+          : { messageId: "sent", threadId: "verified" },
       );
     }
+    if (reads) {
+      assert.equal(req.headers.get("x-buildtrack-connection"), binding);
+      assert.equal(name, "gmail_search");
+      assert.equal(data.query, '{"Oak House" "123 Oak St"}');
+      return response({
+        messages: [
+          { threadId: "verified" },
+          { threadId: "possible" },
+          { threadId: "possible" },
+        ],
+      });
+    }
+    if (name === "get_record" && data.collection === "jobs")
+      return response({ id: "job", name: "Oak House", address: "123 Oak St" });
     if (name === "get_record")
       return response({
         id: "example",
@@ -180,6 +205,8 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
       },
       true,
       mode,
+      undefined,
+      links,
     );
   await assert.rejects(call("gmail_send_draft", {}));
   assert.match(
@@ -195,7 +222,33 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
       .sent,
     false,
   );
-  assert.equal(JSON.parse(await call("gmail_email_proposal", args)).sent, true);
+  const scope = { company: "company", member: "member", connection: binding };
+  assert.deepEqual(links.list(scope, "job"), []);
+  const delivered = JSON.parse(await call("gmail_email_proposal", args));
+  assert.equal(delivered.sent, true);
+  assert.equal(delivered.threadLinked, true);
+  const lookup = JSON.parse(
+    await workspaceAction(
+      app,
+      "member",
+      async () => ({ company: "company", token: "test" }),
+      {
+        source: "reads",
+        tool: "job_mail",
+        params: JSON.stringify({ jobId: "job", budgetId: "example" }),
+      },
+      undefined,
+      true,
+      "read-only",
+      undefined,
+      links,
+    ),
+  );
+  assert.deepEqual(lookup.linked, [
+    { budgetId: "example", threadId: "verified" },
+  ]);
+  assert.deepEqual(lookup.unverifiedThreadIds, ["possible"]);
+  assert.deepEqual(links.list(scope, "job"), lookup.linked);
   assert.deepEqual(events, [
     "review gmail_create_draft",
     "gmail_create_draft",

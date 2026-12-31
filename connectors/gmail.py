@@ -290,4 +290,8 @@ async def write(access, account, name, args):
                 },
             },
         )
-        return {"messageId": response.raise_for_status().json()["id"]}
+        sent = response.raise_for_status().json()
+        result = {"messageId": sent["id"]}
+        if sent.get("threadId"):
+            result["threadId"] = sent["threadId"]
+        return result
