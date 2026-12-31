@@ -40,6 +40,7 @@ try {
   // A direct link mounts Settings and AgentProvider together with no workspace cookie.
   const direct = await browser.newPage();
   let handoffs = 0, beforeLogin = 0, ready = false, mismatch = false;
+  let personal = [{id:'weekly-summary', revision:1, enabled:false, markdown:'', proposal:'Group open tasks by job.'}];
   let profile = {revision:0,enabled:false,instructions:'',memories:[]};
   await direct.route('**/*', async route => {
     const url = route.request().url();
@@ -65,7 +66,15 @@ try {
     }
     if (url === gateway+'api/skills') {
       if (!ready) beforeLogin++;
-      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:true,company:[{active:true,audience:'optional',id:'create-new-job',title:'Create a New Job',workflow:true,markdown:'Check site address'},{active:true,audience:'optional',id:'notes',title:'Notes guidance'}],personal:[]}});
+      if (route.request().method() === 'POST') {
+        const skill = route.request().postDataJSON();
+        assert.equal(skill.kind,'personal');
+        assert.equal(skill.workflow,true);
+        assert.equal(skill.enabled,true);
+        assert.equal(skill.markdown,'Group open tasks by job.');
+        personal = [{...skill, revision:2}];
+      }
+      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:true,company:[{active:true,audience:'optional',id:'create-new-job',title:'Create a New Job',workflow:true,markdown:'Check site address'},{active:true,audience:'optional',id:'notes',title:'Notes guidance'}],personal}});
     }
     return route.abort();
   });
@@ -89,6 +98,14 @@ try {
   assert.match(await direct.locator('summary').filter({hasText:'Notes guidance'}).innerText(),/Knowledge/);
   await job.click();
   await direct.getByText('Check site address').waitFor();
+  await direct.getByRole('button',{name:/weekly-summary/}).click();
+  await direct.getByText('Use proposal',{exact:true}).click();
+  const type = direct.getByLabel('Skill type');
+  assert.equal(await type.inputValue(),'knowledge');
+  await type.selectOption('workflow');
+  await direct.getByRole('checkbox',{name:'Enabled'}).check();
+  await direct.getByText('Save skill',{exact:true}).click();
+  await direct.getByRole('button',{name:/weekly-summary.*Workflow/}).waitFor({timeout:3000});
   mismatch = true;
   await openSkills();
   await direct.getByText(/Skills unavailable/).waitFor({timeout:3000});
@@ -238,7 +255,7 @@ try {
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
-      return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
+      return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
         {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
@@ -304,7 +321,14 @@ try {
   await button('Create a New Job').waitFor();
   assert.equal(await button('BuildTrack Operations').count(),0);
   assert.equal(await page.getByText('Example starter',{exact:false}).count(),0);
-  await button('Close').click();
+  await button('Personal · weekly-summary').click();
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'personal:weekly-summary');
+  assert.equal(sent,false);
+  await page.getByLabel('Message',{exact:true}).fill('Maple remodel');
+  const mode=page.getByLabel('Permissions',{exact:true});
+  await mode.selectOption('read-only');
+  assert.equal(await mode.inputValue(),'read-only');
+  await mode.selectOption('automatic');
   await button('Show sidebar').click();
   await button('Terminal and private files').click();
   await button('Scripts').waitFor();

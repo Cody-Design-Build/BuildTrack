@@ -7,6 +7,7 @@ type Personal = {
   id: string;
   markdown: string;
   enabled: boolean;
+  workflow?: boolean;
   proposal?: string;
   revision: number;
 };
@@ -96,6 +97,7 @@ export function skillSettings(
         id,
         title: "Personal · " + item.id,
         description: "Private procedure for this member",
+        ...(item.workflow ? { workflow: true } : {}),
         references: [],
       });
       instructions.set(id, item.markdown);
@@ -180,9 +182,11 @@ export function skillSettings(
         if (
           !document(markdown) ||
           (!old && personal.size >= 32) ||
-          (!proposal && typeof enabled !== "boolean")
+          (!proposal && typeof enabled !== "boolean") ||
+          (data.workflow !== undefined && typeof data.workflow !== "boolean")
         )
           return 400;
+        const workflow = proposal || data.workflow === undefined ? old?.workflow : data.workflow;
         const next = proposal
           ? {
               id,
@@ -200,7 +204,7 @@ export function skillSettings(
           company,
           user,
           id,
-          JSON.stringify({ ...next, revision: Number(revision) + 1 }),
+          JSON.stringify({ ...next, workflow, revision: Number(revision) + 1 }),
         );
       }
       cache.delete(user);

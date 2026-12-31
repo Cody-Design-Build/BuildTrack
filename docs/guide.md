@@ -63,7 +63,19 @@ After an administrator [sets up Workspace](google-workspace.md), open **Settings
 - “Check my calendar for availability tomorrow between 9 and noon Pacific.”
 - “Find the saved contact named Sam Example.”
 
-The Agent reads text and cell values. It cannot edit files, send calendar invitations or change contacts. For large results ask it to continue. Chat history can retain private results. Pause or disconnect Workspace independently of Gmail.
+Gmail handles email. Workspace handles files, calendars and contacts. Each has its own Google consent and can be paused or disconnected separately. For large results ask the Agent to continue. Chat history can retain private results.
+
+#### Edit Google Workspace
+
+**Connect** starts with read access. When your administrator has enabled reviews, choose **Enable editing** on a connected account or **Connect with editing** for a new one. Review Google's permissions and verify the account on return. In **Ask first** or **Automatic**, check each proposed change and approve once or decline. **Read only** blocks all edits.
+
+- Create a folder, Doc, spreadsheet or presentation. Rename a file or folder. Files created in a shared folder can inherit its permissions.
+- Append text to the first tab of a Doc or add a title and body slide. Text replacements affect every exact, case-sensitive match in the Doc or presentation.
+- Write up to 20 rows by 10 columns in a spreadsheet. Check the existing cells and formulas before overwriting them. New values are literal, including text starting with an equals sign.
+- Create or edit a single timed event on your primary calendar without guests. Recurring events, invitations and all-day events are excluded.
+- Create a saved contact or update a name, phone or email. If a contact has several values for the field, edit it in Google Contacts.
+
+Try “Create a folder called Sample review in My Drive” and decline the card to test without saving. If the target changed or a result is uncertain, inspect it before asking again. To return to read access, disconnect Workspace and choose **Connect**. Revoke the editing grant in Google if no longer needed.
 
 ### Use Gmail in Agent chat
 

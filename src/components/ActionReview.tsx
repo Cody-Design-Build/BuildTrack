@@ -92,6 +92,10 @@ function budgetContext(action: Action) {
 
 function reviewFields(action: Action, needsTarget: boolean, jobId?: string, linkedName?: string, context?: object) {
   const fields = { ...action.args };
+  if (action.source === 'provider' && fields.action === action.tool && fields.requested) {
+    // Workspace previews already include the requested fields. Keep raw data under Technical details.
+    for (const key of ['action', 'revision', 'revisionId', 'sourceId', 'requested']) delete fields[key];
+  }
   for (const key of Object.keys(context ?? {})) delete fields[key];
   if (action.source === 'buildtrack' && action.tool === 'create_job_with_owners') {
     fields.status ??= 'Lead';

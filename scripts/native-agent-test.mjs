@@ -10,6 +10,7 @@ try {
     await page.getByRole('menu').waitFor({ state: 'hidden' });
     await page.getByLabel('Switch apps').filter({visible:true}).first().click();
     await page.getByRole('menuitem',{name,exact:true}).click();
+    await page.getByRole('menu').waitFor({state:'hidden'});
   }
   await page.goto('http://127.0.0.1:5197/agent');
   try {
@@ -19,28 +20,31 @@ try {
       return route.fulfill(file?{headers,body:'sample'}:{headers,json:parts.length?[{name:'Sample.pdf',folder:false}]:[{name:'Drawings',folder:true}]});
     });
     await click('Open field');
-    const gear=page.getByLabel('Open session settings');
-    await gear.waitFor();
-    assert.equal(await page.locator('#session-sidebar').isVisible(),false);
-    await gear.click();
-    await gear.click();
-    await page.locator('#session-sidebar').waitFor({state:'hidden'});
-    await gear.click();
-    await page.locator('#session-sidebar').waitFor();
-    assert.equal((await page.locator('#session-sidebar').boundingBox()).y,0);
+    const settingsPanel=page.locator('#session-sidebar');
+    const openSettings=async()=>{
+      await page.getByLabel('Session actions',{exact:true}).click();
+      await page.getByRole('menuitem',{name:'Session settings',exact:true}).click();
+      await settingsPanel.waitFor();
+    };
+    const closeSettings=()=>click('Close settings');
+    await openSettings();
+    await page.keyboard.press('Escape');
+    await settingsPanel.waitFor({state:'hidden'});
     const searchBox = await page.getByLabel("Search sessions").boundingBox();
     const createSession = page.getByRole("button",{name:"New session",exact:true});
     const plus = await createSession.boundingBox();
     assert(searchBox.x + searchBox.width <= plus.x && Math.abs(searchBox.y + searchBox.height/2 - plus.y - plus.height/2) < 2);
     assert.equal(await createSession.innerText(),"");
     assert.equal(await page.locator('header input[aria-label=Search]').count(),0);
-    const settingsPanel=page.locator('#session-sidebar');
-    const openSettings=async()=>{ if (!await settingsPanel.isVisible()) await page.getByLabel('Toggle session settings').click(); };
     const openFiles=async()=>{
       await page.getByLabel('Open views',{exact:true}).click();
       await page.getByLabel('Open workspace tab').click();
       await page.getByRole('dialog').getByRole('button',{name:'Files',exact:true}).click();
     };
+    await page.getByLabel('Add to message').click();
+    const picker=page.waitForEvent('filechooser');
+    await page.getByRole('menuitem',{name:'Attach files'}).click();
+    await (await picker).setFiles([]);
     await openFiles();
     await page.getByRole('tab',{name:'Files',selected:true}).waitFor();
     await click('Drawings');
@@ -59,7 +63,7 @@ try {
     }
     await openSettings();
     await page.getByLabel('Instructions for this session').fill('Draft instructions');
-    await page.getByLabel('Open views',{exact:true}).click();
+    await closeSettings();
     await page.getByRole('tab',{name:'Files'}).click();
     await click('Sample.pdf');
     await page.getByLabel('Remove Sample.pdf').waitFor();
@@ -69,13 +73,15 @@ try {
     const composer = page.locator('form').filter({has:page.getByLabel('Message',{exact:true})});
     assert.equal(await composer.locator('input[type=file],fieldset').count(),0);
     await settings.getByLabel('Remove Sample.pdf').click();
-    await page.locator('header').getByLabel('Toggle session settings').click();
+    await closeSettings();
+    await page.getByLabel('Hide views').click();
     await page.locator('#session-sidebar').waitFor({state:'hidden'});
     await page.locator('aside').getByRole('button',{name:/^Build /}).click();
     await page.getByText('Running',{exact:true}).waitFor();
     await page.keyboard.press('Escape');
-    await page.getByRole('button',{name:'Open session settings'}).click();
+    await openSettings();
     await page.getByLabel('Instructions for this session').waitFor();
+    await closeSettings();
     assert.equal(await page.getByRole('button',{name:/^(Recent|Working)/}).count(),0);
     const rail = page.getByRole('navigation',{name:'Main'});
     assert.equal(await rail.getByRole('button',{name:'Active',pressed:true}).count(),1);
@@ -123,12 +129,13 @@ try {
     await click('office · Sign out');
     await click('Open field');
     await openSettings();
-    assert.equal((await page.locator('#session-sidebar').boundingBox()).y,0);
+    await closeSettings();
     assert.equal(await page.locator('header input[aria-label=Search]').count(),0);
     await page.locator('nav button').filter({hasText:text}).first().click();
     await page.getByText('Offline preview — I received').first().waitFor();
     await page.getByLabel('New session',{exact:true}).first().click();
-    await click('Link records');
+    await page.getByLabel('Add to message').click();
+    await page.getByRole('menuitem',{name:'Link records'}).click();
     await page.getByLabel(/^Proposal 12-3 Paint/).check();
     await page.getByRole('button',{name:'Unlink Cedar House'}).waitFor();
     await click('View brief');
@@ -162,13 +169,16 @@ try {
     await settings.locator('input[type=file]').setInputFiles(['sample.pdf','extra.pdf'].map(name=>({name,mimeType:'application/pdf',buffer})));
     await settings.getByLabel('Remove extra.pdf').click();
     await settings.getByRole('spinbutton').fill('');
-    await page.getByLabel('Toggle session settings').click();
+    await closeSettings();
     assert.ok(await composer.getByRole('button',{name:'Send',exact:true}).isDisabled());
-    await page.getByLabel('Open session settings').click();
+    await openSettings();
     await page.getByRole('spinbutton').fill('2');
+    await closeSettings();
     await switchTo('Surface');
     await switchTo('Agent');
+    await openSettings();
     assert.equal(await page.getByRole('spinbutton').inputValue(),'2');
+    await closeSettings();
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.locator('[data-chat-row]').getByRole('button',{name:'Preview',exact:true}).click();
     const preview = page.locator('iframe[title="sample.pdf"]');
@@ -190,6 +200,7 @@ try {
     await page.getByLabel('Session title').fill('Project review');
     await page.getByLabel('Instructions for this session').fill('Use short answers.');
     await click('Save settings');
+    await closeSettings();
     await page.locator('nav button').filter({hasText:'Project review'}).first().waitFor();
     await page.locator('nav button').filter({hasText:'Project review'}).getByText('Cedar House',{exact:true}).first().waitFor();
     const group = rail.getByRole('button',{name:'Group by job'});
@@ -199,10 +210,21 @@ try {
     await rail.getByLabel('Search sessions').fill('Project review');
     await rail.getByText(/^(Done|Now)$/).first().waitFor();
     await rail.getByLabel('Search sessions').clear();
-    await rail.getByLabel('Rename Project review',{exact:true}).click();
+    const rowAction=async action=>{
+      await rail.getByLabel('Actions for Project review',{exact:true}).first().click();
+      await page.getByRole('menuitem',{name:action+' session',exact:true}).click();
+    };
+    await createSession.click();
+    await box.fill('Keep this new draft');
+    await rail.getByLabel('Actions for Project review',{exact:true}).first().click();
+    await page.getByRole('menuitem',{name:'Session instructions'}).click();
+    assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
+    await closeSettings();
+    assert.equal(await box.inputValue(),'');
+    await rowAction('Rename');
     await rail.getByLabel('New session name').fill('Site review');
     await rail.getByLabel('New session name').press('Enter');
-    await rail.getByLabel('Rename Site review',{exact:true}).waitFor();
+    await rail.getByLabel('Actions for Site review',{exact:true}).waitFor();
     // The local harness has no hosted permission selector.
     await page.route('**/__agent/api/send', route=>route.continue({
       postData:JSON.stringify({...route.request().postDataJSON(),permission:'automatic'})
@@ -210,15 +232,16 @@ try {
     await box.fill('Rename this session to Project review');
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Offline preview rename finished').waitFor();
-    await rail.getByLabel('Rename Project review',{exact:true}).waitFor();
+    await rail.getByLabel('Actions for Project review',{exact:true}).waitFor();
     await box.fill('Who are the homeowners?');
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByText('Offline preview Rowan Lee').waitFor();
-    await page.getByRole('button',{name:'Settle Project review',exact:true}).first().click();
+    await rowAction('Settle');
     await page.getByRole('button',{name:/^Settled/}).first().click();
-    await page.getByRole('button',{name:'Reopen Project review',exact:true}).first().click();
+    await rowAction('Reopen');
     await openSettings();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
+    await closeSettings();
     await box.fill('Use change order 12-2.');
     await page.getByRole('button',{name:'Send',exact:true}).click();
     await page.getByLabel('Unlink CO 12-2 Lighting · Cedar House').waitFor();
@@ -231,8 +254,7 @@ try {
     await history.evaluate(el=>el.scrollTop=0);
     assert.equal((await composer.boundingBox()).y,beforeScroll.y);
     await page.setViewportSize({width:390,height:844});
-    await page.getByLabel('Toggle session settings').click();
-    await page.getByLabel('Open session settings').click();
+    await openSettings();
     await settingsPanel.waitFor();
     await click('Close settings');
     await openFiles();
