@@ -4,7 +4,7 @@ import { Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, Settin
 import { EditTools } from '../../components/EditTools';
 import { Modal, Avatar } from '../../components/Layout';
 import { Field } from '../../components/Forms';
-import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { PrivateTaskLock, TaskForm, TaskLabel } from './TaskForm';
 import { setTaskDone, visibleTasks } from './tasks';
 import { useStoreOf } from '../../store';
 import { useLookups } from '../../lookups';
@@ -109,7 +109,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     if (!needle) return true;
     const project = t.projectId ? projectById.get(t.projectId) : undefined;
     const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
-    return [t.name, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type, creator?.name].join(' ').toLowerCase().includes(needle);
+    return [t.name, t.description, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type, creator?.name].join(' ').toLowerCase().includes(needle);
   });
   if (sort === 'due') rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const icsDownload = () => downloadIcs('tasks.ics', tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
@@ -164,9 +164,10 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
           aria-label="Export"
           onClick={() =>
             downloadCsv('tasks.csv', [
-              ['Name', 'With', 'Job', 'Project', 'Due', 'Type', 'Created by', 'Done'],
+              ['Name', 'Description', 'With', 'Job', 'Project', 'Due', 'Type', 'Created by', 'Done'],
               ...rows.map((t) => [
                 t.name,
+                t.description ?? '',
                 L.party.get(t.partyId)?.name ?? '',
                 L.job.get(t.jobId)?.name ?? '',
                 (t.projectId ? projectById.get(t.projectId)?.name : '') ?? '',
@@ -231,7 +232,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                       }}
                     >
                       {t.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
-                      <span>{t.name}</span>
+                      <TaskLabel task={t} />
                     </button>
                     {project && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

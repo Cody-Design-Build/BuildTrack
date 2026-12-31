@@ -121,6 +121,12 @@ On phones, tap the bar showing your current area and view below the job name. Th
 
 To try it with sample data, open **Estimating → Proposals** and select a proposal. Estimating stays highlighted. Choose **Financials → Invoices** to see invoices for the same job, or **Job proposals** to return to its proposals. Older Billing bookmarks open the financial summary. Older budget bookmarks open Proposals.
 
+## Task descriptions
+
+Open **Tasks → + Task** or select a task name in Tasks, a project or a job. Put the short action in **What needs doing?** and use **Description** for optional steps, links and acceptance criteria. Save, then reopen the task to read or edit the full text. Clear the field and save to remove it.
+
+The task list previews the first two lines and searches the full description. Spreadsheet exports include the description. Anyone who can see the task can read its details, including when you change a private task to shared. Existing tasks start with a blank description. No extra setup is required when Tasks is enabled.
+
 ## Budgets
 
 A job has no single budget table. Instead, each **proposal** or **change order** is its own budget with its own line items and its own document. A job can have several (e.g. two alternate proposals and three change orders), and the job's contract is the sum of the approved ones.

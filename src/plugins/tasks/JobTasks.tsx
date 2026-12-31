@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ProjectForm, formatProjectDates, isClosedProject, projectStatusColor } from './ProjectForm';
-import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { PrivateTaskLock, TaskForm, TaskLabel } from './TaskForm';
 import { setTaskDone, visibleTasks } from './tasks';
 import type { Task, TasksDb } from './types';
 
@@ -39,7 +39,7 @@ function JobTaskRow({ task, onEdit }: { task: Task; onEdit: (t: Task) => void })
         onClick={() => onEdit(task)}
       >
         {task.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
-        <span className="whitespace-normal break-words">{task.name}</span>
+        <TaskLabel task={task} />
       </button>
       {task.type && <span className="hidden text-xs text-muted-foreground sm:inline">{task.type}</span>}
       {task.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(task.due)}</span>}

@@ -24,6 +24,7 @@ export interface ProjectLink {
 }
 
 export interface Task {
+  description?: string;
   id: string;
   name: string;
   partyId: string; // person or account, optional
