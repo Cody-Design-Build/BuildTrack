@@ -29,7 +29,7 @@ Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sql
 
 ### Workflow skills
 
-The hosted supervisor includes [Create a New Job](../docs/agents.md#create-a-new-job) as an on-demand company skill (`create-new-job`). Update the supervisor and web client together. No extra catalog file or database migration is needed. Verify **Settings → Skills → Workflows** and try the chat starter in Read only mode. The workflow marker stays with the skill when you publish revised instructions. Legacy workflow JSON does not populate this picker.
+The hosted supervisor includes [Create a New Job](../docs/agents.md#create-a-new-job) as an on-demand company skill (`create-new-job`). Update the supervisor and web client together. No extra catalog file or database migration is needed. Verify **Settings → Skills → Company skills** and try the chat starter in Read only mode. The workflow marker stays with the skill when you publish revised instructions. Legacy workflow JSON does not populate this picker.
 
 ### Email drafting
 

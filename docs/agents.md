@@ -28,12 +28,13 @@ The CLI, Pi and integrations that need the original record tools send `X-BuildTr
 
 Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
 
-Use **All skills**, **Knowledge** or **Workflows** to filter the list. Knowledge includes personal skills. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance and discovery.
+Each row in **Company skills** is labeled **Knowledge** or **Workflow**. Personal skills appear separately. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance and discovery.
 
 - **Off** removes the skill and workflows that depend on it.
 - **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.
 - **Admins only** applies it to owners and admins.
-- **Everyone** applies it to all workspace members. Individuals cannot opt out.
+- **Everyone** makes a workflow available to all members on demand. For knowledge, it applies the instructions automatically to everyone.
+- **Optional for everyone** appears only for optional knowledge skills. Members can select them and Agent can discover them when relevant.
 
 Agent receives required instructions automatically on each new turn. Previously optional skills stay selectable until an admin sets an audience. Changing the audience affects the published version. For private testing of a replacement, narrow the audience before publishing, which also removes the previous version from other members. Changes leave earlier conversations and work already in progress intact. Start a new chat to test. Skills guide model behavior. Tool permissions and review rules still apply.
 
@@ -43,7 +44,7 @@ Try asking Agent to “Draft a personal skill called weekly-summary that groups 
 
 ### Create a New Job
 
-In **Settings → Skills → Workflows**, expand **Create a New Job** to read the checklist. This hosted company skill is available to everyone by default. Admins can limit access or publish revisions through the same controls as other company skills. If the list is empty, check the audience and installed Agent version.
+In **Settings → Skills → Company skills**, expand **Create a New Job** to read the checklist. This hosted company skill is available to everyone by default. Admins can limit access or publish revisions through the same controls as other company skills. If the list is empty, check the audience and installed Agent version.
 
 Choose **Agent → Workflows → Create a New Job**. Review the editable starter and any existing new chat draft before sending. Provide the customer, site address and scope. Agent should check for duplicates, confirm owners, job name and status with you, then save and verify the job, log and About summary. Check the returned link and any unfinished steps. The skill stays selected for follow-ups in that conversation while the page stays open. Change the Skill selection in the sidebar to stop using it or start a fresh conversation.
 

@@ -65,7 +65,7 @@ try {
     }
     if (url === gateway+'api/skills') {
       if (!ready) beforeLogin++;
-      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:false,company:[{id:'create-new-job',title:'Create a New Job',workflow:true,markdown:'Check site address'},{id:'notes',title:'Notes guidance'}],personal:[]}});
+      return route.fulfill({headers,status:ready ? 200 : 403,json:{admin:true,company:[{active:true,audience:'optional',id:'create-new-job',title:'Create a New Job',workflow:true,markdown:'Check site address'},{active:true,audience:'optional',id:'notes',title:'Notes guidance'}],personal:[]}});
     }
     return route.abort();
   });
@@ -79,13 +79,16 @@ try {
   assert.equal(beforeLogin,0,'Skills must wait for the workspace sign-in');
   assert.equal(handoffs,1);
   await direct.getByText('Personal skills',{exact:true}).waitFor({timeout:3000});
-  await direct.getByRole('group',{name:'Filter skills'}).getByText('Workflows').click();
-  await direct.locator('summary').filter({hasText:'Create a New Job'}).click();
+  assert.equal(await direct.getByRole('group',{name:'Filter skills'}).count(),0);
+  const jobAccess = direct.getByLabel('Create a New Job access');
+  assert.equal(await jobAccess.inputValue(),'everyone');
+  assert.deepEqual(await jobAccess.locator('option').allTextContents(),['Off','Only me · test','Admins only','Everyone']);
+  assert.equal(await direct.getByLabel('Notes guidance access').inputValue(),'optional');
+  const job = direct.locator('summary').filter({hasText:'Create a New Job'});
+  assert.match(await job.innerText(),/Workflow/);
+  assert.match(await direct.locator('summary').filter({hasText:'Notes guidance'}).innerText(),/Knowledge/);
+  await job.click();
   await direct.getByText('Check site address').waitFor();
-  assert.equal(await direct.getByText('Notes guidance').count(),0);
-  await direct.getByText('Knowledge',{exact:true}).click();
-  await direct.getByText('Notes guidance').waitFor();
-  assert.equal(await direct.locator('summary').filter({hasText:'Create a New Job'}).count(),0);
   mismatch = true;
   await openSkills();
   await direct.getByText(/Skills unavailable/).waitFor({timeout:3000});
