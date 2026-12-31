@@ -38,9 +38,15 @@ async function load() {
   return connections(await request('finish', { state, code, provider: params.get('provider') ?? 'truss' }));
 }
 
+function connectionAction(item: Connection) {
+  if (!item.connected) return 'Connect';
+  if (item.id === 'gmail' && item.modify === false) return 'Update permissions';
+  return 'Change account';
+}
+
 function gmailDescription(item: Connection) {
   if (typeof item.compose !== 'boolean') return 'Search and read mail';
-  if (item.connected && !item.modify) return (item.compose ? 'Read, draft and send mail' : 'Search and read mail') + ' · Reconnect to manage messages';
+  if (item.connected && !item.modify) return item.compose ? 'Read, draft and send mail' : 'Search and read mail';
   return 'Search and read mail · Draft, send and organize mail with approval';
 }
 
@@ -93,7 +99,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
             {!item.disabled && item.connected && <button className="btn btn-sm" disabled={busy}
               onClick={() => void change(item, item.paused ? 'resume' : 'pause')}>{item.paused ? 'Resume' : 'Pause'}</button>}
             {!item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
-              {item.connected ? 'Reconnect' : 'Connect'}<span className="sr-only"> {item.name}</span>
+              {connectionAction(item)}<span className="sr-only"> {item.name}</span>
             </button>}
             {item.connected && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'disconnect')}>
               Disconnect<span className="sr-only"> {item.name}</span>
