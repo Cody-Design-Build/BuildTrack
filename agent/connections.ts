@@ -261,7 +261,7 @@ export async function workspaceAction(
       )
         return JSON.stringify({
           unavailable: true,
-          next: "Check hosted Gmail setup and reconnect Gmail in Settings → Connections.",
+          next: "Check hosted Gmail setup and look for Update permissions in Settings → Connections.",
         });
       binding = connection;
       const reviewMail = (name: string, preview: Record<string, unknown>) =>

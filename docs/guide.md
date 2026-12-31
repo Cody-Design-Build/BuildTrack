@@ -54,7 +54,7 @@ The indicator beside each person shows **Connected**, **Paused** or **Not connec
 
 ### Use Gmail in Agent chat
 
-Connect your mailbox in **Settings → Connections → My Connections**. If Gmail shows **Reconnect to manage messages**, reconnect to authorize mailbox changes. Each person uses their own account. Ask the hosted Agent to try any of these actions.
+Connect your mailbox in **Settings → Connections → My Connections**. A **Connected** account is ready to use. Choose **Change account** to sign in again or switch accounts. If Gmail offers **Update permissions**, use it to authorize additional mailbox actions. Each person uses their own account. Ask the hosted Agent to try any of these actions.
 
 - “Find the latest email about the sample job and summarize the thread.” You can also list labels and inspect drafts. The Agent can identify attachments by name but cannot open incoming files.
 - “Save a Gmail draft to pat@example.com about the site walk.” Include CC or BCC addresses for new mail. Asking for wording alone keeps it in chat.
@@ -65,7 +65,7 @@ Use **Ask first** or **Automatic** for changes. Neither mode remembers approval 
 
 ### Email a proposal with Gmail
 
-1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Reconnect** and grant the requested mailbox access.
+1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Update permissions** and grant the requested mailbox access.
 2. Open **Estimating → Proposals**, select the proposal and check **Document**. In the hosted Agent, use **Ask first** or **Automatic** and ask “Email the job owners this proposal as a PDF.” To stop after creating a draft, ask for a Gmail draft only.
 3. Choose **Review attached PDF** to inspect the exact file. Check all recipients, the subject and the message before choosing **Save draft**. Recipients come from the job’s Customer links. Decline if anyone is missing or should be excluded. Open **Drafts** in Gmail to inspect the attachment. The draft stays unsent.
 4. For a send request, check the second review and choose **Send email** to send or **Decline** to keep the draft. Even in Automatic, sending requires a separate approval. If you edited the Gmail draft or changed the proposal, decline and request a new draft. If delivery is uncertain, check Gmail **Sent** before retrying.
