@@ -12,7 +12,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
-import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, Settings2, Columns2 } from 'lucide-react';
+import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, Settings2, PanelRight, Maximize2, Minimize2 } from 'lucide-react';
 import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
@@ -53,7 +53,16 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const view = useActiveView();
   const identity = useContext(Identity)!;
 
-  const [panel,show]=useState(false);
+  const [panel,setPanel]=useState(false);
+  const [views,setViews]=useState(false);
+  function show(open:boolean) {
+    setPanel(open);
+    if(open) setViews(false);
+  }
+  function showViews(open:boolean) {
+    setViews(open);
+    if(open) setPanel(false);
+  }
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -282,7 +291,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -457,25 +466,27 @@ export function AgentTitle({collapsed}:{collapsed:boolean}) {
   const session=w.current;
   if (session && editing===session.id) return <RenameSession session={session} save={w.save} busy={w.busy} close={()=>setEditing(undefined)}/>;
   return <div className="flex min-w-0 flex-1 items-center gap-1">
-    <div className={'min-w-0 max-w-sm flex-1 '+(collapsed?'':'lg:hidden')}><SessionPicker/></div>
-    {!collapsed && (session ? <button type="button" className="hidden min-w-0 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] font-medium hover:bg-muted lg:flex" disabled={w.busy}
+    <span className="hidden text-sm text-muted-foreground sm:inline">Agent /</span>
+    {session ? <button type="button" className="flex min-w-0 items-center gap-2 rounded-md px-2 py-[var(--row-pad-y)] text-sm hover:bg-muted" disabled={w.busy}
       aria-label="Rename current session" onClick={()=>setEditing(session.id)}>
       <span className="truncate">{session.title}</span>
       {session.settled && <small className="text-muted-foreground">Settled</small>}
       <Pencil className="size-4 shrink-0 text-muted-foreground"/>
-    </button> : <span className="hidden lg:block">New session</span>)}
+    </button> : <span className="truncate px-2 text-sm">New session</span>}
   </div>;
 }
 
 export function AgentToolbar() {
   const {account} = useContext(Identity)!;
-  const {ready, panel, show} = useContext(Workspace)!;
+  const {ready, panel, show, views, showViews} = useContext(Workspace)!;
   if (!account || !ready) return null;
-  return <button aria-label="Toggle session settings" aria-controls="session-sidebar" aria-expanded={panel}
+  return <><button aria-label="Toggle session settings" aria-controls="session-sidebar" aria-expanded={panel}
       title="Session settings" onClick={()=>show(!panel)}
       className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary">
       <Settings2 className="size-[18px]"/>
-    </button>;
+    </button>
+    <button aria-label="Open views" hidden={views} title="Open views" aria-controls="agent-views"
+      className="rounded-md p-2 hover:bg-muted" onClick={()=>showViews(true)}><PanelRight className="size-[18px]"/></button></>;
 }
 
 export function PageAssistant() {
@@ -503,11 +514,11 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const {panel,show}=w;
   const full = !compact && !settingsWorkspace;
   const tabs = useAgentTabs(full && account && w.snapshot ? JSON.stringify([currentCompany(),offlineAgent ? account.username : account.key,w.snapshot.workspaceId]) : '',w.selected);
-  const [split,setSplit]=useState(false);
+  const [expanded,setExpanded]=useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   const tabRef = useRef(tabs);
   tabRef.current=tabs;
-  const replaceable = tabs.editing?.kind==='data';
+  const replaceable = w.views && tabs.selected?.kind==='data';
   const latest=useRef(w);
   latest.current=w;
   const ready=account && w.ready;
@@ -518,8 +529,8 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const messages = useMemo(() => w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
           {m.role==='assistant' ? full ? <AgentViewSuggestion text={m.text}
-            open={view=>{tabRef.current.open({kind:'data',view});latest.current.show(false);}}
-            replace={replaceable ? view=>{tabRef.current.open({kind:'data',view},true);latest.current.show(false);} : undefined}/>
+            open={view=>{tabRef.current.open({kind:'data',view});latest.current.showViews(true);}}
+            replace={replaceable ? view=>{tabRef.current.open({kind:'data',view},true);latest.current.showViews(true);} : undefined}/>
             : <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
@@ -669,7 +680,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         followLatest.current = true;
         void w.send(full ? {
           label:'Agent workspace', rows:[],
-          scope:JSON.stringify({path:'/agent',view:tabs.editing?.kind==='data' ? tabs.editing.view : null}),
+          scope:JSON.stringify({path:'/agent',view:w.views && tabs.selected?.kind==='data' ? tabs.selected.view : null}),
         } : currentPage(pathname, evidence), full ? tabs.started : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
@@ -713,45 +724,44 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       const current=latest.current;
       if(current.selected!==w.selected || current.busy) throw Error();
       current.attach(appendFiles(current.files,[file]));
-      if (full) tabs.focus('Chat');
-      else setView('Session settings');
+      setView('Session settings');
       show(true);
     }}/>
   </>;
   const filesTab = tabs.tabs.find(t=>t.content.kind==='files');
-  const workspace = full && ready && <Tabs value={tabs.active} className="min-h-0 flex-1 gap-0" onValueChange={id=>{
-    tabs.focus(id);
-  }}>
-    <div className="flex shrink-0 items-center gap-1 border-b px-2">
-      <TabsList id="agent-tabs" variant="line" aria-label="Agent workspace" className="min-w-0 shrink justify-start overflow-x-auto">
-        <TabsTrigger value="Chat"><MessageSquare/>Chat</TabsTrigger>
+  function askForView() {
+    if (!w.draft) w.edit('Create a view in this Agent workspace showing ');
+    w.showViews(false);
+    requestAnimationFrame(()=>composer.current?.focus());
+  }
+  const wide = full && w.views && expanded;
+  const workspace = full && ready && <RightSidebar fullHeight flush workspace expanded={wide} id="agent-views" hidden={!w.views} label="Views">
+  <Tabs value={tabs.active} className="h-full min-w-0 gap-0" onValueChange={tabs.focus}>
+    <div className="flex h-14 shrink-0 items-center gap-1 border-b px-2">
+      <TabsList id="agent-tabs" variant="line" aria-label="Agent views" className="min-w-0 shrink justify-start overflow-x-auto">
         <AgentTabLabels workspace={tabs}/>
       </TabsList>
-      <OpenAgentTab workspace={tabs} ask={()=>{
-        if (!w.draft) w.edit('Create a view in this Agent workspace showing ');
-        if (tabs.active!=='Chat') tabs.focus('Chat');
-        requestAnimationFrame(()=>composer.current?.focus());
-      }}/>
-      {tabs.active!=='Chat' && <button className="btn ml-auto hidden lg:inline-flex" aria-pressed={split}
-        onClick={()=>setSplit(!split)}><Columns2 className="size-4"/>{split?'Hide chat':'Show chat alongside'}</button>}
+      <OpenAgentTab workspace={tabs} ask={askForView}/>
+      <button className="ml-auto hidden rounded-md p-2 hover:bg-muted lg:block" aria-label={wide?'Restore split':'Expand views'}
+        title={wide?'Restore split':'Expand views'} onClick={()=>setExpanded(!expanded)}>{wide?<Minimize2 className="size-4"/>:<Maximize2 className="size-4"/>}</button>
+      <button className="rounded-md bg-muted p-2" aria-label="Hide views" title="Hide views" onClick={()=>{setExpanded(false);w.showViews(false);}}><PanelRight className="size-[18px]"/></button>
     </div>
     {tabs.failed && <p role="alert">Browser storage unavailable. Changes may not persist.</p>}
-    <div className="flex min-h-0 flex-1">
-      <TabsContent forceMount value="Chat" className={'min-w-0 flex-col '+(tabs.active==='Chat'?'flex':split?'hidden lg:flex lg:border-r':'hidden')}>
-        {chat}
-      </TabsContent>
+    <div className="flex min-h-0 flex-1 overflow-auto">
+      {!tabs.selected && <OpenAgentTab inline workspace={tabs} ask={askForView}/>}
       {tabs.selected && tabs.selected.kind!=='files' && <div className="min-w-0 flex-1 overflow-auto p-3"><AgentTabBody workspace={tabs}/></div>}
       {filesTab && <TabsContent forceMount value={filesTab.id} className="min-w-0 space-y-3 overflow-auto p-3 data-[state=inactive]:hidden">
         <div className="flex justify-end"><button className="btn" onClick={tabs.close}>Close tab</button></div>
         {fileBrowser}
       </TabsContent>}
     </div>
-  </Tabs>;
+  </Tabs></RightSidebar>;
   return <div data-agent-ui className={compact ? 'flex h-full min-w-0' : 'flex min-w-0 h-[calc(100dvh-var(--tabs-h))] sm:h-dvh'}>
-  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+  <div className={'flex min-h-0 min-w-0 flex-1 flex-col '+(wide?'lg:hidden':'')}>
   {!compact && header}
-  {workspace || chat}
+  {chat}
   </div>
+  {workspace}
   {!compact && ready && <RightSidebar workspace={full} fullHeight id="session-sidebar" hidden={!panel} label="Session settings">
     <div className="flex items-center justify-between">
       <h2 className="font-semibold">Session settings</h2>
