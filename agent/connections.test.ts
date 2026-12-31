@@ -416,3 +416,60 @@ test("personal sidebar tools always ask once and respect read-only mode", async 
   await assert.rejects(run("sidebar_delete", "{}", "automatic"));
   await assert.rejects(run("sidebar_create", " ".repeat(8192) + "{}", "automatic"));
 });
+
+test("Workspace discovery and reads stay on the member read route in read-only mode", async (t) => {
+  const tools = [
+    "drive_search",
+    "calendar_events",
+    "contacts_search",
+    "docs_read",
+    "sheets_read",
+    "slides_read",
+  ];
+  t.mock.method(globalThis, "fetch", async (req: Request) => {
+    assert.equal(req.url, "https://app.example.test/api/connections/reads");
+    assert.equal(req.headers.get("authorization"), "Bearer member-token");
+    assert.equal(req.headers.get("x-buildtrack-company"), "company");
+    assert.equal(req.headers.has("x-buildtrack-gmail-review"), false);
+    const rpc = await req.json();
+    if (rpc.method === "server/discover")
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        error: { code: -32601, message: "unknown" },
+      });
+    if (rpc.id === undefined) return new Response(null, { status: 202 });
+    const result =
+      rpc.method === "initialize"
+        ? {
+            protocolVersion: rpc.params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "sample", version: "1" },
+          }
+        : rpc.method === "tools/list"
+          ? {
+              tools: tools.map((name) => ({
+                name,
+                inputSchema: { type: "object" },
+              })),
+            }
+          : { content: [{ type: "text", text: rpc.params.name }] };
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+  });
+  const run = (tool: string) =>
+    workspaceAction(
+      "https://app.example.test",
+      "member",
+      async () => ({ company: "company", token: "member-token" }),
+      { source: "reads", tool, params: "{}" },
+      undefined,
+      true,
+      "read-only",
+    );
+  assert.deepEqual(
+    JSON.parse(await run("list")).map((t: { name: string }) => t.name),
+    tools,
+  );
+  for (const name of tools) assert.match(await run(name), new RegExp(name));
+  await assert.rejects(run("calendar_delete"));
+});

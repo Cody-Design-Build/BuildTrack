@@ -54,6 +54,17 @@ Owners and admins can expand a provider under **Team Connector Permissions**. Th
 
 The indicator beside each person shows **Connected**, **Paused** or **Not connected** based on saved setup. It does not check with the provider or show the linked account address or contents. Reload to see changes made by teammates. If **Status unavailable** persists, check that the connector service is up to date.
 
+### Use Google Workspace in Agent chat
+
+After an administrator [sets up Workspace](google-workspace.md), open **Settings → Connections → My Connections → Google Workspace → Connect**. Check the Google account shown on return. Try these requests in Agent chat, including in Read only mode.
+
+- “Find the sample estimate in Drive and list its spreadsheet tabs. Show the first ten rows of Materials.”
+- “Summarize the text in the project notes Doc and the kickoff Slides.”
+- “Check my calendar for availability tomorrow between 9 and noon Pacific.”
+- “Find the saved contact named Sam Example.”
+
+The Agent reads text and cell values. It cannot edit files, send calendar invitations or change contacts. For large results ask it to continue. Chat history can retain private results. Pause or disconnect Workspace independently of Gmail.
+
 ### Use Gmail in Agent chat
 
 Connect your mailbox in **Settings → Connections → My Connections**. A **Connected** account is ready to use. Choose **Change account** to sign in again or switch accounts. If Gmail offers **Update permissions**, use it to authorize additional mailbox actions. Each person uses their own account. Ask the hosted Agent to try any of these actions.
