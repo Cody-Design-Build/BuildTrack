@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { PluginNavItem } from './plugins/sdk';
 
 const title = z.string().trim().min(1).max(80);
 const source = z.enum(['jobs', 'tasks', 'overdue', 'lookahead']);
@@ -8,9 +9,13 @@ const block = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('table'), title, source }),
   z.strictObject({ kind: z.literal('link'), title, to: z.enum(['/jobs', '/tasks', '/schedule']) }),
 ]);
+export const nativeRoute = z.enum([
+  '/', '/jobs', '/tasks', '/contacts', '/procurement', '/schedule', '/crew', '/files', '/money', '/reports', '/changes',
+]);
 const page = z.strictObject({
+  to: nativeRoute.optional(),
   id: z.string().regex(/^[a-z0-9-]{1,60}$/), title, blocks: z.array(block).max(20),
-});
+}).refine(p => !p.to || !p.blocks.length, 'Native pages must have empty blocks.');
 const definition = z.strictObject({
   name: title,
   pages: z.array(page).min(1).max(20).refine(pages => new Set(pages.map(p => p.id)).size === pages.length, 'Use unique page IDs'),
@@ -18,6 +23,12 @@ const definition = z.strictObject({
 export type Surface = z.infer<typeof definition>;
 export type SurfacePage = z.infer<typeof page>;
 export type Block = z.infer<typeof block>;
+
+// Retain unavailable destinations in saved definitions and omit them from rendered menus.
+export function viewLinks(view: Surface, available: readonly PluginNavItem[]) {
+  return view.pages.map(page => ({ page, item: available.find(item => item.to === page.to) }))
+    .filter(({ page, item }) => !page.to || item);
+}
 
 export function parseSurface(json: string): Surface {
   if (json.length > 50000) throw new Error('Keep the definition under 50,000 characters.');

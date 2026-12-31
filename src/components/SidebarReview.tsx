@@ -42,7 +42,7 @@ export function SidebarReview({ action, request }: { action: Action; request: To
       if (approve && plan?.saveId && plan.preview) save(plan.saveId, plan.preview);
       setStatus(approve ? 'Approved' : 'Declined');
     } catch {
-      setStatus('Could not verify this action. Check My sidebars before retrying.');
+      setStatus('Could not verify this action. Check the view switcher before retrying.');
     }
   }
   useEffect(() => {
@@ -52,7 +52,7 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   return <section ref={review} data-agent-ui aria-label="Review sidebar" className="min-w-0 space-y-3 rounded-lg border bg-background p-4 text-sm break-words">
     <strong>{plan?.title ?? 'Cannot apply sidebar request'}</strong>
     {unavailable ? <p role="alert">{initial.error ?? 'Sidebar storage changed. Decline and ask Agent to refresh.'}</p> : <>
-      <p className="text-muted-foreground">{plan.saveId ? 'Saves in this browser under Switch apps → My sidebars.' :
+      <p className="text-muted-foreground">{plan.saveId ? 'Saves a private view in this browser’s switcher.' :
         'Only the information below is shared. Live records stay in BuildTrack.'}</p>
       {plan.saveId && plan.preview ? <div className="max-h-80 space-y-4 overflow-auto rounded-lg bg-muted/40 p-3">
         <strong>{plan.preview.name}</strong>

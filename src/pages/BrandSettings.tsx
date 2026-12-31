@@ -49,7 +49,7 @@ export function BrandSettings() {
   }
 
   return (
-    <SettingsCard title="Workspace branding" note="Shown in the Surface and Base switcher for everyone in this company. Documents and sign-in keep their existing names.">
+    <SettingsCard title="Workspace branding" note="The switcher shows your company icon and the active view name. Saved workspace names and logos are kept separately.">
       <div className="mb-4 flex h-14 w-60 max-w-full items-center gap-2 rounded-lg border bg-sidebar px-4">
         <WorkspaceBrand brand={brand} view="Surface" /><ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
       </div>
@@ -61,7 +61,7 @@ export function BrandSettings() {
         {(['icon', 'logo'] as const).map(key => (
           <div key={key} className="flex items-end gap-2">
             <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium">
-              {key === 'icon' ? 'Icon · square' : 'Logo · replaces the displayed name'}
+              {key === 'icon' ? 'Icon · square' : 'Workspace logo'}
               <input type="file" aria-label={key === 'icon' ? 'Upload icon' : 'Upload logo'} accept="image/png,image/jpeg,image/webp"
                 className="min-w-0 text-xs text-muted-foreground file:mr-2 file:cursor-pointer file:rounded-md file:border file:bg-muted file:px-3 file:py-2 file:text-foreground"
                 onChange={e => {
