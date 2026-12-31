@@ -1,3 +1,4 @@
+import { personalMemory } from "./memory.ts";
 import { terminals } from "./terminal.ts";
 import { TerminalError } from "./terminal-files.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -77,6 +78,9 @@ function pruneInvites() {
 }
 const accounts = cloud ? null : openAccounts(root);
 const devices = deviceLogins(root);
+const memory = cloud
+  ? personalMemory(root, process.env.BUILDTRACK_COMPANY_ID!)
+  : null;
 const reviews = cloud
   ? approvals(
       new DatabaseSync(join(root, "agent-permissions.sqlite")),
@@ -96,6 +100,12 @@ const pool = cloud
       },
       (id) => preferences!.view(id, managers.has(id)),
       async (id, input, permission, delegatedSession) => {
+        if (
+          input && typeof input === "object" &&
+          "source" in input && input.source === "memory"
+        ) {
+          return memory!.action(id, input, permission, !!delegatedSession, reviews.ask, () => cloud.credential(id));
+        }
         if (
           input &&
           typeof input === "object" &&
@@ -131,6 +141,7 @@ const pool = cloud
             : undefined,
         );
       },
+      memory!.guidance,
     )
   : workers(root, offline, accounts!.active);
 const standaloneCookie = cloud ? "__Host-cdbWorkspace" : "cdbTeam" + port;
@@ -185,6 +196,7 @@ async function payload(req: IncomingMessage) {
       : path === "/api/send" || path === "/api/terminal"
         ? 17 * 1024 * 1024
         : [
+              "/api/memory",
               "/api/skills",
               "/api/admin/drafts",
               "/api/admin/drafts/stage",
@@ -303,6 +315,7 @@ const server = createServer(async (req, res) => {
             ["/api/action", ["POST"]],
             ["/api/copies", ["GET", "POST"]],
             ["/api/reviews", ["GET", "POST"]],
+            ["/api/memory", ["GET", "POST"]],
             ["/api/skills", ["GET", "POST"]],
             ["/api/admin/catalog", ["GET"]],
             ["/api/admin/reviews", ["POST"]],
@@ -468,6 +481,20 @@ const server = createServer(async (req, res) => {
     if (!user) return fail(401, "Sign in to continue.");
     const username = "username" in user ? user.username : user.email;
     if (native) res.setHeader("X-Employee", username);
+    if (native && cloud && memory && path === "/api/memory") {
+      const data: unknown = req.method === "POST"
+        ? JSON.parse((await payload(req)).toString())
+        : undefined;
+      const session = await cloud.verify(token);
+      if (res.destroyed || session?.id !== user.id || session.delegated)
+        return fail(403, "Access changed");
+      if (req.method === "POST") {
+        const status = memory.save(user.id, data);
+        if (status !== 200) return fail(status, "Check your preferences and reload memory.");
+      }
+      res.end(JSON.stringify(memory.read(user.id)));
+      return;
+    }
     if (native && cloud && preferences && path === "/api/skills") {
       const data =
         req.method === "POST"
@@ -971,6 +998,7 @@ function shutdown() {
     await pool.close();
     clearInterval(tick);
     tasks?.close();
+    memory?.close();
     drafts?.close();
     accounts?.close();
     lock.close();

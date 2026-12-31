@@ -6,10 +6,19 @@ import { round2, uid } from '../../model';
 import { BUDGET_KINDS, COST_TYPES, type BudgetLine, type PaymentStep } from '../../core/money-in/types';
 import { scheduleOf, scheduleProblem, whyNotSchedule } from '../../core/money-in/schedule';
 import base from './base';
+import { notableOf } from '../../seed';
+import { recordDraftContext } from './reason';
 import {
   approveBudget, budgetLabel, budgetTotals, cloneBudget, createBudget, deleteBudget, editBudget, jobRollup, linesByBudget, openAlternates, setBudgetStatus,
   setPaymentSchedule, whyNotBudgetStatus, whyNotEditBudget,
 } from '../../core/money-in/budgets';
+
+const contextFields = {
+  internalReason: z.string().trim().min(1).max(1200).optional().describe('Why the draft changed, in the shared team log only. Use the person’s explanation. Do not infer from the lines.'),
+  reportedBy: z.string().trim().min(1).max(200).optional().describe('Who reported the reason or how it was communicated, if supplied.'),
+};
+const previousBudgetId = z.string().trim().min(1).optional().describe('Related earlier proposal or change order on this job, only when identified.');
+const skipReason = z.literal(true).optional().describe('Only when the person explicitly chooses to skip the explanation.');
 
 const LINE = z.object({
   group: z.string().describe('Section heading on the document, e.g. "Demolition"'),
@@ -111,10 +120,11 @@ export default {
     defineTool({
       name: 'create_budget',
       title: 'Write a proposal or change order',
-      description: 'Creates a draft proposal or change order on a job, optionally with its lines. Addressed to the job\'s customer unless partyId is given. Drafts can be changed freely; nothing is sent.',
+      description: 'Creates a draft proposal or change order on a job, optionally with its lines. Addressed to the job\'s customer unless partyId is given. For every change order and additional proposal, ask what prompted it if unknown. Supply internalReason or explicit skipReason. The separate notes field prints on the document.',
       input: z.object({
         jobId: z.string(),
         kind: z.enum(BUDGET_KINDS),
+        ...contextFields, previousBudgetId, skipReason,
         title: z.string().optional().describe('e.g. "Kitchen remodel — Option B"'),
         notes: z.string().optional().describe('Shown on the document: scope notes or terms'),
         partyId: z.string().optional().describe('Who it is addressed to (default: the job\'s customer)'),
@@ -128,7 +138,7 @@ export default {
         const id = uid('bud');
         let next = createBudget(ctx.db, a.jobId, a.kind, partyId, id);
         next = editBudget(next, id, () => ({ budget: { title: a.title ?? '', notes: a.notes ?? '' }, lines: toLines(ctx.db, id, a.lines ?? []) }));
-        await ctx.save(next);
+        await ctx.save(recordDraftContext(next, notableOf(ctx.plugins), id, a, true));
         return summary(next, id);
       },
     }),
@@ -149,16 +159,17 @@ export default {
     defineTool({
       name: 'update_budget',
       title: 'Edit a draft proposal or change order',
-      description: 'Edit title, top description (notes) and existing line items together. Read get_budget first. Supply only changed fields. Use newlines and literal • bullets for lists. Omitted fields and line IDs are preserved.',
+      description: 'Edit title, top description (notes) and existing line items together. Read get_budget first. Supply only changed fields. Use newlines and literal • bullets for lists. Omitted fields and line IDs are preserved. If a person explains a change in price or scope, put that explanation in internalReason, never in printable notes.',
       input: z.object({
         budgetId: z.string(),
         expectedUpdated: z.string().describe('budget.updated from get_budget'),
+        ...contextFields, previousBudgetId,
         title: z.string().optional(),
         notes: z.string().optional(),
         lines: z.array(LINE.partial().extend({ id: z.string() }).strict()).min(1).optional(),
       }).strict(),
       writes: true,
-      run: async (ctx, { budgetId, expectedUpdated, lines = [], ...budget }) => {
+      run: async (ctx, { budgetId, expectedUpdated, lines = [], internalReason, reportedBy, previousBudgetId, ...budget }) => {
         const current = find(ctx.db.budgets, budgetId, 'budget');
         refuseIf(whyNotEditBudget(ctx.db, budgetId));
         if (current.updated !== expectedUpdated) throw new Error('Budget changed. Read get_budget again before editing.');
@@ -178,7 +189,7 @@ export default {
           if (patches.size) throw new Error('Line does not belong to this budget.');
           return { budget, lines: lines.length ? edited : undefined };
         });
-        await ctx.save(next);
+        await ctx.save(recordDraftContext(next, notableOf(ctx.plugins), budgetId, { internalReason, reportedBy, previousBudgetId }, true, true));
         return summary(next, budgetId);
       },
     }),
@@ -216,14 +227,14 @@ export default {
     defineTool({
       name: 'clone_budget',
       title: 'Copy a budget as a new draft',
-      description: 'Copies a budget and its lines as a new draft, e.g. to revise one that was sent or to make an alternate.',
-      input: z.object({ budgetId: z.string() }),
+      description: 'Copies a budget and its lines as a new draft, e.g. to revise one that was sent or to make an alternate. Ask why if unknown. Supply internalReason or explicit skipReason. The log links both drafts.',
+      input: z.object({ budgetId: z.string(), ...contextFields, skipReason }),
       writes: true,
-      run: async (ctx, { budgetId }) => {
+      run: async (ctx, { budgetId, ...context }) => {
         find(ctx.db.budgets, budgetId, 'budget');
         const id = uid('bud');
         const next = cloneBudget(ctx.db, budgetId, id);
-        await ctx.save(next);
+        await ctx.save(recordDraftContext(next, notableOf(ctx.plugins), id, context, true));
         return summary(next, id);
       },
     }),

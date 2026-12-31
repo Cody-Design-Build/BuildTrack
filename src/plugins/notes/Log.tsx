@@ -36,14 +36,25 @@ export function Log({ about }: { about: RecordRef }) {
   const [show, setShow] = useRememberedChoice<LogShow>('bt.log.show', SHOW, 'all');
   const [decisionsOnly, setDecisionsOnly] = useState(false);
   const [limit, setLimit] = useState(PAGE);
-  const entries = logOf(db, about, show, decisionsOnly);
-  const filtered = show !== 'all' || decisionsOnly;
+  const [query, setQuery] = useState('');
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const entries = logOf(db, about, show, decisionsOnly).filter(entry => {
+    if (!terms.length) return true;
+    const text = entry.type === 'activity'
+      ? [entry.activity.doc, entry.activity.text]
+      : [entry.note.body, entry.note.source?.label, entry.note.source?.ref, entry.note.decision?.status];
+    const words = text.join(' ').toLowerCase();
+    return terms.every(term => words.includes(term));
+  });
+  const filtered = show !== 'all' || decisionsOnly || terms.length > 0;
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-lg border bg-card p-4">
         <NoteForm about={about} />
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <input type="search" className="b-input min-w-0 flex-1" aria-label="Search this log"
+          placeholder="Search notes and activity" value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE); }} />
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Show</span>
           <select className="b-input" value={show} onChange={(e) => setShow(e.target.value as LogShow)}>
@@ -185,6 +196,7 @@ export function DocLog({ collection, id }: RecordRef) {
     <section className="card mt-4">
       <div className="card-head"><h2>Log</h2></div>
       <div className="card-body flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">Internal team notes stay off the customer document. Record the request, who made it and why the scope changed.</p>
         <NoteForm key={id} about={about} compact />
         {notes.length > 0 && (
           <ol aria-label="Log" className="flex flex-col gap-2">

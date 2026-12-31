@@ -45,7 +45,29 @@ export async function closeNativeWorkspace() {
   if (data.session) await hostedRequest('auth/logout', data.session.user.id, {});
 }
 
-export type ToolPath = 'api/terminal' | 'api/skills' | 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
+export type ToolPath = 'api/memory' | 'api/terminal' | 'api/skills' | 'api/action' | 'auth/me' | 'api/workflows' | 'api/reviews' | 'api/copies' | 'api/invite'
   | 'api/admin/catalog' | 'api/admin/reviews' | 'api/admin/drafts'
   | `api/admin/drafts/${string}`;
 export type ToolRequest = <T>(path:ToolPath, body?:object)=>Promise<T>;
+
+
+// Settings can load after workspace sign-in, even before the member connects Codex.
+export async function openAgentSettings<T>(path: 'api/skills' | 'api/memory', active: () => boolean) {
+  if (!cloud) throw Error('Sign in again.');
+  const { data: { session } } = await cloud.auth.getSession();
+  if (!active() || !session?.user.email) throw Error('Sign in again.');
+  const { id, email } = session.user;
+  const request: ToolRequest = async (route, body) => {
+    const response = await hostedRequest(route, id, body);
+    if (response.headers.get('X-Employee')?.toLowerCase() !== email.toLowerCase())
+      throw Error('Account changed. Reload Settings.');
+    return response.json();
+  };
+  try {
+    return { request, data: await request<T>(path) };
+  } catch (error) {
+    if (!active() || !(error instanceof WorkspaceError) || error.status !== 401) throw error;
+    await hostedRequest('auth/handoff', id, undefined, '', session.access_token);
+    return { request, data: await request<T>(path) };
+  }
+}

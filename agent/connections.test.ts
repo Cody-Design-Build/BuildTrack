@@ -127,6 +127,8 @@ test("writes require review and a fresh credential before dispatch", async (t) =
           ? {
               tools: [
                 { name: "update_budget", inputSchema: { type: "object" } },
+                { name: "create_budget", inputSchema: { type: "object" } },
+                { name: "clone_budget", inputSchema: { type: "object" } },
                 {
                   name: "update",
                   inputSchema: {
@@ -163,6 +165,29 @@ test("writes require review and a fresh credential before dispatch", async (t) =
   assert.deepEqual(writes.splice(0), [
     { lines: [{ id: "line", quantity: 3, unitCost: 40 }] },
   ]);
+  const reason = { internalReason: "Owner reduced the scope after a site meeting." };
+  for (const [tool, fields] of [
+    ["create_budget", reason],
+    ["clone_budget", reason],
+    ["update_budget", reason],
+    ["create_budget", { skipReason: true }],
+    ["clone_budget", { skipReason: true }],
+  ] as const) {
+    const result = await workspaceAction(
+      "https://app.example.test",
+      "alice",
+      async () => ({ company: "one", token: "sample" }),
+      { source: "buildtrack", tool, conversation: "chat", params: JSON.stringify(fields) },
+      async (_user, _chat, _source, _name, args) => {
+        assert.deepEqual(args, fields);
+        return false;
+      },
+      false,
+      "automatic",
+    );
+    assert.match(result, /declined/);
+    assert.deepEqual(writes, []);
+  }
   await assert.rejects(run(true, '{"confirmed":true}'));
   assert.match(await run(false), /declined/);
   assert.match(await run(false, "{}", false, "automatic"), /declined/);

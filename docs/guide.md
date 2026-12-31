@@ -28,6 +28,8 @@ There is no internet access, desktop folder sync or automatic access to team fil
 
 ## Working in Agent chat
 
+See [shared context and personal memory](context.md) for revision reasons, linked records and employee preferences.
+
 Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Underlined record links in replies and job reviews open in a new tab. For a proposed BuildTrack change, choose **Approve** or **Decline** on its review card. A same-address job rename and creation can share one card. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
 
 ## Working with Agent in Settings

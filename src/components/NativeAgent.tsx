@@ -564,6 +564,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       {hostedAgent && <p className="text-xs text-muted-foreground">{w.permission==='automatic'
         ? 'Routine edits, including draft prices and quantities, save immediately. Sensitive actions still require approval.'
         : w.permission==='ask' ? 'Review every change before it is applied.' : 'Agent can read records and suggest changes only.'}</p>}
+      {hostedAgent && !settingsWorkspace && <Link className="block underline" to="/settings?section=memory">Personal memory</Link>}
       {!!w.snapshot?.rules?.length && <details className="text-sm">
         <summary className="cursor-pointer">Remembered permissions ({w.snapshot.rules.length})</summary>
         {w.snapshot.rules.map(rule=><p key={JSON.stringify(rule)}>{readable(rule.tool)} · {rule.conversation ? (w.sessions.find(s=>s.id===rule.conversation)?.title || 'One chat') : 'All chats'}</p>)}

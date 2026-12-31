@@ -81,8 +81,18 @@ function Fields({value, depth=0}: {value: unknown; depth?:number}) {
   </div>)}</dl>;
 }
 
-function reviewFields(action: Action, needsTarget: boolean, jobId?: string, linkedName?: string) {
+function budgetContext(action: Action) {
+  if (action.source !== 'buildtrack' || !['create_budget', 'clone_budget', 'update_budget'].includes(action.tool)) return;
+  if (action.args.skipReason === true) return {skipReason: true};
+  const entries = ['internalReason', 'reportedBy', 'previousBudgetId']
+    .filter(key => Object.prototype.hasOwnProperty.call(action.args, key))
+    .map(key => [key, action.args[key]]);
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+function reviewFields(action: Action, needsTarget: boolean, jobId?: string, linkedName?: string, context?: object) {
   const fields = { ...action.args };
+  for (const key of Object.keys(context ?? {})) delete fields[key];
   if (action.source === 'buildtrack' && action.tool === 'create_job_with_owners') {
     fields.status ??= 'Lead';
     if (Array.isArray(fields.newOwners)) {
@@ -127,6 +137,9 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   }, [action.id]);
   const navigate = useNavigate();
   const chat = useContext(PageChat);
+  const memory = action.source === 'memory';
+  const forget = memory && action.tool === 'forget';
+  const context = budgetContext(action);
   const terminal = action.source === 'terminal';
   const page = action.source === 'page';
   const setup = action.source === 'buildtrack' && action.tool === 'create_job_with_owners';
@@ -170,24 +183,33 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
-    <strong>{action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
+    <strong>{memory ? (forget ? 'Forget this preference?' : 'Remember this preference across chats?') : action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
-    {!combined && !terminal && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
+    {!combined && !terminal && !memory && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
     {jobId && <p className="break-words">Existing job · <a href={jobHref(jobId)} target="_blank" rel="noopener noreferrer"
       className="font-medium text-primary underline underline-offset-2">{linkedName || jobId}</a></p>}
-    <p className="text-muted-foreground">{terminal ? 'This command can read, change or delete any file in your private workspace. Its output goes to the AI model and may appear in chat history.' : setup ? 'One approval creates the job, adds new contacts and links all owners as customers.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
+    <p className="text-muted-foreground">{memory ? (forget ?
+      'Removes this entry from your personal memory. Earlier messages stay in chat history.' :
+      'Agent will receive this preference in future chats for your account here. Manage it in Settings → Personal memory.') : terminal ? 'This command can read, change or delete any file in your private workspace. Its output goes to the AI model and may appear in chat history.' : setup ? 'One approval creates the job, adds new contacts and links all owners as customers.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
       action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
       action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
+    {context && <div className="rounded border p-3 [overflow-wrap:anywhere]">
+      {context.skipReason ? <p className="font-medium">Create without an internal note</p> : <>
+      <h4 className="mb-1 font-medium">Shared job context</h4>
+      <p className="mb-2 text-xs text-muted-foreground">Saved in the internal log for the team. Excluded from the customer document.</p>
+      <Fields value={context} />
+      </>}
+    </div>}
     {!!action.changes?.length && <div className="max-h-60 overflow-auto">
       <table className="w-full table-fixed text-left [overflow-wrap:anywhere]"><thead><tr><th>Item</th><th>Current</th><th>Proposed</th></tr></thead>
         <tbody>{action.changes.map((change,i)=><tr key={i} className="border-t align-top whitespace-pre-wrap">
           <td>{change.label}</td><td>{change.before}</td><td>{change.after}</td>
         </tr>)}</tbody>
       </table></div>}
-    {terminal ? <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{String(action.args.command)}</pre> : <div className={combined
+    {memory ? <blockquote className="whitespace-pre-wrap break-words rounded bg-muted p-3">{String(action.args.text)}</blockquote> : terminal ? <pre dir="ltr" className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{String(action.args.command)}</pre> : <div className={combined
       ? '[overflow-wrap:anywhere] [&_dl>div]:grid [&_dl>div]:grid-cols-[7rem_1fr] [&_dd]:min-w-0'
-      : 'max-h-64 overflow-auto [overflow-wrap:anywhere]'}><Fields value={reviewFields(action, needsTarget, jobId, linkedName)}/></div>}
+      : 'max-h-64 overflow-auto [overflow-wrap:anywhere]'}><Fields value={reviewFields(action, needsTarget, jobId, linkedName, context)}/></div>}
     {(action.tool === 'gmail_create_draft' || action.tool === 'gmail_send_draft') &&
       typeof action.args.proposalPdf === 'string' && action.args.proposalPdf.startsWith('https://') &&
       <a className="block font-medium underline" href={action.args.proposalPdf} target="_blank" rel="noopener noreferrer">Review attached PDF</a>}
@@ -196,7 +218,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button type="button" className="btn" onClick={() => void answer(false)}>Decline</button>
       <button type="button" className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{action.tool === 'gmail_send_draft' ? 'Send email' : action.tool === 'gmail_create_draft' ? 'Save draft' : action.source === 'buildtrack' ? 'Approve' : 'Approve once'}</button>
-      {action.rememberable && <>
+      {!memory && action.rememberable && <>
         <button className="btn" onClick={()=>void answer(true,'chat')}>Allow for this chat</button>
         <button className="btn" onClick={()=>void answer(true,'always')}>Always allow this action</button>
       </>}

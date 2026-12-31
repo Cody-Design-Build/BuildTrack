@@ -9,7 +9,7 @@ import { fmtDate, meOf, timeLabel } from '../../model';
 import { Markdown } from '../../components/Markdown';
 import { HistoryButton } from '../../components/HistoryPanel';
 import { Section } from '../../components/Detail';
-import { ABOUT_MAX, aboutId, aboutWriter, partyRef, putAbout, whyNotAbout } from '../../core/notes/notes';
+import { ABOUT_MAX, aboutId, aboutWriter, partyRef, sameRef, putAbout, whyNotAbout } from '../../core/notes/notes';
 import type { About, RecordRef } from '../../core/notes/types';
 import type { Job } from '../../data';
 import { useNotable } from '../../notable';
@@ -100,9 +100,22 @@ function AboutBody({ about }: { about: RecordRef }) {
     );
   }
 
+  const evidence = current.from.map(id => db.notes.find(n => n.id === id && n.about.some(r => sameRef(r, about))));
   return (
     <div className="flex flex-col gap-2">
       <Markdown text={current.body} className="text-sm" />
+      {evidence.length > 0 && <details className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">Source notes ({evidence.length})</summary>
+        <ul className="mt-2 space-y-2">
+          {evidence.map((note, i) => <li key={current.from[i]} className="border-l-2 pl-3">
+            {note ? <>
+              <span className="text-xs text-muted-foreground">{fmtDate(note.date)} · {note.decision?.status ?? note.kind}
+                {note.updated > current.updated && ' · Edited since this summary'}</span>
+              <Markdown text={note.body} />
+            </> : 'Source note unavailable on this record.'}
+          </li>)}
+        </ul>
+      </details>}
       <div className="flex flex-wrap items-center gap-1">
         <p className="mr-auto text-xs text-muted-foreground">{byline(current)}</p>
         <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={edit}><Pencil /> Edit</Button>

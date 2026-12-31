@@ -9,7 +9,7 @@ export type Choice = {
   number?: string;
   title?: string;
   id: string;
-  kind: "job" | "vendor" | "customer" | "change";
+  kind: "job" | "vendor" | "customer" | "change" | "proposal";
   name: string;
   related?: string[];
 };
@@ -55,12 +55,23 @@ const examples: Choice[] = [
     number: "12-2",
     title: "Lighting",
   },
+  {
+    id: "demo-proposal-1",
+    kind: "proposal",
+    name: "Proposal 12-3 Paint · Cedar House",
+    related: ["demo-job-1"],
+    number: "12-3",
+    title: "Paint",
+  },
 ];
 const notes = [
   "Confirm the entry opening against the current architectural sheet before framing.",
   "The kitchen lighting layout is awaiting an updated plan.",
   "Electrical subcontractor on Cedar House and Maple Addition.",
   "Customer for Cedar House. The entry finish selection is pending.",
+  "Check the door schedule before ordering.",
+  "Lighting choices are pending.",
+  "The owner asked for a smaller paint scope.",
 ];
 const execute = promisify(execFile);
 function row(input: unknown): Record<string, unknown> {
@@ -152,7 +163,11 @@ async function load(id: string, source: typeof profile) {
     byAccount = new Map<string, Choice>();
   function add(item: Record<string, unknown>, kind: Choice["kind"]) {
     const collection =
-      kind === "job" ? "jobs" : kind === "change" ? "budgets" : "accounts";
+      kind === "job"
+        ? "jobs"
+        : kind === "change" || kind === "proposal"
+          ? "budgets"
+          : "accounts";
     const original = key(item.id);
     const token = recordKey(company, collection, original);
     if (refs.has(token)) throw Error();
@@ -167,7 +182,7 @@ async function load(id: string, source: typeof profile) {
     };
     refs.set(token, { collection, id: original });
     records.push(choice);
-    if (kind !== "change")
+    if (kind !== "change" && kind !== "proposal")
       (kind === "job" ? byJob : byAccount).set(original, choice);
     return choice;
   }
@@ -191,14 +206,27 @@ async function load(id: string, source: typeof profile) {
   }
   if ("changeOrders" in binding && binding.changeOrders) {
     for (const b of await get("budgets")) {
-      if (b.kind !== "Change Order" || typeof b.jobId !== "string") continue;
+      if (
+        (b.kind !== "Change Order" && b.kind !== "Proposal") ||
+        typeof b.jobId !== "string"
+      )
+        continue;
       const job = byJob.get(b.jobId);
       if (!job) continue;
       const number = String(b.number ?? ""),
         title = String(b.title ?? "");
       const choice = add(
-        { id: b.id, name: "CO " + number + " " + title + " · " + job.name },
-        "change",
+        {
+          id: b.id,
+          name:
+            (b.kind === "Proposal" ? "Proposal " : "CO ") +
+            number +
+            " " +
+            title +
+            " · " +
+            job.name,
+        },
+        b.kind === "Proposal" ? "proposal" : "change",
       );
       Object.assign(choice, { number, title, related: [job.id] });
     }
@@ -255,19 +283,28 @@ export function connector(
         const about = refs.get(recordId);
         if (!about) throw Error();
         const data = row(
-          await call("call", "brief", "--json", JSON.stringify({ about })),
+          await call(
+            "call",
+            "brief",
+            "--json",
+            JSON.stringify({ about, contextOnly: true }),
+          ),
         );
         await verify();
         const record = row(data.record);
         if (record.collection !== about.collection || record.id !== about.id)
           throw Error();
-        const body = data.about ? row(data.about).body : null;
-        const entries = Array.isArray(data.log)
-          ? data.log
-              .map(row)
-              .filter((item) => item.type === "note")
-              .slice(0, 3)
-          : [];
+        const brief = data.context ? row(data.context) : data;
+        const body =
+          brief.summary ?? (data.about ? row(data.about).body : null);
+        const entries = Array.isArray(brief.notes)
+          ? brief.notes.slice(0, 5).map(row)
+          : Array.isArray(data.log)
+            ? data.log
+                .map(row)
+                .filter((item) => item.type === "note")
+                .slice(0, 3)
+            : [];
         return {
           text: [
             field(record.label) + " · " + about.id,
@@ -275,8 +312,8 @@ export function connector(
             typeof body === "string" && body.trim()
               ? body.slice(0, 1200)
               : "No summary",
-            ...(Array.isArray(data.openDecisions)
-              ? data.openDecisions
+            ...(Array.isArray(brief.openDecisions)
+              ? brief.openDecisions
                   .slice(0, 3)
                   .map(
                     (item) =>
@@ -288,9 +325,11 @@ export function connector(
                 field(n.date) +
                 " · " +
                 field(n.by) +
+                (n.decision ? " · " + field(row(n.decision).status) : "") +
                 " — " +
-                field(n.body, 350),
+                field(n.body, 500),
             ),
+            ...(brief.more ? ["More entries in the record log."] : []),
           ].join("\n"),
         };
       } catch {
