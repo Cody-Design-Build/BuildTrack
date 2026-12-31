@@ -50,9 +50,20 @@ Owners and admins can expand a provider under **Team Connector Permissions**. Th
 
 The indicator beside each person shows **Connected**, **Paused** or **Not connected** based on saved setup. It does not check with the provider or show the linked account address or contents. Reload to see changes made by teammates. If **Status unavailable** persists, check that the connector service is up to date.
 
+### Use Gmail in Agent chat
+
+Connect your mailbox in **Settings → Connections → My Connections**. If Gmail shows **Reconnect to manage messages**, reconnect to authorize mailbox changes. Each person uses their own account. Ask the hosted Agent to try any of these actions.
+
+- “Find the latest email about the sample job and summarize the thread.” You can also list labels and inspect drafts. The Agent can identify attachments by name but cannot open incoming files.
+- “Save a Gmail draft to pat@example.com about the site walk.” Include CC or BCC addresses for new mail. Asking for wording alone keeps it in chat.
+- “Reply to that message confirming Thursday.” Specify **reply all** if needed. Check the recipients, especially when the sender uses a different reply address. Choose **Save draft**, then **Send email** to deliver. Declining the second card leaves the draft in Gmail. Finish previously saved or edited drafts in Gmail.
+- “Archive that message.” You can also move one message back to the inbox, mark it read or unread, move it to Trash, restore it, star it or apply and remove existing custom labels. Check the message and action before approving. Restore removes the Trash label and may leave the message outside the inbox.
+
+Use **Ask first** or **Automatic** for changes. Neither mode remembers approval for a Gmail write. If an action times out, check the mailbox before retrying. The Agent sends plain text and supports attachments through the proposal workflow below.
+
 ### Email a proposal with Gmail
 
-1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Reconnect** and grant both read and compose access.
+1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Reconnect** and grant the requested mailbox access.
 2. Open **Estimating → Proposals**, select the proposal and check **Document**. In the hosted Agent, use **Ask first** or **Automatic** and ask “Email the job owners this proposal as a PDF.” To stop after creating a draft, ask for a Gmail draft only.
 3. Choose **Review attached PDF** to inspect the exact file. Check all recipients, the subject and the message before choosing **Save draft**. Recipients come from the job’s Customer links. Decline if anyone is missing or should be excluded. Open **Drafts** in Gmail to inspect the attachment. The draft stays unsent.
 4. For a send request, check the second review and choose **Send email** to send or **Decline** to keep the draft. Even in Automatic, sending requires a separate approval. If you edited the Gmail draft or changed the proposal, decline and request a new draft. If delivery is uncertain, check Gmail **Sent** before retrying.

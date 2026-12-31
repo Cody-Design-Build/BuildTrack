@@ -4,7 +4,7 @@ import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cl
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { SettingsCard } from './SettingsCard';
 
-type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean; compose?: boolean };
+type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean; compose?: boolean; modify?: boolean };
 type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant' | 'statuses';
 const pending = 'buildtrack.connection.state';
 
@@ -40,8 +40,8 @@ async function load() {
 
 function gmailDescription(item: Connection) {
   if (typeof item.compose !== 'boolean') return 'Search and read mail';
-  if (item.connected && !item.compose) return 'Search and read mail · Reconnect to email proposals';
-  return 'Search and read mail · Draft and send proposals with approval';
+  if (item.connected && !item.modify) return (item.compose ? 'Read, draft and send mail' : 'Search and read mail') + ' · Reconnect to manage messages';
+  return 'Search and read mail · Draft, send and organize mail with approval';
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {

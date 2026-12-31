@@ -1,6 +1,6 @@
 # Connect Gmail on a self-hosted installation
 
-Each eligible user can connect one mailbox to the hosted Agent. The Agent can search mail, read message text and [email a proposal PDF](guide.md#email-a-proposal-with-gmail). Creating a Gmail draft and sending it require separate approvals. The Agent cannot download attachments from incoming messages. Mail excerpts can remain in private conversation history.
+Each eligible user can connect one mailbox to the hosted Agent. The Agent can [read threads, draft and reply, organize messages](guide.md#use-gmail-in-agent-chat) and [email a proposal PDF](guide.md#email-a-proposal-with-gmail). Creating a Gmail draft and sending it require separate approvals. The Agent cannot download attachments from incoming messages. Mail excerpts can remain in private conversation history.
 
 Start with a working [shared installation](self-hosting.md), a confirmed company owner with workspace access and the [hosted Linux Agent](../agent/README.md). The browser demo alone cannot connect mailboxes. Google sign-in for BuildTrack and Gmail authorization are separate.
 
@@ -9,7 +9,7 @@ Start with a working [shared installation](self-hosting.md), a confirmed company
 ## Register the installation once
 
 1. In your own [Google Cloud project](https://console.cloud.google.com/), enable the Gmail API. Configure Google Auth Platform branding, audience and data access. Use an internal audience only if everyone belongs to the same eligible Workspace organization. For external testing, add the intended test accounts. Review Google's [restricted scope requirements](https://developers.google.com/workspace/gmail/api/auth/scopes) before wider rollout.
-2. Add `https://www.googleapis.com/auth/gmail.readonly` for search and reading and, if enabling proposal email, `https://www.googleapis.com/auth/gmail.compose` for managing drafts and sending mail. Under **Clients → Create client**, select **Web application**. A desktop client with a localhost callback won't work here.
+2. For read-only installations add `https://www.googleapis.com/auth/gmail.readonly`. For reviewed writes add `https://www.googleapis.com/auth/gmail.modify`, which covers reads, drafts, sending and message changes. Keep existing scopes registered during migration. Under **Clients → Create client**, select **Web application**. A desktop client with a localhost callback won't work here.
 3. Register exactly `https://app.yourcompany.com/api/connections/gmail/callback`, replacing the hostname with your public app hostname. Keep the path and omit a trailing slash. Use the app origin even when the Agent runs on another domain.
 4. Save the client ID and secret in the private service settings below. Never put them in the repository, chat, browser build or a shared folder. Protect any downloaded JSON as a secret.
 
@@ -96,6 +96,8 @@ Validate and reload Caddy as shown in the [VPS guide](vps.md#serve-the-app-over-
 
 ## Enable proposal email
 
+The same review key enables general Gmail drafts, replies and message changes. PDF generation is only required for proposals.
+
 Verify [server PDF generation](self-hosting.md#pdfs) with **Download PDF** on a sample proposal. Configure the same private `BUILDTRACK_GMAIL_REVIEW_KEY` in the hosted Agent and personal connector services. This identifies requests from the trusted supervisor. The supervisor checks the member’s approval. Keep this secret separate from the credential encryption key. Never include it in browser variables, chat or Git.
 
 On Linux, create a root-only environment file once on the service host. If the services run on different hosts, securely provision the same value on both.
@@ -115,14 +117,15 @@ Reload systemd and restart both services when idle. Without the key, the connect
 
 ## Upgrade an existing connection
 
-Add the compose scope to the Google project and update the connector, hosted Agent and web build together. [Configure the review key](#enable-proposal-email). Existing read-only grants do not acquire send permission automatically. Each member should choose **Settings → Connections → My Connections → Reconnect** beside Gmail, select the same mailbox and grant both permissions. If search works but drafting fails, check the Google consent screen and reconnect. Keep the existing encryption key.
+Add the modify scope to the Google project and update the connector, hosted Agent and web build together. Include `gmail_reads.py`, `gmail_modify.py` and `LICENSE.google-workspace-mcp` with the other connector files. Existing read and compose grants continue to work for their original permissions. [Configure the review key](#enable-proposal-email). Existing read-only grants do not acquire send permission automatically. Each member should choose **Settings → Connections → My Connections → Reconnect** beside Gmail, select the same mailbox and grant the requested mailbox access. If search works but drafting fails, check the Google consent screen and reconnect. Keep the existing encryption key.
 
 ## Verify and troubleshoot
 
 1. Run `curl -sS -D - -o /dev/null 'https://app.yourcompany.com/api/connections/gmail/callback?state=probe'`. Expect HTTP 303 to your app's Settings page. This checks routing only. HTML with status 200 usually means the browser fallback caught the request.
 2. Sign in as an eligible owner. Open **Settings → Connections → My Connections → Connect** beside Gmail. Choose a test mailbox and return in the same tab. Verify the displayed address. For a redirect mismatch, compare the exact scheme, hostname, path and trailing slash with the Google client.
 3. Ask the Agent to find a known sample message by subject and read it. If the page is missing, check the web build flag. If listing connections fails, check the Supabase routes, company UUID and workspace access. If chat lacks the tools, check the Agent flag and restart.
-4. Use a sample job with a test mailbox as the only customer contact. Follow the [proposal email steps](guide.md#email-a-proposal-with-gmail) and approve draft creation. Verify the recipient, text and PDF in Gmail Drafts. **Decline** the separate send request and check that the message remains in Drafts and is absent from Sent.
-5. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
+4. Ask the Agent to archive the sample message. Check its sender, subject and action, then decline and verify it remains in the inbox. If the tool is missing, check the review key and reconnect.
+5. Use a sample job with a test mailbox as the only customer contact. Follow the [proposal email steps](guide.md#email-a-proposal-with-gmail) and approve draft creation. Verify the recipient, text and PDF in Gmail Drafts. **Decline** the separate send request and check that the message remains in Drafts and is absent from Sent.
+6. In **Team Connector Permissions**, expand Gmail and enable another role or member. After they connect, reload and verify their status changes to **Connected**. Each person must authorize their own mailbox. Verify a second user cannot find the first user's private sample. An individual denial overrides a role grant. Test pause and disconnect.
 
 To disable access, remove the grants and check individual overrides. Disconnect removes local credentials. Revoke Google consent separately if required. To roll back the service, restore the previous build and matching configuration, retaining the original encryption key. See the [connector reference](../connectors/README.md) for other providers.

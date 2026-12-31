@@ -43,10 +43,28 @@ export async function emailProposal(
     throw Error("Invalid proposal email");
   const { pdf, filename, to, url } = await prepare(budgetId);
   const preview = { to, subject, body, filename };
-  const decision = await review("gmail_create_draft", {
+  return reviewedDraft(preview, send, review, invoke, { pdf, url });
+}
+
+type Review = (tool: string, preview: Fields) => Promise<unknown>;
+type Invoke = (tool: string, data: Fields) => Promise<Fields>;
+
+async function reviewedDraft(
+  preview: Fields,
+  send: boolean,
+  review: Review,
+  invoke: Invoke,
+  attachment?: { pdf: string; url: string },
+  sender?: string,
+) {
+  const card = {
+    context: preview.replyTo ? "Reply in existing thread" : "New message",
+    cc: "None",
+    bcc: "None",
     ...preview,
-    proposalPdf: url,
-  });
+    ...(attachment ? { proposalPdf: attachment.url } : {}),
+  };
+  const decision = await review("gmail_create_draft", card);
   if (decision !== true)
     return {
       sent: false,
@@ -54,18 +72,30 @@ export async function emailProposal(
       expired: decision === reviewExpired,
       declined: decision !== reviewExpired,
     };
-  const draft = await invoke("gmail_create_draft", { ...preview, pdf }).catch(
-    () => null,
-  );
+  const draft = await invoke(
+    "gmail_create_draft",
+    attachment ? { ...preview, pdf: attachment.pdf } : preview,
+  ).catch(() => null);
   if (
     !draft ||
     typeof draft.draftId !== "string" ||
     typeof draft.digest !== "string" ||
     typeof draft.from !== "string" ||
-    draft.subject !== subject ||
-    draft.body !== body ||
-    draft.filename !== filename ||
-    JSON.stringify(draft.to) !== JSON.stringify(to)
+    (sender !== undefined && draft.from !== sender) ||
+    [
+      "subject",
+      "body",
+      "filename",
+      "to",
+      "cc",
+      "bcc",
+      "replyTo",
+      "replyAll",
+      "threadId",
+    ].some(
+      (field) =>
+        JSON.stringify(draft[field]) !== JSON.stringify(preview[field]),
+    )
   )
     return {
       sent: false,
@@ -75,11 +105,7 @@ export async function emailProposal(
   if (!send) return saved;
   const final = await review("gmail_send_draft", {
     from: draft.from,
-    cc: "None",
-    bcc: "None",
-    context: "New message",
-    ...preview,
-    proposalPdf: url,
+    ...card,
   });
   if (final !== true)
     return {
@@ -97,4 +123,144 @@ export async function emailProposal(
         "Send unverified. Check Gmail Sent and Drafts. Do not retry automatically.",
     };
   return { ...saved, sent: true, messageId: result.messageId };
+}
+
+const addresses = {
+  type: "array",
+  maxItems: 20,
+  items: { type: "string", format: "email" },
+};
+const message = {
+  body: { type: "string", maxLength: 6000 },
+  send: {
+    type: "boolean",
+    description:
+      "Only true when delivery explicitly requested. Requires separate approval.",
+  },
+};
+export const composeSchemas = [
+  {
+    name: "gmail_compose",
+    description:
+      "Create a new plain-text email draft, optionally followed by reviewed delivery.",
+    inputSchema: {
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["to", "subject", "body", "send"],
+      properties: {
+        to: addresses,
+        cc: addresses,
+        bcc: addresses,
+        subject: { type: "string", maxLength: 200 },
+        ...message,
+      },
+    },
+  },
+  {
+    name: "gmail_reply",
+    description:
+      "Reply in a Gmail thread using the recipients and subject from the original message.",
+    inputSchema: {
+      type: "object" as const,
+      additionalProperties: false,
+      required: ["messageId", "replyAll", "body", "send"],
+      properties: {
+        messageId: { type: "string" },
+        replyAll: { type: "boolean" },
+        ...message,
+      },
+    },
+  },
+];
+
+function recipients(value: unknown) {
+  if (
+    !Array.isArray(value) ||
+    value.length > 20 ||
+    !value.every(
+      (v) =>
+        typeof v === "string" &&
+        v.length <= 254 &&
+        /^[A-Za-z0-9_.%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(v),
+    )
+  )
+    throw Error("Invalid addresses");
+  return value;
+}
+export async function mailboxAction(
+  name: string,
+  args: Fields,
+  review: Review,
+  invoke: Invoke,
+) {
+  if (name === "gmail_modify_message") {
+    const preview = await invoke("gmail_preview_modify", args);
+    if (
+      !preview.account ||
+      preview.id !== args.id ||
+      preview.action !== args.action ||
+      preview.labelId !== args.labelId
+    )
+      throw Error("Invalid preview");
+    const decision = await review(name, preview);
+    if (decision !== true)
+      return decision === reviewExpired
+        ? { expired: true }
+        : { declined: true };
+    return invoke(name, args).catch(() => ({
+      error: "Change unverified. Check the message before retrying.",
+    }));
+  }
+  const schema = composeSchemas.find((t) => t.name === name);
+  const { body, send } = args;
+  if (
+    !schema ||
+    Object.keys(args).some(
+      (k) => !Object.hasOwn(schema.inputSchema.properties, k),
+    ) ||
+    typeof body !== "string" ||
+    !body.trim() ||
+    body.length > 6000 ||
+    /[\p{C}\p{Zl}\p{Zp}]/u.test(body.replace(/\n/g, "")) ||
+    typeof send !== "boolean"
+  )
+    throw Error("Invalid message");
+  let fields: Fields = {};
+  let sender: string | undefined;
+  let source = args;
+  if (name === "gmail_reply") {
+    const { messageId, replyAll } = args;
+    if (typeof messageId !== "string" || typeof replyAll !== "boolean")
+      throw Error("Missing reply target");
+    source = await invoke("gmail_prepare_reply", { messageId, replyAll });
+    if (
+      typeof source.from !== "string" ||
+      source.replyTo !== messageId ||
+      source.replyAll !== replyAll ||
+      typeof source.threadId !== "string"
+    )
+      throw Error("Wrong thread");
+    sender = source.from;
+    fields = { replyTo: messageId, threadId: source.threadId, replyAll };
+  }
+  const { subject } = source;
+  const to = recipients(source.to);
+  if (
+    !to.length ||
+    typeof subject !== "string" ||
+    !subject.trim() ||
+    subject.length > 200 ||
+    /[\p{C}\p{Zl}\p{Zp}]/u.test(subject)
+  )
+    throw Error("Invalid message");
+  for (const key of ["cc", "bcc"])
+    if (source[key] !== undefined) fields[key] = recipients(source[key]);
+  return reviewedDraft(
+    { to, ...fields, subject, body },
+    send,
+    review,
+    invoke,
+    undefined,
+    sender,
+  );
 }

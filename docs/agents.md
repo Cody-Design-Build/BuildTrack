@@ -85,7 +85,7 @@ In **Ask first**, check that one card lists both names, the address, status and 
 
 In Automatic, eligible reviews also offer **Allow for this chat** and **Always allow this action**. These cover sharing visible control labels across pages or a specific connected operation on the same connection (Gmail search or read, Truss company or contact lookup). The dedicated authorized read route continues to work without these prompts. Remembered access applies to your member account in this company across devices. Only grant it if future requests of that kind may proceed without asking again. Use **Session settings → Remembered permissions → Forget all permissions** to clear your grants. Ask first and Read only ignore saved approvals. If a label request waits, focus the tab with the intended page and conversation open.
 
-For [proposal email](guide.md#email-a-proposal-with-gmail), approve Gmail draft creation and sending separately. Remembered search and read permissions never cover either action.
+For [Gmail delivery](guide.md#use-gmail-in-agent-chat), approve Gmail draft creation and sending separately. Remembered search and read permissions never cover either action.
 
 For a draft proposal or change order, use `get_budget` with the ID from `/budgets/:id`. Pass its `budget.updated` as `expectedUpdated` to `update_budget`. Send only changed fields, using `notes` for the top description and `lines` with existing IDs for item descriptions. Use plain text with line breaks and • bullets. If prompted, review the changes within 90 seconds. Then read the budget back to verify. Sent and signed documents remain locked.
 
