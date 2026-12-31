@@ -77,6 +77,49 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(token["account"], "one@example.test")
             self.assertEqual(token["account_id"], "user")
 
+    async def test_workspace_edit_consent_and_reviewed_route(self):
+        self.cfg["workspace"] = dict(client_id="client", client_secret="secret")
+        token = dict(access="sample", account_id="user", account="a@example.test",
+                     expires=9999999999, connection_id="a" * 32)
+        file = p.path(self.cfg, "a", "workspace")
+        p.save(file, token)
+        key = "k" * 32
+        with (
+            patch.object(p, "identity", AsyncMock(return_value=("a", {"workspace"}))),
+            patch.object(p, "workspace_profile", AsyncMock(return_value=("user", token["account"]))),
+            patch.dict(p.os.environ, BUILDTRACK_GMAIL_REVIEW_KEY=key),
+            patch.object(p.workspace_edits.workspace_file_edits, "apply", AsyncMock(return_value={"id":"example"})) as write,
+        ):
+            url = p.start(self.cfg, "a", "workspace", edit=True)
+            scope = parse_qs(urlsplit(url).query)["scope"][0]
+            self.assertEqual(scope, p.WORKSPACE_EDIT_SCOPE)
+            self.assertNotIn("gmail", scope)
+            client = await self.enterAsyncContext(httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"],
+                headers={"accept":"application/json, text/event-stream","x-buildtrack-company":"one"},
+            ))
+            headers = {"x-buildtrack-gmail-review":key, "x-buildtrack-connection":token["connection_id"]}
+
+            async def call(name, args, route="/mcp", auth=headers):
+                r = await client.post(p.BASE + route, headers=auth, json=dict(
+                    jsonrpc="2.0", id=1, method="tools/call", params=dict(name=name, arguments=args)))
+                return r.json()["result"]
+
+            name = "drive_create"
+            args = dict(name="Sample", kind="folder")
+            preview = dict(name=name, args=args)
+            self.assertTrue((await call("workspace_preview_edit", preview))["isError"])
+            p.save(file, {**token, "edit":True})
+            result = await call("workspace_preview_edit", preview)
+            self.assertFalse(result["isError"])
+            approved = dict(args, reviewRevision=json.loads(result["content"][0]["text"])["revision"])
+            for route, auth in [("/reads", headers), ("/mcp", {}), ("/mcp", {"x-buildtrack-gmail-review":key})]:
+                self.assertTrue((await call(name, approved, route, auth))["isError"])
+            self.assertTrue((await call(name, {**approved, "name":"different"}))["isError"])
+            write.assert_not_awaited()
+            self.assertFalse((await call(name, approved))["isError"])
+            write.assert_awaited_once()
+
     async def test_workspace_identity_before_read(self):
         from mcp.types import Tool
 

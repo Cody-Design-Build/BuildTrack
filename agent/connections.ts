@@ -52,6 +52,23 @@ const pageChanges = new Set([
   "sidebar_create", "sidebar_update", "sidebar_duplicate", "sidebar_undo",
 ]);
 
+// Only these Workspace actions may use the supervisor's privileged connector route.
+// Each must also be advertised for the same connection as the preview operation.
+const workspaceEdits = new Set([
+  "drive_create",
+  "drive_rename",
+  "docs_append",
+  "docs_replace_text",
+  "slides_replace_text",
+  "slides_add",
+  "sheets_write",
+  "calendar_create_event",
+  "calendar_update_event",
+  "contacts_create",
+  "contacts_update",
+]);
+const workspacePreview = "workspace_preview_edit";
+
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
 type Ask = ReturnType<typeof approvals>["ask"];
 
@@ -188,11 +205,12 @@ export async function workspaceAction(
     modify,
     ...composeSchemas.map((t) => t.name),
   ];
-  const mailKey =
+  const workspaceEdit = workspaceEdits.has(tool);
+  const reviewKey =
     source === "provider" &&
     key &&
     /^[!-~]{32,128}$/.test(key) &&
-    ["list", "describe", ...managed].includes(tool)
+    (workspaceEdit || ["list", "describe", ...managed].includes(tool))
       ? key
       : undefined;
   const transport = new StreamableHTTPClientTransport(endpoint, {
@@ -200,7 +218,7 @@ export async function workspaceAction(
       const request = new Request(input, init);
       if (request.url !== endpoint.href) throw Error("Invalid destination");
       const { token, company } = await credential(id);
-      if (mailKey) request.headers.set("x-buildtrack-gmail-review", mailKey);
+      if (reviewKey) request.headers.set("x-buildtrack-gmail-review", reviewKey);
       if (binding) request.headers.set("x-buildtrack-connection", binding);
       request.headers.set("Authorization", "Bearer " + token);
       request.headers.set("x-buildtrack-company", company);
@@ -225,6 +243,37 @@ export async function workspaceAction(
       const next = await client.listTools({ cursor });
       tools.push(...next.tools);
       cursor = next.nextCursor;
+    }
+    const previewBinding = tools.find((t) => t.name === workspacePreview)
+      ?._meta?.["buildtrack/connection"];
+    for (let i = tools.length - 1; i >= 0; i--) {
+      const entry = tools[i];
+      const marked = entry._meta?.["buildtrack/workspaceEdit"] === true;
+      if (
+        entry.name !== workspacePreview &&
+        !marked &&
+        !workspaceEdits.has(entry.name)
+      )
+        continue;
+      if (
+        entry.name === workspacePreview ||
+        !marked ||
+        !workspaceEdits.has(entry.name) ||
+        !reviewKey ||
+        typeof previewBinding !== "string" ||
+        !/^[a-f0-9]{32}$/.test(previewBinding) ||
+        entry._meta?.["buildtrack/connection"] !== previewBinding
+      ) {
+        tools.splice(i, 1);
+        continue;
+      }
+      // Keep the private revision argument out of model-facing tool descriptions.
+      const schema = entry.inputSchema;
+      if (schema.properties) delete schema.properties.reviewRevision;
+      if (schema.required)
+        schema.required = schema.required.filter(
+          (key) => key !== "reviewRevision",
+        );
     }
     const gmail = tools.find((t) => t.name === "gmail_search")?._meta?.[
       "buildtrack/connection"
@@ -295,7 +344,7 @@ export async function workspaceAction(
     const connection = tools.find((t) => t.name === "gmail_create_draft")
       ?._meta?.["buildtrack/connection"];
     const available =
-      mailKey &&
+      reviewKey &&
       typeof connection === "string" &&
       /^[a-f0-9]{32}$/.test(connection) &&
       tools.some(
@@ -426,6 +475,7 @@ export async function workspaceAction(
       throw Error("Unavailable");
     if (!read(selected) && permission === "read-only") return blocked;
     const needsReview = review(selected);
+    let dispatch = args;
     if (needsReview) {
       const connection = selected._meta?.["buildtrack/connection"];
       if (
@@ -449,13 +499,47 @@ export async function workspaceAction(
         if (!current.isError)
           changes = budgetChanges(args, current.structuredContent);
       }
+      let shown = args;
+      if (workspaceEdit) {
+        if (
+          !ask ||
+          typeof previewBinding !== "string" ||
+          Object.hasOwn(args, "reviewRevision")
+        )
+          throw Error("Unavailable");
+        binding = previewBinding;
+        const response = await client.callTool({
+          name: workspacePreview,
+          arguments: { name: tool, args },
+        });
+        if (
+          response.isError ||
+          !Array.isArray(response.content) ||
+          response.content[0]?.type !== "text"
+        )
+          return '{"error":true,"next":"Could not preview this Workspace change. Check the record and access."}';
+        const data: unknown = JSON.parse(response.content[0].text);
+        if (
+          !record(data) ||
+          !record(data.preview) ||
+          typeof data.preview.account !== "string" ||
+          !data.preview.account ||
+          typeof data.preview.action !== "string" ||
+          data.preview.action !== tool ||
+          typeof data.revision !== "string" ||
+          !/^[0-9a-f]{64}$/.test(data.revision)
+        )
+          throw Error("Invalid Workspace preview");
+        shown = { ...data.preview, requested: args };
+        dispatch = { ...args, reviewRevision: data.revision };
+      }
       const decision = await ask?.(
         id,
         conversation,
         source,
         tool,
-        args,
-        permission === "automatic",
+        shown,
+        permission === "automatic" && !workspaceEdit,
         binding,
         changes,
       );
@@ -463,19 +547,17 @@ export async function workspaceAction(
       if (decision !== true) return '{"declined":true}';
       await credential(id);
     }
-    const result = await client.callTool({
-      name: tool,
-      arguments:
-        needsReview &&
-        source === "buildtrack" &&
-        selected.inputSchema.properties?.confirmed
-          ? { ...args, confirmed: true }
-          : args,
-    });
-    // Reviewed BuildTrack writes always require a fresh decision.
+    if (
+      needsReview &&
+      source === "buildtrack" &&
+      selected.inputSchema.properties?.confirmed
+    )
+      dispatch = { ...args, confirmed: true };
+    const result = await client.callTool({ name: tool, arguments: dispatch });
+    // Reviewed writes always require a fresh decision.
     // Keep this decision outside tool content and independent of write success.
     const reviewCard =
-      source === "buildtrack" && !read(selected)
+      (workspaceEdit || source === "buildtrack") && !read(selected)
         ? needsReview ? "approved" : "not_required"
         : undefined;
     const text = JSON.stringify({

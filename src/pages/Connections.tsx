@@ -4,7 +4,7 @@ import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cl
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { SettingsCard } from './SettingsCard';
 
-type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean; compose?: boolean; modify?: boolean };
+type Connection = { id: string; name: string; connected: boolean; account?: string; paused?: boolean; disabled?: boolean; compose?: boolean; modify?: boolean; edit?: boolean };
 type Action = 'list' | 'start' | 'finish' | 'disconnect' | 'pause' | 'resume' | 'admin' | 'grant' | 'statuses';
 const pending = 'buildtrack.connection.state';
 
@@ -47,7 +47,7 @@ function connectionAction(item: Connection) {
 function gmailDescription(item: Connection) {
   if (typeof item.compose !== 'boolean') return 'Search and read mail';
   if (item.connected && !item.modify) return item.compose ? 'Read, draft and send mail' : 'Search and read mail';
-  return 'Search and read mail · Draft, send and organize mail with approval';
+  return 'Email · Read, draft, send and organize with approval';
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {
@@ -62,7 +62,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     return () => window.clearTimeout(timer);
   }, [inline]);
 
-  async function change(item: Connection, action: 'disconnect' | 'start' | 'pause' | 'resume') {
+  async function change(item: Connection, action: 'disconnect' | 'start' | 'pause' | 'resume', edit = false) {
     setBusy(true);
     setFailed(false);
     try {
@@ -70,7 +70,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
         setItems(connections(await request(action, { id: item.id })));
         return;
       }
-      const data = await request('start', { id: item.id });
+      const data = await request('start', { id: item.id, edit });
       const url = new URL(data.url);
       const state = url.searchParams.get('state');
       if (url.protocol !== 'https:' || !state) throw new Error();
@@ -91,14 +91,18 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
             <div className="break-all text-sm">{item.account}</div>
             <div className="text-sm text-muted-foreground">
               {item.disabled ? 'Access removed' : item.paused ? 'Paused' : item.connected ? 'Connected' : 'Not connected'}
-              {' · '}{item.id === 'workspace' ? 'Read Drive files, Docs, Sheets, Slides, Calendar and contacts' : item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? gmailDescription(item) : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
+              {' · '}{item.id === 'workspace' ? (item.edit ? 'Read and edit Drive, Docs, Sheets, Slides, Calendar and contacts with approval' : 'Read Drive, Docs, Sheets, Slides, Calendar and contacts') : item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? gmailDescription(item) : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {!inline && item.id === 'gusto' && item.connected && !item.paused && !item.disabled && <PaySchedules />}
             {!item.disabled && item.connected && <button className="btn btn-sm" disabled={busy}
               onClick={() => void change(item, item.paused ? 'resume' : 'pause')}>{item.paused ? 'Resume' : 'Pause'}</button>}
-            {!item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
+            {!item.disabled && !item.paused && item.id === 'workspace' && item.edit === false &&
+              <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', true)}>
+                {item.connected ? 'Enable editing' : 'Connect with editing'}
+              </button>}
+            {!item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', item.edit === true)}>
               {connectionAction(item)}<span className="sr-only"> {item.name}</span>
             </button>}
             {item.connected && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'disconnect')}>
