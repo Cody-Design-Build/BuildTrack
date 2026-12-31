@@ -26,8 +26,13 @@ const audiences = {
   optional: 'Optional for everyone',
 };
 
+function displayAudience(skill: Company) {
+  if (skill.audience === 'tester' && !skill.mine) return 'other';
+  if (skill.workflow && skill.audience === 'optional') return 'everyone';
+  return skill.audience;
+}
+
 export function SkillSettings() {
-  const [filter, setFilter] = useState("All skills");
   const startup = useWorkspaceStartup();
   const [library, setLibrary] = useState<Library>();
   const [client, setClient] = useState<ToolRequest>();
@@ -66,7 +71,6 @@ export function SkillSettings() {
       setBusy(false);
     }
   }
-  const company = library?.company.filter(s => filter === "All skills" || !!s.workflow === (filter === "Workflows")) ?? [];
   if (hostedAgent && startup !== 'ready')
     return (
       <SettingsCard title="Skills">
@@ -101,12 +105,6 @@ export function SkillSettings() {
           </SettingsCard>
         ) : (
           <>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter skills">
-              {['All skills', 'Knowledge', 'Workflows'].map(label => (
-                <button key={label} className="btn btn-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                  aria-pressed={filter === label} disabled={!!draft} onClick={() => setFilter(label)}>{label}</button>
-              ))}
-            </div>
             <SettingsCard
               title="Company skills"
               note="Required knowledge applies automatically. Start a workflow from the Workflows button in Agent chat."
@@ -116,11 +114,14 @@ export function SkillSettings() {
                   Edit skills and review Agent drafts
                 </button>
               )}
-              {!company.length && <p className="text-sm">No company skills available.</p>}
-              {company.map((s) => (
+              {!library.company.length && <p className="text-sm">No company skills available.</p>}
+              {library.company.map((s) => (
                 <div className="flex flex-wrap items-start gap-3 border-t py-3" key={s.id}>
                   <details className="min-w-0 flex-1 basis-56">
-                    <summary className="cursor-pointer font-medium">{s.title}{s.workflow && <span className="ml-2 text-xs text-muted-foreground">Workflow</span>}</summary>
+                    <summary className="cursor-pointer font-medium">
+                      {s.title}
+                      <span className="ml-2 text-xs text-muted-foreground">{s.workflow ? 'Workflow' : 'Knowledge'}</span>
+                    </summary>
                     <p className="my-2 text-sm text-muted-foreground">{s.description}</p>
                     <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">
                       {s.markdown}
@@ -131,7 +132,7 @@ export function SkillSettings() {
                       aria-label={s.title + ' access'}
                       className="rounded border bg-background p-2 text-sm"
                       disabled={busy || !!draft}
-                      value={s.audience === 'tester' && !s.mine ? 'other' : s.audience}
+                      value={displayAudience(s)}
                       onChange={(e) => {
                         const audience = e.target.value;
                         if (
@@ -148,7 +149,7 @@ export function SkillSettings() {
                         </option>
                       )}
                       {Object.entries(audiences)
-                        .filter(([key]) => key !== 'optional' || s.audience === 'optional')
+                        .filter(([key]) => key !== 'optional' || displayAudience(s) === 'optional')
                         .map(([key, value]) => (
                           <option key={key} value={key}>
                             {value}
@@ -166,7 +167,7 @@ export function SkillSettings() {
                 </div>
               ))}
             </SettingsCard>
-            {filter !== "Workflows" && <SettingsCard
+            <SettingsCard
               title="Personal skills"
               note="Only you can use these instructions. Enable a skill to make it available in chat. Company rules still apply."
             >
@@ -276,7 +277,7 @@ export function SkillSettings() {
                   ))}
                 </>
               )}
-            </SettingsCard>}
+            </SettingsCard>
           </>
         ))}
     </div>
