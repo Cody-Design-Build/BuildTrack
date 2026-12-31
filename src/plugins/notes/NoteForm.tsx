@@ -46,7 +46,7 @@ export function NoteForm({ about, note, onDone, compact }: { about: RecordRef; n
   const [kind, setKind] = useState<NoteKind>(note?.kind ?? 'note');
   const [date, setDate] = useState((note?.date ?? todayYmd()).slice(0, 10));
   const [body, setBody] = useState(note?.body ?? '');
-  const [status, setStatus] = useState<Decision>(note?.decision?.status ?? 'decided');
+  const [status, setStatus] = useState<Decision>(note?.decision?.status ?? 'proposed');
   // every link but this record's, including ones the Log doesn't show (gone, or their plugin is off), so an edit keeps them
   const [links, setLinks] = useState<RecordRef[]>(() => (note?.about ?? []).filter((r) => !sameRef(r, about)));
   const [query, setQuery] = useState('');
@@ -69,7 +69,7 @@ export function NoteForm({ about, note, onDone, compact }: { about: RecordRef; n
   const draft = { ...note, ...changes, author };
   const why = whyNotNote(db, notable, draft, note) || whyNotDecide(draft, false, note);
 
-  const reset = () => (setBody(''), setLinks([]), setQuery(''), setKind('note'), setDate(todayYmd()));
+  const reset = () => (setBody(''), setLinks([]), setQuery(''), setKind('note'), setStatus('proposed'), setDate(todayYmd()));
   const save = () => {
     if (why) return;
     update((d) => (note ? editNote(d, notable, note.id, changes) : putNote(d, notable, { ...changes, author })));

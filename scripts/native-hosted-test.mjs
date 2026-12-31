@@ -10,6 +10,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     import { createRoot } from 'react-dom/client';
     import { BrowserRouter } from 'react-router-dom';
     import { AgentProvider, AgentPage, Sessions } from './src/components/NativeAgent';
+    import { MemorySettings } from './src/pages/MemorySettings';
     import { SkillSettings } from './src/pages/SkillSettings';
     import { closeNativeWorkspace } from './src/nativeWorkspace';
     import { useState } from 'react';
@@ -18,7 +19,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
-      {location.pathname === "/settings" && <SkillSettings/>}
+      {location.pathname === "/settings" && (location.search === "?section=memory" ? <MemorySettings/> : <SkillSettings/>)}
       <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
   resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
@@ -39,6 +40,7 @@ try {
   // A direct link mounts Settings and AgentProvider together with no workspace cookie.
   const direct = await browser.newPage();
   let handoffs = 0, beforeLogin = 0, ready = false, mismatch = false;
+  let profile = {revision:0,enabled:false,instructions:'',memories:[]};
   await direct.route('**/*', async route => {
     const url = route.request().url();
     if (url.startsWith(app + '/settings')) return route.fulfill({contentType:'text/html',body:'<body></body>'});
@@ -51,6 +53,15 @@ try {
     if (url === gateway+'auth/codex') {
       ready = true;
       return route.fulfill({headers,json:{username:'test@example.org',connected:false}});
+    }
+    if (url === gateway+'api/memory') {
+      assert.ok(ready);
+      if (route.request().method()==='POST') {
+        const next=route.request().postDataJSON();
+        if (profile.revision!==next.revision) return route.fulfill({headers,status:409,json:{}});
+        profile={...next,revision:next.revision+1};
+      }
+      return route.fulfill({headers,json:profile});
     }
     if (url === gateway+'api/skills') {
       if (!ready) beforeLogin++;
@@ -72,6 +83,41 @@ try {
   await openSkills();
   await direct.getByText(/Skills unavailable/).waitFor({timeout:3000});
   assert.equal(handoffs,2);
+  async function openMemory() {
+    ready=false;
+    await direct.goto(app+'/settings?section=memory');
+    await direct.addScriptTag({content:bundle.outputFiles[0].text});
+  }
+  await openMemory();
+  await direct.getByText(/Personal memory unavailable/).waitFor({timeout:3000});
+  mismatch=false;
+  await direct.setViewportSize({width:390,height:844});
+  await openMemory();
+  const enabled = direct.getByLabel('Use personal memory');
+  const preference = direct.getByLabel('Preference 1',{exact:true});
+  const saveProfile = direct.getByRole('button',{name:'Save changes'});
+  await enabled.check();
+  await direct.getByLabel('Personal instructions').fill('Keep it short.');
+  await direct.getByRole('button',{name:'Add preference'}).click();
+  await preference.fill('Show exclusions first.');
+  assert.equal(await preference.locator('xpath=ancestor::*[@data-agent-ui]').count(),1);
+  await saveProfile.click();
+  await direct.getByText('Personal memory saved.').waitFor();
+  assert.deepEqual(profile,{revision:1,enabled:true,instructions:'Keep it short.',memories:['Show exclusions first.']});
+  await openMemory();
+  assert.equal(await preference.inputValue(),'Show exclusions first.');
+  await preference.fill('Show totals first.');
+  profile.revision++;
+  await saveProfile.click();
+  await direct.getByText(/memory changed in another tab/).waitFor();
+  assert.equal(await preference.inputValue(),'Show totals first.');
+  await openMemory();
+  await direct.getByRole('button',{name:'Forget preference 1'}).click();
+  await direct.getByLabel('Personal instructions').clear();
+  await enabled.uncheck();
+  await saveProfile.click();
+  await direct.getByText('Personal memory saved.').waitFor();
+  assert.deepEqual(profile,{revision:3,enabled:false,instructions:'',memories:[]});
   await direct.close();
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
@@ -80,6 +126,14 @@ try {
   let control, filled=false, outages=0, denied=false;
   const entered=Promise.withResolvers(), latePoll=Promise.withResolvers();
   let shellNumber=0;
+  const queue=[
+    {source:'memory',tool:'remember',args:{text:'Put exclusions first.'}},
+    {source:'memory',tool:'forget',args:{text:'Put exclusions first.'}},
+    {source:'buildtrack',tool:'create_budget',args:{skipReason:true}},
+    ...['create_budget','clone_budget','update_budget'].map(tool=>({source:'buildtrack',tool,
+      args:{internalReason:'Customer requested fewer paint areas.',reportedBy:'Pat',previousBudgetId:'previous-1'},
+      changes:[{label:'Paint',before:'300',after:'150'}]})),
+  ];
   let commandReviewed=false, shellOpen=false, shellInput='', folder='', saved;
   let setupReviewed=false, reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
@@ -139,6 +193,11 @@ try {
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
       const {id,reply:answer}=req.postDataJSON();
+      if (id===queue[0]?.tool+'-'+queue.length) {
+        assert.deepEqual(req.postDataJSON(),{id,reply:queue[0].tool!=='forget'});
+        queue.shift();
+        return reply({});
+      }
       if(id==='run'){
         assert.equal(answer,true);
         commandReviewed=true;
@@ -166,6 +225,7 @@ try {
       if(reviewed&&!setupReviewed) actions.push({conversation:'chat',id:'setup',source:'buildtrack',tool:'create_job_with_owners',
         args:{name:'Birch Cottage',existingOwners:[{id:'internal-123',name:'Sam Park'}],newOwners:[{firstName:'Lee',lastName:'Park',email:'lee@example.test'}]},expires:Date.now()+90000});
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
+      else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'summary',title:'Summarize'}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
@@ -298,6 +358,21 @@ try {
   assert.equal(await button('Always allow this action').count(),0);
   assert.equal(await button('Allow for this chat').count(),0);
   await button('Approve once').click();
+  await review.getByText('Remember this preference across chats?').waitFor();
+  await review.getByText('Put exclusions first.',{exact:true}).waitFor();
+  assert.equal(await button('Always allow this action').count(),0);
+  await button('Approve once').click();
+  await review.getByText('Forget this preference?').waitFor();
+  await button('Decline').click();
+  await review.getByText('Create without an internal note').waitFor();
+  assert.doesNotMatch(await review.innerText(),/Saved in the internal log/);
+  await button('Approve').click();
+  for (let i=0;i<3;i++) {
+    await review.getByText('Shared job context').waitFor();
+    for (const value of ['Customer requested fewer paint areas.', 'Pat', 'previous-1', 'Paint'])
+      await review.getByText(value,{exact:true}).waitFor();
+    await button('Approve').click();
+  }
   await page.getByText('Share visible control labels with Agent?').waitFor();
   await button('Allow for this chat').click();
   await page.getByText('fill Office name').waitFor();
@@ -305,6 +380,7 @@ try {
   await page.getByText('fill Office name').waitFor({state:'hidden'});
   assert.equal(await page.getByLabel('Office name').inputValue(),'North');
   await button('Open session settings').click();
+  assert.equal(await page.getByRole('link',{name:'Personal memory'}).getAttribute('href'),'/settings?section=memory');
   await button('My connections').click();
   await button('Connect Sample app').waitFor();
   assert.ok(reviewed);

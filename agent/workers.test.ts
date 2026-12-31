@@ -325,3 +325,54 @@ test("worker sends a vetted combination without echoing procedure text", async (
   assert.equal((await get()).workflows[0].skill, skill);
   assert.equal(await load(), "Loaded humanizer");
 });
+
+test("only an employee's own chat receives fresh defaults, separate from session instructions", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "memory-worker-"));
+  const reads: string[] = [];
+  const id = crypto.randomUUID();
+  const pool = workers(
+    root,
+    true,
+    () => true,
+    undefined,
+    undefined,
+    undefined,
+    async () => "{}",
+    (member) => {
+      reads.push(member);
+      return "SAMPLE PRIVATE DEFAULT";
+    },
+  );
+  t.after(async () => {
+    await pool.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const worker = pool.get(id);
+  const get = async () =>
+    JSON.parse(
+      (
+        await worker.forward("/api", "GET", "", Buffer.alloc(0), () => true)
+      ).bytes.toString(),
+    );
+  const { workspaceId } = await get();
+  for (const delegated of [undefined, "delegated", undefined]) {
+    const reply = await worker.forward(
+      "/api/send",
+      "POST",
+      workspaceId,
+      Buffer.from(
+        JSON.stringify({
+          id: null,
+          text: "Hello",
+          instructions: "Only for this conversation",
+        }),
+      ),
+      () => true,
+      false,
+      delegated,
+    );
+    assert.equal(reply.status, 200, reply.bytes.toString());
+    assert.doesNotMatch(JSON.stringify(await get()), /SAMPLE PRIVATE DEFAULT/);
+  }
+  assert.deepEqual(reads, [id, id]);
+});

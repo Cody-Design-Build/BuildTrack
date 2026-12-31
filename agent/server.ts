@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { priceLine, requestWorkspaceAction } from "./gate.ts";
+import { fromGateway, priceLine, requestWorkspaceAction } from "./gate.ts";
 import { sessionTitle, resolveSession, type SessionRead } from "./session-context.ts";
 import { recordLinks, LinkError } from "./links.ts";
 import { personalWorkflows, WorkflowError } from "./personal.ts";
@@ -389,6 +389,9 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       scoped.map(async (job) => ({
         name: job.name,
         details: await links.job(req, job.id).catch(() => null),
+        linkedProposals: directory.records
+          .filter(r => r.kind === "proposal" && r.related?.includes(job.id) && resolved.ids.includes(r.id))
+          .map(r => r.name),
         linkedOrders: directory.records
           .filter(
             (r) =>
@@ -419,6 +422,9 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
         instructions !== instructionsFor(id))
     )
       throw new InputError("Session settings changed. Review and retry.");
+    const defaults = worker && !delegated && "connections" in catalog && catalog.connections
+      ? (await fromGateway(req, "memory")).toString()
+      : "";
     validateRevision();
     const actual = await runtime.send(
       id,
@@ -426,7 +432,7 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       files,
       skill && procedure ? { id: skill, instructions: procedure } : undefined,
       linked,
-      instructions,
+      [defaults, instructions].filter(Boolean).join("\n"),
       required,
     );
     begin(actual, text, linked.page?.label);

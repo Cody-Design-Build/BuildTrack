@@ -80,7 +80,7 @@ export function employeeRecords(
         );
         if (!job) throw Error();
         const jobId = job.id;
-        const [parties, people, accounts, budgets, tasks, bills] =
+        const [parties, people, accounts, budgets, tasks, bills, brief] =
           await Promise.all([
             list("jobLinks", { jobId }),
             list("people"),
@@ -88,6 +88,10 @@ export function employeeRecords(
             tool("job_budgets", { jobId }).catch(() => null),
             list("tasks", { jobId }).catch(() => null),
             list("bills", { jobId }).catch(() => null),
+            tool("brief", {
+              about: { collection: "jobs", id: jobId },
+              contextOnly: true,
+            }).catch(() => null),
           ]);
         const names = new Map([
           ...people.map(
@@ -100,7 +104,18 @@ export function employeeRecords(
           ...accounts.map((r) => [r.id, r.name] as const),
         ]);
         await verify();
+        const record = brief?.record;
+        const context =
+          record &&
+          typeof record === "object" &&
+          "collection" in record &&
+          record.collection === "jobs" &&
+          "id" in record &&
+          record.id === jobId
+            ? (brief?.context ?? null)
+            : null;
         return {
+          context,
           contacts: parties
             .filter((r) => r.jobId === jobId && names.has(r.partyId))
             .map((r) => ({ role: r.role, name: names.get(r.partyId) })),
