@@ -243,3 +243,23 @@ test("hosted email drafting stays separate from optional desktop writing", (t) =
     "Legacy writing",
   );
 });
+
+test("workflow audiences control selection without injecting a checklist into unrelated turns", t => {
+  const root = mkdtempSync(join(tmpdir(), "workflow-"));
+  t.after(() => rmSync(root, {recursive:true, force:true}));
+  const base = loadCatalog(root, new Map(), [], true);
+  const store = skillSettings(root, "company", () => base);
+  const id = "create-new-job";
+  assert.equal(store.list("member", false).company[0]?.workflow, true);
+  assert.match(store.view("member", false).instructions.get(id) ?? "", /site address/);
+  const change = (audience:string, revision:number) =>
+    store.save("admin", true, {kind:"company", id, audience, revision});
+  assert.equal(change("admins", 0), 200);
+  assert.equal(store.view("member", false).instructions.has(id), false);
+  assert.equal(store.view("admin", true).instructions.has(id), true);
+  assert.equal(change("everyone", 1), 200);
+  assert.deepEqual(store.view("member", false).required, []);
+  assert.deepEqual(store.view("member", false).externalRequired, []);
+  assert.equal(change("off", 2), 200);
+  assert.equal(store.view("admin", true).instructions.has(id), false);
+});

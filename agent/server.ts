@@ -136,7 +136,10 @@ function selections() {
     if (skill && skills)
       options.set(skill, skills.map((id) => options.get(id)).join(" + "));
   }
-  return Array.from(options, ([id, title]) => ({ id, title }));
+  return Array.from(options, ([id, title]) => {
+    const skill = catalog.skills.find(s => s.id === id);
+    return skill?.workflow ? { id, title, workflow: true, description: skill.description } : { id, title };
+  });
 }
 let skillOptions = selections();
 function authorize(req: IncomingMessage) {

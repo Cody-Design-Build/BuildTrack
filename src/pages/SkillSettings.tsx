@@ -11,6 +11,7 @@ type Company = {
   title: string;
   description: string;
   markdown: string;
+  workflow?: boolean;
   active: boolean;
   audience: string;
   mine: boolean;
@@ -26,6 +27,7 @@ const audiences = {
 };
 
 export function SkillSettings() {
+  const [filter, setFilter] = useState("All skills");
   const startup = useWorkspaceStartup();
   const [library, setLibrary] = useState<Library>();
   const [client, setClient] = useState<ToolRequest>();
@@ -64,6 +66,7 @@ export function SkillSettings() {
       setBusy(false);
     }
   }
+  const company = library?.company.filter(s => filter === "All skills" || !!s.workflow === (filter === "Workflows")) ?? [];
   if (hostedAgent && startup !== 'ready')
     return (
       <SettingsCard title="Skills">
@@ -98,20 +101,26 @@ export function SkillSettings() {
           </SettingsCard>
         ) : (
           <>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Filter skills">
+              {['All skills', 'Knowledge', 'Workflows'].map(label => (
+                <button key={label} className="btn btn-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                  aria-pressed={filter === label} disabled={!!draft} onClick={() => setFilter(label)}>{label}</button>
+              ))}
+            </div>
             <SettingsCard
               title="Company skills"
-              note="Required instructions apply automatically to every new message in their audience. Optional skills can be selected in chat."
+              note="Required knowledge applies automatically. Start a workflow from the Workflows button in Agent chat."
             >
               {library.admin && (
                 <button className="btn btn-sm mb-3" disabled={busy || !!draft} onClick={() => edit(true)}>
                   Edit skills and review Agent drafts
                 </button>
               )}
-              {!library.company.length && <p className="text-sm">No company skills available.</p>}
-              {library.company.map((s) => (
+              {!company.length && <p className="text-sm">No company skills available.</p>}
+              {company.map((s) => (
                 <div className="flex flex-wrap items-start gap-3 border-t py-3" key={s.id}>
                   <details className="min-w-0 flex-1 basis-56">
-                    <summary className="cursor-pointer font-medium">{s.title}</summary>
+                    <summary className="cursor-pointer font-medium">{s.title}{s.workflow && <span className="ml-2 text-xs text-muted-foreground">Workflow</span>}</summary>
                     <p className="my-2 text-sm text-muted-foreground">{s.description}</p>
                     <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">
                       {s.markdown}
@@ -147,7 +156,7 @@ export function SkillSettings() {
                         ))}
                     </select>
                   ) : (
-                    <span className="text-sm">{s.audience === 'optional' ? 'Optional' : 'Required'}</span>
+                    <span className="text-sm">{s.workflow ? 'On demand' : s.audience === 'optional' ? 'Optional' : 'Required'}</span>
                   )}
                   {library.admin && !s.active && s.audience !== 'off' && (
                     <span className="basis-full text-xs">
@@ -157,7 +166,7 @@ export function SkillSettings() {
                 </div>
               ))}
             </SettingsCard>
-            <SettingsCard
+            {filter !== "Workflows" && <SettingsCard
               title="Personal skills"
               note="Only you can use these instructions. Enable a skill to make it available in chat. Company rules still apply."
             >
@@ -267,7 +276,7 @@ export function SkillSettings() {
                   ))}
                 </>
               )}
-            </SettingsCard>
+            </SettingsCard>}
           </>
         ))}
     </div>

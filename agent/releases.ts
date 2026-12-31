@@ -18,6 +18,8 @@ export function releases(
   enabled = process.env.BUILDTRACK_GIT_RELEASES === "1",
   expectedRemote = process.env.BUILDTRACK_OPERATIONS_REMOTE,
 ) {
+  const hostedCatalog = (changes?: Changes, additions?: Workflow[]) =>
+    loadCatalog(root, changes, additions, true);
   const ref = "refs/heads/workspace-" + company;
   function git(args: string[], input?: string, index?: string) {
     return execFileSync(
@@ -57,7 +59,7 @@ export function releases(
     throw Error("Expected clean company source");
   const base = enabled ? git(["rev-parse", "HEAD"]) : "";
   const digest = () => {
-    const c = loadCatalog(root);
+    const c = hostedCatalog();
     return createHash("sha256")
       .update(
         JSON.stringify([
@@ -86,7 +88,7 @@ export function releases(
     ? git(["for-each-ref", "--format=%(objectname)", ref]) || base
     : base;
   let { changes, additions } = read(head);
-  let catalog = loadCatalog(root, changes, additions);
+  let catalog = hostedCatalog(changes, additions);
   function history() {
     if (!enabled) return [];
     return [
@@ -112,7 +114,7 @@ export function releases(
     ];
   }
   function candidate(id: string, value: string | null) {
-    return loadCatalog(root, new Map(changes).set(id, value), additions);
+    return hostedCatalog(new Map(changes).set(id, value), additions);
   }
   return {
     upstream(id: string, revision: string) {
@@ -190,7 +192,7 @@ export function releases(
           throw Error("Missing source");
         next = new Map(changes).set(id, action === "disable" ? null : value!);
       }
-      const result = loadCatalog(root, next, entries);
+      const result = hostedCatalog(next, entries);
       if (action === "publish" && !result.instructions.has(id))
         throw Error("Unavailable dependencies");
       if (workflow && !result.workflows.some((w) => w.id === workflow.id))

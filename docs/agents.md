@@ -28,6 +28,8 @@ The CLI, Pi and integrations that need the original record tools send `X-BuildTr
 
 Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
 
+Use **All skills**, **Knowledge** or **Workflows** to filter the list. Knowledge includes personal skills. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance and discovery.
+
 - **Off** removes the skill and workflows that depend on it.
 - **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.
 - **Admins only** applies it to owners and admins.
@@ -39,13 +41,21 @@ Create a personal skill with a short lowercase ID such as `weekly-summary` and p
 
 Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” Review the proposal in Skills, edit it and save it to apply. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
 
+### Create a New Job
+
+In **Settings → Skills → Workflows**, expand **Create a New Job** to read the checklist. This hosted company skill is available to everyone by default. Admins can limit access or publish revisions through the same controls as other company skills. If the list is empty, check the audience and installed Agent version.
+
+Choose **Agent → Workflows → Create a New Job**. Review the editable starter and any existing new chat draft before sending. Provide the customer, site address and scope. Agent should check for duplicates, confirm owners, job name and status with you, then save and verify the job, log and About summary. Check the returned link and any unfinished steps. The skill stays selected for follow-ups in that conversation while the page stays open. Change the Skill selection in the sidebar to stop using it or start a fresh conversation.
+
+Try fictional details in **Read only**. Use **Ask first** to enforce approval for each write. The checklist itself guides the model. The chat picker shows available workflow skills only. Previous company and private workflow records remain stored outside this picker.
+
 ### Drafting an email in chat
 
-With [Email drafting installed](../agent/README.md#email-drafting), open Agent → Workflows → **Draft email in chat**. Give the recipient, purpose, facts and requested action. Check the proposed subject, wording and any missing details. Drafting in chat requires no mailbox connection. Saving a mailbox draft and sending a message are separate actions.
+With [Email drafting installed](../agent/README.md#email-drafting), ask Agent to draft an unsent email in chat. Give the recipient, purpose, facts and requested action. Check the proposed subject, wording and any missing details. Drafting in chat requires no mailbox connection. Saving a mailbox draft and sending a message are separate actions.
 
 ### Reviewing subcontractor bids
 
-With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), open Agent → Workflows → **Review bids**. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
+With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), ask Agent to review bids. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
 
 ## Using Agent inside BuildTrack
 
@@ -53,7 +63,7 @@ Ask Agent to find an overdue invoice, change company settings or help connect an
 
 If the hosted Agent shows **Reconnecting…**, leave the chat open. It retries temporary connection failures, including interruptions while renewing your sign-in. Your draft stays in place. If **Retry** appears, check your connection and workspace access, then select it to reload conversations.
 
-In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear for saved procedures. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
+In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear to start job setup. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
 
 In full **Agent**, open the right panel and choose **+** to open a read-only tab alongside chat. Choose Jobs, Tasks, Contacts or Procurement selections. Members with [personal views](surface.md) can also open existing custom dashboards. Dashboard links open separately. Built-in Surface editors stay in Surface.
 
