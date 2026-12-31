@@ -48,6 +48,8 @@ People are standalone records that can belong to several accounts (households, c
 
 Open **Settings → Connections** in your shared workspace. Under **My Connections**, choose **Connect** beside an enabled provider, authorize your own account and return to the same tab. For Gmail, check the mailbox shown before asking the Agent to search it. Each person signs in separately.
 
+The badge beside each app shows its saved connection status. Check the account address and description, then choose **Manage** to change accounts, update permissions, pause or disconnect. The badge does not test live access.
+
 **Pause** suspends access until you resume. **Disconnect** removes the saved credentials from BuildTrack. Revoke consent at the provider to remove its grant too. Neither action removes results already in a conversation. If the page or provider is missing, ask an administrator to check [installation and access](gmail.md#verify-and-troubleshoot).
 
 Owners and admins can expand a provider under **Team Connector Permissions**. The dropdown controls who may connect. Each person still authorizes their own account. Individual choices override role defaults and save immediately. Denying access stops use while leaving the connection saved.

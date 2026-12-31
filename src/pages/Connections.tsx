@@ -1,3 +1,4 @@
+import { BriefcaseBusiness, ChevronDown, CircleDollarSign, FolderOpen, Mail, PanelsTopLeft, Plug } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { cloud, currentCompany, workspaceTeam, type WorkspaceEntry } from '../cloud';
@@ -39,18 +40,42 @@ async function load() {
 }
 
 function connectionAction(item: Connection) {
-  if (!item.connected) return 'Connect';
   if (item.id === 'gmail' && item.modify === false) return 'Update permissions';
   return 'Change account';
 }
 
-function gmailDescription(item: Connection) {
-  if (typeof item.compose !== 'boolean') return 'Search and read mail';
-  if (item.connected && !item.modify) return item.compose ? 'Read, draft and send mail' : 'Search and read mail';
-  return 'Email · Read, draft, send and organize with approval';
+function byName(a: { name: string }, b: { name: string }) {
+  return a.name.localeCompare(b.name, 'en');
+}
+
+function provider(item: Connection) {
+  switch (item.id) {
+    case 'gmail':
+      return { Icon: Mail, description: item.modify ? 'Read, send and organize email with approval.'
+        : item.compose ? 'Read, draft and send email with approval.' : 'Search and read email.' };
+    case 'workspace':
+      return { Icon: PanelsTopLeft, description: item.edit
+        ? 'Read and edit Drive files, calendars and contacts with approval.'
+        : 'Read Drive files, calendars and contacts.' };
+    case 'dropbox': return { Icon: FolderOpen, description: 'Browse folders and file details.' };
+    case 'gusto': return { Icon: BriefcaseBusiness, description: 'View pay schedules in a separate admin session.' };
+    case 'truss': return { Icon: CircleDollarSign, description: 'Look up company and payment details.' };
+    default: return { Icon: Plug, description: 'Access this account from Agent chat.' };
+  }
+}
+
+function Status({ item }: { item: Connection }) {
+  const [label, color] = item.disabled ? ['Access removed', 'bg-destructive/10 text-destructive']
+    : item.paused ? ['Paused', 'bg-amber-500/10 text-amber-800 dark:text-amber-300']
+    : item.connected ? ['Connected', 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300']
+    : ['Not connected', 'bg-muted text-muted-foreground'];
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${color}`}>
+    <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{label}
+  </span>;
 }
 
 export function Connections({ inline = false }: { inline?: boolean } = {}) {
+  const [expanded, setExpanded] = useState<string>();
   const [items, setItems] = useState<Connection[]>();
   const [busy, setBusy] = useState(Boolean(cloud));
   const [failed, setFailed] = useState(false);
@@ -68,6 +93,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     try {
       if (action !== 'start') {
         setItems(connections(await request(action, { id: item.id })));
+        setExpanded(undefined);
         return;
       }
       const data = await request('start', { id: item.id, edit });
@@ -80,36 +106,55 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     finally { setBusy(false); }
   }
 
-  return <div data-agent-ui className="space-y-4"><SettingsCard title="My Connections" note="Connect your own accounts here. Other team members can’t use your connections.">
+  return <div data-agent-ui className="space-y-4"><SettingsCard title="My Connections" note="Only you can use these accounts.">
     {!cloud ? <p className="text-sm">Sign in to your company workspace to connect accounts.</p> :
       <div className="divide-y" aria-busy={busy}>
         {failed && <p role="alert" className="py-3 text-sm">Couldn’t update connections. <button className="underline" onClick={() => location.reload()}>Reload</button></p>}
         {!failed && !items?.length && <p className="py-2 text-sm">{busy ? 'Checking connections…' : 'No apps have been enabled for your account.'}</p>}
-        {items?.map(item => <div className="flex flex-wrap items-center justify-between gap-3 py-4" key={item.id}>
-          <div className="min-w-0">
-            <div className="font-medium">{item.name}</div>
-            <div className="break-all text-sm">{item.account}</div>
-            <div className="text-sm text-muted-foreground">
-              {item.disabled ? 'Access removed' : item.paused ? 'Paused' : item.connected ? 'Connected' : 'Not connected'}
-              {' · '}{item.id === 'workspace' ? (item.edit ? 'Read and edit Drive, Docs, Sheets, Slides, Calendar and contacts with approval' : 'Read Drive, Docs, Sheets, Slides, Calendar and contacts') : item.id === 'dropbox' ? 'Browse file and folder metadata' : item.id === 'gmail' ? gmailDescription(item) : item.id === 'gusto' ? 'Admin only · Separate payroll session' : 'Company records and reviewed actions'}
+        {items?.slice().sort(byName).map(item => {
+          const { Icon, description } = provider(item);
+          const open = expanded === item.id;
+          const manage = item.connected && !item.disabled;
+          return <section key={item.id} aria-label={item.name} className="space-y-3 py-4 first:pt-0 last:pb-0">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex min-w-0 flex-[1_1_18rem] items-start gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/50">
+                  <Icon aria-hidden="true" className="size-[18px]" />
+                </span>
+                <div className="min-w-0 space-y-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <h3 className="font-semibold">{item.name}</h3>
+                    <Status item={item} />
+                  </div>
+                  {item.account && <div className="[overflow-wrap:anywhere]">{item.account}</div>}
+                  <p className="text-muted-foreground">{description}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {!inline && item.id === 'gusto' && manage && !item.paused && <PaySchedules />}
+                {manage && item.paused && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'resume')}>Resume</button>}
+                {!item.disabled && !item.paused && item.id === 'workspace' && item.edit === false &&
+                  <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', true)}>
+                    {item.connected ? 'Enable editing' : 'Connect with editing'}
+                  </button>}
+                {manage ? <button className="btn btn-sm" aria-expanded={open} onClick={() => setExpanded(open ? undefined : item.id)}>
+                  Manage<span className="sr-only"> {item.name}</span><ChevronDown aria-hidden="true" className={open ? 'size-4 rotate-180' : 'size-4'} />
+                </button> : !item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
+                  Connect<span className="sr-only"> {item.name}</span>
+                </button>}
+              </div>
             </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {!inline && item.id === 'gusto' && item.connected && !item.paused && !item.disabled && <PaySchedules />}
-            {!item.disabled && item.connected && <button className="btn btn-sm" disabled={busy}
-              onClick={() => void change(item, item.paused ? 'resume' : 'pause')}>{item.paused ? 'Resume' : 'Pause'}</button>}
-            {!item.disabled && !item.paused && item.id === 'workspace' && item.edit === false &&
-              <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', true)}>
-                {item.connected ? 'Enable editing' : 'Connect with editing'}
+            {item.connected && (open || item.disabled) && <div className="flex flex-wrap justify-end gap-2">
+              {manage && !item.paused && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'pause')}>Pause</button>}
+              {manage && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', item.edit === true)}>
+                {connectionAction(item)}<span className="sr-only"> {item.name}</span>
               </button>}
-            {!item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', item.edit === true)}>
-              {connectionAction(item)}<span className="sr-only"> {item.name}</span>
-            </button>}
-            {item.connected && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'disconnect')}>
-              Disconnect<span className="sr-only"> {item.name}</span>
-            </button>}
-          </div>
-        </div>)}
+              <button className="btn btn-sm text-destructive" disabled={busy} onClick={() => void change(item, 'disconnect')}>
+                Disconnect<span className="sr-only"> {item.name}</span>
+              </button>
+            </div>}
+          </section>;
+        })}
       </div>}
   </SettingsCard>
   {!inline && cloud && <Access items={items} onChange={setItems} />}
@@ -166,7 +211,7 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
   if (!admin) return null;
   return <SettingsCard title="Team Connector Permissions" note="Choose who can connect their own account. Changes save immediately. Individual choices override role defaults. Denying access blocks use but keeps the account connected.">
     {error && <p role="alert">Couldn’t refresh team connector permissions. Reload to check current settings.</p>}
-    {policy?.apps.map(app => <details key={app.id} className="border-b py-3">
+    {policy?.apps.slice().sort(byName).map(app => <details key={app.id} className="border-b py-3">
       <summary className="cursor-pointer font-medium">{app.name}{!app.ready && ' · Server setup required'}</summary>
       {app.id === 'gusto' && <p className="my-2 text-sm">Requires a verified Gusto administrator mapping on the server.</p>}
       <fieldset disabled={busy || !app.ready} className="my-3 flex flex-wrap gap-4">
