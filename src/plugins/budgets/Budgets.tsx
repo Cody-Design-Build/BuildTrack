@@ -7,8 +7,6 @@ import { Modal, Page } from '../../components/Layout';
 import { Field } from '../../components/Forms';
 import { Button } from '@/components/ui/button';
 import { useStore } from '../../store';
-import { useNotable } from '../../notable';
-import { needsDraftContext, recordDraftContext } from './reason';
 import { useLookups } from '../../lookups';
 import { fmtDate, money, uid, pct } from '../../model';
 import { jobHref } from '../../urls';
@@ -21,77 +19,59 @@ import { Pill } from '../../components/Status';
 
 export const StatusPill = ({ status }: { status: BudgetStatus }) => <Pill label={status} color={BUDGET_STATUS_COLOR[status]} />;
 
+/** Starts a new draft proposal or change order on a job and opens it. */
+export function useNewBudget() {
+  const { update } = useStore();
+  const L = useLookups();
+  const nav = useNavigate();
+  return (jobId: string, kind: BudgetKind) => {
+    const id = uid('bud');
+    update((d) => createBudget(d, jobId, kind, L.customers(jobId)[0]?.id ?? '', id));
+    nav(`/budgets/${id}`);
+  };
+}
+
+export function useCloneBudget() {
+  const { update } = useStore();
+  const nav = useNavigate();
+  return (budgetId: string) => {
+    const id = uid('bud');
+    update((d) => cloneBudget(d, budgetId, id));
+    nav(`/budgets/${id}`);
+  };
+}
+
 const KIND_HINT: Record<BudgetKind, string> = {
   Proposal: 'The main scope of work, or an option to price',
   'Change Order': 'Added or changed work on an agreed job',
 };
 
-export function NewBudgetDialog({ kind, jobId: presetJob = '', copy, onClose }: {
-  kind: BudgetKind; jobId?: string; copy?: Budget; onClose: () => void;
-}) {
-  const { db, update } = useStore();
-  const L = useLookups();
-  const notable = useNotable();
-  const nav = useNavigate();
-  const [jobId, setJobId] = useState(copy?.jobId ?? presetJob);
-  const [reason, setReason] = useState('');
-  const [reporter, setReporter] = useState('');
-  const [previous, setPrevious] = useState('');
+/** Modal for starting a new Proposal or Change Order from the company-level Money New ▾ menu. */
+export function NewBudgetDialog({ kind, jobId: presetJob = '', onClose }: { kind: BudgetKind; jobId?: string; onClose: () => void }) {
+  const { db } = useStore();
+  const newBudget = useNewBudget();
+  const [jobId, setJobId] = useState(presetJob);
   const jobs = db.jobs
     .filter((j) => isJobOpen(j) || j.id === jobId)
     .sort((a, b) => Number(!isJobActive(a)) - Number(!isJobActive(b)) || a.name.localeCompare(b.name));
-  const related = db.budgets.filter(b => b.jobId === jobId);
-  const ask = !!jobId && needsDraftContext(db, jobId, kind);
-  const selected = copy?.id || previous;
-  const missing = !!selected && !related.some(b => b.id === selected);
-  const create = (skip = false) => {
-    if (!jobId || missing || (ask && !skip && !reason.trim())) return;
-    const id = uid('bud');
-    const context = skip ? { skipReason: true } : { internalReason: reason, reportedBy: reporter, previousBudgetId: previous || undefined };
-    update(d => {
-      const next = copy ? cloneBudget(d, copy.id, id) : createBudget(d, jobId, kind, L.customers(jobId)[0]?.id ?? '', id);
-      return recordDraftContext(next, notable, id, context, false);
-    });
+  const create = () => {
+    if (!jobId) return;
     onClose();
-    nav(`/budgets/${id}`);
+    newBudget(jobId, kind);
   };
   return (
-    <Modal title={copy ? `Copy ${budgetLabel(copy)}` : `New ${kind.toLowerCase()}`} onClose={onClose}>
-      {copy ? <p className="form-note">The original stays unchanged. The new draft starts with the same lines and document notes.</p> : <>
-        <p className="form-note">{KIND_HINT[kind]}.</p>
-        <Field label="Job">
-          <select value={jobId} onChange={e => {
-            setJobId(e.target.value);
-            setReason('');
-            setReporter('');
-            setPrevious('');
-          }} autoFocus={!jobId}>
-            <option value="">Choose a job…</option>
-            {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-          </select>
-        </Field>
-      </>}
-      {ask && <>
-        <Field label={kind === 'Change Order' ? 'What prompted this change order?' : 'Why are you preparing another proposal?'}>
-          <textarea rows={3} maxLength={1200} value={reason} onChange={e => setReason(e.target.value)}
-            placeholder={kind === 'Change Order' ? 'The owner requested two additional outlets.' : 'The customer asked to remove painting to stay within budget.'} />
-        </Field>
-        <Field label="Source (optional)">
-          <input value={reporter} maxLength={200} onChange={e => setReporter(e.target.value)} placeholder="For example, phone call with the owner" />
-        </Field>
-        {!copy && related.length > 0 && <Field label="Related document (optional)">
-          <select value={previous} onChange={e => setPrevious(e.target.value)}>
-            <option value="">None selected</option>
-            {related.map(b => <option key={b.id} value={b.id}>{budgetLabel(b)} · {b.title || b.status}</option>)}
-          </select>
-        </Field>}
-        <p className="form-note">Only your team sees this note. It appears in the job, customer and document logs.</p>
-      </>}
-      {missing && <p role="alert">The related document is no longer available. Close and try again.</p>}
-      <div className="flex flex-wrap justify-end gap-2">
+    <Modal title={`New ${kind.toLowerCase()}`} onClose={onClose}>
+      <p className="form-note">{KIND_HINT[kind]}.</p>
+      <Field label="Job">
+        <select value={jobId} onChange={(e) => setJobId(e.target.value)} autoFocus>
+          <option value="">Choose a job…</option>
+          {jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select>
+      </Field>
+      <div className="row-end">
+        <span style={{ flex: 1 }} />
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        {ask && !reason.trim() && !reporter.trim() && !previous && <Button type="button" variant="secondary" disabled={missing} onClick={() => create(true)}>Create without a note</Button>}
-        <Button type="button" onClick={() => create()} disabled={!jobId || missing || (ask && !reason.trim())}><FilePlus2 /> Create {kind.toLowerCase()}</Button>
+        <Button type="button" onClick={create} disabled={!jobId}><FilePlus2 /> Create {kind.toLowerCase()}</Button>
       </div>
     </Modal>
   );
@@ -107,17 +87,15 @@ export function NewChangeOrderDialog({ jobId, onClose }: { jobId?: string; onClo
 
 /** One "New" button that asks which kind of budget to start. Disabled until there is a job. */
 export function NewBudgetMenu({ jobId, label = 'New', primary = true }: { jobId: string; label?: string; primary?: boolean }) {
-  const [creating, setCreating] = useState<BudgetKind>();
+  const newBudget = useNewBudget();
   return (
-    <>
-    {creating && <NewBudgetDialog kind={creating} jobId={jobId} onClose={() => setCreating(undefined)} />}
     <DropdownMenu>
       <DropdownMenuTrigger className={'btn' + (primary ? ' primary' : '')} disabled={!jobId}>
         <Plus size={14} /> {label} <ChevronDown size={14} className="opacity-70" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
         {BUDGET_KINDS.map((k) => (
-          <DropdownMenuItem key={k} className="items-start gap-3 py-2" onSelect={() => setCreating(k)}>
+          <DropdownMenuItem key={k} className="items-start gap-3 py-2" onSelect={() => newBudget(jobId, k)}>
             <FilePlus2 className="mt-0.5 size-4 text-muted-foreground" />
             <span className="flex flex-col">
               <span className="font-medium">{k}</span>
@@ -127,7 +105,6 @@ export function NewBudgetMenu({ jobId, label = 'New', primary = true }: { jobId:
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-    </>
   );
 }
 
@@ -152,7 +129,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
 }) {
   const { db } = useStore();
   const L = useLookups();
-  const [copy, setCopy] = useState<Budget>();
+  const clone = useCloneBudget();
   const [groupBy, setGroupBy] = useRememberedChoice<GroupBy>(storageKey, groups, groups[0]);
   const [sort, setSort] = useState(defaultSort);
   const byBudget = useMemo(() => linesByBudget(db), [db]);
@@ -208,7 +185,6 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
 
   return (
     <>
-      {copy && <NewBudgetDialog kind={copy.kind} copy={copy} onClose={() => setCopy(undefined)} />}
       <div className="toolbar b-toolbar flex-wrap">
         {toolbar}
         <span className="grow" />
@@ -280,7 +256,7 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
                       <td className="num">{pct(bt.margin)}</td>
                       <td className="whitespace-nowrap">{fmtDate(b.updated)}</td>
                       <td className="center">
-                        <button type="button" className="icon-btn" title="Clone as a new draft" aria-label={`Clone ${budgetDisplayName(b)}`} onClick={() => setCopy(b)}><Copy size={14} /></button>
+                        <button type="button" className="icon-btn" title="Clone as a new draft" aria-label={`Clone ${budgetDisplayName(b)}`} onClick={() => clone(b.id)}><Copy size={14} /></button>
                       </td>
                     </tr>
                   );
@@ -299,12 +275,9 @@ function BudgetList({ budgets, showJob, groups, storageKey, defaultSort, toolbar
 export function JobBudgets({ job, kind }: { job: Job; kind: BudgetKind }) {
   const { db } = useStore();
   const budgets = db.budgets.filter((b) => b.jobId === job.id && b.kind === kind);
-  const [creating, setCreating] = useState(false);
+  const create = useNewBudget();
   const title = kind === 'Proposal' ? 'Proposals' : 'Change orders';
-  const action = <>
-    <Button onClick={() => setCreating(true)}><Plus /> New {kind.toLowerCase()}</Button>
-    {creating && <NewBudgetDialog jobId={job.id} kind={kind} onClose={() => setCreating(false)} />}
-  </>;
+  const action = <Button onClick={() => create(job.id, kind)}><Plus /> New {kind.toLowerCase()}</Button>;
   const byBudget = useMemo(() => linesByBudget(db), [db]);
   if (budgets.length === 0) {
     return (
