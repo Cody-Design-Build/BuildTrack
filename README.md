@@ -24,6 +24,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Connectors](connectors/README.md) covers optional personal accounts, provider permissions and the private MCP gateway.
 - [Company file sync](docs/company-files.md) covers Dropbox search, automatic job tags and approved renames.
 - [Files and Dropbox](docs/files.md) covers [native server storage](docs/files.md#native-server-storage), [pilot access](docs/files.md#enable-files), workspace uploads, automatic company publishing and personal connections.
+- [Google Workspace setup](docs/google-workspace.md) enables personal Drive, Docs, Sheets, Slides, Calendar and Contacts reads.
 - [Gmail setup](docs/gmail.md) walks through Google registration, [Gmail in chat](docs/guide.md#use-gmail-in-agent-chat), the connector service and a proposal email test that stops before sending.
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.

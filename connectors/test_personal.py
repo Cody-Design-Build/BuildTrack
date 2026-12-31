@@ -31,6 +31,89 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(p.grants(self.cfg, "c", "member"))
         self.assertEqual(p.grants(self.cfg, "c", "admin"), {"truss"})
 
+    async def test_workspace_separate_consent_and_scope(self):
+        self.cfg["workspace"] = dict(client_id="client", client_secret="secret")
+        self.cfg["roles"]["member"] = ["workspace"]
+        self.assertEqual(p.grants(self.cfg, "b", "member"), {"workspace"})
+        url = p.start(self.cfg, "b", "workspace")
+        params = parse_qs(urlsplit(url).query)
+        self.assertEqual(params["redirect_uri"], [self.cfg["origin"] + p.BASE + "/workspace/callback"])
+        self.assertEqual(params["access_type"], ["offline"])
+        scope = params["scope"][0]
+        self.assertNotIn("gmail", scope)
+        self.assertEqual(set(scope.split()), {
+            "openid", "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/calendar.readonly",
+            "https://www.googleapis.com/auth/contacts.readonly",
+        })
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"]
+        ) as client:
+            callback = await client.get(p.BASE + "/workspace/callback?state=s&code=c")
+            self.assertIn("#provider=workspace&connection_state=s&connection_code=c",
+                          callback.headers["location"])
+        body = dict(state=params["state"][0], code="code", provider="workspace")
+        with patch.object(p.httpx, "AsyncClient") as client:
+            http = AsyncMock()
+            client.return_value.__aenter__.return_value = http
+            for grant in (scope + " " + p.gmail_modify.SCOPE, "openid", scope):
+                http.post.return_value = httpx.Response(
+                    200, request=httpx.Request("POST", "https://example.test"),
+                    json=dict(scope=grant, access_token="sample", refresh_token="example"),
+                )
+                if grant != scope:
+                    with self.assertRaises(PermissionError):
+                        await p.exchange("workspace", dict(grant_type="refresh_token"), self.cfg)
+            http.get.return_value = httpx.Response(
+                200, request=httpx.Request("GET", "https://example.test"),
+                json=dict(sub="user", email="one@example.test", email_verified=True),
+            )
+            with self.assertRaises(PermissionError):
+                await p.finish(self.cfg, "b", {"workspace"}, {**body, "provider": "gmail"})
+            await p.finish(self.cfg, "b", {"workspace"}, body)
+            self.assertFalse(p.path(self.cfg, "b", "gmail").exists())
+            token = p.load(p.path(self.cfg, "b", "workspace"))
+            self.assertEqual(token["account"], "one@example.test")
+            self.assertEqual(token["account_id"], "user")
+
+    async def test_workspace_identity_before_read(self):
+        from mcp.types import Tool
+
+        token = dict(access="sample", account_id="user", account="a@example.test",
+                     expires=9999999999, connection_id="a" * 32)
+        p.save(p.path(self.cfg, "a", "workspace"), token)
+        tool = Tool(name="workspace_example", inputSchema={"type": "object"})
+        module = AsyncMock()
+        module.read.return_value = {"example": True}
+        with (
+            patch.object(p, "WORKSPACE_TOOLS", {tool.name: (tool, module)}),
+            patch.object(p, "identity", AsyncMock(return_value=("a", {"workspace"}))),
+            patch.object(p, "workspace_profile", AsyncMock()) as profile,
+        ):
+            client = await self.enterAsyncContext(httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"],
+                headers={"accept": "application/json, text/event-stream", "x-buildtrack-company": "one"},
+            ))
+
+            async def call():
+                r = await client.post(
+                    p.BASE + "/reads", json=dict(jsonrpc="2.0", id=1, method="tools/call",
+                                                params=dict(name=tool.name, arguments={})),
+                )
+                return r.json()["result"]["isError"]
+
+            for account in [("other", token["account"]), ("user", "b@example.test")]:
+                profile.return_value = account
+                self.assertTrue(await call())
+            module.read.assert_not_awaited()
+            profile.return_value = ("user", token["account"])
+            self.assertFalse(await call())
+            module.read.assert_awaited_once()
+            p.save(p.path(self.cfg, "a", "workspace"), {**token, "paused": True})
+            self.assertTrue(await call())
+            module.read.assert_awaited_once()
+
     async def test_user(self):
         async def action(user, action, **fields):
             return await p.settings(
@@ -193,8 +276,8 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         client.get.assert_not_called()
         result = await p.team_status(client, self.cfg, "admin")
         self.assertEqual(result, {
-            "a": {"gmail": "connected", "dropbox": "disconnected", "truss": "disconnected"},
-            "b": {"gmail": "unavailable", "dropbox": "disconnected", "truss": "paused",
+            "a": {"gmail": "connected", "workspace": "disconnected", "dropbox": "disconnected", "truss": "disconnected"},
+            "b": {"gmail": "unavailable", "workspace": "disconnected", "dropbox": "disconnected", "truss": "paused",
                   "gusto": "disconnected"},
         })
 

@@ -20,6 +20,9 @@ from mcp.types import TextContent
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+import workspace_drive
+import workspace_calendar
+import workspace_contacts
 import gmail
 import gmail_modify
 import dropbox_files
@@ -29,7 +32,21 @@ from paths import PERSONAL_DIR
 
 HOME = PERSONAL_DIR
 BASE = "/api/connections"
+WORKSPACE_TOOLS = {
+    tool.name: (tool, module)
+    for module in (workspace_drive, workspace_calendar, workspace_contacts)
+    for tool in module.TOOLS
+}
 APPS = {
+    "workspace": dict(
+        name="Google Workspace",
+        authorize="https://accounts.google.com/o/oauth2/v2/auth",
+        token="https://oauth2.googleapis.com/token",
+        scope="openid https://www.googleapis.com/auth/userinfo.email "
+              "https://www.googleapis.com/auth/drive.readonly "
+              "https://www.googleapis.com/auth/calendar.readonly "
+              "https://www.googleapis.com/auth/contacts.readonly",
+    ),
     "dropbox": dict(
         name="Dropbox",
         authorize="https://www.dropbox.com/oauth2/authorize",
@@ -268,7 +285,7 @@ def start(cfg, uid, key):
                 scope=gmail.READ_SCOPE if key == "gmail" and not gmail_review_key() else app["scope"],
                 **(
                     dict(access_type="offline", prompt="consent select_account")
-                    if key == "gmail"
+                    if key in ("gmail", "workspace")
                     else dict(token_access_type="offline") if key == "dropbox"
                     else dict(resource=app["url"])
                 ),
@@ -285,6 +302,9 @@ async def exchange(key, data, cfg):
         tokens = r.raise_for_status().json()
         if key == "dropbox" and (data.get("grant_type") == "authorization_code" or "scope" in tokens):
             if set(tokens.get("scope", "").split()) != set(dropbox_files.SCOPE.split()):
+                raise PermissionError
+        if key == "workspace":
+            if set(tokens.get("scope", "").split()) != set(APPS[key]["scope"].split()):
                 raise PermissionError
         extra = {}
         if key == "gmail":
@@ -337,6 +357,14 @@ async def session(key, access, cfg, uid=None):
         yield client
 
 
+async def workspace_profile(http):
+    response = await http.get("https://openidconnect.googleapis.com/v1/userinfo")
+    user = response.raise_for_status().json()
+    if user.get("email_verified") is not True or not user.get("sub") or not user.get("email"):
+        raise PermissionError
+    return user["sub"], user["email"]
+
+
 async def finish(cfg, uid, allowed, body):
     for key in allowed:
         file = path(cfg, uid, key)
@@ -366,11 +394,14 @@ async def finish(cfg, uid, allowed, body):
                 raise PermissionError
             async with httpx.AsyncClient(trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}) as http:
                 tokens["account_id"], tokens["account"], _ = await dropbox_files.profile(http)
-        elif key == "gmail":
+        elif key in ("gmail", "workspace"):
             async with httpx.AsyncClient(
                 trust_env=False, headers={"Authorization": "Bearer " + tokens["access"]}
             ) as http:
-                tokens["account"] = await gmail.profile(http)
+                if key == "workspace":
+                    tokens["account_id"], tokens["account"] = await workspace_profile(http)
+                else:
+                    tokens["account"] = await gmail.profile(http)
             if not tokens["refresh"]:
                 raise PermissionError
         else:
@@ -465,8 +496,13 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                 continue
             # Rotate on reconnect, keep the same opaque ID across token refreshes.
             binding = {}
-            if (reads or (reviewed and key == "gmail")) and key in ("gmail", "truss") and token.get("connection_id"):
+            if (reads or (reviewed and key == "gmail")) and key in ("gmail", "truss", "workspace") and token.get("connection_id"):
                 binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
+            if key == "workspace":
+                for tool, _ in WORKSPACE_TOOLS.values():
+                    routes[tool.name] = (key, tool.name)
+                    output.append(tool.model_copy(update=binding))
+                continue
             if key in ("gmail", "dropbox"):
                 for tool in (gmail.TOOLS if key == "gmail" else dropbox_files.TOOLS):
                     routes[tool.name] = (key, tool.name)
@@ -506,6 +542,17 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
     async def call(name, arguments):
         try:
             key, remote = routes[name]
+            if key == "workspace":
+                access = await access_token(cfg, uid, key)
+                token = load(path(cfg, uid, key))
+                async with httpx.AsyncClient(
+                    trust_env=False, timeout=15, headers={"Authorization": "Bearer " + access}
+                ) as http:
+                    if await workspace_profile(http) != (token["account_id"], token["account"]):
+                        raise PermissionError
+                    _, module = WORKSPACE_TOOLS[remote]
+                    result = await module.read(http, remote, arguments)
+                return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
             if key == "dropbox":
                 result = await dropbox_files.read(await access_token(cfg, uid, key),
                                                   load(path(cfg, uid, key))["account_id"], arguments)
@@ -544,6 +591,7 @@ async def handle(req, cfg):
     if req.method == "GET" and url in (
         BASE + "/callback",
         BASE + "/gmail/callback",
+        BASE + "/workspace/callback",
         BASE + "/dropbox/callback",
         BASE + "/gusto/callback",
     ):
@@ -552,6 +600,7 @@ async def handle(req, cfg):
         issuer = {
             "truss": APPS["truss"]["issuer"],
             "gmail": "https://accounts.google.com",
+            "workspace": "https://accounts.google.com",
             "dropbox": "https://www.dropbox.com",
             "gusto": "https://mcp.api.gusto.com",
         }[provider]
