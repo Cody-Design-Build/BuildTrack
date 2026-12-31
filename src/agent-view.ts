@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import { addDays, fmtDate, isVisibleToMe } from './model';
+import type { Db } from './data';
+import type { TaskRef } from './plugins/sdk';
+
+const text = z.string().trim().min(1).max(160);
+const common = {
+  title: text.max(80),
+  search: text.optional(),
+  status: text.optional(),
+  groupBy: z.literal('status').optional(),
+};
+const byJob = { ...common, jobId: text.optional(), groupBy: z.enum(['job', 'status']).optional() };
+
+// A session may store filters, never result rows, paths or executable expressions.
+export const agentViewSchema = z.discriminatedUnion('source', [
+  z.strictObject({ ...common, source: z.literal('jobs') }),
+  z.strictObject({ ...common, source: z.literal('contacts') }),
+  z.strictObject({ ...byJob, source: z.literal('procurement') }),
+  z.strictObject({ ...byJob, source: z.literal('tasks'), due: z.enum(['overdue', 'today', 'lookahead']).optional() }),
+]);
+export type AgentView = z.infer<typeof agentViewSchema>;
+
+type Row = {
+  id: string;
+  name: string;
+  detail: string;
+  statuses: string[];
+  jobId?: string;
+};
+
+type Inputs = {
+  view: AgentView;
+  db: Pick<Db, 'jobs' | 'accounts' | 'people'>;
+  selections?: readonly { id: string }[];
+  tasks: readonly TaskRef[];
+  viewer?: string;
+  today: string;
+  routes: ReadonlySet<string>;
+};
+
+const selection = z.object({
+  id: z.string(),
+  title: z.string(),
+  jobId: z.string().optional(),
+  orderStatus: z.string(),
+  area: z.string().optional(),
+  product: z.string().optional(),
+});
+
+function rows({ view, db, tasks, viewer, today, selections }: Inputs): Row[] {
+  switch (view.source) {
+    case 'jobs':
+      return db.jobs.map((j) => ({ id: j.id, name: j.name, detail: j.address, statuses: [j.status] }));
+    case 'contacts':
+      return [
+        ...db.accounts.map((a) => ({
+          id: 'account-' + a.id,
+          name: a.name,
+          detail: a.address,
+          statuses: a.types.length ? a.types : ['Company'],
+        })),
+        ...db.people.map((p) => ({
+          id: 'person-' + p.id,
+          name: [p.firstName, p.lastName].join(' ').trim(),
+          detail: p.address,
+          statuses: ['Person'],
+        })),
+      ];
+    case 'procurement':
+      return (selections ?? []).flatMap((item) => {
+        const result = selection.safeParse(item);
+        if (!result.success) return [];
+        const s = result.data;
+        return [
+          {
+            id: s.id,
+            name: s.title,
+            jobId: s.jobId,
+            statuses: [s.orderStatus],
+            detail: [s.area, s.product].filter(Boolean).join(' · '),
+          },
+        ];
+      });
+    case 'tasks': {
+      const end = addDays(today, 14);
+      return tasks
+        .filter((t) => {
+          if (!isVisibleToMe(t, viewer)) return false;
+          if (!view.due) return true;
+          if (!t.due || t.done) return false;
+          if (view.due === 'overdue') return t.due < today;
+          if (view.due === 'today') return t.due === today;
+          return t.due >= today && t.due < end;
+        })
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          jobId: t.jobId,
+          statuses: [t.done ? 'Done' : 'Open'],
+          detail: t.due ? 'Due ' + fmtDate(t.due) : 'No due date',
+        }));
+    }
+  }
+}
+
+export function agentViewRows(input: Inputs) {
+  const { view, db, routes } = input;
+  if (!routes.has('/' + view.source) || (view.source === 'procurement' && !input.selections)) return undefined;
+  const jobs = new Map(routes.has('/jobs') ? db.jobs.map((j) => [j.id, j.name]) : []);
+  const search = view.search?.toLowerCase();
+  const status = view.status?.toLowerCase();
+  const result = [];
+  for (const row of rows(input)) {
+    if ('jobId' in view && view.jobId && row.jobId !== view.jobId) continue;
+    if (status && !row.statuses.some((s) => s.toLowerCase() === status)) continue;
+    const job = row.jobId ? jobs.get(row.jobId) || 'Unavailable job' : 'No job';
+    const detail = [row.jobId && job, row.detail].filter(Boolean).join(' · ');
+    const label = row.statuses.join(', ');
+    if (search && ![row.name, detail, label].some((field) => field.toLowerCase().includes(search))) continue;
+    const group = view.groupBy === 'job' ? job : view.groupBy === 'status' ? label : '';
+    result.push({ id: row.id, name: row.name, detail, label, group });
+  }
+  return result.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+}

@@ -1,3 +1,5 @@
+import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
+import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
 import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
@@ -17,7 +19,7 @@ import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, t
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { RenameSession, elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
-import { cloud } from '../cloud';
+import { cloud, currentCompany } from '../cloud';
 import { hostedAgent, hostedRequest, WorkspaceError } from '../nativeWorkspace';
 
 export const offlineAgent = import.meta.env.DEV && import.meta.env.VITE_NATIVE_AGENT === true && !cloud;
@@ -207,7 +209,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
   }, [active, account, revision]);
-  async function send(page?:Evidence) {
+  async function send(page?:Evidence, started?:(id:string)=>void) {
     if (!account || !snapshot || reconnecting || busy || (!draft.trim() && !files.length) || current?.running) return;
     setSending(true);
     setBusy(true);
@@ -227,6 +229,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       if(!selected) choose('');
       if (!selected) {setLinks([]);setInstructions('');}
       edit('');
+      if (!selected) started?.(result.id);
       select(result.id);
     } catch (e) { setError(e instanceof WorkspaceError && e.status === 400 ?
       'Message rejected. Check file formats, PDF pages and linked records.' : 'Delivery uncertain. Check the conversation before retrying.'); }
@@ -507,10 +510,22 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const { pathname } = useLocation();
 
   const [filesOpened,setFilesOpened]=useState(false);
-  const [view,setView]=useState<typeof panelViews[number]['name']>(compact ? 'Files' : 'Session settings');
+  const [localView,setLocalView]=useState<string>(compact ? 'Files' : 'Session settings');
   const {account, change, pending, failed, device} = useContext(Identity)!;
   const w = useContext(Workspace)!;
   const {panel,show}=w;
+  const full = !compact && !settingsWorkspace;
+  const tabs = useAgentTabs(full && account && w.snapshot ? JSON.stringify([currentCompany(),offlineAgent ? account.username : account.key,w.snapshot.workspaceId]) : '',w.selected);
+  const view = full ? tabs.active : localView;
+  const composer = useRef<HTMLTextAreaElement>(null);
+  function setView(name:string) {
+    if (name==='Files') setFilesOpened(true);
+    if (full) tabs.focus(name);
+    else setLocalView(name);
+  }
+  const tabRef = useRef(tabs);
+  tabRef.current=tabs;
+  const replaceable = tabs.selected?.kind==='data';
   const latest=useRef(w);
   latest.current=w;
   const ready=account && w.ready;
@@ -520,10 +535,13 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   // Typing in the composer doesn't change the transcript.
   const messages = useMemo(() => w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
-          {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
+          {m.role==='assistant' ? full ? <AgentViewSuggestion text={m.text}
+            open={view=>{tabRef.current.open({kind:'data',view});latest.current.show(true);}}
+            replace={replaceable ? view=>{tabRef.current.open({kind:'data',view},true);latest.current.show(true);} : undefined}/>
+            : <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
-          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected]);
+          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected, full, replaceable]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
   const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected);
   const history = useRef<HTMLDivElement>(null);
@@ -674,12 +692,15 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         if (!canSend) return;
         if (compact) setView('Files');
         followLatest.current = true;
-        void w.send(compact || settingsWorkspace ? currentPage(pathname, evidence) : undefined);
+        void w.send(full ? {
+          label:'Agent workspace', rows:[],
+          scope:JSON.stringify({path:'/agent',view:panel && tabs.selected?.kind==='data' ? tabs.selected.view : null}),
+        } : currentPage(pathname, evidence), full ? tabs.started : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
         {!validPages && <span role="alert" className="w-full pr-10">Check PDF pages in session settings.</span>}
-        <textarea rows={1} maxLength={32000} className="min-w-0 w-full resize-none field-sizing-content min-h-[calc(2lh+1rem)] max-h-[min(10lh,30dvh)] overflow-y-auto overscroll-contain bg-transparent p-2 outline-none" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
+        <textarea ref={composer} rows={1} maxLength={32000} className="min-w-0 w-full resize-none field-sizing-content min-h-[calc(2lh+1rem)] max-h-[min(10lh,30dvh)] overflow-y-auto overscroll-contain bg-transparent p-2 outline-none" aria-label="Message" placeholder="Message Agent" disabled={w.busy} value={w.draft} onChange={e => w.edit(e.target.value)}
           onKeyDown={e=>{
             if(window.matchMedia('(max-width: 740px)').matches || e.key!=='Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
             e.preventDefault();
@@ -702,16 +723,23 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
     </>}
   </section>
   </div>
-  {!compact && ready && <RightSidebar fullHeight id="session-sidebar" hidden={!panel} label="Session sidebar">
-    <Tabs value={view} onValueChange={name=>{
-      if (name==='Files') setFilesOpened(true);
-      setView(name==='Files' ? name : 'Session settings');
-    }}>
-      <TabsList aria-label="Sidebar view" className="sticky -top-3 z-10 w-full">
-        {panelViews.map(({name,icon:Icon})=><TabsTrigger key={name} value={name}>
-          <Icon className="size-4"/>{name==='Files' ? name : 'Context'}
-        </TabsTrigger>)}
-      </TabsList>
+  {!compact && ready && <RightSidebar workspace={full} fullHeight id="session-sidebar" hidden={!panel} label="Session sidebar">
+    <Tabs value={view} onValueChange={setView}>
+      <div className="sticky -top-3 z-10 flex items-center gap-1 bg-background py-1">
+        <TabsList aria-label="Sidebar view" className="min-w-0 flex-1 justify-start overflow-x-auto">
+          {panelViews.map(({name,icon:Icon})=><TabsTrigger key={name} value={name}>
+            <Icon className="size-4"/>{name==='Files' ? name : 'Context'}
+          </TabsTrigger>)}
+          {full && <AgentTabLabels workspace={tabs}/>}
+        </TabsList>
+        {full && <OpenAgentTab workspace={tabs} ask={()=>{
+          if (!w.draft) w.edit('Create a view in this Agent workspace showing ');
+          if (!window.matchMedia('(min-width: 1024px)').matches) show(false);
+          requestAnimationFrame(()=>composer.current?.focus());
+        }}/>}
+      </div>
+      {full && tabs.failed && <p role="alert">Browser storage unavailable. Changes may not persist.</p>}
+      {full && <AgentTabBody workspace={tabs}/>}
     <TabsContent forceMount value="Session settings" className="space-y-4 data-[state=inactive]:hidden">
       {settings}
       {offlineAgent && <button className="btn" onClick={() => change()}>{account.username} · Sign out</button>}
@@ -726,7 +754,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           {file.name}{file.page ? ' · page '+file.page : ''}
         </button>)}
     </section>}
-    {panel && filesOpened && <TeamDropbox key={'dropbox-' + w.selected} load={w.context} busy={w.busy} add={file=>{
+    {panel && (filesOpened || view==='Files') && <TeamDropbox key={'dropbox-' + w.selected} load={w.context} busy={w.busy} add={file=>{
       const current=latest.current;
       if(current.selected!==w.selected || current.busy) throw Error();
       current.attach(appendFiles(current.files,[file]));
