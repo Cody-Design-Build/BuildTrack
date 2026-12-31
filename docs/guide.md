@@ -30,7 +30,7 @@ There is no internet access, desktop folder sync or automatic access to team fil
 
 See [shared context and personal memory](context.md) for revision reasons, linked records and employee preferences.
 
-Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. Underlined record links in replies and job reviews open in a new tab. For a proposed BuildTrack change, choose **Approve** or **Decline** on its review card. A same-address job rename and creation can share one card. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
+Open Agent on the right or choose **Open full workspace** in session settings. Both views use the same conversation. **Sending…** appears while BuildTrack submits your message, including any attachments. Underlined record links in replies and job reviews open in a new tab. For a proposed BuildTrack change, choose **Approve** or **Decline** on its review card. A same-address job rename and creation can share one card. Expand the step count to see tool activity. Open **Technical details** for code or review arguments. Use **Preview** on an attachment or download the original. See [Agent permissions and reviews](agents.md#using-agent-inside-buildtrack) for remembered approvals and how to clear them.
 
 ## Working with Agent in Settings
 
@@ -196,7 +196,7 @@ Expand **Advanced** for ZIP kits, version history and rollback.
 
 ## Previewing Letter PDFs
 
-Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. While **Updating PDF preview…** appears, you’re seeing the previous version. Wait for the update to finish before checking your edits. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
+Open **Document** on a proposal, change order, invoice, vendor bill or bid package. With the PDF service connected, BuildTrack waits for saved changes and shows the generated PDF one sheet at a time. When you reopen the same unchanged preview, BuildTrack can reuse the PDF in memory. While **Updating PDF preview…** appears, you’re seeing the previous version. Wait for the update to finish before checking your edits. Resizing scales each US Letter sheet (8.5 × 11 inches) without moving text or page breaks. Attached PDFs keep their own paper sizes. Opening a preview generates a stored PDF through the existing download service. It does not send the document or change its status.
 
 **Download PDF** reuses the current preview while its temporary link is valid. For multiple recipients choose **Preview and download for** to inspect each copy. Marking a packet sent saves each recipient’s PDF. **Copy for** selects the saved version to view or share. New PDF-backed review links keep their own copy, so later edits do not change what the customer sees.
 

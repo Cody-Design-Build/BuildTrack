@@ -14,7 +14,7 @@ import { Pencil, MessageSquare, ChevronDown, Folder, Plus, ArrowUp, Settings, Se
 import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { RenameSession, elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
 import { cloud } from '../cloud';
@@ -29,6 +29,7 @@ async function request(path: ContextAction | 'auth/login' | 'auth/logout' | 'api
     if (!account || path === 'auth/login') throw Error();
     const response = await hostedRequest(path, account.key, path === 'api' || path === 'api/context' ? undefined : body, workspace);
     if (path.startsWith('api') && response.headers.get('X-Employee') !== account.username) throw Error();
+    if (path === 'api') return response.text();
     return path === 'api/file' || (path === 'api/dropbox' && 'file' in body) ? response.blob() : response.json();
   }
   const response = await fetch('/__agent/' + path, {
@@ -36,6 +37,7 @@ async function request(path: ContextAction | 'auth/login' | 'auth/logout' | 'api
     body: JSON.stringify(body), signal: AbortSignal.timeout(100000),
   });
   if (!response.ok || (path.startsWith('api') && response.headers.get('X-Employee') !== account?.username)) throw Error();
+  if (path === 'api') return response.text();
   return path === 'api/file' || (path === 'api/dropbox' && 'file' in body) ? response.blob() : response.json();
 }
 
@@ -81,6 +83,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const [draftLinks, setLinks] = useState<string[]>([]);
   const files = uploads[selected ?? 'new'] ?? [];
   function attach(next: Upload[]) { setUploads(old => ({ ...old, [selected ?? 'new']: next })); }
+  const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
@@ -155,18 +158,28 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         return request('api', account);
       }
     }
+    let idleResponse: string | undefined;
     async function poll() {
       try {
-        const data = await readConversations();
+        const raw: string = await readConversations();
         if (stopped) return;
+        // Skip parsing and broadcasting identical idle conversations to the whole sidebar.
+        if (raw === idleResponse) {
+          timer = window.setTimeout(poll, 2500);
+          return;
+        }
+        const data = JSON.parse(raw);
         if (!data.workspaceId || (snapshot && snapshot.workspaceId !== data.workspaceId)) throw Error();
         failures = 0;
         setReconnecting(false);
         setSnapshot(data);
         setError(old => old.startsWith('Couldn’t load conversations') ? '' : old);
-        if (active) timer = window.setTimeout(poll, data.sessions.some((s: Session) => s.running) ? 450 : 2500);
+        const running = data.sessions.some((s: Session) => s.running);
+        idleResponse = running ? undefined : raw;
+        if (active) timer = window.setTimeout(poll, running ? 450 : 2500);
       } catch (e) {
         if (stopped) return;
+        idleResponse = undefined;
         // A truncated JSON response can recover on the next read. Bound retries for invalid data.
         const retryable = transient(e) ? active || failures < 2 : e instanceof SyntaxError && failures < 2;
         if (hostedAgent && retryable) {
@@ -196,6 +209,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   }, [active, account, revision]);
   async function send(page?:Evidence) {
     if (!account || !snapshot || reconnecting || busy || (!draft.trim() && !files.length) || current?.running) return;
+    setSending(true);
     setBusy(true);
     setError('');
     try {
@@ -216,7 +230,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       select(result.id);
     } catch (e) { setError(e instanceof WorkspaceError && e.status === 400 ?
       'Message rejected. Check file formats, PDF pages and linked records.' : 'Delivery uncertain. Check the conversation before retrying.'); }
-    finally { setBusy(false); refresh(n => n + 1); }
+    finally { setSending(false); setBusy(false); refresh(n => n + 1); }
   }
   async function stop() {
     if (!account || !snapshot || !current?.running || busy) return;
@@ -272,7 +286,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -503,6 +517,13 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
   const settingsOpen = view==='Session settings' && (compact || panel);
   const last = w.current?.messages.slice(-1)[0];
+  // Typing in the composer doesn't change the transcript.
+  const messages = useMemo(() => w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
+          {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
+          {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
+          {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
+          {m.files?.map(file =>
+          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
   const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected);
   const history = useRef<HTMLDivElement>(null);
@@ -633,16 +654,12 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       </div>}
       <div className="flex flex-1 flex-col gap-[var(--section-gap)]">
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
-        {w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
-          {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
-          {m.role==='assistant' ? <AgentReply text={m.text}/> : m.text}
-          {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
-          {m.files?.map(file =>
-          <ChatFile key={file.id} file={file} load={()=>w.context('api/file',{id:w.selected,file:file.id})} download={()=>void w.download(file)}/>)}</div>)}
+        {messages}
         {ready && w.current?.running && w.snapshot?.actions?.filter(a=>a.conversation===w.selected).map(action=>
           <ActionReview owner={account.key} key={action.id} action={action} request={w.tool}/>)}
         {hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && ready && showConnections &&
           <div data-agent-ui><Connections inline /></div>}
+        {w.sending && <p role="status">Sending…</p>}
         {w.current?.running && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><span className="size-2 rounded-full bg-primary motion-safe:animate-pulse"/>{reviewing?'Waiting for your review':currentStep?activityLabel(currentStep):'Working'} · {elapsed(w.current.started)} {hostedAgent && <button className="btn" disabled={w.busy} onClick={() => void w.stop()}>Stop</button>}</p>}
         {(w.error || w.current?.error) && <p role="alert">{w.error || w.current?.error}</p>}
       </div>

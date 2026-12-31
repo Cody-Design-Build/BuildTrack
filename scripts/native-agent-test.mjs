@@ -89,6 +89,7 @@ try {
     await box.press('Shift+Enter');
     assert.equal(await box.inputValue(),text+'\n');
     await box.press('Enter');
+    assert.equal(await page.getByText('Sending…', {exact:true}).count(), 1);
     await switchTo('Surface');
     release();
     await switchTo('Agent');
