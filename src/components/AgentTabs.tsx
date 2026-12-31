@@ -9,7 +9,6 @@ import {
   CalendarDays,
   Clock,
   Settings,
-  Settings2,
   ArrowUpRight,
   PanelsTopLeft,
 } from 'lucide-react';
@@ -182,9 +181,9 @@ export function AgentTabLabels({ workspace }: { workspace: Workspace }) {
   });
 }
 
-type LauncherProps = { workspace: Workspace; ask: () => void; settings: () => void };
+type LauncherProps = { workspace: Workspace; ask: () => void };
 
-function ViewMenu({ workspace, ask, settings, done }: LauncherProps & { done: () => void }) {
+function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }) {
   const items = useVisibleSidebarItems();
   const { items: surfaces } = useSurfaces();
   const button =
@@ -228,16 +227,6 @@ function ViewMenu({ workspace, ask, settings, done }: LauncherProps & { done: ()
       <button className={button} onClick={() => choose({ kind: 'files' })}>
         <Folder />
         Files
-      </button>
-      <button
-        className={button}
-        onClick={() => {
-          done();
-          settings();
-        }}
-      >
-        <Settings2 />
-        Session settings
       </button>
       {destination('/settings', 'Settings', Settings, 'settings')}
       {!!workspace.library.value.length && <h3 className={heading}>Saved views</h3>}

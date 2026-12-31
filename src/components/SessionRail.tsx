@@ -1,6 +1,7 @@
 import type { Recipe } from './AgentWorkflows';
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, CircleDashed, FolderTree, MessageSquare, Pencil, Pin, Plus, X, RotateCcw, Search } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { Ellipsis, Check, ChevronRight, CircleDashed, FolderTree, MessageSquare, Pencil, Pin, Plus, X, RotateCcw, Search } from 'lucide-react';
 import type { Receipt } from './AgentContext';
 
 export type Session = {
@@ -27,7 +28,30 @@ function recent(updated: number) {
   return new Date(updated).toLocaleDateString(undefined, {month:'short',day:'numeric'});
 }
 
-export function SessionRail({jobs, linkedNames, sessions, selected, select, busy, collapsed, save, allowRename = true, picker = false}: {
+export type SettingsSection = 'settings' | 'instructions' | 'links' | 'attachments';
+
+export function SessionMenu({session, busy, rename, save, open, rail=false}: {
+  session?:Session; busy:boolean; rename:()=>void; save:Save; open:(section:SettingsSection)=>void; rail?:boolean;
+}) {
+  return <DropdownMenu modal={false}>
+    <DropdownMenuTrigger disabled={busy} aria-label={rail?'Actions for '+session?.title:'Session actions'}
+      title="Session actions" className={'rounded-md hover:bg-muted focus-visible:opacity-100 '+(rail?'p-1 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100':'p-2')}>
+      <Ellipsis className="size-4"/>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" onCloseAutoFocus={e=>{if(document.querySelector('dialog[open]'))e.preventDefault();}}>
+      {session && <DropdownMenuItem onSelect={rename}>Rename session</DropdownMenuItem>}
+      <DropdownMenuItem onSelect={()=>open('instructions')}>Session instructions</DropdownMenuItem>
+      <DropdownMenuItem onSelect={()=>open('links')}>Linked records</DropdownMenuItem>
+      <DropdownMenuItem onSelect={()=>open('settings')}>Session settings</DropdownMenuItem>
+      {session && <DropdownMenuItem disabled={session.running} onSelect={()=>void save(session.id,{settled:!session.settled})}>
+        {session.settled?'Reopen':'Settle'} session
+      </DropdownMenuItem>}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+export function SessionRail({openSettings,jobs, linkedNames, sessions, selected, select, busy, collapsed, save, allowRename = true, picker = false}: {
+  openSettings?:(section:SettingsSection)=>void;
   jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
   busy: boolean; collapsed: boolean; save: Save; picker?: boolean; allowRename?: boolean;
 }) {
@@ -97,9 +121,11 @@ export function SessionRail({jobs, linkedNames, sessions, selected, select, busy
                   </small>
                 </>}
               </button>
-              {allowRename && !collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+              {openSettings && !collapsed && <SessionMenu rail session={s} busy={busy} save={save}
+                rename={()=>setEditing(s.id)} open={section=>{select(s.id);openSettings(section);}}/>}
+              {!openSettings && allowRename && !collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={'Rename '+s.title} title="Rename session" disabled={busy} onClick={()=>setEditing(s.id)}><Pencil className="size-4"/></button>}
-              {!collapsed && !s.running && <button type="button"
+              {!openSettings && !collapsed && !s.running && <button type="button"
                 className={'shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground '+(picker?'px-2 py-2 text-xs font-medium':'p-1 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100')}
                 aria-label={actionLabel+' '+s.title} title={actionLabel} disabled={busy}
                 onClick={()=>void save(s.id,{settled:!s.settled})}>{picker?actionLabel:<Action className="size-4"/>}</button>}

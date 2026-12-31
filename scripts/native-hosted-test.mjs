@@ -299,6 +299,10 @@ try {
   assert.equal(await button('BuildTrack Operations').count(),0);
   assert.equal(await page.getByText('Example starter',{exact:false}).count(),0);
   await button('Close').click();
+  const mode=page.getByLabel('Permissions',{exact:true});
+  await mode.selectOption('read-only');
+  assert.equal(await mode.inputValue(),'read-only');
+  await mode.selectOption('automatic');
   await button('Show sidebar').click();
   await button('Terminal and private files').click();
   await button('Scripts').waitFor();

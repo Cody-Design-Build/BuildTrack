@@ -1,3 +1,4 @@
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
 import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
@@ -12,13 +13,13 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
-import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, Settings2, PanelRight, Maximize2, Minimize2 } from 'lucide-react';
+import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, PanelRight, Maximize2, Minimize2 } from 'lucide-react';
 import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { RenameSession, elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
+import { SessionMenu, type SettingsSection, RenameSession, elapsed, SessionRail, SessionSettings, type Session } from './SessionRail';
 import { cloud, currentCompany } from '../cloud';
 import { hostedAgent, hostedRequest, WorkspaceError } from '../nativeWorkspace';
 
@@ -54,15 +55,10 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(false);
-  const [views,setViews]=useState(false);
-  function show(open:boolean) {
-    setPanel(open);
-    if(open) setViews(false);
-  }
-  function showViews(open:boolean) {
-    setViews(open);
-    if(open) setPanel(false);
-  }
+  const [views,showViews]=useState(false);
+  const [section,setSection]=useState<SettingsSection>('settings');
+  function openSettings(target:SettingsSection) { setSection(target); setPanel(true); }
+  function show(open:boolean) { if(open) openSettings('settings'); else setPanel(false); }
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -291,7 +287,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -449,7 +445,7 @@ function SessionPicker({onOpen}:{onOpen?:()=>void}) {
       </PopoverAnchor>
       <PopoverContent data-agent-ui aria-label="Switch sessions" align="start" side="bottom" sideOffset={0} collisionPadding={0}
         style={onOpen ? undefined : {width:"min(22rem, 94vw)"}} className="flex h-[min(22rem,55dvh)] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] flex-col rounded-t-none border-t-0 p-2">
-        <SessionRail {...w} picker allowRename={!onOpen} collapsed={false} select={id=>{
+        <SessionRail {...w} openSettings={undefined} picker allowRename={!onOpen} collapsed={false} select={id=>{
           w.select(id);
           setSwitching(false);
         }}/>
@@ -473,18 +469,16 @@ export function AgentTitle({collapsed}:{collapsed:boolean}) {
       {session.settled && <small className="text-muted-foreground">Settled</small>}
       <Pencil className="size-4 shrink-0 text-muted-foreground"/>
     </button> : <span className="truncate px-2 text-sm">New session</span>}
+    <SessionMenu session={session} busy={w.busy} save={w.save} open={w.openSettings} rename={()=>setEditing(session?.id)}/>
   </div>;
 }
 
 export function AgentToolbar() {
   const {account} = useContext(Identity)!;
-  const {ready, panel, show, views, showViews} = useContext(Workspace)!;
+  const w = useContext(Workspace)!;
+  const {ready, views, showViews}=w;
   if (!account || !ready) return null;
-  return <><button aria-label="Toggle session settings" aria-controls="session-sidebar" aria-expanded={panel}
-      title="Session settings" onClick={()=>show(!panel)}
-      className="inline-flex size-9 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary">
-      <Settings2 className="size-[18px]"/>
-    </button>
+  return <>
     <button aria-label="Open views" hidden={views} title="Open views" aria-controls="agent-views"
       className="rounded-md p-2 hover:bg-muted" onClick={()=>showViews(true)}><PanelRight className="size-[18px]"/></button></>;
 }
@@ -579,19 +573,39 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const attachmentSection=useRef<HTMLFieldSetElement>(null);
   function revealAttachments() {
     setView('Session settings');
-    if (!compact) show(true);
+    if (!compact) w.openSettings('attachments');
     requestAnimationFrame(()=>attachmentSection.current?.scrollIntoView({block:'nearest'}));
   }
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [chips,setChips]=useState<HTMLDivElement|null>(null);
+  useLayoutEffect(()=>{
+    const node=dialog.current;
+    if(!node) return;
+    if(!panel){node.close();return;}
+    if(!node.open) node.showModal();
+    const selector = {
+      links: '[data-links] button',
+      instructions: 'textarea[name=instructions]',
+      attachments: '[data-attachments]',
+      settings: 'button',
+    }[w.section];
+    const target=node.querySelector<HTMLElement>(selector);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'center'});
+    if(w.section==='settings')node.scrollTop=0;
+  },[full,ready,panel,w.section,w.selected]);
+  const permissionSelector = hostedAgent && <select aria-label="Permissions" title="Permission mode for this workspace in this browser"
+    className={full ? "max-w-full rounded-md bg-transparent px-1 py-2 text-xs hover:bg-muted" : "mt-1 block w-full rounded-md border bg-background p-2"}
+    disabled={w.busy || w.current?.running} value={w.permission} onChange={e=>w.changePermission(e.target.value)}>
+    <option value="automatic">Automatic</option><option value="ask">Ask first</option><option value="read-only">Read only</option>
+  </select>;
   const settings = <div className="divide-y text-sm">
     <div className="space-y-3 py-3">
       {compact && (pathname === '/settings'
         ? <button className="block underline" onClick={expandSettings}>Open full workspace</button>
         : <Link className="block underline" to="/agent">Open full workspace</Link>)}
-      {hostedAgent && <label className="block font-medium">Permissions
-        <select aria-label="Permissions" className="mt-1 block w-full rounded-md border bg-background p-2" disabled={w.busy || w.current?.running}
-          value={w.permission} onChange={e=>w.changePermission(e.target.value)}>
-          <option value="automatic">Automatic</option><option value="ask">Ask first</option><option value="read-only">Read only</option>
-        </select>
+      {hostedAgent && !full && <label className="block font-medium">Permissions
+        {permissionSelector}
       </label>}
       {hostedAgent && <p className="text-xs text-muted-foreground">{w.permission==='automatic'
         ? 'Routine edits, including draft prices and quantities, save immediately. Sensitive actions still require approval.'
@@ -607,19 +621,19 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           <option value="">{w.snapshot.skillDiscovery?'Choose automatically':'No skill'}</option>
           {w.snapshot.skills.map(skill=><option key={skill.id} value={skill.id}>{skill.title}</option>)}
         </select>}
-        {ready && hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && <button type="button" className="btn" onClick={()=>{setConnections({message:last,open:!showConnections});if(compact)setView('Files');}}>{showConnections ? 'Hide connections' : 'My connections'}</button>}
+        {ready && hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && <button type="button" className="btn" onClick={()=>{setConnections({message:last,open:!showConnections});if(compact)setView('Files');else if(full) show(false);}}>{showConnections ? 'Hide connections' : 'My connections'}</button>}
     </div>
       <SessionSettings key={w.selected ?? 'new'} session={w.current} draft={w.instructions} change={w.setInstructions} save={w.save}/>
-    <fieldset disabled={w.busy} className="min-w-0 space-y-3 py-4">
+    <fieldset data-links disabled={w.busy} className="min-w-0 space-y-3 py-4">
       <h3 className="font-semibold">Linked records</h3>
       <p className="text-xs text-muted-foreground">Link up to 20 records for this session. Changes apply immediately.</p>
-          <JobContext reportJobs={w.reportJobs} key={(w.selected ?? 'new') + '-' + w.revision} id={w.selected} draftLinks={w.draftLinks} change={w.setLinks}
+          <JobContext expandLinks={full && panel && w.section==='links'} chips={full && !panel?chips:null} busy={w.busy} showLinks={full?()=>w.openSettings('links'):undefined} reportJobs={w.reportJobs} key={(w.selected ?? 'new') + '-' + w.revision} id={w.selected} draftLinks={w.draftLinks} change={w.setLinks}
             load={() => w.context('api/context')}
             save={links => w.context('api/update', {id: w.selected, links})}
             brief={async id => (await w.context('api/brief', {id})).text}
             insert={text => w.edit([w.draft, text].filter(Boolean).join('\n\n'))}/>
     </fieldset>
-    <fieldset ref={attachmentSection} disabled={w.busy} className="min-w-0 space-y-3 py-4">
+    <fieldset data-attachments tabIndex={-1} ref={attachmentSection} disabled={w.busy} className="min-w-0 space-y-3 py-4">
       <h3 className="flex items-center justify-between font-semibold">Attachments <span className="text-xs font-normal text-muted-foreground">{w.files.length} / 3</span></h3>
       <p className="text-xs text-muted-foreground">Sent with your next message. Choose images or PDFs, up to 12 MiB total.</p>
       <Attachments reveal={revealAttachments} inputRef={fileInput} key={'files-' + w.selected} files={w.files} change={w.attach}/>
@@ -673,6 +687,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       <div className={compact ? 'relative mx-3 mb-3 shrink-0' : 'relative mx-auto w-full max-w-3xl shrink-0 px-3 pb-[var(--pad-card)]'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
         {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
+      {full && <div ref={setChips}/>}
       <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
         e.preventDefault();
         if (!canSend) return;
@@ -692,14 +707,22 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
             e.preventDefault();
             if(canSend && !e.repeat) e.currentTarget.form?.requestSubmit();
           }}/>
-        {ready && <button type="button" aria-label="Add attachment" title="Add attachment" disabled={w.busy}
+        {full && ready && <DropdownMenu modal={false}>
+          <DropdownMenuTrigger aria-label="Add to message" title="Add to message" disabled={w.busy} className="rounded-md p-2 hover:bg-muted"><Plus className="size-4"/></DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top">
+            <DropdownMenuItem onSelect={()=>fileInput.current?.click()}>Attach files</DropdownMenuItem>
+            <DropdownMenuItem onSelect={()=>w.openSettings('links')}>Link records</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
+        {!full && ready && <button type="button" aria-label="Add attachment"  title="Add attachment" disabled={w.busy}
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md hover:bg-muted" onClick={()=>fileInput.current?.click()}><Plus className="size-4"/></button>}
-        {ready && <button type="button" title="Session settings" aria-label="Open session settings"
+        {!full && ready && <button type="button" title="Session settings" aria-label="Open session settings"
           aria-controls={compact ? "page-session-settings" : "session-sidebar"} aria-expanded={settingsOpen}
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(!settingsOpen);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentTerminal key={account.key + ':' + w.snapshot.workspaceId} request={w.tool}/>}
         {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} busy={w.busy} skills={w.snapshot.skills} start={w.start}/>}
+        {full && ready && permissionSelector}
         {!!w.files.length && <button type="button" className="text-xs text-muted-foreground underline" onClick={revealAttachments}>{w.files.length} file{w.files.length===1?'':'s'} attached</button>}
         <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-[var(--control-h-sm)] place-items-center rounded-md bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
       </form>
@@ -725,7 +748,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       if(current.selected!==w.selected || current.busy) throw Error();
       current.attach(appendFiles(current.files,[file]));
       setView('Session settings');
-      show(true);
+      w.openSettings('attachments');
     }}/>
   </>;
   const filesTab = tabs.tabs.find(t=>t.content.kind==='files');
@@ -744,14 +767,14 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       }} aria-label="Agent views" className="h-full min-w-0 shrink justify-start overflow-x-auto overflow-y-hidden rounded-none p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <AgentTabLabels workspace={tabs}/>
       </TabsList>
-      <OpenAgentTab workspace={tabs} settings={()=>show(true)} ask={askForView}/>
+      <OpenAgentTab workspace={tabs} ask={askForView}/>
       <button className="ml-auto hidden rounded-md p-2 hover:bg-muted lg:block" aria-label={wide?'Restore split':'Expand views'}
         title={wide?'Restore split':'Expand views'} onClick={()=>setExpanded(!expanded)}>{wide?<Minimize2 className="size-4"/>:<Maximize2 className="size-4"/>}</button>
       <button className="rounded-md bg-muted p-2" aria-label="Hide views" title="Hide views" onClick={()=>{setExpanded(false);w.showViews(false);}}><PanelRight className="size-[18px]"/></button>
     </div>
     {tabs.failed && <p role="alert">Browser storage unavailable. Changes may not persist.</p>}
     <div className="flex min-h-0 flex-1 overflow-auto">
-      {w.views && !tabs.selected && <OpenAgentTab inline workspace={tabs} settings={()=>show(true)} ask={askForView}/>}
+      {w.views && !tabs.selected && <OpenAgentTab inline workspace={tabs} ask={askForView}/>}
       {tabs.selected && tabs.selected.kind!=='files' && <div className="min-w-0 flex-1 overflow-auto p-3"><AgentTabBody workspace={tabs}/></div>}
       {filesTab && <TabsContent forceMount value={filesTab.id} className="min-w-0 space-y-3 overflow-auto p-3 data-[state=inactive]:hidden">
 
@@ -765,19 +788,27 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   {chat}
   </div>
   {workspace}
-  {!compact && ready && <RightSidebar workspace={full} fullHeight id="session-sidebar" hidden={!panel} label="Session settings">
+  {full && ready && <dialog ref={dialog} id="session-sidebar" aria-labelledby="session-heading" onCancel={()=>show(false)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();show(false);}}}
+    className="m-auto max-h-[85dvh] w-[min(34rem,94vw)] overflow-auto rounded-xl border bg-background px-5 pb-5 text-foreground shadow-xl backdrop:bg-black/40">
+    <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-background py-3">
+      <h2 id="session-heading" className="min-w-0 truncate font-semibold">Session settings · {w.current?.title || 'New session'}</h2>
+      <button className="btn shrink-0" onClick={()=>show(false)}>Close settings</button>
+    </div>
+    {sessionSettings}
+  </dialog>}
+  {settingsWorkspace && ready && <RightSidebar fullHeight id="session-sidebar" hidden={!panel} label="Session settings">
     <div className="flex items-center justify-between">
       <h2 className="font-semibold">Session settings</h2>
       <button className="btn" onClick={()=>show(false)}>Close settings</button>
     </div>
-    {settingsWorkspace ? <Tabs value={view} onValueChange={setView}>
+    <Tabs value={view} onValueChange={setView}>
       <TabsList aria-label="Sidebar view" className="w-full">
         <TabsTrigger value="Files">Files</TabsTrigger>
         <TabsTrigger value="Session settings">Context</TabsTrigger>
       </TabsList>
       <TabsContent forceMount value="Session settings" className="data-[state=inactive]:hidden">{sessionSettings}</TabsContent>
       <TabsContent value="Files">{fileBrowser}</TabsContent>
-    </Tabs> : sessionSettings}
+    </Tabs>
   </RightSidebar>}
   </div>;
 }
