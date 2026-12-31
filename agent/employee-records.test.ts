@@ -27,6 +27,13 @@ test("only allowed read calls and job-scoped fields reach a session", async (t) 
     ],
     budgets: [
       {
+        id: "paint",
+        jobId: "a",
+        kind: "Proposal",
+        number: "1-2",
+        title: "Paint",
+      },
+      {
         id: "one",
         jobId: "a",
         title: "Doors",
@@ -39,6 +46,7 @@ test("only allowed read calls and job-scoped fields reach a session", async (t) 
   };
   t.mock.method(Client.prototype, "connect", async () => {});
   t.mock.method(Client.prototype, "close", async () => {});
+  let briefId = "a";
   const calls: string[] = [];
   t.mock.method(
     Client.prototype,
@@ -59,6 +67,22 @@ test("only allowed read calls and job-scoped fields reach a session", async (t) 
             records: { budgets: 1 },
           },
         };
+      if (name === "brief") {
+        assert.deepEqual(args, {
+          about: { collection: "jobs", id: "a" },
+          contextOnly: true,
+        });
+        return {
+          structuredContent: {
+            record: { collection: "jobs", id: briefId },
+            context: {
+              summary: "Hall only",
+              notes: [{ body: "Reduce paint scope" }],
+            },
+            money: "sensitive",
+          },
+        };
+      }
       if (name === "job_budgets")
         return { structuredContent: { budgets: [{ title: "Doors" }] } };
       assert.equal(name, "list_records");
@@ -87,16 +111,25 @@ test("only allowed read calls and job-scoped fields reach a session", async (t) 
   assert.deepEqual(data.records.find((r) => r.kind === "change")?.related, [
     job.id,
   ]);
+  assert.deepEqual(data.records.find((r) => r.kind === "proposal")?.related, [
+    job.id,
+  ]);
   const facts = await c.job(job.id);
   assert.deepEqual(facts.contacts, [
     { role: "Customer", name: "Example customer" },
     { role: "Decision Maker", name: "Jane Doe" },
   ]);
+  assert.deepEqual(facts.context, {
+    summary: "Hall only",
+    notes: [{ body: "Reduce paint scope" }],
+  });
+  briefId = "b";
+  assert.equal((await c.job(job.id)).context, null);
   assert.doesNotMatch(JSON.stringify(facts), /sensitive|unrelated/);
   await assert.rejects(c.job(recordKey("other", "jobs", "a")));
   assert.ok(
     calls.every((n) =>
-      ["company_overview", "job_budgets", "list_records"].includes(n),
+      ["company_overview", "job_budgets", "brief", "list_records"].includes(n),
     ),
   );
 });

@@ -115,6 +115,7 @@ function launch(
     permission: import("./connections.ts").Permission,
     delegatedSession?: string,
   ) => Promise<string>,
+  memory?: (id: string) => string,
 ) {
   const home = join(root, "employees", id);
   for (const dir of [
@@ -221,6 +222,12 @@ function launch(
       return;
     }
     try {
+      if (path === "memory") {
+        const turn = turns.get(grant);
+        if (!turn || turn.delegatedSession) throw Error();
+        res.end(memory?.(id) ?? "");
+        return;
+      }
       if (path === "render") {
         const upload = grants.get(grant)?.upload;
         if (!upload || !/^[012]$/.test(record)) throw Error();
@@ -400,6 +407,7 @@ export function workers(
     permission: import("./connections.ts").Permission,
     delegatedSession?: string,
   ) => Promise<string>,
+  memory?: (id: string) => string,
 ) {
   const pool = new Map<string, ReturnType<typeof launch>>();
   const timer = setInterval(() => {
@@ -424,6 +432,7 @@ export function workers(
           () => verifySkills(id),
           source ? () => source(id) : () => initial!,
           connected,
+          memory,
         );
         pool.set(id, worker);
       }
