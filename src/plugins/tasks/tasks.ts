@@ -24,6 +24,7 @@ export function canChangeTaskPrivacy(
 
 /** A new task (`task` left out) or `task` with these changes, tidied. */
 export function buildTask(f: TaskFields, task?: Task): Task {
+  const description = (f.description ?? task?.description)?.trim();
   const projectId = (f.projectId ?? task?.projectId ?? '').trim();
   const createdBy = task?.createdBy?.trim() || f.createdBy?.trim() || '';
   const privateFor = ('privateFor' in f ? f.privateFor ?? '' : task?.privateFor ?? '').trim();
@@ -31,6 +32,7 @@ export function buildTask(f: TaskFields, task?: Task): Task {
   return {
     id: task?.id ?? uid('t'),
     name: f.name.trim(),
+    ...(description ? { description } : {}),
     partyId: f.partyId ?? task?.partyId ?? '',
     jobId: f.jobId ?? task?.jobId ?? '',
     ...(projectId ? { projectId } : {}),

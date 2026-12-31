@@ -21,7 +21,7 @@ import { useSlot } from '../registry';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { projectStatusColor } from './ProjectForm';
-import { PrivateTaskLock, TaskForm } from './TaskForm';
+import { PrivateTaskLock, TaskForm, TaskLabel } from './TaskForm';
 import {
   buildProject,
   deleteProject,
@@ -301,7 +301,7 @@ function ProjectDetail({ project }: { project: Project }) {
                     onClick={() => setEditingTask(t)}
                   >
                     {t.privateFor && <span className="mt-0.5 shrink-0"><PrivateTaskLock /></span>}
-                    <span className="whitespace-normal break-words">{t.name}</span>
+                    <TaskLabel task={t} />
                   </button>
                   {t.type && <span className="hidden text-xs text-muted-foreground sm:inline">{t.type}</span>}
                   {t.due && <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{fmtDate(t.due)}</span>}

@@ -458,6 +458,7 @@ const seedDb = () => seed() as TasksDb;
 
   const privRes = await call(userA, 'create_task', {
     name: 'Secret Bonus Review XYZ987',
+    description: '  First line\nPrivateDetail874  ',
     projectId: projRes.data.id,
     assigneeIds: ['u2'],
     private: true,
@@ -515,6 +516,15 @@ const seedDb = () => seed() as TasksDb;
   const compA = await call(userA, 'complete_task', { taskId: privId, done: true });
   check('MCP User A can update and complete own private task while keeping it private',
     !updA.error && updA.data?.privateFor === 'u1' && !compA.error && compA.data?.done === true);
+
+  check('Multiline task descriptions survive unrelated updates', updA.data?.description === 'First line\nPrivateDetail874');
+  const hidden = await call(userB, 'search_records', { text: 'PrivateDetail874' });
+  check('Private descriptions stay out of team search and project overview',
+    hidden.data.results.length === 0 && !JSON.stringify(projOverB).includes('PrivateDetail874'));
+  const revised = await call(userA, 'update_task', { taskId: privId, description: 'Updated details' });
+  check('Edit a description without renaming the task', revised.data?.description === 'Updated details' && revised.data?.name === updA.data.name);
+  const cleared = await call(userA, 'update_task', { taskId: privId, description: '' });
+  check('Clear a description', !cleared.error && !('description' in cleared.data));
 
   const shareA = await call(userA, 'update_task', { taskId: privId, private: false, assigneeIds: ['u1', 'u2'] });
   const getBAfterShare = await call(userB, 'get_record', { collection: 'tasks', id: privId });

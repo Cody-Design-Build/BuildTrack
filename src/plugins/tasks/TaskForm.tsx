@@ -13,6 +13,19 @@ import { ProjectPicker } from './ProjectPicker';
 import { buildTask, canChangeTaskPrivacy, deleteTask, putTask, visibleTasks, whyNotTask } from './tasks';
 import type { Task, TasksDb } from './types';
 
+export function TaskLabel({ task }: { task: Task }) {
+  return (
+    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+      <span>{task.name}</span>
+      {task.description && (
+        <span className="mt-1 line-clamp-2 text-xs font-normal text-muted-foreground">
+          {task.description}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function PrivateTaskLock() {
   return (
     <span className="inline-flex shrink-0" title="Private — only visible to you">
@@ -47,6 +60,7 @@ export function TaskForm({
   const me = meOf(db);
   const initialProjectId = task?.projectId ?? presetProjectId ?? '';
   const initialProject = initialProjectId ? db.projects.find((p) => p.id === initialProjectId) : undefined;
+  const [description, setDescription] = useState(task?.description ?? '');
   const [name, setName] = useState(task?.name ?? presetName ?? '');
   const [partyId, setPartyId] = useState(task?.partyId ?? presetPartyId ?? '');
   const [projectId, setProjectId] = useState(initialProjectId);
@@ -83,6 +97,7 @@ export function TaskForm({
     const next = buildTask(
       {
         name,
+        description,
         partyId,
         jobId,
         projectId,
@@ -119,6 +134,14 @@ export function TaskForm({
             }
           }}
           autoFocus
+        />
+      </Field>
+      <Field label="Description">
+        <textarea
+          rows={description.length > 300 ? 9 : 3}
+          placeholder="Optional details, steps, or links"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
         />
       </Field>
       <div className="field">

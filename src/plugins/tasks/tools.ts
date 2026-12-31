@@ -197,6 +197,7 @@ export default {
       description: 'Adds a to-do for the team (or a private task visible only to you when private is true), optionally in a project (inheriting the project\'s jobId), on a job, about a person or account, with a due date, a type, and assignees (team member ids from collection "team").',
       input: z.object({
         name: z.string().min(1),
+        description: z.string().optional().describe('Optional multiline task details'),
         projectId: z.string().optional().describe('Project id; when set, jobId is inherited from the project'),
         jobId: z.string().optional(),
         partyId: z.string().optional().describe('Person or account it is about'),
@@ -222,6 +223,7 @@ export default {
         }
         const task = buildTask({
           name: a.name,
+          description: a.description,
           projectId: a.projectId,
           partyId: a.partyId,
           jobId: a.jobId,
@@ -253,6 +255,7 @@ export default {
       input: z.object({
         taskId: z.string(),
         name: z.string().optional(),
+        description: z.string().optional().describe('Replace task details, empty string to clear. Omit to preserve.'),
         projectId: z.string().optional().describe('Project id, or empty string "" to detach from a project'),
         jobId: z.string().optional().describe('Job id, or empty string "" to clear (synced from project when projectId is set)'),
         partyId: z.string().optional().describe('Person or account id, or empty string "" to clear'),
@@ -282,6 +285,7 @@ export default {
         const nextTask = buildTask(
           {
             name: patch.name ?? existing.name,
+            description: patch.description,
             ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
             ...(patch.jobId !== undefined ? { jobId: patch.jobId } : {}),
             ...(patch.partyId !== undefined ? { partyId: patch.partyId } : {}),
