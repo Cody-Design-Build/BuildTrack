@@ -517,10 +517,12 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   check(log.some((t) => t.includes('by Dana Cole')), 'activity says the change was made by the signed-in person');
 
   const countBefore = st.db.budgets.length;
+  const notesBefore = st.db.notes.length;
   const missing = await call(c, 'clone_budget', { budgetId });
   const second = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal' });
   const change = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Change Order' });
-  check([missing, second, change].every(r => r.error?.includes('internalReason')) && st.db.budgets.length === countBefore, 'ask why before copying, creating another proposal or starting a change order');
+  check([missing, second, change].every(r => r.data?.status === "Draft") && st.db.notes.length === notesBefore, "drafts need no explanation and invent no context");
+  for (const draft of [missing, second, change]) await call(c, "delete_draft_budget", { budgetId: draft.data.id, jobId: newJob.data.id, confirmed: true });
   const internalReason = 'Customer asked to remove painting to stay within budget.';
   const outsider = st.db.budgets.find(b => b.jobId !== newJob.data.id)!;
   const wrongPrior = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal', previousBudgetId: outsider.id, internalReason });
@@ -646,7 +648,7 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const entry = approved.find((h) => h.collection === 'activity')?.after as Activity | undefined;
   check(entry && approved.every((h) => h.description === `${entry.doc}: ${entry.text}`), `approve_budget is described by its activity entry ("${approved[0]?.description}")`);
   check(isDeepStrictEqual([...new Set(made.filter(h => h.context?.tool === 'create_job').map(h => h.description))].sort(), ['Created job Maple Site', 'Created job Oak Site', 'Created job Pine Street ADU']), 'create_job is described by the generic words, with the job\'s name');
-  check(new Set(made.filter((h) => h.context?.tool === 'create_budget').map((h) => h.change_id)).size === 1, 'one tool call is one change id');
+  check(new Set(made.filter((h) => h.context?.tool === 'create_budget').map((h) => h.change_id)).size === 3, 'three successful create_budget calls produce exactly three change IDs');
   check(made.find((h) => h.context?.tool === 'set_budget_status')?.context?.confirmed === 'agent', 'a change confirmed with confirmed: true says so');
   check(made.find((h) => h.context?.tool === 'set_invoice_status' && h.context.confirmed === 'form'), 'a change confirmed in a form says so');
   check(made.find((h) => h.context?.tool === 'create_bill')?.context?.confirmed === undefined, 'a change nobody was asked about has no confirmation');

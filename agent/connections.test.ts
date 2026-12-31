@@ -185,8 +185,8 @@ test("writes require review and a fresh credential before dispatch", async (t) =
       false,
       "automatic",
     );
-    assert.match(result, /declined/);
-    assert.deepEqual(writes, []);
+    assert.equal(JSON.parse(result).reviewCard, "not_required");
+    assert.deepEqual(writes.splice(0), [fields]);
   }
   await assert.rejects(run(true, '{"confirmed":true}'));
   assert.match(await run(false), /declined/);

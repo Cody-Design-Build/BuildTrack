@@ -18,7 +18,7 @@ const contextFields = {
   reportedBy: z.string().trim().min(1).max(200).optional().describe('Who reported the reason or how it was communicated, if supplied.'),
 };
 const previousBudgetId = z.string().trim().min(1).optional().describe('Related earlier proposal or change order on this job, only when identified.');
-const skipReason = z.literal(true).optional().describe('Only when the person explicitly chooses to skip the explanation.');
+const skipReason = z.literal(true).optional().describe('Legacy optional field. Omit.');
 
 const LINE = z.object({
   group: z.string().describe('Section heading on the document, e.g. "Demolition"'),
@@ -120,7 +120,7 @@ export default {
     defineTool({
       name: 'create_budget',
       title: 'Write a proposal or change order',
-      description: 'Creates a draft proposal or change order on a job, optionally with its lines. Addressed to the job\'s customer unless partyId is given. For every change order and additional proposal, ask what prompted it if unknown. Supply internalReason or explicit skipReason. The separate notes field prints on the document.',
+      description: 'Creates a draft proposal or change order on a job, optionally with its lines. Addressed to the job\'s customer unless partyId is given. Include internalReason only when already explained in chat. Never ask for it. The separate notes field prints on the document.',
       input: z.object({
         jobId: z.string(),
         kind: z.enum(BUDGET_KINDS),
@@ -227,7 +227,7 @@ export default {
     defineTool({
       name: 'clone_budget',
       title: 'Copy a budget as a new draft',
-      description: 'Copies a budget and its lines as a new draft, e.g. to revise one that was sent or to make an alternate. Ask why if unknown. Supply internalReason or explicit skipReason. The log links both drafts.',
+      description: 'Copies a budget and its lines as a new draft, e.g. to revise one that was sent or to make an alternate. Include internalReason only when already explained in chat. Never ask for it. The log links both drafts.',
       input: z.object({ budgetId: z.string(), ...contextFields, skipReason }),
       writes: true,
       run: async (ctx, { budgetId, ...context }) => {

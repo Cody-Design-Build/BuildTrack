@@ -12,15 +12,13 @@ Start with who needs the information and when they will need it again.
 | Who follows up and when? | Assign a task. A note alone creates no reminder. |
 | How should Agent help me? | Use chat instructions for one conversation, Personal memory for recurring preferences and a skill for a reusable procedure. |
 
-## Capture a revision at the point of work
+## How revisions get context
 
-A customer calls after viewing a proposal. Open the original and clone it. In the reason field enter “Customer said painting was over budget and requested a version without painting.” Add the caller and channel as the source. Create the draft, remove painting and check the customer preview. Saving the reason does **not** change line items.
+Clone a proposal or create a change order as usual. BuildTrack keeps the document history without asking for an explanation. A copy links back to its original. You can always add a note under **Details → Log**.
 
-Look in the new draft's **Details → Log**. The same internal entry links the original and the new draft, with the job and applicable party included automatically. When creating another proposal from scratch, select the earlier document if related. A second proposal could be an independent option.
+In chat, try “The customer said painting was over budget. Copy the proposal and remove painting.” Agent can save a short summary of the customer request with the draft. The internal note links the copy, original and job and can also appear on the related party. It stays off the customer document. In Automatic mode these draft actions need no extra context approval.
 
-For a change order, explain what triggered the work, for example “Owner requested two extra outlets at the site walk.” Link the earlier document when relevant. Record approval separately. For an existing draft, add a Log entry when the request arrives, even if the price is still unknown.
-
-If the reason is missing, Agent should ask “What prompted this change, and who requested it?” It cannot know about a private phone call. Choose **Create without a note** if appropriate. This leaves no invented history. First proposals, routine line edits and specialized contract preparation from a sent proposal have no mandatory prompt. Existing records are not backfilled. About remains a separate summary that someone must deliberately update.
+“Copy this proposal” is enough on its own. Agent should proceed quietly without guessing why. It does not archive whole conversations, monitor email or Slack, or treat a revision as evidence of customer approval.
 
 ## Catch up in Agent
 

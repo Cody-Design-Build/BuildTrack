@@ -26,7 +26,7 @@ import { BUDGET_STATUSES, COST_TYPES, DEFAULT_DISPLAY, type Budget, type BudgetD
 import { BUDGET_STATUS_COLOR, NEXT_STATUSES, budgetDisplayName, budgetLabel, deleteBudget, editBudget, isEditable, setBudgetStatus, whyNotBudgetStatus } from '../../core/money-in/budgets';
 import { moneyRule } from '../../core/money-in/rules';
 import { scheduleProblem } from '../../core/money-in/schedule';
-import { NewBudgetDialog } from './Budgets';
+import { useCloneBudget } from './Budgets';
 import { PaymentScheduleCard } from './PaymentSchedule';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
 import { FONTS, SCREEN } from '../../components/DocumentFrame';
@@ -111,7 +111,7 @@ export default function BudgetDetail() {
   const { db, update } = useStore();
   const L = useLookups();
   const nav = useNavigate();
-  const [copyId, setCopyId] = useState<string>();
+  const clone = useCloneBudget();
   const [newGroup, setNewGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
   // Lines or Document is remembered between budgets; Signed copy is a one-off visit
@@ -194,7 +194,7 @@ export default function BudgetDetail() {
         </>
       }
       more={<>
-          <button type="button" className="btn" onClick={() => setCopyId(budget.id)}><Copy size={14} /> Clone</button>
+          <button type="button" className="btn" onClick={() => clone(budget.id)}><Copy size={14} /> Clone</button>
             <button
               type="button"
               className="btn"
@@ -242,12 +242,11 @@ export default function BudgetDetail() {
       onView={setView}
       document={budgetDocument(db, budget)}
       documentOptions={
-        <BudgetDisplayOptions budget={budget} clone={() => setCopyId(budget.id)}
+        <BudgetDisplayOptions budget={budget} clone={() => clone(budget.id)}
           change={patch => edit(current => ({ budget: { display: { ...(current.display ?? DEFAULT_DISPLAY), ...patch } } }))} />
       }
       dialogs={
         <>
-          {copyId === budget.id && <NewBudgetDialog copy={budget} kind={budget.kind} onClose={() => setCopyId(undefined)} />}
           {approving && <ApproveDialog budget={budget} onClose={() => setApproving(false)} />}
           {sharing && (shareable || budget.status === 'Draft') && (
             <ShareLinkDialog

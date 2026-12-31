@@ -31,6 +31,7 @@ const routine = new Set([
   "update_budget",
   "add_budget_lines",
   "create_budget",
+  "clone_budget",
   "set_payment_schedule",
   "update_invoice",
   "set_invoice_progress",
@@ -322,9 +323,6 @@ export async function workspaceAction(
       !(
         permission === "automatic" &&
         source === "buildtrack" &&
-        // Confirm recording or deliberately skipping a reason even on routine edits.
-        !Object.hasOwn(args, "internalReason") &&
-        args.skipReason !== true &&
         (routine.has(t.name) ||
           (t.name === "update_job" &&
             (tool === "list" ||
