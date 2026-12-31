@@ -5,7 +5,7 @@ import { hostedAgent, openAgentSettings, type ToolRequest } from '../nativeWorks
 import { SkillAdmin } from '../components/SkillAdmin';
 import { SettingsCard } from './SettingsCard';
 
-type Personal = { id: string; markdown: string; proposal?: string; enabled: boolean; revision: number };
+type Personal = { id: string; markdown: string; proposal?: string; workflow?: boolean; enabled: boolean; revision: number };
 type Company = {
   id: string;
   title: string;
@@ -216,6 +216,22 @@ export function SkillSettings() {
                     />
                   </label>
                   <label>
+                    Skill type
+                    <select
+                      className="block w-full rounded border bg-background p-2"
+                      value={draft.workflow ? 'workflow' : 'knowledge'}
+                      onChange={(e) => setDraft({ ...draft, workflow: e.target.value === 'workflow' })}
+                    >
+                      <option value="knowledge">Knowledge</option>
+                      <option value="workflow">Workflow</option>
+                    </select>
+                  </label>
+                  {draft.workflow && (
+                    <p className="text-sm text-muted-foreground">
+                      Enable this skill to start it from Workflows in Agent chat. Only you can see it.
+                    </p>
+                  )}
+                  <label>
                     <input
                       type="checkbox"
                       checked={draft.enabled}
@@ -262,6 +278,7 @@ export function SkillSettings() {
                         onClick={() => setDraft(s)}
                       >
                         {s.id}
+                        <span className="ml-2 text-xs text-muted-foreground">{s.workflow ? 'Workflow' : 'Knowledge'}</span>
                         {s.proposal ? ' · Review proposal' : ''}
                       </button>
                       <button

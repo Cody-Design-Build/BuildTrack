@@ -85,7 +85,10 @@ test("personal drafts are private and inert until reviewed, survive restart and 
   assert.equal(store.save("a", false, row, true), 200);
   assert.equal(store.view("a", false).skills.length, 0);
   assert.equal(store.list("a", false).personal[0].proposal, "sample");
-  assert.equal(store.save("a", false, { ...row, revision: 1 }), 200);
+  assert.equal(store.save("a", false, { ...row, revision: 1, workflow: "yes" }), 400);
+  assert.equal(store.save("a", false, { ...row, revision: 1, workflow: true }), 200);
+  assert.equal(store.view("a", false).skills[0].workflow, true);
+  assert.deepEqual(store.view("a", false).required, []);
   assert.equal(
     store.save("a", false, { ...row, revision: 2, markdown: "pending" }, true),
     200,
@@ -100,11 +103,15 @@ test("personal drafts are private and inert until reviewed, survive restart and 
   store.close();
   const again = skillSettings(root, "one", () => base);
   assert.equal(again.list("a", false).personal[0].revision, 3);
+  assert.equal(again.view("a", false).skills[0].workflow, true);
   assert.equal(
     again.save("a", false, { ...row, revision: 3, enabled: false }),
     200,
   );
   assert.equal(again.view("a", false).skills.length, 0);
+  assert.equal(again.list("a", false).personal[0].workflow, true);
+  assert.equal(again.save("a", false, { ...row, revision: 4, workflow: false }), 200);
+  assert.equal(!!again.view("a", false).skills[0].workflow, false);
   again.close();
 });
 
