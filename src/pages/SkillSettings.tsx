@@ -1,8 +1,7 @@
 import { useSettingsDetail } from '../components/SettingsContext';
 import { useWorkspaceStartup } from '../components/NativeAgent';
 import { useEffect, useState } from 'react';
-import { cloud } from '../cloud';
-import { hostedAgent, hostedRequest, WorkspaceError, type ToolRequest } from '../nativeWorkspace';
+import { hostedAgent, openAgentSettings, type ToolRequest } from '../nativeWorkspace';
 import { SkillAdmin } from '../components/SkillAdmin';
 import { SettingsCard } from './SettingsCard';
 
@@ -37,36 +36,15 @@ export function SkillSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!cloud || !hostedAgent || startup !== 'ready') return;
+    if (!hostedAgent || startup !== 'ready') return;
     setError('');
     let live = true;
-    const auth = cloud.auth;
-    void (async () => {
-      const {
-        data: { session },
-      } = await auth.getSession();
-      if (!live) return;
-      if (!session) throw Error('Sign in again.');
-      const id = session.user.id;
-      const request: ToolRequest = async (path, body) => {
-        const response = await hostedRequest(path, id, body);
-        if (response.headers.get('X-Employee')?.toLowerCase() !== session.user.email?.toLowerCase())
-          throw Error('Account changed. Reload Settings.');
-        return response.json();
-      };
-      let data: Library;
-      try {
-        data = await request<Library>('api/skills');
-      } catch (error) {
-        if (!live || !(error instanceof WorkspaceError) || error.status !== 401) throw error;
-        await hostedRequest('auth/handoff', id, undefined, '', session.access_token);
-        data = await request<Library>('api/skills');
-      }
+    void openAgentSettings<Library>('api/skills', () => live).then(({ data, request }) => {
       if (live) {
         setClient(() => request);
         setLibrary(data);
       }
-    })().catch(() => {
+    }).catch(() => {
       if (live) setError('Skills unavailable. Check workspace access and reload.');
     });
     return () => {

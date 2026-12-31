@@ -3,7 +3,7 @@ import { Link2, Paperclip, X } from 'lucide-react';
 
 export type Upload = { file: File; page?: number };
 export type Receipt = { id: string; name: string; page?: number };
-type RecordLink = { id: string; kind: 'job' | 'vendor' | 'customer' | 'change'; related?: string[]; name: string };
+type RecordLink = { id: string; kind: 'job' | 'vendor' | 'customer' | 'change' | 'proposal'; related?: string[]; name: string };
 export type ContextAction = 'api/context' | 'api/update' | 'api/brief' | 'api/file' | 'api/dropbox';
 export function encodeFile({file, page}: Upload) {
   return new Promise<{name: string; data: string; page?: number}>((resolve, reject) => {
@@ -93,8 +93,8 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
   async function toggle(key: string) {
     const row = records.find(r=>r.id===key);
     const next = ids.includes(key)
-      ? ids.filter(x=>x!==key && !records.some(r=>r.id===x && r.kind==='change' && r.related?.includes(key)))
-      : Array.from(new Set([...ids,...(row?.kind==='change'?row.related??[]:[]),key]));
+      ? ids.filter(x=>x!==key && !records.some(r=>r.id===x && (r.kind==='change'||r.kind==='proposal') && r.related?.includes(key)))
+      : Array.from(new Set([...ids,...(row?.kind==='change'||row?.kind==='proposal'?row.related??[]:[]),key]));
     if(next.length>20) {setError('Choose at most 20 records.');return;}
     if (!id) return change(next);
     setPending(true);
@@ -106,7 +106,7 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
     setPending(true);
     setOpen(false);
     try { setReview(await brief(key)); }
-    catch { setError('Could not load the job brief.'); }
+    catch { setError('Could not load this brief.'); }
     finally { setPending(false); }
   }
   return <>
@@ -118,13 +118,13 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
       <button type="button" className="btn" onClick={() => change(ids.filter(key => records.some(r => r.id === key)))}>Remove unavailable draft links</button>}
     {records.filter(r => ids.includes(r.id)).map(r => <span key={r.id} className="flex items-center gap-2 rounded-md bg-muted p-2 text-sm">
       <span className="min-w-0 flex-1 break-words">{r.name}</span>
-      {r.kind === 'job' && <button type="button" disabled={pending} className="shrink-0 underline" onClick={() => preview(r.id)}>Job brief</button>}
+      <button type="button" disabled={pending} className="shrink-0 underline" onClick={() => preview(r.id)}>{r.kind === 'job' ? 'Job brief' : 'View brief'}</button>
       {r.kind==='job' && <button type="button" disabled={pending} className="underline" onClick={()=>{decide(r.name);setReview(undefined)}}>Draft decision</button>}
       <button type="button" disabled={pending} aria-label={'Unlink ' + r.name} onClick={() => {setReview(undefined); void toggle(r.id);}}><X className="size-4"/></button>
     </span>)}
     {open && <div className="w-full space-y-2 text-sm">
-      <p>Codex can read linked jobs and change orders. Mention a job by name to link it automatically.</p>
-      <input className="w-full rounded-md border bg-background p-2" placeholder="Search jobs, change orders and contacts" value={query} onChange={e => setQuery(e.target.value)}/>
+      <p>Link a proposal or change order to include its job. Open a brief to review notes and decisions.</p>
+      <input className="w-full rounded-md border bg-background p-2" placeholder="Search jobs, proposals, change orders and contacts" value={query} onChange={e => setQuery(e.target.value)}/>
       <div className="max-h-44 overflow-y-auto">{records.filter(r => r.name.toLowerCase().includes(query.toLowerCase())).map(r =>
         <label key={r.id} className="flex gap-2 p-2 [overflow-wrap:anywhere] hover:bg-muted">
           <input type="checkbox" checked={ids.includes(r.id)} disabled={pending || !!error || (ids.length >= 20 && !ids.includes(r.id))} onChange={() => void toggle(r.id)}/>

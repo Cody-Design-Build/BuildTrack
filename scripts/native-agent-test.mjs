@@ -122,6 +122,14 @@ try {
     await page.getByText('Offline preview — I received').first().waitFor();
     await page.getByLabel('New session',{exact:true}).first().click();
     await click('Link records');
+    await page.getByLabel(/^Proposal 12-3 Paint/).check();
+    await page.getByRole('button',{name:'Unlink Cedar House'}).waitFor();
+    await click('View brief');
+    assert.match(await page.getByLabel('Job brief',{exact:true}).inputValue(), /smaller paint scope/);
+    await click('Cancel');
+    await page.getByRole('button',{name:'Unlink Cedar House'}).click();
+    assert.equal(await page.getByRole('button',{name:/Unlink Proposal 12-3/}).count(),0);
+    await click('Link records');
     await page.getByLabel(/^Cedar House/).check();
     await click('Draft decision');
     await page.getByLabel('Decision',{exact:true}).fill('Sample selection');

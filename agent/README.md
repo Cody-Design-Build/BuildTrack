@@ -93,3 +93,9 @@ For installations with a dedicated filesystem per employee, set `BUILDTRACK_TERM
 Have a host storage service watch `$BUILDTRACK_TEAM/employees` for new member directories and reconcile them on startup and periodically. Mount a separate, size-limited filesystem at each member's empty `workspace` directory, visible in the supervisor's mount namespace and writable only by its service account. Never mount over existing files. Preserve volumes across restarts and include new mounts in backups. The supervisor has no mount privileges.
 
 Test with a sample member. Before mounting, file access and shell startup should report that storage is not ready. After mounting, retry and create a sample file. Verify it survives a restart. If access remains blocked, check available disk space, ownership and the device numbers inside the service namespace. Keep the guard enabled during storage outages.
+
+## Hosted personal memory
+
+Deploy matching web and Agent versions with the existing hosted team configuration. No additional service, registration or migration is needed. The supervisor creates `$BUILDTRACK_TEAM/employee-memory.sqlite` outside employee workspaces. Restrict the team directory to the service operator. Include this file and any SQLite sidecars in protected backups with the supervisor stopped. Backing up employee files alone misses these settings.
+
+Follow the [personal memory check](../docs/context.md#personal-memory-in-hosted-agent) with a sample preference. Verify a second employee cannot see it, then remove it. For save errors check team directory write access and reload Settings. The hosted Linux configuration is the target. A Mac mini hosting a Linux VM has not been verified.

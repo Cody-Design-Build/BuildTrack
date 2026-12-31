@@ -151,6 +151,7 @@ export type SessionRead = {
     name: string;
     details: Record<string, unknown> | null;
     linkedOrders: string[];
+    linkedProposals?: string[];
   }[];
   ask: string[];
 };

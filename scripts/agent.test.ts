@@ -516,7 +516,23 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   const log = st.db.activity.filter((a) => a.budgetId === bud.data.id).map((a) => a.text);
   check(log.some((t) => t.includes('by Dana Cole')), 'activity says the change was made by the signed-in person');
 
-  const duplicate = await call(c, 'clone_budget', { budgetId: bud.data.id });
+  const countBefore = st.db.budgets.length;
+  const missing = await call(c, 'clone_budget', { budgetId });
+  const second = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal' });
+  const change = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Change Order' });
+  check([missing, second, change].every(r => r.error?.includes('internalReason')) && st.db.budgets.length === countBefore, 'ask why before copying, creating another proposal or starting a change order');
+  const internalReason = 'Customer asked to remove painting to stay within budget.';
+  const outsider = st.db.budgets.find(b => b.jobId !== newJob.data.id)!;
+  const wrongPrior = await call(c, 'create_budget', { jobId: newJob.data.id, kind: 'Proposal', previousBudgetId: outsider.id, internalReason });
+  check(wrongPrior.error?.includes('this job') && st.db.budgets.length === countBefore, 'a prior document from another job cannot be attached');
+  const duplicate = await call(c, 'clone_budget', { budgetId, internalReason, reportedBy: 'Site meeting' });
+  const reason = st.db.notes.find(n => n.body.includes(internalReason));
+  check(reason?.byAgent && reason.body.includes('Site meeting') && [duplicate.data.id, budgetId, newJob.data.id].every(id => reason.about.some(r => r.id === id)), 'one internal note connects the new draft, previous proposal and job');
+  check(!JSON.stringify(st.db.budgets).includes(internalReason), 'internal reasons never enter customer budget fields');
+  const beforeSkip = st.db.notes.length;
+  const skipped = await call(c, 'clone_budget', { budgetId, skipReason: true });
+  check(skipped.data?.status === 'Draft' && st.db.notes.length === beforeSkip, 'explicitly skipping creates the copy without inventing a note');
+  await call(c, 'delete_draft_budget', { budgetId: skipped.data.id, jobId: newJob.data.id, confirmed: true });
   const cleanup = { budgetId: duplicate.data.id, jobId: newJob.data.id };
   const review = await call(c, 'delete_draft_budget', cleanup);
   check(review.data?.needsConfirmation && st.db.budgets.some((b) => b.id === cleanup.budgetId), 'draft deletion asks first');
@@ -1510,6 +1526,8 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
 
   // update_about: the version read, at most 1,200 characters, and the entries it drew on
   const v = (await call(c, 'brief', { about: j12 })).data.about.version as number;
+  const elsewhere = await call(c, 'add_note', { about: [{collection:'jobs', id:'j2'}], kind:'call', body:'Unrelated job', toldBy:'Owner' });
+  check((await call(c, 'update_about', {about:j12,body:'Unrelated job',version:v,from:[elsewhere.data.note.id]})).error.includes('on this record'), 'About cannot cite another job’s log as evidence');
   const from = [toldNote.id];
   const saved = await call(c, 'update_about', { about: j12, body: 'Whole-house remodel for the Harpers.\n- Hall oak floor: refinish, not replace.', version: v, from });
   check(saved.data?.about.version === v + 1 && saved.data.about.updatedBy === `${dana.name}'s agent` && saved.data.about.byAgent, "update_about saves the next version, by Dana Cole's agent");
@@ -1522,6 +1540,9 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
 
   // brief: About, log, open decisions and money, from core
   const proposed = await call(c, 'add_note', { about: [j12], kind: 'decision', body: 'Maya is leaning toward a matte finish on the floor.', toldBy: 'Maya Harper', decision: { status: 'proposed' } });
+  const compact = (await call(c, 'brief', { about: j12, contextOnly: true })).data;
+  check(compact.context.summary.startsWith('Whole-house') && !compact.money && !compact.record.address, 'linked context includes About without unrelated job fields or financial totals');
+  check(compact.context.openDecisions.some((n: Shaped) => n.id === proposed.data.note.id) && compact.context.notes.some((n: Shaped) => n.id === onInvoice.data.note.id), 'linked context separates proposals from dated document notes');
   const brief = (await call(c, 'brief', { about: j12 })).data;
   const billing = (await call(c, 'job_billing', { jobId: 'j12' })).data;
   const costs = (await call(c, 'job_costs', { jobId: 'j12' })).data.totals;
