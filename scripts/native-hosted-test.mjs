@@ -319,6 +319,10 @@ try {
   assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'personal:weekly-summary');
   assert.equal(sent,false);
   await page.getByLabel('Message',{exact:true}).fill('Maple remodel');
+  const mode=page.getByLabel('Permissions',{exact:true});
+  await mode.selectOption('read-only');
+  assert.equal(await mode.inputValue(),'read-only');
+  await mode.selectOption('automatic');
   await button('Show sidebar').click();
   await button('Terminal and private files').click();
   await button('Scripts').waitFor();

@@ -36,9 +36,11 @@ try {
   await button('Open views').click();
   await p.getByRole('heading', { name: 'What would you like to open?' }).waitFor();
   await p.getByRole('link', { name: 'Settings', exact: true }).waitFor();
-  await p.getByRole('button', { name: 'Session settings', exact: true }).click();
+  assert.equal(await p.locator('#agent-views').getByText('Session settings').count(),0);
+  await button('Session actions').click();
+  await p.getByRole('menuitem', { name: 'Session settings', exact: true }).click();
   await button('Close settings').click();
-  await button('Open views').click();
+  await button('Hide views').waitFor();
   assert.equal(await tab('Context').count(), 0);
   assert.equal(await tab('Files').count(), 0);
   await p.getByLabel('Message', { exact: true }).fill('Keep my draft');
@@ -52,6 +54,13 @@ try {
   for (const name of ['Jobs', 'Contacts', 'Procurement', 'Tasks']) {
     await open(name);
     if (name === 'Jobs') {
+      await button('Session actions').click();
+      await p.getByRole('menuitem',{name:'Session instructions'}).click();
+      await p.getByLabel('Instructions for this session').waitFor();
+      await p.keyboard.press('Escape');
+      await button('Close settings').waitFor({state:'hidden'});
+      assert.equal(await tab('Jobs').getAttribute('aria-selected'),'true');
+      assert.equal(await p.getByLabel('Message',{exact:true}).inputValue(),'Keep my draft');
       assert.equal(await button('Bookmark view').count(), 0);
       assert.equal(
         await p

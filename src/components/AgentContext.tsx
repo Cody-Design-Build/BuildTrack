@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useState } from 'react';
 import { Link2, Paperclip, X } from 'lucide-react';
 
@@ -51,7 +52,8 @@ export function Attachments({files, change, inputRef, reveal}: {reveal?: () => v
 }
 
 type Directory = {directory: {status: string; records: RecordLink[]}; sessions: {id: string; links: string[]}[]};
-export function JobContext({id, draftLinks, change, load, save, brief, insert, reportJobs}: {
+export function JobContext({expandLinks,chips,showLinks,busy,id, draftLinks, change, load, save, brief, insert, reportJobs}: {
+  expandLinks?:boolean; chips?:HTMLElement|null; showLinks?:()=>void; busy?:boolean;
   id: string | null; draftLinks: string[]; change: (ids: string[]) => void;
   reportJobs: (jobs: Map<string,string[]>, names:Map<string,string>) => void;
   load: () => Promise<Directory>; save: (ids: string[]) => Promise<void>;
@@ -60,6 +62,7 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
   const [records, setRecords] = useState<RecordLink[]>([]);
   const [saved, setSaved] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(expandLinks) setOpen(true);},[expandLinks]);
   const [query, setQuery] = useState('');
   const [decision,decide]=useState<string>();
   const [review, setReview] = useState<string>();
@@ -99,7 +102,7 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
     if (!id) return change(next);
     setPending(true);
     try { await save(next); setSaved(next); retry(n=>n+1); }
-    catch { setError('Could not confirm the links. Reload the list.'); }
+    catch { showLinks?.(); setError('Could not confirm the links. Reload the list.'); }
     finally { setPending(false); }
   }
   async function preview(key: string) {
@@ -109,14 +112,21 @@ export function JobContext({id, draftLinks, change, load, save, brief, insert, r
     catch { setError('Could not load this brief.'); }
     finally { setPending(false); }
   }
+  const linkedRecords = records.filter(r=>ids.includes(r.id));
   return <>
+    {chips && linkedRecords.length>0 && createPortal(<div className="mb-2 flex max-h-24 flex-wrap gap-1 overflow-auto" aria-label="Linked records">
+      {linkedRecords.map(r=><span key={r.id} className="flex min-w-0 max-w-full items-center rounded-md border bg-muted text-xs">
+        <button type="button" className="truncate px-2 py-1" title={r.name} onClick={showLinks}>{r.name}</button>
+        <button type="button" className="p-1" aria-label={'Unlink '+r.name} disabled={busy||pending||!!error} onClick={()=>{setReview(undefined);void toggle(r.id);}}><X className="size-3.5"/></button>
+      </span>)}
+    </div>,chips)}
     <button type="button" className="btn" disabled={pending} aria-expanded={open} onClick={() => setOpen(!open)}>
       <Link2 className="size-4"/>{pending ? 'Loading context…' : 'Link records'}
     </button>
     {error && <button type="button" className="btn" onClick={() => retry(n => n+1)}>{error} Retry</button>}
     {!id && !pending && ids.some(key => !records.some(r => r.id === key)) &&
       <button type="button" className="btn" onClick={() => change(ids.filter(key => records.some(r => r.id === key)))}>Remove unavailable draft links</button>}
-    {records.filter(r => ids.includes(r.id)).map(r => <span key={r.id} className="flex items-center gap-2 rounded-md bg-muted p-2 text-sm">
+    {!chips && linkedRecords.map(r => <span key={r.id} className="flex items-center gap-2 rounded-md bg-muted p-2 text-sm">
       <span className="min-w-0 flex-1 break-words">{r.name}</span>
       <button type="button" disabled={pending} className="shrink-0 underline" onClick={() => preview(r.id)}>{r.kind === 'job' ? 'Job brief' : 'View brief'}</button>
       {r.kind==='job' && <button type="button" disabled={pending} className="underline" onClick={()=>{decide(r.name);setReview(undefined)}}>Draft decision</button>}
