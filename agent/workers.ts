@@ -161,6 +161,7 @@ function launch(
     {
       permission: import("./connections.ts").Permission;
       delegatedSession?: string;
+      surfaceEnabled: boolean;
     }
   >();
   const gate = createServer(async (req, res) => {
@@ -190,6 +191,8 @@ function launch(
         const { turn, ...input } = JSON.parse(body);
         const grant = turns.get(turn);
         if (!grant || (grant.delegatedSession && input.source !== "buildtrack"))
+          throw Error("Unavailable turn");
+        if (input.source === "page" && input.tool?.startsWith("sidebar_") && !grant.surfaceEnabled)
           throw Error("Unavailable turn");
         res.end(
           await connected(id, input, grant.permission, grant.delegatedSession),
@@ -311,8 +314,9 @@ function launch(
       const version = generation;
       const grant = crypto.randomUUID();
       if (path === "/api/send" && method === "POST" && connected) {
-        const mode = JSON.parse(body.toString()).permission;
+        const { permission: mode, surfaceEnabled } = JSON.parse(body.toString());
         turns.set(grant, {
+          surfaceEnabled: !delegatedSession && surfaceEnabled === true,
           permission:
             mode === "automatic" || mode === "read-only" ? mode : "ask",
           delegatedSession,

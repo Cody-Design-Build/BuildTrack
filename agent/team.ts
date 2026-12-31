@@ -886,7 +886,16 @@ const server = createServer(async (req, res) => {
     ))
       return fail(404, "Not found");
     const valid = () => !res.destroyed && current(token)?.id === user.id;
-    const body = await payload(req);
+    let body = await payload(req);
+    if (path === "/api/send") {
+      const message = JSON.parse(body.toString());
+      // Never forward a client-supplied grant. A disabled pilot must not block ordinary chat.
+      if (message?.surfaceEnabled !== undefined) {
+        message.surfaceEnabled = native && !!cloud &&
+          await cloud.surfaceEnabled(token, message.surfaceEnabled).catch(() => false);
+        body = Buffer.from(JSON.stringify(message));
+      }
+    }
     if (native && path === "/api/stop") {
       const chat = JSON.parse(body.toString()).id;
       reviews.cancel(user.id, chat);

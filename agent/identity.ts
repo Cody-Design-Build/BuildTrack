@@ -116,6 +116,13 @@ export function identities(config: Config, send: typeof fetch = fetch) {
       sessions.set(sid, session);
       return sid;
     },
+    async surfaceEnabled(sid: string, requested: unknown) {
+      const session = current(sid);
+      if (requested !== true || !session || session.delegated) return false;
+      const user = await api(session.token, "/auth/v1/user", "GET");
+      return current(sid) === session && user?.id === session.id &&
+        user.app_metadata?.surface_company === config.company;
+    },
     async managerFor(id: string) {
       for (const [sid, s] of sessions) {
         if (s.id === id && !s.delegated && current(sid))

@@ -39,7 +39,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const inAgent = useLocation().pathname === '/agent' && nativeAgent;
   const inBase = !!matchPath('/base/*', useLocation().pathname) && pilot;
   const { db } = useStore();
-  const { items } = useSurfaces();
+  const { items, enabled } = useSurfaces();
   const surface = matchPath('/surface/:id/*', useLocation().pathname);
   const name = brandName(db.workspaceBrand);
   const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={inAgent ? 'Agent' : inBase ? 'Base' : 'Surface'} />;
@@ -65,6 +65,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
         ) : <DropdownMenuItem disabled className="text-muted-foreground data-[disabled]:opacity-100">
           <Database /> Base <span className="ml-auto text-xs">Coming soon</span>
         </DropdownMenuItem>}
+        {enabled && <>
         <DropdownMenuSeparator />
         <DropdownMenuLabel>My sidebars</DropdownMenuLabel>
         {items?.map(({ id, versions: [current] }) => (
@@ -76,6 +77,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem asChild><Link to="/surface/new">+ New sidebar</Link></DropdownMenuItem>
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

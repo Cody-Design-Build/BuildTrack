@@ -28,7 +28,9 @@ const item = 'flex items-center gap-2 rounded-md p-2 text-sm hover:bg-muted aria
 function Sidebar({ collapsed }: { collapsed: boolean }) {
   const route = matchPath('/surface/:id/*', useLocation().pathname);
   const id = route?.params.id;
-  const current = useSurfaces().items?.find(entry => entry.id === id)?.versions[0];
+  const { enabled, items } = useSurfaces();
+  if (!enabled) return null;
+  const current = items?.find(entry => entry.id === id)?.versions[0];
   return <nav className="flex-1 overflow-auto p-3" aria-label="Sidebar pages">
     <Link className={item} to="/" title="Back to Surface"><ArrowLeft size={16}/>{!collapsed && 'Surface'}</Link>
     {!collapsed && <div className="break-words px-2 pb-2 pt-5 text-sm font-semibold">{current?.name ?? 'New sidebar'}</div>}
@@ -41,7 +43,7 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
 function Workspace() {
   const { id, page } = useParams();
   const { pathname } = useLocation();
-  const { items, save, key } = useSurfaces();
+  const { items, save, key, enabled } = useSurfaces();
   const navigate = useNavigate();
   const [error, setError] = useState('');
   const versions = items?.find(entry => entry.id === id)?.versions;
@@ -55,6 +57,7 @@ function Workspace() {
     navigate(`/surface/${target}/${next.id}`, { replace: true });
     setError('');
   }
+  if (!enabled) return <Navigate replace to="/" />;
   if (!items || (id && !versions)) return <div className="p-6">Sidebar unavailable in this browser. <Link className="underline" to="/">Return home</Link></div>;
   if (id && !selected) return <Navigate replace to={`/surface/${id}/${current.pages[0].id}`} />;
   return <div className="page scroll">

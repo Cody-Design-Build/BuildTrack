@@ -1,3 +1,4 @@
+import { surfaceEnabled, useSurfaceAccess } from './useSurfaceAccess';
 import { useMemo, useSyncExternalStore } from 'react';
 import { currentCompany, signedInAccount } from './cloud';
 import { meOf } from './model';
@@ -14,18 +15,20 @@ function subscribe(refresh: () => void) {
 }
 
 export function useSurfaces() {
+  const { enabled, account } = useSurfaceAccess();
   const { db } = useStore();
   const key = 'buildtrack.surfaces.v1:' + JSON.stringify([currentCompany(), signedInAccount()?.email, meOf(db)?.id]);
   const raw = useSyncExternalStore(subscribe, () => {
+    if (!enabled) return undefined;
     try { return localStorage.getItem(key); } catch { return undefined; }
   });
   const items = useMemo(() => {
     try { return raw === undefined ? null : readLibrary(raw); } catch { return null; }
   }, [raw]);
   function save(id: string, value: Surface) {
-    if (!items || localStorage.getItem(key) !== raw) throw new Error('Sidebar storage changed. Reopen the editor.');
+    if (!surfaceEnabled(account) || !items || localStorage.getItem(key) !== raw) throw new Error('Sidebar storage changed. Reopen the editor.');
     localStorage.setItem(key, JSON.stringify(revise(items, id, value)));
     window.dispatchEvent(new Event('surface-change'));
   }
-  return { items, save, key };
+  return { items, save, key, enabled };
 }

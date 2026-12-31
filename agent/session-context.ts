@@ -133,6 +133,7 @@ export type SessionRead = {
   rename?: (id: string, title: string) => Promise<string>;
   turn?: string;
   delegated?: boolean;
+  surfaceEnabled?: boolean;
   permission?: "automatic" | "read-only" | "ask";
   page?: { label: string; scope: string; rows: string[] };
   jobs: {

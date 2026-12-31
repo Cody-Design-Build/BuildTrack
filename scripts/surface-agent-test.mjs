@@ -17,7 +17,8 @@ try {
   const sent = p.waitForRequest(r => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', { exact: true }).fill('What page is this?');
   await p.getByRole('button', { name: 'Send', exact: true }).click();
-  const { page } = (await sent).postDataJSON();
+  const { page, surfaceEnabled } = (await sent).postDataJSON();
+  assert.equal(surfaceEnabled, true);
   assert.equal(page.label, 'Surface · Sidebar editor');
   assert.equal(JSON.parse(page.scope).view.unsaved, false);
   assert.equal(page.rows.map(row => JSON.parse(row).text).join(''), source);
@@ -64,6 +65,26 @@ try {
   await p.getByRole("heading", { name: "Weekly review" }).waitFor();
   await p.getByLabel("Switch apps").first().click();
   await p.getByText("Planning", { exact: true }).last().waitFor();
+  const bookmark = p.url();
+  const settings = new URL('/settings?section=plugins', bookmark).href;
+  await p.goto(settings);
+  const toggle = p.getByRole('switch', { name: 'Personal sidebars' });
+  await toggle.click();
+  await p.reload();
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await p.getByLabel('Switch apps').first().click();
+  await p.getByRole('menu').waitFor();
+  assert.equal(await p.getByText('My sidebars', { exact: true }).count(), 0);
+  for (const route of [bookmark, bookmark + '/edit', new URL('/surface/new', bookmark).href]) {
+    await p.goto(route);
+    await p.waitForURL(url => url.pathname === '/');
+    assert.equal(await editor.count(), 0);
+  }
+  await p.goto(settings);
+  await toggle.click();
+  await p.goto(bookmark);
+  await p.getByRole('heading', { name: 'Weekly review' }).waitFor();
+  console.log('PASS personal switch, blocked deep links and preserved definitions');
   // Start a fresh review outside the editor, with the same store and registry as the app.
   await p.goto(new URL('/', p.url()).href);
   await p.getByLabel('Open Agent', { exact: true }).waitFor();

@@ -80,8 +80,12 @@ export const myCompanies = () => companies;
 /** The company whose data is open, or null when not connected. */
 export const currentCompany = () => companyId;
 
+let surfaceUser: string | null = null;
+export const surfaceAccount = () => surfaceUser;
+
 /** The signed-in person's companies; opens the remembered one (or the first). */
 export async function openCompany(): Promise<Company[]> {
+  surfaceUser = null;
   const { data: who } = await cloud!.auth.getUser();
   const email = who.user?.email?.toLowerCase() ?? '';
   const meta = who.user?.user_metadata ?? {};
@@ -97,6 +101,9 @@ export async function openCompany(): Promise<Company[]> {
     /* private window */
   }
   companyId = (list.find((c) => c.id === saved) ?? list[0])?.id ?? null;
+  if (companyId && who.user?.app_metadata?.surface_company === companyId) {
+    surfaceUser = companyId + ':' + who.user.id;
+  }
   return list;
 }
 

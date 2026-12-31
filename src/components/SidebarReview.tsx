@@ -6,7 +6,7 @@ import type { ToolRequest } from '../nativeWorkspace';
 import type { Action } from './ActionReview';
 
 export function SidebarReview({ action, request }: { action: Action; request: ToolRequest }) {
-  const { items, key, save } = useSurfaces();
+  const { items, key, save, enabled } = useSurfaces();
   const Page = usePlugins().find(plugin => plugin.surfacePage)?.surfacePage;
   const review = useRef<HTMLElement>(null);
   const submitted = useRef(false);
@@ -45,6 +45,10 @@ export function SidebarReview({ action, request }: { action: Action; request: To
       setStatus('Could not verify this action. Check My sidebars before retrying.');
     }
   }
+  useEffect(() => {
+    if (!enabled) void answer(false);
+  }, [enabled]);
+  if (!enabled) return null;
   return <section ref={review} data-agent-ui aria-label="Review sidebar" className="min-w-0 space-y-3 rounded-lg border bg-background p-4 text-sm break-words">
     <strong>{plan?.title ?? 'Cannot apply sidebar request'}</strong>
     {unavailable ? <p role="alert">{initial.error ?? 'Sidebar storage changed. Decline and ask Agent to refresh.'}</p> : <>

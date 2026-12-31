@@ -1,3 +1,4 @@
+import { useSurfaceAccess } from '../useSurfaceAccess';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -11,6 +12,7 @@ import { useStore } from '../store';
 import { SettingsCard } from './SettingsCard';
 
 export function ModuleSettings() {
+  const surfaces = useSurfaceAccess();
   const admin = useIsAdmin();
   const { update } = useStore();
   const active = usePlugins();
@@ -51,6 +53,12 @@ export function ModuleSettings() {
           </ul>
         </details>
       </SettingsCard>
+      {surfaces.eligible && <SettingsCard title="Personal sidebars" action={
+        <Switch aria-label="Personal sidebars" checked={surfaces.enabled} onCheckedChange={surfaces.toggle} />
+      }>
+        <p className="text-sm text-muted-foreground">Private preview on this browser. Create sidebars in Switch apps or Agent. Turning this off keeps your saved pages.</p>
+        {surfaces.error && <p role="alert">Could not save this preference. Check browser storage.</p>}
+      </SettingsCard>}
       <SettingsCard title="Optional modules" note={admin
         ? 'Changes apply to the whole company. To customize only your sidebar, use Navigation.'
         : 'Only owners and admins can change which features are available to the company.'}>
@@ -81,7 +89,7 @@ export function ModuleSettings() {
       </SettingsCard>
       <SettingsCard title="Platform" note="These shared features are always on.">
         <ul className="flex flex-wrap gap-2">
-          {installed.filter(p => p.core && !inConstructionERP(p.id)).map(p =>
+          {installed.filter(p => p.core && p.id !== 'buildtrack.surface' && !inConstructionERP(p.id)).map(p =>
             <li key={p.id} className="rounded-md bg-muted px-2 py-1 text-sm">{p.name}</li>)}
         </ul>
       </SettingsCard>
