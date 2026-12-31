@@ -61,7 +61,7 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 }
 ```
 
-- [Google Workspace](../docs/google-workspace.md) uses its own OAuth client and read-only tools. Deploy workspace_drive.py, workspace_calendar.py and workspace_contacts.py with personal.py even if the provider is disabled.
+- [Google Workspace](../docs/google-workspace.md) uses its own OAuth client with default read access and optional reviewed edits. Deploy all workspace_*.py modules with personal.py even if the provider is disabled.
 - [Personal Dropbox](../docs/files.md#optional-dropbox-setup) supports folder listings and file metadata only.
 - Gmail uses a Google web OAuth client and the Gmail API. Enable the API, configure the consent audience, and register the exact HTTPS origin plus /api/connections/gmail/callback. The connector requests `gmail.readonly` by default or `gmail.modify` when the [review key](../docs/gmail.md#enable-proposal-email) is configured. Reconnect to expand an existing grant. Only the hosted supervisor can invoke reviewed changes. Search, message, thread, draft and label reads remain available separately.
 
