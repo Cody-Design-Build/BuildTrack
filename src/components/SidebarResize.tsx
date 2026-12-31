@@ -5,9 +5,9 @@ const limits = {
   right: { initial: 352, min: 304, max: 640, fraction: 0.36 },
 };
 
-export function useSidebarWidth(side: keyof typeof limits) {
-  const { initial, min, max, fraction } = limits[side];
-  const key = 'bt-sidebar-width-' + side;
+export function useSidebarWidth(side: keyof typeof limits, workspace=false) {
+  const { initial, min, max, fraction } = workspace ? {initial:480,min:304,max:1440,fraction:0.55} : limits[side];
+  const key = 'bt-sidebar-width-' + (workspace ? 'agent' : side);
   const [width, setWidth] = useState(() => {
     try {
       const saved = Number(localStorage.getItem(key));
@@ -72,6 +72,7 @@ export function RightSidebar({
   id,
   label,
   hidden,
+  workspace,
   fullHeight,
   flush,
   children,
@@ -79,11 +80,12 @@ export function RightSidebar({
   id: string;
   label: string;
   hidden?: boolean;
+  workspace?: boolean;
   fullHeight?: boolean;
   flush?: boolean;
   children: ReactNode;
 }) {
-  const right = useSidebarWidth('right');
+  const right = useSidebarWidth('right',workspace);
   return (
     <aside
       style={right.style}

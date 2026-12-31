@@ -55,6 +55,14 @@ If the hosted Agent shows **Reconnecting…**, leave the chat open. It retries t
 
 In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** beside the gear for saved procedures. The right panel starts closed. The gear opens and closes Context, and the top-right sidebar button toggles the panel with its Files and Context tabs. Desktop browsers remember whether you left it open. On a phone it starts closed.
 
+In full **Agent**, open the right panel and choose **+** to open a read-only tab alongside chat. Choose Jobs, Tasks, Contacts or Procurement selections. Members with [personal views](surface.md) can also open existing custom dashboards. Dashboard links open separately. Built-in Surface editors stay in Surface.
+
+Try “Create an Agent tab showing overdue tasks grouped by job.” Choose **Open** on the reply. Ask “Show only tasks due today instead” and choose **Replace current tab** or open a second tab. Check the filters under the title. Tasks support overdue, today and the next 14 days. All four lists support text search, status and grouping by status. Tasks and procurement also support filtering and grouping by job. The visible data tab’s definition accompanies your next message. Result rows are excluded. These tabs have no record editing controls. Normal chat tools still follow your permission mode.
+
+Hide the panel to keep working in chat. Reopening a conversation restores its tabs in this browser. **Save in Agent** adds a copy under **+** for other conversations. The × beside a saved entry removes that copy. Closing a tab leaves saved views intact. Agent stores definitions, including search terms, in browser storage per company, account and workspace. Clearing site data removes them. They do not sync across devices or change your Surface sidebar. If a module is unavailable, check access and module settings.
+
+For an offline check, run `node scripts/native-agent.mjs` and then `node scripts/agent-tabs-test.mjs` in a second terminal with Chromium installed. Set `CHROME_PATH` if needed. This uses sample records and scripted replies. Live model suggestions and macOS have not been verified.
+
 With the left session list open, click the conversation title in the header to rename it. With the list collapsed or on a phone, click the title to switch sessions and use the pencil in the list to rename one. The chat follows your Appearance settings.
 
 In the right-hand Agent panel, click the current title or its visible pencil to rename it. The chevron across the divider opens the session list for switching. Choose **+** beside the chevron to start a new session directly. Switch back to the previous conversation to resume its unsent draft. The button is dimmed when you’re already in a new session. To rename another conversation without selecting it, open the full Agent workspace and use the pencil on its row.

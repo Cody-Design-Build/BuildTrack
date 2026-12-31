@@ -246,3 +246,24 @@ test("Durable workflow tools leave a private proposal for explicit review", asyn
   access = false;
   assert.equal(personal.proposal(await propose()), undefined);
 });
+
+test("temporary tab suggestions follow full Agent for this turn only", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cdb-tab-"));
+  const runtime = await openRuntime(dir, true);
+  t.after(async () => {
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  let id: string | null = null;
+  async function suggest(label: string, delegated = false) {
+    id = await runtime.send(id, "Preview overdue tasks tab", [], undefined, {
+      ask: [], jobs: [], delegated, permission: "read-only",
+      page: { label, scope: "{}", rows: [] },
+    });
+    for (let i = 0; i < 100 && (await runtime.list()).some(s => s.running); i++) await delay(100);
+    return (await runtime.list()).find(s => s.id === id)?.messages.at(-1)?.text ?? "";
+  }
+  assert.match(await suggest("Agent workspace"), /```agent-view\n.*"due":"overdue"/);
+  assert.doesNotMatch(await suggest("Surface"), /```agent-view/);
+  assert.doesNotMatch(await suggest("Agent workspace", true), /```agent-view/);
+});
