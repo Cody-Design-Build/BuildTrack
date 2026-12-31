@@ -269,7 +269,7 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
       JSON.parse(published.data).head,
     );
     assert.equal(disabled.status, 200);
-    assert.equal((await library()).skills.length, 0);
+    assert.deepEqual((await library()).skills.map((s: {id:string}) => s.id), ["create-new-job"]);
     assert.equal(
       (await change("restore", base, JSON.parse(disabled.data).head)).status,
       200,
@@ -401,11 +401,10 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
     )[0];
     const memberSkills = await call(skillsPath, "GET", bt, second, "", b);
     assert.equal(memberSkills.status, 200);
-    assert.deepEqual(JSON.parse(memberSkills.data), {
-      admin: false,
-      personal: [],
-      company: [],
-    });
+    const memberLibrary = JSON.parse(memberSkills.data);
+    assert.deepEqual(memberLibrary.company.map((skill: {id:string}) => skill.id), ["create-new-job"]);
+    assert.equal(memberLibrary.admin, false);
+    assert.deepEqual(memberLibrary.personal, []);
     assert.equal(
       (
         await call(skillsPath, "POST", bt, second, "", b, {

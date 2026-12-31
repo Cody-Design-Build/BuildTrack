@@ -24,17 +24,11 @@ A task belongs to the company, member and OAuth client that submitted it. Client
 
 The CLI, Pi and integrations that need the original record tools send `X-BuildTrack-Mode: direct` with each MCP request. Direct mode retains its own confirmation rules. This header selects a tool catalog and grants no extra permissions. Installations without a hosted workspace retain direct mode. Explicit `X-BuildTrack-Mode: agent` requires a configured workspace.
 
-## Workflows
-
-Open **Settings → Workflows** (`/settings?section=workflows`) and expand **Create a New Job** to read the checklist. In a hosted Agent workspace, choose **Workflows → Create a New Job** beside the chat gear. This adds instructions to the new conversation draft and selects BuildTrack Operations when available. Review any existing draft text before sending. The starter requires no catalog installation.
-
-Provide the customer, site address and scope. Agent should check for duplicates, confirm owners, job name and status with you, then save and verify the linked job, log and About summary. Check the returned job link and any unfinished steps. The checklist guides Agent. Your permissions still govern writes. Try fictional details in **Read only** or use **Ask first** to review each change.
-
-The web picker shows this one built-in workflow. Previous company entries and private workflows remain stored, but the picker no longer displays favorites, editing, sharing or proposals. Manage skills in Settings.
-
 ## Skills
 
 Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
+
+Use **All skills**, **Knowledge** or **Workflows** to filter the list. Knowledge includes personal skills. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance and discovery.
 
 - **Off** removes the skill and workflows that depend on it.
 - **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.
@@ -46,6 +40,14 @@ Agent receives required instructions automatically on each new turn. Previously 
 Create a personal skill with a short lowercase ID such as `weekly-summary` and plain Markdown. Each member can keep up to 32 personal skills of 12,000 bytes each. Enable one to select it in chat. Personal skills belong to your account and cannot replace required company instructions. Keep secrets out of skills and conversations.
 
 Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” Review the proposal in Skills, edit it and save it to apply. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
+
+### Create a New Job
+
+In **Settings → Skills → Workflows**, expand **Create a New Job** to read the checklist. This hosted company skill is available to everyone by default. Admins can limit access or publish revisions through the same controls as other company skills. If the list is empty, check the audience and installed Agent version.
+
+Choose **Agent → Workflows → Create a New Job**. Review the editable starter and any existing new chat draft before sending. Provide the customer, site address and scope. Agent should check for duplicates, confirm owners, job name and status with you, then save and verify the job, log and About summary. Check the returned link and any unfinished steps. The skill stays selected for follow-ups in that conversation while the page stays open. Change the Skill selection in the sidebar to stop using it or start a fresh conversation.
+
+Try fictional details in **Read only**. Use **Ask first** to enforce approval for each write. The checklist itself guides the model. The chat picker shows available workflow skills only. Previous company and private workflow records remain stored outside this picker.
 
 ### Drafting an email in chat
 

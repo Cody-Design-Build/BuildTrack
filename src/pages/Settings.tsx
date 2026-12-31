@@ -1,4 +1,3 @@
-import { WorkflowSettings } from './WorkflowSettings';
 import { SettingsContext } from '../components/SettingsContext';
 import { MemorySettings } from './MemorySettings';
 import { SkillSettings } from './SkillSettings';
@@ -7,7 +6,7 @@ import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ListChecks, Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, Users } from 'lucide-react';
+import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -33,7 +32,6 @@ const PAGES: SettingsPage[] = [
   { id: 'plugins', label: 'Modules & features', icon: Blocks, order: 22, component: ModuleSettings },
   { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
   { id: 'skills', label: 'Skills', icon: BookOpen, order: 26, component: SkillSettings },
-  { id: 'workflows', label: 'Workflows', icon: ListChecks, order: 26.5, component: WorkflowSettings },
   { id: 'memory', label: 'Personal memory', icon: Brain, order: 27, component: MemorySettings },
   { id: 'appearance', label: 'Appearance', icon: Palette, order: 30, component: AppearanceSettings },
   { id: 'navigation', label: 'Navigation', icon: PanelLeft, order: 32, component: NavigationSettings },

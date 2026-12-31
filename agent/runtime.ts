@@ -334,6 +334,7 @@ type SkillAccess = {
     id: string;
     title: string;
     description: string;
+    workflow?: boolean;
     references: string[];
   }[];
   references: ReadonlyMap<string, string>;
@@ -483,8 +484,12 @@ export async function openRuntime(
       defineExtension({ name: "buildtrack", tools: [...tools, pageTool, renameTool] }),
     );
   if (catalog) {
-    const skills = catalog.connected && !catalog.skills.some(item => item.id === crewSkill.id)
-      ? [...catalog.skills,crewSkill] : catalog.skills;
+    // Workflow skills are explicitly selected by the user, never auto-discovered.
+    const discoverable = () => {
+      const skills = catalog.skills.filter(item => !item.workflow);
+      if (catalog.connected && !skills.some(item => item.id === crewSkill.id)) skills.push(crewSkill);
+      return skills;
+    };
     const list = defineTool({
       name: "list_skills",
       description:
@@ -499,7 +504,7 @@ export async function openRuntime(
           JSON.stringify(
             !reads.get(String(api.conversationId))?.delegated &&
               (await catalog.authorize().catch(() => false))
-              ? { skills }
+              ? { skills: discoverable() }
               : { unavailable: true },
           ),
         );
@@ -518,7 +523,7 @@ export async function openRuntime(
       },
       async execute(args, api) {
         const { id, reference } = args as { id: unknown; reference?: unknown };
-        const skill = skills.find((item) => item.id === id);
+        const skill = discoverable().find((item) => item.id === id);
         if (
           !skill ||
           (reference !== undefined &&

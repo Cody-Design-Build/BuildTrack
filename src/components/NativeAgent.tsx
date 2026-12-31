@@ -1,4 +1,3 @@
-import { jobPrompt } from '../jobWorkflow';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
 import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
@@ -6,7 +5,7 @@ import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
 import { ActionReview, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
-import { AgentWorkflows, type Library } from './AgentWorkflows';
+import { AgentWorkflows, type Library, type SkillOption } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, currentPage, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
@@ -226,7 +225,10 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         ...(!selected && draftLinks.length ? {links: draftLinks} : {}),
       }, snapshot.workspaceId);
       attach([]);
-      if(!selected) choose('');
+      if (!selected) {
+        const workflow = snapshot.skills?.some(item => item.id === skill && item.workflow);
+        setChoices(old => ({ ...old, new: '', ...(workflow ? { [result.id]: skill } : {}) }));
+      }
       if (!selected) {setLinks([]);setInstructions('');}
       edit('');
       if (!selected) started?.(result.id);
@@ -274,11 +276,12 @@ function useWorkspace(account: Account | undefined, active:boolean) {
     if(res.headers.get('X-Employee')!==account.username)throw Error('Account changed.');
     return res.json();
   };
-  function start(){
+  function start(item: SkillOption){
+    const prompt = `Start the “${item.title}” workflow. Ask me for any missing details.`;
     const existing = drafts.new ?? '';
-    const next = existing.includes(jobPrompt) ? existing : [existing,jobPrompt].filter(Boolean).join('\n\n');
+    const next = existing.includes(prompt) ? existing : [existing,prompt].filter(Boolean).join('\n\n');
     if(next.length>32000){setError('Shorten the new session draft first.');return}
-    setChoices(old=>({...old,new:snapshot?.skills?.find(s=>s.id==='buildtrack-operations')?.id ?? ''}));
+    setChoices(old=>({...old,new:item.id}));
     setDrafts(old=>({...old,new:next}));
     select(null);
   }
@@ -708,7 +711,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           className="grid size-[var(--control-h-sm)] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           onClick={()=>{setView(compact && settingsOpen ? 'Files' : 'Session settings');if(!compact) show(!settingsOpen);}}><Settings className="size-4"/></button>}
         {ready && hostedAgent && w.snapshot && <AgentTerminal key={account.key + ':' + w.snapshot.workspaceId} request={w.tool}/>}
-        {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} busy={w.busy} start={w.start}/>}
+        {ready && hostedAgent && w.snapshot && <AgentWorkflows key={account.key} busy={w.busy} skills={w.snapshot.skills} start={w.start}/>}
         {!!w.files.length && <button type="button" className="text-xs text-muted-foreground underline" onClick={revealAttachments}>{w.files.length} file{w.files.length===1?'':'s'} attached</button>}
         <button type="submit" aria-label="Send" title="Send" className="ml-auto grid size-[var(--control-h-sm)] place-items-center rounded-md bg-primary text-primary-foreground disabled:opacity-40" disabled={!canSend}><ArrowUp className="size-4"/></button>
       </form>
