@@ -15,8 +15,11 @@ export async function priceLine(args: unknown) {
 }
 
 export async function requestWorkspaceAction(args: unknown) {
+  // Allow the delegated review window plus record lookups and dispatch.
+  const timeout = args && typeof args === "object" && "source" in args && args.source === "buildtrack"
+    ? 25 * 60_000 : 360_000;
   return (
-    await readGate("/workspace-action", 360000, JSON.stringify(args))
+    await readGate("/workspace-action", timeout, JSON.stringify(args))
   ).toString();
 }
 

@@ -6,7 +6,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ToolRequest } from '../nativeWorkspace';
 
-export type Action = { changes?: {label:string; before:string; after:string}[]; automatic?: boolean; rememberable?: boolean; preapproved?: boolean; id: string; conversation: string; source: string; tool: string; args: Record<string, unknown>; expires: number };
+export type Action = { awaitingDisplay?: boolean; changes?: {label:string; before:string; after:string}[]; automatic?: boolean; rememberable?: boolean; preapproved?: boolean; id: string; conversation: string; source: string; tool: string; args: Record<string, unknown>; expires: number };
 type Target = { draft?: string; path?: string; owner: string; href?: string; conversation: string; expires: number; node: HTMLElement; page: string; label: string };
 const targets = new Map<string, Target>();
 
@@ -135,6 +135,31 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   useEffect(() => {
     review.current?.scrollIntoView({ block: 'center' });
   }, [action.id]);
+  const [extendedUntil, setExtendedUntil] = useState(0);
+  const expires = Math.max(action.expires, extendedUntil);
+  useEffect(() => {
+    const node = review.current;
+    if (!node || !action.awaitingDisplay || extendedUntil) return;
+    let visible = false;
+    let sent = false;
+    function opened() {
+      if (!visible || document.visibilityState !== 'visible' || sent) return;
+      sent = true;
+      void request<{expires:number}>('api/action', { id: action.id, opened: true })
+        .then(result => setExtendedUntil(result.expires))
+        .catch(() => { sent = false; });
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      opened();
+    });
+    observer.observe(node);
+    document.addEventListener('visibilitychange', opened);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', opened);
+    };
+  }, [action.id, action.awaitingDisplay, extendedUntil, request]);
   const navigate = useNavigate();
   const chat = useContext(PageChat);
   const memory = action.source === 'memory';
@@ -164,7 +189,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     return ()=>window.removeEventListener('focus',share);
   },[action.id]);
   async function answer(approve: boolean, scope?: 'chat'|'always') {
-    if ((approve && unavailable) || submitted.current || Date.now() >= action.expires) return;
+    if ((approve && unavailable) || submitted.current || Date.now() >= expires) return;
     submitted.current=true;
     setStatus('Working…');
     try {
@@ -185,7 +210,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
     <strong>{memory ? (forget ? 'Forget this preference?' : 'Remember this preference across chats?') : action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
-    <p>Review by {new Date(action.expires).toLocaleTimeString()} to continue.</p>
+    <p>Review by {new Date(expires).toLocaleTimeString()} to continue.</p>
     {!combined && !terminal && !memory && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
     {jobId && <p className="break-words">Existing job · <a href={jobHref(jobId)} target="_blank" rel="noopener noreferrer"
       className="font-medium text-primary underline underline-offset-2">{linkedName || jobId}</a></p>}

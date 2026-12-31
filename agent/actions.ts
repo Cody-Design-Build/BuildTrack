@@ -19,6 +19,7 @@ export type Proposal = {
   tool: string;
   args: Record<string, unknown>;
   expires: number;
+  awaitingDisplay?: boolean;
   rememberable: boolean;
   automatic: boolean;
   preapproved: boolean;
@@ -42,6 +43,7 @@ export function approvals(db?: DatabaseSync, company = "") {
       user: string;
       binding: string;
       proposal: Proposal;
+      extend: () => void;
       finish: (reply: unknown) => void;
     }
   >();
@@ -62,6 +64,16 @@ export function approvals(db?: DatabaseSync, company = "") {
         .filter((entry) => entry.user === user)
         .map((entry) => entry.proposal);
     },
+    // Only the supervisor knows whether the turn came from a delegated client.
+    askDelegated(user: string, conversation: string, source: string, tool: string, args: Record<string, unknown>) {
+      return this.ask(user, conversation, source, tool, args, false, "", undefined, source === "buildtrack");
+    },
+    open(user: string, id: string) {
+      const item = pending.get(id);
+      if (!item || item.user !== user || item.proposal.expires <= Date.now()) return;
+      if (item.proposal.awaitingDisplay) item.extend();
+      return item.proposal.expires;
+    },
     ask(
       user: string,
       conversation: string,
@@ -71,6 +83,7 @@ export function approvals(db?: DatabaseSync, company = "") {
       automatic = false,
       binding = "",
       changes?: Change[],
+      delegated = false,
     ) {
       if (
         !conversation ||
@@ -98,7 +111,8 @@ export function approvals(db?: DatabaseSync, company = "") {
       // Page labels still have to come from the active browser.
       if (preapproved && source === "provider") return Promise.resolve(true);
       const id = randomUUID();
-      const proposal = {
+      const lifetime = delegated ? 15 * 60_000 : 90_000;
+      const proposal: Proposal = {
         id,
         conversation,
         source,
@@ -108,16 +122,25 @@ export function approvals(db?: DatabaseSync, company = "") {
         automatic,
         rememberable,
         preapproved,
-        expires: Date.now() + 90000,
+        expires: Date.now() + lifetime,
+        ...(delegated ? { awaitingDisplay: true } : {}),
       };
       return new Promise<unknown>((resolve) => {
-        const timer = setTimeout(() => finish(reviewExpired), 90000);
+        let timer = setTimeout(() => finish(reviewExpired), lifetime);
+        function extend() {
+          delete proposal.awaitingDisplay;
+          const deadline = Date.now() + 5 * 60_000;
+          if (deadline <= proposal.expires) return;
+          proposal.expires = deadline;
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(reviewExpired), 5 * 60_000);
+        }
         function finish(reply: unknown) {
           clearTimeout(timer);
           pending.delete(id);
           resolve(reply);
         }
-        pending.set(id, { user, binding, proposal, finish });
+        pending.set(id, { user, binding, proposal, extend, finish });
       });
     },
     answer(user: string, id: string, reply: unknown, scope?: unknown) {

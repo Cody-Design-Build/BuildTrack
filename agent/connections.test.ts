@@ -473,3 +473,29 @@ test("Workspace discovery and reads stay on the member read route in read-only m
   for (const name of tools) assert.match(await run(name), new RegExp(name));
   await assert.rejects(run("calendar_delete"));
 });
+
+test("delegated reviews wait for the member and extend only on first display", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const reviews = approvals();
+  const ask = () => reviews.askDelegated("alice", "chat", "buildtrack", "update_task", {});
+  const minute = 60_000;
+  const pending = ask();
+  const [{id}] = reviews.list("alice");
+  t.mock.timers.tick(14 * minute);
+  assert.equal(reviews.open("bob", id), undefined);
+  assert.equal(reviews.open("alice", id), Date.now() + 5 * minute);
+  t.mock.timers.tick(4 * minute);
+  assert.equal(reviews.open("alice", id), Date.now() + minute);
+  assert.equal(reviews.answer("alice", id, true), true);
+  assert.equal(await pending, true);
+  const unopened = ask();
+  t.mock.timers.tick(15 * minute);
+  assert.equal(await unopened, reviewExpired);
+  const late = ask();
+  const [card] = reviews.list("alice");
+  t.mock.timers.tick(14 * minute);
+  reviews.open("alice", card.id);
+  t.mock.timers.tick(5 * minute);
+  assert.equal(await late, reviewExpired);
+  assert.equal(reviews.answer("alice",card.id,true),false);
+});

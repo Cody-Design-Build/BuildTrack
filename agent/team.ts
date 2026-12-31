@@ -133,7 +133,7 @@ const pool = cloud
           input,
           delegatedSession
             ? (user, chat, source, tool, args) =>
-                reviews.ask(user, chat, source, tool, args)
+                reviews.askDelegated(user, chat, source, tool, args)
             : reviews.ask,
           process.env.BUILDTRACK_CONNECTIONS === "1",
           permission,
@@ -521,12 +521,18 @@ const server = createServer(async (req, res) => {
       if (
         !devices.connected(user.id) ||
         employee !== user.id ||
-        (await cloud.verify(token))?.id !== user.id ||
-        (data.forget !== true &&
-          !reviews.answer(user.id, data.id, data.reply, data.scope))
+        (await cloud.verify(token))?.id !== user.id
       )
         return fail(409, "This review expired.");
+      if (data.opened === true) {
+        const expires = reviews.open(user.id, data.id);
+        if (!expires) return fail(409, "This review expired.");
+        res.end(JSON.stringify({ expires }));
+        return;
+      }
       if (data.forget === true) reviews.forget(user.id);
+      else if (!reviews.answer(user.id, data.id, data.reply, data.scope))
+        return fail(409, "This review expired.");
       res.end("{}");
       return;
     }
