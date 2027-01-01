@@ -1,7 +1,7 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { viewLinks } from '../surface';
-import { useAvailableSidebarItems } from './useSidebarNav';
 import { PageChat } from './PageEvidence';
 import { usePlugins } from '../plugins/registry';
 import { sidebarProposal } from '../sidebarProposal';
@@ -14,7 +14,7 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   const { items, key, save, enabled } = useSurfaces();
   const Page = usePlugins().find(plugin => plugin.surfacePage)?.surfacePage;
   const navigate = useNavigate();
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   const [selected, select] = useState(0);
   const review = useRef<HTMLElement>(null);
   const submitted = useRef(false);
@@ -115,7 +115,7 @@ export function SidebarReview({ action, request }: { action: Action; request: To
     {warning && !status && <p role="alert">{warning}</p>}
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button className="btn" onClick={() => void answer(false)}>Decline</button>
-      {creating && plan?.saveId ? <>
+      {!plan ? null : creating && plan.saveId ? <>
         <button className="btn" disabled={unavailable} onClick={() => void answer(true)}>Save only</button>
         <button className="btn primary" disabled={unavailable || !landing} onClick={() => void answer(true, true)}>Approve and open</button>
       </> : <button className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{plan?.saveId ? 'Approve and save' : 'Share once'}</button>}

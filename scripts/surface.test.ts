@@ -34,7 +34,6 @@ assert.equal(items[1].versions.length, 1);
 const restored = revise(readLibrary(JSON.stringify(items)), id, items[0].versions[1]);
 assert.equal(restored[0].versions[0].name, '11');
 assert.equal(restored[0].versions[1].name, '12');
-console.log('PASS Surface definitions, storage and rollback');
 
 const legacy = [{ id, versions: [value] }];
 const target = { id, revision: id };
@@ -95,3 +94,13 @@ assert.throws(()=>sidebarProposal(owned,'sidebar_read',{id,pageId:'absent'}));
 const modified=revise(owned,id,proposed);
 assert.deepEqual(modified[0].originals,preset.pages);
 assert.throws(()=>sidebarProposal(modified,'sidebar_update',patch));
+
+const accounting = { name: 'Accounting', pages: [{ id: 'banking', title: 'Banking', blocks: [], to: '/banking' }] };
+const proposal = sidebarProposal([], 'sidebar_create', { definition: accounting });
+assert.deepEqual(proposal.preview, accounting);
+const savedAccounting = revise([], id, proposal.preview!)[0].versions[0];
+assert.deepEqual(viewLinks(savedAccounting, []), []);
+assert.equal(viewLinks(savedAccounting, [
+  { to: '/banking', label: 'Banking', group: 'operations', order: 10, icon: Wrench },
+])[0].page.to, '/banking');
+console.log('PASS Surface definitions, storage, rollback and Accounting proposal');

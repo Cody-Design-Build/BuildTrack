@@ -1,3 +1,4 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useVisibleSurfaces } from '../PublishedSurfaces';
 import { composeList, composedViewSchema, type ComposedView } from '../composition';
 import { CompositionView } from './CompositionView';
@@ -212,6 +213,7 @@ type LauncherProps = { workspace: Workspace; ask: () => void };
 
 function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }) {
   const items = useVisibleSidebarItems();
+  const destinations = useSurfaceDestinations(items);
   const surfaces = useVisibleSurfaces();
   const fromList = workspace.selected?.kind === 'data' && composeList(workspace.selected.view);
   const button =
@@ -317,7 +319,7 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
                   {page.title}
                 </button>
               );
-            const item = items.find((i) => i.to === page.to);
+            const item = destinations.find((i) => i.to === page.to);
             return item && destination(item.to, page.title, item.icon, page.id);
           })}
         </section>
@@ -636,7 +638,7 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
 }
 
 function NativeDestination({ page }: { page: SurfacePage }) {
-  const available = useVisibleSidebarItems();
+  const available = useSurfaceDestinations(useVisibleSidebarItems());
   if (!available.some((item) => item.to === page.to)) return <p>Page unavailable</p>;
   return (
     <a className="inline-flex items-center gap-2 p-4 underline" href={page.to} target="_blank" rel="noopener">

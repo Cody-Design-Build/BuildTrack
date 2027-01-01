@@ -1,9 +1,9 @@
+import { useSurfaceDestinations } from '../../components/SurfaceDestinations';
 import { CompositionEditor, starterComposition } from '../../components/CompositionEditor';
 import { ArrowDown, ArrowUp, LayoutPanelLeft, MessagesSquare, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { PageEvidence } from '../../components/PageEvidence';
 import { Button } from '../../components/ui/button';
-import { useAvailableSidebarItems } from '../../components/useSidebarNav';
 import { nativeRoute, parseSurface, type Surface, type SurfacePage } from '../../surface';
 import { Page } from './Page';
 
@@ -53,7 +53,7 @@ function editable(draft: string) {
 }
 
 function PageList({ surface, update }: { surface: Surface; update: (value: Surface) => void }) {
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   const { pages } = surface;
   const [choice, setChoice] = useState('composition');
   const [editing, setEditing] = useState<string>();

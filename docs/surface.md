@@ -136,7 +136,7 @@ To check the setup, select a job with known tasks and contacts, save the view as
 
 At the top level use `"layout": "application"` (default) or `"layout": "conversation"`. A filtered data page uses an empty block list and a view, for example `{"id":"late","title":"Late","view":{"source":"tasks","title":"Late","due":"overdue","groupBy":"job"},"blocks":[]}`. Use one source per page.
 
-For a built-in page, use an empty block list and a destination, such as `{"id":"work","title":"Work","to":"/jobs","blocks":[]}`. Supported destinations are `/`, `/jobs`, `/contacts`, `/tasks`, `/schedule`, `/procurement`, `/crew`, `/files`, `/money`, `/reports` and `/changes`. The menu skips unavailable destinations. Normal permissions apply on each screen.
+For a built-in page, use an empty block list and a destination, such as `{"id":"work","title":"Work","to":"/jobs","blocks":[]}`. Supported destinations are `/`, `/jobs`, `/contacts`, `/tasks`, `/schedule`, `/procurement`, `/crew`, `/files`, `/money`, `/banking`, `/reports` and `/changes`. The menu skips unavailable destinations. Normal permissions apply on each screen.
 
 For a custom page, omit `to` and supply blocks as shown below.
 
@@ -161,3 +161,7 @@ Use a unique page ID of up to 60 lowercase letters, digits or hyphens. Keep IDs 
 Cards count records and tables list them. Sources are active jobs (`jobs`), unfinished tasks (`tasks`), unfinished tasks due before today (`overdue`) and unfinished tasks due today through the next 13 days (`lookahead`). Links support `/jobs`, `/tasks` and `/schedule`. Pages read current records with the viewer's access. Disabled modules show as unavailable and their blocks stay in the definition.
 
 For a local Chromium check, start `node scripts/native-agent.mjs` and run `node scripts/surface-switcher-test.mjs`, `node scripts/surface-agent-test.mjs` and `node scripts/surface-layouts-test.mjs` in another terminal. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`. This uses a scripted offline account and simulated approvals. Live model behavior and macOS are unverified.
+
+### Pin Banking to Accounting
+
+With Connections enabled, a workspace owner can ask Agent “Create a private Accounting surface with just the Banking page.” Review the Banking destination and choose **Approve and open**. The page opens the existing register at `/banking`. Check that Accounting remains selected in the switcher. Sharing this shortcut does not grant banking access. If Banking is unavailable, check ownership and the Connections build setting.
