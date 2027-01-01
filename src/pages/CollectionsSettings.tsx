@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { AddToSurface } from '../components/AddToSurface';
+import { AddToSurface } from '../components/AgentTabs';
 import { useSettingsDetail } from '../components/SettingsContext';
 import {
   createCollection, loadCollections, loadCollectionRows, writeRow,
