@@ -81,7 +81,8 @@ try {
   await draft.waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await choose('Edit surface');
+  await choose('Manage Planning');
+  await click('Edit surface');
   await click('Application-first');
   await click('Save surface');
   await page.waitForURL((url) => url.pathname === '/jobs');

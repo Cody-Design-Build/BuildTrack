@@ -1,4 +1,5 @@
 import { useActiveView } from '../useActiveView';
+import { SurfaceActions } from './SurfaceActions';
 import { viewLinks } from '../surface';
 import { useSurfaces } from '../useSurfaces';
 import { PageChat } from './PageEvidence';
@@ -21,7 +22,7 @@ import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { BasePilot } from './BasePilot';
 import { useWorkspaceAccess } from './WorkspaceLaunch';
 import { signOut } from './CloudGate';
-import { FileText, Layers, Pencil, Plus } from 'lucide-react';
+import { FileText, Layers, Star, Plus } from 'lucide-react';
 import { WorkspaceBrand } from './WorkspaceBrand';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -47,18 +48,20 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const draftView = useNewViewDraft();
   const conversation = inAgent && entry?.versions[0].layout === 'conversation';
   const personal = (!inAgent || conversation) && !inBase ? entry : undefined;
-  const editPage = page ?? personal?.versions[0].pages[0].id;
+  const [managing, setManaging] = useState<string>();
+  const target = items?.find(item => item.id === managing);
   const creating = useLocation().pathname === '/surface/new';
   const view = personal?.versions[0].name ?? (inAgent ? 'Agent' : inBase ? 'Base' : creating ? 'New surface' : 'BuildTrack');
   const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={view} />;
   const style = 'flex min-w-0 items-center gap-2 rounded-md text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger aria-label="Switch apps" title={view} className={cn(style, 'h-11 hover:bg-muted data-[state=open]:bg-muted', collapsed ? 'px-2' : '-mx-2 flex-1 px-2')}>
         {brand}
         {!collapsed && <ChevronsUpDown className="ml-auto size-4 shrink-0 text-muted-foreground" />}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-[75vh] w-56 overflow-y-auto">
+      <DropdownMenuContent align="start" className="max-h-[75vh] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
         <DropdownMenuItem asChild>
           <Link to="/" state={{ surfaceId: null }} aria-current={!entry && !creating && !inBase && !inAgent}><Layers /> BuildTrack {!entry && !creating && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
         </DropdownMenuItem>
@@ -73,25 +76,31 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
           <Database /> Base <span className="ml-auto text-xs">Coming soon</span>
         </DropdownMenuItem>}
         {enabled && <>
-          {items?.map(({ id, versions: [current] }) => (
-            <DropdownMenuItem asChild key={id}>
-              <Link to={current.layout === 'conversation' && nativeAgent && available
-                ? '/agent?surface=' + id
-                : `/surface/${id}/${(viewLinks(current, availableItems)[0]?.page ?? current.pages[0]).id}`}>
-                {current.layout === 'conversation' ? <Bot /> : <Layers />}<span className="truncate">{current.name}</span>
-                {personal && personal.id === id && <Check className="ml-auto" />}
-              </Link>
-            </DropdownMenuItem>
+          {items?.map(({ id, versions: [current], isDefault }) => (
+            <div key={id} className="flex items-center gap-1">
+              <DropdownMenuItem asChild className="min-w-0 flex-1">
+                <Link to={current.layout === 'conversation' && nativeAgent && available
+                  ? '/agent?surface=' + id
+                  : `/surface/${id}/${(viewLinks(current, availableItems)[0]?.page ?? current.pages[0]).id}`}>
+                  {current.layout === 'conversation' ? <Bot /> : <Layers />}<span className="truncate">{current.name}</span>
+                  {isDefault && <Star aria-hidden className="fill-current" />}
+                  {personal && personal.id === id && <Check className="ml-auto" />}
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem aria-label={'Manage ' + current.name} title={'Manage ' + current.name}
+                className="shrink-0" onSelect={() => setManaging(id)}><Ellipsis /></DropdownMenuItem>
+            </div>
           ))}
           <DropdownMenuSeparator />
-          {available && draftView && <DropdownMenuItem onSelect={draftView}><Bot /> Create with Agent</DropdownMenuItem>}
+          {available && draftView && <DropdownMenuItem onSelect={() => draftView()}><Bot /> Create with Agent</DropdownMenuItem>}
           <DropdownMenuItem asChild><Link to="/surface/new"><Plus /> New surface</Link></DropdownMenuItem>
-          {personal && editPage && <DropdownMenuItem asChild>
-            <Link to={`/surface/${personal.id}/${editPage}/edit`}><Pencil /> Edit surface</Link>
-          </DropdownMenuItem>}
         </>}
       </DropdownMenuContent>
     </DropdownMenu>
+    {target && <SurfaceActions key={target.id} entry={target} active={personal?.id === target.id}
+      page={personal?.id === target.id ? page : undefined} draft={available ? draftView : undefined}
+      close={() => setManaging(undefined)} />}
+    </>
   );
 }
 

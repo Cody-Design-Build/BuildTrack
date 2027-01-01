@@ -1,7 +1,10 @@
+import { useSurfaces } from './useSurfaces';
+import { viewLinks } from './surface';
+import { useAvailableSidebarItems } from './components/useSidebarNav';
 import { ActiveViewProvider } from './useActiveView';
 import { AgentPage, AgentProvider, nativeAgent } from './components/NativeAgent';
 import { BasePilotProvider } from "./components/BasePilot";
-import { Fragment, StrictMode, useLayoutEffect, type ReactNode } from 'react';
+import { Fragment, StrictMode, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, matchPath, useLocation } from 'react-router-dom';
 import { StoreProvider, useStore } from './store';
@@ -54,6 +57,19 @@ function NotFound() {
 /** Pages come from the plugins that are on; settings is part of the app itself. */
 function AppRoutes() {
   const plugins = usePlugins();
+  const location = useLocation();
+  const { items } = useSurfaces();
+  const available = useAvailableSidebarItems();
+  // Only a fresh home visit uses the preference. Leave bookmarks and explicit navigation alone.
+  const [landing] = useState(() => location.key === 'default' && location.pathname === '/' &&
+    !location.search && !location.hash && !location.state ? items?.find(item => item.isDefault)?.id : undefined);
+  const start = landing && location.key === 'default' && items?.find(item => item.id === landing);
+  if (start) {
+    const surface = start.versions[0];
+    const first = viewLinks(surface, available)[0]?.page;
+    if (first && (surface.layout !== 'conversation' || nativeAgent))
+      return <Navigate replace to={`/surface/${start.id}/${first.id}`} />;
+  }
   return (
     <Routes>
       {plugins.flatMap((p) => p.routes ?? []).map(({ path, component: Page }) => (

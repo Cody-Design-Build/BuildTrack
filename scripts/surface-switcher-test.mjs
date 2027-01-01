@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium' });
+try {
+  const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  p.setDefaultTimeout(6000);
+  const origin = process.env.SURFACE_TEST_URL || 'http://127.0.0.1:5197';
+  const role = (role, name) => p.getByRole(role, { name, exact: true });
+  const click = (name) => role('button', name).click();
+  const switcher = p.locator('#main-sidebar').getByLabel('Switch apps');
+  async function manage(name) {
+    await switcher.click();
+    await role('menuitem', 'Manage ' + name).click();
+  }
+  const title = (name) => role('heading', name).first().waitFor();
+  await p.goto(origin + '/surface/new');
+  await p.getByLabel('Surface name').fill('Site');
+  await click('Save surface');
+  await title('Morning dashboard');
+  assert.equal(await p.getByText('Edit surface', { exact: true }).count(), 0);
+  await click('Edit view');
+  await p.getByLabel('View name', { exact: true }).fill('Today');
+  await p.getByLabel('Block 1 title').fill('My jobs');
+  await click('Save view');
+  await title('Today');
+  await title('My jobs');
+  await p.setViewportSize({ width: 390, height: 844 });
+  await click('Edit view');
+  const dialog = p.getByRole('dialog');
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await click('Cancel');
+  await p.getByRole('button', { name: 'Switch apps', exact: true }).first().click();
+  await role('menuitem', 'Manage Site').click();
+  await role('button', 'Rename').waitFor();
+  await p.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await p.setViewportSize({ width: 1400, height: 900 });
+  await role('link', 'Two-week lookahead').first().click();
+  await title('Two-week lookahead');
+  await manage('Site');
+  await click('Duplicate');
+  await p.getByLabel('Surface name').fill('Field');
+  await click('Create copy');
+  await manage('Field');
+  await click('Rename');
+  await p.getByLabel('Surface name').fill('Crew desk');
+  await click('Save name');
+  await manage('Crew desk');
+  await click('Move up');
+  await switcher.click();
+  const menu = await p.getByRole('menu').innerText();
+  assert.ok(menu.indexOf('Crew desk') < menu.indexOf('Site'));
+  await role('menuitem', 'Manage Crew desk').click();
+  await click('Set as default');
+  await p.goto(origin + '/');
+  await title('Today');
+  assert.equal(await switcher.innerText(), 'Crew desk');
+  await manage('Crew desk');
+  await click('Delete');
+  await click('Delete surface');
+  await p.waitForURL(origin + '/');
+  await switcher.click();
+  assert.equal(await role('menuitem', 'Crew desk').count(), 0);
+  await role('menuitem', 'Site').click();
+  await title('Today');
+  await click('Open Agent');
+  await click('Open field');
+  await p.getByLabel('Message', { exact: true }).waitFor();
+  await manage('Site');
+  await click('Edit with Agent');
+  await p.getByLabel('Message', { exact: true }).waitFor();
+  assert.match(await p.getByLabel('Message', { exact: true }).inputValue(), /Site/);
+  console.log('PASS view scope, duplicate, rename, ordering, default, deletion and Agent draft');
+} finally {
+  await browser.close();
+}

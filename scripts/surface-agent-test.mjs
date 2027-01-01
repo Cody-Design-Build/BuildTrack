@@ -56,7 +56,9 @@ try {
   await p.waitForURL(/\/surface\/[^/]+\/review$/);
   await p.reload();
   await p.getByText('Weekly review', { exact: true }).first().waitFor();
-  await p.getByText("Edit surface", { exact: true }).click();
+  await p.locator('#main-sidebar').getByLabel('Switch apps').click();
+  await p.getByRole('menuitem', {name:'Manage Planning'}).click();
+  await p.getByRole('button', {name:'Edit surface'}).click();
   await editor.fill(source);
   await p.getByText("Save surface", { exact: true }).click();
   const switcher = p.locator('#main-sidebar').getByLabel('Switch apps');
@@ -93,7 +95,9 @@ try {
   await menu.waitFor();
   await menu.getByRole("link", { name: "Two-week lookahead" }).click();
   await p.getByRole("heading", { name: "Two-week lookahead" }).waitFor();
-  await p.getByText("Restore previous", { exact: true }).click();
+  await switcher.click();
+  await p.getByRole('menuitem', {name:'Manage Surface 2'}).click();
+  await p.getByRole('button', {name:'Restore previous'}).click();
   await p.getByRole("heading", { name: "Weekly review" }).waitFor();
   await p.getByLabel("Switch apps").first().click();
   await p.getByText("Planning", { exact: true }).last().waitFor();
@@ -211,6 +215,15 @@ try {
   assert.deepEqual(await sidebar.getByRole('link').allTextContents(), project.pages.map(page => page.title));
   await sidebar.getByRole('link',{name:'Outstanding tasks'}).click();
   await p.waitForURL('**/work');
+  await p.getByRole('button',{name:'Edit view',exact:true}).click();
+  await p.getByLabel('My tasks',{exact:true}).check();
+  await p.getByLabel('Due date',{exact:true}).selectOption('today');
+  await p.getByRole('button',{name:'Save view'}).click();
+  await p.reload();
+  await p.getByText(/Grouped by job/).waitFor();
+  await p.getByRole('button',{name:'Edit view',exact:true}).click();
+  assert.ok(await p.getByLabel('My tasks',{exact:true}).isChecked());
+  assert.equal(await p.getByLabel('Due date',{exact:true}).inputValue(),'today');
   console.log('PASS approved multi-page composition opens the first page and populates navigation');
   console.log('PASS sidebar preview, decline, create, list, update and stale undo outside editor');
   console.log('PASS Surface editor context, reviewed fill, stale edit rejection and member save');
