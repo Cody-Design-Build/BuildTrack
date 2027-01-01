@@ -35,9 +35,9 @@ const bundle = await build({
 const origin = 'https://app.example.test';
 const items = Array.from({ length: 51 }, (_, i) => ({
   id: String(100 - i), date: i === 50 ? '2026-02-01' : '2026-02-02',
-  bank: i === 50 ? 'Second Bank' : 'Example Bank', account: i === 50 ? 'Business Card' : 'Business Checking •••• 0012',
+  bank: i === 50 ? 'Second Bank' : 'Example Bank', account: i === 50 ? 'Business Card' : 'Example Bank Business Checking •••• 0012',
   description: i === 50 ? 'Refund sample' : 'Purchase ' + i, merchant: null,
-  amount: i === 50 ? '-42.25' : '11.99', currency: 'USD', pending: i === 50,
+  amount: i === 50 ? '-42.25' : i === 1 ? '1234567.89' : '11.99', currency: 'USD', pending: i === 50,
 }));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium' });
 try {
@@ -77,6 +77,25 @@ try {
   const statusLink = page.getByText('Bank feed status');
   assert.equal(await statusLink.count(), 0);
   assert.deepEqual(cursors, [null, 'more']);
+  // Keep the viewport wide while the Agent pane takes space from Banking.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const card = page.locator('[data-slot="card"]').filter({ has: next });
+  for (const width of [1480, 980, 760, 560, 320, 1480]) {
+    await card.evaluate((el, w) => { el.style.width = w + 'px'; }, width);
+    const layout = await card.locator('table').evaluate(table => {
+      const row = table.rows[1];
+      return { width: table.clientWidth, account: row.cells[2].offsetWidth,
+        height: row.offsetHeight, overflow: table.parentElement.scrollWidth > table.parentElement.clientWidth };
+    });
+    assert.equal(layout.overflow, false);
+    if (width >= 980) {
+      assert.ok(layout.account >= layout.width * 0.25, JSON.stringify(layout));
+      assert.ok(layout.height <= 64, JSON.stringify(layout));
+    }
+    if (width <= 560) assert.equal(layout.account, 0);
+    await page.getByText('-$1,234,567.89', { exact: true }).waitFor();
+  }
+  await card.evaluate(el => el.style.removeProperty('width'));
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 800 });
     for (const radius of [0, 12]) {
@@ -85,7 +104,7 @@ try {
       assert.ok(await page.locator('.page').evaluate(el => el.scrollWidth <= el.clientWidth));
     }
   }
-  assert.equal(await page.getByText('-$11.99', { exact: true }).count(), 50);
+  assert.equal(await page.getByText('-$11.99', { exact: true }).count(), 49);
   await next.click();
   await refund.waitFor();
   await page.getByText('+$42.25', { exact: true }).waitFor();
@@ -93,7 +112,7 @@ try {
   await refund.waitFor({ state: 'hidden' });
   const search = page.getByLabel('Search transactions');
   await search.fill('0012');
-  assert.equal(await page.getByText('-$11.99', { exact: true }).count(), 50);
+  assert.equal(await page.getByText('-$11.99', { exact: true }).count(), 49);
   await search.clear();
   await page.getByLabel('Account', { exact: true }).selectOption({ label: 'Second Bank · Business Card' });
   await refund.waitFor();
