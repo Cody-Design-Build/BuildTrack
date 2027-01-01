@@ -5,6 +5,7 @@
 // that token, so the database's access rules apply exactly as in the app: one company's data
 // only. The server never holds a secret key.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { restrictedRecords } from '../record-access';
 import { readyDb } from '../seed';
 import { loadRecords, type Sorts } from '../records';
 import { activeOf, normalizeChoices } from '../plugins/activation';
@@ -71,11 +72,18 @@ export async function signInRequest(request: Request, env: AgentEnv, signIn: Sig
   return { sb, token, claims, user, company };
 }
 
+export class RestrictedRecords extends Error {
+  constructor() {
+    super('This operation requires access to the full workspace.');
+  }
+}
+
 /**
  * The company's data as the app sees it (every list, and samples for a list the company has
  * never had), what the database holds, and the plugins that are on.
  */
 export async function loadCompany(sb: SupabaseClient, companyId: string) {
+  if (await restrictedRecords(sb, companyId)) throw new RestrictedRecords();
   const sorts: Sorts = new Map();
   const stored = await loadRecords(sb, companyId, sorts);
   const db = readyDb(stored);

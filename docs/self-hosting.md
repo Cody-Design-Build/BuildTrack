@@ -68,6 +68,8 @@ Everyone can sign in with a 6-digit code emailed to them, so you can skip this. 
 
 ## 6. First sign-in
 
+Before adding people who need limited access, follow [business role setup](business-roles.md). Record enforcement requires a separate company activation after migration and client upgrades.
+
 Open your app and sign in with the address you invited in step 3, by Google or with a 6-digit code emailed to you. You're the owner, and you stay signed in on that device. Your company starts on the sample data, so you can find your way around; replace it with your own jobs, people and cost codes as you go. Every change saves automatically and shows up on teammates' screens live.
 
 ### Email for sign-in codes

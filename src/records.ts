@@ -161,6 +161,16 @@ export class DatabaseNeedsUpdate extends Error {
 /** Rows per save_records() call. A larger change goes in several calls that share its id. */
 const CHUNK = 500;
 
+export class RecordAccessDenied extends Error {}
+
+/** Never split a restricted edit across transactions or retry a denied portion. */
+export async function writePartialChanges(client: SupabaseClient, companyId: string, changes: Changes, context: ChangeContext) {
+  if (changes.upserts.length + changes.deletes.length > CHUNK) {
+    throw new RecordAccessDenied('Too many changes for one restricted save. Reload and make smaller edits.');
+  }
+  await saveRows(client, companyId, context, changes.upserts, changes.deletes);
+}
+
 /**
  * Writes the changes for the company through save_records(), labelled with `context` (its id and
  * description reach every history row). Changes only admins may make (adminOnly) are sent last, on
@@ -189,6 +199,7 @@ async function saveRows(client: SupabaseClient, companyId: string, change: Chang
       upserts: chunk.filter((r): r is Row => !('delete' in r)).map(({ company_id: _, ...r }) => r),
       deletes: chunk.filter((r) => 'delete' in r).map(({ collection, id }) => ({ collection, id })),
     });
+    if (error?.code === '42501') throw new RecordAccessDenied('Permission denied. Changes were not saved. Reload to discard them.');
     if (error) throw error.code === 'PGRST202' ? new DatabaseNeedsUpdate() : new Error(error.message);
   }
 }

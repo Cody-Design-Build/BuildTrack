@@ -65,9 +65,12 @@ export function CloudGate({ children }: { children: (initial: Db | undefined) =>
           else if (!cancelled) setState({ step: 'workspace' });
           return;
         }
-        const saved = await loadDb();
+        const snapshot = await loadDb();
         let db: Db;
-        if (saved) {
+        if (snapshot.kind === 'partial') {
+          db = snapshot.db;
+        } else if (snapshot.db) {
+          const saved = snapshot.db;
           // Run the same upgrades as browser data (e.g. sample records for a newer
           // feature), save what they added, and make sure every list exists.
           db = fromCloud(saved);

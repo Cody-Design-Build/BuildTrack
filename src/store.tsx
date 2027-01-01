@@ -4,7 +4,7 @@ import type { Db } from './data';
 import { isPreLaunch, readyDb, seed } from './seed';
 import { installedPlugins, filesInUse } from './plugins/registry';
 import { pruneFiles, syncFiles } from './files';
-import { cloud, useCloudSync } from './cloud';
+import { cloud, hasPartialRecords, useCloudSync } from './cloud';
 import { localHistory, useLocalHistory } from './history-local';
 import { cloudHistory } from './history-cloud';
 import type { HistorySource } from './core/history/source';
@@ -109,7 +109,8 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
   useLocalHistory(db);
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(db));
+      if (hasPartialRecords()) localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, JSON.stringify(db));
     } catch {
       /* ignore */
     }
@@ -118,6 +119,7 @@ export function StoreProvider({ children, initial }: { children: ReactNode; init
   // then send the team any file it doesn't have yet. Only at start-up, because undo can bring
   // back a reference during the session.
   useEffect(() => {
+    if (hasPartialRecords()) return; // Hidden references are not orphaned files.
     // every installed plugin (on or off) says which stored files its records still use
     const keep = new Set(filesInUse(hist.now).filter(Boolean));
     pruneFiles(keep)
