@@ -5,7 +5,8 @@ const title = z.string().trim().min(1).max(80);
 const text = z.string().trim().min(1).max(160);
 export const sortSchema = z.enum(['name', 'date', 'status', 'job']);
 export const dueSchema = z.enum(['overdue', 'today', 'lookahead']);
-const sourceSchema = z.enum(['tasks', 'jobs', 'contacts']);
+export const widgetKinds = z.enum(['metric', 'list', 'table', 'bar']);
+export const sourceSchema = z.enum(['tasks', 'jobs', 'contacts']);
 const compositionFilters = z.strictObject({
   search: text.optional(),
   jobId: text.optional(),
@@ -16,7 +17,7 @@ const dataWidgetSchema = z
   .strictObject({
     title,
     source: sourceSchema,
-    kind: z.enum(['metric', 'list', 'table', 'bar']),
+    kind: widgetKinds,
     status: text.optional(),
     search: text.optional(),
     due: dueSchema.optional(),

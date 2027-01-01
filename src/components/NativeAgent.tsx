@@ -228,7 +228,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,
         ...(surfaceEnabled || page?.label === 'Agent workspace' ? {
-          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace'),
+          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only'),
         } : {}),
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),

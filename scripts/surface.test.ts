@@ -1,3 +1,4 @@
+import { viewCatalog } from '../src/viewCatalog';
 import { Wrench } from 'lucide-react';
 import assert from 'node:assert/strict';
 import { sidebarProposal } from '../src/sidebarProposal';
@@ -104,3 +105,10 @@ assert.equal(viewLinks(savedAccounting, [
   { to: '/banking', label: 'Banking', group: 'operations', order: 10, icon: Wrench },
 ])[0].page.to, '/banking');
 console.log('PASS Surface definitions, storage, rollback and Accounting proposal');
+
+const limited = viewCatalog([{to:'/tasks',label:'Tasks'}, {to:'/settings',label:'Settings'}], true, false, true);
+assert.deepEqual(limited.screens, [{to:'/tasks',label:'Tasks'}]);
+assert.deepEqual(limited.sources.tasks.links, []);
+assert.deepEqual(limited.operations, []);
+assert.equal(limited.sources.tasks.widgets, true);
+assert.ok(limited.widgets.includes('bar'));
