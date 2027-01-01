@@ -10,6 +10,8 @@ Workspace owners can open **Financials → Banking**, visit `/banking`, or choos
 
 The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
 
+The register adjusts to the space available beside the Agent panel. At narrower widths the date moves above the description and the status moves below the amount. On small screens the account appears below the description.
+
 Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. To check when the importer ran, open **Bank feed status**.
 
 The register and account filter use the official name from Plaid, falling back to the display name. Search by name or the last four digits. When the bank supplies no four-digit mask, only the name appears. Duplicate or unnamed accounts use a numbered label. Only accounts with imported activity appear in the filters. If an account looks empty, check its feed status and compare with the bank statement.
