@@ -85,6 +85,9 @@ jobs:
           CHROMIUM_PATH: /usr/bin/google-chrome
       # Access rules: every migration on PGlite, then who can see and do what.
       - run: npm run test:db
+      - run: node scripts/collections-browser.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
       - run: node scripts/permissions-browser.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome

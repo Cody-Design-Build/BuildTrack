@@ -72,7 +72,8 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
 }
 
 function DataPage({ view, title, action }: { view: AgentView; title: string; action: React.ReactNode }) {
-  const [search, setSearch] = useState(view.search ?? '');
+  const [search, setSearch] = useState('search' in view ? view.search ?? '' : '');
+  if (view.source === 'custom') return <AgentDataView action={action} view={{ ...view, title }} />;
   const current = { ...view, title, search: search.trim() || undefined };
   return <>
     <PageEvidence label={title} scope={current} rows={[]} />

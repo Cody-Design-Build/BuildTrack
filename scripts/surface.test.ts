@@ -95,3 +95,9 @@ assert.throws(()=>sidebarProposal(owned,'sidebar_read',{id,pageId:'absent'}));
 const modified=revise(owned,id,proposed);
 assert.deepEqual(modified[0].originals,preset.pages);
 assert.throws(()=>sidebarProposal(modified,'sidebar_update',patch));
+
+const reference = {title:'Inventory',source:'custom',collection:crypto.randomUUID()};
+const customPage = {...page,view:reference};
+assert.deepEqual(parse({...value,pages:[customPage]}).pages[0].view,reference);
+for (const extra of [{rows:['hidden']},{collection:'unknown'},{search:'private'}])
+  assert.throws(() => parse({...value,pages:[{...customPage,view:{...reference,...extra}}]}));

@@ -66,6 +66,8 @@ Everyone can sign in with a 6-digit code emailed to them, so you can skip this. 
 3. Deploy, and add your own domain if you like (e.g. `app.yourcompany.com`).
 4. In Supabase, **Authentication → URL Configuration**: set the Site URL to your app's address and add it to the redirect URLs as `https://app.yourcompany.com/**`.
 
+See [custom collection setup and recovery](custom-collections.md#set-up-a-shared-installation) before storing custom records.
+
 ## 6. First sign-in
 
 Before adding people who need limited access, follow [business role setup](business-roles.md). Record enforcement requires a separate company activation after migration and client upgrades.

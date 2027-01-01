@@ -4,6 +4,10 @@ Owners can [manage business roles](business-roles.md#manage-business-roles) in S
 
 The rules behind each part of the app, in more detail than the [README](../README.md).
 
+## Custom collections
+
+Open [Settings → Collections](custom-collections.md) to manage shared lists or add them to a Surface.
+
 ## Desktop navigation
 
 Use the buttons at the outer edges of the top bar to toggle navigation on the left and Agent on the right. Open panels use your theme’s accent color. When Agent is available, the session picker stays just below the top bar. To search jobs, open **Jobs** and use its search field. Other views, including Schedule, keep their own search controls.

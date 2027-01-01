@@ -43,6 +43,8 @@ export function ViewEditor({
         </label>
         {composition ? (
           <CompositionEditor value={composition} onChange={(composition) => update({ composition })} />
+        ) : view?.source === 'custom' ? (
+          <p>Everyone who can open this surface can see its title. Collection records require separate access. Search terms stay local.</p>
         ) : view ? (
           <>
             <label className="grid gap-1">

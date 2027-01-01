@@ -15,6 +15,7 @@ const byJob = { ...common, jobId: text.optional(), groupBy: z.enum(['job', 'stat
 
 // A session may store filters, never result rows, paths or executable expressions.
 export const agentViewSchema = z.discriminatedUnion('source', [
+  z.strictObject({ title: common.title, source: z.literal('custom'), collection: z.uuid() }),
   z.strictObject({ ...common, source: z.literal('jobs') }),
   z.strictObject({ ...common, source: z.literal('contacts') }),
   z.strictObject({ ...byJob, source: z.literal('procurement') }),
@@ -51,6 +52,7 @@ const selection = z.object({
 
 function rows({ view, db, tasks, viewer, today, selections }: Inputs): Row[] {
   switch (view.source) {
+    case 'custom': return []; // Loaded separately with the current viewer’s session.
     case 'jobs':
       return db.jobs.map((j) => ({ id: j.id, name: j.name, detail: j.address, statuses: [j.status] }));
     case 'contacts':
@@ -109,7 +111,7 @@ function rows({ view, db, tasks, viewer, today, selections }: Inputs): Row[] {
 
 export function agentViewRows(input: Inputs) {
   const { view, db, routes } = input;
-  if (!routes.has('/' + view.source) || (view.source === 'procurement' && !input.selections)) return undefined;
+  if (view.source === 'custom' || !routes.has('/' + view.source) || (view.source === 'procurement' && !input.selections)) return undefined;
   const jobs = new Map(routes.has('/jobs') ? db.jobs.map((j) => [j.id, j.name]) : []);
   const search = view.search?.toLowerCase();
   const status = view.status?.toLowerCase();
@@ -147,6 +149,7 @@ export function quickTaskStatus(text: string) {
 }
 
 export function quickView(view: AgentView, text: string): AgentView | undefined {
+  if (view.source === 'custom') return; // Search stays local and out of shared definitions.
   const search = quickSearch(text);
   if (search !== undefined) return agentViewSchema.parse({ ...view, search: search || undefined });
   const command = text.trim().toLowerCase().replace(/\.$/, '');
