@@ -19,7 +19,7 @@ test(
     const dir = await mkdtemp(join(tmpdir(), "cdb-api-"));
     const base = "http://127.0.0.1:" + a.port;
     const start = () =>
-      spawn(process.execPath, ["server.ts", "--offline"], {
+      spawn(process.execPath, ["--import", "./temporary.ts", "server.ts", "--offline", "--temporary-parent=" + process.pid], {
         env: { ...process.env, BUILDTRACK_DATA: dir, PORT: String(a.port) },
       });
     let child = start();
