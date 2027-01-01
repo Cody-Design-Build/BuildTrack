@@ -14,6 +14,10 @@ In **Settings → Appearance → Corners**, choose **Square** for sharp button c
 
 Select the build indicator beside your initials for version and connection details. BuildTrack checks for updates every minute and when you return to the tab. When a release is available, select **Update** to reload. Look beside your initials, in the top bar if the sidebar is hidden, or in the bottom bar on phones.
 
+## Banking
+
+On installations with [Plaid bank feeds](plaid.md), workspace owners can open **Financials → Banking** to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction, and use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
+
 ## Personal workspace
 
 On hosts with automatic storage provisioning, first sign-in starts setup. If you see “Private storage is not ready,” close and reopen the workspace after a few seconds. Contact the operator if the message persists.

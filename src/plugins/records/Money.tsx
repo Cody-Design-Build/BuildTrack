@@ -4,6 +4,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, Download, Plus, Receipt, ReceiptText, Wallet } from 'lucide-react';
+import { useIsAdmin } from '../../lib/useIsAdmin';
 import { PageHeader } from '../../components/Layout';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
@@ -537,6 +538,11 @@ function MoneyTransactions() {
   );
 }
 
+function BankingLink() {
+  const owner = useIsAdmin(true);
+  return owner ? <Link className="j-tab" to="/banking">Banking</Link> : null;
+}
+
 export function Money() {
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState<string | null>(null);
@@ -620,6 +626,7 @@ export function Money() {
         <button type="button" className={'j-tab' + (tabId === 'transactions' ? ' active' : '')} onClick={() => goTab('transactions')}>
           Transactions
         </button>
+        {import.meta.env.VITE_CONNECTIONS === '1' && <BankingLink />}
 
         {inTabs.length > 0 && (
           <>

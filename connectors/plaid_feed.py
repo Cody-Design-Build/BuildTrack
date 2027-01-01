@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import psycopg
 from psycopg.types.json import Jsonb
 from uuid import UUID
@@ -141,6 +142,50 @@ def sync(config_path, production):
     with connect(cfg) as db:
         for name, token_path in cfg["items"].items():
             import_item(db, cfg, name, token_path)
+
+
+REGISTER_LIMIT = 250
+
+
+def register(config_path, production, company, cursor=None):
+    """Read one page of the owner's register without exposing Plaid IDs or raw JSON."""
+    cfg = config(config_path, production)
+    if cfg["company"] != company:
+        raise ValueError("Wrong workspace")
+    before = None
+    key = None
+    if cursor is not None:
+        if not isinstance(cursor, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}:[0-9a-f]{64}", cursor):
+            raise ValueError("Invalid cursor")
+        before = date.fromisoformat(cursor[:10])
+        key = cursor[11:]
+    with connect(cfg) as db:
+        # Include inactive accounts in the numbering so closing one doesn't rename others.
+        rows = db.execute("""
+            with accounts as (
+                select name, account_id, dense_rank() over (partition by name order by account_id) as ordinal
+                from plaid_private.accounts
+                where company_id=%s and environment=%s and name=any(%s)
+            ), entries as (
+                select t.name, a.ordinal, t.posted_on, t.amount, t.currency, t.pending,
+                    coalesce(nullif(t.details->>'original_description',''), t.details->>'name','') as description,
+                    t.details->>'merchant_name' as merchant,
+                    encode(sha256(convert_to(jsonb_build_array(t.name,t.transaction_id)::text,'UTF8')), 'hex') as key
+                from plaid_private.transactions t join accounts a using (name,account_id)
+                where t.company_id=%s and t.environment=%s and not t.removed
+            )
+            select key,name,ordinal,posted_on,description,merchant,amount,currency,pending
+            from entries where %s::date is null or (posted_on,key)<(%s::date,%s::text)
+            order by posted_on desc,key desc limit %s
+        """, (company, cfg["environment"], list(cfg["items"]), company, cfg["environment"],
+              before, before, key, REGISTER_LIMIT + 1)).fetchall()
+    items = [dict(id=row_id, bank=bank, account=f"Account {ordinal}", date=day.isoformat(),
+                  description=description, merchant=merchant, amount=format(amount, "f"),
+                  currency=currency, pending=pending)
+             for row_id, bank, ordinal, day, description, merchant, amount, currency, pending
+             in rows[:REGISTER_LIMIT]]
+    after = f"{items[-1]['date']}:{items[-1]['id']}" if len(rows) > REGISTER_LIMIT else None
+    return {"items": items, "next": after}
 
 
 def status(config_path, production, company):

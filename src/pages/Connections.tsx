@@ -176,7 +176,7 @@ function BankFeed({ data }: { data: unknown }) {
     <p role="alert">Feed status unavailable. Check the connector configuration and import log.</p>
   </SettingsCard>;
   const { items, environment } = result.data;
-  return <SettingsCard title="Plaid bank feeds" note={environment === 'sandbox'
+  return <SettingsCard title="Plaid bank feeds" action={<a className="text-sm font-medium underline underline-offset-4" href="/banking">View transactions</a>} note={environment === 'sandbox'
     ? 'Sandbox · Test accounts only'
     : 'Company accounts · Read-only imports. Check statement dates before reconciling.'}>
     <div className="divide-y">
