@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /agent
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: "@earendil-works/*"
+    groups:
+      pi:
+        patterns:
+          - "@earendil-works/*"

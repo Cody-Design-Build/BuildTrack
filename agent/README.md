@@ -1,6 +1,6 @@
 # BuildTrack Agent
 
-The web app owns the employee interface. This Node service runs Pi Durable and checks access for each employee. Its dependencies and storage are independent of the web build.
+The web app owns the employee interface. This Node service hosts the [BuildTrack harness on Pi and PiDurable](../docs/pi.md) and checks access for each employee. Its dependencies and storage are independent of the web build.
 
 From this directory on Linux with Node 26.14 or later, run `npm ci` then `npm run demo`. Open the loopback URL printed by the service. The offline demo stores its own SQLite data under the user's local application data directory. Use a fresh external directory for BUILDTRACK_DATA to isolate a demo. Never expose the single-user server to a network.
 
