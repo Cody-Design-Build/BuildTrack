@@ -712,7 +712,7 @@ function AccentSwatch({ id, name, theme, mode, selected }: { id: Accent; name: s
       aria-pressed={selected}
       title={name}
       className={cn(
-        'flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-sm transition-colors hover:border-foreground/30',
+        'flex items-center gap-2 border py-1 pl-1 pr-3 text-sm transition-colors hover:border-foreground/30',
         selected && 'border-primary ring-2 ring-primary/25 hover:border-primary',
       )}
     >

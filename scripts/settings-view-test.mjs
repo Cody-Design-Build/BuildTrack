@@ -34,6 +34,20 @@ try {
     await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
     assert.equal(await switcher.getAttribute('title'), name);
   }
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  const corners = page.getByRole('slider', { name: /Exact size/ });
+  for (const [key, setting, expected] of [['Home', '0px', '0px'], ['End', '20px', '15px'], ['Home', '0px', '0px']]) {
+    await corners.press(key);
+    await page.waitForFunction(expected => getComputedStyle(document.documentElement)
+      .getPropertyValue('--radius').trim() === expected, setting);
+    await page.evaluate(() => Promise.all(document.getAnimations()
+      .filter(animation => animation.transitionProperty?.includes('radius'))
+      .map(animation => animation.finished)));
+    const mismatches = await page.getByRole('button').evaluateAll((buttons, expected) =>
+      buttons.filter(button => getComputedStyle(button).borderTopLeftRadius !== expected)
+        .map(button => button.getAttribute('aria-label') || button.textContent.trim().slice(0, 25)), expected);
+    assert.deepEqual(mismatches, [], 'Buttons follow Appearance → Corners');
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('http://127.0.0.1:5197/settings?section=profile');
   await checkClosePosition();
