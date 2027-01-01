@@ -1,4 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useState, type Dispatch, type SetStateAction, type ReactNode } from 'react';
+import { useLocation, type NavigateFunction } from 'react-router-dom';
+import type { ToolRequest } from '../nativeWorkspace';
 import { PageEvidence } from './PageEvidence';
 
 type Detail = { label: string; target: object; text?: string };
@@ -6,8 +8,36 @@ type Slot = 'editor' | 'preview';
 type Details = Partial<Record<Slot, Detail>>;
 const DetailContext = createContext<Dispatch<SetStateAction<Details>> | undefined>(undefined);
 
+// Switching from the full Agent to the Settings sidebar remounts the chat.
+// Keep the pending request alive until the destination commits its resolved section.
+const pending = new Map<string, (section?: string) => void>();
+
+export async function openAgentSettings(id: string, target: string, request: ToolRequest, navigate: NavigateFunction, show?: () => void) {
+  if (pending.has(id)) return;
+  await request('api/action', { id, opened: true });
+  if (pending.has(id)) return;
+  let timer: number | undefined;
+  try {
+    const rendered = new Promise<string | undefined>(resolve => {
+      pending.set(id, resolve);
+      timer = window.setTimeout(() => resolve(undefined), 8000);
+    });
+    show?.();
+    navigate('/settings?section=' + encodeURIComponent(target), { state: { settingsRequest: id } });
+    const section = await rendered;
+    await request('api/action', { id, reply: { opened: section === target, section } });
+  } finally {
+    window.clearTimeout(timer);
+    pending.delete(id);
+  }
+}
+
 /** One publisher per route. Nested editors contribute only explicitly allowed data. */
 export function SettingsContext({ section, label, children }: { section: string; label: string; children: ReactNode }) {
+  const requestId = useLocation().state?.settingsRequest;
+  useLayoutEffect(() => {
+    if (typeof requestId === 'string') pending.get(requestId)?.(section);
+  }, [requestId, section]);
   const [details, setDetail] = useState<Details>({});
   const detail = details.preview ?? details.editor;
   const rows = [];

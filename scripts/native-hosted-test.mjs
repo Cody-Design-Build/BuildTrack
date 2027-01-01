@@ -9,19 +9,26 @@ const gateway = 'https://ai.example.test/native/';
 const bundle = await build({ alias:{"@":process.cwd()+"/src"},
   stdin: {resolveDir: process.cwd(), loader:'tsx', contents:`
     import { createRoot } from 'react-dom/client';
-    import { BrowserRouter } from 'react-router-dom';
+    import { BrowserRouter, useLocation } from 'react-router-dom';
     import { AgentProvider, AgentPage, Sessions } from './src/components/NativeAgent';
     import { MemorySettings } from './src/pages/MemorySettings';
     import { SkillSettings } from './src/pages/SkillSettings';
     import { closeNativeWorkspace } from './src/nativeWorkspace';
     import { useState } from 'react';
+    import { SettingsContext } from './src/components/SettingsContext';
+    function SettingsFixture() {
+      const route = useLocation();
+      if (route.pathname !== '/settings') return null;
+      const section = route.search === '?section=connections' ? 'connections' : 'general';
+      return <SettingsContext section={section} label={section}><div>Rendered {section}</div></SettingsContext>;
+    }
     function Composer() {
       const [compact, setCompact] = useState(false);
       return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
       {location.pathname === "/settings" && (location.search === "?section=memory" ? <MemorySettings/> : <SkillSettings/>)}
-      <Sessions collapsed={false}/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
+      <Sessions collapsed={false}/><SettingsFixture/><Composer/><button onClick={closeNativeWorkspace}>Logout</button>
     </AgentProvider></BrowserRouter>);`},
   resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
     // This isolated chat harness has no StoreProvider. Surface integration runs in surface-agent-test.
@@ -151,7 +158,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
-  let control, declinedSettings=false, navigated=false, filled=false, outages=0, denied=false;
+  let control, declinedSettings=false, navigated=false, fallback=false, filled=false, outages=0, denied=false;
   const entered=Promise.withResolvers(), latePoll=Promise.withResolvers();
   let shellNumber=0;
   const queue=[
@@ -217,6 +224,8 @@ try {
     if(path==='api/context')return reply({directory:{status:'live',records:[]},sessions:[]});
     if(path==='api/action'){
       const {id,reply:answer}=req.postDataJSON();
+      if (req.postDataJSON().opened && ['open-settings','missing-section'].includes(id))
+        return reply({expires:Date.now()+90000});
       if (req.postDataJSON().opened) {
         assert.deepEqual(req.postDataJSON(), {id:'request', opened:true});
         assert.equal(reviewed,false);
@@ -245,8 +254,14 @@ try {
         return reply({});
       }
       if(id==='open-settings'){
-        assert.deepEqual(answer,{navigation:true,verifyResult:true});
+        assert.deepEqual(answer,{opened:true,section:'connections'});
+        assert.equal(await page.getByText('Rendered connections',{exact:true}).count(),1);
         navigated=true;
+        return reply({});
+      }
+      if(id==='missing-section'){
+        assert.deepEqual(answer,{opened:false,section:'general'});
+        fallback=true;
         return reply({});
       }
       if(id==='fill'){filled=true;return reply({});}
@@ -268,6 +283,7 @@ try {
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',automatic:true,rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       if(filled&&!declinedSettings) actions.push({conversation:'chat',id:'ask-settings',automatic:false,source:'page',tool:'settings',args:{section:'appearance'},expires:Date.now()+90000});
       else if(filled&&!navigated) actions.push({conversation:'chat',id:'open-settings',automatic:true,source:'page',tool:'settings',args:{section:'connections'},expires:Date.now()+90000});
+      else if(navigated&&!fallback) actions.push({conversation:'chat',id:'missing-section',automatic:false,source:'page',tool:'settings',args:{section:'missing'},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',external:'Example client',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',external:clientId,pinned:true,messages:[],updated:1},
@@ -429,6 +445,11 @@ try {
   await button('Decline').click();
   await page.waitForURL(app+'/settings?section=connections',{timeout:5000});
   assert.equal(await page.getByText('Approval needed',{exact:true}).count(),0);
+  await review.getByText('missing',{exact:true}).waitFor();
+  await button('Approve once').click();
+  await page.getByText('Rendered general',{exact:true}).waitFor();
+  await review.waitFor({state:'hidden'});
+  assert.ok(fallback);
   await button('Open session settings').click();
   assert.equal(await page.getByRole('link',{name:'Personal memory'}).getAttribute('href'),'/settings?section=memory');
   await button('My connections').click();

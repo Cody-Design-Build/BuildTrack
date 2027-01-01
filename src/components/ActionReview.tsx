@@ -1,3 +1,4 @@
+import { openAgentSettings } from './SettingsContext';
 import { SidebarReview } from './SidebarReview';
 import { jobHref } from '../urls';
 import { readable } from './AgentActivity';
@@ -210,18 +211,16 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     setStatus('Working…');
     try {
       if (approve && needsTarget && !valid(target)) throw Error();
-      const reply = opening ? { navigation: true, verifyResult: true } :
-        approve && page && action.tool === 'controls' ? controls(action, owner) :
+      if (approve && page && action.tool === 'settings') {
+        setStatus('Opening Settings…');
+        await openAgentSettings(action.id, String(action.args.section || 'general'), request, navigate, chat?.show);
+        return;
+      }
+      const reply = approve && page && action.tool === 'controls' ? controls(action, owner) :
         approve && page ? { approved: true, verifyResult: true } : approve;
       await request('api/action', { id: action.id, reply, scope });
-      if (approve && page) {
-        if (action.tool === 'settings') {
-          chat?.show();
-          navigate('/settings?section=' + encodeURIComponent(String(action.args.section || 'general')));
-        }
-        else if (needsTarget && target) apply(target, action);
-      }
-      setStatus(opening ? 'Opening Settings…' : approve ? 'Approved' : 'Declined');
+      if (approve && needsTarget && target) apply(target, action);
+      setStatus(approve ? 'Approved' : 'Declined');
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
   if (opening) return <p role="status" className="text-sm text-muted-foreground">
