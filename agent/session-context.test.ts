@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeView, sessionTitle, resolveSession } from "./session-context.ts";
+import { viewHint, activeView, sessionTitle, resolveSession } from "./session-context.ts";
 import type { Choice } from "./buildtrack.ts";
 test("personal view hints keep only the view ID and valid page slug", () => {
   const id = crypto.randomUUID();
@@ -153,4 +153,15 @@ test("short session names preserve the topic and document number", () => {
   assert.equal(sessionTitle("Could you help me compare costs for the garage addition and tell me more"), "Compare costs for the garage addition");
   assert.equal(sessionTitle("Check this", "/jobs/123"), "Check this");
   assert.equal(sessionTitle("x".repeat(100)).length, 48);
+});
+
+test("view hints exclude records, editor text, delegated context and oversized searches", () => {
+  const linked = { ask: [], jobs: [], page: { label: "Agent workspace", rows: ["private"],
+    scope: JSON.stringify({view: {source:"tasks", due:"today", search:"permit", text:"private", rows:["private"]}}) } };
+  assert.deepEqual(viewHint(linked)?.fields, {source:"tasks", due:"today", search:"permit"});
+  assert.equal(viewHint({...linked, delegated:true}), undefined);
+  linked.page.scope = JSON.stringify({search: "a".repeat(161)});
+  assert.equal(viewHint(linked), undefined);
+  linked.page.scope = "{";
+  assert.equal(viewHint(linked), undefined);
 });

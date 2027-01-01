@@ -123,3 +123,43 @@ export function agentViewRows(input: Inputs) {
   }
   return result.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
 }
+
+// Match only a whole display command. Leave questions and compound requests to chat.
+export function quickSearch(text: string) {
+  const input = text.trim();
+  if (/^(?:clear search|\/clear)$/i.test(input)) return '';
+  const match = /^(?:\/filter (.{1,160})|(?:search|filter) this view (?:for|by) "([^"]{1,160})")$/i.exec(input);
+  return (match?.[1] ?? match?.[2])?.trim() || undefined;
+}
+
+export function quickTaskStatus(text: string) {
+  switch (text.trim().toLowerCase().replace(/\.$/, '')) {
+    case 'show open tasks': return 'open';
+    case 'show completed tasks':
+    case 'show done tasks': return 'done';
+    case 'show all tasks': return 'all';
+  }
+}
+
+export function quickView(view: AgentView, text: string): AgentView | undefined {
+  const search = quickSearch(text);
+  if (search !== undefined) return agentViewSchema.parse({ ...view, search: search || undefined });
+  const command = text.trim().toLowerCase().replace(/\.$/, '');
+  if (command === 'group by status') return { ...view, groupBy: 'status' };
+  if (command === 'group by job' && (view.source === 'tasks' || view.source === 'procurement'))
+    return { ...view, groupBy: 'job' };
+  if (command === 'ungroup') return { ...view, groupBy: undefined };
+  if (view.source !== 'tasks') return;
+  const { status, due, ...base } = view;
+  switch (command) {
+    case 'show overdue tasks': return { ...base, title: 'Overdue tasks', due: 'overdue' };
+    case 'show tasks due today':
+    case 'show only tasks due today': return { ...base, title: 'Due today', due: 'today' };
+    case 'show tasks due in the next 14 days': return { ...base, title: 'Next 14 days', due: 'lookahead' };
+  }
+  switch (quickTaskStatus(command)) {
+    case 'open': return { ...base, title: 'Open', status: 'Open' };
+    case 'done': return { ...base, title: 'Done', status: 'Done' };
+    case 'all': return { source: 'tasks', title: 'Tasks' };
+  }
+}

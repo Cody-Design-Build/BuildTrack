@@ -170,3 +170,22 @@ export function sessionTitle(text: string, page?: string) {
   const title = Array.from(words.join(" ")).slice(0, 48).join("").replace(/[,;:]+$/, "");
   return title ? title[0].toUpperCase() + title.slice(1) : "New session";
 }
+
+// Compact, untrusted display context for the current input only. Never inline rows or editor content.
+export function viewHint(linked: SessionRead) {
+  if (linked.delegated) return;
+  const personal = linked.surfaceEnabled ? activeView(linked.activeView) : undefined;
+  const fields: Record<string, string> = {};
+  try {
+    const scope = JSON.parse(linked.page?.scope ?? "{}");
+    const view = scope?.view;
+    for (const key of ["source", "search", "query", "status", "jobId", "due", "groupBy", "sort", "view", "closedFilter"]) {
+      const value = view?.[key];
+      if (typeof value === "string" && value.length <= 160) fields[key] = value;
+    }
+    if (typeof scope?.search === "string" && scope.search.length <= 160) fields.search = scope.search;
+  } catch {
+    // Malformed optional evidence should never block a message.
+  }
+  if (personal || Object.keys(fields).length) return { personal, fields };
+}

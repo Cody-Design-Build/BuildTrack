@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, CalendarDays, CircleAlert, ListChecks, Wrench } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { SearchInput } from '../../components/Detail';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -69,10 +70,12 @@ export function Page({ page }: { page: SurfacePage }) {
       <p className="text-sm text-muted-foreground">Built-in page · {target?.label ?? 'Module unavailable'} ({page.to})</p>
     </section>;
   }
-  return <CustomPage page={page}/>;
+  return <CustomPage key={page.id} page={page}/>;
 }
 
 function CustomPage({ page }: { page: SurfacePage }) {
+  const [search, setSearch] = useState('');
+  const needle = search.trim().toLowerCase();
   const { db } = useStore();
   const plugins = usePlugins();
   const [today, setToday] = useState(todayYmd);
@@ -91,6 +94,8 @@ function CustomPage({ page }: { page: SurfacePage }) {
   return (
     <article className="grid min-w-0 grid-cols-1 gap-4 break-words sm:grid-cols-2 xl:grid-cols-3">
       <h1 className="col-span-full text-2xl font-semibold tracking-tight">{page.title}</h1>
+      {page.blocks.some(block => block.kind === 'table' || block.kind === 'card') &&
+        <SearchInput value={search} onChange={setSearch} placeholder="Search dashboard" className="col-span-full" />}
       {page.blocks.map((block, index) => {
         if (block.kind === 'text') {
           return <p key={index} className="col-span-full whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{block.text}</p>;
@@ -102,7 +107,8 @@ function CustomPage({ page }: { page: SurfacePage }) {
             </Link>
           );
         }
-        const rows = block.kind === 'link' ? undefined : data[block.source];
+        const source = block.kind === 'link' ? undefined : data[block.source];
+        const rows = needle ? source?.filter(row => [row.name, row.detail, row.date].some(field => field?.toLowerCase().includes(needle))) : source;
         if (block.kind === 'link' || !rows) {
           return <p key={index} className="col-span-full rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{block.title} · Module unavailable</p>;
         }

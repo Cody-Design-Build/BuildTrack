@@ -2,12 +2,29 @@ import { createContext, useContext, useLayoutEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 
 export type Evidence = { jobName?: string; label: string; scope: string; rows: string[] };
+export type ViewSearch = {
+  value: string;
+  apply: (value: string) => void;
+  taskStatus?: (status: 'open' | 'done' | 'all') => void;
+};
 export const PageChat = createContext<{
+  searches: Set<ViewSearch>;
   open: boolean;
   show: () => void;
   toggle: () => void;
   publish: (value?: Evidence) => void;
 } | null>(null);
+
+// Only mounted list searches opt in. Never guess between several targets.
+export function useViewSearch(value: string, apply: ViewSearch['apply'], taskStatus?: ViewSearch['taskStatus']) {
+  const searches = useContext(PageChat)?.searches;
+  useLayoutEffect(() => {
+    if (!searches) return;
+    const target = { value, apply, taskStatus };
+    searches.add(target);
+    return () => { searches.delete(target); };
+  }, [searches, value, apply, taskStatus]);
+}
 
 export function PageEvidence({
   label,
