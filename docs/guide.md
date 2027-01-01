@@ -6,7 +6,7 @@ The rules behind each part of the app, in more detail than the [README](../READM
 
 Use the buttons at the outer edges of the top bar to toggle navigation on the left and Agent on the right. Open panels use your theme’s accent color. When Agent is available, the session picker stays just below the top bar. To search jobs, open **Jobs** and use its search field. Other views, including Schedule, keep their own search controls.
 
-Select your initials at the bottom of the sidebar to open the account menu. Choose **Settings → Profile** to see your name and company. On phones, start from **More → Settings**. In a shared workspace, Profile also shows your sign-in email, connection status and **Sign out**. Select the **X** in the upper-right corner of Settings to return to the previous page. If you opened Settings from a direct link, the X takes you home.
+Select your initials at the bottom of the sidebar to open the account menu. Choose **Settings → Profile** to see your name and company. On phones, start from **More → Settings**. In a shared workspace, Profile also shows your sign-in email, connection status and **Sign out**. Select the circled **X** above the upper-right corner of the Settings panel to return to the previous page. If you opened Settings from a direct link, the X takes you home.
 
 Select the build indicator beside your initials for version and connection details. **Update** appears when a newer build is available.
 
