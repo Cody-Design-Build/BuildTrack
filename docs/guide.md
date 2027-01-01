@@ -69,7 +69,7 @@ Gmail handles email. Workspace handles files, calendars and contacts. Each has i
 
 #### Edit Google Workspace
 
-**Connect** starts with read access. When your administrator has enabled reviews, choose **Enable editing** on a connected account or **Connect with editing** for a new one. Review Google's permissions and verify the account on return. In **Ask first** or **Automatic**, check each proposed change and approve once or decline. **Read only** blocks all edits.
+When your administrator has enabled reviews, **Connect** requests read and edit access together. Otherwise it requests read access only. For an existing read-only account, choose **Manage → Update permissions** to enable editing when available. Review Google's permissions and verify the account on return. In **Ask first** or **Automatic**, check each proposed change and approve once or decline. **Read only** blocks all edits.
 
 - Create a folder, Doc, spreadsheet or presentation. Rename a file or folder. Files created in a shared folder can inherit its permissions.
 - Append text to the first tab of a Doc or add a title and body slide. Text replacements affect every exact, case-sensitive match in the Doc or presentation.
@@ -77,7 +77,7 @@ Gmail handles email. Workspace handles files, calendars and contacts. Each has i
 - Create or edit a single timed event on your primary calendar without guests. Recurring events, invitations and all-day events are excluded.
 - Create a saved contact or update a name, phone or email. If a contact has several values for the field, edit it in Google Contacts.
 
-Try “Create a folder called Sample review in My Drive” and decline the card to test without saving. If the target changed or a result is uncertain, inspect it before asking again. To return to read access, disconnect Workspace and choose **Connect**. Revoke the editing grant in Google if no longer needed.
+Try “Create a folder called Sample review in My Drive” and decline the card to test without saving. If the target changed or a result is uncertain, inspect it before asking again. Use **Read only** to block edits in chat. To remove access entirely, disconnect Workspace. Revoke the editing grant in Google if no longer needed.
 
 ### Use Gmail in Agent chat
 

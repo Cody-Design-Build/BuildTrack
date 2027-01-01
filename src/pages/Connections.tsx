@@ -40,7 +40,7 @@ async function load() {
 }
 
 function connectionAction(item: Connection) {
-  if (item.id === 'gmail' && item.modify === false) return 'Update permissions';
+  if ((item.id === 'gmail' && item.modify === false) || (item.id === 'workspace' && item.edit === false)) return 'Update permissions';
   return 'Change account';
 }
 
@@ -54,7 +54,7 @@ function provider(item: Connection) {
       return { Icon: Mail, description: item.modify ? 'Read, send and organize email with approval.'
         : item.compose ? 'Read, draft and send email with approval.' : 'Search and read email.' };
     case 'workspace':
-      return { Icon: PanelsTopLeft, description: item.edit
+      return { Icon: PanelsTopLeft, description: item.edit || (!item.connected && item.edit === false)
         ? 'Read and edit Drive files, calendars and contacts with approval.'
         : 'Read Drive files, calendars and contacts.' };
     case 'dropbox': return { Icon: FolderOpen, description: 'Browse folders and file details.' };
@@ -87,7 +87,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
     return () => window.clearTimeout(timer);
   }, [inline]);
 
-  async function change(item: Connection, action: 'disconnect' | 'start' | 'pause' | 'resume', edit = false) {
+  async function change(item: Connection, action: 'disconnect' | 'start' | 'pause' | 'resume') {
     setBusy(true);
     setFailed(false);
     try {
@@ -96,6 +96,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
         setExpanded(undefined);
         return;
       }
+      const edit = item.id === 'workspace' && typeof item.edit === 'boolean';
       const data = await request('start', { id: item.id, edit });
       const url = new URL(data.url);
       const state = url.searchParams.get('state');
@@ -133,10 +134,6 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
               <div className="flex flex-wrap items-center gap-2">
                 {!inline && item.id === 'gusto' && manage && !item.paused && <PaySchedules />}
                 {manage && item.paused && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'resume')}>Resume</button>}
-                {!item.disabled && !item.paused && item.id === 'workspace' && item.edit === false &&
-                  <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', true)}>
-                    {item.connected ? 'Enable editing' : 'Connect with editing'}
-                  </button>}
                 {manage ? <button className="btn btn-sm" aria-expanded={open} onClick={() => setExpanded(open ? undefined : item.id)}>
                   Manage<span className="sr-only"> {item.name}</span><ChevronDown aria-hidden="true" className={open ? 'size-4 rotate-180' : 'size-4'} />
                 </button> : !item.disabled && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
@@ -146,7 +143,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
             </div>
             {item.connected && (open || item.disabled) && <div className="flex flex-wrap justify-end gap-2">
               {manage && !item.paused && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'pause')}>Pause</button>}
-              {manage && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start', item.edit === true)}>
+              {manage && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'start')}>
                 {connectionAction(item)}<span className="sr-only"> {item.name}</span>
               </button>}
               <button className="btn btn-sm text-destructive" disabled={busy} onClick={() => void change(item, 'disconnect')}>
