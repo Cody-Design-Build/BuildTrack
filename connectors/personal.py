@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
+import psycopg
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -117,7 +117,7 @@ def bank_feed(cfg):
             HOME / "plaid" / "feed.json", environment == "production", cfg["company"]
         )
         return {"environment": environment, "items": summary["items"]}
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+    except (OSError, ValueError, KeyError, TypeError, psycopg.Error):
         return {"unavailable": True}
 
 

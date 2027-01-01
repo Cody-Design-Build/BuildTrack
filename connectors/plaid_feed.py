@@ -1,9 +1,10 @@
-"""Private, single-workspace Plaid transaction mirror. Only status leaves this host."""
+"""Import Plaid changes into a private Supabase schema."""
 import argparse
 import json
 import os
-import sqlite3
-from contextlib import closing
+import psycopg
+from psycopg.types.json import Jsonb
+from uuid import UUID
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
@@ -27,10 +28,9 @@ def config(path, production):
             or not cfg["company"].strip() or not isinstance(cfg["items"], dict)
             or not cfg["items"] or not all(name.strip() for name in cfg["items"])):
         raise ValueError("Check environment, company and items")
-    db = path.parent / f"plaid-{env}.sqlite3"
-    if db.exists() or db.is_symlink():
-        private(db)
-    return cfg, db
+    if str(UUID(cfg["company"])) != cfg["company"]:
+        raise ValueError("Use the canonical company UUID")
+    return cfg
 
 
 def request(env, method, body):
@@ -40,126 +40,143 @@ def request(env, method, body):
         return json.load(response)
 
 
-def check_owner(db, cfg):
-    if db.execute("SELECT company, environment FROM owner").fetchall() != [
-        (cfg["company"], cfg["environment"])
-    ]:
-        raise ValueError("Database belongs to another workspace or environment")
+def connect(cfg):
+    dsn = private(cfg["database_url_file"]).read_text().strip()
+    if not dsn:
+        raise ValueError("Missing database URL")
+    db = psycopg.connect(dsn, autocommit=True, connect_timeout=10, prepare_threshold=None)
+    try:
+        role = db.execute("select current_user").fetchone()[0]
+        if role != f"plaid_{cfg['environment']}_{cfg['company']}":
+            raise ValueError("Unexpected database role")
+        return db
+    except Exception:
+        db.close()
+        raise
 
 
-def initialize(db, cfg):
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS owner(company TEXT, environment TEXT)")
-        if not db.execute("SELECT 1 FROM owner").fetchone():
-            db.execute("INSERT INTO owner VALUES (?, ?)", (cfg["company"], cfg["environment"]))
-        check_owner(db, cfg)
-        db.execute("""CREATE TABLE IF NOT EXISTS feeds(
-            name TEXT PRIMARY KEY, item TEXT UNIQUE, cursor TEXT, accounts INTEGER DEFAULT 0,
-            last_success TEXT, error TEXT, complete INTEGER DEFAULT 0)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS linked_accounts(
-            feed TEXT, account TEXT NOT NULL, PRIMARY KEY(feed,account))""")
-        db.execute("""CREATE TABLE IF NOT EXISTS transactions(
-            feed TEXT, id TEXT, account TEXT NOT NULL, day TEXT NOT NULL, pending INTEGER NOT NULL,
-            removed INTEGER DEFAULT 0, details TEXT NOT NULL, PRIMARY KEY(feed,id))""")
-
-
-def apply_page(db, name, page):
-    for tx in page["added"] + page["modified"]:
-        if (not tx["transaction_id"] or not tx["account_id"] or type(tx["pending"]) is not bool
-                or type(tx["amount"]) not in (int, float)):
-            raise ValueError("Invalid transaction")
-        db.execute("""INSERT OR REPLACE INTO transactions(feed,id,account,day,pending,details)
-                      VALUES (?,?,?,?,?,?)""", (name, tx["transaction_id"], tx["account_id"],
-                   date.fromisoformat(tx["date"]).isoformat(), tx["pending"], json.dumps(tx, allow_nan=False)))
-    # Retain superseded pending rows and reversals without counting them as active.
-    for tx in page["removed"]:
-        db.execute("UPDATE transactions SET removed=1 WHERE feed=? AND id=?",
-                   (name, tx["transaction_id"]))
-
-
-def import_item(db, cfg, name, token_path):
-    auth = {key: private(path).read_text().strip() for key, path in (
-        ("client_id", cfg["client_id_file"]), ("secret", cfg["secret_file"]),
-        ("access_token", token_path))}
-    env = cfg["environment"]
-    accounts = request(env, "accounts/get", auth)
-    item = accounts["item"]["item_id"]
-    previous, cursor = db.execute("SELECT item,cursor FROM feeds WHERE name=?", (name,)).fetchone()
-    if not item or (previous and previous != item):
-        raise ValueError("Item changed")
-    # Never advance the checkpoint on a partial response. A retry starts from the
-    # committed cursor, including after a provider-side mutation during pagination.
-    db.execute("DELETE FROM linked_accounts WHERE feed=?", (name,))
-    db.executemany("INSERT INTO linked_accounts VALUES (?,?)",
-                   [(name, account["account_id"]) for account in accounts["accounts"]])
+def changes(auth, env, cursor):
     seen = set()
     while True:
         body = dict(auth, count=500)
         if cursor:
             body["cursor"] = cursor
         page = request(env, "transactions/sync", body)
-        apply_page(db, name, page)
         checkpoint = page["next_cursor"]
         if not isinstance(checkpoint, str) or (not checkpoint.strip() and (
                 cursor or page["added"] or page["modified"] or page["removed"])):
             raise ValueError("Missing checkpoint")
-        cursor = checkpoint
+        yield page
         if page["has_more"] is False:
-            break
-        if page["has_more"] is not True or not cursor or cursor in seen:
+            return
+        if page["has_more"] is not True or not checkpoint or checkpoint in seen:
             raise ValueError("Invalid pagination")
-        seen.add(cursor)
-    complete = page.get("transactions_update_status") == "HISTORICAL_UPDATE_COMPLETE"
-    db.execute("""UPDATE feeds SET item=?,cursor=?,accounts=?,last_success=?,error=NULL,
-                  complete=? WHERE name=?""", (item, cursor, len(accounts["accounts"]),
-               datetime.now(timezone.utc).isoformat(), complete, name))
+        seen.add(checkpoint)
+        cursor = checkpoint
+
+
+def apply_page(db, key, page):
+    with db.cursor() as cur:
+        rows = []
+        for tx in page["added"] + page["modified"]:
+            if (not tx["transaction_id"] or not tx["account_id"] or type(tx["pending"]) is not bool
+                    or type(tx["amount"]) not in (int, float)):
+                raise ValueError("Invalid transaction")
+            rows.append((*key, tx["transaction_id"], tx["account_id"], date.fromisoformat(tx["date"]),
+                         tx["pending"], tx["amount"], tx.get("iso_currency_code"), Jsonb(tx)))
+        # Historical activity can refer to accounts no longer returned by accounts/get.
+        cur.executemany("""insert into plaid_private.accounts values (%s,%s,%s,%s,false)
+                           on conflict do nothing""", [(*key, account) for account in {r[4] for r in rows}])
+        cur.executemany("""insert into plaid_private.transactions
+            (company_id,environment,name,transaction_id,account_id,posted_on,pending,amount,currency,details)
+            values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            on conflict (company_id,environment,name,transaction_id) do update set
+            account_id=excluded.account_id, posted_on=excluded.posted_on, pending=excluded.pending,
+            amount=excluded.amount, currency=excluded.currency, details=excluded.details, removed=false""", rows)
+        cur.executemany("""update plaid_private.transactions set removed=true where
+            (company_id,environment,name,transaction_id)=(%s,%s,%s,%s)""",
+            [(*key, tx["transaction_id"]) for tx in page["removed"]])
+
+
+def import_item(db, cfg, name, token_path):
+    key = (cfg["company"], cfg["environment"], name)
+    db.execute("""insert into plaid_private.feeds(company_id,environment,name)
+                  values (%s,%s,%s) on conflict do nothing""", key)
+    previous, cursor, revision = db.execute("""select item_id,cursor,revision from plaid_private.feeds
+        where (company_id,environment,name)=(%s,%s,%s)""", key).fetchone()
+    try:
+        auth = {field: private(path).read_text().strip() for field, path in (
+            ("client_id", cfg["client_id_file"]), ("secret", cfg["secret_file"]),
+            ("access_token", token_path))}
+        accounts = request(cfg["environment"], "accounts/get", auth)
+        item = accounts["item"]["item_id"]
+        if not item or (previous and previous != item):
+            raise ValueError("Item changed")
+        # Fetch outside the transaction. A concurrent winner invalidates this entire batch.
+        pages = list(changes(auth, cfg["environment"], cursor))
+        last = pages[-1]
+        complete = last.get("transactions_update_status") == "HISTORICAL_UPDATE_COMPLETE"
+        with db.transaction():
+            updated = db.execute("""update plaid_private.feeds set item_id=%s,cursor=%s,
+                last_success=now(),error=null,complete=%s,revision=revision+1
+                where (company_id,environment,name,revision)=(%s,%s,%s,%s)""",
+                (item, last["next_cursor"], complete, *key, revision))
+            if not updated.rowcount:
+                return
+            db.execute("""update plaid_private.accounts set active=false
+                where (company_id,environment,name)=(%s,%s,%s)""", key)
+            with db.cursor() as cur:
+                cur.executemany("""insert into plaid_private.accounts values (%s,%s,%s,%s,true)
+                    on conflict (company_id,environment,name,account_id) do update set active=true""",
+                    [(*key, account["account_id"]) for account in accounts["accounts"]])
+            for page in pages:
+                apply_page(db, key, page)
+    except (OSError, HTTPException, ValueError, TypeError, KeyError, psycopg.Error):
+        db.execute("""update plaid_private.feeds set error='SYNC_FAILED'
+            where (company_id,environment,name,revision)=(%s,%s,%s,%s)""", (*key, revision))
 
 
 def sync(config_path, production):
-    cfg, path = config(config_path, production)
-    path.touch(mode=0o600, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db:
-        initialize(db, cfg)
+    cfg = config(config_path, production)
+    with connect(cfg) as db:
         for name, token_path in cfg["items"].items():
-            try:
-                with db:
-                    db.execute("INSERT OR IGNORE INTO feeds(name) VALUES (?)", (name,))
-                    import_item(db, cfg, name, token_path)
-            except (OSError, HTTPException, ValueError, TypeError, KeyError, sqlite3.IntegrityError):
-                with db:
-                    db.execute("""INSERT INTO feeds(name,error) VALUES (?, 'SYNC_FAILED')
-                                  ON CONFLICT(name) DO UPDATE SET error=excluded.error""", (name,))
+            import_item(db, cfg, name, token_path)
 
 
 def status(config_path, production, company):
-    cfg, path = config(config_path, production)
+    cfg = config(config_path, production)
     if cfg["company"] != company:
         raise ValueError("Wrong workspace")
-    items = {name: dict(name=name, accounts=0, last_success=None, latest_posted=None,
-                        posted=0, pending=0, quiet_accounts=0, stale=True, error=None) for name in cfg["items"]}
-    if path.exists():
-        now = datetime.now(timezone.utc)
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            check_owner(db, cfg)
-            for name, info in items.items():
-                row = db.execute("""SELECT accounts,last_success,error,complete,
-                    max(CASE WHEN pending=0 THEN day END),count(CASE WHEN pending=0 THEN 1 END),
-                    count(CASE WHEN pending=1 THEN 1 END) FROM feeds LEFT JOIN transactions
-                    ON feed=name AND removed=0 WHERE name=? GROUP BY name""", (name,)).fetchone()
-                if row:
-                    accounts, last, error, complete, latest, posted, pending = row
-                    cutoff = (now.date() - timedelta(days=7)).isoformat()
-                    quiet, = db.execute("""SELECT count(*) FROM linked_accounts a
-                        WHERE a.feed=? AND NOT EXISTS (
-                            SELECT 1 FROM transactions t WHERE t.feed=a.feed AND t.account=a.account
-                            AND t.removed=0 AND t.pending=0 AND t.day>=?)""", (name, cutoff)).fetchone()
-                    stale = (bool(error) or quiet > 0 or not complete or not last or not latest
-                             or now - datetime.fromisoformat(last) > timedelta(days=1)
-                             or now.date() - date.fromisoformat(latest) > timedelta(days=7))
-                    info.update(accounts=accounts, quiet_accounts=quiet, last_success=last, error=error, stale=stale,
-                                latest_posted=latest, posted=posted, pending=pending)
-    return {"items": list(items.values())}
+    items = []
+    now = datetime.now(timezone.utc)
+    with connect(cfg) as db:
+        for name in cfg["items"]:
+            row = db.execute("""select f.last_success,f.error,f.complete,
+                count(*) filter (where active), count(*) filter (where active and
+                    (latest is null or latest < %s)), max(latest),
+                coalesce(sum(posted),0)::bigint, coalesce(sum(pending_count),0)::bigint
+                from plaid_private.feeds f left join plaid_private.accounts a
+                    using (company_id,environment,name)
+                left join lateral (
+                    select max(posted_on) filter (where not pending) as latest,
+                        count(*) filter (where not pending) as posted,
+                        count(*) filter (where pending) as pending_count
+                    from plaid_private.transactions t where
+                    (t.company_id,t.environment,t.name,t.account_id)=
+                    (a.company_id,a.environment,a.name,a.account_id) and not t.removed
+                ) activity on true
+                where (f.company_id,f.environment,f.name)=(%s,%s,%s)
+                group by f.company_id,f.environment,f.name""",
+                (now.date() - timedelta(days=7), company, cfg["environment"], name)).fetchone()
+            last, error, complete, accounts, quiet, latest, posted, pending = row or (
+                None, None, False, 0, 0, None, 0, 0)
+            stale = (bool(error) or not complete or not accounts or quiet > 0 or not last
+                     or now - last > timedelta(days=1))
+            items.append(dict(name=name, accounts=accounts, quiet_accounts=quiet, stale=stale,
+                              last_success=last.isoformat() if last else None, error=error,
+                              latest_posted=latest.isoformat() if latest else None,
+                              posted=posted, pending=pending))
+    return {"items": items}
 
 
 def main():
@@ -170,11 +187,11 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        cfg, _ = config(args.config, args.production)
+        cfg = config(args.config, args.production)
         if not args.status:
             sync(args.config, args.production)
         result = status(args.config, args.production, cfg["company"])
-    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+    except (OSError, psycopg.Error, ValueError, KeyError, TypeError):
         parser.error("Check private configuration, environment, workspace and database")
     print(json.dumps(result))
     return int(not args.status and any(item["error"] for item in result["items"]))

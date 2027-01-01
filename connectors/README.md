@@ -95,4 +95,4 @@ For an existing installation, point the three directory settings at existing sto
 
 ## Company bank feeds
 
-See [Plaid bank feeds](../docs/plaid.md) for the optional transaction importer and owner-only status card.
+See [Plaid bank feeds](../docs/plaid.md) for the optional Supabase transaction importer and owner-only status card.

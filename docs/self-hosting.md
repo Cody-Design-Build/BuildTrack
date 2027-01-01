@@ -127,4 +127,4 @@ On Linux, run `node node_modules/.cache/buildtrack/sync-signatures.mjs` from the
 
 First run `node scripts/agent-test.mjs scripts/signature-sync.test.ts` with simulated responses. Then send yourself a nonbinding sample through BuildTrack, close the app, sign it and check the worker log for an import before opening the proposal. Verify both files under **Signed — awaiting review**. Zero checked means no eligible records were found. For failures check the company ID, signing key, storage permissions and network access. Incomplete downloads and concurrent changes are retried if still eligible on the next pass.
 
-Company bank feeds use a separate [Plaid importer](plaid.md). Workspace owners can check feed health in Connections.
+Company bank feeds store records in the same Supabase project through a [Plaid importer](plaid.md). Workspace owners can check feed health in Connections.
