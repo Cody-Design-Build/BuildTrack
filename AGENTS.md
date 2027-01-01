@@ -9,6 +9,12 @@
 3. Read the relevant [bundled pstack skills](CONTRIBUTING.md#local-checks) before the step they govern. Trace callers and affected workflows before editing. Choose a focused test that demonstrates the intended behavior.
 4. Before any UI change, read the [design guide](docs/design-guide.md), inspect the relevant [shared UI kit](src/components/ui/) component and compare an existing use. Use kit variants and let Appearance control button corners. Verify Square and rounded settings for button changes. In the handoff, name the component used and the layouts checked.
 
+## Temporary development processes
+
+- Before starting a test or preview session, run `node agent/temporary.ts` in the task worktree. Check any reported abandoned gateway. Never kill by process name, port or saved PID.
+- Own the processes you launch. Use the temporary server launcher pattern in `agent/team.test.ts` for new test servers. Stop previews and subprocesses on success, failure and cancellation.
+- Before removing your clean task worktree, finish its tests and run `node agent/temporary.ts --stop` there. If cleanup fails, keep the worktree and investigate. Leave other worktrees and persistent services alone.
+
 ## Coordinate parallel work
 
 Use subagents when independent investigations, implementation tasks or reviews benefit from parallel work and the current session permits delegation. Give each a bounded task, file ownership and verification criteria. Keep overlapping edits with one owner. Use isolated worktrees for independent writers. Pass these instructions to agents that do not inherit them.

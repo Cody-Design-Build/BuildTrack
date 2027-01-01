@@ -60,7 +60,7 @@ test(
         ],
       }),
     );
-    const server = spawn(process.execPath, ["server.ts", "--offline"], {
+    const server = spawn(process.execPath, ["--import", "./temporary.ts", "server.ts", "--offline", "--temporary-parent=" + process.pid], {
       env: {
         ...process.env,
         BUILDTRACK_DATA: dir,
