@@ -320,8 +320,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         result = await p.team_status(client, self.cfg, "admin")
         self.assertEqual(result, {
             "a": {"gmail": "connected", "workspace": "disconnected", "dropbox": "disconnected", "truss": "disconnected"},
-            "b": {"gmail": "unavailable", "workspace": "disconnected", "dropbox": "disconnected", "truss": "paused",
-                  "gusto": "disconnected"},
+            "b": {"gmail": "unavailable", "workspace": "disconnected", "dropbox": "disconnected", "truss": "paused"},
         })
 
     async def test_admin_grants(self):
@@ -457,15 +456,144 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(p.path(self.cfg, "a", "gmail").exists())
                 read.assert_awaited_once()
 
-    async def test_gusto_admin_only(self):
+    async def test_gusto_exchange_diagnostic(self):
+        self.cfg["gusto"] = dict(client_id="client", client_secret="secret")
+        url = p.start(self.cfg, "a", "gusto")
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        body = dict(provider="gusto", state=state, code="private", action="finish", company="one")
+        error = httpx.HTTPStatusError("private", request=httpx.Request("POST", url), response=httpx.Response(400))
+        with (
+            patch.object(p, "exchange", side_effect=error),
+            self.assertLogs("personal", "WARNING") as logs,
+            self.assertRaises(httpx.HTTPStatusError),
+        ):
+            await p.settings(self.cfg, "a", {"gusto"}, body)
+        self.assertEqual(logs.output, ["WARNING:personal:gusto_connect stage=exchange status=400"])
+        self.assertFalse(p.path(self.cfg, "a", "gusto").exists())
+
+    def configure_gusto(self):
         self.cfg["gusto"] = dict(
             client_id="client", client_secret="secret", admins={"a": "owner"}
         )
         self.cfg["companies"]["gusto"] = "company"
-        self.cfg["roles"]["member"] = ["gusto"]
-        self.assertIn("gusto", p.grants(self.cfg, "a", "admin"))
-        self.assertNotIn("gusto", p.grants(self.cfg, "a", "member"))
-        self.assertNotIn("gusto", p.grants(self.cfg, "b", "admin"))
+        self.cfg["roles"]["owner"] = ["gusto"]
+        self.cfg["members"]["a"]["gusto"] = True
+        (p.HOME / "settings.json").write_text(json.dumps(self.cfg))
+
+    def test_gusto_only_mapped_owner_can_grant_or_connect(self):
+        self.configure_gusto()
+        change = dict(action="grant", company="one", id="gusto",
+                      target="members", subject="a", value=True)
+        for uid, role in [("a", "admin"), ("a", "member"), ("b", "owner"), ("b", "admin")]:
+            self.assertNotIn("gusto", p.grants(self.cfg, uid, role))
+            with self.assertRaises(PermissionError):
+                p.manage(self.cfg, role, change, uid)
+        self.assertIn("gusto", p.grants(self.cfg, "a", "owner"))
+        for override in [dict(subject="b"), dict(target="roles", subject="owner")]:
+            with self.assertRaises(PermissionError):
+                p.manage(self.cfg, "owner", {**change, **override}, "a")
+        p.manage(self.cfg, "owner", {**change, "value": None}, "a")
+        self.assertNotIn("gusto", p.grants(self.cfg, "a", "owner"))
+        p.manage(self.cfg, "owner", change, "a")
+        self.cfg["gusto"]["admins"]["b"] = "second"
+        self.assertNotIn("gusto", p.grants(self.cfg, "a", "owner"))
+
+    async def test_gusto_owner_consent_checks_identity_before_saving(self):
+        self.configure_gusto()
+        allowed = p.grants(self.cfg, "a", "owner")
+        info = dict(
+            resource_owner=dict(type="CompanyAdmin", uuid="other"),
+            resource=dict(type="Company", uuid="company"),
+            accessible_resources=[dict(resource_type="Company", uuid="company")],
+            scope="public companies:read pay_schedules:read payrolls:run employees:write",
+        )
+
+        @asynccontextmanager
+        async def stream(*args, **kwargs):
+            yield None, None, None
+
+        async def connect():
+            url = p.start(self.cfg, "a", "gusto")
+            state = parse_qs(urlsplit(url).query)["state"][0]
+            return await p.settings(self.cfg, "a", allowed, dict(
+                company="one", action="finish", provider="gusto", state=state, code="sample"
+            ))
+
+        with (
+            patch.object(p, "exchange", AsyncMock(return_value=dict(access="sample", expires=9999999999))),
+            patch.object(p, "streamable_http_client", stream),
+            patch.object(p, "ClientSession") as session,
+        ):
+            client = session.return_value.__aenter__.return_value
+            result = client.call_tool.return_value
+            result.isError = False
+            result.content = [p.TextContent(type="text", text=json.dumps(info))]
+            with self.assertLogs("personal", "WARNING") as logs, self.assertRaises(PermissionError):
+                await connect()
+            self.assertEqual(logs.output, ["WARNING:personal:gusto_connect stage=admin status=-"])
+            self.assertFalse(p.path(self.cfg, "a", "gusto").exists())
+            info["resource_owner"]["uuid"] = "owner"
+            result.content = [p.TextContent(type="text", text=json.dumps(info))]
+            items = await connect()
+            self.assertTrue(next(item for item in items if item["id"] == "gusto")["connected"])
+            self.assertNotIn("sample", json.dumps(items))
+            self.assertFalse(p.path(self.cfg, "b", "gusto").exists())
+            client.call_tool.assert_awaited_with("get_token_info", {})
+
+    async def test_gusto_isolated_review_boundary(self):
+        from mcp.types import Tool, CallToolResult
+        self.configure_gusto()
+        token = dict(access="sample", expires=9999999999, connection_id="a"*32)
+        file = p.path(self.cfg, "a", "gusto")
+        p.save(file, token)
+        remote = AsyncMock()
+        tools = [Tool(name=name, inputSchema=dict(type="object", properties={
+            "company_uuid": dict(type="string")})) for name in ("get_pay_schedules", "update_payroll")]
+        remote.list_tools.return_value.tools = tools
+        remote.call_tool.return_value = CallToolResult(content=[])
+        rules = {t.name: dict(hash=p.inventory.fingerprint(t.model_dump(by_alias=True, exclude_none=True)),
+                              mode=mode) for t, mode in zip(tools, ("read", "blocked"))}
+
+        @asynccontextmanager
+        async def session(*args):
+            yield remote
+
+        secret = "k"*32
+        headers = {"x-buildtrack-gmail-review": secret, "x-buildtrack-company": "one"}
+        with (
+            patch.dict(p.os.environ, BUILDTRACK_GMAIL_REVIEW_KEY=secret),
+            patch.object(p, "identity", AsyncMock(return_value=("a", {"gusto"}))),
+            patch.object(p, "session", session),
+            patch.dict(p.gusto.POLICY, rules),
+        ):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=p.app),
+                    base_url=self.cfg["origin"], headers={"accept": "application/json, text/event-stream"}) as client:
+                async def send(route="/gusto", auth=headers, args=None):
+                    msg = dict(jsonrpc="2.0", id=1, method="tools/list", params={})
+                    if args is not None:
+                        msg.update(method="tools/call", params=dict(name="gusto_update_payroll", arguments=args))
+                    return await client.post(p.BASE + route, headers=auth, json=msg)
+
+                for endpoint in ("/reads", "/mcp"):
+                    self.assertEqual((await send(endpoint)).status_code, 403)
+                browser = {"x-buildtrack-company": "one"}
+                listed = (await send(auth=browser)).json()["result"]["tools"]
+                self.assertEqual([t["name"] for t in listed], ["gusto_get_pay_schedules"])
+                self.assertTrue((await send(auth=browser, args={})).json()["result"]["isError"])
+                listed = (await send()).json()["result"]["tools"]
+                self.assertEqual(len(listed), 2)
+                self.assertEqual(listed[1]["_meta"]["buildtrack/connection"], token["connection_id"])
+                self.assertTrue((await send(args={})).json()["result"]["isError"])
+                bound = {**headers, "x-buildtrack-connection": token["connection_id"]}
+                self.assertTrue((await send(auth=bound, args={"company_uuid":"wrong"})).json()["result"]["isError"])
+                remote.call_tool.assert_not_awaited()
+                self.assertFalse((await send(auth=bound, args={})).json()["result"]["isError"])
+                remote.call_tool.assert_awaited_once_with("update_payroll", {"company_uuid":"company"})
+                p.save(file, {**token, "paused": True})
+                self.assertTrue((await send(auth=bound, args={})).json()["result"]["isError"])
+                p.save(file, {**token, "connection_id": "b"*32})
+                self.assertEqual((await send(auth=bound, args={})).status_code, 403)
+                remote.call_tool.assert_awaited_once()
 
     async def test_gmail_scope_compatibility(self):
         self.cfg["gmail"] = dict(client_id="client", client_secret="secret")
@@ -518,7 +646,7 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         ):
             await p.gmail.read("new", "user@example.test", "gmail_read", {"id": "abc"})
 
-    def test_schedule_only_scope(self):
+    def test_personal_owner_scope(self):
         info = dict(
             accessible_resources=[dict(resource_type="Company", uuid="company")],
             resource_owner=dict(type="CompanyAdmin", uuid="admin"),
@@ -526,12 +654,23 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             scope="companies:read pay_schedules:read",
         )
         expected = dict(company="company", owner="admin")
-        self.assertEqual(p.gusto.verify(info, expected, schedules_only=True), "company")
+        self.assertEqual(p.gusto.verify(info, expected, personal_owner=True), "company")
         with self.assertRaises(PermissionError):
             p.gusto.verify(info, expected)
-        info["scope"] += " payrolls:read"
-        with self.assertRaises(PermissionError):
-            p.gusto.verify(info, expected, schedules_only=True)
+        info["scope"] += " payrolls:read payrolls:run employees:write"
+        self.assertEqual(p.gusto.verify(info, expected, personal_owner=True), "company")
+        for reason, changes in [
+            ("resources", dict(accessible_resources=[])),
+            ("missing_schedules", dict(scope="companies:read")),
+            ("missing_companies", dict(scope="pay_schedules:read")),
+            ("missing_both", dict(scope="public")),
+            ("admin", dict(resource_owner=dict(type="CompanyAdmin", uuid="other"))),
+            ("company", dict(resource=dict(type="Company", uuid="other"))),
+        ]:
+            stages = []
+            with self.subTest(reason=reason), self.assertRaises((PermissionError, ValueError)):
+                p.gusto.verify({**info, **changes}, expected, personal_owner=True, stage=stages.append)
+            self.assertEqual(stages[-1], reason)
 
     async def test_gmail_callback_and_replay(self):
         self.cfg["gmail"] = dict(client_id="client", client_secret="secret")

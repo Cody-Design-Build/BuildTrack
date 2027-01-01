@@ -2,11 +2,13 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -99,7 +101,12 @@ def configured(cfg, key):
     return bool(cfg.get(key, {}).get("client_id") and cfg[key].get("client_secret"))
 
 
-def manage(cfg, role, body):
+def gusto_owner(cfg, uid, role):
+    mapping = cfg.get("gusto", {}).get("admins", {})
+    return role == "owner" and len(mapping) == 1 and bool(mapping.get(uid))
+
+
+def manage(cfg, role, body, uid=None):
     if role not in ("owner", "admin") or body["company"] != cfg["company"]:
         raise PermissionError
     if body["action"] == "grant":
@@ -107,6 +114,10 @@ def manage(cfg, role, body):
             body[k] for k in ("target", "subject", "id", "value")
         )
         if key not in APPS or not configured(cfg, key) or not isinstance(subject, str):
+            raise PermissionError
+        if key == "gusto" and (
+            not gusto_owner(cfg, uid, role) or target != "members" or subject != uid
+        ):
             raise PermissionError
         if value is not None and type(value) is not bool:
             raise PermissionError
@@ -133,8 +144,10 @@ def manage(cfg, role, body):
         roles=cfg["roles"],
         members=cfg["members"],
         apps=[
-            dict(id=k, name=a["name"], ready=configured(cfg, k))
+            dict(id=k, name=a["name"], ready=configured(cfg, k),
+                 **({"ownerId": uid} if k == "gusto" else {}))
             for k, a in APPS.items()
+            if k != "gusto" or gusto_owner(cfg, uid, role)
         ],
     )
 
@@ -146,10 +159,10 @@ def grants(cfg, uid, role):
         for key in APPS
         if configured(cfg, key)
         and (
-            key != "gusto"
-            or (role in ("owner", "admin") and uid in cfg[key].get("admins", {}))
+            (gusto_owner(cfg, uid, role) and personal.get(key) is True)
+            if key == "gusto"
+            else personal.get(key, key in cfg["roles"].get(role, [])) is True
         )
-        and personal.get(key, key in cfg["roles"].get(role, [])) is True
     }
 
 
@@ -233,7 +246,7 @@ def connection_status(file):
         return "unavailable"
 
 
-async def team_status(client, cfg, role):
+async def team_status(client, cfg, role, uid=None):
     if role not in ("owner", "admin"):
         raise PermissionError
     response = await client.get("/rest/v1/company_members", params={
@@ -245,7 +258,7 @@ async def team_status(client, cfg, role):
         row["user_id"]: {
             key: connection_status(path(cfg, row["user_id"], key))
             for key in APPS
-            if key != "gusto" or row["role"] in ("owner", "admin")
+            if key != "gusto" or (row["user_id"] == uid and gusto_owner(cfg, uid, role))
         }
         for row in response.raise_for_status().json()
         if row["company_id"] == cfg["company"] and row["workspace_enabled"]
@@ -352,13 +365,16 @@ async def session(key, access, cfg, uid=None):
     ):
         await client.initialize()
         if key == "gusto":
+            _gusto_stage.set("token_info")
             result = await client.call_tool(gusto.TOKEN, {})
             if result.isError:
                 raise PermissionError
+            _gusto_stage.set("token_format")
             gusto.verify(
                 json.loads(result.content[0].text),
                 dict(owner=cfg[key]["admins"][uid], company=cfg["companies"][key]),
-                schedules_only=True,
+                personal_owner=True,
+                stage=_gusto_stage.set,
             )
             yield client
             return
@@ -379,7 +395,27 @@ async def workspace_profile(http):
     return user["sub"], user["email"]
 
 
+_gusto_stage = ContextVar("gusto_stage", default="state")
+
+
 async def finish(cfg, uid, allowed, body):
+    if body.get("provider") != "gusto":
+        return await _finish(cfg, uid, allowed, body)
+    marker = _gusto_stage.set("state")
+    try:
+        await _finish(cfg, uid, allowed, body)
+    except Exception as error:
+        # OAuth errors can contain credentials, URLs and account details.
+        status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else "-"
+        logging.getLogger(__name__).warning(
+            "gusto_connect stage=%s status=%s", _gusto_stage.get(), status
+        )
+        raise
+    finally:
+        _gusto_stage.reset(marker)
+
+
+async def _finish(cfg, uid, allowed, body):
     for key in allowed:
         file = path(cfg, uid, key)
         pending = file.with_suffix(".pending")
@@ -393,6 +429,8 @@ async def finish(cfg, uid, allowed, body):
         pending.unlink()
         if time.time() > item["expires"]:
             raise PermissionError
+        if key == "gusto":
+            _gusto_stage.set("exchange")
         tokens = await exchange(
             key,
             dict(
@@ -421,8 +459,12 @@ async def finish(cfg, uid, allowed, body):
             if not tokens["refresh"]:
                 raise PermissionError
         else:
+            if key == "gusto":
+                _gusto_stage.set("mcp_init")
             async with session(key, tokens["access"], cfg, uid):
                 pass
+        if key == "gusto":
+            _gusto_stage.set("save")
         tokens["connection_id"] = secrets.token_hex(16)
         save(file, tokens)
         return
@@ -517,6 +559,10 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
             binding = {}
             if (reads or (reviewed and key in ("gmail", "workspace"))) and key in ("gmail", "truss", "workspace") and token.get("connection_id"):
                 binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
+            if key == "gusto" and reviewed:
+                if not token.get("connection_id"):
+                    continue
+                binding = {"meta": {"buildtrack/connection": token["connection_id"]}}
             if key == "workspace":
                 if reviewed and not reads and token.get("edit") and binding:
                     for tool in workspace_edits.tools(token["connection_id"]):
@@ -544,7 +590,7 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                 # An expired provider must not hide unrelated accounts.
                 continue
             for t in remote_tools:
-                if key == "gusto" and t.name != "get_pay_schedules":
+                if key == "gusto" and not reviewed and t.name != "get_pay_schedules":
                     continue
                 if reads and APPS[key]["policy"].get(t.name, {}).get("mode") != "read":
                     continue
@@ -605,9 +651,27 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                         type="text", text=json.dumps(result, ensure_ascii=False)
                     )
                 ]
+            if key == "gusto":
+                if reviewed:
+                    if not expected or load(path(cfg, uid, key)).get("connection_id") != expected:
+                        raise PermissionError
+                elif remote != "get_pay_schedules":
+                    raise PermissionError
+                company = cfg["companies"]["gusto"]
+                if arguments.get("company_uuid", company) != company or any(
+                    value != company for value in arguments.get("company_uuids", [])
+                ):
+                    raise PermissionError
             async with session(
                 key, await access_token(cfg, uid, key), cfg, uid
             ) as upstream:
+                if key == "gusto":
+                    catalog = {t.name: t.model_dump(by_alias=True, exclude_none=True)
+                               for t in (await upstream.list_tools()).tools}
+                    schema = inventory.full_schema(catalog, gusto.POLICY, remote)
+                    if "company_uuid" in schema.get("properties", {}):
+                        arguments = dict(arguments, company_uuid=company)
+                    inventory.validate(arguments, schema, format_checker=inventory.FormatChecker())
                 return await upstream.call_tool(remote, arguments)
         except Exception:
             raise ValueError("Unavailable. Verify status before retrying.") from None
@@ -633,6 +697,8 @@ async def handle(req, cfg):
             "dropbox": "https://www.dropbox.com",
             "gusto": "https://mcp.api.gusto.com",
         }[provider]
+        if provider == "gusto" and (q.get("iss", issuer) != issuer or not q.get("code") or not q.get("state")):
+            logging.getLogger(__name__).warning("gusto_connect stage=callback")
         if q.get("iss", issuer) != issuer:
             raise PermissionError
         fragment = urlencode(
@@ -671,12 +737,12 @@ async def handle(req, cfg):
                 if body["company"] != cfg["company"]:
                     raise PermissionError
                 async with workspace_client(req, cfg) as client:
-                    return JSONResponse(await team_status(client, cfg, req.state.role))
+                    return JSONResponse(await team_status(client, cfg, req.state.role, uid))
             if body["action"] in ("admin", "grant"):
                 latest = json.loads((HOME / "settings.json").read_text())
                 if latest["company"] != cfg["company"]:
                     raise PermissionError
-                return JSONResponse(manage(latest, req.state.role, body))
+                return JSONResponse(manage(latest, req.state.role, body, uid))
             return JSONResponse(await settings(cfg, uid, allowed, body))
     isolated = url == BASE + "/gusto"
     allowed = allowed & {"gusto"} if isolated else allowed - {"gusto"}
@@ -688,14 +754,14 @@ async def handle(req, cfg):
         raise PermissionError
     key = gmail_review_key()
     reviewed = (
-        url == BASE + "/mcp"
+        url in (BASE + "/mcp", BASE + "/gusto")
         and req.headers.get("x-buildtrack-company") == cfg["company"]
         and key is not None
         and secrets.compare_digest(key.encode(), req.headers.get("x-buildtrack-gmail-review", "").encode())
     )
     expected = req.headers.get("x-buildtrack-connection")
     manager = StreamableHTTPSessionManager(
-        personal_server(cfg, uid, allowed, reads=isolated or url == BASE + "/reads",
+        personal_server(cfg, uid, allowed, reads=(isolated and not reviewed) or url == BASE + "/reads",
                         reviewed=reviewed, expected=expected),
         stateless=True,
         json_response=True,

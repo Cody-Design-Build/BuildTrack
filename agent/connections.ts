@@ -105,7 +105,7 @@ export async function workspaceAction(
     '{"readOnly":true,"message":"Read only mode prevents changes."}';
   if (
     permission === "read-only" &&
-    (source === "provider" || (source === "page" && !pageReads.has(tool)))
+    (source === "provider" || source === "gusto" || (source === "page" && !pageReads.has(tool)))
   )
     return blocked;
   if (source === "terminal") {
@@ -182,7 +182,9 @@ export async function workspaceAction(
           : "/api/connections/mcp"
         : source === "reads"
           ? "/api/connections/reads"
-          : null;
+          : source === "gusto"
+            ? "/api/connections/gusto"
+            : null;
   if (!path) throw Error();
   const endpoint = new URL(path, app);
   const client = new Client(
@@ -199,12 +201,13 @@ export async function workspaceAction(
   ];
   const workspaceEdit = workspaceEdits.has(tool);
   const reviewKey =
-    source === "provider" &&
     key &&
     /^[!-~]{32,128}$/.test(key) &&
-    (workspaceEdit || ["list", "describe", ...managed].includes(tool))
+    (source === "gusto" ||
+      (source === "provider" && (workspaceEdit || ["list", "describe", ...managed].includes(tool))))
       ? key
       : undefined;
+  if (source === "gusto" && !reviewKey) throw Error("Unavailable");
   const transport = new StreamableHTTPClientTransport(endpoint, {
     fetch: async (input, init) => {
       const request = new Request(input, init);
@@ -240,6 +243,18 @@ export async function workspaceAction(
       ?._meta?.["buildtrack/connection"];
     for (let i = tools.length - 1; i >= 0; i--) {
       const entry = tools[i];
+      // Never mix payroll and general source catalogs, even if an upstream
+      // connector accidentally returns a tool on the wrong route.
+      if (entry.name.startsWith("gusto_") !== (source === "gusto")) {
+        tools.splice(i, 1);
+        continue;
+      }
+      if (source === "gusto") {
+        const account = entry._meta?.["buildtrack/connection"];
+        if (typeof account !== "string" || !/^[a-f0-9]{32}$/.test(account))
+          tools.splice(i, 1);
+        continue;
+      }
       const marked = entry._meta?.["buildtrack/workspaceEdit"] === true;
       if (
         entry.name !== workspacePreview &&
@@ -476,8 +491,7 @@ export async function workspaceAction(
     if (needsReview || workspaceEdit || (source === "provider" && providerReads.has(tool))) {
       const connection = selected._meta?.["buildtrack/connection"];
       if (
-        source === "provider" &&
-        providerReads.has(tool) &&
+        (source === "gusto" || (source === "provider" && providerReads.has(tool))) &&
         typeof connection === "string" &&
         /^[a-f0-9]{32}$/.test(connection)
       )
@@ -540,7 +554,7 @@ export async function workspaceAction(
           source,
           tool,
           shown,
-          permission === "automatic" && !workspaceEdit,
+          permission === "automatic" && !workspaceEdit && source !== "gusto",
           binding,
           changes,
         );
@@ -558,7 +572,7 @@ export async function workspaceAction(
     const result = await client.callTool({ name: tool, arguments: dispatch });
     // Keep this decision outside tool content and independent of write success.
     const reviewCard =
-      (workspaceEdit || source === "buildtrack") && !read(selected)
+      (workspaceEdit || source === "gusto" || source === "buildtrack") && !read(selected)
         ? needsReview ? "approved" : "not_required"
         : undefined;
     const text = JSON.stringify({

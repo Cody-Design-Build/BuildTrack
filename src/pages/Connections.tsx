@@ -58,7 +58,7 @@ function provider(item: Connection) {
         ? 'Read and edit Google files, calendars and contacts.'
         : 'Read Drive files, calendars and contacts.' };
     case 'dropbox': return { Icon: FolderOpen, description: 'Browse folders and file details.' };
-    case 'gusto': return { Icon: BriefcaseBusiness, description: 'View pay schedules in a separate admin session.' };
+    case 'gusto': return { Icon: BriefcaseBusiness, description: 'View pay schedules here. Agent asks for approval each time it reads or changes Gusto data.' };
     case 'truss': return { Icon: CircleDollarSign, description: 'Look up company and payment details.' };
     default: return { Icon: Plug, description: 'Access this account from Agent chat.' };
   }
@@ -159,7 +159,7 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
 }
 
 type Policy = {
-  apps: { id: string; name: string; ready: boolean }[];
+  apps: { id: string; name: string; ready: boolean; ownerId?: string }[];
   roles: Record<string, string[]>;
   members: Record<string, Record<string, boolean>>;
 };
@@ -210,18 +210,18 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
     {error && <p role="alert">Couldn’t refresh team connector permissions. Reload to check current settings.</p>}
     {policy?.apps.slice().sort(byName).map(app => <details key={app.id} className="border-b py-3">
       <summary className="cursor-pointer font-medium">{app.name}{!app.ready && ' · Server setup required'}</summary>
-      {app.id === 'gusto' && <p className="my-2 text-sm">Requires a verified Gusto administrator mapping on the server.</p>}
-      <fieldset disabled={busy || !app.ready} className="my-3 flex flex-wrap gap-4">
+      {app.id === 'gusto' && <p className="my-2 text-sm">Only the owner linked to a Gusto administrator on the server can connect. Choose Allow to enable access.</p>}
+      {app.id !== 'gusto' && <fieldset disabled={busy || !app.ready} className="my-3 flex flex-wrap gap-4">
         <legend className="mb-2 text-sm text-muted-foreground">Role defaults</legend>
-        {['owner', 'admin', 'member'].filter(role => app.id !== 'gusto' || role !== 'member').map(role =>
+        {['owner', 'admin', 'member'].map(role =>
           <label key={role} className="flex items-center gap-2 capitalize">
             <input type="checkbox" checked={policy.roles[role]?.includes(app.id) ?? false}
               onChange={e => void grant('roles', role, app.id, e.target.checked)} />{role}
           </label>)}
-      </fieldset>
+      </fieldset>}
       {team.map(({user_id, email, role}) => {
-        if (!user_id || (app.id === 'gusto' && role === 'member')) return null;
-        const enabled = policy.roles[role]?.includes(app.id);
+        if (!user_id || (app.id === 'gusto' && (role !== 'owner' || user_id !== app.ownerId))) return null;
+        const enabled = app.id !== 'gusto' && policy.roles[role]?.includes(app.id);
         const status = statuses?.[user_id]?.[app.id] ?? 'unavailable';
         return <label key={user_id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
           <span className="flex min-w-0 flex-wrap items-center gap-2">
@@ -243,7 +243,7 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
   </SettingsCard>;
 }
 
-// Keep payroll results out of the shared agent conversation and its tool catalog.
+// This direct Settings read stays out of Agent chat history.
 function PaySchedules() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
