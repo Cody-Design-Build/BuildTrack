@@ -10,7 +10,7 @@ import { DemoNotice, DemoLinks } from './DemoNotice';
 import { UndoToast } from './UndoToast';
 import { Link, matchPath, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, PanelRight, Ellipsis, Menu, ChevronsUpDown, User, type LucideIcon,
+  Bot, Check, Database, Building2, Settings, LogOut, PanelLeft, PanelRight, Ellipsis, Menu, ChevronsUpDown, type LucideIcon,
 } from 'lucide-react';
 import { useStore } from '../store';
 import { meOf } from '../model';
@@ -162,9 +162,6 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             <DropdownMenuSeparator />
           </>
         )}
-        <DropdownMenuItem onSelect={() => nav('/profile')}>
-          <User /> Profile
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => nav('/settings')}>
           <Settings /> Settings
         </DropdownMenuItem>
@@ -278,7 +275,7 @@ function BottomTabs() {
     to: page.to ?? `/surface/${entry.id}/${page.id}`, label: page.title, icon: item?.icon ?? FileText,
   })) : defaults;
   const primary = nav.slice(0, 4);
-  const rest = nav.slice(4).concat([{ to: '/profile', label: 'Profile', icon: User }]);
+  const rest = nav.slice(4).concat([{ to: '/settings', label: 'Settings', icon: Settings }]);
   const tab = 'flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[11px] font-medium text-muted-foreground transition-colors';
   return (
     <>
@@ -289,6 +286,7 @@ function BottomTabs() {
             {rest.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
+                onClick={() => setMore(false)}
                 to={to}
                 className={({ isActive }) =>
                   cn('flex h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium', isActive ? 'bg-primary/10 text-primary' : 'hover:bg-muted')
