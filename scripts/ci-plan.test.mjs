@@ -42,3 +42,8 @@ test('unrelated PRs defer visual tests, but mixed changes and queue candidates k
   assert.deepEqual(plan('pull_request', ['src/plugins/documents/tools.ts']), all.slice(0, 3));
   assert.deepEqual(plan('merge_group', chat), all);
 });
+
+test('database policy changes also exercise provider access and worker defaults', () => {
+  assert.deepEqual(plan('pull_request', ['supabase/migrations/example.sql']),
+    ['app', 'agent-tests', 'connectors']);
+});

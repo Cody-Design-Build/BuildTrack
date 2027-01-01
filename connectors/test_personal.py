@@ -26,15 +26,25 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         (root / "settings.json").write_text(json.dumps(self.cfg))
 
     def test_unconfigured_install_has_no_provider_access(self):
-        cfg = dict(origin="https://example.test", company="one",
-                   companies={}, roles={}, members={})
+        guide = Path(__file__).with_name("README.md").read_text()
+        cfg = json.loads(guide.split("```json", 1)[1].split("```", 1)[0])
+        for field in ("companies", "roles", "members"):
+            self.assertEqual(cfg[field], {})
+        self.assertNotIn("plaid_environment", cfg)
         for key in p.APPS:
             self.assertFalse(p.configured(cfg, key), key)
         for role in ("owner", "admin", "member"):
             self.assertEqual(p.grants(cfg, "a", role), set())
-        cfg["companies"]["truss"] = "sample"
-        self.assertTrue(p.configured(cfg, "truss"))
-        self.assertEqual(p.grants(cfg, "a", "owner"), set())
+        for key in p.APPS:
+            cfg["companies"][key] = "sample"
+            cfg[key] = dict(client_id="example", client_secret="example", admins={"a": "example"})
+            self.assertTrue(p.configured(cfg, key), key)
+            for role in ("owner", "admin", "member"):
+                self.assertEqual(p.grants(cfg, "a", role), set())
+            cfg["members"]["a"] = {key: True}
+            self.assertEqual(p.grants(cfg, "a", "owner"), {key})
+            cfg["members"].clear()
+            self.assertEqual(p.grants(cfg, "a", "owner"), set())
 
     async def test_plaid_status_is_company_owner_only(self):
         self.cfg["plaid_environment"] = "sandbox"

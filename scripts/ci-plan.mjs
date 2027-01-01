@@ -17,6 +17,7 @@ export function plan(event, paths, verified = false) {
     if (!/^(src|agent|cli|api|supabase)\//.test(file)) return suites;
     selected.add('app');
     selected.add('agent-tests');
+    if (file.startsWith('supabase/migrations/')) selected.add('connectors');
     // Server-only tools and Agent chat UI do not render documents. Keep the
     // full queue run and default to visual checks for shared or unknown paths.
     if (/^(cli|agent|supabase|src\/agent)\//.test(file)) continue;

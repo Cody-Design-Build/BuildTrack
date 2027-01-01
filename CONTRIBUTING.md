@@ -10,6 +10,8 @@ The web app and Agent have separate dependency locks. CI builds and tests the so
 
 Apply both checks to every PR, including work by coding agents.
 
+Run `npm run test:db` for the [permission rollout rehearsal](docs/business-roles.md#review-before-activation). Extend it when changing activation or recovery. Keep the first JSON example in the connector README usable without providers. CI tests that example and runs connector tests on migration changes.
+
 1. **Access.** Follow [business roles](docs/business-roles.md). Register each new resource and operation in a migration. Require the caller's company and action at the trusted data boundary for new protected paths. Cover direct database access, Agent, views, exports and workers as applicable. Preserve stricter domain rules. Test an allowed role, a denied member, another company and revocation. For existing paths awaiting enforcement, describe the gap. Never infer access from navigation or a job title.
 2. **Clean installation.** Keep the base product usable without optional providers. Ship no working credentials, customer identifiers, private endpoints, company-specific grants, scheduled imports or preselected external accounts. Use placeholders and separate synthetic fixtures. Document registration, permissions, host configuration, explicit activation, safe verification, shutdown and revocation. Test absent configuration and configured-but-ungranted access. Check both UI and background work. A hidden button alone cannot disable a provider.
 
