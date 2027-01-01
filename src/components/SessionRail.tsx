@@ -61,38 +61,24 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
   const [folded,setFolded] = useState<string[]>([]);
   const [grouped,groupByJob] = useState(false);
   const currentSettled = !!sessions.find(s=>s.id===selected)?.settled;
-  useEffect(()=>{ if (!picker) setSettled(currentSettled); },[selected,currentSettled,picker]);
+  useEffect(()=>{ if (!picker && currentSettled) setSettled(true); },[selected,currentSettled,picker]);
   const query = search.trim().toLowerCase();
-  const visible = sessions.filter(s => (collapsed || !!s.settled===settled) &&
-    (collapsed || [s.title,s.external,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query)))
+  const visible = sessions.filter(s => collapsed || [s.title,s.external,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query))
     .sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
-  const groups = new Map<string,Session[]>();
-  for (const session of visible) {
-    const names = grouped && !collapsed ? jobs.get(session.id) : undefined;
-    for (const name of names?.length ? names : ['General']) {
-      if (!groups.has(name)) groups.set(name,[]);
-      groups.get(name)!.push(session);
+  const active = visible.filter(s=>!s.settled);
+  const history = visible.filter(s=>s.settled);
+  const showHistory = settled || !!query;
+
+  function sessionList(rowsToShow:Session[], historyList:boolean) {
+    const groups = new Map<string,Session[]>();
+    for (const session of rowsToShow) {
+      const names = grouped && !collapsed ? jobs.get(session.id) : undefined;
+      for (const name of names?.length ? names : ['General']) {
+        if (!groups.has(name)) groups.set(name,[]);
+        groups.get(name)!.push(session);
+      }
     }
-  }
-  return <div className="flex min-h-0 flex-1 flex-col gap-2 text-sm">
-    <div className="flex shrink-0 justify-center gap-2">
-      {!collapsed && <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md border bg-background px-2 py-1.5 text-muted-foreground">
-        <Search className="size-4 shrink-0"/>
-        <input type="search" aria-label="Search sessions" className="min-w-0 flex-1 bg-transparent text-foreground" placeholder="Search sessions" value={search} onChange={e=>setSearch(e.target.value)}/>
-      </label>}
-      <button className="btn icon-only" disabled={busy} aria-label="New session" title="New session" onClick={() => {setSearch('');setSettled(false);select(null);}}>
-        <Plus className="size-4"/>
-      </button>
-    </div>
-    {!collapsed && (
-      <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
-        {['Active','Settled'].map(label=><button key={label} aria-pressed={settled===(label==='Settled')}
-          className="flex-1 rounded-md py-1 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
-          onClick={()=>setSettled(label==='Settled')}>{label}</button>)}
-        <button aria-label="Group by job" title="Group by job" className="rounded-md p-1.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground" aria-pressed={grouped} onClick={()=>groupByJob(!grouped)}><FolderTree className="size-4"/></button>
-      </div>
-    )}
-    <div role="region" aria-label="Sessions" className="min-h-0 flex-1 overflow-y-auto">
+    return <>
       {Array.from(groups,([name,rows])=>{
         const expanded=collapsed || !grouped || !!query || !folded.includes(name);
         return <section key={name}>
@@ -103,37 +89,77 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
           {expanded && rows.map(s=>{
             if (!collapsed && editing===s.id) return <RenameSession key={s.id} session={s} busy={busy} save={save} close={saved=>{setEditing(null);if(saved)setSearch('');}}/>;
             const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
+            const compact = !picker && s.settled;
             const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
             const Action=s.settled?RotateCcw:Check;
             const actionLabel=s.settled?'Reopen':'Settle';
             return <div key={s.id} className={'group relative flex items-center rounded-md hover:bg-sidebar-accent '+(selected===s.id?'bg-sidebar-accent text-sidebar-accent-foreground':'')}>
               <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
-                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left">
-                <Icon className={'size-4 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
+                className={'flex min-w-0 flex-1 items-center gap-2 px-2 text-left '+(compact?'py-1.5 text-muted-foreground':'py-2')}>
+                <Icon className={'size-3.5 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
                 {!collapsed && <>
                   <span className="min-w-0 flex-1">
-                    {s.external && <span className="block truncate text-xs text-muted-foreground">MCP · {s.external}</span>}
-                    <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
-                    {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
+                    {!compact && s.external && <span className="block truncate text-xs text-muted-foreground">MCP · {s.external}</span>}
+                    <span className={'block truncate text-[13px] '+(s.unread?'font-semibold':'')}>{s.title}</span>
+                    {!compact && detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>
-                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
+                  <small aria-hidden="true" className={'shrink-0 tabular-nums '+(!picker && !s.running?'group-hover:hidden group-focus-within:hidden ':'')+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
                     {s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
                   </small>
                 </>}
               </button>
+              {!picker && !collapsed && !s.running && <button type="button" disabled={busy}
+                aria-label={actionLabel+' '+s.title} title={actionLabel+' thread'}
+                className="flex shrink-0 items-center gap-1 rounded-md px-1 py-1.5 text-xs hover:bg-background [@media(hover:hover)]:hidden group-hover:flex group-focus-within:flex"
+                onClick={()=>void save(s.id,{settled:!s.settled})}>
+                <Action className="size-3"/>{actionLabel}
+              </button>}
               {openSettings && !collapsed && <SessionMenu rail session={s} busy={busy} save={save}
                 rename={()=>setEditing(s.id)} open={section=>{select(s.id);openSettings(section);}}/>}
               {!openSettings && allowRename && !collapsed && <button className="rounded-md p-1 text-muted-foreground hover:text-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
                 aria-label={'Rename '+s.title} title="Rename session" disabled={busy} onClick={()=>setEditing(s.id)}><Pencil className="size-4"/></button>}
-              {!openSettings && !collapsed && !s.running && <button type="button"
-                className={'shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground '+(picker?'px-2 py-2 text-xs font-medium':'p-1 focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100')}
+              {picker && !collapsed && !s.running && <button type="button"
+                className="shrink-0 rounded-md px-2 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                 aria-label={actionLabel+' '+s.title} title={actionLabel} disabled={busy}
-                onClick={()=>void save(s.id,{settled:!s.settled})}>{picker?actionLabel:<Action className="size-4"/>}</button>}
+                onClick={()=>void save(s.id,{settled:!s.settled})}>{actionLabel}</button>}
             </div>;
           })}
         </section>;
       })}
-      {!collapsed && !visible.length && <p className="px-2 py-1 text-xs text-muted-foreground">{query?'No matching sessions':settled?'No settled sessions yet':'Your active sessions will appear here.'}</p>}
+      {!collapsed && !rowsToShow.length && <p className="px-2 py-1 text-xs text-muted-foreground">{query?'No matching sessions':historyList?'No settled sessions yet':'Your active sessions will appear here.'}</p>}
+    </>;
+  }
+
+  return <div className="flex min-h-0 flex-1 flex-col gap-2 text-sm">
+    <div className="flex shrink-0 justify-center gap-2">
+      {!collapsed && <label className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-within:bg-background px-2 py-1.5 text-muted-foreground">
+        <Search className="size-4 shrink-0"/>
+        <input type="search" aria-label="Search sessions" className="min-w-0 flex-1 bg-transparent text-foreground" placeholder="Search" value={search} onChange={e=>setSearch(e.target.value)}/>
+      </label>}
+      {!collapsed && <button aria-label="Group by job" title="Group by job" className="rounded-md p-1.5 text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground" aria-pressed={grouped} onClick={()=>groupByJob(!grouped)}><FolderTree className="size-4"/></button>}
+      <button className="btn icon-only" disabled={busy} aria-label="New session" title="New session" onClick={() => {setSearch('');setSettled(false);select(null);}}>
+        <Plus className="size-4"/>
+      </button>
+    </div>
+    {picker && !collapsed && (
+      <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
+        {['Active','Settled'].map(label=><button key={label} aria-pressed={settled===(label==='Settled')}
+          className="flex-1 rounded-md py-1 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+          onClick={()=>setSettled(label==='Settled')}>{label}</button>)}
+      </div>
+    )}
+    <div role="region" aria-label="Sessions" className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {sessionList(collapsed ? visible : picker && settled ? history : active, picker && settled)}
+      </div>
+      {!collapsed && !picker && <div className="flex max-h-[45%] shrink-0 flex-col pt-2">
+        <button aria-label="Settled" aria-expanded={showHistory} disabled={!!query} onClick={()=>setSettled(!settled)}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+          Settled <span className="ml-auto tabular-nums">{history.length}</span>
+          <ChevronRight className={showHistory?'size-3 rotate-90':'size-3'}/>
+        </button>
+        {showHistory && <div className="min-h-0 overflow-y-auto">{sessionList(history,true)}</div>}
+      </div>}
     </div>
   </div>;
 }
