@@ -53,11 +53,12 @@ export default function SettingsPage() {
   const Page = page.component;
   return (
     <div className="page scroll">
-      <div className="flex items-center justify-between pr-4">
+      {/* Match the section rail, gap, card and padding below. */}
+      <div className="flex max-w-[63.5rem] items-center justify-between pr-4">
         <PageHeader title="Settings" />
-        <Button variant="ghost" size="icon" aria-label="Close Settings" title="Close Settings"
+        <Button variant="outline" size="icon-lg" className="rounded-full border-foreground/30 bg-muted text-foreground" aria-label="Close Settings" title="Close Settings"
           onClick={() => window.history.state?.idx > 0 ? navigate(-1) : navigate('/', { replace: true })}>
-          <X />
+          <X className="size-5" strokeWidth={2.5} />
         </Button>
       </div>
       <div className="flex flex-col gap-6 p-4 md:flex-row md:items-start">

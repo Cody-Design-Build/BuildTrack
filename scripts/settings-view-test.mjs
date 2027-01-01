@@ -3,8 +3,15 @@ import assert from 'node:assert/strict';
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium' });
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1800, height: 900 } });
   page.setDefaultTimeout(8000);
+  const close = page.getByRole('button', { name: 'Close Settings' });
+  async function checkClosePosition() {
+    const card = await page.locator('.page .card').first().boundingBox();
+    const button = await close.boundingBox();
+    assert.ok(Math.abs(button.x + button.width - card.x - card.width) < 2, 'Close aligns with the Settings card');
+    assert.ok(button.width >= 40 && button.height >= 40);
+  }
   const sidebar = page.locator('#main-sidebar');
   const switcher = sidebar.getByLabel('Switch apps');
   for (const [path, name] of [['/agent', 'Agent'], ['/base/jobs', 'Base'], ['/', 'BuildTrack']]) {
@@ -13,12 +20,13 @@ try {
     await sidebar.getByLabel(/Profile for/).click();
     await page.getByRole('menuitem', { name: 'Settings' }).click();
     await page.waitForURL('**/settings');
+    await checkClosePosition();
     if (name === 'Agent') await sidebar.getByLabel('Search sessions').waitFor();
     if (name === 'Base') await sidebar.getByRole('link', { name: 'Overview' }).waitFor();
     assert.equal(await switcher.getAttribute('title'), name);
     await page.getByRole('button', { name: 'Navigation', exact: true }).click();
     assert.equal(await switcher.getAttribute('title'), name);
-    await page.getByRole('button', { name: 'Close Settings' }).click();
+    await close.click();
     await page.waitForURL(url => url.pathname === path);
     assert.equal(new URL(page.url()).pathname, path);
     await page.goForward();
@@ -27,7 +35,8 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('http://127.0.0.1:5197/settings?section=profile');
-  await page.getByRole('button', { name: 'Close Settings' }).click();
+  await checkClosePosition();
+  await close.click();
   await page.waitForURL('http://127.0.0.1:5197/');
 } finally {
   await browser.close();
