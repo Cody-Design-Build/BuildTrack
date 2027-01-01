@@ -1,3 +1,4 @@
+import { useSessionSnooze } from './useSessionSnooze';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { quickSearch, quickTaskStatus, quickView } from '../agent-view';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
@@ -86,6 +87,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
   const sessions = snapshot?.sessions ?? [];
+  const snoozes = useSessionSnooze(snapshot?.workspaceId,sessions);
   const current = sessions.find(s => s.id === selected);
   const runningSession = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -288,7 +290,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);

@@ -1,7 +1,7 @@
 import type { Recipe } from './AgentWorkflows';
 import { useEffect, useState } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import { Ellipsis, Check, ChevronRight, CircleDashed, MessageSquare, Pencil, Pin, Plus, X, RotateCcw, Search } from 'lucide-react';
+import { Clock, AlarmClockOff, Ellipsis, Check, ChevronRight, CircleDashed, MessageSquare, Pencil, Pin, Plus, X, RotateCcw, Search } from 'lucide-react';
 import type { Receipt } from './AgentContext';
 
 export type Session = {
@@ -50,7 +50,8 @@ export function SessionMenu({session, busy, rename, save, open, rail=false}: {
   </DropdownMenu>;
 }
 
-export function SessionRail({openSettings,jobs, linkedNames, sessions, selected, select, busy, collapsed, save, allowRename = true, picker = false}: {
+export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, selected, select, busy, collapsed, save, allowRename = true, picker = false}: {
+  snoozes: ReturnType<typeof import('./useSessionSnooze').useSessionSnooze>;
   openSettings?:(section:SettingsSection)=>void;
   jobs: Map<string,string[]>; linkedNames:Map<string,string>; sessions: Session[]; selected: string | null; select: (id: string|null) => void;
   busy: boolean; collapsed: boolean; save: Save; picker?: boolean; allowRename?: boolean;
@@ -58,6 +59,7 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
   const [editing,setEditing] = useState<string|null>(null);
   const [search,setSearch] = useState('');
   const [settled,setSettled] = useState(false);
+  const [showSnoozed,setShowSnoozed] = useState(true);
   const [showMcp,setShowMcp] = useState(false);
   const currentSettled = !!sessions.find(s=>s.id===selected)?.settled;
   useEffect(()=>{ if (!picker && currentSettled) setSettled(true); },[selected,currentSettled,picker]);
@@ -65,10 +67,12 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
   const visible = sessions.filter(s => collapsed || [s.title,s.external,linkedNames.get(s.id)].join(' ').toLowerCase().includes(query))
     .sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned) || b.updated-a.updated);
   const active:Session[] = [];
+  const snoozed:Session[] = [];
   const mcp:Session[] = [];
   for (const s of visible) {
     if (s.settled) continue;
-    if (!query && !collapsed && s.external && !s.running && !s.pinned && !s.error && s.id!==selected) mcp.push(s);
+    if (!query && !collapsed && snoozes.remaining(s.id)) snoozed.push(s);
+    else if (!query && !collapsed && s.external && !s.running && !s.pinned && !s.error && s.id!==selected) mcp.push(s);
     else active.push(s);
   }
   const unread = mcp.filter(s=>s.unread).length;
@@ -80,12 +84,15 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
       {rowsToShow.map(s=>{
         if (!collapsed && editing===s.id) return <RenameSession key={s.id} session={s} busy={busy} save={save} close={saved=>{setEditing(null);if(saved)setSearch('');}}/>;
         const detail = jobs.get(s.id)?.join(' · ') || (s.instructions ? 'Custom instructions' : '');
-        const compact = !picker && s.settled;
+        const left = s.settled ? 0 : snoozes.remaining(s.id);
+        const countdown = left > 3600000 ? Math.ceil(left/3600000)+'h' : Math.ceil(left/60000)+'m';
+        const compact = !picker && (s.settled || left > 0);
+        const Alarm = left ? AlarmClockOff : Clock;
         const Icon=picker && selected===s.id ? Check : s.running?CircleDashed:s.pinned?Pin:MessageSquare;
         const Action=s.settled?RotateCcw:Check;
         const actionLabel=s.settled?'Reopen':'Settle';
         return <div key={s.id} className={'group relative flex items-center rounded-md hover:bg-sidebar-accent '+(selected===s.id?'bg-sidebar-accent text-sidebar-accent-foreground':'')}>
-          <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
+          <button title={s.title} aria-label={collapsed?s.title:undefined} aria-description={left?'Snoozed for '+countdown:s.running?'Working '+elapsed(s.started):s.unread?'Done, unread':recent(s.updated)} aria-pressed={selected===s.id} disabled={busy} onClick={()=>select(s.id)}
             className={'flex min-w-0 flex-1 items-center gap-2 px-2 text-left '+(compact?'py-1.5 text-muted-foreground':'py-2')}>
             <Icon className={'size-3.5 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
             {!collapsed && <>
@@ -97,10 +104,16 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
                 {!compact && detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
               </span>
               <small aria-hidden="true" className={'shrink-0 tabular-nums '+(!picker && !s.running?'group-hover:hidden group-focus-within:hidden ':'')+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
-                {s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
+                {left ? <span className="flex items-center gap-1 text-primary"><Clock className="size-3"/>{countdown}</span> : s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
               </small>
             </>}
           </button>
+          {!collapsed && !s.running && !s.settled && !s.error && <button type="button" disabled={busy}
+            title={left?'Unsnooze':'Snooze for 24 hours'} aria-label={(left?'Unsnooze ':'Snooze ')+s.title}
+            className="shrink-0 rounded-md p-1.5 hover:bg-background [@media(hover:hover)]:hidden group-hover:flex group-focus-within:flex"
+            onClick={()=>snoozes.snooze(s.id,!left)}>
+            <Alarm className="size-3.5"/>
+          </button>}
           {!picker && !collapsed && !s.running && <button type="button" disabled={busy}
             aria-label={actionLabel+' '+s.title} title={actionLabel+' thread'}
             className="flex shrink-0 items-center gap-1 rounded-md px-1 py-1.5 text-xs hover:bg-background [@media(hover:hover)]:hidden group-hover:flex group-focus-within:flex"
@@ -117,7 +130,7 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
             onClick={()=>void save(s.id,{settled:!s.settled})}>{actionLabel}</button>}
         </div>;
       })}
-      {!collapsed && !rowsToShow.length && (historyList || !mcp.length) && <p className="px-2 py-1 text-xs text-muted-foreground">{query?'No matching sessions':historyList?'No settled sessions yet':'Your active sessions will appear here.'}</p>}
+      {!collapsed && !rowsToShow.length && (historyList || (!mcp.length && !snoozed.length)) && <p className="px-2 py-1 text-xs text-muted-foreground">{query?'No matching sessions':historyList?'No settled sessions yet':'Your active sessions will appear here.'}</p>}
     </>;
   }
 
@@ -140,17 +153,29 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
     )}
     <div role="region" aria-label="Sessions" className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {mcp.length > 0 && !(picker && settled) && <>
-          <button type="button" aria-expanded={showMcp} onClick={()=>setShowMcp(!showMcp)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
-            <ChevronRight className={showMcp?'size-3 rotate-90':'size-3'}/> MCP sessions
-            {unread > 0 && <span className="text-primary">{unread} unread</span>}
-            <span className="ml-auto tabular-nums">{mcp.length}</span>
-          </button>
-          {showMcp && sessionList(mcp,false)}
-        </>}
         {sessionList(collapsed ? visible : picker && settled ? history : active, picker && settled)}
       </div>
+      {!collapsed && !(picker && settled) && (mcp.length > 0 || snoozed.length > 0) && <div className="flex max-h-[45%] shrink-0 flex-col overflow-y-auto">
+        {mcp.length > 0 && <>
+          <button type="button" aria-expanded={showMcp} onClick={()=>setShowMcp(!showMcp)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            MCP sessions
+            {unread > 0 && <span className="text-primary">{unread} unread</span>}
+            <span className="ml-auto tabular-nums">{mcp.length}</span>
+            <ChevronRight className={showMcp?'size-3 rotate-90':'size-3'}/>
+          </button>
+          {showMcp && <div className="min-h-0 overflow-y-auto">{sessionList(mcp,false)}</div>}
+        </>}
+        {snoozed.length > 0 && <>
+          <button type="button" aria-expanded={showSnoozed} onClick={()=>setShowSnoozed(!showSnoozed)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            Snoozed
+            <span className="ml-auto tabular-nums">{snoozed.length}</span>
+            <ChevronRight className={showSnoozed?'size-3 rotate-90':'size-3'}/>
+          </button>
+          {showSnoozed && <div className="min-h-0 overflow-y-auto">{sessionList(snoozed,false)}</div>}
+        </>}
+      </div>}
       {!collapsed && !picker && <div className="flex max-h-[45%] shrink-0 flex-col pt-2">
         <button aria-label="Settled" aria-expanded={showHistory} disabled={!!query} onClick={()=>setSettled(!settled)}
           className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
