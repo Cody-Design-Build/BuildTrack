@@ -40,7 +40,7 @@ Set `VITE_CONNECTIONS=1` in the web build and `BUILDTRACK_CONNECTIONS=1` in the 
 
 ## Enable reviewed edits
 
-Enable the Docs and Slides APIs in addition to the four read APIs. Keep the original read scopes registered. Add the following permissions to the same Workspace OAuth client’s project for users who choose editing.
+Enable the Docs and Slides APIs in addition to the four read APIs. Keep the original read scopes registered. Add the following permissions to the same Workspace OAuth client’s project before enabling reviews.
 
 ```text
 https://www.googleapis.com/auth/drive
@@ -50,7 +50,7 @@ https://www.googleapis.com/auth/contacts
 
 Editing requests these scopes plus `openid`, `userinfo.email` and `calendar.readonly`. The Drive permission covers existing editable files across the account. The Agent offers only the [listed operations](guide.md#edit-google-workspace), with no delete, sharing or invitation tools.
 
-Configure the [shared supervisor review key](gmail.md#enable-proposal-email) in both services. The existing variable name `BUILDTRACK_GMAIL_REVIEW_KEY` applies to both providers. No Gmail authorization or proposal PDF setup is required for Workspace. Deploy the connector, Agent and web app together. Existing grants remain read-only until each member chooses **Enable editing**. If that button is missing, check the key and whether the account is paused.
+Configure the [shared supervisor review key](gmail.md#enable-proposal-email) in both services. The existing variable name `BUILDTRACK_GMAIL_REVIEW_KEY` applies to both providers. No Gmail authorization or proposal PDF setup is required for Workspace. Deploy the connector, Agent and web app together. **Connect** requests read and edit access together when the review key is configured, and read access alone otherwise. Existing read-only grants stay unchanged until the member chooses **Manage → Update permissions** and approves Google’s request. If that option is missing, check the key and whether the account is paused or already has editing access.
 
 The connector rebuilds the preview immediately before writing and checks the account, input and version. Docs, Slides, Calendar and Contacts also check revisions at Google. Drive renames and Sheets writes can race with another editor between the last check and the write. Avoid concurrent changes to the same cells. To disable an individual grant, disconnect Workspace or remove that member’s access.
 

@@ -31,6 +31,8 @@ try {
   const callback = '#connection_state=sample&connection_code=example';
   let connected = false;
   let exchanges = 0;
+  let workspace;
+  const starts = [];
   await page.route('**/*', async route => {
     const request = route.request();
     if (request.url() === settings) return route.fulfill({ contentType: 'text/html', body: '<body><script src="/test.js"></script></body>' });
@@ -46,6 +48,11 @@ try {
     if (action === 'statuses') return route.fulfill({ json: {
       owner: { sample: connected ? 'connected' : 'disconnected' }, member: { sample: 'paused' },
     } });
+    if (workspace && action === 'start') {
+      starts.push(request.postDataJSON().edit);
+      return route.fulfill({ status: 403 });
+    }
+    if (workspace && action === 'list') return route.fulfill({ json: [workspace] });
     if (action === 'start') return route.fulfill({ json: { url: 'https://provider.example.test/?state=sample' } });
     if (action === 'finish') {
       assert.equal(code, 'example');
@@ -80,6 +87,18 @@ try {
   await page.goto(settings + callback);
   await page.getByRole('alert').waitFor();
   assert.equal(exchanges, 1);
+  for (const [connected, edit] of [[false, false], [false, undefined], [true, false], [true, true]]) {
+    workspace = { id: 'workspace', name: 'Google Workspace', connected, edit };
+    await page.goto(settings);
+    const section = page.getByRole('region', { name: workspace.name });
+    await section.waitFor();
+    assert.equal(await section.getByRole('button').count(), 1);
+    if (connected) await button('Manage Google Workspace').click();
+    const label = !connected ? 'Connect' : edit ? 'Change account' : 'Update permissions';
+    await button(label + ' Google Workspace').click();
+    await page.getByRole('alert').waitFor();
+  }
+  assert.deepEqual(starts, [true, false, true, true]);
   assert.deepEqual(errors, []);
   console.log('PASS personal connection, callback cleanup, reload, disconnect and replay denial');
 } finally {
