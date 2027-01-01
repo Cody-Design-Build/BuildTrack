@@ -47,6 +47,10 @@ try {
     await (await picker).setFiles([]);
     await openFiles();
     await page.getByRole('tab',{name:'Files',selected:true}).waitFor();
+    await page.setViewportSize({width:390,height:844});
+    const hideViews = await page.getByLabel('Hide views').boundingBox();
+    assert.ok(390 - hideViews.x - hideViews.width <= 10, 'Hide views stays at the right edge');
+    await page.setViewportSize({width:1400,height:900});
     await click('Drawings');
     for (const side of ['left','right']) {
       const grip = page.getByRole('separator',{name:'Resize '+side+' sidebar'});
