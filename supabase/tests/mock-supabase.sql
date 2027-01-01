@@ -18,6 +18,7 @@ create table auth.users (
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
 create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_strip_nulls(jsonb_build_object(
   'email', nullif(current_setting('test.email', true), ''),
+  'app_metadata', jsonb_build_object('surface_company',nullif(current_setting('test.surface_company', true), '')),
   'client_id', nullif(current_setting('test.client_id', true), ''),
   'session_id', nullif(current_setting('test.session_id', true), ''))) $$;
 create table auth.sessions (id text primary key, user_id uuid not null);

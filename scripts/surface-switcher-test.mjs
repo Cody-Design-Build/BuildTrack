@@ -19,14 +19,16 @@ try {
   await click('Save surface');
   await title('Morning dashboard');
   assert.equal(await p.getByText('Edit surface', { exact: true }).count(), 0);
-  await click('Edit view');
+  await click('View options');
+  await role('menuitem', 'Edit manually').click();
   await p.getByLabel('View name', { exact: true }).fill('Today');
   await p.getByLabel('Block 1 title').fill('My jobs');
   await click('Save view');
   await title('Today');
   await title('My jobs');
   await p.setViewportSize({ width: 390, height: 844 });
-  await click('Edit view');
+  await click('View options');
+  await role('menuitem', 'Edit manually').click();
   const dialog = p.getByRole('dialog');
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
   await click('Cancel');

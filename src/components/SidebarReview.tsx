@@ -32,6 +32,7 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   });
   useEffect(() => { review.current?.scrollIntoView({ block: 'center' }); }, []);
   const { plan } = initial;
+  const previewPages = plan?.preview?.pages.filter(p => !plan.pageId || p.id === plan.pageId) ?? [];
   const creating = action.tool === 'sidebar_create';
   const landing = plan?.preview && viewLinks(plan.preview, available)[0]?.page;
   const origin = useRef(location.href);
@@ -100,14 +101,14 @@ export function SidebarReview({ action, request }: { action: Action; request: To
           <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(plan.preview, null, 2)}</pre>
         </details>
         <div role="group" aria-label="Preview pages" className="flex flex-wrap gap-1">
-          {plan.preview.pages.map((page, index) => <button key={page.id} type="button"
-            aria-pressed={selected === index} onClick={() => select(index)}
+          {previewPages.map((page, index) => <button key={page.id} type="button"
+            aria-pressed={(selected) === index} onClick={() => select(index)}
             className="max-w-full rounded border px-2 py-1 text-left text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground">
             {page.title}
           </button>)}
         </div>
         <PageChat.Provider value={null}>
-          <div inert key={selected}><Page page={plan.preview.pages[selected]}/></div>
+          <div inert key={selected}><Page page={previewPages[selected]}/></div>
         </PageChat.Provider>
       </div> : <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(plan.reply, null, 2)}</pre>}
     </>}

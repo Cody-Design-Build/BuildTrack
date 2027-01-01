@@ -65,6 +65,12 @@ A job selection narrows all widgets through job IDs and direct contact links. A 
 5. For revisions, Agent requests the current definition and revision with one-time review. Preserve unrelated pages. Stale proposals must be refreshed. The browser keeps up to ten versions per surface. Approval alone does not establish that storage succeeded. Verify the resulting ID and revision before reporting a save.
 6. Read-only mode prevents writes. Automatic mode still requires review for sidebar actions. A layout approval never authorizes a business operation. Use the same module permissions, validation, confirmation and history paths for changes from a native editor or Agent.
 
+## Publication authority
+
+A shared surface is a reviewed snapshot. The switcher combines private and published definitions for navigation only. Agent proposals address private IDs and revisions. A page-specific proposal must preserve the target ID and cannot replace siblings. A person explicitly publishes or replaces a whole surface through the management dialog. Built-in routes remain maintained in source.
+
+Only the shared definition, revision, editor grants and pending requests need multiplayer coordination. The database checks membership, enrollment, role and revision on writes. Official publications require owner or admin authority. Team creators can delegate editing while retaining control of access. Publishing never delegates record permissions. See [view ownership](surface.md#who-can-change-a-view) for the workflow.
+
 ## Persistence and limits
 
 Personal surfaces are a private preview. The browser scopes the library by company and member. Tab customization is local to the workspace and session. Turning off personal sidebars hides saved definitions and blocks their routes. Clearing site data can erase them. They do not automatically follow you to another device or publish to teammates. For a reusable design, keep a sanitized copy of the JSON from **Advanced definition** in a private folder and review any account-specific IDs before reuse. Treat titles, search terms and free text as potentially sensitive.
@@ -83,4 +89,4 @@ Start with a native screen for a specialized workflow. Promote a repeated displa
 | Agent proposals and approvals | [Proposal validation](../src/sidebarProposal.ts), [review](../src/components/SidebarReview.tsx) |
 | Hosted procedure discovery | [Catalog](../agent/catalog.ts), [catalog tests](../agent/catalog.test.ts) |
 
-Test the same definition in both layouts, with a restricted viewer and with a missing module. Check that decline, stale revisions and read-only access leave the library unchanged. Verify save, reload, tab isolation and the phone layout using sample data. Follow the [architecture review](architecture.md#review-changes-against-the-direction) before adding actions or shared publication. Composed widgets are currently read-only. Team publication and arbitrary generated application code are outside this design.
+Test the same definition in both layouts, with a restricted viewer and with a missing module. Check that decline, stale revisions and read-only access leave the library unchanged. Verify save, reload, tab isolation and the phone layout using sample data. Follow the [architecture review](architecture.md#review-changes-against-the-direction) before adding actions or shared publication. Composed widgets are currently read-only. Arbitrary generated application code is outside this design.

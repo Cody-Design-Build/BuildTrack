@@ -215,13 +215,15 @@ try {
   assert.deepEqual(await sidebar.getByRole('link').allTextContents(), project.pages.map(page => page.title));
   await sidebar.getByRole('link',{name:'Outstanding tasks'}).click();
   await p.waitForURL('**/work');
-  await p.getByRole('button',{name:'Edit view',exact:true}).click();
+  await p.getByRole('button',{name:'View options',exact:true}).click();
+  await p.getByRole('menuitem',{name:'Edit manually'}).click();
   await p.getByLabel('My tasks',{exact:true}).check();
   await p.getByLabel('Due date',{exact:true}).selectOption('today');
   await p.getByRole('button',{name:'Save view'}).click();
   await p.reload();
   await p.getByText(/Grouped by job/).waitFor();
-  await p.getByRole('button',{name:'Edit view',exact:true}).click();
+  await p.getByRole('button',{name:'View options',exact:true}).click();
+  await p.getByRole('menuitem',{name:'Edit manually'}).click();
   assert.ok(await p.getByLabel('My tasks',{exact:true}).isChecked());
   assert.equal(await p.getByLabel('Due date',{exact:true}).inputValue(),'today');
   console.log('PASS approved multi-page composition opens the first page and populates navigation');

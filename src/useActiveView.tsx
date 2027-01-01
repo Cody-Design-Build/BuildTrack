@@ -1,3 +1,4 @@
+import { useVisibleSurfaces } from './PublishedSurfaces';
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { matchPath, useLocation, useNavigationType } from 'react-router-dom';
 import type { Library } from './surface';
@@ -25,7 +26,8 @@ export function confirmSurfaceOpen(id: string, navigate: () => void) {
 // Keep the originating view through native links without changing public job URLs.
 // Back/forward restores the selection belonging to that history entry.
 export function ActiveViewProvider({ children }: { children: ReactNode }) {
-  const { items, key } = useSurfaces();
+  const { key } = useSurfaces();
+  const items = useVisibleSurfaces();
   const location = useLocation();
   const navigation = useNavigationType();
   const last = useRef<Selection>({});

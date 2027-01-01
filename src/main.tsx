@@ -1,3 +1,4 @@
+import { PublishedSurfaces } from './PublishedSurfaces';
 import { useSurfaces } from './useSurfaces';
 import { viewLinks } from './surface';
 import { useAvailableSidebarItems } from './components/useSidebarNav';
@@ -99,9 +100,9 @@ createRoot(document.getElementById('root')!).render(
         <NavigationTracker />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
-        <BasePilotProvider><ActiveViewProvider><AppWorkspace><Shell>
+        <BasePilotProvider><PublishedSurfaces><ActiveViewProvider><AppWorkspace><Shell>
           <AppRoutes />
-        </Shell></AppWorkspace></ActiveViewProvider></BasePilotProvider>
+        </Shell></AppWorkspace></ActiveViewProvider></PublishedSurfaces></BasePilotProvider>
         </TooltipProvider>
       </BrowserRouter>
       </PluginChoicesSync>

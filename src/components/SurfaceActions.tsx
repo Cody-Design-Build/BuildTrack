@@ -1,3 +1,5 @@
+import { PublicationDialog } from './PublicationDialog';
+import { usePublications } from '../PublishedSurfaces';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Bot, Copy, History, LayoutPanelLeft, Pencil, Star, Trash2 } from 'lucide-react';
@@ -17,8 +19,9 @@ type Props = {
 export function SurfaceActions({ entry, active, page, draft, close }: Props) {
   const { items, save, manage } = useSurfaces();
   const navigate = useNavigate();
+  const publications = usePublications();
   const [initial] = useState(entry);
-  const [mode, setMode] = useState<'rename' | 'copy' | 'delete'>();
+  const [mode, setMode] = useState<'rename' | 'copy' | 'delete' | 'publish'>();
   const [current, previous] = entry.versions;
   const [name, setName] = useState(current.name);
   const [error, setError] = useState('');
@@ -38,6 +41,7 @@ export function SurfaceActions({ entry, active, page, draft, close }: Props) {
   function leaveDraft() {
     if (document.querySelector('[data-unsaved="true"]')) throw Error('Save or cancel your draft first.');
   }
+  if (mode === 'publish') return <PublicationDialog source={initial.versions[0]} close={close}/>;
   return (
     <Modal title={current.name} onClose={close}>
       {error && (
@@ -121,6 +125,8 @@ export function SurfaceActions({ entry, active, page, draft, close }: Props) {
             <LayoutPanelLeft />
             Edit surface
           </button>
+          {publications.change && <button data-agent-ui className={row} onClick={() => setMode('publish')}>Publish surface…</button>}
+          {publications.error && <p className="px-3 text-xs text-muted-foreground">{publications.error}</p>}
           <button className={row} onClick={() => setMode('rename')}>
             <Pencil />
             Rename
