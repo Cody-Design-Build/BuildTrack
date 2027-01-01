@@ -221,3 +221,31 @@ class Feed(unittest.TestCase):
         self.sync(page("a", added=[dict(charge("recent"), date=today), dict(charge("old"), account_id="card")]))
         self.assertTrue(self.read()["stale"])
         self.assertEqual(self.read()["quiet_accounts"], 1)
+
+    def test_register_only_configured_visible_rows_and_stable_pages(self):
+        posted = dict(charge("private-tx"), merchant_name="Store", original_description="Invoice",
+                      extra="confidential", amount=-1.23)
+        self.sync(page("a", added=[posted, dict(charge("hold", True), account_id="old"),
+                                   charge("cancelled")], removed=["cancelled"]))
+        self.key.unlink()
+        with patch.object(feed, "REGISTER_LIMIT", 1):
+            first = feed.register(self.config, False, self.company)
+            second = feed.register(self.config, False, self.company, first["next"])
+            self.assertEqual(first, feed.register(self.config, False, self.company))
+        self.assertIsNone(second["next"])
+        rows = first["items"] + second["items"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["id"] for row in rows}), 2)
+        entry, hold = sorted(rows, key=lambda r: r["pending"])
+        self.assertEqual(entry, dict(id=entry["id"], bank="Demo", account="Account 1",
+                         date="2020-02-12", amount="-1.23", currency="USD", merchant="Store",
+                         description="Invoice", pending=False))
+        self.assertEqual((hold["account"], hold["description"], hold["pending"]),
+                         ("Account 2", "Sample", True))
+        for value in ("private-tx", "confidential", "checking"):
+            self.assertNotIn(value, json.dumps([first, second]))
+        with self.assertRaises(ValueError):
+            feed.register(self.config, False, self.other)
+        self.cfg["items"] = {"New": str(self.key)}
+        self.save()
+        self.assertEqual(feed.register(self.config, False, self.company), {"items": [], "next": None})

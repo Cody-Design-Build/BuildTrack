@@ -149,6 +149,7 @@ function labelForLocation(
   if (p.startsWith('/invoices/')) return lookup.invoiceName(decodeURIComponent(p.slice('/invoices/'.length))) ?? 'Invoice';
   if (p === '/bills') return 'Bills';
   if (p.startsWith('/bills/')) return lookup.billName(decodeURIComponent(p.slice('/bills/'.length))) ?? 'Bill';
+  if (p === '/banking') return 'Banking';
   if (p === '/expenses') return 'Expenses';
   if (p === '/bids') return 'Bids';
   if (p.startsWith('/bids/')) return 'Bid package';
