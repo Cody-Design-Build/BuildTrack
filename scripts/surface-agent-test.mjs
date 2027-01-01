@@ -69,7 +69,7 @@ try {
   await p.getByLabel('Message', {exact:true}).waitFor();
   await switcher.click();
   await p.getByRole('menuitem', {name:'Create with Agent'}).click();
-  assert.match(await p.getByLabel('Message', {exact:true}).inputValue(), /Surface 2/);
+  assert.match(await p.getByLabel('Message', {exact:true}).inputValue(), /Project Manager/);
   const ask = p.waitForRequest(r => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', {exact:true}).fill('Which view am I using?');
   await p.getByRole('button',{name:'Send',exact:true}).click();
@@ -121,20 +121,21 @@ try {
   await p.goto(new URL('/', p.url()).href);
   await p.getByLabel('Open Agent', { exact: true }).waitFor();
   await p.evaluate(async () => {
-    const { ActionReview, el, createRoot, MemoryRouter, StoreProvider } = await import('/scripts/settings-review-fixture.ts');
+    const { ActionReview, el, createRoot, MemoryRouter, useLocation, StoreProvider } = await import('/scripts/settings-review-fixture.ts');
     const host = document.body.appendChild(document.createElement('div'));
     host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:380px;z-index:100;background:white';
     const root = createRoot(host);
+    function Route() { return el("output", {id:"review-path"}, useLocation().pathname); }
     window.review = (tool, args) => {
       const action = {id:crypto.randomUUID(),source:'page',tool,args,conversation:'demo',expires:Date.now()+60000};
-      root.render(el(MemoryRouter, {}, el(StoreProvider, {}, el(ActionReview, {key:action.id,owner:'demo',action,
+      root.render(el(MemoryRouter, {}, el(Route), el(StoreProvider, {}, el(ActionReview, {key:action.id,owner:'demo',action,
         request: async (_, body) => {window.reply = body.reply;} }))));
     };
   });
   const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
   const definition = { ...JSON.parse(source), layout: 'conversation' };
   await review('sidebar_create', { definition });
-  await p.getByText('Morning dashboard', { exact: true }).waitFor();
+  await p.getByRole('heading', { name: 'Morning dashboard' }).waitFor();
   await p.getByText(/Conversation-first · Shared sessions/).waitFor();
   await p.getByText('Decline', { exact: true }).click();
   await p.getByText('Declined', { exact: true }).waitFor();
@@ -146,7 +147,11 @@ try {
   };
   assert.equal((await list()).length, 1);
   await review('sidebar_create', { definition });
-  await p.getByText('Approve and save').click();
+  await p.evaluate(() => { document.body.dataset.unsaved = 'true'; });
+  await p.getByRole('button', {name:'Approve and open'}).click();
+  await p.getByRole('alert').filter({hasText:'unsaved work'}).waitFor();
+  await p.getByRole('button', {name:'Save only'}).click();
+  await p.evaluate(() => { delete document.body.dataset.unsaved; });
   await p.getByText('Approved', { exact: true }).waitFor();
   const saved = (await list()).find(s => s.name === definition.name);
   assert.ok(saved);
@@ -156,6 +161,29 @@ try {
   await review('sidebar_undo', saved);
   await p.getByText(/Sidebar missing or changed/).waitFor();
   assert.equal((await list()).find(s => s.id === saved.id).name, 'Changed');
+  assert.equal(await p.locator('#review-path').textContent(), '/');
+  const project = { name:'Project Manager', layout:'application', pages:[
+    { id:'briefing', title:'Morning briefing', blocks:[], composition:{ rows:[[
+      {kind:'metric',source:'tasks',title:'Late work',due:'overdue'},
+      {kind:'metric',source:'jobs',title:'Job count'}
+    ]] } },
+    { id:'work', title:'Outstanding tasks', blocks:[], view:{title:'Work',source:'tasks',status:'Open',groupBy:'job'} }
+  ] };
+  await review('sidebar_create', {definition:project});
+  await p.getByText('Late work', {exact:true}).waitFor();
+  await p.getByRole('button', {name:'Outstanding tasks',exact:true}).click();
+  await p.getByText('Late work', {exact:true}).waitFor({state:'detached'});
+  await p.getByRole('button', {name:'Approve and open'}).click();
+  await p.waitForFunction(() => document.querySelector('#review-path').textContent.endsWith('/briefing'));
+  const path = await p.locator('#review-path').textContent();
+  await p.goto(new URL(path, p.url()).href);
+  assert.equal(await switcher.innerText(), project.name);
+  await p.getByText('Late work', {exact:true}).waitFor();
+  const sidebar = p.getByRole('navigation', {name:'View pages'});
+  assert.deepEqual(await sidebar.getByRole('link').allTextContents(), project.pages.map(page => page.title));
+  await sidebar.getByRole('link',{name:'Outstanding tasks'}).click();
+  await p.waitForURL('**/work');
+  console.log('PASS approved multi-page composition opens the first page and populates navigation');
   console.log('PASS sidebar preview, decline, create, list, update and stale undo outside editor');
   console.log('PASS Surface editor context, reviewed fill, stale edit rejection and member save');
 } finally {
