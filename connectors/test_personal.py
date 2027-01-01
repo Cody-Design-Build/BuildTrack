@@ -541,18 +541,21 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             client.call_tool.assert_awaited_with("get_token_info", {})
 
     async def test_gusto_isolated_review_boundary(self):
-        from mcp.types import Tool, CallToolResult
+        from mcp.types import Tool, CallToolResult, ToolAnnotations
         self.configure_gusto()
         token = dict(access="sample", expires=9999999999, connection_id="a"*32)
         file = p.path(self.cfg, "a", "gusto")
         p.save(file, token)
         remote = AsyncMock()
-        tools = [Tool(name=name, inputSchema=dict(type="object", properties={
+        tools = [Tool(name=name, annotations=ToolAnnotations(title="Sample"), inputSchema=dict(type="object", properties={
             "company_uuid": dict(type="string")})) for name in ("get_pay_schedules", "update_payroll")]
         remote.list_tools.return_value.tools = tools
         remote.call_tool.return_value = CallToolResult(content=[])
         rules = {t.name: dict(hash=p.inventory.fingerprint(t.model_dump(by_alias=True, exclude_none=True)),
                               mode=mode) for t, mode in zip(tools, ("read", "blocked"))}
+
+        for tool in tools:
+            tool.annotations = ToolAnnotations(title="Sample", loadingMessage="Loading…")
 
         @asynccontextmanager
         async def session(*args):
@@ -582,6 +585,10 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((await send(auth=browser, args={})).json()["result"]["isError"])
                 listed = (await send()).json()["result"]["tools"]
                 self.assertEqual(len(listed), 2)
+                self.assertNotIn("loadingMessage", listed[1]["annotations"])
+                tools[1].annotations.title = "Changed"
+                self.assertEqual(len((await send()).json()["result"]["tools"]), 1)
+                tools[1].annotations.title = "Sample"
                 self.assertEqual(listed[1]["_meta"]["buildtrack/connection"], token["connection_id"])
                 self.assertTrue((await send(args={})).json()["result"]["isError"])
                 bound = {**headers, "x-buildtrack-connection": token["connection_id"]}
