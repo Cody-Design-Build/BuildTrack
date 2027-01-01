@@ -1,5 +1,7 @@
 # Personal surfaces
 
+Read [Surface design and ICM](surface-design.md) for the folders-first approach, the two navigation layouts and the boundary between workflow rules, shared data and personal views.
+
 A **surface** decides what goes on the left, in the center and on the right. A **view** displays a specific set of records or dashboard blocks. Select **Switch apps** at the top left to change surfaces. **BuildTrack** is the standard construction workspace, previously called Surface. **Base** is another application-first workspace where enabled. **Agent** is conversation-first.
 
 | Layout | Left | Center | Right |
