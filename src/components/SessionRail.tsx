@@ -155,7 +155,24 @@ export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, s
       <div className="min-h-0 flex-1 overflow-y-auto">
         {sessionList(collapsed ? visible : picker && settled ? history : active, picker && settled)}
       </div>
-      {!collapsed && !(picker && settled) && (mcp.length > 0 || snoozed.length > 0) && <div className="flex max-h-[45%] shrink-0 flex-col overflow-y-auto">
+      {!collapsed && !(picker && settled) && <div className="flex max-h-[45%] shrink-0 flex-col overflow-y-auto">
+        {snoozed.length > 0 && <>
+          <button type="button" aria-expanded={showSnoozed} onClick={()=>setShowSnoozed(!showSnoozed)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            Snoozed
+            <span className="ml-auto tabular-nums">{snoozed.length}</span>
+            <ChevronRight className={showSnoozed?'size-3 rotate-90':'size-3'}/>
+          </button>
+          {showSnoozed && <div className="min-h-0 overflow-y-auto">{sessionList(snoozed,false)}</div>}
+        </>}
+        {!picker && <>
+          <button aria-label="Settled" aria-expanded={showHistory} disabled={!!query} onClick={()=>setSettled(!settled)}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            Settled <span className="ml-auto tabular-nums">{history.length}</span>
+            <ChevronRight className={showHistory?'size-3 rotate-90':'size-3'}/>
+          </button>
+          {showHistory && <div className="min-h-0 overflow-y-auto">{sessionList(history,true)}</div>}
+        </>}
         {mcp.length > 0 && <>
           <button type="button" aria-expanded={showMcp} onClick={()=>setShowMcp(!showMcp)}
             className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
@@ -166,23 +183,6 @@ export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, s
           </button>
           {showMcp && <div className="min-h-0 overflow-y-auto">{sessionList(mcp,false)}</div>}
         </>}
-        {snoozed.length > 0 && <>
-          <button type="button" aria-expanded={showSnoozed} onClick={()=>setShowSnoozed(!showSnoozed)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
-            Snoozed
-            <span className="ml-auto tabular-nums">{snoozed.length}</span>
-            <ChevronRight className={showSnoozed?'size-3 rotate-90':'size-3'}/>
-          </button>
-          {showSnoozed && <div className="min-h-0 overflow-y-auto">{sessionList(snoozed,false)}</div>}
-        </>}
-      </div>}
-      {!collapsed && !picker && <div className="flex max-h-[45%] shrink-0 flex-col pt-2">
-        <button aria-label="Settled" aria-expanded={showHistory} disabled={!!query} onClick={()=>setSettled(!settled)}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
-          Settled <span className="ml-auto tabular-nums">{history.length}</span>
-          <ChevronRight className={showHistory?'size-3 rotate-90':'size-3'}/>
-        </button>
-        {showHistory && <div className="min-h-0 overflow-y-auto">{sessionList(history,true)}</div>}
       </div>}
     </div>
   </div>;
