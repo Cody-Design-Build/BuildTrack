@@ -69,3 +69,13 @@ for (const rows of [[], [[]], [Array(4).fill(metric)], Array(9).fill([metric]),
   [[{...metric, records: []}]], [[{...metric, source: 'payroll'}]], [[{...metric, groupBy:'status'}]],
   [[{...metric, source:'jobs', due:'today'}]]]) assert.throws(() => compose(rows));
 assert.throws(() => parse({...value, pages:[{...dataPage, composition:{rows:[[metric]]}}]}));
+
+const preset = sidebarProposal([], 'sidebar_create', { preset: 'project-manager', name: 'My PM' }).preview!;
+assert.equal(preset.name, 'My PM');
+assert.deepEqual(preset.pages.map(page => page.title), ['Morning Briefing','Jobs','Outstanding Tasks','Contacts']);
+assert.equal(preset.pages[0].composition?.filters?.assignee, 'me');
+assert.equal(preset.pages[0].composition?.rows[0][0].due, 'overdue');
+assert.equal(preset.pages[2].view?.groupBy, 'job');
+assert.equal(preset.pages[3].composition?.rows[0][0].sort, 'name');
+assert.throws(() => sidebarProposal([], 'sidebar_create', { preset:'project-manager', name:'PM', definition: value }));
+assert.throws(() => sidebarProposal([], 'sidebar_create', { preset:'unknown', name:'PM' }));

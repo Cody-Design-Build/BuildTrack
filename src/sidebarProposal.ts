@@ -1,3 +1,4 @@
+import { projectManagerSurface } from './projectManagerSurface';
 import { parseSurface, type Library, type Surface } from './surface';
 
 type Proposal = { title: string; reply: object; preview?: Surface; saveId?: string };
@@ -18,7 +19,16 @@ export function sidebarProposal(items: Library | null, tool: string, args: Recor
   function write(title: string, preview: Surface, saveId: string = crypto.randomUUID()): Proposal {
     return { title, preview, saveId, reply: { approved: true, verifyResult: true, id: saveId } };
   }
-  if (tool === 'sidebar_create') return write('Create private surface?', parseSurface(JSON.stringify(args.definition)));
+  if (tool === 'sidebar_create') {
+    let definition = args.definition;
+    if ('preset' in args) {
+      if (args.preset !== 'project-manager' || typeof args.name !== 'string' || Object.keys(args).length !== 2)
+        throw Error('Use a supported preset and name or provide a complete definition.');
+      definition = projectManagerSurface(args.name);
+    }
+    if (!definition) throw Error('Missing surface definition.');
+    return write('Create private surface?', parseSurface(JSON.stringify(definition)));
+  }
   if (!old || args.revision !== (old.revision ?? old.id)) throw Error('Sidebar missing or changed. Ask Agent to refresh.');
   const [current, previous] = old.versions;
   switch (tool) {

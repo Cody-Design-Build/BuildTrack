@@ -29,6 +29,8 @@ With [Agent configured](agents.md), use full Agent or the chat pane. With an emp
 
 > Create and open a private application-first surface called Project Manager. Start with Morning Briefing showing an overdue count and my open tasks grouped by job. Add Jobs as a table, Outstanding Tasks grouped by job and Contacts sorted by name.
 
+For the standard Project Manager request, Agent can send a preset name and title. The browser expands them into the four pages and shows the full proposal. Morning Briefing counts your overdue tasks and lists your open tasks. Outstanding Tasks includes all open tasks you can see. Custom requests use a complete definition.
+
 Agent can propose the entire menu and its pages in one review. Select page names to preview each view. The order determines the sidebar and the first available page opens first, regardless of which page you previewed. Built-in screens appear as links.
 
 - **Approve and open** saves the private surface in this browser and takes you there. Check the name in the top-left switcher and click through the sidebar.
@@ -39,7 +41,7 @@ To revise a saved surface, ask Agent to reorder pages, change widgets or add lin
 
 For a conversation-first example, ask “Create a conversation-first surface called Planning. Put overdue tasks grouped by job in the first tab and a two-week dashboard in the second.” Choose **Approve and open** to enter Agent with those tabs. Ask “Move the dashboard to the first tab of this surface” to change the defaults. Agent receives the active surface ID and, when applicable, the page slug. Select **BuildTrack** to clear the selection.
 
-Agent asks before reading your sidebar list or a saved definition. **Share once** sends the displayed metadata or definition, excluding live table rows. Agent may request the list again to verify a save. Each change needs approval even in Automatic mode. Read-only mode prevents changes. If the sidebar changed since Agent read it, decline and ask Agent to refresh. Use the manual editor for definitions too large to fit the chat request or response.
+Agent asks before reading your sidebar list or a saved definition. **Share once** sends the displayed metadata or definition, excluding live table rows. Creating a new surface needs no sidebar list. After approval the browser checks storage and reports the saved ID, revision and whether the surface opened. The receipt contains no rows or other surface names. If confirmation fails, check **Switch apps** before retrying to avoid duplicates. Edits to existing surfaces may still require sharing the list for verification. Each change needs approval even in Automatic mode. Read-only mode prevents changes. If the sidebar changed since Agent read it, decline and ask Agent to refresh. Use the manual editor for definitions too large to fit the chat request or response.
 
 ## Start in the editor
 

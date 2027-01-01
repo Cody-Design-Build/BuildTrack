@@ -121,15 +121,19 @@ try {
   await p.goto(new URL('/', p.url()).href);
   await p.getByLabel('Open Agent', { exact: true }).waitFor();
   await p.evaluate(async () => {
-    const { ActionReview, el, createRoot, MemoryRouter, useLocation, StoreProvider } = await import('/scripts/settings-review-fixture.ts');
+    const { ActionReview, el, createRoot, MemoryRouter, useLocation, ActiveViewProvider, StoreProvider } = await import('/scripts/settings-review-fixture.ts');
     const host = document.body.appendChild(document.createElement('div'));
     host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:380px;z-index:100;background:white';
     const root = createRoot(host);
     function Route() { return el("output", {id:"review-path"}, useLocation().pathname); }
     window.review = (tool, args) => {
       const action = {id:crypto.randomUUID(),source:'page',tool,args,conversation:'demo',expires:Date.now()+60000};
-      root.render(el(MemoryRouter, {}, el(Route), el(StoreProvider, {}, el(ActionReview, {key:action.id,owner:'demo',action,
-        request: async (_, body) => {window.reply = body.reply;} }))));
+      root.render(el(MemoryRouter, {}, el(Route), el(StoreProvider, {}, el(ActiveViewProvider, {}, el(ActionReview, {key:action.id,owner:'demo',action,
+        request: async (_, body) => {
+          if (body.claimSurface) return {claim:action.id};
+          if (body.reply?.saved && body.surfaceClaim !== action.id) throw Error('Missing claim');
+          window.reply = body.reply;
+        } })))));
     };
   });
   const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
@@ -153,8 +157,12 @@ try {
   await p.getByRole('button', {name:'Save only'}).click();
   await p.evaluate(() => { delete document.body.dataset.unsaved; });
   await p.getByText('Approved', { exact: true }).waitFor();
+  const receipt = await p.evaluate(() => window.reply);
+  assert.equal(receipt.saved, true);
+  assert.equal(receipt.opened, false);
   const saved = (await list()).find(s => s.name === definition.name);
   assert.ok(saved);
+  assert.equal(receipt.revision, saved.revision);
   await review('sidebar_update', { ...saved, definition: { ...definition, name: 'Changed' } });
   await p.getByText('Approve and save').click();
   await p.getByText('Approved', { exact: true }).waitFor();
@@ -162,6 +170,24 @@ try {
   await p.getByText(/Sidebar missing or changed/).waitFor();
   assert.equal((await list()).find(s => s.id === saved.id).name, 'Changed');
   assert.equal(await p.locator('#review-path').textContent(), '/');
+  await review('sidebar_create', {preset:'project-manager', name:'Preset storage failure'});
+  await p.getByText('My overdue tasks', {exact:true}).waitFor();
+  await p.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('buildtrack.surfaces.v1:')) {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Storage full', 'QuotaExceededError');
+      }
+      return write.call(this, key, value);
+    };
+  });
+  await p.getByRole('button', {name:'Approve and open'}).click();
+  await p.getByText(/Could not verify this action/).waitFor();
+  assert.equal(await p.evaluate(() => window.reply.saved), false);
+  assert.equal(await p.evaluate(() => window.reply.opened), false);
+  assert.equal(await p.locator('#review-path').textContent(), '/');
+  assert.equal((await list()).some(s => s.name === 'Preset storage failure'), false);
   const project = { name:'Project Manager', layout:'application', pages:[
     { id:'briefing', title:'Morning briefing', blocks:[], composition:{ rows:[[
       {kind:'metric',source:'tasks',title:'Late work',due:'overdue'},
@@ -175,7 +201,9 @@ try {
   await p.getByText('Late work', {exact:true}).waitFor({state:'detached'});
   await p.getByRole('button', {name:'Approve and open'}).click();
   await p.waitForFunction(() => document.querySelector('#review-path').textContent.endsWith('/briefing'));
+  await p.waitForFunction(() => window.reply?.opened === true);
   const path = await p.locator('#review-path').textContent();
+  assert.equal(path, '/surface/' + (await p.evaluate(() => window.reply.id)) + '/briefing');
   await p.goto(new URL(path, p.url()).href);
   assert.equal(await switcher.innerText(), project.name);
   await p.getByText('Late work', {exact:true}).waitFor();
