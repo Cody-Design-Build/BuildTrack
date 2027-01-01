@@ -35,7 +35,7 @@ const bundle = await build({
 const origin = 'https://app.example.test';
 const items = Array.from({ length: 51 }, (_, i) => ({
   id: String(100 - i), date: i === 50 ? '2026-02-01' : '2026-02-02',
-  bank: i === 50 ? 'Second Bank' : 'Example Bank', account: 'Account 1',
+  bank: i === 50 ? 'Second Bank' : 'Example Bank', account: i === 50 ? 'Business Card' : 'Business Checking •••• 0012',
   description: i === 50 ? 'Refund sample' : 'Purchase ' + i, merchant: null,
   amount: i === 50 ? '-42.25' : '11.99', currency: 'USD', pending: i === 50,
 }));
@@ -84,6 +84,12 @@ try {
   await page.getByRole('button', { name: /^Previous/ }).click();
   await refund.waitFor({ state: 'hidden' });
   const search = page.getByLabel('Search transactions');
+  await search.fill('0012');
+  assert.equal(await page.getByText('-$11.99', { exact: true }).count(), 50);
+  await search.clear();
+  await page.getByLabel('Account', { exact: true }).selectOption({ label: 'Second Bank · Business Card' });
+  await refund.waitFor();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
   await search.fill('REFUND');
   await refund.waitFor();
   await search.clear();

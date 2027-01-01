@@ -86,7 +86,7 @@ def apply_page(db, key, page):
             rows.append((*key, tx["transaction_id"], tx["account_id"], date.fromisoformat(tx["date"]),
                          tx["pending"], tx["amount"], tx.get("iso_currency_code"), Jsonb(tx)))
         # Historical activity can refer to accounts no longer returned by accounts/get.
-        cur.executemany("""insert into plaid_private.accounts values (%s,%s,%s,%s,false)
+        cur.executemany("""insert into plaid_private.accounts (company_id,environment,name,account_id,active) values (%s,%s,%s,%s,false)
                            on conflict do nothing""", [(*key, account) for account in {r[4] for r in rows}])
         cur.executemany("""insert into plaid_private.transactions
             (company_id,environment,name,transaction_id,account_id,posted_on,pending,amount,currency,details)
@@ -97,6 +97,21 @@ def apply_page(db, key, page):
         cur.executemany("""update plaid_private.transactions set removed=true where
             (company_id,environment,name,transaction_id)=(%s,%s,%s,%s)""",
             [(*key, tx["transaction_id"]) for tx in page["removed"]])
+
+
+def account_label(account):
+    # Some banks append a masked number to the product name. Render it only once.
+    mask = account.get("mask") or ""
+    last_four = mask if re.fullmatch("[0-9]{4}", mask) else None
+    for field in ("official_name", "name"):
+        label = (account.get(field) or "").strip()
+        label = re.sub(r"\s*(?:[.·•*…]+|[xX]{2,})\s*\d{4}$", "", label).strip()
+        if last_four and label.endswith(" " + last_four):
+            label = label[:-4].strip()
+        # Never present a longer account number embedded in a name.
+        if label and not re.search(r"(?:\d[ -]?){5}", label):
+            return label, last_four
+    return None, last_four
 
 
 def import_item(db, cfg, name, token_path):
@@ -127,9 +142,12 @@ def import_item(db, cfg, name, token_path):
             db.execute("""update plaid_private.accounts set active=false
                 where (company_id,environment,name)=(%s,%s,%s)""", key)
             with db.cursor() as cur:
-                cur.executemany("""insert into plaid_private.accounts values (%s,%s,%s,%s,true)
-                    on conflict (company_id,environment,name,account_id) do update set active=true""",
-                    [(*key, account["account_id"]) for account in accounts["accounts"]])
+                cur.executemany("""insert into plaid_private.accounts
+                    (company_id,environment,name,account_id,active,display_name,last_four)
+                    values (%s,%s,%s,%s,true,%s,%s)
+                    on conflict (company_id,environment,name,account_id) do update set active=true,
+                    display_name=excluded.display_name,last_four=excluded.last_four""",
+                    [(*key, account["account_id"], *account_label(account)) for account in accounts["accounts"]])
             for page in pages:
                 apply_page(db, key, page)
     except (OSError, HTTPException, ValueError, TypeError, KeyError, psycopg.Error):
@@ -162,27 +180,34 @@ def register(config_path, production, company, cursor=None):
     with connect(cfg) as db:
         # Include inactive accounts in the numbering so closing one doesn't rename others.
         rows = db.execute("""
-            with accounts as (
-                select name, account_id, dense_rank() over (partition by name order by account_id) as ordinal
+            with labels as (
+                select name, account_id, concat_ws(' ', coalesce(display_name, 'Account'),
+                    '•••• ' || last_four) as label
                 from plaid_private.accounts
                 where company_id=%s and environment=%s and name=any(%s)
+            ), accounts as (
+                select name, account_id, case when label='Account' or
+                    count(*) over (partition by name,label)>1
+                    then label || ' ' || row_number() over (partition by name,label order by account_id)
+                    else label end as account_label
+                from labels
             ), entries as (
-                select t.name, a.ordinal, t.posted_on, t.amount, t.currency, t.pending,
+                select t.name, a.account_label, t.posted_on, t.amount, t.currency, t.pending,
                     coalesce(nullif(t.details->>'original_description',''), t.details->>'name','') as description,
                     t.details->>'merchant_name' as merchant,
                     encode(sha256(convert_to(jsonb_build_array(t.name,t.transaction_id)::text,'UTF8')), 'hex') as key
                 from plaid_private.transactions t join accounts a using (name,account_id)
                 where t.company_id=%s and t.environment=%s and not t.removed
             )
-            select key,name,ordinal,posted_on,description,merchant,amount,currency,pending
+            select key,name,account_label,posted_on,description,merchant,amount,currency,pending
             from entries where %s::date is null or (posted_on,key)<(%s::date,%s::text)
             order by posted_on desc,key desc limit %s
         """, (company, cfg["environment"], list(cfg["items"]), company, cfg["environment"],
               before, before, key, REGISTER_LIMIT + 1)).fetchall()
-    items = [dict(id=row_id, bank=bank, account=f"Account {ordinal}", date=day.isoformat(),
+    items = [dict(id=row_id, bank=bank, account=label, date=day.isoformat(),
                   description=description, merchant=merchant, amount=format(amount, "f"),
                   currency=currency, pending=pending)
-             for row_id, bank, ordinal, day, description, merchant, amount, currency, pending
+             for row_id, bank, label, day, description, merchant, amount, currency, pending
              in rows[:REGISTER_LIMIT]]
     after = f"{items[-1]['date']}:{items[-1]['id']}" if len(rows) > REGISTER_LIMIT else None
     return {"items": items, "next": after}
