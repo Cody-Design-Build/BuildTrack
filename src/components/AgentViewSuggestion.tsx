@@ -1,12 +1,16 @@
+import { composedViewSchema, type ComposedView } from '../composition';
 import { agentViewSchema, type AgentView } from '../agent-view';
 import { AgentReply } from './AgentReply';
+
+const suggestionSchema = agentViewSchema.or(composedViewSchema);
+type Suggestion = AgentView | ComposedView;
 
 // Only a complete, trailing definition becomes a button. Never execute model output on render or replay.
 export function parseAgentSuggestion(text: string) {
   const fence = /(?:^|\n)```agent-view[ \t]*\r?\n([^`]{1,4096})\r?\n```\s*$/.exec(text);
   if (!fence) return;
   try {
-    const view = agentViewSchema.safeParse(JSON.parse(fence[1]));
+    const view = suggestionSchema.safeParse(JSON.parse(fence[1]));
     if (view.success) return { text: text.slice(0, fence.index).trimEnd(), view: view.data };
   } catch {
     /* A partial or malformed response remains ordinary chat text. */
@@ -15,8 +19,8 @@ export function parseAgentSuggestion(text: string) {
 
 type Props = {
   text: string;
-  open: (view: AgentView) => void;
-  replace?: (view: AgentView) => void;
+  open: (view: Suggestion) => void;
+  replace?: (view: Suggestion) => void;
 };
 
 export function AgentViewSuggestion({ text, open, replace }: Props) {

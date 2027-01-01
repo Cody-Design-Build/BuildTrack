@@ -1,3 +1,4 @@
+import { CompositionEditor, starterComposition } from '../../components/CompositionEditor';
 import { ArrowDown, ArrowUp, LayoutPanelLeft, MessagesSquare, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { PageEvidence } from '../../components/PageEvidence';
@@ -54,7 +55,8 @@ function editable(draft: string) {
 function PageList({ surface, update }: { surface: Surface; update: (value: Surface) => void }) {
   const available = useAvailableSidebarItems();
   const { pages } = surface;
-  const [choice, setChoice] = useState('dashboard');
+  const [choice, setChoice] = useState('composition');
+  const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState('');
   const [source, setSource] = useState<string>('tasks');
   const data = sources.find(item => item.id === source) ?? sources[0];
@@ -71,22 +73,28 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
     const route = nativeRoute.safeParse(item?.to);
     const id = crypto.randomUUID();
     let page: SurfacePage;
-    if (choice === 'dashboard') {
+    if (choice === 'composition') {
+      page = { id, title: title.trim() || 'Overview', blocks: [], composition: starterComposition() };
+      setEditing(id);
+    } else if (choice === 'dashboard') {
       page = { id, title: title.trim() || data.title, blocks: [{ kind: 'table', title: data.title, source: data.id }] };
     } else if (item && route.success) {
       page = { id, title: item.label, to: route.data, blocks: [] };
     } else return;
     update({ ...surface, pages: [...pages, page] });
-    setChoice('dashboard');
+    setChoice('composition');
     setTitle('');
   }
 
+  const selected = pages.find(page => page.id === editing);
   return <div className="space-y-2">
     <h2 className="text-sm font-medium">{surface.layout === 'conversation' ? 'Right panel views' : 'Sidebar pages'}</h2>
     <ol className="max-h-64 divide-y overflow-auto rounded-lg border">
       {pages.map((page, i) => <li key={page.id} className="flex items-center gap-1 px-2 py-1 text-sm">
         <span className="min-w-0 flex-1 truncate pl-1" title={page.title}>{page.title}</span>
-        <span className="hidden text-xs text-muted-foreground sm:inline">{page.to ? 'Built-in' : page.view ? 'Data view' : 'Dashboard'}</span>
+        {page.composition ? <Button variant="outline" size="sm" aria-label={'Configure ' + page.title}
+          onClick={() => setEditing(editing === page.id ? undefined : page.id)}>{editing === page.id ? 'Done' : 'Configure'}</Button> :
+        <span className="hidden text-xs text-muted-foreground sm:inline">{page.to ? 'Built-in' : page.view ? 'Data view' : 'Dashboard'}</span>}
         <Button variant="ghost" size="icon-sm" aria-label={`Move ${page.title} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp /></Button>
         <Button variant="ghost" size="icon-sm" aria-label={`Move ${page.title} down`} disabled={i === pages.length - 1} onClick={() => move(i, 1)}><ArrowDown /></Button>
         <Button variant="ghost" size="icon-sm" aria-label={`Remove ${page.title}`} disabled={pages.length === 1}
@@ -96,9 +104,12 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
     {pages.length === 20 ? <p className="text-sm text-muted-foreground">Remove a page to add another.</p> :
       <div className="flex flex-wrap items-center gap-2">
         <select className={field} aria-label="Add page" value={choice} onChange={event => setChoice(event.target.value)}>
+          <option value="composition">Composed view</option>
           <option value="dashboard">Dashboard</option>
           {destinations.map(item => <option key={item.to} value={item.to}>{item.label}</option>)}
         </select>
+        {choice === 'composition' && <input className={field + ' flex-1 basis-40'} aria-label="View name" placeholder="View name" maxLength={80}
+          value={title} onChange={event => setTitle(event.target.value)} />}
         {choice === 'dashboard' && <>
           <select className={field} aria-label="Dashboard data" value={source} onChange={event => setSource(event.target.value)}>
             {sources.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
@@ -108,6 +119,12 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
         </>}
         <Button variant="outline" onClick={add}><Plus />Add page</Button>
       </div>}
+    {selected?.composition && <section className="space-y-3 rounded-lg border p-3" key={selected.id}>
+      <h3 className="text-sm font-semibold">{selected.title}</h3>
+      <CompositionEditor value={selected.composition} onChange={composition => update({
+        ...surface, pages: pages.map(page => page === selected ? { ...page, composition } : page),
+      })} />
+    </section>}
   </div>;
 }
 

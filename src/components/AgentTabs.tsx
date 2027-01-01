@@ -1,3 +1,7 @@
+import { composeList, composedViewSchema, type ComposedView } from '../composition';
+import { CompositionView } from './CompositionView';
+import { CompositionEditor, starterComposition } from './CompositionEditor';
+import { Button } from './ui/button';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import {
@@ -23,6 +27,7 @@ import { TabsContent, TabsTrigger } from './ui/tabs';
 
 const content = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('files') }),
+  composedViewSchema.extend({ kind: z.literal('composition') }),
   z.object({ kind: z.literal('data'), view: agentViewSchema }),
   z.object({ kind: z.literal('dashboard'), library: z.uuid(), page: z.string() }),
 ]);
@@ -92,7 +97,7 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
   function open(value: Content, replace = false) {
     const existing = tabs.find((t) => JSON.stringify(t.content) === JSON.stringify(value));
     if (existing && !replace) return focus(existing.id);
-    if (replace && selected?.kind === 'data') {
+    if (replace && (selected?.kind === 'data' || selected?.kind === 'composition')) {
       local.store({
         active,
         tabs: tabs.map((t) => (t.id === active ? { ...t, content: value } : t)),
@@ -128,6 +133,9 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
     selected,
     focus,
     open,
+    openSuggestion(view: AgentView | ComposedView, replace = false) {
+      open('composition' in view ? { kind: 'composition', ...view } : { kind: 'data', view }, replace);
+    },
     close,
     started,
     library,
@@ -159,10 +167,12 @@ export function AgentTabLabels({ workspace }: { workspace: Workspace }) {
     const title =
       content.kind === 'files'
         ? 'Files'
-        : content.kind === 'data'
-          ? content.view.title
-          : (dashboards.find((d) => d.library === content.library && d.page.id === content.page)?.page.title ??
-            'Unavailable');
+        : content.kind === 'composition'
+          ? content.title
+          : content.kind === 'data'
+            ? content.view.title
+            : (dashboards.find((d) => d.library === content.library && d.page.id === content.page)?.page.title ??
+              'Unavailable');
     return (
       <div
         key={id}
@@ -202,6 +212,7 @@ type LauncherProps = { workspace: Workspace; ask: () => void };
 function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }) {
   const items = useVisibleSidebarItems();
   const { items: surfaces } = useSurfaces();
+  const fromList = workspace.selected?.kind === 'data' && composeList(workspace.selected.view);
   const button =
     'flex w-full items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0';
   const heading = 'mt-3 border-t px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground';
@@ -240,6 +251,17 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
         <Sparkles />
         Create a view with Agent
       </button>
+      <button
+        className={button}
+        onClick={() => choose({ kind: 'composition', title: 'Overview', composition: starterComposition() })}
+      >
+        <PanelsTopLeft /> Compose view
+      </button>
+      {fromList && (
+        <button className={button} onClick={() => choose({ kind: 'composition', ...fromList })}>
+          <PanelsTopLeft /> Compose from current list
+        </button>
+      )}
       {workspace.restore && (
         <button
           className={button}
@@ -432,7 +454,7 @@ function TaskControls({ workspace, view }: { workspace: Workspace; view: TaskVie
   );
 }
 
-function AddToSurface({ view }: { view: AgentView }) {
+function AddToSurface({ view }: { view: AgentView | ComposedView }) {
   const { items, save } = useSurfaces();
   const [message, setMessage] = useState('');
   if (!items) return null;
@@ -456,7 +478,8 @@ function AddToSurface({ view }: { view: AgentView }) {
             const id = String(form.get('surface'));
             const current = items.find((item) => item.id === id)?.versions[0];
             if (id && !current) return setMessage('Surface unavailable.');
-            const page = { id: crypto.randomUUID(), title, view: { ...view, title }, blocks: [] };
+            const source = 'composition' in view ? { composition: view.composition } : { view: { ...view, title } };
+            const page = { id: crypto.randomUUID(), title, ...source, blocks: [] };
             const target = current ?? { name: title, pages: [] };
             try {
               save(id || crypto.randomUUID(), { ...target, pages: [...target.pages, page] });
@@ -504,6 +527,54 @@ function AddToSurface({ view }: { view: AgentView }) {
   );
 }
 
+function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: Extract<Content, { kind: 'composition' }> }) {
+  const [draft, setDraft] = useState<typeof tab>();
+  if (draft)
+    return (
+      <div className="grid min-w-0 gap-4 p-2">
+        <label className="grid gap-1 text-sm font-medium">
+          View name
+          <input
+            className="min-w-0 rounded-md border bg-background p-2"
+            maxLength={80}
+            value={draft.title}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
+        </label>
+        <CompositionEditor value={draft.composition} onChange={(composition) => setDraft({ ...draft, composition })} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setDraft(undefined)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!draft.title.trim()}
+            onClick={() => {
+              workspace.open({ ...draft, title: draft.title.trim() }, true);
+              setDraft(undefined);
+            }}
+          >
+            Apply view
+          </Button>
+        </div>
+      </div>
+    );
+  return (
+    <CompositionView
+      title={tab.title}
+      value={tab.composition}
+      external
+      actions={(current) => (
+        <>
+          <Button variant="outline" size="sm" onClick={() => setDraft({ ...tab, composition: current })}>
+            Edit view
+          </Button>
+          <AddToSurface view={{ title: tab.title, composition: current }} />
+        </>
+      )}
+    />
+  );
+}
+
 export function AgentTabBody({ workspace }: { workspace: Workspace }) {
   const dashboards = useDashboards();
   const Page = usePlugins().find((p) => p.surfacePage)?.surfacePage;
@@ -520,7 +591,9 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
     selected.kind === 'data' && library.value.some((v) => JSON.stringify(v) === JSON.stringify(selected.view));
   return (
     <TabsContent value={workspace.active} key={workspace.active} className="min-w-0">
-      {selected.kind === 'data' ? (
+      {selected.kind === 'composition' ? (
+        <CompositionTab workspace={workspace} tab={selected} />
+      ) : selected.kind === 'data' ? (
         <AgentDataView
           view={selected.view}
           controls={selected.view.source === 'tasks' && <TaskControls workspace={workspace} view={selected.view} />}

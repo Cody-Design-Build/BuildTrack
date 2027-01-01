@@ -46,6 +46,42 @@ The page stores a copy of the filters, never result rows. It reads current data 
 
 Definitions and up to ten versions per sidebar live in browser storage, scoped to the company and member. They do not sync or grant access to anyone else. People with access to the same browser profile can inspect local storage. Clearing site data removes these sidebars. Copy the JSON before changing browsers. If a link says unavailable, check the account, company and browser profile. If saving fails, check browser storage permissions and available space.
 
+## Compose a view
+
+In Agent, open **Views** and choose **Compose view** from the **+** menu. To keep the filters from a Jobs, Tasks or Contacts list, choose **Compose from current list**. This opens a separate tab. You can also ask Agent to “Create a view with a count of my overdue tasks, a list of those tasks grouped by job and a contacts table.” Review the suggestion and choose **Open**.
+
+Choose **Edit view** to change the starter layout. Use **Add row**, **Add column** and the arrows to arrange up to eight rows with three widgets each. Give each widget a title and choose a count, list or table. Set **Shared filters** and choose **Apply view**. Agent keeps the definition in this browser for the session. The widgets read current records and cannot edit them.
+
+- Choose a job to see that job, its tasks and directly linked contacts. A contact with several roles counts once. Without a job filter, grouping contacts by job shows their combined job names.
+- **My tasks** and due dates affect only task widgets. Date windows include unfinished tasks. The 14-day window starts today.
+- Shared search and widget search both apply. Lists and tables can sort and group independently. **Reset** restores saved defaults. To keep temporary changes, apply them in the editor or copy the current view with **Add to surface**.
+
+Members in the private preview can also choose **New surface** or **Edit surface** in the app switcher. Select **Composed view**, enter a name and choose **Add page**. Use **Configure** to revisit the layout, then **Preview pages** and **Save surface**. A saved page is independent of the original tab. No extra service or credentials are required.
+
+A page can carry this definition inside a surface.
+
+```json
+{
+  "id": "morning",
+  "title": "Morning",
+  "blocks": [],
+  "composition": {
+    "rows": [
+      [
+        {"kind": "metric", "title": "Open", "source": "tasks", "status": "Open"},
+        {"kind": "metric", "title": "Contacts", "source": "contacts"}
+      ],
+      [
+        {"kind": "table", "title": "Jobs", "source": "jobs", "groupBy": "status"},
+        {"kind": "list", "title": "Late", "source": "tasks", "due": "overdue"}
+      ]
+    ]
+  }
+}
+```
+
+To check the setup, select a job with known tasks and contacts, save the view as a page and reload. Check that the job selection returns. If a widget is unavailable, check access to its source. For missing contacts, check the direct job links. The offline browser check ran on Linux. Live model suggestions and Mac mini hosting remain unverified.
+
 ## Definition example
 
 At the top level use `"layout": "application"` (default) or `"layout": "conversation"`. A filtered data page uses an empty block list and a view, for example `{"id":"late","title":"Late","view":{"source":"tasks","title":"Late","due":"overdue","groupBy":"job"},"blocks":[]}`. Use one source per page.
