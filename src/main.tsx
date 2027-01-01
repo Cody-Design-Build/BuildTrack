@@ -3,7 +3,7 @@ import { AgentPage, AgentProvider, nativeAgent } from './components/NativeAgent'
 import { BasePilotProvider } from "./components/BasePilot";
 import { Fragment, StrictMode, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Route, Routes, matchPath, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, matchPath, useLocation } from 'react-router-dom';
 import { StoreProvider, useStore } from './store';
 import { Shell } from './components/Layout';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -51,7 +51,7 @@ function NotFound() {
   return <Placeholder title="Not found" text="That page doesn't exist." />;
 }
 
-/** Pages come from the plugins that are on; settings and the profile are part of the app itself. */
+/** Pages come from the plugins that are on; settings is part of the app itself. */
 function AppRoutes() {
   const plugins = usePlugins();
   return (
@@ -62,7 +62,7 @@ function AppRoutes() {
       {nativeAgent && <Route path="/agent" element={<AgentPage />} />}
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/oauth/consent" element={<AgentConsent />} />
-      <Route path="/profile" element={<Placeholder title="Profile" text="Your name, photo and notification preferences." />} />
+      <Route path="/profile" element={<Navigate replace to="/settings?section=profile" />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

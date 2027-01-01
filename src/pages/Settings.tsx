@@ -6,7 +6,7 @@ import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, Users } from 'lucide-react';
+import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, User, Users } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -18,6 +18,7 @@ import { SettingsCard } from './SettingsCard';
 import { PageHeader } from '../components/Layout';
 import { Field } from '../components/Forms';
 import { useStore } from '../store';
+import { meOf } from '../model';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { cn } from '@/lib/utils';
 import { cloud, useCloudStatus } from '../cloud';
@@ -28,6 +29,7 @@ import type { SettingsPage } from '../plugins/sdk';
 /** Settings' own pages; plugins add theirs (`settingsPages`) and the menu lists all of them by `order`. */
 const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
+  { id: 'profile', label: 'Profile', icon: User, order: 15, component: Profile },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
   { id: 'plugins', label: 'Modules & features', icon: Blocks, order: 22, component: ModuleSettings },
   { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
@@ -84,7 +86,6 @@ function General() {
   const [license, setLicense] = useState(db.companyLicense ?? '');
   return (
     <>
-      {cloud && <AccountCard />}
       <BrandSettings />
       <SettingsCard title="Company">
         <Field label="Company name">
@@ -142,21 +143,23 @@ function General() {
   );
 }
 
-function AccountCard() {
+function Profile() {
+  const { db } = useStore();
   const [email, setEmail] = useState('');
   const { status } = useCloudStatus();
   useEffect(() => {
-    cloud!.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? ''));
+    cloud?.auth.getUser().then(({ data }) => setEmail(data.user?.email ?? ''));
   }, []);
   const label = { local: 'This browser only', connecting: 'Connecting…', online: 'Connected', saving: 'Saving…', offline: 'Offline — changes will save when you reconnect', error: 'Couldn’t save — retrying', outdated: 'Couldn’t save — the database needs an update' }[status];
   return (
     <SettingsCard title="Your account">
       <div className="flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{email || '…'}</div>
-          <div className="text-xs text-muted-foreground">Shared team data · {label}</div>
+          <div className="break-words text-sm font-medium">{meOf(db)?.name ?? 'You'} · {db.companyName}</div>
+          {cloud && <div className="break-words text-sm">{email || '…'}</div>}
+          <div className="text-xs text-muted-foreground">{cloud && 'Shared team data · '}{label}</div>
         </div>
-        <button type="button" className="btn" onClick={signOut}>Sign out</button>
+        {cloud && <button type="button" className="btn" onClick={signOut}>Sign out</button>}
       </div>
     </SettingsCard>
   );
