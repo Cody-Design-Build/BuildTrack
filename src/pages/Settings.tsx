@@ -5,8 +5,9 @@ import { defaultStarts, nextNumber, series } from '../core/money-in/numbering';
 import { Connections } from './Connections';
 import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, User, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, User, Users, X } from 'lucide-react';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -43,6 +44,7 @@ const PAGES: SettingsPage[] = [
 ];
 
 export default function SettingsPage() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const extra = useSlot('settingsPages');
   const pages = useMemo(() => [...PAGES, ...extra].filter(page => page.id !== 'connections' || import.meta.env.VITE_CONNECTIONS === '1').sort((a, b) => a.order - b.order), [extra]);
@@ -51,7 +53,13 @@ export default function SettingsPage() {
   const Page = page.component;
   return (
     <div className="page scroll">
-      <PageHeader title="Settings" />
+      <div className="flex items-center justify-between pr-4">
+        <PageHeader title="Settings" />
+        <Button variant="ghost" size="icon" aria-label="Close Settings" title="Close Settings"
+          onClick={() => window.history.state?.idx > 0 ? navigate(-1) : navigate('/', { replace: true })}>
+          <X />
+        </Button>
+      </div>
       <div className="flex flex-col gap-6 p-4 md:flex-row md:items-start">
         <nav className="flex shrink-0 gap-1 overflow-x-auto md:sticky md:top-4 md:w-48 md:flex-col" aria-label="Settings sections">
           {pages.map(({ id, label, icon: Icon }) => (
