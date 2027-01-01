@@ -7,6 +7,7 @@
 1. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the installation instructions below. In an existing checkout, run `git status --short --branch`, `git worktree list` and `git fetch origin`. If the checkout is behind, read the current instructions with `git show origin/main:AGENTS.md` and `git show origin/main:CONTRIBUTING.md`. Preserve unrelated work.
 2. Check open PRs and active worktrees for overlapping changes and dependencies. For edits, create a [dedicated branch and worktree](CONTRIBUTING.md#engineering-workflow) from `origin/main` or resume the one already assigned to this task. Keep the main checkout clean. Confirm the repository, account and branch before publishing.
 3. Read the relevant [bundled pstack skills](CONTRIBUTING.md#local-checks) before the step they govern. Trace callers and affected workflows before editing. Choose a focused test that demonstrates the intended behavior.
+4. Before any UI change, read the [UI style guide](docs/development.md#ui-style-guide), inspect the relevant [shared UI kit](src/components/ui/) component and compare an existing use. Follow the kit’s variants and shapes. In the handoff, name the component used and the layouts checked.
 
 ## Coordinate parallel work
 

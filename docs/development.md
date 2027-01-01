@@ -12,7 +12,24 @@ npm run dev
 
 That runs BuildTrack in your browser on sample data, with no sign-in. `npm run dev:live` connects your machine to the live database instead (it reads `.env.live.local`; edits there are real). How sign-in, invites and email work on the live app is in [accounts-and-email.md](accounts-and-email.md).
 
+## UI style guide
+
 The UI is built with [shadcn/ui](https://ui.shadcn.com) components (in `src/components/ui/`) on Tailwind CSS v4. Colours come from the theme engine (see Appearance below) as CSS tokens; the older hand-written styles in `src/styles.css` are loaded in a lower cascade layer, so Tailwind classes always win where they meet. Add more components with `npx shadcn@latest add <name>`.
+
+Before changing a screen, inspect the [shared UI kit](../src/components/ui/), the component you plan to use and a similar control elsewhere in the app. Use the existing component and its variants first. If a pattern needs to change across the app, update the shared component and review its callers.
+
+- **Buttons.** Use [Button](../src/components/ui/button.tsx) and keep its corner radius, theme colours, hover and focus states. Use the default variant for primary actions, `outline` for visible secondary actions and `ghost` for quiet toolbar controls. Keep action buttons rectangular and icon buttons square with the kit’s rounded corners. Reserve fully rounded shapes for elements such as avatars and status dots.
+- **Close controls.** Use the built-in dismiss control for dialogs and sheets. For a custom panel header, align the X with the panel’s right edge. Use a Lucide icon and an accessible name. Keep one dismiss button per panel. Use `asChild` when composing a sheet close action with a Button.
+- **Layout.** Follow the surrounding page’s header, spacing and typography. Use semantic theme tokens such as `bg-card` and `text-muted-foreground`. Keep layout adjustments local and avoid overriding the component’s visual styling.
+- **Verification.** Check the changed control with sample data at desktop and phone widths. Verify keyboard focus, accessible names and the resulting action. Check light and dark themes when changing colours.
+
+For example, the Settings header uses this visible secondary action.
+
+```tsx
+<Button variant="outline" size="icon-lg" aria-label="Close Settings" onClick={closeSettings}>
+  <X className="size-5" />
+</Button>
+```
 
 ## Appearance: themes, colour schemes, typography, surfaces and spacing
 

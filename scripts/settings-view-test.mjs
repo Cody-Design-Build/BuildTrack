@@ -11,6 +11,7 @@ try {
     const button = await close.boundingBox();
     assert.ok(Math.abs(button.x + button.width - card.x - card.width) < 2, 'Close aligns with the Settings card');
     assert.ok(button.width >= 40 && button.height >= 40);
+    assert.ok(await close.evaluate(el => parseFloat(getComputedStyle(el).borderRadius) < el.offsetHeight / 2), "Close uses the standard button corners");
   }
   const sidebar = page.locator('#main-sidebar');
   const switcher = sidebar.getByLabel('Switch apps');
@@ -36,7 +37,8 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('http://127.0.0.1:5197/settings?section=profile');
   await checkClosePosition();
-  await close.click();
+  await close.focus();
+  await page.keyboard.press('Enter');
   await page.waitForURL('http://127.0.0.1:5197/');
 } finally {
   await browser.close();

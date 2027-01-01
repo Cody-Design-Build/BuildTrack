@@ -60,4 +60,4 @@ Open the applicable pstack instructions in [the bundled skills](.agents/skills) 
 - Apply `feature-docs` to behavior, setup and workflow changes.
 - Use `ponytail-review` to spot unnecessary complexity before handoff.
 
-Run the closest relevant tests and `git diff --check`. For UI changes, check the affected layouts with sample data. For the Agent page, run `node scripts/native-agent.mjs` and then `node scripts/native-agent-test.mjs` in a second terminal. Report checks and any gaps. Keep production releases separate from local work.
+Run the closest relevant tests and `git diff --check`. For UI changes, first read the [UI style guide](docs/development.md#ui-style-guide), then check the affected layouts with sample data. For the Agent page, run `node scripts/native-agent.mjs` and then `node scripts/native-agent-test.mjs` in a second terminal. Report checks and any gaps. Keep production releases separate from local work.
