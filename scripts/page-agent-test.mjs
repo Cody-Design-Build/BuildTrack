@@ -146,7 +146,7 @@ try {
   await panel.getByText(/^Page: Base/).nth(1).waitFor();
   assert.equal(messages[1].page.rows.length,0);
   await p.getByLabel('Switch apps').filter({visible:true}).first().click();
-  await p.getByRole('menuitem',{name:'Surface'}).click();
+  await p.getByRole('menuitem',{name:'BuildTrack'}).click();
   await p.locator('#main-sidebar').getByRole('link',{name:'Jobs',exact:true}).click();
   await p.waitForURL('**/jobs**');
   await send();

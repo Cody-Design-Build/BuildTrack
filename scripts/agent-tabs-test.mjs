@@ -24,7 +24,7 @@ try {
       pages: [{ id: 'week', title: 'Weekly', blocks: [{ kind: 'card', title: 'Late', source: 'overdue' }] }],
     }),
   );
-  await button('Save view').click();
+  await button('Save surface').click();
   await p.waitForURL(/\/week$/);
   const original = await surface();
   assert.equal(original.length, 1);

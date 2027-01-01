@@ -33,10 +33,16 @@ export function ActiveViewProvider({ children }: { children: ReactNode }) {
   } else if (location.state?.surfaceId !== undefined) {
     id = location.state.surfaceId;
   }
-  const entry = items?.find(item => item.id === id);
+  const agent = location.pathname === '/agent';
+  const surface = agent && new URLSearchParams(location.search).get('surface');
+  if (surface) id = surface;
+  const candidate = items?.find(item => item.id === id);
+  const conversation = candidate?.versions[0].layout === 'conversation';
+  // Conversation surfaces are entered explicitly. Never carry a session rail into a normal job link.
+  const entry = route || (surface ? conversation : !conversation) ? candidate : undefined;
   const pages = entry?.versions[0].pages;
   const selected = pages?.find(p => p.to === location.pathname) ?? pages?.find(p => p.id === page) ?? pages?.[0];
-  const value = { entry, page: selected?.id };
+  const value = { entry, page: agent && conversation ? undefined : selected?.id };
   useLayoutEffect(() => {
     last.current = value;
     try {

@@ -56,7 +56,7 @@ export function ModuleSettings() {
       {surfaces.eligible && <SettingsCard title="Personal sidebars" action={
         <Switch aria-label="Personal sidebars" checked={surfaces.enabled} onCheckedChange={surfaces.toggle} />
       }>
-        <p className="text-sm text-muted-foreground">Private preview on this browser. Create sidebars in Switch apps or Agent. Turning this off keeps your saved pages.</p>
+        <p className="text-sm text-muted-foreground">Private preview on this browser. Create personal surfaces in Switch apps or Agent. Turning this off keeps your saved pages.</p>
         {surfaces.error && <p role="alert">Could not save this preference. Check browser storage.</p>}
       </SettingsCard>}
       <SettingsCard title="Optional modules" note={admin

@@ -58,6 +58,11 @@ function useWorkspace(account: Account | undefined, active:boolean) {
 
   const [panel,setPanel]=useState(false);
   const [views,showViews]=useState(false);
+  const conversationSurface = view.entry?.versions[0].layout === 'conversation' ? view.entry : undefined;
+  const inAgent = useLocation().pathname === '/agent';
+  useLayoutEffect(() => {
+    if (inAgent && conversationSurface) showViews(true);
+  }, [inAgent, conversationSurface?.id]);
   const [section,setSection]=useState<SettingsSection>('settings');
   function openSettings(target:SettingsSection) { setSection(target); setPanel(true); }
   function show(open:boolean) { if(open) openSettings('settings'); else setPanel(false); }
@@ -290,7 +295,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { conversationSurface, snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -301,7 +306,7 @@ export function useNewViewDraft() {
   const chat = useContext(PageChat);
   if (!workspace || !chat || workspace.busy || workspace.draft || workspace.current?.running || workspace.files.length) return;
   return () => {
-    workspace.edit('Create a private view named Surface 2 with Home, Jobs and Tasks, plus a morning dashboard showing overdue tasks.');
+    workspace.edit('Create a private application-first surface named Surface 2 with Home, Jobs and Tasks, plus a morning dashboard showing overdue tasks.');
     chat.show();
   };
 }
@@ -512,8 +517,9 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const w = useContext(Workspace)!;
   const {panel,show}=w;
   const full = !compact && !settingsWorkspace;
-  const tabs = useAgentTabs(full && account && w.snapshot ? JSON.stringify([currentCompany(),offlineAgent ? account.username : account.key,w.snapshot.workspaceId]) : '',w.selected);
+  const tabs = useAgentTabs(full && account && w.snapshot ? JSON.stringify([currentCompany(),offlineAgent ? account.username : account.key,w.snapshot.workspaceId]) : '',w.selected, full ? w.conversationSurface : undefined);
   const [expanded,setExpanded]=useState(false);
+  useLayoutEffect(() => setExpanded(false), [w.conversationSurface?.id]);
   const composer = useRef<HTMLTextAreaElement>(null);
   const tabRef = useRef(tabs);
   tabRef.current=tabs;

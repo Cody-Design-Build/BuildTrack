@@ -1,3 +1,4 @@
+import { agentViewSchema } from './agent-view';
 import { z } from 'zod';
 import type { PluginNavItem } from './plugins/sdk';
 
@@ -13,10 +14,13 @@ export const nativeRoute = z.enum([
   '/', '/jobs', '/tasks', '/contacts', '/procurement', '/schedule', '/crew', '/files', '/money', '/reports', '/changes',
 ]);
 const page = z.strictObject({
+  view: agentViewSchema.optional(),
   to: nativeRoute.optional(),
   id: z.string().regex(/^[a-z0-9-]{1,60}$/), title, blocks: z.array(block).max(20),
-}).refine(p => !p.to || !p.blocks.length, 'Native pages must have empty blocks.');
+}).refine(p => !(p.to && p.view) && (!(p.to || p.view) || !p.blocks.length),
+  'Choose one page source: a built-in screen, a data view or dashboard blocks.');
 const definition = z.strictObject({
+  layout: z.enum(['application', 'conversation']).optional(),
   name: title,
   pages: z.array(page).min(1).max(20).refine(pages => new Set(pages.map(p => p.id)).size === pages.length, 'Use unique page IDs'),
 });

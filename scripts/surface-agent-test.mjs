@@ -52,13 +52,13 @@ try {
   await p.evaluate(() => window.finish());
   assert.equal(await editor.inputValue(), next);
   assert.ok(p.url().endsWith('/surface/new'));
-  await p.getByRole('button', { name: 'Save view', exact: true }).click();
+  await p.getByRole('button', { name: 'Save surface', exact: true }).click();
   await p.waitForURL(/\/surface\/[^/]+\/review$/);
   await p.reload();
   await p.getByText('Weekly review', { exact: true }).first().waitFor();
-  await p.getByText("Edit view", { exact: true }).click();
+  await p.getByText("Edit surface", { exact: true }).click();
   await editor.fill(source);
-  await p.getByText("Save view", { exact: true }).click();
+  await p.getByText("Save surface", { exact: true }).click();
   const switcher = p.locator('#main-sidebar').getByLabel('Switch apps');
   const menu = p.locator('#main-sidebar').getByRole('navigation', { name: 'View pages' });
   await menu.getByRole('link', { name: 'Jobs', exact: true }).click();
@@ -81,9 +81,9 @@ try {
   await menu.waitFor();
   assert.equal(await menu.getByText('Back to Surface').count(), 0);
   await switcher.click();
-  await p.getByRole('menuitem', {name:'Surface',exact:true}).click();
+  await p.getByRole('menuitem', {name:'BuildTrack',exact:true}).click();
   await p.waitForURL(url => url.pathname === '/');
-  assert.equal(await switcher.innerText(), 'Surface');
+  assert.equal(await switcher.innerText(), 'BuildTrack');
   await p.getByRole("menu").waitFor({ state: "detached" });
   await switcher.click();
   await p.getByRole('menuitem', {name:'Surface 2',exact:true}).click();
@@ -106,7 +106,7 @@ try {
   assert.equal(await toggle.getAttribute('aria-checked'), 'false');
   await p.getByLabel('Switch apps').first().click();
   await p.getByRole('menu').waitFor();
-  assert.equal(await p.getByText('New view', { exact: true }).count(), 0);
+  assert.equal(await p.getByText('New surface', { exact: true }).count(), 0);
   for (const route of [bookmark, bookmark + '/edit', new URL('/surface/new', bookmark).href]) {
     await p.goto(route);
     await p.waitForURL(url => url.pathname === '/');
@@ -132,9 +132,10 @@ try {
     };
   });
   const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
-  const definition = JSON.parse(source);
+  const definition = { ...JSON.parse(source), layout: 'conversation' };
   await review('sidebar_create', { definition });
   await p.getByText('Morning dashboard', { exact: true }).waitFor();
+  await p.getByText(/Conversation-first · Shared sessions/).waitFor();
   await p.getByText('Decline', { exact: true }).click();
   await p.getByText('Declined', { exact: true }).waitFor();
   const list = async () => {

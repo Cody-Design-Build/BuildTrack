@@ -52,3 +52,12 @@ assert.notEqual(copy.saveId, id);
 assert.equal(copy.preview?.name, 'Copy');
 assert.deepEqual(sidebarProposal(changed, 'sidebar_read', { id }).reply, { ...latest, definition: update.preview });
 assert.deepEqual(sidebarProposal(changed, 'sidebar_list', {}).reply, { sidebars: [{ ...latest, name: 'New', canUndo: true }] });
+
+const dataPage = { ...page, view: { title: 'Late', source: 'tasks', due: 'overdue' } };
+const conversation = { name: 'Planning', layout: 'conversation', pages: [dataPage] };
+assert.deepEqual(parse(conversation), conversation);
+assert.deepEqual(sidebarProposal([], 'sidebar_create', { definition: conversation }).preview, conversation);
+assert.throws(() => parse({ ...conversation, layout: 'unknown' }));
+assert.throws(() => parse({ ...conversation, pages: [{ ...dataPage, to: '/jobs' }] }));
+assert.throws(() => parse({ ...conversation, pages: [{ ...dataPage, blocks: [{ kind:'text', text:'hidden' }] }] }));
+assert.throws(() => parse({ ...conversation, pages: [{ ...dataPage, view: { ...dataPage.view, rows: [] } }] }));
