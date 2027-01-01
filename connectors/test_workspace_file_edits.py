@@ -44,6 +44,40 @@ class FileEdits(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preview["folder"], "Example")
         self.assertEqual(result["id"], "new")
 
+    async def test_folder_privacy_requires_positive_evidence(self):
+        for fields, private in [
+            ({}, False),
+            ({"ownedByMe": True, "shared": True}, False),
+            ({"ownedByMe": True, "shared": False, "driveId": "team"}, False),
+            ({"ownedByMe": True, "shared": False}, True),
+        ]:
+            self.results = [{**self.meta("folder"), **fields}]
+            card = await files.preview(self.http, "drive_create", {
+                "parentId": "demo", "kind": "folder", "name": "Example",
+            })
+            self.assertIs(card["privateFolder"], private)
+
+    async def test_move_only_between_private_locations(self):
+        source = dict(self.meta("document"), parents=["old"], ownedByMe=True, shared=False)
+        target = dict(self.meta("folder"), id="new", ownedByMe=True, shared=False)
+        args = {"id": "demo", "parentId": "new"}
+        for bad_source, bad_target in [
+            (dict(source, shared=True), target),
+            (dict(source, mimeType=files.MIME + "folder"), target),
+            (source, dict(target, shared=True)),
+            (source, dict(target, ownedByMe=False)),
+            (source, dict(target, trashed=True)),
+        ]:
+            self.results = [bad_source, bad_target]
+            with self.assertRaises(ValueError):
+                await files.preview(self.http, "drive_move", args)
+        self.results = [source, target, {"id": "demo", "parents": ["new"]}]
+        await self.run_edit("drive_move", args)
+        req = self.calls[-1]
+        self.assertEqual(req.method, "PATCH")
+        self.assertEqual(req.url.params["removeParents"], "old")
+        self.assertEqual(req.url.params["addParents"], "new")
+
     async def test_rename(self):
         self.results = [self.meta("folder"), {"id": "demo", "name": "New"}]
         preview, request, _ = await self.run_edit(

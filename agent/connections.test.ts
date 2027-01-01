@@ -516,7 +516,7 @@ test("delegated reviews wait for the member and extend only on first display", a
   assert.equal(reviews.answer("alice",card.id,true),false);
 });
 
-test("Workspace edits require a fresh bound preview and a one-time decision", async (t) => {
+test("Workspace edits bind previews in every mode and review sensitive destinations", async (t) => {
   const key = "k".repeat(40),
     binding = "a".repeat(32);
   const previous = process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
@@ -525,10 +525,10 @@ test("Workspace edits require a fresh bound preview and a one-time decision", as
     if (previous === undefined) delete process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
     else process.env.BUILDTRACK_GMAIL_REVIEW_KEY = previous;
   });
-  const edit = "docs_append",
-    prepare = "workspace_preview_edit";
-  const args = { id: "sample", text: "Updated" };
-  const preview = { account: "member@example.test", action: edit, title: "Sample doc", append: args.text };
+  let edit = "docs_append";
+  const prepare = "workspace_preview_edit";
+  let args: Record<string, unknown> = { id: "sample", text: "Updated" };
+  let preview: Record<string, unknown> = { account: "member@example.test", action: edit, title: "Sample doc", append: args.text };
   const calls: string[] = [];
   let otherAccount = false;
   t.mock.method(globalThis, "fetch", async (req: Request) => {
@@ -596,7 +596,7 @@ test("Workspace edits require a fresh bound preview and a one-time decision", as
     tool: string,
     params: object = args,
     source = "provider",
-    mode: "automatic" | "read-only" = "automatic",
+    mode: "automatic" | "read-only" | "ask" = "ask",
   ) =>
     workspaceAction(
       "https://app.example.test",
@@ -625,6 +625,9 @@ test("Workspace edits require a fresh bound preview and a one-time decision", as
   await assert.rejects(run(edit));
   otherAccount = false;
   assert.deepEqual(calls, []);
+  assert.equal(JSON.parse(await run("list", {}, "provider", "automatic"))[0].review, false);
+  assert.equal(JSON.parse(await run(edit, args, "provider", "automatic")).reviewCard, "not_required");
+  assert.deepEqual(calls.splice(0), [prepare, edit]);
   assert.match(await run(edit), /declined/);
   decision = reviewExpired;
   assert.match(await run(edit), /expired/);
@@ -639,4 +642,29 @@ test("Workspace edits require a fresh bound preview and a one-time decision", as
     "review",
     edit,
   ]);
+  decision = false;
+  for (const [name, fields, privateFolder, automatic] of [
+    ["drive_create", {kind:"document", name:"Sample"}, undefined, true],
+    ["drive_create", {kind:"folder", name:"Sample", parentId:"a"}, true, true],
+    ["drive_create", {kind:"folder", name:"Sample", parentId:"a"}, false, false],
+    ["drive_create", {kind:"document", name:"Sample", parentId:"a"}, undefined, false],
+    ["drive_move", {id:"a", parentId:"b"}, undefined, true],
+    ["drive_rename", {id:"a", name:"Sample"}, undefined, true],
+    ["docs_replace_text", {}, undefined, true],
+    ["slides_add", {}, undefined, true],
+    ["slides_replace_text", {}, undefined, true],
+    ["sheets_write", {}, undefined, true],
+    ["calendar_create_event", {}, undefined, true],
+    ["calendar_update_event", {}, undefined, false],
+    ["contacts_create", {}, undefined, false],
+    ["contacts_update", {}, undefined, false],
+  ] as const) {
+    calls.length = 0;
+    edit = name;
+    args = fields;
+    preview = {account:"member@example.test", action:edit, ...(privateFolder === undefined ? {} : {privateFolder})};
+    const result = JSON.parse(await run(edit, args, "provider", "automatic"));
+    assert.deepEqual(calls, [prepare, automatic ? edit : "review"], edit);
+    assert.equal(automatic ? result.reviewCard : result.declined, automatic ? "not_required" : true);
+  }
 });

@@ -55,6 +55,13 @@ TOOLS = [
         name=string(200),
     ),
     tool(
+        "drive_move",
+        "Move one private file you own to a private folder you own in My Drive.",
+        ("id", "parentId"),
+        id=ID,
+        parentId=ID,
+    ),
+    tool(
         "docs_append",
         "Append exact plain text to the end of the first tab, including any desired leading newline.",
         ("id", "text"),
@@ -141,6 +148,11 @@ def validate(name, args):
         area(args)
 
 
+def private_item(meta):
+    return (meta.get("shared") is False and meta.get("ownedByMe") is True
+            and not meta.get("driveId"))
+
+
 async def preview(http, name, args):
     validate(name, args)
     if name == "drive_create" and "parentId" not in args:
@@ -149,7 +161,7 @@ async def preview(http, name, args):
     meta = await get(
         http,
         FILES + "/" + key,
-        fields="id,name,mimeType,version,trashed",
+        fields="id,name,mimeType,version,trashed,shared,ownedByMe,driveId,parents",
         supportsAllDrives=True,
     )
     if meta["id"] != key or meta.get("trashed"):
@@ -162,8 +174,25 @@ async def preview(http, name, args):
             "folder": meta["name"],
             "version": meta["version"],
             "access": "Inherits folder permissions",
+            "privateFolder": private_item(meta),
         }
     card = {**args, "currentName": meta["name"], "version": meta["version"]}
+    if name == "drive_move":
+        parents = meta.get("parents", [])
+        if (not private_item(meta) or len(parents) != 1
+                or meta["mimeType"] in (MIME + "folder", MIME + "shortcut")
+                or args["parentId"] in (parents[0], key)):
+            raise ValueError("Choose a private file and a different folder")
+        folder = await get(
+            http, FILES + "/" + args["parentId"],
+            fields="id,name,mimeType,version,trashed,shared,ownedByMe,driveId",
+            supportsAllDrives=True,
+        )
+        if (folder["id"] != args["parentId"] or folder.get("trashed")
+                or folder["mimeType"] != MIME + "folder" or not private_item(folder)):
+            raise ValueError("Choose a private folder you own")
+        return {**card, "previousParent": parents[0], "folder": folder["name"],
+                "folderVersion": folder["version"]}
     if name == "drive_rename":
         return card
     prefix = name.split("_")[0]
@@ -231,6 +260,17 @@ async def apply(http, name, args, preview):
     validate(name, args)
     if any(preview.get(k) != v for k, v in args.items()):
         raise ValueError("Review changed")
+    if name == "drive_move":
+        response = await http.patch(
+            FILES + "/" + args["id"],
+            params={"addParents": args["parentId"], "removeParents": preview["previousParent"],
+                    "fields": "id,name,parents,webViewLink"},
+            json={},
+        )
+        item = response.raise_for_status().json()
+        if item["id"] != args["id"] or item["parents"] != [args["parentId"]]:
+            raise ValueError("Could not verify Drive move")
+        return item
     if name in ("drive_create", "drive_rename"):
         data = {"name": args["name"]}
         creating = name == "drive_create"

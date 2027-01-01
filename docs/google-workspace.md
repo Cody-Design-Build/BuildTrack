@@ -52,7 +52,9 @@ Editing requests these scopes plus `openid`, `userinfo.email` and `calendar.read
 
 Configure the [shared supervisor review key](gmail.md#enable-proposal-email) in both services. The existing variable name `BUILDTRACK_GMAIL_REVIEW_KEY` applies to both providers. No Gmail authorization or proposal PDF setup is required for Workspace. Deploy the connector, Agent and web app together. **Connect** requests read and edit access together when the review key is configured, and read access alone otherwise. Existing read-only grants stay unchanged until the member chooses **Manage → Update permissions** and approves Google’s request. If that option is missing, check the key and whether the account is paused or already has editing access.
 
-The connector rebuilds the preview immediately before writing and checks the account, input and version. Docs, Slides, Calendar and Contacts also check revisions at Google. Drive renames and Sheets writes can race with another editor between the last check and the write. Avoid concurrent changes to the same cells. To disable an individual grant, disconnect Workspace or remove that member’s access.
+In **Automatic**, routine [file changes and new guest-free events](guide.md#edit-google-workspace) run without a card. Update the connector before the Agent so the supervisor can recognize private folders. Unknown destinations require review. No additional OAuth scopes are needed for existing editing grants.
+
+The connector rebuilds the preview immediately before writing and checks the account, input and version. Docs, Slides, Calendar and Contacts also check revisions at Google. Drive moves, renames and Sheets writes can race with another editor between the last check and the write. Avoid concurrent changes to the same cells. To disable an individual grant, disconnect Workspace or remove that member’s access.
 
 ## Verify and troubleshoot
 

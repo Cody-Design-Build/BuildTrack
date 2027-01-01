@@ -51,11 +51,11 @@ function byName(a: { name: string }, b: { name: string }) {
 function provider(item: Connection) {
   switch (item.id) {
     case 'gmail':
-      return { Icon: Mail, description: item.modify ? 'Read, send and organize email with approval.'
-        : item.compose ? 'Read, draft and send email with approval.' : 'Search and read email.' };
+      return { Icon: Mail, description: item.modify ? 'Read and draft email. Sending and organizing require approval.'
+        : item.compose ? 'Read and draft email. Sending requires approval.' : 'Search and read email.' };
     case 'workspace':
       return { Icon: PanelsTopLeft, description: item.edit || (!item.connected && item.edit === false)
-        ? 'Read and edit Drive files, calendars and contacts with approval.'
+        ? 'Read and edit Google files, calendars and contacts.'
         : 'Read Drive files, calendars and contacts.' };
     case 'dropbox': return { Icon: FolderOpen, description: 'Browse folders and file details.' };
     case 'gusto': return { Icon: BriefcaseBusiness, description: 'View pay schedules in a separate admin session.' };

@@ -68,7 +68,7 @@ test("reject model supplied recipients or bytes", async () => {
 import { workspaceAction } from "./connections.ts";
 import { createHash } from "node:crypto";
 
-test("Automatic mode exposes only the reviewed action and binds both writes to one mailbox", async (t) => {
+test("Automatic saves drafts directly but reviews delivery and mailbox changes", async (t) => {
   const links = jobMail(":memory:");
   t.after(() => links.close());
   const key = "k".repeat(40),
@@ -187,7 +187,7 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
   const call = (
     tool: string,
     params: object,
-    mode: "automatic" | "read-only" = "automatic",
+    mode: "automatic" | "read-only" | "ask" = "automatic",
   ) =>
     workspaceAction(
       app,
@@ -250,13 +250,14 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
   assert.deepEqual(lookup.unverifiedThreadIds, ["possible"]);
   assert.deepEqual(links.list(scope, "job"), lookup.linked);
   assert.deepEqual(events, [
-    "review gmail_create_draft",
     "gmail_create_draft",
-    "review gmail_create_draft",
     "gmail_create_draft",
     "review gmail_send_draft",
     "gmail_send_draft",
   ]);
+  events.length = 0;
+  await call("gmail_email_proposal", { ...args, send: false }, "ask");
+  assert.deepEqual(events, ["review gmail_create_draft", "gmail_create_draft"]);
   expanded = true;
   events.length = 0;
   assert.deepEqual(
@@ -299,7 +300,6 @@ test("Automatic mode exposes only the reviewed action and binds both writes to o
     "gmail_preview_modify",
     "review gmail_modify_message",
     "gmail_modify_message",
-    "review gmail_create_draft",
     "gmail_create_draft",
     "review gmail_send_draft",
     "gmail_send_draft",
