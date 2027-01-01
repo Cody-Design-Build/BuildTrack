@@ -45,6 +45,12 @@ const routine = new Set([
   "update_my_preferences",
 ]);
 
+// Only operations with a connector-bound preview can enter this path.
+const routineWorkspace = new Set([
+  "drive_create", "drive_rename", "drive_move", "docs_append", "docs_replace_text",
+  "slides_replace_text", "slides_add", "sheets_write", "calendar_create_event",
+]);
+
 // Browser-local definitions and edits are reviewed by the member on their device.
 // Only control labels can use a remembered permission.
 const pageReads = new Set(["controls", "sidebar_list", "sidebar_read"]);
@@ -365,7 +371,9 @@ export async function workspaceAction(
       binding = connection;
       const { company } = await credential(id);
       const reviewMail = (name: string, preview: Record<string, unknown>) =>
-        ask(id, conversation, "provider", name, preview);
+        permission === "automatic" && name === "gmail_create_draft"
+          ? Promise.resolve(true)
+          : ask(id, conversation, "provider", name, preview);
       const invoke = async (name: string, data: Record<string, unknown>) => {
         await credential(id);
         const result = await client.callTool({ name, arguments: data });
@@ -426,18 +434,21 @@ export async function workspaceAction(
       (source === "buildtrack" &&
         t.annotations?.readOnlyHint === true &&
         t.annotations.destructiveHint !== true);
-    const review = (t: (typeof tools)[number]) =>
-      !read(t) &&
-      !(
-        permission === "automatic" &&
-        source === "buildtrack" &&
-        (routine.has(t.name) ||
-          (t.name === "update_job" &&
-            (tool === "list" ||
-              Object.keys(args).every((key) => routineJobFields.has(key))))) &&
-        !t.annotations?.destructiveHint &&
-        !t.inputSchema.properties?.confirmed
-      );
+    const review = (t: (typeof tools)[number]) => {
+      if (read(t)) return false;
+      if (permission !== "automatic" || t.annotations?.destructiveHint ||
+          t.inputSchema.properties?.confirmed) return true;
+      if (source === "provider") {
+        // Draft-only calls run directly. A delivery request always pauses before sending.
+        if (t.name === mailSchema.name || composeSchemas.some(schema => schema.name === t.name))
+          return false;
+        return !routineWorkspace.has(t.name) && !providerReads.has(t.name);
+      }
+      if (source !== "buildtrack") return true;
+      if (t.name === "update_job")
+        return tool !== "list" && !Object.keys(args).every(key => routineJobFields.has(key));
+      return !routine.has(t.name);
+    };
     if (tool === "list") {
       const query =
         typeof args.search === "string" ? args.search.toLowerCase() : "";
@@ -460,9 +471,9 @@ export async function workspaceAction(
     if (!selected || Object.hasOwn(args, "confirmed"))
       throw Error("Unavailable");
     if (!read(selected) && permission === "read-only") return blocked;
-    const needsReview = review(selected);
+    let needsReview = review(selected);
     let dispatch = args;
-    if (needsReview) {
+    if (needsReview || workspaceEdit || (source === "provider" && providerReads.has(tool))) {
       const connection = selected._meta?.["buildtrack/connection"];
       if (
         source === "provider" &&
@@ -516,21 +527,26 @@ export async function workspaceAction(
           !/^[0-9a-f]{64}$/.test(data.revision)
         )
           throw Error("Invalid Workspace preview");
+        // Existing folders may grant access to others. Older connectors omit this flag.
+        if (tool === "drive_create" && Object.hasOwn(args, "parentId") &&
+            data.preview.privateFolder !== true) needsReview = true;
         shown = { ...data.preview, requested: args };
         dispatch = { ...args, reviewRevision: data.revision };
       }
-      const decision = await ask?.(
-        id,
-        conversation,
-        source,
-        tool,
-        shown,
-        permission === "automatic" && !workspaceEdit,
-        binding,
-        changes,
-      );
-      if (decision === reviewExpired) return expired;
-      if (decision !== true) return '{"declined":true}';
+      if (needsReview) {
+        const decision = await ask?.(
+          id,
+          conversation,
+          source,
+          tool,
+          shown,
+          permission === "automatic" && !workspaceEdit,
+          binding,
+          changes,
+        );
+        if (decision === reviewExpired) return expired;
+        if (decision !== true) return '{"declined":true}';
+      }
       await credential(id);
     }
     if (
@@ -540,7 +556,6 @@ export async function workspaceAction(
     )
       dispatch = { ...args, confirmed: true };
     const result = await client.callTool({ name: tool, arguments: dispatch });
-    // Reviewed writes always require a fresh decision.
     // Keep this decision outside tool content and independent of write success.
     const reviewCard =
       (workspaceEdit || source === "buildtrack") && !read(selected)

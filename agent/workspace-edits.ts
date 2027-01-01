@@ -3,6 +3,7 @@
 export const workspaceEdits = new Set([
   "drive_create",
   "drive_rename",
+  "drive_move",
   "docs_append",
   "docs_replace_text",
   "slides_replace_text",

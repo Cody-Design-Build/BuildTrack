@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { openRuntime } from "./runtime.ts";
+import { activityOutcome, openRuntime } from "./runtime.ts";
+
+test("activity distinguishes unsent drafts, automatic actions and failed writes", () => {
+  assert.equal(activityOutcome('{"drafted":true,"sent":false,"declined":true}'), "Draft saved, not sent");
+  assert.equal(activityOutcome('{"drafted":true,"sent":true}'), "Sent after approval");
+  assert.equal(activityOutcome('{"reviewCard":"not_required","error":false}'), "Automatic · No review required");
+  assert.equal(activityOutcome('{"reviewCard":"approved","error":true}'), "Check result");
+  assert.equal(activityOutcome('{"content":[{"reviewCard":"approved"}]}'), undefined);
+});
 
 test("SQLite restarts an interrupted stream and keeps stopped neighbors separate", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cdb-durable-"));

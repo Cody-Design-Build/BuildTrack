@@ -61,9 +61,9 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 }
 ```
 
-- [Google Workspace](../docs/google-workspace.md) uses its own OAuth client with default read access and optional reviewed edits. Deploy all workspace_*.py modules with personal.py even if the provider is disabled.
+- [Google Workspace](../docs/google-workspace.md) uses its own OAuth client with default read access and optional edits governed by the Agent permission mode. Deploy all workspace_*.py modules with personal.py even if the provider is disabled.
 - [Personal Dropbox](../docs/files.md#optional-dropbox-setup) supports folder listings and file metadata only.
-- Gmail uses a Google web OAuth client and the Gmail API. Enable the API, configure the consent audience, and register the exact HTTPS origin plus /api/connections/gmail/callback. The connector requests `gmail.readonly` by default or `gmail.modify` when the [review key](../docs/gmail.md#enable-proposal-email) is configured. Reconnect to expand an existing grant. Only the hosted supervisor can invoke reviewed changes. Search, message, thread, draft and label reads remain available separately.
+- Gmail uses a Google web OAuth client and the Gmail API. Enable the API, configure the consent audience, and register the exact HTTPS origin plus /api/connections/gmail/callback. The connector requests `gmail.readonly` by default or `gmail.modify` when the [review key](../docs/gmail.md#enable-proposal-email) is configured. Reconnect to expand an existing grant. Only the hosted supervisor can invoke changes. Automatic can save drafts directly. Delivery still requires a decision. Search, message, thread, draft and label reads remain available separately.
 
 Drive query quoting, spreadsheet column conversion, Gmail body extraction and reply handling adapt [Google Workspace MCP at aa6c74e](https://github.com/taylorwilsdon/google_workspace_mcp/tree/aa6c74e62c352e1cddb4f3d1c11a09a22f3900ad). Retain the [MIT notice](LICENSE.google-workspace-mcp) when distributing these files. BuildTrack supplies authorization, connection isolation, approvals and direct Gmail API calls. No additional server or upstream account is required.
 

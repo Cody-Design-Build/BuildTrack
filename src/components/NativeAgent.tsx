@@ -609,7 +609,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         {permissionSelector}
       </label>}
       {hostedAgent && <p className="text-xs text-muted-foreground">{w.permission==='automatic'
-        ? 'Routine edits, including draft prices and quantities, save immediately. Sensitive actions still require approval.'
+        ? 'Routine job edits, Google files, guest-free events and Gmail drafts save immediately. Sending and sensitive changes require approval.'
         : w.permission==='ask' ? 'Review every change before it is applied.' : 'Agent can read records and suggest changes only.'}</p>}
       {hostedAgent && !settingsWorkspace && <Link className="block underline" to="/settings?section=memory">Personal memory</Link>}
       {!!w.snapshot?.rules?.length && <details className="text-sm">

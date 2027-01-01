@@ -71,15 +71,15 @@ Gmail handles email. Workspace handles files, calendars and contacts. Each has i
 
 #### Edit Google Workspace
 
-When your administrator has enabled reviews, **Connect** requests read and edit access together. Otherwise it requests read access only. For an existing read-only account, choose **Manage → Update permissions** to enable editing when available. Review Google's permissions and verify the account on return. In **Ask first** or **Automatic**, check each proposed change and approve once or decline. **Read only** blocks all edits.
+When your administrator has enabled editing, **Connect** requests read and edit access together. Otherwise it requests read access only. For an existing read-only account, choose **Manage → Update permissions** to enable editing when available. Review Google's permissions and verify the account on return. **Automatic** creates files and folders in My Drive or verified private folders, renames Drive items, moves private files between private folders you own, edits Docs, Sheets and Slides, and creates calendar events without guests. Edits to existing files are visible to anyone who already has access. Creating inside a shared or unverified folder, updating an existing event and changing contacts still require approval. **Ask first** reviews each change. **Read only** blocks all edits.
 
-- Create a folder, Doc, spreadsheet or presentation. Rename a file or folder. Files created in a shared folder can inherit its permissions.
+- Create a folder, Doc, spreadsheet or presentation. Rename a file or folder. Moves exclude folders, shortcuts and shared locations. Files created in a shared folder can inherit its permissions.
 - Append text to the first tab of a Doc or add a title and body slide. Text replacements affect every exact, case-sensitive match in the Doc or presentation.
 - Write up to 20 rows by 10 columns in a spreadsheet. Check the existing cells and formulas before overwriting them. New values are literal, including text starting with an equals sign.
 - Create or edit a single timed event on your primary calendar without guests. Recurring events, invitations and all-day events are excluded.
 - Create a saved contact or update a name, phone or email. If a contact has several values for the field, edit it in Google Contacts.
 
-Try “Create a folder called Sample review in My Drive” and decline the card to test without saving. If the target changed or a result is uncertain, inspect it before asking again. Use **Read only** to block edits in chat. To remove access entirely, disconnect Workspace. Revoke the editing grant in Google if no longer needed.
+Select **Ask first**, then try “Create a folder called Sample review in My Drive” and decline the card to test without saving. If the target changed or a result is uncertain, inspect it before asking again. Use **Read only** to block edits in chat. To remove access entirely, disconnect Workspace. Revoke the editing grant in Google if no longer needed.
 
 ### Use Gmail in Agent chat
 
@@ -87,10 +87,10 @@ Connect your mailbox in **Settings → Connections → My Connections**. A **Con
 
 - “Find the latest email about the sample job and summarize the thread.” You can also list labels and inspect drafts. The Agent can identify attachments by name but cannot open incoming files.
 - “Save a Gmail draft to pat@example.com about the site walk.” Include CC or BCC addresses for new mail. Asking for wording alone keeps it in chat.
-- “Reply to that message confirming Thursday.” Specify **reply all** if needed. Check the recipients, especially when the sender uses a different reply address. Choose **Save draft**, then **Send email** to deliver. Declining the second card leaves the draft in Gmail. Finish previously saved or edited drafts in Gmail.
+- “Reply to that message confirming Thursday.” Specify **reply all** if needed. Check the recipients, especially when the sender uses a different reply address. Choose **Save draft** in Ask first. Automatic saves the draft directly. Both modes require **Send email** to deliver. Declining delivery leaves the draft in Gmail. Finish previously saved or edited drafts in Gmail.
 - “Archive that message.” You can also move one message back to the inbox, mark it read or unread, move it to Trash, restore it, star it or apply and remove existing custom labels. Check the message and action before approving. Restore removes the Trash label and may leave the message outside the inbox.
 
-Use **Ask first** or **Automatic** for changes. Neither mode remembers approval for a Gmail write. If an action times out, check the mailbox before retrying. The Agent sends plain text and supports attachments through the proposal workflow below.
+Use **Ask first** or **Automatic** for changes. Mailbox changes such as archiving and trashing always require approval. If an action times out, check the mailbox before retrying. The Agent sends plain text and supports attachments through the proposal workflow below.
 
 ### Find job correspondence
 
@@ -104,8 +104,8 @@ Links belong to your current Gmail connection. Other employees do not inherit th
 
 1. Verify the connected mailbox. If you connected Gmail before proposal email was available, choose **Update permissions** and grant the requested mailbox access.
 2. Open **Estimating → Proposals**, select the proposal and check **Document**. In the hosted Agent, use **Ask first** or **Automatic** and ask “Email the job owners this proposal as a PDF.” To stop after creating a draft, ask for a Gmail draft only.
-3. Choose **Review attached PDF** to inspect the exact file. Check all recipients, the subject and the message before choosing **Save draft**. Recipients come from the job’s Customer links. Decline if anyone is missing or should be excluded. Open **Drafts** in Gmail to inspect the attachment. The draft stays unsent.
-4. For a send request, check the second review and choose **Send email** to send or **Decline** to keep the draft. Even in Automatic, sending requires a separate approval. If you edited the Gmail draft or changed the proposal, decline and request a new draft. If delivery is uncertain, check Gmail **Sent** before retrying.
+3. In **Ask first**, choose **Review attached PDF** and check recipients, the subject and the message before choosing **Save draft**. In **Automatic**, Agent saves the draft directly. Recipients come from the job’s Customer links. Decline if anyone is missing or should be excluded. Open **Drafts** in Gmail to inspect the attachment. The draft stays unsent.
+4. For a send request, check the recipients, PDF and message on the delivery card and choose **Send email** to send or **Decline** to keep the draft. Even in Automatic, sending requires a separate approval. If you edited the Gmail draft or changed the proposal, decline and request a new draft. If delivery is uncertain, check Gmail **Sent** before retrying.
 
 The job can have up to 20 linked customers. Each needs a valid email address, and any proposal addressee must be among them. Everyone on the To line can see the other addresses. If the PDF has missing files or exceeds 8 MiB, check the saved document before trying again.
 

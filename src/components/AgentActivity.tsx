@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { Receipt } from './AgentContext';
 
-export type Step = {tool: string; status: 'pending' | 'returned' | 'error'};
+export type Step = {outcome?: string; tool: string; status: 'pending' | 'returned' | 'error'};
 
 const labels = new Map(Object.entries({
   read_current_page: 'Reviewing this page', read_linked_jobs: 'Checking linked jobs',
   get_budget: 'Reading the budget', update_budget: 'Updating the budget',
   add_budget_lines: 'Adding budget items', price_estimate_line: 'Calculating pricing',
+  drive_create: 'Creating a Drive file or folder', drive_rename: 'Renaming a Drive item', drive_move: 'Moving a private Drive file',
+  docs_append: 'Adding text to a Google Doc', docs_replace_text: 'Replacing text in a Google Doc',
+  slides_add: 'Adding a slide', slides_replace_text: 'Updating presentation text', sheets_write: 'Writing spreadsheet cells',
+  calendar_create_event: 'Creating a calendar event', calendar_update_event: 'Updating a calendar event',
+  contacts_create: 'Creating a contact', contacts_update: 'Updating a contact',
   drive_search: 'Searching Google Drive', drive_list_folder: 'Listing Drive files', drive_metadata: 'Checking a Drive file',
   docs_read: 'Reading a Google Doc', slides_read: 'Reading a presentation', sheets_list_tabs: 'Listing sheet tabs', sheets_read: 'Reading spreadsheet cells',
   calendar_list: 'Listing calendars', calendar_events: 'Finding events', calendar_event: 'Reading an event', calendar_free_busy: 'Checking availability',
@@ -36,7 +41,7 @@ export function AgentActivity({steps, running}: {steps: Step[]; running: boolean
     <summary className="cursor-pointer">{running && latest.status==='returned' && <>{activityLabel(latest)} · </>}{visible.length} {visible.length===1?'step':'steps'}{failed?' · Check errors':''}</summary>
     <ol className="mt-2 space-y-2">{visible.map((step,i)=><li key={i}>
       <span className="font-medium text-foreground">{labels.get(step.tool) ?? readable(step.tool)}</span>
-      <div className="break-all text-xs">{step.tool} · {step.status==='error'?'Tool error':step.status==='returned'?'Response received':running?'In progress':'No result'}</div>
+      <div className="break-all text-xs">{step.tool} · {step.outcome ?? (step.status==='error'?'Tool error':step.status==='returned'?'Response received':running?'In progress':'No result')}</div>
     </li>)}</ol>
   </details>;
 }
