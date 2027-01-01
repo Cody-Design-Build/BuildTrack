@@ -18,12 +18,17 @@ try {
     assert.equal(await switcher.getAttribute('title'), name);
     await page.getByRole('button', { name: 'Navigation', exact: true }).click();
     assert.equal(await switcher.getAttribute('title'), name);
-    await page.goBack();
+    await page.getByRole('button', { name: 'Close Settings' }).click();
+    await page.waitForURL(url => url.pathname === path);
     assert.equal(new URL(page.url()).pathname, path);
     await page.goForward();
     await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
     assert.equal(await switcher.getAttribute('title'), name);
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('http://127.0.0.1:5197/settings?section=profile');
+  await page.getByRole('button', { name: 'Close Settings' }).click();
+  await page.waitForURL('http://127.0.0.1:5197/');
 } finally {
   await browser.close();
 }
