@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { db, call, company, owner, admin, creator, editor, other, definition } from './surface-fixture.mjs';
+assert.deepEqual((await call(owner)).items, []);
+const create = (scope) => ({ scope, definition });
+await assert.rejects(call(creator, 'publish', create('company')), /administrator/);
+await assert.rejects(call(other), /access/);
+await assert.rejects(call(owner, 'list', {}, randomUUID()), /access/);
+await assert.rejects(call(owner, 'list', {}, company, 'cli'), /access/);
+await assert.rejects(
+  call(owner, 'publish', { scope: 'company', definition: { ...definition, rows: ['sample'] } }),
+  /definition/,
+);
+const official = await call(owner, 'publish', create('company'));
+const team = await call(creator, 'publish', create('team'));
+const replace = { ...official, definition };
+await assert.rejects(call(creator, 'replace', { ...replace, scope: 'team' }), /editor/);
+await assert.rejects(call(creator, 'remove', official), /manager/);
+await call(admin, 'replace', replace);
+await assert.rejects(call(owner, 'replace', replace), /changed/);
+await assert.rejects(call(editor, 'replace', { ...team, definition }), /editor/);
+await assert.rejects(call(creator, 'editors', { ...team, editors: [other] }));
+const grant = await call(creator, 'editors', { ...team, editors: [editor] });
+await call(editor, 'request', { ...grant, message: 'Group by job' });
+const [request] = (await call(creator)).items.find((p) => p.id === team.id).requests;
+assert.equal(request.message, 'Group by job');
+await call(editor, 'request', { ...grant, message: 'Group by status' });
+await assert.rejects(call(creator, 'resolve', { ...grant, request: request.id }), /changed/);
+const edited = await call(editor, 'replace', { ...grant, definition: { ...definition, name: 'Updated' } });
+await assert.rejects(call(editor, 'editors', { ...edited, editors: [] }), /manager/);
+await assert.rejects(call(editor, 'remove', edited), /manager/);
+const revoked = await call(creator, 'editors', { ...edited, editors: [] });
+await assert.rejects(call(editor, 'replace', { ...revoked, definition }), /editor/);
+assert.equal((await call(editor)).items.find((x) => x.id === team.id).definition.name, 'Updated');
+assert.deepEqual((await call(editor)).items.find((p) => p.id === team.id).requests, []);
+const updated = (await call(creator)).items.find((p) => p.id === team.id).requests[0];
+await assert.rejects(call(editor, 'resolve', { ...revoked, request: updated.id }), /editor/);
+await call(creator, 'resolve', { ...revoked, request: updated.id });
+await call(creator, 'remove', revoked);
+assert.equal((await call(creator)).items.length, 1);
+await db.exec('set role authenticated');
+await assert.rejects(db.query('select * from surface_private.publications'), /permission denied/);
+await db.close();
+console.log('PASS company authority, team editor grants, stale writes, revocation, tenant and client isolation');

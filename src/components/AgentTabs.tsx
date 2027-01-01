@@ -1,3 +1,4 @@
+import { useVisibleSurfaces } from '../PublishedSurfaces';
 import { composeList, composedViewSchema, type ComposedView } from '../composition';
 import { CompositionView } from './CompositionView';
 import { CompositionEditor, starterComposition } from './CompositionEditor';
@@ -146,7 +147,7 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
 type Workspace = ReturnType<typeof useAgentTabs>;
 
 function useDashboards() {
-  const { items } = useSurfaces();
+  const items = useVisibleSurfaces();
   return (items ?? []).flatMap((item) =>
     item.versions[0].pages.map((page) => ({
       page,
@@ -211,7 +212,7 @@ type LauncherProps = { workspace: Workspace; ask: () => void };
 
 function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }) {
   const items = useVisibleSidebarItems();
-  const { items: surfaces } = useSurfaces();
+  const surfaces = useVisibleSurfaces();
   const fromList = workspace.selected?.kind === 'data' && composeList(workspace.selected.view);
   const button =
     'flex w-full items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted [&_svg]:size-4 [&_svg]:shrink-0';

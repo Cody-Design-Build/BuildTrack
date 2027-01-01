@@ -60,7 +60,8 @@ try {
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
   await p.setViewportSize({ width: 1500, height: 940 });
-  await button('Edit view').click();
+  await button('View options').click();
+  await role('menuitem','Edit manually').click();
   await button('Add column to row 3').click();
   await button('Move row 3 up').click();
   await button('Save view').click();

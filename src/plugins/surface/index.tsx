@@ -1,3 +1,5 @@
+import { ViewActions } from '../../components/ViewActions';
+import { usePublications } from '../../PublishedSurfaces';
 import { ViewEditor } from './ViewEditor';
 import { nativeAgent } from '../../components/NativeAgent';
 import { PageEvidence } from '../../components/PageEvidence';
@@ -6,7 +8,7 @@ import { AgentDataView } from '../../components/AgentDataView';
 import type { AgentView } from '../../agent-view';
 import { useState } from 'react';
 import { Link, matchPath, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { FileText, Pencil } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { useSurfaces } from '../../useSurfaces';
 import { definePlugin, type PluginNavItem } from '../sdk';
 import { SurfaceEditor } from './SurfaceEditor';
@@ -85,14 +87,16 @@ function Workspace() {
   const { pathname } = useLocation();
   const { items, save, key, enabled } = useSurfaces();
   const navigate = useNavigate();
-  const versions = items?.find(entry => entry.id === id)?.versions;
+  const publications=usePublications();
+  const shared=publications.items.find(p=>p.id===id);
+  const versions = shared?[shared.definition]:items?.find(entry => entry.id === id)?.versions;
   const { available, preferences } = useSidebarPreferences();
   const current = versions?.[0] ?? starter(resolveVisibleSidebarItems(preferences, available));
   const selected = current.pages.find(p => p.id === page);
   const [editView, setEditView] = useState<{ page: string; original: string }>();
-  const action = selected && <button className={item} onClick={() => setEditView({
-    page: selected.id, original: JSON.stringify(selected),
-  })}><Pencil size={14}/> Edit view</button>;
+  const action = selected && <ViewActions key={id+':'+selected.id+':'+selected.title} page={selected} surfaceId={id}
+    scope={shared?(shared.scope==='company'?'Official company':'Team'):'Personal'}
+    edit={shared?undefined:()=>setEditView({page:selected.id,original:JSON.stringify(selected)})}/>;
   const editing = !id || !!matchPath('/surface/:id/:page/edit', pathname);
   function apply(value: Surface) {
     const target = id ?? crypto.randomUUID();
@@ -101,7 +105,9 @@ function Workspace() {
     navigate(`/surface/${target}/${next.id}`, { replace: true });
   }
   if (!enabled) return <Navigate replace to="/" />;
-  if (!items || (id && !versions)) return <div className="p-6">View unavailable in this browser. <Link className="underline" to="/">Return home</Link></div>;
+  if (id && !versions && publications.loading) return <div className="p-6">Opening surface…</div>;
+  if (shared && editing) return <Navigate replace to={`/surface/${id}/${page}`} />;
+  if ((!shared && !items) || (id && !versions)) return <div className="p-6">View unavailable in this browser. <Link className="underline" to="/">Return home</Link></div>;
   if (id && !selected) return <Navigate replace to={`/surface/${id}/${current.pages[0].id}`} />;
   if (!editing && current.layout === 'conversation') {
     if (nativeAgent) return <Navigate replace to={'/agent?surface=' + id} />;
@@ -114,7 +120,7 @@ function Workspace() {
       {editing && <div className="flex justify-end">
         <Link className={item} to={id ? `/surface/${id}/${page}` : '/'}>Cancel</Link>
       </div>}
-      {editView && !editing && selected && editView.page === selected.id && id && <ViewEditor key={id + ':' + page} page={selected}
+      {!shared && editView && !editing && selected && editView.page === selected.id && id && <ViewEditor key={id + ':' + page} page={selected}
         close={() => setEditView(undefined)} save={next => {
           if (JSON.stringify(selected) !== editView.original) throw Error('This view changed. Reopen it before saving.');
           save(id, { ...current, pages: current.pages.map(p => p.id === next.id ? next : p) });

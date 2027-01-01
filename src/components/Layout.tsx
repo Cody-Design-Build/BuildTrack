@@ -1,3 +1,6 @@
+import { BuiltInViewActions } from './ViewActions';
+import { PublicationDialog } from './PublicationDialog';
+import { usePublications, type Publication } from '../PublishedSurfaces';
 import { useActiveView } from '../useActiveView';
 import { SurfaceActions } from './SurfaceActions';
 import { viewLinks } from '../surface';
@@ -48,6 +51,8 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const draftView = useNewViewDraft();
   const conversation = inAgent && entry?.versions[0].layout === 'conversation';
   const personal = (!inAgent || conversation) && !inBase ? entry : undefined;
+  const publications = usePublications();
+  const [shared, setShared] = useState<Publication>();
   const [managing, setManaging] = useState<string>();
   const target = items?.find(item => item.id === managing);
   const creating = useLocation().pathname === '/surface/new';
@@ -76,6 +81,26 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
           <Database /> Base <span className="ml-auto text-xs">Coming soon</span>
         </DropdownMenuItem>}
         {enabled && <>
+          {(['company','team'] as const).map(scope => {
+            const group = publications.items.filter(p => p.scope === scope);
+            return group.length > 0 && <div key={scope}>
+              <DropdownMenuLabel>{scope === 'company' ? 'Official company' : 'Team'}</DropdownMenuLabel>
+              {group.map(pub => {
+                const first = viewLinks(pub.definition,availableItems)[0]?.page ?? pub.definition.pages[0];
+                return <div className="flex items-center gap-1" key={pub.id}>
+                  <DropdownMenuItem asChild className="min-w-0 flex-1">
+                    <Link to={`/surface/${pub.id}/${first.id}`}>
+                      <Layers/><span className="truncate">{pub.definition.name}</span>
+                      {pub.requests.length>0&&<span className="text-xs" title="Change requests">{pub.requests.length}</span>}
+                      {pub.id === entry?.id && <Check className="ml-auto"/>}
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem aria-label={'Manage publication '+pub.definition.name} onSelect={()=>setShared(pub)}><Ellipsis/></DropdownMenuItem>
+                </div>
+              })}
+            </div>
+          })}
+          {!!items?.length && <DropdownMenuLabel>Personal</DropdownMenuLabel>}
           {items?.map(({ id, versions: [current], isDefault }) => (
             <div key={id} className="flex items-center gap-1">
               <DropdownMenuItem asChild className="min-w-0 flex-1">
@@ -97,6 +122,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
         </>}
       </DropdownMenuContent>
     </DropdownMenu>
+    {shared && publications.items.some(p=>p.id===shared.id && p.revision===shared.revision && p.editable===shared.editable && p.manager===shared.manager) && <PublicationDialog publication={shared} close={()=>setShared(undefined)}/>}
     {target && <SurfaceActions key={target.id} entry={target} active={personal?.id === target.id}
       page={personal?.id === target.id ? page : undefined} draft={available ? draftView : undefined}
       close={() => setManaging(undefined)} />}
@@ -261,6 +287,7 @@ function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boole
       <div className="ml-auto flex items-center gap-2">
         <UpdateButton className={cn('hidden sm:inline-flex', !collapsed && 'lg:hidden')} />
         <DemoLinks />
+        <BuiltInViewActions />
         {inAgent ? <AgentToolbar /> : available && chat && <button className="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary"
           aria-label={chat.open ? 'Close Agent' : 'Open Agent'} title={chat.open ? 'Close Agent' : 'Open Agent'} aria-expanded={chat.open} aria-controls="page-agent" onClick={chat.toggle}>
           <PanelRight className="size-[18px]"/>

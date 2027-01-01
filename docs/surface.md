@@ -1,4 +1,4 @@
-# Personal surfaces
+# Surfaces and view ownership
 
 Read [Surface design and ICM](surface-design.md) for the folders-first approach, the two navigation layouts and the boundary between workflow rules, shared data and personal views.
 
@@ -11,13 +11,13 @@ A **surface** decides what goes on the left, in the center and on the right. A *
 
 Conversation-first requires the integrated [Agent workspace](agents.md). Switching surfaces keeps the same account, Pi sessions and drafts. Each conversation surface has its own tabs per session. New sessions start with that surface’s pages in order. Use **+ → Reset tabs to surface defaults** to replace customized tabs with the latest page list. Jobs, Tasks, Contacts and Procurement open read-only lists. Other built-in destinations provide links to their full screens. On phones, choose **Hide views** to return to chat.
 
-Application-first surfaces keep their menu when you open a job. A plain job link in a fresh tab uses standard navigation. Existing personal menus open application-first without a migration. Surfaces are personal and cannot be published to the company.
+Application-first surfaces keep their menu when you open a job. A plain job link in a fresh tab uses standard navigation. Existing personal menus open application-first without a migration.
 
 Opening **Settings** from your profile keeps your current surface and sidebar while you change sections. Use Back to return to the previous page.
 
 ## Edit a view or manage a surface
 
-For example, **Project Management** in the top-left switcher is the surface. **Morning dashboard** and **Two-week lookahead** in its sidebar are views. To change a count on Morning dashboard, choose **Edit view** beside its title. Change the block and choose **Save view**. Check that Two-week lookahead still opens with its original contents. The view keeps its link when renamed.
+For example, **Project Management** in the top-left switcher is the surface. **Morning dashboard** and **Two-week lookahead** in its sidebar are views. To change a count on Morning dashboard, open **View options (•••) → Modify with Agent**. Describe the change, send the draft and review the proposed page before saving. For a direct change on your own page, use **Edit manually** and **Save view**. Check that Two-week lookahead still opens with its original contents. The view keeps its link when renamed.
 
 The editor follows the selected view. Dashboard blocks support counts, tables, text and links. Filtered lists expose their search, status and grouping, with assignment and date controls for tasks. Composed views use the row and widget editor. Built-in screens keep their regular controls. Editing a view does not modify the records it displays.
 
@@ -30,6 +30,28 @@ To change the workspace, open **Switch apps** and select **•••** beside a 
 - **Delete** asks for confirmation and removes that surface and its saved versions from this browser. It leaves shared records and conversations intact. Deleting the default clears the preference.
 
 These choices are local to this member, company and browser. No additional setup is required beyond the private preview below.
+
+## Who can change a view?
+
+| Location | Who controls the original? | How to customize |
+| --- | --- | --- |
+| Built-in BuildTrack screen | Maintainers through a code release | Ask Agent for a personal version or duplicate to your surface |
+| Official company publication | Company owners and admins | Work on a private copy or request a change |
+| Team publication | Creator, owners and admins can manage it. Designated editors can replace it and resolve requests. | Work on a private copy or request a change |
+| Personal surface | You, in this browser profile | Modify with Agent, edit manually or reset an individual view |
+
+On supported top-level BuildTrack screens, **Modify with Agent** prepares a request for a new personal view. **Duplicate to my surface** makes a filterable list for Jobs, Tasks, Contacts and Procurement, or a shortcut for other screens. On a published page, make a private copy before continuing with Agent. Agent needs an available workspace and an empty message. Nothing is sent until you send the draft. **Reset view** restores the original personal page, captured before the first tracked edit for older surfaces. It leaves sibling pages alone.
+
+## Publish and review changes
+
+Apply the normal Supabase migrations through `20270101193000_surface_library.sql` before deploying the web client. Use the enrollment steps below. No extra credentials are needed. If publications are unavailable, check migration status, sign in again to refresh enrollment and reload. Local personal surfaces can still be used without the publication service.
+
+1. In **Switch apps**, open **•••** beside a personal surface and choose **Publish surface…**. Use a one-page surface to share a single view. Review every page, including text, search terms, links and filters. Both team and official publications are visible to **all enrolled company members**. Team designates who can edit, not a smaller audience.
+2. Confirm publication. This shares a snapshot of the layout. Each viewer reads live records with their own permissions. Personal changes never sync back automatically.
+3. Open **•••** beside the publication. Choose **Make a personal copy** to revise it. An authorized editor can then choose **Update from personal surface** and confirm replacement of the entire publication. If another editor changed it, reload and review again. Managers can **Unpublish** without deleting independent copies or records. Team managers can **Manage editors**.
+4. Viewers can **Request a change**. One pending message per viewer replaces their previous request. Editors see the count in the switcher and can mark requests resolved. Requests stay in BuildTrack. Leave private details out.
+
+Verify with a sample surface and two enrolled accounts. Check that a member can copy an official publication but cannot replace it. Grant that member access to edit a team publication, reload, verify replacement is offered, then revoke access and reload. Unpublish the sample when finished. The browser workflow is the same on Linux and macOS. Local verification used Linux Chromium with a test database.
 
 ## Private preview
 
@@ -72,7 +94,7 @@ In Agent, open **Tasks**, select **Overdue** and choose **Add to surface** next 
 
 The page stores a copy of the filters, never result rows. It reads current data with the viewer’s permissions. Later changes to a temporary tab stay in that tab. Use the **+** menu in Agent to reopen a saved surface page. If a customized conversation is missing a newly added page, open it from **+** or reset its tabs.
 
-Definitions and up to ten versions per sidebar live in browser storage, scoped to the company and member. They do not sync or grant access to anyone else. People with access to the same browser profile can inspect local storage. Clearing site data removes these sidebars. Copy the JSON before changing browsers. If a link says unavailable, check the account, company and browser profile. If saving fails, check browser storage permissions and available space.
+Personal definitions and up to ten versions per sidebar live in browser storage, scoped to the company and member. They do not sync or grant access to anyone else. People with access to the same browser profile can inspect local storage. Clearing site data removes these sidebars. Copy the JSON before changing browsers. If a link says unavailable, check the account, company and browser profile. If saving fails, check browser storage permissions and available space.
 
 ## Compose a view
 

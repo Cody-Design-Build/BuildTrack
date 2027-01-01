@@ -305,7 +305,17 @@ export function useNewViewDraft() {
   const workspace = useContext(Workspace);
   const chat = useContext(PageChat);
   if (!workspace || !chat || workspace.busy || workspace.draft || workspace.current?.running || workspace.files.length) return;
-  return (target?: { name: string; id: string }) => {
+  return (target?: { name: string; id: string; page?: string } | {native:string;route:string}) => {
+    if(target && 'native' in target){
+      workspace.edit(`Create a new personal surface with one view based on the built-in ${target.native} (${target.route}). Keep the company page unchanged. I want to `);
+      chat.show();
+      return;
+    }
+    if(target?.page){
+      workspace.edit(`Modify only view ${JSON.stringify(target.name)} (page ${target.page}) in my personal surface ${target.id}. Keep all other pages unchanged. I want to `);
+      chat.show();
+      return;
+    }
     workspace.edit(target ? `Edit my private surface ${JSON.stringify(target.name)} (ID ${target.id}). Keep the other views unchanged. I want to ` : 'Create and open a private application-first surface called Project Manager. Give it four sidebar pages in order: Morning Briefing with my overdue count and my open tasks grouped by job, Jobs with a jobs table, Outstanding Tasks grouped by job, and Contacts sorted by name.');
     chat.show();
   };
