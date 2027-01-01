@@ -20,8 +20,22 @@ def verify(info, expected, *, owner=False, schedules_only=False, stage=lambda _:
     scopes = set(info["scope"].split())
     required = {"companies:read", "pay_schedules:read"}
     if schedules_only:
-        if scopes - required - {"public"}:
+        extra = scopes - required - {"public"}
+        if extra:
+            if extra == {"payrolls:read"}:
+                stage("extra_payroll_read")
+            elif all(scope.endswith(":read") for scope in extra):
+                stage("extra_read")
+            else:
+                stage("extra_other")
             raise PermissionError
+        if not required <= scopes:
+            if not required & scopes:
+                stage("missing_both")
+            elif "companies:read" not in scopes:
+                stage("missing_companies")
+            else:
+                stage("missing_schedules")
     else:
         required.add("payrolls:read")
     if not required <= scopes:

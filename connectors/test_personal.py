@@ -546,7 +546,12 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             p.gusto.verify(info, expected)
         for reason, changes in [
             ("resources", dict(accessible_resources=[])),
-            ("scopes", dict(scope=info["scope"] + " payrolls:read")),
+            ("extra_payroll_read", dict(scope=info["scope"] + " payrolls:read")),
+            ("extra_read", dict(scope=info["scope"] + " example:read")),
+            ("extra_other", dict(scope=info["scope"] + " example:write")),
+            ("missing_schedules", dict(scope="companies:read")),
+            ("missing_companies", dict(scope="pay_schedules:read")),
+            ("missing_both", dict(scope="public")),
             ("admin", dict(resource_owner=dict(type="CompanyAdmin", uuid="other"))),
             ("company", dict(resource=dict(type="Company", uuid="other"))),
         ]:
