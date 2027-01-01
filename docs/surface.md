@@ -1,6 +1,17 @@
-# Personal views
+# Personal surfaces
 
-**Surface** is the standard company interface. The top-left switcher shows the workspace icon and active view name. A private view such as **Surface 2** appears alongside Surface, Agent and Base. Switch back by selecting **Surface** there. A personal view can combine built-in screens with custom dashboards. Opening **Settings** from your profile keeps the current view and sidebar as you change sections. Use your browser’s Back button to return to the previous page. Opening a job from the view keeps its menu. Opening a plain job link in a fresh tab uses standard navigation. Publishing a personal view to the company is not supported.
+A **surface** decides what goes on the left, in the center and on the right. A **view** displays a specific set of records or dashboard blocks. Select **Switch apps** at the top left to change surfaces. **BuildTrack** is the standard construction workspace, previously called Surface. **Base** is another application-first workspace where enabled. **Agent** is conversation-first.
+
+| Layout | Left | Center | Right |
+| --- | --- | --- | --- |
+| Application-first | Pages | Built-in screen, dashboard or data view | Agent chat |
+| Conversation-first | Pi sessions | Chat | Tabs configured by your surface |
+
+Conversation-first requires the integrated [Agent workspace](agents.md). Switching surfaces keeps the same account, Pi sessions and drafts. Each conversation surface has its own tabs per session. New sessions start with that surface’s pages in order. Use **+ → Reset tabs to surface defaults** to replace customized tabs with the latest page list. Jobs, Tasks, Contacts and Procurement open read-only lists. Other built-in destinations provide links to their full screens. On phones, choose **Hide views** to return to chat.
+
+Application-first surfaces keep their menu when you open a job. A plain job link in a fresh tab uses standard navigation. Existing personal menus open application-first without a migration. Surfaces are personal and cannot be published to the company.
+
+Opening **Settings** from your profile keeps your current surface and sidebar while you change sections. Use Back to return to the previous page.
 
 ## Private preview
 
@@ -8,30 +19,36 @@ Only an account enrolled by the installation operator sees **Settings → Module
 
 To enroll one member, use the Supabase Auth admin interface or server-side admin API to merge `{"surface_company":"<company-uuid>"}` into that verified user's **app_metadata**. Preserve the other fields. Never put this in user-editable metadata. Clear that field to revoke enrollment. Owner and admin roles alone do not grant access. Reload BuildTrack after enrollment changes. Agent also requires normal workspace access and checks enrollment on each opted-in message.
 
-To verify, compare the enrolled account with a second member in a separate browser profile. The second member should see no switch or **New view** command and opening `/surface/new` should return home. If the switch is missing for the enrolled user, verify the active company ID and reload. Existing local definitions remain on the device after access is disabled. The public demo and ordinary unsigned local builds omit the preview.
+To verify, compare the enrolled account with a second member in a separate browser profile. The second member should see no switch or **New surface** command and opening `/surface/new` should return home. If the switch is missing for the enrolled user, verify the active company ID and reload. Existing local definitions remain on the device after access is disabled. The public demo and ordinary unsigned local builds omit the preview.
 
 ## Start in chat
 
-With [Agent configured](agents.md), open the pane on any page or use the full Agent workspace. Try “Create a private view named Surface 2. Put a dashboard with an overdue count first, followed by the built-in Jobs and Tasks screens.” With an empty composer, **Switch apps → Create with Agent** opens an editable suggestion. Nothing sends until you submit it.
+With [Agent configured](agents.md), open the pane on any page or use the full Agent workspace. Try “Create an application-first surface named Surface 2. Put a dashboard with an overdue count first, followed by the built-in Jobs and Tasks screens.” With an empty composer, **Switch apps → Create with Agent** opens an editable suggestion. Nothing sends until you submit it.
 
 Review the live preview in chat. Choose **Approve and save**, then open **Switch apps → Surface 2**. Declining leaves your sidebars unchanged. Agent can also reorder pages, add links, duplicate a sidebar under a new name or restore its previous saved version.
 
-While a personal view is active, ask “Move Jobs to the top of this view.” Agent receives the view ID and page slug with the message. This context also follows you into the expanded Agent workspace. Select Surface before starting an unrelated conversation to clear the view selection.
+For a conversation-first example, ask “Create a conversation-first surface called Planning. Put overdue tasks grouped by job in the first tab and a two-week dashboard in the second.” After approval, select **Planning** from the switcher. Ask “Move the dashboard to the first tab of this surface” to change the defaults. Agent receives the active surface ID and, when applicable, the page slug. Select **BuildTrack** to clear the selection.
 
 Agent asks before reading your sidebar list or a saved definition. **Share once** sends the displayed metadata or definition, excluding live table rows. Agent may request the list again to verify a save. Each change needs approval even in Automatic mode. Read-only mode prevents changes. If the sidebar changed since Agent read it, decline and ask Agent to refresh. Use the manual editor for definitions too large to fit the chat request or response.
 
 ## Start in the editor
 
-Open **Switch apps** at the top of the left sidebar and choose **New view**. The Surface 2 starter includes two dashboards and available menu items from your current Surface navigation. Each page title becomes a sidebar link in the order shown in the definition.
+1. Select **Switch apps → New surface**, give it a name and pick a layout.
+2. Use the arrows to reorder pages and × to remove unwanted ones. Use **Add page** to add a built-in screen or a dashboard table. For several blocks on one page, use **Advanced definition** or ask Agent to edit the draft. Messages from the editor include the draft. Keep sensitive notes and credentials out of it.
+3. Choose **Preview pages** to check the results. Choose **Save surface** to open it. Leaving without saving discards the draft.
+4. To change layouts or pages, choose **Switch apps → Edit surface**. **Restore previous** on a dashboard restores the preceding version. You can also ask Agent to undo a surface change.
 
-1. Choose **Preview pages** to check the morning dashboard and two-week lookahead. The preview is read-only.
-2. Edit the JSON or open the [Agent pane](agents.md) while the editor is open. If Agent is configured, try “Edit the open draft. Rename this sidebar Field Work and add a page called Past due with an overdue count and table.” Messages from this editor include the draft. Keep sensitive notes and credentials out of it.
-3. Review the requested controls and proposed field edit. Preview the result, then choose **Save view**. Leaving without saving discards the draft.
-4. Select a page on the left. Use **Edit view** to revise the whole definition or **Restore previous** to bring back the immediately preceding saved version. Restoring again reverses that change. Choose **Switch apps → Surface** to return to the standard menu.
+## Reuse a data view
+
+In Agent, open **Tasks**, select **Overdue** and choose **Add to surface** next to the result count. Give the page a name, choose an existing surface or a new application surface, then select **Save page**. The new surface takes the page name. Open it from **Switch apps**. Confirm the overdue filter is still present. You can search the saved page without changing its definition.
+
+The page stores a copy of the filters, never result rows. It reads current data with the viewer’s permissions. Later changes to a temporary tab stay in that tab. Use the **+** menu in Agent to reopen a saved surface page. If a customized conversation is missing a newly added page, open it from **+** or reset its tabs.
 
 Definitions and up to ten versions per sidebar live in browser storage, scoped to the company and member. They do not sync or grant access to anyone else. People with access to the same browser profile can inspect local storage. Clearing site data removes these sidebars. Copy the JSON before changing browsers. If a link says unavailable, check the account, company and browser profile. If saving fails, check browser storage permissions and available space.
 
 ## Definition example
+
+At the top level use `"layout": "application"` (default) or `"layout": "conversation"`. A filtered data page uses an empty block list and a view, for example `{"id":"late","title":"Late","view":{"source":"tasks","title":"Late","due":"overdue","groupBy":"job"},"blocks":[]}`. Use one source per page.
 
 For a built-in page, use an empty block list and a destination, such as `{"id":"work","title":"Work","to":"/jobs","blocks":[]}`. Supported destinations are `/`, `/jobs`, `/contacts`, `/tasks`, `/schedule`, `/procurement`, `/crew`, `/files`, `/money`, `/reports` and `/changes`. The menu skips unavailable destinations. Normal permissions apply on each screen.
 
@@ -57,4 +74,4 @@ Use a unique page ID of up to 60 lowercase letters, digits or hyphens. Keep IDs 
 
 Cards count records and tables list them. Sources are active jobs (`jobs`), unfinished tasks (`tasks`), unfinished tasks due before today (`overdue`) and unfinished tasks due today through the next 13 days (`lookahead`). Links support `/jobs`, `/tasks` and `/schedule`. Pages read current records with the viewer's access. Disabled modules show as unavailable and their blocks stay in the definition.
 
-For a local Chromium check, start `node scripts/native-agent.mjs` and run `node scripts/surface-agent-test.mjs` in another terminal. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`. This uses a scripted offline account and simulated approvals. Live model behavior and macOS are unverified.
+For a local Chromium check, start `node scripts/native-agent.mjs` and run `node scripts/surface-agent-test.mjs` and `node scripts/surface-layouts-test.mjs` in another terminal. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`. This uses a scripted offline account and simulated approvals. Live model behavior and macOS are unverified.

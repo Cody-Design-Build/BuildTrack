@@ -52,10 +52,11 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   return <section ref={review} data-agent-ui aria-label="Review sidebar" className="min-w-0 space-y-3 rounded-lg border bg-background p-4 text-sm break-words">
     <strong>{plan?.title ?? 'Cannot apply sidebar request'}</strong>
     {unavailable ? <p role="alert">{initial.error ?? 'Sidebar storage changed. Decline and ask Agent to refresh.'}</p> : <>
-      <p className="text-muted-foreground">{plan.saveId ? 'Saves a private view in this browser’s switcher.' :
+      <p className="text-muted-foreground">{plan.saveId ? 'Saves a private surface in this browser’s switcher.' :
         'Only the information below is shared. Live records stay in BuildTrack.'}</p>
       {plan.saveId && plan.preview ? <div className="max-h-80 space-y-4 overflow-auto rounded-lg bg-muted/40 p-3">
         <strong>{plan.preview.name}</strong>
+        <p>{plan.preview.layout === 'conversation' ? 'Conversation-first · Shared sessions and right-panel tabs' : 'Application-first · Sidebar pages and Agent panel'}</p>
         <details><summary className="cursor-pointer">Page definitions</summary>
           <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(plan.preview, null, 2)}</pre>
         </details>

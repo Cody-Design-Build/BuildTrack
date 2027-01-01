@@ -7,7 +7,7 @@ try {
   page.setDefaultTimeout(8000);
   const sidebar = page.locator('#main-sidebar');
   const switcher = sidebar.getByLabel('Switch apps');
-  for (const [path, name] of [['/agent', 'Agent'], ['/base/jobs', 'Base'], ['/', 'Surface']]) {
+  for (const [path, name] of [['/agent', 'Agent'], ['/base/jobs', 'Base'], ['/', 'BuildTrack']]) {
     await page.goto('http://127.0.0.1:5197' + path);
     if (name === 'Agent') await page.getByText('Open field').click();
     await sidebar.getByLabel(/Profile for/).click();

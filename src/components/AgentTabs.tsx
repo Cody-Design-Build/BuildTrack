@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import {
   Bookmark,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useVisibleSidebarItems } from './useSidebarNav';
 import { agentViewSchema, type AgentView } from '../agent-view';
+import type { Library, SurfacePage } from '../surface';
 import { useSurfaces } from '../useSurfaces';
 import { usePlugins } from '../plugins/registry';
 import { AgentDataView } from './AgentDataView';
@@ -62,11 +63,27 @@ function useLocal<T>(key: string, schema: z.ZodType<T>, fallback: T) {
   return { value: current.value, failed: current.failed, store };
 }
 
-export function useAgentTabs(owner: string, conversation: string | null) {
-  const key = (id: string | null) => owner && 'bt-agent-tabs.v1:' + JSON.stringify([owner, id]);
+function pageContent(library: string, page: SurfacePage): Content {
+  if (page.view) return { kind: 'data', view: { ...page.view, title: page.title } };
+  const parsed = agentViewSchema.safeParse({ source: page.to?.slice(1), title: page.title });
+  if (parsed.success) return { kind: 'data', view: parsed.data };
+  return { kind: 'dashboard', library, page: page.id };
+}
+
+export function useAgentTabs(owner: string, conversation: string | null, surface?: Library[number]) {
+  const key = (id: string | null) =>
+    owner && 'bt-agent-tabs.v1:' + JSON.stringify(surface ? [owner, id, surface.id] : [owner, id]);
   const local = useLocal(key(conversation), session, empty);
+  const defaults = useMemo(() => {
+    if (!surface) return empty;
+    const tabs = surface.versions[0].pages.map((page) => ({
+      id: crypto.randomUUID(),
+      content: pageContent(surface.id, page),
+    }));
+    return { tabs, active: tabs[0].id };
+  }, [surface]);
   const library = useLocal(owner && 'bt-agent-views.v1:' + owner, saved, []);
-  const { tabs, active: savedActive } = local.value;
+  const { tabs, active: savedActive } = local.value === empty ? defaults : local.value;
   const active = tabs.find((t) => t.id === savedActive)?.id ?? tabs[0]?.id ?? '';
   const selected = tabs.find((t) => t.id === active)?.content;
   function focus(id: string) {
@@ -114,6 +131,7 @@ export function useAgentTabs(owner: string, conversation: string | null) {
     close,
     started,
     library,
+    restore: surface ? () => local.store(defaults) : undefined,
     failed: local.failed || library.failed,
   };
 }
@@ -122,13 +140,11 @@ type Workspace = ReturnType<typeof useAgentTabs>;
 function useDashboards() {
   const { items } = useSurfaces();
   return (items ?? []).flatMap((item) =>
-    item.versions[0].pages
-      .filter((page) => !page.to)
-      .map((page) => ({
-        page,
-        library: item.id,
-        name: item.versions[0].name,
-      })),
+    item.versions[0].pages.map((page) => ({
+      page,
+      library: item.id,
+      name: item.versions[0].name,
+    })),
   );
 }
 
@@ -224,6 +240,18 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
         <Sparkles />
         Create a view with Agent
       </button>
+      {workspace.restore && (
+        <button
+          className={button}
+          onClick={() => {
+            workspace.restore?.();
+            done();
+          }}
+        >
+          <PanelsTopLeft />
+          Reset tabs to surface defaults
+        </button>
+      )}
       <button className={button} onClick={() => choose({ kind: 'files' })}>
         <Folder />
         Files
@@ -260,7 +288,7 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
                   key={page.id}
                   aria-label={title}
                   className={button}
-                  onClick={() => choose({ kind: 'dashboard', library: id, page: page.id })}
+                  onClick={() => choose(pageContent(id, page))}
                 >
                   <PanelsTopLeft />
                   {page.title}
@@ -271,7 +299,7 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
           })}
         </section>
       ))}
-      <h3 className={heading}>Surface</h3>
+      <h3 className={heading}>BuildTrack</h3>
       {items.map((item) =>
         destination(item.to, item.to === '/files' ? 'Company files' : item.label, item.icon, item.to),
       )}
@@ -404,6 +432,78 @@ function TaskControls({ workspace, view }: { workspace: Workspace; view: TaskVie
   );
 }
 
+function AddToSurface({ view }: { view: AgentView }) {
+  const { items, save } = useSurfaces();
+  const [message, setMessage] = useState('');
+  if (!items) return null;
+  return (
+    <Popover onOpenChange={() => setMessage('')}>
+      <PopoverTrigger
+        aria-label="Add to surface"
+        title="Add to surface"
+        className="shrink-0 rounded p-1 hover:bg-muted"
+      >
+        <PanelsTopLeft className="size-4" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="space-y-3">
+        <form
+          className="grid gap-3 text-sm"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            const title = String(form.get('title')).trim();
+            if (!title) return setMessage('Enter a page name.');
+            const id = String(form.get('surface'));
+            const current = items.find((item) => item.id === id)?.versions[0];
+            if (id && !current) return setMessage('Surface unavailable.');
+            const page = { id: crypto.randomUUID(), title, view: { ...view, title }, blocks: [] };
+            const target = current ?? { name: title, pages: [] };
+            try {
+              save(id || crypto.randomUUID(), { ...target, pages: [...target.pages, page] });
+              setMessage('Saved to ' + target.name + '.');
+            } catch (error) {
+              setMessage(error instanceof Error ? error.message : 'Could not save the view.');
+            }
+          }}
+        >
+          <label>
+            Page name
+            <input
+              name="title"
+              required
+              maxLength={80}
+              defaultValue={view.title}
+              className="mt-1 w-full rounded border bg-background p-2"
+            />
+          </label>
+          <label>
+            Destination
+            <select name="surface" className="mt-1 w-full rounded border bg-background p-2">
+              <option value="">New application surface</option>
+              {items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.versions[0].name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="rounded bg-primary px-3 py-2 text-primary-foreground"
+            disabled={message.startsWith('Saved to ')}
+          >
+            Save page
+          </button>
+        </form>
+        {message && (
+          <p role="status" className="text-sm">
+            {message}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function AgentTabBody({ workspace }: { workspace: Workspace }) {
   const dashboards = useDashboards();
   const Page = usePlugins().find((p) => p.surfacePage)?.surfacePage;
@@ -425,20 +525,23 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
           view={selected.view}
           controls={selected.view.source === 'tasks' && <TaskControls workspace={workspace} view={selected.view} />}
           action={
-            selected.view.source !== 'tasks' &&
-            custom &&
-            !bookmarked && (
-              <button
-                className="rounded p-1 hover:bg-muted"
-                title="Bookmark view"
-                aria-label="Bookmark view"
-                onClick={() => library.store([...library.value, selected.view])}
-              >
-                <Bookmark className="size-4" />
-              </button>
-            )
+            <>
+              <AddToSurface view={selected.view} />
+              {selected.view.source !== 'tasks' && custom && !bookmarked && (
+                <button
+                  className="rounded p-1 hover:bg-muted"
+                  title="Bookmark view"
+                  aria-label="Bookmark view"
+                  onClick={() => library.store([...library.value, selected.view])}
+                >
+                  <Bookmark className="size-4" />
+                </button>
+              )}
+            </>
           }
         />
+      ) : dashboard && dashboard.page.to ? (
+        <NativeDestination page={dashboard.page} />
       ) : dashboard && Page ? (
         <div
           onClickCapture={(event) => {
@@ -455,5 +558,15 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
         <p>This dashboard is unavailable.</p>
       )}
     </TabsContent>
+  );
+}
+
+function NativeDestination({ page }: { page: SurfacePage }) {
+  const available = useVisibleSidebarItems();
+  if (!available.some((item) => item.to === page.to)) return <p>Page unavailable</p>;
+  return (
+    <a className="inline-flex items-center gap-2 p-4 underline" href={page.to} target="_blank" rel="noopener">
+      Open {page.title} <ArrowUpRight className="size-4" />
+    </a>
   );
 }

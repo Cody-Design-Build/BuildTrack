@@ -110,7 +110,7 @@ try {
     assert.equal(await box.inputValue(),text+'\n');
     await box.press('Enter');
     assert.equal(await page.getByText('Sending…', {exact:true}).count(), 1);
-    await switchTo('Surface');
+    await switchTo('BuildTrack');
     release();
     await switchTo('Agent');
     await page.getByText('Offline preview — I received').first().waitFor();
@@ -123,7 +123,7 @@ try {
     await page.getByLabel('Rename current session').waitFor();
     await page.getByLabel('Expand sidebar').click();
     await box.fill('Private draft');
-    await switchTo('Surface');
+    await switchTo('BuildTrack');
     await switchTo('Agent');
     assert.equal(await box.inputValue(),'Private draft');
     await openSettings();
@@ -180,7 +180,7 @@ try {
     await openSettings();
     await page.getByRole('spinbutton').fill('2');
     await closeSettings();
-    await switchTo('Surface');
+    await switchTo('BuildTrack');
     await switchTo('Agent');
     await openSettings();
     assert.equal(await page.getByRole('spinbutton').inputValue(),'2');

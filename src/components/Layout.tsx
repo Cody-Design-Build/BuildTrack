@@ -45,9 +45,11 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const { items, enabled } = useSurfaces();
   const availableItems = useAvailableSidebarItems();
   const draftView = useNewViewDraft();
-  const personal = !inAgent && !inBase && entry;
+  const conversation = inAgent && entry?.versions[0].layout === 'conversation';
+  const personal = (!inAgent || conversation) && !inBase ? entry : undefined;
+  const editPage = page ?? personal?.versions[0].pages[0].id;
   const creating = useLocation().pathname === '/surface/new';
-  const view = inAgent ? 'Agent' : inBase ? 'Base' : creating ? 'New view' : entry?.versions[0].name ?? 'Surface';
+  const view = personal?.versions[0].name ?? (inAgent ? 'Agent' : inBase ? 'Base' : creating ? 'New surface' : 'BuildTrack');
   const brand = <WorkspaceBrand brand={db.workspaceBrand} compact={collapsed} view={view} />;
   const style = 'flex min-w-0 items-center gap-2 rounded-md text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring';
   return (
@@ -58,10 +60,10 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="max-h-[75vh] w-56 overflow-y-auto">
         <DropdownMenuItem asChild>
-          <Link to="/" state={{ surfaceId: null }} aria-current={!entry && !creating && !inBase && !inAgent}><Layers /> Surface {!entry && !creating && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
+          <Link to="/" state={{ surfaceId: null }} aria-current={!entry && !creating && !inBase && !inAgent}><Layers /> BuildTrack {!entry && !creating && !inBase && !inAgent && <Check className="ml-auto" />}</Link>
         </DropdownMenuItem>
         {available && <DropdownMenuItem asChild>
-          {nativeAgent ? <Link to="/agent" aria-current={inAgent}><Bot /> Agent {inAgent && <Check className="ml-auto" />}</Link> : <a href="/?workspace=1"><Bot /> Agent</a>}
+          {nativeAgent ? <Link to="/agent" state={{ surfaceId: null }} aria-current={inAgent && !conversation}><Bot /> Agent {inAgent && !conversation && <Check className="ml-auto" />}</Link> : <a href="/?workspace=1"><Bot /> Agent</a>}
         </DropdownMenuItem>}
         {pilot ? (
           <DropdownMenuItem asChild>
@@ -73,17 +75,19 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
         {enabled && <>
           {items?.map(({ id, versions: [current] }) => (
             <DropdownMenuItem asChild key={id}>
-              <Link to={`/surface/${id}/${(viewLinks(current, availableItems)[0]?.page ?? current.pages[0]).id}`}>
-                <Layers /><span className="truncate">{current.name}</span>
+              <Link to={current.layout === 'conversation' && nativeAgent && available
+                ? '/agent?surface=' + id
+                : `/surface/${id}/${(viewLinks(current, availableItems)[0]?.page ?? current.pages[0]).id}`}>
+                {current.layout === 'conversation' ? <Bot /> : <Layers />}<span className="truncate">{current.name}</span>
                 {personal && personal.id === id && <Check className="ml-auto" />}
               </Link>
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
           {available && draftView && <DropdownMenuItem onSelect={draftView}><Bot /> Create with Agent</DropdownMenuItem>}
-          <DropdownMenuItem asChild><Link to="/surface/new"><Plus /> New view</Link></DropdownMenuItem>
-          {personal && page && <DropdownMenuItem asChild>
-            <Link to={`/surface/${personal.id}/${page}/edit`}><Pencil /> Edit view</Link>
+          <DropdownMenuItem asChild><Link to="/surface/new"><Plus /> New surface</Link></DropdownMenuItem>
+          {personal && editPage && <DropdownMenuItem asChild>
+            <Link to={`/surface/${personal.id}/${editPage}/edit`}><Pencil /> Edit surface</Link>
           </DropdownMenuItem>}
         </>}
       </DropdownMenuContent>
@@ -326,7 +330,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const agentPage = nativeAgent && loc.pathname === '/agent';
   const topBar = <TopBar available={available} onMenu={() => setDrawer(true)} collapsed={collapsed} onCollapse={() => setCollapsed(false)} />;
-  useEffect(() => setDrawer(false), [loc.pathname, chat?.open]);
+  useEffect(() => setDrawer(false), [loc.key, chat?.open]);
   useEffect(() => {
     try {
       localStorage.setItem('bt-sidebar-collapsed', collapsed ? '1' : '0');

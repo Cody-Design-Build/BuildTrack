@@ -1,3 +1,8 @@
+import { nativeAgent } from '../../components/NativeAgent';
+import { PageEvidence } from '../../components/PageEvidence';
+import { SearchInput } from '../../components/Detail';
+import { AgentDataView } from '../../components/AgentDataView';
+import type { AgentView } from '../../agent-view';
 import { useState } from 'react';
 import { Link, matchPath, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { FileText, Pencil } from 'lucide-react';
@@ -63,6 +68,17 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
   </nav>;
 }
 
+function DataPage({ view, title }: { view: AgentView; title: string }) {
+  const [search, setSearch] = useState(view.search ?? '');
+  const current = { ...view, title, search: search.trim() || undefined };
+  return <>
+    <PageEvidence label={title} scope={current} rows={[]} />
+    <AgentDataView view={current} controls={
+      <SearchInput value={search} onChange={setSearch} placeholder="Search this view" />
+    } />
+  </>;
+}
+
 function Workspace() {
   const { id, page } = useParams();
   const { pathname } = useLocation();
@@ -84,6 +100,10 @@ function Workspace() {
   if (!enabled) return <Navigate replace to="/" />;
   if (!items || (id && !versions)) return <div className="p-6">View unavailable in this browser. <Link className="underline" to="/">Return home</Link></div>;
   if (id && !selected) return <Navigate replace to={`/surface/${id}/${current.pages[0].id}`} />;
+  if (!editing && current.layout === 'conversation') {
+    if (nativeAgent) return <Navigate replace to={'/agent?surface=' + id} />;
+    return <p className="p-6">This surface requires Agent. <Link className="underline" to={pathname + '/edit'}>Edit surface</Link></p>;
+  }
   if (!editing && selected?.to && available.some(item => item.to === selected.to))
     return <Navigate replace to={selected.to} state={{ surfaceId: id }} />;
   return <div className="page scroll">
@@ -93,15 +113,17 @@ function Workspace() {
             try { apply(versions[1]); } catch { setError('Could not restore. Reload and try again.'); }
           }}>Restore previous</button>}
           {editing ? <Link className={item} to={id ? `/surface/${id}/${page}` : '/'}>Cancel</Link>
-            : <Link className={item} to={pathname + '/edit'}><Pencil size={14}/> Edit view</Link>}
+            : <Link className={item} to={pathname + '/edit'}><Pencil size={14}/> Edit surface</Link>}
       </div>
       {error && <p role="alert">{error}</p>}
       {editing ? <>
-        <h1 className="text-2xl font-semibold">{id ? 'Edit view' : 'New view'}</h1>
+        <h1 className="text-2xl font-semibold">{id ? 'Edit surface' : 'New surface'}</h1>
         <SurfaceEditor key={JSON.stringify([key, id, versions?.[0]])} value={current} onSave={apply}/>
       </> : selected?.to
         ? <p className="text-muted-foreground">{selected.title} · Page unavailable</p>
-        : selected && <Page page={selected}/>}
+        : selected?.view
+          ? <DataPage key={JSON.stringify([id, page, selected.view])} title={selected.title} view={selected.view} />
+          : selected && <Page page={selected}/>}
     </div>
   </div>;
 }

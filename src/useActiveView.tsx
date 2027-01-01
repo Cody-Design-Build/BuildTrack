@@ -39,14 +39,21 @@ export function ActiveViewProvider({ children }: { children: ReactNode }) {
   } else if (location.state?.surfaceId !== undefined) {
     id = location.state.surfaceId;
   }
-  const entry = items?.find(item => item.id === id);
+  const agent = location.pathname === '/agent';
+  const surface = agent && new URLSearchParams(location.search).get('surface');
+  if (surface) id = surface;
+  const candidate = items?.find(item => item.id === id);
+  const conversation = candidate?.versions[0].layout === 'conversation';
+  // Conversation surfaces are entered explicitly. Never carry a session rail into a normal job link.
+  const keepSidebar = location.pathname === '/settings' && app === 'agent';
+  const entry = route || keepSidebar || (!!surface === conversation) ? candidate : undefined;
   const pages = entry?.versions[0].pages;
   const selected = pages?.find(p => p.to === location.pathname) ?? pages?.find(p => p.id === page) ?? pages?.[0];
-  const value = { app, entry, page: selected?.id };
+  const value = { app, entry, page: app === 'agent' && conversation ? undefined : selected?.id };
   useLayoutEffect(() => {
     last.current = value;
     try {
-      if (app || entry) sessionStorage.setItem(historyKey, [entry?.id, selected?.id, app].join('/'));
+      if (app || entry) sessionStorage.setItem(historyKey, [entry?.id, value.page, app].join('/'));
       else sessionStorage.removeItem(historyKey);
     } catch { /* In-memory navigation still works without session storage. */ }
   });
