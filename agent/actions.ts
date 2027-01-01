@@ -44,6 +44,7 @@ export function approvals(db?: DatabaseSync, company = "") {
       user: string;
       binding: string;
       proposal: Proposal;
+      surfaceClaim?: string;
       extend: () => void;
       finish: (reply: unknown) => void;
     }
@@ -139,16 +140,28 @@ export function approvals(db?: DatabaseSync, company = "") {
         }
         function finish(reply: unknown) {
           clearTimeout(timer);
+          const claimed = pending.get(id)?.surfaceClaim;
           pending.delete(id);
-          resolve(reply);
+          if (claimed && (reply === reviewExpired || reply === false)) {
+            resolve({ unconfirmed: true, next: "The browser did not confirm the save. Check the switcher before retrying." });
+          } else resolve(reply);
         }
         pending.set(id, { user, binding, proposal, extend, finish });
       });
     },
-    answer(user: string, id: string, reply: unknown, scope?: unknown) {
+    // Reserve the review before writing browser storage. Never expose the token in list().
+    claimSurface(user: string, id: string) {
+      const item = pending.get(id);
+      if (!item || item.user !== user || item.surfaceClaim || item.proposal.expires <= Date.now() ||
+          item.proposal.source !== "page" || item.proposal.tool !== "sidebar_create") return;
+      item.surfaceClaim = randomUUID();
+      return item.surfaceClaim;
+    },
+    answer(user: string, id: string, reply: unknown, scope?: unknown, surfaceClaim?: unknown) {
       const item = pending.get(id);
       if (!item || item.user !== user || item.proposal.expires <= Date.now())
         return false;
+      if (item.surfaceClaim !== surfaceClaim) return false;
       if (scope !== undefined) {
         const p = item.proposal;
         if (

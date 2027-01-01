@@ -4,3 +4,4 @@ export { createRoot } from 'react-dom/client';
 export { MemoryRouter, useLocation } from 'react-router-dom';
 export { ActionReview } from '../src/components/ActionReview';
 export { StoreProvider } from '../src/store';
+export { ActiveViewProvider } from '../src/useActiveView';

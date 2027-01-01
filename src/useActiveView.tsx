@@ -7,6 +7,21 @@ type Selection = { app?: 'agent' | 'base'; entry?: Library[number]; page?: strin
 const ActiveView = createContext<Selection>({});
 export const useActiveView = () => useContext(ActiveView);
 
+// The originating chat may unmount on navigation. Resolve only after the new layout commits.
+const openings = new Map<string, () => void>();
+export function confirmSurfaceOpen(id: string, navigate: () => void) {
+  return new Promise<boolean>(resolve => {
+    function finish(opened: boolean) {
+      clearTimeout(timer);
+      openings.delete(id);
+      resolve(opened);
+    }
+    const timer = setTimeout(() => finish(false), 3000);
+    openings.set(id, () => finish(true));
+    try { navigate(); } catch { finish(false); }
+  });
+}
+
 // Keep the originating view through native links without changing public job URLs.
 // Back/forward restores the selection belonging to that history entry.
 export function ActiveViewProvider({ children }: { children: ReactNode }) {
@@ -52,6 +67,8 @@ export function ActiveViewProvider({ children }: { children: ReactNode }) {
   const value = { app, entry, page: app === 'agent' && conversation ? undefined : selected?.id };
   useLayoutEffect(() => {
     last.current = value;
+    if (entry && (conversation ? agent : !selected?.to || selected.to === location.pathname))
+      openings.get(entry.id)?.();
     try {
       if (app || entry) sessionStorage.setItem(historyKey, [entry?.id, value.page, app].join('/'));
       else sessionStorage.removeItem(historyKey);

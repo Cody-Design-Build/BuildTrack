@@ -27,8 +27,12 @@ export function useSurfaces() {
   }, [raw]);
   function save(id: string, value: Surface) {
     if (!surfaceEnabled(account) || !items || localStorage.getItem(key) !== raw) throw new Error('Sidebar storage changed. Reopen the editor.');
-    localStorage.setItem(key, JSON.stringify(revise(items, id, value)));
+    const next = revise(items, id, value);
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(key, serialized);
+    if (localStorage.getItem(key) !== serialized) throw Error('Could not verify the saved surface.');
     window.dispatchEvent(new Event('surface-change'));
+    return next.find(item => item.id === id)?.revision;
   }
   return { items, save, key, enabled };
 }

@@ -524,6 +524,12 @@ const server = createServer(async (req, res) => {
         (await cloud.verify(token))?.id !== user.id
       )
         return fail(409, "This review expired.");
+      if (data.claimSurface === true) {
+        const claim = reviews.claimSurface(user.id, data.id);
+        if (!claim) return fail(409, "This surface review expired or was already claimed.");
+        res.end(JSON.stringify({ claim }));
+        return;
+      }
       if (data.opened === true) {
         const expires = reviews.open(user.id, data.id);
         if (!expires) return fail(409, "This review expired.");
@@ -531,7 +537,7 @@ const server = createServer(async (req, res) => {
         return;
       }
       if (data.forget === true) reviews.forget(user.id);
-      else if (!reviews.answer(user.id, data.id, data.reply, data.scope))
+      else if (!reviews.answer(user.id, data.id, data.reply, data.scope, data.surfaceClaim))
         return fail(409, "This review expired.");
       res.end("{}");
       return;

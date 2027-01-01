@@ -413,6 +413,15 @@ test("personal sidebar tools always ask once and respect read-only mode", async 
     assert.ok(reviews.answer("alice", action.id, result));
     assert.deepEqual(JSON.parse(await pending), result);
   }
+  const preset = run("sidebar_create", JSON.stringify({ preset: "project-manager", name: "PM" }), "automatic");
+  await Promise.resolve();
+  const [review] = reviews.list("alice");
+  const claim = reviews.claimSurface("alice", review.id);
+  assert.ok(claim);
+  const receipt = { approved: true, id, revision, saved: true, opened: true };
+  assert.ok(reviews.answer("alice", review.id, receipt, undefined, claim));
+  assert.deepEqual(JSON.parse(await preset), receipt);
+  assert.deepEqual(reviews.list("alice"), []);
   await assert.rejects(run("sidebar_delete", "{}", "automatic"));
   await assert.rejects(run("sidebar_create", " ".repeat(8192) + "{}", "automatic"));
 });
@@ -779,4 +788,35 @@ test("Gusto is isolated and requires a fresh account-bound approval even in Auto
   revokeOnApproval = true;
   await assert.rejects(run(), /revoked/);
   assert.equal(dispatched, 3);
+});
+
+test("only the browser claiming an active surface creation can finish its receipt", async () => {
+  const reviews = approvals();
+  const pending = reviews.ask("alice", "chat", "page", "sidebar_create", {});
+  const [{ id }] = reviews.list("alice");
+  assert.equal(reviews.claimSurface("bob", id), undefined);
+  const claim = reviews.claimSurface("alice", id);
+  assert.ok(claim);
+  assert.equal(reviews.claimSurface("alice", id), undefined);
+  assert.equal(reviews.answer("alice", id, false), false);
+  assert.equal(reviews.answer("alice", id, true, undefined, "wrong"), false);
+  const receipt = { saved: true, opened: true };
+  assert.ok(reviews.answer("alice", id, receipt, undefined, claim));
+  assert.deepEqual(await pending, receipt);
+  assert.equal(reviews.claimSurface("alice", id), undefined);
+  const read = reviews.ask("alice", "chat", "page", "sidebar_list", {});
+  const [other] = reviews.list("alice");
+  assert.equal(reviews.claimSurface("alice", other.id), undefined);
+  reviews.cancel("alice");
+  await read;
+});
+
+test("lost surface receipt leaves the save unconfirmed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reviews = approvals();
+  const result = reviews.ask("alice", "chat", "page", "sidebar_create", {});
+  const [action] = reviews.list("alice");
+  assert.ok(reviews.claimSurface("alice", action.id));
+  t.mock.timers.tick(90_000);
+  assert.deepEqual(await result, { unconfirmed: true, next: "The browser did not confirm the save. Check the switcher before retrying." });
 });

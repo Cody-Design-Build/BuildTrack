@@ -5,6 +5,7 @@ import { useAvailableSidebarItems } from './useSidebarNav';
 import { PageChat } from './PageEvidence';
 import { usePlugins } from '../plugins/registry';
 import { sidebarProposal } from '../sidebarProposal';
+import { confirmSurfaceOpen } from '../useActiveView';
 import { useSurfaces } from '../useSurfaces';
 import type { ToolRequest } from '../nativeWorkspace';
 import type { Action } from './ActionReview';
@@ -55,10 +56,28 @@ export function SidebarReview({ action, request }: { action: Action; request: To
         setWarning('The page changed or has unsaved work. Choose Save only to stay here.');
         return;
       }
-      await request('api/action', { id: action.id, reply: approve ? plan?.reply : false });
-      if (approve && plan?.saveId && plan.preview) {
-        save(plan.saveId, plan.preview);
-        if (open && landing && canLeave()) navigate(`/surface/${plan.saveId}/${landing.id}`);
+      if (creating && approve && plan?.saveId && plan.preview) {
+        const id = plan.saveId;
+        const { claim } = await request<{ claim?: string }>('api/action', { id: action.id, claimSurface: true });
+        if (!claim) throw Error('Review unavailable.');
+        let revision: string | undefined;
+        try {
+          if (review.current?.isConnected && Date.now() < action.expires) revision = save(id, plan.preview);
+        } catch { /* Report an unconfirmed save to Agent. Never repeat the write. */ }
+        const opened = !!revision && open && !!landing && canLeave() &&
+          await confirmSurfaceOpen(id, () => navigate(`/surface/${id}/${landing.id}`));
+        await request('api/action', {
+          id: action.id, surfaceClaim: claim,
+          reply: { approved: true, id, revision, saved: !!revision, opened, requestedOpen: open },
+        });
+        if (!revision) throw Error('Save unconfirmed.');
+        if (open && !opened) {
+          setStatus('Saved. Open the surface from the switcher.');
+          return;
+        }
+      } else {
+        await request('api/action', { id: action.id, reply: approve ? plan?.reply : false });
+        if (approve && plan?.saveId && plan.preview) save(plan.saveId, plan.preview);
       }
       setStatus(approve ? 'Approved' : 'Declined');
     } catch {

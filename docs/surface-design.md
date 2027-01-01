@@ -57,10 +57,11 @@ A job selection narrows all widgets through job IDs and direct contact links. A 
 ## From a conversation to a workspace
 
 1. Ask for the surface name, layout, ordered pages and what each should display. For a temporary result, request a tab instead. The switcher's **Create with Agent** action prepares an editable message.
-2. Agent proposes one complete definition through `sidebar_create`. The browser validates the structure and renders a review. Definitions are data. They cannot install scripts, invent SQL, register new tools or expand permissions.
+2. Agent calls `sidebar_create` directly without reading the library. It supplies a complete definition or a [Project Manager preset](../src/projectManagerSurface.ts) and name. The browser expands the preset locally. Both paths produce the same kind of review. The browser validates the structure and renders a review. Definitions are data. They cannot install scripts, invent SQL, register new tools or expand permissions.
 3. Inspect the page names and preview each page. **Decline** discards the proposal. **Save only** keeps the current screen. **Approve and open** saves and navigates to the first available destination. The preview selection does not reorder the menu. Finish unsaved work before navigating.
-4. For revisions, Agent requests the current definition and revision with one-time review. Preserve unrelated pages. Stale proposals must be refreshed. The browser keeps up to ten versions per surface. Approval alone does not establish that storage succeeded. Verify the resulting ID and revision before reporting a save.
-5. Read-only mode prevents writes. Automatic mode still requires review for sidebar actions. A layout approval never authorizes a business operation. Use the same module permissions, validation, confirmation and history paths for changes from a native editor or Agent.
+4. For creation, the browser claims the pending review for the signed-in member before writing. A second browser cannot claim the same action. The browser reads back the saved definition, waits for the active layout when opening, and returns the ID, revision and separate save and navigation results through the original action. If the receipt is lost the result is uncertain. Check the switcher before trying again. No model round trip is needed to verify the save.
+5. For revisions, Agent requests the current definition and revision with one-time review. Preserve unrelated pages. Stale proposals must be refreshed. The browser keeps up to ten versions per surface. Approval alone does not establish that storage succeeded. Verify the resulting ID and revision before reporting a save.
+6. Read-only mode prevents writes. Automatic mode still requires review for sidebar actions. A layout approval never authorizes a business operation. Use the same module permissions, validation, confirmation and history paths for changes from a native editor or Agent.
 
 ## Persistence and limits
 
