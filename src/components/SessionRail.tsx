@@ -20,6 +20,8 @@ export function elapsed(start: number) {
   return seconds < 60 ? seconds+'s' : Math.floor(seconds/60)+'m '+seconds%60+'s';
 }
 
+const clientId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 function recent(updated: number) {
   const minutes = Math.floor((Date.now() - updated) / 60000);
   if (minutes < 1) return 'Now';
@@ -99,7 +101,9 @@ export function SessionRail({openSettings,jobs, linkedNames, sessions, selected,
                 <Icon className={'size-3.5 shrink-0 '+(s.running && Icon===CircleDashed?'animate-spin text-primary':s.unread?'text-primary':'text-muted-foreground')}/>
                 {!collapsed && <>
                   <span className="min-w-0 flex-1">
-                    {!compact && s.external && <span className="block truncate text-xs text-muted-foreground">MCP · {s.external}</span>}
+                    {!compact && s.external && <span title={s.external} className="block truncate text-xs text-muted-foreground">
+                      {clientId.test(s.external) ? 'MCP' : 'MCP · '+s.external}
+                    </span>}
                     <span className={'block truncate text-[13px] '+(s.unread?'font-semibold':'')}>{s.title}</span>
                     {!compact && detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
                   </span>

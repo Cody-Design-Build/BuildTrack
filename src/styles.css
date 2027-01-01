@@ -218,6 +218,10 @@ svg {
 
 .toolbar.task-toolbar { flex-wrap: wrap; }
 .task-toolbar .search-box { min-width: 160px; }
+.task-toolbar {
+  padding-top: 12px;
+  gap: 12px;
+}
 
 .sched-toolbar {
   flex-wrap: wrap;
