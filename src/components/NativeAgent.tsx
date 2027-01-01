@@ -780,7 +780,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       <OpenAgentTab workspace={tabs} ask={askForView}/>
       <button className="ml-auto hidden rounded-md p-2 hover:bg-muted lg:block" aria-label={wide?'Restore split':'Expand views'}
         title={wide?'Restore split':'Expand views'} onClick={()=>setExpanded(!expanded)}>{wide?<Minimize2 className="size-4"/>:<Maximize2 className="size-4"/>}</button>
-      <button className="rounded-md bg-muted p-2" aria-label="Hide views" title="Hide views" onClick={()=>{setExpanded(false);w.showViews(false);}}><PanelRight className="size-[18px]"/></button>
+      <button className="max-lg:ml-auto rounded-md bg-muted p-2" aria-label="Hide views" title="Hide views" onClick={()=>{setExpanded(false);w.showViews(false);}}><PanelRight className="size-[18px]"/></button>
     </div>
     {tabs.failed && <p role="alert">Browser storage unavailable. Changes may not persist.</p>}
     <div className="flex min-h-0 flex-1 overflow-auto">
