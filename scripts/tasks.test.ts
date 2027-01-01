@@ -584,7 +584,7 @@ const seedDb = () => seed() as TasksDb;
   const undatedProj = buildProject({ name: 'Undated Idea', jobId: 'j6', status: 'Planned' });
   d = putProject(putProject(putProject(d, finishOnlyProj), startOnlyProj), undatedProj);
 
-  const privDatedTask = buildTask({ name: 'Private Bonus Deadline', jobId: 'j6', due: '2026-12-11', privateFor: 'u1', done: false });
+  const privDatedTask = buildTask({ name: 'Private Bonus Deadline', type: 'Reminder', jobId: 'j6', due: '2026-12-11', privateFor: 'u1', done: false });
   const doneTask = buildTask({ name: 'Permit Approved', jobId: 'j6', due: '2026-12-01', assignees: ['u1', 'u2'], done: true });
   const standaloneDatedTask = buildTask({ name: 'Renew Contractor License', jobId: '', due: '2026-12-19', assignees: ['u1'], done: false });
   d = putTask(putTask(putTask(d, privDatedTask), doneTask), standaloneDatedTask);
@@ -594,7 +594,7 @@ const seedDb = () => seed() as TasksDb;
   const privRef = tRefs.find((r) => r.id === privDatedTask.id);
   const doneRef = tRefs.find((r) => r.id === doneTask.id);
   check('taskRefs exposes due, done, assignees, privateFor, and /tasks?id= href',
-    privRef?.due === '2026-12-11' &&
+    privRef?.type === 'Reminder' && privRef.due === '2026-12-11' &&
     privRef?.privateFor === 'u1' &&
     privRef?.jobId === 'j6' &&
     privRef?.href === `/tasks?id=${encodeURIComponent(privDatedTask.id)}` &&

@@ -149,6 +149,8 @@ To try it with sample data, open **Estimating → Proposals** and select a propo
 
 Open **Tasks → + Task** or select a task name in Tasks, a project or a job. Put the short action in **What needs doing?** and use **Description** for optional steps, links and acceptance criteria. Save, then reopen the task to read or edit the full text. Clear the field and save to remove it.
 
+**Tasks** opens in **My Incomplete Tasks**. This includes shared assignments. Choose **All Tasks** and search by assignee name or type to find other visible work. On phones the job, type, assignees and due date appear above the task. Personal dashboard task tables also show the type and assignees. **Unassigned** means nobody is assigned. If your list looks empty, check the scope, search and the email on your team member record.
+
 In **Tasks**, choose **Org tasks** from **All scopes** to see tasks without a job. They show **Org** in the Job column or above the task name on phones. A project without a job also falls under Org. Search for its name to narrow the list to that project. Choose **Job tasks** for job-linked work. The scope filter respects the current view and privacy settings, so choose **All Tasks** to include completed work and tasks assigned to others that you can see.
 
 The task list previews the first two lines and searches the full description. Spreadsheet exports include the description. Anyone who can see the task can read its details, including when you change a private task to shared. Existing tasks start with a blank description. No extra setup is required when Tasks is enabled.

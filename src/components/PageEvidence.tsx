@@ -5,7 +5,7 @@ export type Evidence = { jobName?: string; label: string; scope: string; rows: s
 export type ViewSearch = {
   value: string;
   apply: (value: string) => void;
-  taskStatus?: (status: 'open' | 'done' | 'all') => void;
+  taskStatus?: (status: 'mine' | 'open' | 'done' | 'all') => void;
 };
 export const PageChat = createContext<{
   searches: Set<ViewSearch>;

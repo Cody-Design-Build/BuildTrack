@@ -240,6 +240,7 @@ export interface ProjectRef {
  * can display task deadlines without importing the Tasks plugin's files.
  */
 export interface TaskRef {
+  type?: string;
   id: string;
   name: string;
   jobId?: string;

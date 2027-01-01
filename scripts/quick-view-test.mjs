@@ -20,6 +20,9 @@ try {
   await button('Open field').click();
   await button('Open views').click();
   await button('Tasks').click();
+  await command('show my tasks');
+  await page.getByRole('heading', { name: 'Assigned to me' }).waitFor();
+  await page.getByText(/Site Visit · Dana Cole, Jordan Ellis/).first().waitFor();
   await command('Show overdue tasks');
   await page.getByRole('heading', { name: 'Overdue tasks' }).waitFor();
   await command('group by job');
@@ -36,6 +39,11 @@ try {
   if (await button('Open field').isVisible()) await button('Open field').click();
   await command('show completed tasks');
   await button('Completed Tasks').waitFor();
+  await command('show my tasks');
+  await button('My Incomplete Tasks').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.task-meta').filter({ hasText: 'Site Visit · Dana Cole, Jordan Ellis' }).first().waitFor();
+  await page.setViewportSize({ width: 1500, height: 900 });
   await command('show all tasks');
   await button('All Tasks').waitFor();
   await page.goto(origin + '/jobs');

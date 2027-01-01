@@ -21,6 +21,7 @@ assert.deepEqual(rows.tasks?.map(r => r.name), ['late', 'today', 'last', 'later'
 assert.deepEqual(rows.overdue?.map(r => r.name), ['late']);
 assert.deepEqual(rows.lookahead?.map(r => r.name), ['today', 'last']);
 assert.equal(rows.tasks?.[0].detail, 'Example');
+assert.equal(rows.tasks?.[0].meta, 'No type · Unassigned');
 const unavailable = surfaceRows(undefined, tasks, undefined, '2026-12-30');
 assert.equal(unavailable.jobs, undefined);
 assert.equal(unavailable.tasks?.[0].detail, '');
