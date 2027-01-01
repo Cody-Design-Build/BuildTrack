@@ -13,8 +13,10 @@ OPTIONS = ("-c", 'mcp_servers.gusto.url="https://mcp.api.gusto.com"')
 TOKEN = "get_token_info"
 
 
-def verify(info, expected, *, owner=False, schedules_only=False):
+def verify(info, expected, *, owner=False, schedules_only=False, stage=lambda _: None):
+    stage("resources")
     (company,) = info["accessible_resources"]
+    stage("scopes")
     scopes = set(info["scope"].split())
     required = {"companies:read", "pay_schedules:read"}
     if schedules_only:
@@ -22,13 +24,19 @@ def verify(info, expected, *, owner=False, schedules_only=False):
             raise PermissionError
     else:
         required.add("payrolls:read")
+    if not required <= scopes:
+        raise PermissionError
+    stage("admin")
     if not (
         info["resource_owner"]["type"] == "CompanyAdmin"
         and info["resource_owner"]["uuid"] == expected["owner"]
-        and info["resource"]["type"] == company["resource_type"] == "Company"
+    ):
+        raise PermissionError
+    stage("company")
+    if not (
+        info["resource"]["type"] == company["resource_type"] == "Company"
         and company["uuid"] == info["resource"]["uuid"] == expected["company"]
         and ("name" not in expected or company["name"] == expected["name"])
-        and required <= scopes
         and (owner or all(s.endswith(":read") or s == "public" for s in scopes))
     ):
         raise PermissionError

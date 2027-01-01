@@ -2,11 +2,13 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -352,13 +354,16 @@ async def session(key, access, cfg, uid=None):
     ):
         await client.initialize()
         if key == "gusto":
+            _gusto_stage.set("token_info")
             result = await client.call_tool(gusto.TOKEN, {})
             if result.isError:
                 raise PermissionError
+            _gusto_stage.set("token_format")
             gusto.verify(
                 json.loads(result.content[0].text),
                 dict(owner=cfg[key]["admins"][uid], company=cfg["companies"][key]),
                 schedules_only=True,
+                stage=_gusto_stage.set,
             )
             yield client
             return
@@ -379,7 +384,27 @@ async def workspace_profile(http):
     return user["sub"], user["email"]
 
 
+_gusto_stage = ContextVar("gusto_stage", default="state")
+
+
 async def finish(cfg, uid, allowed, body):
+    if body.get("provider") != "gusto":
+        return await _finish(cfg, uid, allowed, body)
+    marker = _gusto_stage.set("state")
+    try:
+        await _finish(cfg, uid, allowed, body)
+    except Exception as error:
+        # OAuth errors can contain credentials, URLs and account details.
+        status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else "-"
+        logging.getLogger(__name__).warning(
+            "gusto_connect stage=%s status=%s", _gusto_stage.get(), status
+        )
+        raise
+    finally:
+        _gusto_stage.reset(marker)
+
+
+async def _finish(cfg, uid, allowed, body):
     for key in allowed:
         file = path(cfg, uid, key)
         pending = file.with_suffix(".pending")
@@ -393,6 +418,8 @@ async def finish(cfg, uid, allowed, body):
         pending.unlink()
         if time.time() > item["expires"]:
             raise PermissionError
+        if key == "gusto":
+            _gusto_stage.set("exchange")
         tokens = await exchange(
             key,
             dict(
@@ -421,8 +448,12 @@ async def finish(cfg, uid, allowed, body):
             if not tokens["refresh"]:
                 raise PermissionError
         else:
+            if key == "gusto":
+                _gusto_stage.set("mcp_init")
             async with session(key, tokens["access"], cfg, uid):
                 pass
+        if key == "gusto":
+            _gusto_stage.set("save")
         tokens["connection_id"] = secrets.token_hex(16)
         save(file, tokens)
         return
@@ -633,6 +664,8 @@ async def handle(req, cfg):
             "dropbox": "https://www.dropbox.com",
             "gusto": "https://mcp.api.gusto.com",
         }[provider]
+        if provider == "gusto" and (q.get("iss", issuer) != issuer or not q.get("code") or not q.get("state")):
+            logging.getLogger(__name__).warning("gusto_connect stage=callback")
         if q.get("iss", issuer) != issuer:
             raise PermissionError
         fragment = urlencode(

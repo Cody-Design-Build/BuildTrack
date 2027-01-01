@@ -457,6 +457,21 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(p.path(self.cfg, "a", "gmail").exists())
                 read.assert_awaited_once()
 
+    async def test_gusto_exchange_diagnostic(self):
+        self.cfg["gusto"] = dict(client_id="client", client_secret="secret")
+        url = p.start(self.cfg, "a", "gusto")
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        body = dict(provider="gusto", state=state, code="private", action="finish", company="one")
+        error = httpx.HTTPStatusError("private", request=httpx.Request("POST", url), response=httpx.Response(400))
+        with (
+            patch.object(p, "exchange", side_effect=error),
+            self.assertLogs("personal", "WARNING") as logs,
+            self.assertRaises(httpx.HTTPStatusError),
+        ):
+            await p.settings(self.cfg, "a", {"gusto"}, body)
+        self.assertEqual(logs.output, ["WARNING:personal:gusto_connect stage=exchange status=400"])
+        self.assertFalse(p.path(self.cfg, "a", "gusto").exists())
+
     async def test_gusto_admin_only(self):
         self.cfg["gusto"] = dict(
             client_id="client", client_secret="secret", admins={"a": "owner"}
@@ -529,9 +544,16 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p.gusto.verify(info, expected, schedules_only=True), "company")
         with self.assertRaises(PermissionError):
             p.gusto.verify(info, expected)
-        info["scope"] += " payrolls:read"
-        with self.assertRaises(PermissionError):
-            p.gusto.verify(info, expected, schedules_only=True)
+        for reason, changes in [
+            ("resources", dict(accessible_resources=[])),
+            ("scopes", dict(scope=info["scope"] + " payrolls:read")),
+            ("admin", dict(resource_owner=dict(type="CompanyAdmin", uuid="other"))),
+            ("company", dict(resource=dict(type="Company", uuid="other"))),
+        ]:
+            stages = []
+            with self.subTest(reason=reason), self.assertRaises((PermissionError, ValueError)):
+                p.gusto.verify({**info, **changes}, expected, schedules_only=True, stage=stages.append)
+            self.assertEqual(stages[-1], reason)
 
     async def test_gmail_callback_and_replay(self):
         self.cfg["gmail"] = dict(client_id="client", client_secret="secret")
