@@ -126,3 +126,5 @@ The Supabase service role bypasses row security. Keep this key out of the web ap
 On Linux, run `node node_modules/.cache/buildtrack/sync-signatures.mjs` from the checkout with a systemd oneshot service and a timer using `OnBootSec=1min` and `OnUnitInactiveSec=1min`. On macOS a launchd job with StartInterval 60 is an untested alternative. Run one instance per company. Stop the timer to disable automation. Manual refresh still works.
 
 First run `node scripts/agent-test.mjs scripts/signature-sync.test.ts` with simulated responses. Then send yourself a nonbinding sample through BuildTrack, close the app, sign it and check the worker log for an import before opening the proposal. Verify both files under **Signed — awaiting review**. Zero checked means no eligible records were found. For failures check the company ID, signing key, storage permissions and network access. Incomplete downloads and concurrent changes are retried if still eligible on the next pass.
+
+Company bank feeds use a separate [Plaid importer](plaid.md). Workspace owners can check feed health in Connections.

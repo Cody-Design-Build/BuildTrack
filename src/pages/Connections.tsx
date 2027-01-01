@@ -157,7 +157,51 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
   </div>;
 }
 
+const bankFeed = z.object({
+  environment: z.enum(['sandbox', 'production']),
+  items: z.array(z.object({
+    name: z.string(), accounts: z.number().int().nonnegative(),
+    quiet_accounts: z.number().int().nonnegative(),
+    posted: z.number().int().nonnegative(), pending: z.number().int().nonnegative(),
+    last_success: z.string().datetime({ offset: true }).nullable(),
+    latest_posted: z.string().date().nullable(),
+    stale: z.boolean(), error: z.string().nullable(),
+  })),
+});
+
+function BankFeed({ data }: { data: unknown }) {
+  if (data === undefined) return null;
+  const result = bankFeed.safeParse(data);
+  if (!result.success) return <SettingsCard title="Plaid bank feeds">
+    <p role="alert">Feed status unavailable. Check the connector configuration and import log.</p>
+  </SettingsCard>;
+  const { items, environment } = result.data;
+  return <SettingsCard title="Plaid bank feeds" note={environment === 'sandbox'
+    ? 'Sandbox · Test accounts only'
+    : 'Company accounts · Read-only imports. Check statement dates before reconciling.'}>
+    <div className="divide-y">
+      {items.length === 0 && <p>No banks configured.</p>}
+      {items.map(item => <section key={item.name} className="space-y-1 py-3 text-sm first:pt-0 last:pb-0">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-semibold [overflow-wrap:anywhere]">{item.name}</h3>
+          <span className={item.error ? 'text-destructive' : 'text-muted-foreground'}>
+            {item.error ? 'Import failed' : !item.last_success ? 'Awaiting first import'
+              : item.stale ? 'Check activity' : 'Imported'}
+          </span>
+        </div>
+        <p>{item.accounts} {item.accounts === 1 ? 'account' : 'accounts'} · {item.posted} posted · {item.pending} pending</p>
+        {item.quiet_accounts > 0 && <p className="text-muted-foreground">
+          {item.quiet_accounts} {item.quiet_accounts === 1 ? 'account has' : 'accounts have'} no recent postings (over 7 days).
+        </p>}
+        <p className="text-muted-foreground">Last successful import {item.last_success
+          ? new Date(item.last_success).toLocaleString() : '—'} · Latest posting {item.latest_posted ?? '—'}</p>
+      </section>)}
+    </div>
+  </SettingsCard>;
+}
+
 type Policy = {
+  plaid?: unknown;
   apps: { id: string; name: string; ready: boolean; ownerId?: string }[];
   roles: Record<string, string[]>;
   members: Record<string, Record<string, boolean>>;
@@ -205,7 +249,9 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
   }
 
   if (!admin) return null;
-  return <SettingsCard title="Team Connector Permissions" note="Choose who can connect their own account. Changes save immediately. Individual choices override role defaults. Denying access blocks use but keeps the account connected.">
+  return <>
+  <BankFeed data={policy?.plaid} />
+  <SettingsCard title="Team Connector Permissions" note="Choose who can connect their own account. Changes save immediately. Individual choices override role defaults. Denying access blocks use but keeps the account connected.">
     {error && <p role="alert">Couldn’t refresh team connector permissions. Reload to check current settings.</p>}
     {policy?.apps.slice().sort(byName).map(app => <details key={app.id} className="border-b py-3">
       <summary className="cursor-pointer font-medium">{app.name}{!app.ready && ' · Server setup required'}</summary>
@@ -239,5 +285,6 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
         </label>;
       })}
     </details>)}
-  </SettingsCard>;
+  </SettingsCard>
+  </>;
 }

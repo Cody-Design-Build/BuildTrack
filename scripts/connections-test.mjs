@@ -43,6 +43,10 @@ try {
     const { action, company, code, state } = request.postDataJSON();
     assert.equal(company, 'company');
     if (action === 'admin') return route.fulfill({ json: {
+      plaid: { environment: 'sandbox', items: [
+        { name: 'Example Bank', accounts: 2, posted: 42, pending: 3, quiet_accounts: 1, last_success: '2026-06-30T12:00:00Z',
+          latest_posted: '2026-06-12', stale: true, error: null },
+      ] },
       apps: [{ id: 'sample', name: 'Example', ready: true }, { id: 'gusto', name: 'Gusto', ready: true, ownerId: 'owner' }],
       roles: { member: ['sample'], owner: ['gusto'] }, members: {},
     } });
@@ -68,6 +72,15 @@ try {
   const button = name => page.getByRole('button', { name, exact: true });
   await page.getByRole('heading', { name: 'My Connections' }).waitFor();
   await page.getByRole('heading', { name: 'Team Connector Permissions' }).waitFor();
+  const feed = page.locator('section.card').filter({ hasText: 'Plaid bank feeds' });
+  await feed.getByText('Check activity').waitFor();
+  assert.match(await feed.innerText(), /2 accounts · 42 posted · 3 pending/);
+  assert.match(await feed.innerText(), /1 account has no recent postings/);
+  assert.match(await feed.innerText(), /Latest posting 2026-06-12/);
+  assert.equal(await feed.getByRole('button').count(), 0);
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.ok(await feed.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.setViewportSize({ width: 1280, height: 800 });
   const row = id => page.locator('label').filter({ hasText: id + '@example.test' });
   await page.locator('summary').filter({ hasText: 'Example' }).click();
   await row('owner').getByText('Not connected').waitFor();

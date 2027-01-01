@@ -92,3 +92,7 @@ The optional /employee/mcp route is separate from personal connections. It defau
 The provider policy files hold hashes of public tool definitions and restricted input fields. New or changed definitions are unavailable until reviewed. The owner registry can still use reviewed tools marked blocked for restricted callers. Remove a policy entry to block it everywhere. The optional memo proposal helper stages a private note for 15 minutes. The owner can inspect and approve it interactively with `python review.py PROPOSAL_ID`. Read back uncertain outcomes before retrying.
 
 For an existing installation, point the three directory settings at existing storage, retain the same origin, key, client name and CLI account, and preserve the previous release for rollback. Never run client provisioning or key generation during an upgrade. Run tests before switching service paths. With both owner providers configured, `python smoke.py --owner` checks live discovery and performs schedule and company reads only. Test a personal sign-in, role revocation and disconnect before retiring the previous service. Roll back by restoring the old executables and environment. No database migration is required.
+
+## Company bank feeds
+
+See [Plaid bank feeds](../docs/plaid.md) for the optional transaction importer and owner-only status card.
