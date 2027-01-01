@@ -1,3 +1,4 @@
+import { useSessionSnooze } from './useSessionSnooze';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { quickSearch, quickTaskStatus, quickView } from '../agent-view';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
@@ -14,7 +15,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
-import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, PanelRight, Maximize2, Minimize2 } from 'lucide-react';
+import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, PanelRight, Maximize2, Minimize2, X } from 'lucide-react';
 import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
@@ -86,6 +87,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const [error, setError] = useState('');
   const [revision, refresh] = useState(0);
   const sessions = snapshot?.sessions ?? [];
+  const snoozes = useSessionSnooze(snapshot?.workspaceId,sessions);
   const current = sessions.find(s => s.id === selected);
   const runningSession = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -288,7 +290,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -589,7 +591,6 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
     if(!node.open) node.showModal();
     const selector = {
       links: '[data-links] button',
-      instructions: 'textarea[name=instructions]',
       attachments: '[data-attachments]',
       settings: 'button',
     }[w.section];
@@ -827,18 +828,18 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   {chat}
   </div>
   {workspace}
-  {full && ready && <dialog ref={dialog} id="session-sidebar" aria-labelledby="session-heading" onCancel={()=>show(false)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();show(false);}}}
+  {full && ready && <dialog closedby="any" ref={dialog} id="session-sidebar" aria-labelledby="session-heading" onCancel={()=>show(false)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();show(false);}}}
     className="m-auto max-h-[85dvh] w-[min(34rem,94vw)] overflow-auto rounded-xl border bg-background px-5 pb-5 text-foreground shadow-xl backdrop:bg-black/40">
     <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-background py-3">
       <h2 id="session-heading" className="min-w-0 truncate font-semibold">Session settings · {w.current?.title || 'New session'}</h2>
-      <button className="btn shrink-0" onClick={()=>show(false)}>Close settings</button>
+      <button type="button" aria-label="Close settings" title="Close settings" className="shrink-0 rounded-md p-2 hover:bg-muted" onClick={()=>show(false)}><X className="size-5"/></button>
     </div>
     {sessionSettings}
   </dialog>}
   {settingsWorkspace && ready && <RightSidebar fullHeight id="session-sidebar" hidden={!panel} label="Session settings">
     <div className="flex items-center justify-between">
       <h2 className="font-semibold">Session settings</h2>
-      <button className="btn" onClick={()=>show(false)}>Close settings</button>
+      <button type="button" aria-label="Close settings" title="Close settings" className="shrink-0 rounded-md p-2 hover:bg-muted" onClick={()=>show(false)}><X className="size-5"/></button>
     </div>
     <Tabs value={view} onValueChange={setView}>
       <TabsList aria-label="Sidebar view" className="w-full">
