@@ -3,6 +3,7 @@ import { loaders } from './loaders.mjs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
+const clientId = '00000000-0000-4000-8000-000000000001';
 const app = 'https://app.example.test';
 const gateway = 'https://ai.example.test/native/';
 const bundle = await build({ alias:{"@":process.cwd()+"/src"},
@@ -256,8 +257,8 @@ try {
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
       else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
-        {id:'old',title:'Archived estimate',settled:true,messages:[],updated:3},
-        {id:'pinned',title:'Weekly review',pinned:true,messages:[],updated:1},
+        {id:'old',title:'Archived estimate',external:'Example client',settled:true,messages:[],updated:3},
+        {id:'pinned',title:'Weekly review',external:clientId,pinned:true,messages:[],updated:1},
         {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
     }
     if(path==='auth/logout'){logout=true;return reply({});}
@@ -433,8 +434,14 @@ try {
   assert.equal(await menu.getByRole('region').getByRole('button').first().getAttribute('title'),'Weekly review');
   assert.equal(await menu.getByTitle('Rename session').count(),0);
   assert.equal(await menu.getByText('Weekly review').count(),1);
+  assert.equal(await menu.getByTitle(clientId).innerText(),'MCP');
+  await menu.getByLabel('Search sessions').fill(clientId);
+  assert.equal(await menu.getByTitle('Weekly review').count(),1);
+  assert.equal(await menu.getByTitle('Private chat').count(),0);
+  await menu.getByLabel('Search sessions').clear();
   assert.equal(await composer.inputValue(),'Unsent draft');
   await menu.getByRole('button',{name:'Settled',exact:true}).click();
+  assert.equal(await menu.getByText('MCP · Example client',{exact:true}).count(),1);
   await menu.getByText('Archived estimate').click();
   assert.equal(await composer.inputValue(),'');
   await switcher.click();
