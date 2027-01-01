@@ -79,7 +79,7 @@ return Response.json(url.endsWith("/user")?{id,email:id+"@example.org",email_con
     );
     const child = spawn(
       process.execPath,
-      ["--import", fixture, "team.ts", "--supabase"],
+      ["--import", fixture, "--import", "./temporary.ts", "team.ts", "--supabase", "--temporary-parent=" + process.pid],
       {
         env: {
           ...process.env,
