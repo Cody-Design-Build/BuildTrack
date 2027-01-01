@@ -6,6 +6,9 @@ import { db, company, owner, creator } from '../supabase/tests/surface-fixture.m
 
 await db.query("insert into auth.sessions values ('sample',$1)",[owner]);
 await db.query("select set_config('test.uid',$1,false),set_config('test.session_id','sample',false)",[owner]);
+await db.query(`insert into public.records(company_id,collection,id,data) values
+  ($1,'jobs','oak','{"id":"oak","name":"Oak Street"}'),
+  ($1,'jobs','pine','{"id":"pine","name":"Pine Street"}')`,[company]);
 await db.exec('set role authenticated');
 const server = await createServer({ server: { host:'127.0.0.1', port:0, hmr:false }, logLevel:'error' });
 await server.listen();
@@ -55,17 +58,31 @@ try {
     await button('New role').click();
     await page.getByLabel('Role name').fill(name);
     await page.getByLabel(new RegExp(creator)).check();
-    await page.getByLabel('jobs / read',{exact:true}).selectOption('review');
+    await page.getByLabel('jobs / read_assigned',{exact:true}).selectOption('review');
+    await page.getByText('Assigned actions grant no access until you select jobs.').waitFor();
+    await page.getByLabel('Find jobs').fill('oak');
+    await page.getByLabel('Oak Street (oak)').check();
+    assert.equal(await page.getByLabel('Pine Street (pine)').count(),0);
+    await page.getByLabel('jobs.financials / read',{exact:true}).selectOption('disabled');
     await button('Review changes').click();
     const approve = button('Approve change');
     await approve.waitFor();
+    await page.getByText('Jobs after · Oak Street (oak)').waitFor();
     assert.ok(await approve.evaluate(el => !!el.closest('[data-agent-ui]')));
     await approve.evaluate(el => el.click());
     assert.equal((await db.query('select public.permissions_state($1) as state',[company])).rows[0].state.roles.length,0);
     await approve.click();
     await button('Edit '+name).waitFor();
     await page.getByLabel('Preview member').selectOption(creator);
-    await page.getByText('jobs / read · Agent review · '+name).waitFor();
+    await page.getByText('jobs / read_assigned · Agent review · '+name).waitFor();
+    await page.getByText('Selected jobs · Oak Street (oak)').waitFor();
+    await button('Edit '+name).click();
+    assert.ok(await page.getByLabel('Oak Street (oak)').isChecked());
+    await page.getByLabel('jobs / read',{exact:true}).selectOption('disabled');
+    await button('Review changes').click();
+    await approve.click();
+    await page.getByLabel('Preview member').selectOption(creator);
+    await page.getByText('A broader grant covers all jobs for this action.').waitFor();
     await button('Edit '+name).click();
     await button('Review deletion').click();
     await button('Discard proposal').click();

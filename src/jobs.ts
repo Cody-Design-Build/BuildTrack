@@ -4,6 +4,16 @@
 import type { Db, Job, JobLink, JobStatus } from './data';
 import { todayYmd, uid } from './model';
 
+/** Do not display a subtotal as a complete contract value. */
+export function contractTotal(jobs: readonly Job[]): number | undefined {
+  let total = 0;
+  for (const job of jobs) {
+    if (job.total === undefined) return undefined;
+    total += job.total;
+  }
+  return total;
+}
+
 export interface JobFields {
   name: string;
   address: string;
@@ -29,7 +39,7 @@ export const isJobActive = (j: Pick<Job, 'status' | 'closed'>): boolean => !j.cl
 /** A new job (`job` left out) or `job` with these changes. New dates default to today, in local time like every stored date. */
 export function buildJob(fields: Partial<JobFields>, job?: Job): Job {
   const set = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Partial<JobFields>;
-  const j: Job = { id: uid('j'), name: '', address: '', status: 'Lead', total: 0, projectedCost: 0, start: '', end: '', progress: 0, ...job, ...set };
+  const j: Job = { id: uid('j'), name: '', address: '', status: 'Lead', ...(job ? {} : { total: 0, projectedCost: 0 }), start: '', end: '', progress: 0, ...job, ...set };
   const start = job ? j.start : j.start || todayYmd();
   const next: Job = { ...j, name: j.name.trim(), address: j.address.trim(), start, end: job ? j.end : j.end || start };
   const nextClosed = fields.closed !== undefined ? Boolean(fields.closed) : Boolean(job?.closed);

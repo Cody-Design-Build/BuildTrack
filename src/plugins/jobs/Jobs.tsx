@@ -27,7 +27,7 @@ import { useStore } from '../../store';
 import { useLookups } from '../../lookups';
 import { fmtDate, meOf, money, plural } from '../../model';
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
-import { isJobClosed, isJobOpen } from '../../jobs';
+import { contractTotal, isJobClosed, isJobOpen } from '../../jobs';
 import { jobHref, normalizeJobTab } from '../../urls';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -165,10 +165,15 @@ function JobCard({ job }: { job: Job }) {
       )}
       <div className="mt-3 flex items-center justify-between gap-2 border-t pt-2.5">
         <JobStatusSelect job={job} />
-        {job.total > 0 && <span className="text-sm font-semibold tabular-nums">{money(job.total)}</span>}
+        {job.total !== undefined && job.total > 0 && <span className="text-sm font-semibold tabular-nums">{money(job.total)}</span>}
       </div>
     </div>
   );
+}
+
+function contractLabel(rows: readonly Job[]) {
+  const value = contractTotal(rows);
+  return value === undefined ? 'Restricted' : money(value);
 }
 
 export default function Jobs() {
@@ -466,7 +471,7 @@ export default function Jobs() {
           {columns.map((s) => {
             const list = jobs.filter((j) => j.status === s.name);
             const isCollapsed = collapsed[s.name];
-            const value = list.reduce((a, j) => a + j.total, 0);
+            const value = contractTotal(list);
             return (
               <div
                 key={s.name}
@@ -493,7 +498,7 @@ export default function Jobs() {
                   <StatusDot status={s.name} />
                   <span className="k-title">{s.name}</span>
                   <span className="k-count">{list.length}</span>
-                  {!isCollapsed && value > 0 && <span className="ml-auto text-xs font-medium tabular-nums text-muted-foreground">{money(value)}</span>}
+                  {!isCollapsed && value !== undefined && value > 0 && <span className="ml-auto text-xs font-medium tabular-nums text-muted-foreground">{money(value)}</span>}
                 </button>
                 {!isCollapsed && (
                   <div className="k-body">
@@ -554,7 +559,7 @@ export default function Jobs() {
                       <ChevronRight size={14} className={cn('shrink-0', !folded.has(key) && 'rotate-90')} />
                       <span className="truncate">{label}</span>
                       <span className="text-xs font-medium text-muted-foreground">{rows.length}</span>
-                      <span className="ml-auto tabular-nums">{money(rows.reduce((sum, job) => sum + job.total, 0))}</span>
+                      <span className="ml-auto tabular-nums">{contractLabel(rows)}</span>
                     </button>
                   </td>
                 </tr>

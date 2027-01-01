@@ -34,6 +34,7 @@ export function JobsProfitTable() {
   const rows = useMemo(() => {
     return db.jobs
       .filter(isJobActive)
+      .filter((job): job is typeof job & { total: number } => job.total !== undefined)
       .map((job) => {
         const c = jobCosts(costEntries(db, job.id), db.costCodes);
         const contract = c.price || job.total;
@@ -45,6 +46,7 @@ export function JobsProfitTable() {
       .sort((a, b) => b.contract - a.contract || a.job.name.localeCompare(b.job.name));
   }, [db]);
 
+  if (db.jobs.some(j => isJobActive(j) && j.total === undefined)) return <p>Job financial details are restricted.</p>;
   const totalContract = rows.reduce((s, r) => s + r.contract, 0);
   const totalProjected = rows.reduce((s, r) => s + r.projected, 0);
   const totalProfit = totalContract - totalProjected;
@@ -155,6 +157,7 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
     let projected = 0;
     for (const j of db.jobs) {
       if (!isJobActive(j)) continue;
+      if (j.total === undefined) return null;
       const c = jobCosts(costEntries(db, j.id), db.costCodes);
       contract += c.price || j.total;
       projected += c.projected;
@@ -190,13 +193,13 @@ function MoneyOverview({ goTab }: { goTab: (tab: string) => void }) {
             to="/money?tab=bills"
           />
         )}
-        <Stat label="Active contracts" value={money(activeTotals.contract)} sub="Approved proposals & COs on active jobs" />
+        {activeTotals && <><Stat label="Active contracts" value={money(activeTotals.contract)} sub="Approved proposals & COs on active jobs" />
         <Stat
           label="Projected profit"
           value={money(activeTotals.profit)}
           tone={activeTotals.profit < 0 ? 'bad' : undefined}
           sub={activeTotals.contract ? `${pct(activeTotals.margin)} margin across active jobs` : undefined}
-        />
+        /></>}
         {uncodedExpenses.length > 0 && (
           <Stat
             label="Uncoded expenses"

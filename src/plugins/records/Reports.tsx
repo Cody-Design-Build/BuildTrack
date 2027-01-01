@@ -1,6 +1,6 @@
 import { PageHeader } from '../../components/Layout';
 import { useStore } from '../../store';
-import { isJobActive, isJobOpen } from '../../jobs';
+import { contractTotal, isJobActive, isJobOpen } from '../../jobs';
 import { money, plural } from '../../model';
 import { JOB_STATUSES } from '../../data';
 import { tone } from '../../colors';
@@ -11,13 +11,14 @@ export function Reports() {
   const openJobs = db.jobs.filter(isJobOpen);
   const closedCount = db.jobs.length - openJobs.length;
   const active = openJobs.filter(isJobActive);
+  const value = contractTotal(active);
   return (
     <div className="page scroll">
       <PageHeader title="Reports" />
       <div className="detail flex flex-col gap-4">
         <div className="stat-grid">
           <div className="card stat"><span className="stat-label">Active jobs</span><b>{active.length}</b></div>
-          <div className="card stat"><span className="stat-label">Contract value</span><b>{money(active.reduce((s, j) => s + j.total, 0))}</b></div>
+          <div className="card stat"><span className="stat-label">Contract value</span><b>{value === undefined ? 'Restricted' : money(value)}</b></div>
           <div className="card stat"><span className="stat-label">People</span><b>{db.people.length}</b></div>
           <div className="card stat"><span className="stat-label">Companies</span><b>{db.accounts.length}</b></div>
         </div>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { handleAgentRequest } from '../src/agent/http';
+import { buildJob, contractTotal } from '../src/jobs';
 import { browserSnapshot } from '../src/record-access';
 import { diffRecords, RecordAccessDenied, writePartialChanges } from '../src/records';
 import { ALL_LISTS } from '../src/seed';
@@ -70,15 +71,26 @@ try {
   assert.equal(empty.kind, 'partial');
   for (const list of ALL_LISTS) assert.deepEqual(Reflect.get(empty.db, list), []);
   sb.rows.set('job', { company_id: 'company', collection: 'jobs', id: 'one', data: { id: 'one', name: 'Job' }, sort: 0, origin: null });
+  sb.scopedJobs = [{ id:'two', sort:2, data:{id:'two', name:'Assigned', address:'', status:'Lead'} }];
+  sb.scopedAccounts = [{ id:'a', sort:1, data:{id:'a', name:'Supplier'} }];
   const partial = await browserSnapshot(sb.client, 'company', sorts);
   assert.equal(partial.kind, 'partial');
-  const next = { ...partial.db, jobs: [{ ...partial.db.jobs[0], name: 'Renamed' }] };
+  assert.equal(partial.financials, 'hidden');
+  assert.deepEqual(partial.db.jobs.map(job => job.id), ['two']);
+  assert.equal(partial.db.accounts[0].id, 'a');
+  const renamed = buildJob({name:'Renamed'}, partial.db.jobs[0]);
+  assert.equal('total' in renamed, false);
+  assert.equal('projectedCost' in renamed, false);
+  assert.equal(contractTotal([renamed]), undefined);
+  const next = { ...partial.db, jobs: [renamed] };
   const changes = diffRecords({ ...partial.db }, next, sorts, 'browser');
   assert.deepEqual(changes.deletes, []);
   assert.deepEqual(changes.upserts.map(r => r.collection), ['jobs']);
   await assert.rejects(writePartialChanges(sb.client, 'company', {
     upserts: Array.from({ length: 501 }, () => changes.upserts[0]), deletes: [],
   }, { id: 'batch', description: 'Restricted save' }), RecordAccessDenied);
+  sb.scopedJobs = null;
+  await assert.rejects(browserSnapshot(sb.client, 'company', sorts));
   sb.restricted = null;
   await assert.rejects(browserSnapshot(sb.client, 'company', sorts), /verify record access/);
   console.log('Delegation and direct MCP routing passed');

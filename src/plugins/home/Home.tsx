@@ -124,7 +124,7 @@ export default function Home() {
     })
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  const activeCustomerJobs = db.jobs.filter((j) => isJobOpen(j) && ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && j.total > 0);
+  const activeCustomerJobs = db.jobs.filter((j) => isJobOpen(j) && ['Pre-Construction', 'In Progress', 'Punch List'].includes(j.status) && (j.total === undefined || j.total > 0));
   // Documents waiting on someone come from the plugins that know about them (waiting/v1)
   const openInvoices = waiting(db, 'unpaidInvoices');
   const leads = db.jobs.filter((j) => isJobOpen(j) && ['Lead', 'Estimating', 'Negotiating'].includes(j.status));
@@ -132,7 +132,7 @@ export default function Home() {
   const draftBills = waiting(db, 'draftBills');
   const waitingRows = (xs: WaitingItem[]) => xs.map((d) => ({ key: d.id, a: partyName(d.partyId), b: d.title?.trim() || d.label, c: money(d.amount), to: d.href }));
   const total = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-  const sum = (xs: number[]) => money(total(xs));
+  const sum = (xs: (number | undefined)[]) => xs.every((x): x is number => x !== undefined) ? money(total(xs)) : 'Restricted';
   const figures = 2 + (openInvoices ? 1 : 0) + stats.length;
 
   let lastDay = '';
@@ -176,7 +176,7 @@ export default function Home() {
           <TableCard
             title="Active Customer Jobs"
             cols={['Customer', 'Job', 'Total']}
-            rows={activeCustomerJobs.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: money(j.total), to: jobHref(j.id) }))}
+            rows={activeCustomerJobs.map((j) => ({ key: j.id, a: L.customerName(j.id), b: j.name, c: j.total === undefined ? 'Restricted' : money(j.total), to: jobHref(j.id) }))}
             total={sum(activeCustomerJobs.map((j) => j.total))}
             empty="No active jobs right now"
           />
