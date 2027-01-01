@@ -276,7 +276,11 @@ try {
     assert.ok((await mcp.boundingBox()).y > (await pinned.boundingBox()).y);
     await pinned.hover();
     await rail.getByLabel('Snooze Pinned lookup',{exact:true}).click();
-    await rail.getByRole('button',{name:/Snoozed 1/}).waitFor();
+    const snoozedGroup=rail.getByRole('button',{name:/Snoozed 1/});
+    await snoozedGroup.waitFor();
+    const settledGroup=rail.getByRole('button',{name:'Settled',exact:true});
+    assert.ok((await snoozedGroup.boundingBox()).y < (await settledGroup.boundingBox()).y);
+    assert.ok((await settledGroup.boundingBox()).y < (await mcp.boundingBox()).y);
     await page.mouse.move(0,0);
     await pinned.getByText('24h').waitFor();
     await rail.getByLabel('Search sessions').fill('Pinned lookup');
@@ -299,6 +303,7 @@ try {
     assert.equal(await lookup.count(),0);
     await mcp.click();
     await lookup.waitFor();
+    assert.ok((await settledGroup.boundingBox()).y < (await mcp.boundingBox()).y);
     await mcp.click();
     await rail.getByLabel('Search sessions').fill('Background lookup');
     await lookup.waitFor();

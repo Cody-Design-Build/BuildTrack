@@ -71,3 +71,17 @@ assert.equal(quickView({source:'contacts', title:'People'}, 'Show overdue tasks'
 assert.equal(quickView(scoped, 'Mark tasks done'), undefined);
 assert.equal(quickView(scoped, 'group by job')?.groupBy, 'job');
 assert.equal(quickView(scoped, 'clear search')?.search, undefined);
+
+const member = db.team[0];
+const assigned = { ...task, type: 'Inspection', assignees: ['other', member.id] };
+const personal = {
+  ...input, viewer: member.id,
+  tasks: [assigned, { ...task, id: "unassigned" }, { ...assigned, id: 'hidden', privateFor: 'other' }, { ...assigned, id: 'closed', done: true }],
+  view: {source:'tasks', title:'Assigned to me', assignedTo:'me', status:'Open'} as const,
+};
+const mine = agentViewRows(personal);
+assert.deepEqual(mine?.map(r => r.id), ['t']);
+for (const field of [db.jobs[0].name, 'Inspection', member.name]) assert.ok(mine?.[0].detail.includes(field));
+assert.deepEqual(agentViewRows({...personal, viewer:undefined}), []);
+assert.equal(agentViewRows({...personal, view:{...personal.view, search:member.name}})?.length, 1);
+assert.equal(parseAgentSuggestion(suggestion(personal.view))?.view.title, 'Assigned to me');

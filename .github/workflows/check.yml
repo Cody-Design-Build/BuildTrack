@@ -52,6 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -87,6 +89,7 @@ jobs:
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
 
+      - run: node scripts/pi-upgrade.mjs HEAD^1
   agent-tests:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.suites), 'agent-tests')

@@ -337,6 +337,7 @@ export function OpenAgentTab({ inline = false, ...props }: LauncherProps & { inl
 type TaskView = Extract<AgentView, { source: 'tasks' }>;
 const presets: TaskView[] = [
   { source: 'tasks', title: 'Tasks' },
+  { source: 'tasks', title: 'Assigned to me', assignedTo: 'me', status: 'Open' },
   { source: 'tasks', title: 'Open', status: 'Open' },
   { source: 'tasks', title: 'Due today', due: 'today' },
   { source: 'tasks', title: 'Overdue', due: 'overdue' },

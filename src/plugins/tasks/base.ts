@@ -32,6 +32,7 @@ export default definePluginBase<TasksDb>({
     db.tasks.map((t) => ({
       id: t.id,
       name: t.name,
+      ...(t.type ? { type: t.type } : {}),
       ...(t.jobId ? { jobId: t.jobId } : {}),
       ...(t.projectId ? { projectId: t.projectId } : {}),
       ...(t.due ? { due: t.due } : {}),

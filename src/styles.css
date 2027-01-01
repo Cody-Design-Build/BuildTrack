@@ -738,12 +738,6 @@ svg {
   line-height: 20px;
 }
 
-.assignees {
-  align-items: center;
-  display: inline-flex;
-  vertical-align: middle;
-}
-
 .name-cell {
   position: relative;
 }
@@ -804,10 +798,6 @@ svg {
   border-radius: 9999px;
   font-weight: 500;
   padding: 0 10px;
-}
-
-.assignees .avatar + .avatar {
-  margin-left: 3px;
 }
 
 /* ---------- Schedule gantt ---------- */
@@ -2472,6 +2462,10 @@ a.list-row:hover .grow {
 
   .task-meta {
     display: block !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-transform: none;
+    font-weight: 500;
   }
 
   .g-left,

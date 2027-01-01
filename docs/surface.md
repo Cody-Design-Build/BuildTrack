@@ -11,6 +11,8 @@ Conversation-first requires the integrated [Agent workspace](agents.md). Switchi
 
 Application-first surfaces keep their menu when you open a job. A plain job link in a fresh tab uses standard navigation. Existing personal menus open application-first without a migration. Surfaces are personal and cannot be published to the company.
 
+Opening **Settings** from your profile keeps your current surface and sidebar while you change sections. Use Back to return to the previous page.
+
 ## Private preview
 
 Only an account enrolled by the installation operator sees **Settings → Modules & features → Personal sidebars**. It starts on for that account in the selected company. Turning it off hides the switcher entries, redirects sidebar bookmarks home and disables sidebar actions in Agent on this browser. Turn it back on to restore the menu and saved pages. Standard navigation and everyone else's workspace stay unchanged.

@@ -52,6 +52,16 @@ try {
   const draft = page.getByLabel('Message', { exact: true });
   await draft.fill('Keep my draft');
   await role('tab', 'Daily tasks').click();
+  await page.locator('#main-sidebar').getByLabel(/Profile for/).click();
+  await role('menuitem', 'Settings').click();
+  await page.waitForURL('**/settings');
+  await page.locator('#main-sidebar').getByLabel('Search sessions').waitFor();
+  assert.equal(await switcher.innerText(), 'Planning');
+  await click('Navigation');
+  assert.equal(await switcher.innerText(), 'Planning');
+  await page.goBack();
+  await role('heading', 'Daily tasks').waitFor();
+  assert.equal(await draft.inputValue(), 'Keep my draft');
   await choose('Agent');
   await role('tab', 'Overdue').waitFor();
   assert.equal(await role('tab', 'Daily tasks').count(), 0);

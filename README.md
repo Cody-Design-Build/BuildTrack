@@ -1,6 +1,8 @@
 # BuildTrack
 
-BuildTrack helps contractors manage jobs, contacts, schedules, estimates, change orders, invoices and bills. Start with sample jobs in your browser. A shared installation uses your own Supabase project. The optional Agent service runs separately.
+BuildTrack is a multiplayer business assistant and project manager built on Pi and PiDurable. The Agent runs on a computer the business controls, in the cloud or on its own hardware. Each person works privately with the assistant while the team shares project records and assignments.
+
+Construction is the first application. BuildTrack helps contractors manage jobs, contacts, schedules, estimates, change orders, invoices and bills. Start with sample jobs in your browser. A shared installation uses your own Supabase project. The optional Agent service runs separately.
 
 ![Sample job dashboard](docs/screenshots/home.webp)
 
@@ -30,6 +32,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
 - [Personal surfaces (private preview)](docs/surface.md) covers application-first and conversation-first layouts and saving Agent views as pages.
+- [Pi foundation and upgrade procedure](docs/pi.md) covers upstream releases, compatibility checks and recovery.
 - [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
 - [Development](docs/development.md) describes the code and tests.
 

@@ -1,3 +1,4 @@
+import { taskAssignees } from '../../task-display';
 import { PageEvidence, useViewSearch } from '@/components/PageEvidence';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -113,7 +114,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     if (!needle) return true;
     const project = t.projectId ? projectById.get(t.projectId) : undefined;
     const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
-    return [t.name, t.description, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type, creator?.name].join(' ').toLowerCase().includes(needle);
+    return [t.name, t.description, L.party.get(t.partyId)?.name, L.job.get(t.jobId)?.name, project?.name, t.type, taskAssignees(t, L.team), creator?.name].join(' ').toLowerCase().includes(needle);
   });
   if (sort === 'due') rows.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
   const icsDownload = () => downloadIcs('tasks.ics', tasks.filter((t) => t.due && !t.done).map((t) => ({ title: t.name, date: t.due })));
@@ -204,7 +205,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               <th className="w-[134px]">Due</th>
               <th className="w-[144px]">Type</th>
               <th className="hidden w-[112px] xl:table-cell">Created by</th>
-              <th className="center w-[92px]">Assignees</th>
+              <th className="w-[148px]">Assignees</th>
             </tr>
           </thead>
           <tbody>
@@ -213,7 +214,8 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               const job = L.job.get(t.jobId);
               const project = t.projectId ? projectById.get(t.projectId) : undefined;
               const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
-              const mobileMeta = [who?.name, t.jobId ? job?.name : 'Org', t.due ? fmtDate(t.due) : ''].filter(Boolean).join(' · ');
+              const assignees = taskAssignees(t, L.team);
+              const mobileMeta = [t.jobId ? job?.name || 'Unavailable job' : 'Org', t.type || 'No type', assignees, who?.name, t.due ? fmtDate(t.due) : 'No due date'].filter(Boolean).join(' · ');
               return (
                 <tr key={t.id} className={cn('clickable', t.done && 'done')} onClick={() => setEditing(t)}>
                   <td className="center">
@@ -231,7 +233,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                   </td>
                   <td className="name-cell">
                     <div className="task-meta">
-                      {mobileMeta || t.type || 'Task'}
+                      {mobileMeta}
                     </div>
                     <button
                       type="button"
@@ -287,7 +289,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                     />
                   </td>
                   <td>
-                    {t.type && <span className="type-pill tint" style={tint(typeColor(allTypes, t.type))}>{t.type}</span>}
+                    {t.type ? <span className="type-pill tint" style={tint(typeColor(allTypes, t.type))}>{t.type}</span> : <span className="text-muted-foreground">No type</span>}
                   </td>
                   <td className="hidden xl:table-cell">
                     {creator && (
@@ -297,13 +299,8 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                       </span>
                     )}
                   </td>
-                  <td className="center">
-                    <span className="assignees">
-                      {t.assignees.map((a) => {
-                        const m = L.team.get(a);
-                        return m ? <Avatar key={a} text={m.initials} color={m.color} size={24} title={m.name} /> : null;
-                      })}
-                    </span>
+                  <td>
+                    <span className="block text-xs whitespace-normal break-words">{assignees}</span>
                   </td>
                 </tr>
               );

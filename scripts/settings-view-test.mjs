@@ -1,0 +1,29 @@
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/chromium' });
+try {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const sidebar = page.locator('#main-sidebar');
+  const switcher = sidebar.getByLabel('Switch apps');
+  for (const [path, name] of [['/agent', 'Agent'], ['/base/jobs', 'Base'], ['/', 'BuildTrack']]) {
+    await page.goto('http://127.0.0.1:5197' + path);
+    if (name === 'Agent') await page.getByText('Open field').click();
+    await sidebar.getByLabel(/Profile for/).click();
+    await page.getByRole('menuitem', { name: 'Settings' }).click();
+    await page.waitForURL('**/settings');
+    if (name === 'Agent') await sidebar.getByLabel('Search sessions').waitFor();
+    if (name === 'Base') await sidebar.getByRole('link', { name: 'Overview' }).waitFor();
+    assert.equal(await switcher.getAttribute('title'), name);
+    await page.getByRole('button', { name: 'Navigation', exact: true }).click();
+    assert.equal(await switcher.getAttribute('title'), name);
+    await page.goBack();
+    assert.equal(new URL(page.url()).pathname, path);
+    await page.goForward();
+    await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
+    assert.equal(await switcher.getAttribute('title'), name);
+  }
+} finally {
+  await browser.close();
+}

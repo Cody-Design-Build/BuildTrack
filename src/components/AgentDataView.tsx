@@ -41,6 +41,7 @@ export function AgentDataView({
   if (!rows) return <p className="p-4 text-sm text-muted-foreground">Module unavailable</p>;
   const filters = [
     view.source,
+    view.source === 'tasks' && view.assignedTo && 'Assigned to me',
     view.status,
     view.search && '“' + view.search + '”',
     'due' in view && (view.due === 'lookahead' ? 'Next 14 days' : view.due),

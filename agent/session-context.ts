@@ -179,7 +179,7 @@ export function viewHint(linked: SessionRead) {
   try {
     const scope = JSON.parse(linked.page?.scope ?? "{}");
     const view = scope?.view;
-    for (const key of ["source", "search", "query", "status", "jobId", "due", "groupBy", "sort", "view", "closedFilter"]) {
+    for (const key of ["source", "search", "query", "status", "jobId", "assignedTo", "due", "groupBy", "sort", "view", "closedFilter"]) {
       const value = view?.[key];
       if (typeof value === "string" && value.length <= 160) fields[key] = value;
     }
