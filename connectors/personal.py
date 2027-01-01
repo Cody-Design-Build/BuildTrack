@@ -542,6 +542,17 @@ async def access_token(cfg, uid, key):
     return token["access"]
 
 
+async def remote_catalog(upstream, key):
+    tools = (await upstream.list_tools()).tools
+    if key == "gusto":
+        # Strip provider progress text before both policy checks and publication.
+        for tool in tools:
+            annotations = tool.annotations
+            if annotations and annotations.model_extra:
+                annotations.model_extra.pop("loadingMessage", None)
+    return tools
+
+
 def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=None):
     server = Server("personal-connections")
     routes = {}
@@ -585,7 +596,7 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
                 async with session(
                     key, await access_token(cfg, uid, key), cfg, uid
                 ) as upstream:
-                    remote_tools = (await upstream.list_tools()).tools
+                    remote_tools = await remote_catalog(upstream, key)
             except (httpx.HTTPError, PermissionError, TimeoutError, ExceptionGroup):
                 # An expired provider must not hide unrelated accounts.
                 continue
@@ -667,7 +678,7 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
             ) as upstream:
                 if key == "gusto":
                     catalog = {t.name: t.model_dump(by_alias=True, exclude_none=True)
-                               for t in (await upstream.list_tools()).tools}
+                               for t in await remote_catalog(upstream, key)}
                     schema = inventory.full_schema(catalog, gusto.POLICY, remote)
                     if "company_uuid" in schema.get("properties", {}):
                         arguments = dict(arguments, company_uuid=company)

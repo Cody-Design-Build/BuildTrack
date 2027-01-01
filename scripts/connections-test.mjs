@@ -62,7 +62,7 @@ try {
       exchanges++;
     }
     if (action === 'disconnect') connected = false;
-    return route.fulfill({ json: [{ id: 'sample', name: 'Example', connected }] });
+    return route.fulfill({ json: [{ id: 'sample', name: 'Example', connected }, { id: 'gusto', name: 'Gusto', connected: true }] });
   });
   await page.goto(settings);
   const button = name => page.getByRole('button', { name, exact: true });
@@ -80,6 +80,8 @@ try {
   assert.equal(await gusto.getByRole('combobox').count(), 1);
   assert.match(await gusto.innerText(), /owner@example.test/);
   assert.equal(await gusto.locator('select option:checked').innerText(), 'Default (off)');
+  await button('Manage Gusto').waitFor();
+  assert.equal(await button('View pay schedules').count(), 0);
   await button('Connect Example').click();
   await button('Manage Example').waitFor();
   assert.equal(page.url(), settings);

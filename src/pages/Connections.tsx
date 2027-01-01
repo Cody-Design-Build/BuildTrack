@@ -58,7 +58,7 @@ function provider(item: Connection) {
         ? 'Read and edit Google files, calendars and contacts.'
         : 'Read Drive files, calendars and contacts.' };
     case 'dropbox': return { Icon: FolderOpen, description: 'Browse folders and file details.' };
-    case 'gusto': return { Icon: BriefcaseBusiness, description: 'View pay schedules here. Agent asks for approval each time it reads or changes Gusto data.' };
+    case 'gusto': return { Icon: BriefcaseBusiness, description: 'Agent asks for approval each time it reads or changes Gusto data.' };
     case 'truss': return { Icon: CircleDollarSign, description: 'Look up company and payment details.' };
     default: return { Icon: Plug, description: 'Access this account from Agent chat.' };
   }
@@ -132,7 +132,6 @@ export function Connections({ inline = false }: { inline?: boolean } = {}) {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {!inline && item.id === 'gusto' && manage && !item.paused && <PaySchedules />}
                 {manage && item.paused && <button className="btn btn-sm" disabled={busy} onClick={() => void change(item, 'resume')}>Resume</button>}
                 {manage ? <button className="btn btn-sm" aria-expanded={open} onClick={() => setExpanded(open ? undefined : item.id)}>
                   Manage<span className="sr-only"> {item.name}</span><ChevronDown aria-hidden="true" className={open ? 'size-4 rotate-180' : 'size-4'} />
@@ -241,35 +240,4 @@ function Access({ items, onChange }: { items: Connection[] | undefined; onChange
       })}
     </details>)}
   </SettingsCard>;
-}
-
-// This direct Settings read stays out of Agent chat history.
-function PaySchedules() {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState('');
-  async function read() {
-    setBusy(true);
-    try {
-      const session = (await cloud?.auth.getSession())?.data.session;
-      const company = currentCompany();
-      if (!session || !company) throw new Error();
-      const response = await fetch('/api/connections/gusto', {
-        method: 'POST', redirect: 'error', cache: 'no-store',
-        headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream', 'x-buildtrack-company': company },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
-          params: { name: 'gusto_get_pay_schedules', arguments: {} } }),
-      });
-      const data = (await response.json()).result;
-      if (!response.ok || data.isError || !data.content[0]?.text) throw new Error();
-      setResult(JSON.stringify(JSON.parse(data.content[0].text), null, 2));
-    } catch { setResult('Pay schedules unavailable. Check your connection and access.'); }
-    finally { setBusy(false); }
-  }
-  return <>
-    <button className="btn btn-sm" disabled={busy} onClick={() => result ? setResult('') : void read()}>
-      {result ? 'Hide schedules' : busy ? 'Loading…' : 'View pay schedules'}
-    </button>
-    {result && <pre className="order-last max-h-64 w-full max-w-sm overflow-auto whitespace-pre-wrap break-all text-xs">{result}</pre>}
-  </>;
 }
