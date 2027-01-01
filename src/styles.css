@@ -216,6 +216,11 @@ svg {
   padding: 0 24px 12px;
 }
 
+.task-toolbar {
+  padding-top: 12px;
+  gap: 12px;
+}
+
 .sched-toolbar {
   flex-wrap: wrap;
 }
