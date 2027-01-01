@@ -128,6 +128,13 @@ function reviewFields(action: Action, needsTarget: boolean, jobId?: string, link
   return fields;
 }
 
+export function automaticSettings(action: Action) {
+  return action.automatic === true && action.source === 'page' && action.tool === 'settings' &&
+    Object.keys(action.args).every(key => key === 'section') &&
+    (action.args.section === undefined ||
+      (typeof action.args.section === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(action.args.section)));
+}
+
 export function ActionReview({ action, request, owner }: { owner: string; action: Action; request: ToolRequest }) {
   if (action.source === "page" && action.tool.startsWith("sidebar_")) return <SidebarReview key={action.id} action={action} request={request}/>;
   return <StandardReview action={action} request={request} owner={owner}/>;
@@ -182,15 +189,20 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   const find = action.args.find;
   const unavailable = needsTarget && (!valid(target) || (find !== undefined &&
     (!target.path || typeof find !== 'string' || !find || target.draft?.split(find).length !== 2)));
+  const opening = automaticSettings(action);
   const submitted = useRef(false);
   useEffect(()=>{
-    if (!action.preapproved || !page || action.tool!=='controls') return;
-    function share() {
+    if (!opening && !(action.preapproved && page && action.tool === 'controls')) return;
+    function onFocus() {
       if (document.visibilityState==='visible' && document.hasFocus()) void answer(true);
     }
-    share();
-    window.addEventListener('focus',share);
-    return ()=>window.removeEventListener('focus',share);
+    onFocus();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   },[action.id]);
   async function answer(approve: boolean, scope?: 'chat'|'always') {
     if ((approve && unavailable) || submitted.current || Date.now() >= expires) return;
@@ -198,7 +210,8 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     setStatus('Working…');
     try {
       if (approve && needsTarget && !valid(target)) throw Error();
-      const reply = approve && page && action.tool === 'controls' ? controls(action, owner) :
+      const reply = opening ? { navigation: true, verifyResult: true } :
+        approve && page && action.tool === 'controls' ? controls(action, owner) :
         approve && page ? { approved: true, verifyResult: true } : approve;
       await request('api/action', { id: action.id, reply, scope });
       if (approve && page) {
@@ -208,9 +221,12 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
         }
         else if (needsTarget && target) apply(target, action);
       }
-      setStatus(approve ? 'Approved' : 'Declined');
+      setStatus(opening ? 'Opening Settings…' : approve ? 'Approved' : 'Declined');
     } catch { setStatus('Could not verify the action. Check the page before retrying.'); }
   }
+  if (opening) return <p role="status" className="text-sm text-muted-foreground">
+    {status || 'Focus this tab to open Settings.'}
+  </p>;
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
     <strong>{memory ? (forget ? 'Forget this preference?' : 'Remember this preference across chats?') : action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>

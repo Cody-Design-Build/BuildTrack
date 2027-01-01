@@ -151,7 +151,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',e=>errors.push(e.message));
-  let control, filled=false, outages=0, denied=false;
+  let control, declinedSettings=false, navigated=false, filled=false, outages=0, denied=false;
   const entered=Promise.withResolvers(), latePoll=Promise.withResolvers();
   let shellNumber=0;
   const queue=[
@@ -239,6 +239,16 @@ try {
         return reply({});
       }
       if(id==='setup'){assert.equal(answer,true);setupReviewed=true;return reply({});}
+      if(id==='ask-settings'){
+        assert.equal(answer,false);
+        declinedSettings=true;
+        return reply({});
+      }
+      if(id==='open-settings'){
+        assert.deepEqual(answer,{navigation:true,verifyResult:true});
+        navigated=true;
+        return reply({});
+      }
       if(id==='fill'){filled=true;return reply({});}
       assert.deepEqual(req.postDataJSON(),{id:'request',reply:true});
       assert.ok(!reviewed);
@@ -255,7 +265,9 @@ try {
         args:{name:'Birch Cottage',existingOwners:[{id:'internal-123',name:'Sam Park'}],newOwners:[{firstName:'Lee',lastName:'Park',email:'lee@example.test'}]},expires:Date.now()+90000});
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
-      else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      else if(setupReviewed&&!filled) actions.push({conversation:'chat',id:control?'fill':'controls',automatic:true,rememberable:!control,source:'page',tool:control?'fill':'controls',args:control?{id:control,value:'North'}:{},expires:Date.now()+90000});
+      if(filled&&!declinedSettings) actions.push({conversation:'chat',id:'ask-settings',automatic:false,source:'page',tool:'settings',args:{section:'appearance'},expires:Date.now()+90000});
+      else if(filled&&!navigated) actions.push({conversation:'chat',id:'open-settings',automatic:true,source:'page',tool:'settings',args:{section:'connections'},expires:Date.now()+90000});
       return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',external:'Example client',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',external:clientId,pinned:true,messages:[],updated:1},
@@ -413,6 +425,10 @@ try {
   await button('Approve once').click();
   await page.getByText('fill Office name').waitFor({state:'hidden'});
   assert.equal(await page.getByLabel('Office name').inputValue(),'North');
+  await review.getByText('appearance',{exact:true}).waitFor();
+  await button('Decline').click();
+  await page.waitForURL(app+'/settings?section=connections',{timeout:5000});
+  assert.equal(await page.getByText('Approval needed',{exact:true}).count(),0);
   await button('Open session settings').click();
   assert.equal(await page.getByRole('link',{name:'Personal memory'}).getAttribute('href'),'/settings?section=memory');
   await button('My connections').click();
