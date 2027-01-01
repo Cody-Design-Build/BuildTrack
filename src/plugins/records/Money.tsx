@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, Download, Plus, Receipt, ReceiptText, Wallet } from 'lucide-react';
-import { useIsAdmin } from '../../lib/useIsAdmin';
+import { FinancialNavigation } from './FinancialNavigation';
 import { PageHeader } from '../../components/Layout';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
@@ -538,19 +538,12 @@ function MoneyTransactions() {
   );
 }
 
-function BankingLink() {
-  const owner = useIsAdmin(true);
-  return owner ? <Link className="j-tab" to="/banking">Banking</Link> : null;
-}
-
 export function Money() {
   const [params, setParams] = useSearchParams();
   const [creating, setCreating] = useState<string | null>(null);
   const allTabs = useSlot('moneyTabs');
   const allActions = useSlot('moneyActions');
 
-  const inTabs = allTabs.filter((t) => t.flow === 'in');
-  const outTabs = allTabs.filter((t) => t.flow === 'out');
   const inActions = allActions.filter((a) => a.flow === 'in');
   const outActions = allActions.filter((a) => a.flow === 'out');
 
@@ -619,39 +612,7 @@ export function Money() {
         }
       />
 
-      <nav className="j-tabs items-center !gap-0.5 [&_.j-tab]:px-2.5" aria-label="Financials views">
-        <button type="button" className={'j-tab' + (tabId === 'overview' ? ' active' : '')} onClick={() => goTab('overview')}>
-          Overview
-        </button>
-        <button type="button" className={'j-tab' + (tabId === 'transactions' ? ' active' : '')} onClick={() => goTab('transactions')}>
-          Transactions
-        </button>
-        {import.meta.env.VITE_CONNECTIONS === '1' && <BankingLink />}
-
-        {inTabs.length > 0 && (
-          <>
-            <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money in</span>
-            {inTabs.map((t) => (
-              <button key={t.id} type="button" className={'j-tab' + (tabId === t.id ? ' active' : '')} onClick={() => goTab(t.id)}>
-                {t.label}
-              </button>
-            ))}
-          </>
-        )}
-
-        {outTabs.length > 0 && (
-          <>
-            <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
-            <span className="shrink-0 whitespace-nowrap px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">Money out</span>
-            {outTabs.map((t) => (
-              <button key={t.id} type="button" className={'j-tab' + (tabId === t.id ? ' active' : '')} onClick={() => goTab(t.id)}>
-                {t.label}
-              </button>
-            ))}
-          </>
-        )}
-      </nav>
+      <FinancialNavigation tabs={allTabs} tab={tabId} select={goTab} />
 
       <div className="detail">
         {tabId === 'transactions' ? <MoneyTransactions /> : activeTab ? <activeTab.component /> : <MoneyOverview goTab={goTab} />}
