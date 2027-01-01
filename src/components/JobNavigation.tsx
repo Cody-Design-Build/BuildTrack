@@ -2,6 +2,7 @@ import { useState, type ComponentType } from 'react';
 import { CalendarDays, Calculator, Check, ChevronDown, ChevronRight, FolderOpen, LayoutDashboard, ListChecks, Package, Wallet, X, type LucideIcon } from 'lucide-react';
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from './ui/sheet';
 import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import type { Job } from '../data';
 import { isJobClosed } from '../jobs';
@@ -94,8 +95,10 @@ function MobileJobPicker({ job, tabs, primary, current, replace }: {
         <SheetHeader className="relative gap-0.5 border-b pr-16">
           <SheetTitle>Job sections</SheetTitle>
           <SheetDescription className="truncate">{job.name}</SheetDescription>
-          <SheetClose aria-label="Close" className="absolute right-3 top-3 grid size-11 place-items-center rounded-full bg-muted">
-            <X className="size-5" />
+          <SheetClose asChild>
+            <Button variant="outline" size="icon-lg" aria-label="Close" className="absolute right-3 top-3 size-11">
+              <X className="size-5" />
+            </Button>
           </SheetClose>
         </SheetHeader>
         <nav aria-label="Choose job view" className="overflow-y-auto overscroll-contain p-3 pb-[max(1rem,env(safe-area-inset-bottom))]">

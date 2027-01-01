@@ -14,6 +14,8 @@ That runs BuildTrack in your browser on sample data, with no sign-in. `npm run d
 
 The UI is built with [shadcn/ui](https://ui.shadcn.com) components (in `src/components/ui/`) on Tailwind CSS v4. Colours come from the theme engine (see Appearance below) as CSS tokens; the older hand-written styles in `src/styles.css` are loaded in a lower cascade layer, so Tailwind classes always win where they meet. Add more components with `npx shadcn@latest add <name>`.
 
+Before editing the interface, read the [BuildTrack design guide](design-guide.md).
+
 ## Appearance: themes, colour schemes, typography, surfaces and spacing
 
 ### Sidebar controls

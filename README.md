@@ -35,7 +35,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Personal surfaces (private preview)](docs/surface.md) covers application-first and conversation-first layouts and saving Agent views as pages. [Compose a view](docs/surface.md#compose-a-view) with Jobs, Tasks and Contacts.
 - [Pi foundation and upgrade procedure](docs/pi.md) covers upstream releases, compatibility checks and recovery.
 - [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
-- [Development](docs/development.md) describes the code and tests.
+- [Development](docs/development.md) covers the code, tests and [design guide](docs/design-guide.md).
 
 Keep private data, secrets, uploaded files, pricing tables, company procedures and deployment configuration outside the source tree. Start with [.env.example](.env.example). Anything prefixed with VITE_ is visible to the browser. The repository contains no hosted account, production database, signing service or private procedure library.
 

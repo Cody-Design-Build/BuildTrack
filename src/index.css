@@ -65,3 +65,11 @@
     font-feature-settings: 'cv11', 'ss01';
   }
 }
+
+/* One Appearance radius for kit, legacy and custom actions, including portal
+   content. Leave other widgets implemented with buttons (e.g. switches) alone.
+   Keep this outside the utility layer so local shape classes cannot override it. */
+:is(button:not([role]), [role="button"], [data-slot="button"], .btn,
+    input:is([type="button"], [type="submit"], [type="reset"])) {
+  @apply rounded-md;
+}

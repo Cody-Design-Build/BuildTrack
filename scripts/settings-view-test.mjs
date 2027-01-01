@@ -11,6 +11,7 @@ try {
     const button = await close.boundingBox();
     assert.ok(Math.abs(button.x + button.width - card.x - card.width) < 2, 'Close aligns with the Settings card');
     assert.ok(button.width >= 40 && button.height >= 40);
+    assert.ok(await close.evaluate(el => parseFloat(getComputedStyle(el).borderRadius) < el.offsetHeight / 2), "Close uses the standard button corners");
   }
   const sidebar = page.locator('#main-sidebar');
   const switcher = sidebar.getByLabel('Switch apps');
@@ -33,10 +34,25 @@ try {
     await page.getByRole('navigation', { name: 'Settings sections' }).waitFor();
     assert.equal(await switcher.getAttribute('title'), name);
   }
+  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+  const corners = page.getByRole('slider', { name: /Exact size/ });
+  for (const [key, setting, expected] of [['Home', '0px', '0px'], ['End', '20px', '15px'], ['Home', '0px', '0px']]) {
+    await corners.press(key);
+    await page.waitForFunction(expected => getComputedStyle(document.documentElement)
+      .getPropertyValue('--radius').trim() === expected, setting);
+    await page.evaluate(() => Promise.all(document.getAnimations()
+      .filter(animation => animation.transitionProperty?.includes('radius'))
+      .map(animation => animation.finished)));
+    const mismatches = await page.getByRole('button').evaluateAll((buttons, expected) =>
+      buttons.filter(button => getComputedStyle(button).borderTopLeftRadius !== expected)
+        .map(button => button.getAttribute('aria-label') || button.textContent.trim().slice(0, 25)), expected);
+    assert.deepEqual(mismatches, [], 'Buttons follow Appearance → Corners');
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('http://127.0.0.1:5197/settings?section=profile');
   await checkClosePosition();
-  await close.click();
+  await close.focus();
+  await page.keyboard.press('Enter');
   await page.waitForURL('http://127.0.0.1:5197/');
 } finally {
   await browser.close();
