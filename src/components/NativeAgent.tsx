@@ -530,6 +530,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           {m.files?.map(file =>
           <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected, full, replaceable]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
+  const reviewCard = useRef<HTMLDivElement>(null);
   const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected);
   const history = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
@@ -674,7 +675,9 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         {!w.selected && <h2 className="my-auto text-center text-xl">Start a conversation</h2>}
         {messages}
         {ready && w.current?.running && w.snapshot?.actions?.filter(a=>a.conversation===w.selected).map(action=>
-          <ActionReview owner={account.key} key={action.id} action={action} request={w.tool}/>)}
+          <div key={action.id} ref={reviewCard} tabIndex={-1}>
+            <ActionReview owner={account.key} action={action} request={w.tool}/>
+          </div>)}
         {hostedAgent && import.meta.env.VITE_CONNECTIONS==='1' && ready && showConnections &&
           <div data-agent-ui><Connections inline /></div>}
         {w.sending && <p role="status">Sending…</p>}
@@ -687,6 +690,13 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       <div className={compact ? 'relative mx-3 mb-3 shrink-0' : 'relative mx-auto w-full max-w-3xl shrink-0 px-3 pb-[var(--pad-card)]'}
         onKeyDown={e=>{if (compact && e.key==='Escape') setView('Files');}}>
         {compact && ready && <div id="page-session-settings" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[min(55dvh,calc(100dvh-18rem))] overflow-auto rounded-lg border border-[var(--surface-border)] bg-popover p-3 shadow-[var(--shadow)]" hidden={!settingsOpen}>{settings}</div>}
+      {ready && reviewing && w.current?.running && <div role="alert" className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-primary bg-card px-3 py-2 text-sm">
+        <strong>Approval needed</strong>
+        <button type="button" className="btn btn-sm underline" onClick={() => {
+          reviewCard.current?.focus({preventScroll:true});
+          reviewCard.current?.scrollIntoView({block:'start'});
+        }}>Show review</button>
+      </div>}
       {full && <div ref={setChips}/>}
       <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
         e.preventDefault();

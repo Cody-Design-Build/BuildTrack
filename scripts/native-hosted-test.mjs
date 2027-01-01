@@ -367,6 +367,9 @@ try {
   await page.locator('summary').filter({hasText:'1 step'}).click();
   await page.getByText('Reading the budget',{exact:true}).waitFor();
   const review=page.getByRole('region',{name:'Review Agent action'});
+  await page.getByText('Approval needed', {exact:true}).waitFor();
+  await button('Show review').click();
+  assert.ok(await review.evaluate(node => node.parentElement === document.activeElement));
   assert.equal(await review.locator('pre').isVisible(),false);
   assert.equal(await review.getByRole('link',{name:'Maple Site'}).getAttribute('href'),'/jobs/example');
   const deadline = await page.evaluate(ms=>new Date(ms).toLocaleTimeString(),extendedUntil);

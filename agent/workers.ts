@@ -78,6 +78,7 @@ function sandbox(home: string, run: string, offline: boolean) {
     "personal.ts",
     "links.ts",
     "gate.ts",
+    "workspace-edits.ts",
     "buildtrack.ts",
     "node_modules",
     "package.json",

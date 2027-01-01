@@ -474,6 +474,22 @@ test("Workspace discovery and reads stay on the member read route in read-only m
   await assert.rejects(run("calendar_delete"));
 });
 
+test("Workspace cards survive a missed notification without extending other provider reviews", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const reviews = approvals();
+  const edit = reviews.ask("alice", "doc", "provider", "drive_create", {});
+  const mail = reviews.ask("alice", "mail", "provider", "gmail_search", {});
+  const [card] = reviews.list("alice");
+  assert.equal(card.expires, Date.now() + 15 * 60_000);
+  t.mock.timers.tick(90_000);
+  assert.equal(await mail, reviewExpired);
+  t.mock.timers.tick(12 * 60_000);
+  assert.equal(reviews.open("alice", card.id), Date.now() + 5 * 60_000);
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(await edit, reviewExpired);
+  assert.equal(reviews.answer("alice", card.id, true), false);
+});
+
 test("delegated reviews wait for the member and extend only on first display", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
   const reviews = approvals();

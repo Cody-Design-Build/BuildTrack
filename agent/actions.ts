@@ -1,3 +1,4 @@
+import { workspaceEdits } from "./workspace-edits.ts";
 import { randomUUID } from "node:crypto";
 
 import type { DatabaseSync } from "node:sqlite";
@@ -111,7 +112,8 @@ export function approvals(db?: DatabaseSync, company = "") {
       // Page labels still have to come from the active browser.
       if (preapproved && source === "provider") return Promise.resolve(true);
       const id = randomUUID();
-      const lifetime = delegated ? 15 * 60_000 : 90_000;
+      const waitForDisplay = delegated || (source === "provider" && workspaceEdits.has(tool));
+      const lifetime = waitForDisplay ? 15 * 60_000 : 90_000;
       const proposal: Proposal = {
         id,
         conversation,
@@ -123,7 +125,7 @@ export function approvals(db?: DatabaseSync, company = "") {
         rememberable,
         preapproved,
         expires: Date.now() + lifetime,
-        ...(delegated ? { awaitingDisplay: true } : {}),
+        ...(waitForDisplay ? { awaitingDisplay: true } : {}),
       };
       return new Promise<unknown>((resolve) => {
         let timer = setTimeout(() => finish(reviewExpired), lifetime);

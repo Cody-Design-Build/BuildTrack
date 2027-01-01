@@ -1,3 +1,4 @@
+import { workspaceEdits } from "./workspace-edits.ts";
 import { request as send, type IncomingMessage } from "node:http";
 
 // Workers can ask only their own supervisor, while the browser request is active.
@@ -15,9 +16,11 @@ export async function priceLine(args: unknown) {
 }
 
 export async function requestWorkspaceAction(args: unknown) {
-  // Allow the delegated review window plus record lookups and dispatch.
-  const timeout = args && typeof args === "object" && "source" in args && args.source === "buildtrack"
-    ? 25 * 60_000 : 360_000;
+  // Leave time for first display, review, fresh record checks and dispatch.
+  const longReview = args && typeof args === "object" && "source" in args &&
+    (args.source === "buildtrack" || (args.source === "provider" &&
+      "tool" in args && typeof args.tool === "string" && workspaceEdits.has(args.tool)));
+  const timeout = longReview ? 25 * 60_000 : 360_000;
   return (
     await readGate("/workspace-action", timeout, JSON.stringify(args))
   ).toString();

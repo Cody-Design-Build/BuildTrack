@@ -1,3 +1,4 @@
+import { workspaceEdits } from "./workspace-edits.ts";
 import { findJobMail, jobMailTool, type JobMail } from "./job-mail.ts";
 import {
   Client,
@@ -52,21 +53,6 @@ const pageChanges = new Set([
   "sidebar_create", "sidebar_update", "sidebar_duplicate", "sidebar_undo",
 ]);
 
-// Only these Workspace actions may use the supervisor's privileged connector route.
-// Each must also be advertised for the same connection as the preview operation.
-const workspaceEdits = new Set([
-  "drive_create",
-  "drive_rename",
-  "docs_append",
-  "docs_replace_text",
-  "slides_replace_text",
-  "slides_add",
-  "sheets_write",
-  "calendar_create_event",
-  "calendar_update_event",
-  "contacts_create",
-  "contacts_update",
-]);
 const workspacePreview = "workspace_preview_edit";
 
 type Credential = (id: string) => Promise<{ token: string; company: string }>;
