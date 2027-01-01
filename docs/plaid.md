@@ -6,17 +6,17 @@ A bank connection belongs to the company. It stays out of My Connections, team g
 
 ## Browse transactions
 
-Workspace owners can open **Financials → Banking**, visit `/banking`, or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing Plaid installations use the same tables and bank authorizations. No new migration is required for the register.
+Workspace owners can open **Financials → Banking**, visit `/banking`, or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
 
 The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
 
 Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. To check when the importer ran, open **Bank feed status**.
 
-Account numbers on this screen are display labels assigned within each bank. They can change when another account is added and do not represent the last digits of a real account. Only accounts with imported activity appear in the filters. If an account looks empty, check its feed status and compare with the bank statement.
+The register and account filter use the official name from Plaid, falling back to the display name. Search by name or the last four digits. When the bank supplies no four-digit mask, only the name appears. Duplicate or unnamed accounts use a numbered label. Only accounts with imported activity appear in the filters. If an account looks empty, check its feed status and compare with the bank statement.
 
 ## Prepare Supabase
 
-Follow the [database setup](self-hosting.md#2-create-the-database) to apply the [Plaid migration](../supabase/migrations/20270101210000_plaid.sql) before enabling the connector. It creates three tables in the private `plaid_private` schema. Keep this schema out of the Data API. Transaction amounts use Plaid's sign convention. Pending rows use the provider's provisional date until replaced. Removed rows and inactive account IDs remain available for reconciliation. The company foreign key prevents accidental deletion of a workspace with bank history.
+Follow the [database setup](self-hosting.md#2-create-the-database) to apply the [Plaid migration](../supabase/migrations/20270101210000_plaid.sql) and the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) before enabling the connector. It creates three tables in the private `plaid_private` schema. Keep this schema out of the Data API. Transaction amounts use Plaid's sign convention. Pending rows use the provider's provisional date until replaced. Removed rows and inactive account IDs remain available for reconciliation. The company foreign key prevents accidental deletion of a workspace with bank history.
 
 For each company and environment, provision a dedicated PostgreSQL login using an administrative connection. Replace the example UUID everywhere with the company's canonical lowercase UUID. Use `plaid_production_` instead of `plaid_sandbox_` for production. Row-level security checks this exact role name on reads and writes.
 

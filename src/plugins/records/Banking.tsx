@@ -163,7 +163,7 @@ function Register({ rows }: { rows: Entry[] }) {
               {row.merchant && row.description !== row.merchant && <div className="text-xs text-muted-foreground">{row.description}</div>}
               <div className="mt-1 text-xs text-muted-foreground md:hidden">{status}</div>
             </TableCell>
-            <TableCell className="hidden md:table-cell">{row.bank}<div className="text-xs text-muted-foreground">{row.account}</div></TableCell>
+            <TableCell className="hidden md:table-cell">{row.bank}<div className="max-w-56 whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]">{row.account}</div></TableCell>
             <TableCell className="hidden text-xs text-muted-foreground md:table-cell">{status}</TableCell>
             <TableCell className={'pr-4 text-right font-medium tabular-nums ' + (Number(row.amount) < 0 ? 'text-emerald-700 dark:text-emerald-400' : '')}>{amount(row)}</TableCell>
           </TableRow>;
