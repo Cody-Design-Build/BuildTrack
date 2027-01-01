@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { viewLinks } from '../surface';
+import { useAvailableSidebarItems } from './useSidebarNav';
+import { PageChat } from './PageEvidence';
 import { usePlugins } from '../plugins/registry';
 import { sidebarProposal } from '../sidebarProposal';
 import { useSurfaces } from '../useSurfaces';
@@ -8,6 +12,9 @@ import type { Action } from './ActionReview';
 export function SidebarReview({ action, request }: { action: Action; request: ToolRequest }) {
   const { items, key, save, enabled } = useSurfaces();
   const Page = usePlugins().find(plugin => plugin.surfacePage)?.surfacePage;
+  const navigate = useNavigate();
+  const available = useAvailableSidebarItems();
+  const [selected, select] = useState(0);
   const review = useRef<HTMLElement>(null);
   const submitted = useRef(false);
   const [warning, setWarning] = useState('');
@@ -24,9 +31,12 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   });
   useEffect(() => { review.current?.scrollIntoView({ block: 'center' }); }, []);
   const { plan } = initial;
+  const creating = action.tool === 'sidebar_create';
+  const landing = plan?.preview && viewLinks(plan.preview, available)[0]?.page;
+  const origin = useRef(location.href);
   const stale = initial.items !== items || initial.key !== key;
   const unavailable = !plan || stale || !Page;
-  async function answer(approve: boolean) {
+  async function answer(approve: boolean, open = false) {
     if (submitted.current || (approve && unavailable) || Date.now() >= action.expires) return;
     submitted.current = true;
     setStatus('Working…');
@@ -38,8 +48,18 @@ export function SidebarReview({ action, request }: { action: Action; request: To
         setWarning('Save or cancel the open draft first.');
         return;
       }
+      const canLeave = () => location.href === origin.current && !document.querySelector('[data-unsaved="true"]');
+      if (open && !canLeave()) {
+        submitted.current = false;
+        setStatus('');
+        setWarning('The page changed or has unsaved work. Choose Save only to stay here.');
+        return;
+      }
       await request('api/action', { id: action.id, reply: approve ? plan?.reply : false });
-      if (approve && plan?.saveId && plan.preview) save(plan.saveId, plan.preview);
+      if (approve && plan?.saveId && plan.preview) {
+        save(plan.saveId, plan.preview);
+        if (open && landing && canLeave()) navigate(`/surface/${plan.saveId}/${landing.id}`);
+      }
       setStatus(approve ? 'Approved' : 'Declined');
     } catch {
       setStatus('Could not verify this action. Check the view switcher before retrying.');
@@ -60,13 +80,25 @@ export function SidebarReview({ action, request }: { action: Action; request: To
         <details><summary className="cursor-pointer">Page definitions</summary>
           <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify(plan.preview, null, 2)}</pre>
         </details>
-        {plan.preview.pages.map(page => <div inert key={page.id}><Page page={page}/></div>)}
+        <div role="group" aria-label="Preview pages" className="flex flex-wrap gap-1">
+          {plan.preview.pages.map((page, index) => <button key={page.id} type="button"
+            aria-pressed={selected === index} onClick={() => select(index)}
+            className="max-w-full rounded border px-2 py-1 text-left text-xs aria-pressed:bg-primary aria-pressed:text-primary-foreground">
+            {page.title}
+          </button>)}
+        </div>
+        <PageChat.Provider value={null}>
+          <div inert key={selected}><Page page={plan.preview.pages[selected]}/></div>
+        </PageChat.Provider>
       </div> : <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(plan.reply, null, 2)}</pre>}
     </>}
     {warning && !status && <p role="alert">{warning}</p>}
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button className="btn" onClick={() => void answer(false)}>Decline</button>
-      <button className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{plan?.saveId ? 'Approve and save' : 'Share once'}</button>
+      {creating && plan?.saveId ? <>
+        <button className="btn" disabled={unavailable} onClick={() => void answer(true)}>Save only</button>
+        <button className="btn primary" disabled={unavailable || !landing} onClick={() => void answer(true, true)}>Approve and open</button>
+      </> : <button className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{plan?.saveId ? 'Approve and save' : 'Share once'}</button>}
     </div>}
   </section>;
 }

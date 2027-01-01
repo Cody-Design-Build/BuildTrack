@@ -58,6 +58,8 @@ A source plugin is a way to organize code. Give it a workspace switch only when 
 
 ## Let Surface evolve
 
+Read [Surface design and ICM](surface-design.md) for the folders-first approach, the two navigation layouts and the boundary between workflow rules, shared data and personal views.
+
 A surface owns navigation and layout. A view describes what to display. BuildTrack and Base use application-first navigation. Agent uses a conversation-first session rail. Personal surfaces select either arrangement with the same ordered page definitions. Built-in routes keep their native editors. Filtered pages use the same data view schema, reader and visibility rules as Agent tabs. Dashboards reuse the same block renderer in both locations. Keep personal layout and tab choices separate from business records, session identity and authorization.
 
 Start with purpose-built screens. As common patterns emerge, expose reusable tables, forms, filters and actions. Eventually a person could ask Surface for “unpaid invoices grouped by project manager,” refine the result conversationally, then save it privately or share the view with their team.

@@ -1,5 +1,7 @@
 # Personal surfaces
 
+Read [Surface design and ICM](surface-design.md) for the folders-first approach, the two navigation layouts and the boundary between workflow rules, shared data and personal views.
+
 A **surface** decides what goes on the left, in the center and on the right. A **view** displays a specific set of records or dashboard blocks. Select **Switch apps** at the top left to change surfaces. **BuildTrack** is the standard construction workspace, previously called Surface. **Base** is another application-first workspace where enabled. **Agent** is conversation-first.
 
 | Layout | Left | Center | Right |
@@ -23,11 +25,19 @@ To verify, compare the enrolled account with a second member in a separate brows
 
 ## Start in chat
 
-With [Agent configured](agents.md), open the pane on any page or use the full Agent workspace. Try “Create an application-first surface named Surface 2. Put a dashboard with an overdue count first, followed by the built-in Jobs and Tasks screens.” With an empty composer, **Switch apps → Create with Agent** opens an editable suggestion. Nothing sends until you submit it.
+With [Agent configured](agents.md), use full Agent or the chat pane. With an empty composer, choose **Switch apps → Create with Agent**. Edit the suggested Project Manager request or write your own. Nothing sends until you submit it.
 
-Review the live preview in chat. Choose **Approve and save**, then open **Switch apps → Surface 2**. Declining leaves your sidebars unchanged. Agent can also reorder pages, add links, duplicate a sidebar under a new name or restore its previous saved version.
+> Create and open a private application-first surface called Project Manager. Start with Morning Briefing showing an overdue count and my open tasks grouped by job. Add Jobs as a table, Outstanding Tasks grouped by job and Contacts sorted by name.
 
-For a conversation-first example, ask “Create a conversation-first surface called Planning. Put overdue tasks grouped by job in the first tab and a two-week dashboard in the second.” After approval, select **Planning** from the switcher. Ask “Move the dashboard to the first tab of this surface” to change the defaults. Agent receives the active surface ID and, when applicable, the page slug. Select **BuildTrack** to clear the selection.
+Agent can propose the entire menu and its pages in one review. Select page names to preview each view. The order determines the sidebar and the first available page opens first, regardless of which page you previewed. Built-in screens appear as links.
+
+- **Approve and open** saves the private surface in this browser and takes you there. Check the name in the top-left switcher and click through the sidebar.
+- **Save only** keeps you in chat. Use this if you have unsaved work. Open the result later from **Switch apps**.
+- **Decline** leaves your sidebars unchanged.
+
+To revise a saved surface, ask Agent to reorder pages, change widgets or add links. Review and choose **Approve and save**. Agent can also duplicate a sidebar under a new name or restore its previous saved version.
+
+For a conversation-first example, ask “Create a conversation-first surface called Planning. Put overdue tasks grouped by job in the first tab and a two-week dashboard in the second.” Choose **Approve and open** to enter Agent with those tabs. Ask “Move the dashboard to the first tab of this surface” to change the defaults. Agent receives the active surface ID and, when applicable, the page slug. Select **BuildTrack** to clear the selection.
 
 Agent asks before reading your sidebar list or a saved definition. **Share once** sends the displayed metadata or definition, excluding live table rows. Agent may request the list again to verify a save. Each change needs approval even in Automatic mode. Read-only mode prevents changes. If the sidebar changed since Agent read it, decline and ask Agent to refresh. Use the manual editor for definitions too large to fit the chat request or response.
 
