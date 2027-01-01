@@ -5,7 +5,15 @@ import { taskRefs, usePlugins } from '../plugins/registry';
 import { useStore } from '../store';
 import { Button } from './ui/button';
 
-export function AgentDataView({ view, action }: { view: AgentView; action?: React.ReactNode }) {
+export function AgentDataView({
+  view,
+  action,
+  controls,
+}: {
+  view: AgentView;
+  controls?: React.ReactNode;
+  action?: React.ReactNode;
+}) {
   const { db } = useStore();
   const plugins = usePlugins();
   const [today, setToday] = useState(todayYmd);
@@ -50,6 +58,7 @@ export function AgentDataView({ view, action }: { view: AgentView; action?: Reac
         <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{rows.length}</span>
         {action}
       </header>
+      {controls}
       {filters.length > 1 && <p className="break-words text-xs text-muted-foreground">{filters.join(' · ')}</p>}
       {rows.length === 0 && <p className="text-muted-foreground">No matching records.</p>}
       <ul>

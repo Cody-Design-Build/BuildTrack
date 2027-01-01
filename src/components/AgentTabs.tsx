@@ -306,6 +306,103 @@ export function OpenAgentTab({ inline = false, ...props }: LauncherProps & { inl
   );
 }
 
+type TaskView = Extract<AgentView, { source: 'tasks' }>;
+const presets: TaskView[] = [
+  { source: 'tasks', title: 'Tasks' },
+  { source: 'tasks', title: 'Open', status: 'Open' },
+  { source: 'tasks', title: 'Due today', due: 'today' },
+  { source: 'tasks', title: 'Overdue', due: 'overdue' },
+  { source: 'tasks', title: 'Next 14 days', due: 'lookahead' },
+  { source: 'tasks', title: 'Done', status: 'Done' },
+];
+
+function TaskControls({ workspace, view }: { workspace: Workspace; view: TaskView }) {
+  const { library } = workspace;
+  const savedTasks = library.value.filter((v) => v.source === 'tasks');
+  const choices = [...presets, ...savedTasks];
+  const definition = JSON.stringify(agentViewSchema.parse(view));
+  const current = choices.findIndex((v) => JSON.stringify(agentViewSchema.parse(v)) === definition);
+  function replace(next: TaskView) {
+    workspace.open({ kind: 'data', view: agentViewSchema.parse(next) }, true);
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label="Task view"
+        className="h-8 max-w-full rounded-md border bg-background px-2 text-sm"
+        value={current}
+        onChange={(e) => replace(choices[Number(e.target.value)])}
+      >
+        {current < 0 && (
+          <option value="-1" disabled>
+            Custom
+          </option>
+        )}
+        {presets.map((v, i) => (
+          <option key={i} value={i}>
+            {i ? v.title : 'All tasks'}
+          </option>
+        ))}
+        {!!savedTasks.length && (
+          <optgroup label="Saved views">
+            {savedTasks.map((v, i) => (
+              <option key={i} value={presets.length + i}>
+                {v.title}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+      <input
+        type="search"
+        aria-label="Search tasks or jobs"
+        placeholder="Search tasks or jobs"
+        className="h-8 min-w-0 flex-[1_1_10rem] rounded-md border bg-transparent px-2"
+        maxLength={160}
+        value={view.search ?? ''}
+        onChange={(e) => {
+          const search = e.target.value.trimStart();
+          workspace.open({ kind: 'data', view: { ...view, search: search || undefined } }, true);
+        }}
+      />
+      {current < 0 && (
+        <Popover>
+          <PopoverTrigger className="rounded p-2 hover:bg-muted" title="Bookmark view" aria-label="Bookmark view">
+            <Bookmark className="size-4" />
+          </PopoverTrigger>
+          <PopoverContent align="end">
+            <form
+              className="space-y-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const title = String(new FormData(e.currentTarget).get('title')).trim();
+                const next = { ...view, title };
+                library.store([...library.value, agentViewSchema.parse(next)]);
+                replace(next);
+              }}
+            >
+              <label className="block text-sm">
+                Task view name
+                <input
+                  name="title"
+                  required
+                  pattern=".*\S.*"
+                  maxLength={80}
+                  defaultValue={(view.search || view.title).slice(0, 80)}
+                  className="mt-1 w-full rounded-md border bg-transparent p-2"
+                />
+              </label>
+              <button className="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground">
+                Save task view
+              </button>
+            </form>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
 export function AgentTabBody({ workspace }: { workspace: Workspace }) {
   const dashboards = useDashboards();
   const Page = usePlugins().find((p) => p.surfacePage)?.surfacePage;
@@ -325,7 +422,9 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
       {selected.kind === 'data' ? (
         <AgentDataView
           view={selected.view}
+          controls={selected.view.source === 'tasks' && <TaskControls workspace={workspace} view={selected.view} />}
           action={
+            selected.view.source !== 'tasks' &&
             custom &&
             !bookmarked && (
               <button
