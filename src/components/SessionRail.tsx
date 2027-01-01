@@ -100,10 +100,10 @@ export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, s
                 {!compact && s.external && <span title={s.external} className="block truncate text-xs text-muted-foreground">
                   {clientId.test(s.external) ? 'MCP' : 'MCP · '+s.external}
                 </span>}
-                <span className={'block truncate text-[13px] '+(s.unread?'font-semibold':'')}>{s.title}</span>
+                <span className={'block truncate '+(s.unread?'font-semibold':'')}>{s.title}</span>
                 {!compact && detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
               </span>
-              <small aria-hidden="true" className={'shrink-0 tabular-nums '+(!picker && !s.running?'group-hover:hidden group-focus-within:hidden ':'')+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
+              <small aria-hidden="true" className={'shrink-0 text-xs tabular-nums '+(!picker && !s.running?'group-hover:hidden group-focus-within:hidden ':'')+(s.running||s.unread?'text-primary':'text-muted-foreground')}>
                 {left ? <span className="flex items-center gap-1 text-primary"><Clock className="size-3"/>{countdown}</span> : s.running?elapsed(s.started):s.unread?'Done':recent(s.updated)}
               </small>
             </>}
@@ -147,7 +147,7 @@ export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, s
     {picker && !collapsed && (
       <div className="flex items-center gap-1 rounded-lg bg-muted p-1">
         {['Active','Settled'].map(label=><button key={label} aria-pressed={settled===(label==='Settled')}
-          className="flex-1 rounded-md py-1 text-xs font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+          className="flex-1 rounded-md py-1 font-medium text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
           onClick={()=>setSettled(label==='Settled')}>{label}</button>)}
       </div>
     )}
@@ -158,27 +158,27 @@ export function SessionRail({snoozes,openSettings,jobs, linkedNames, sessions, s
       {!collapsed && !(picker && settled) && <div className="flex max-h-[45%] shrink-0 flex-col overflow-y-auto">
         {snoozed.length > 0 && <>
           <button type="button" aria-expanded={showSnoozed} onClick={()=>setShowSnoozed(!showSnoozed)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 font-medium text-muted-foreground hover:bg-sidebar-accent">
             Snoozed
-            <span className="ml-auto tabular-nums">{snoozed.length}</span>
+            <span className="ml-auto text-xs tabular-nums">{snoozed.length}</span>
             <ChevronRight className={showSnoozed?'size-3 rotate-90':'size-3'}/>
           </button>
           {showSnoozed && <div className="min-h-0 overflow-y-auto">{sessionList(snoozed,false)}</div>}
         </>}
         {!picker && <>
           <button aria-label="Settled" aria-expanded={showHistory} disabled={!!query} onClick={()=>setSettled(!settled)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
-            Settled <span className="ml-auto tabular-nums">{history.length}</span>
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 font-medium text-muted-foreground hover:bg-sidebar-accent">
+            Settled <span className="ml-auto text-xs tabular-nums">{history.length}</span>
             <ChevronRight className={showHistory?'size-3 rotate-90':'size-3'}/>
           </button>
           {showHistory && <div className="min-h-0 overflow-y-auto">{sessionList(history,true)}</div>}
         </>}
         {mcp.length > 0 && <>
           <button type="button" aria-expanded={showMcp} onClick={()=>setShowMcp(!showMcp)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+            className="flex w-full items-center gap-2 rounded-md px-2 py-2 font-medium text-muted-foreground hover:bg-sidebar-accent">
             MCP sessions
-            {unread > 0 && <span className="text-primary">{unread} unread</span>}
-            <span className="ml-auto tabular-nums">{mcp.length}</span>
+            {unread > 0 && <span className="text-xs text-primary">{unread} unread</span>}
+            <span className="ml-auto text-xs tabular-nums">{mcp.length}</span>
             <ChevronRight className={showMcp?'size-3 rotate-90':'size-3'}/>
           </button>
           {showMcp && <div className="min-h-0 overflow-y-auto">{sessionList(mcp,false)}</div>}

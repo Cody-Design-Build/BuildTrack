@@ -84,7 +84,7 @@ Reopening a conversation restores its tabs in this browser. For custom filtered 
 
 For an offline check, run `node scripts/native-agent.mjs` and then `node scripts/agent-tabs-test.mjs` in a second terminal with Chromium installed. Set `CHROME_PATH` if needed. This uses sample records and scripted replies. Live model suggestions and macOS have not been verified.
 
-Select conversations in the left session list. Expand the sidebar or open the menu on phones to see the list. Click the title in the header to rename the current conversation. The chat follows your Appearance settings.
+Select conversations in the left session list. Expand the sidebar or open the menu on phones to see the list. Click the title in the header to rename the current conversation. In **Settings → Appearance**, choose a font and text size for chat and the session list. Session titles and section labels use the same size. Counts and timestamps stay one step smaller.
 
 In the right-hand Agent panel, click the current title or its visible pencil to rename it. The chevron across the divider opens the session list for switching. Choose **+** beside the chevron to start a new session directly. Switch back to the previous conversation to resume its unsent draft. The button is dimmed when you’re already in a new session. To rename another conversation without selecting it, open the full Agent workspace and choose **⋯ → Rename session** on its row.
 
