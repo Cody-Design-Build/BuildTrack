@@ -25,6 +25,36 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         (root / "key").write_bytes(p.Fernet.generate_key())
         (root / "settings.json").write_text(json.dumps(self.cfg))
 
+    async def test_plaid_status_is_company_owner_only(self):
+        self.cfg["plaid_environment"] = "sandbox"
+        (p.HOME / "settings.json").write_text(json.dumps(self.cfg))
+
+        async def identity(req, cfg):
+            req.state.role = role
+            return "a", set()
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"]
+        ) as client:
+            body = {"action": "admin", "company": "one"}
+            with patch.object(p, "identity", identity), patch.object(p.plaid_feed, "status") as status:
+                status.return_value = {"items": [], "secret": "private"}
+                role = "member"
+                self.assertEqual((await client.post(p.BASE, json=body)).status_code, 403)
+                role = "admin"
+                self.assertNotIn("plaid", (await client.post(p.BASE, json=body)).json())
+                role = "owner"
+                wrong = await client.post(p.BASE, json={**body, "company": "other"})
+                self.assertEqual(wrong.status_code, 403)
+                status.assert_not_called()
+                result = (await client.post(p.BASE, json=body)).json()
+                self.assertEqual(result["plaid"], {"environment": "sandbox", "items": []})
+                status.assert_called_once_with(p.HOME / "plaid" / "feed.json", False, "one")
+                self.assertNotIn("plaid", [a["id"] for a in result["apps"]])
+                status.side_effect = ValueError("private")
+                result = (await client.post(p.BASE, json=body)).json()
+                self.assertEqual(result["plaid"], {"unavailable": True})
+
     def test_roles(self):
         self.assertEqual(p.grants(self.cfg, "a", "member"), {"truss"})
         self.assertFalse(p.grants(self.cfg, "b", "admin"))

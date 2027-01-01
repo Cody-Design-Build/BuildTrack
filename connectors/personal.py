@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import psycopg
 import tempfile
 import time
 from contextlib import asynccontextmanager
@@ -22,6 +23,7 @@ from mcp.types import TextContent
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+import plaid_feed
 import workspace_edits
 import workspace_drive
 import workspace_calendar
@@ -104,6 +106,19 @@ def configured(cfg, key):
 def gusto_owner(cfg, uid, role):
     mapping = cfg.get("gusto", {}).get("admins", {})
     return role == "owner" and len(mapping) == 1 and bool(mapping.get(uid))
+
+
+def bank_feed(cfg):
+    environment = cfg["plaid_environment"]
+    if environment not in ("sandbox", "production"):
+        return {"unavailable": True}
+    try:
+        summary = plaid_feed.status(
+            HOME / "plaid" / "feed.json", environment == "production", cfg["company"]
+        )
+        return {"environment": environment, "items": summary["items"]}
+    except (OSError, ValueError, KeyError, TypeError, psycopg.Error):
+        return {"unavailable": True}
 
 
 def manage(cfg, role, body, uid=None):
@@ -753,7 +768,11 @@ async def handle(req, cfg):
                 latest = json.loads((HOME / "settings.json").read_text())
                 if latest["company"] != cfg["company"]:
                     raise PermissionError
-                return JSONResponse(manage(latest, req.state.role, body, uid))
+                policy = manage(latest, req.state.role, body, uid)
+                # A company feed is never a personal grant or an Agent tool.
+                if req.state.role == "owner" and "plaid_environment" in latest:
+                    policy["plaid"] = await asyncio.to_thread(bank_feed, latest)
+                return JSONResponse(policy)
             return JSONResponse(await settings(cfg, uid, allowed, body))
     isolated = url == BASE + "/gusto"
     allowed = allowed & {"gusto"} if isolated else allowed - {"gusto"}
