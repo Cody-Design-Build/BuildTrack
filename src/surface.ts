@@ -1,3 +1,4 @@
+import { compositionSchema } from './composition';
 import { agentViewSchema } from './agent-view';
 import { z } from 'zod';
 import type { PluginNavItem } from './plugins/sdk';
@@ -14,11 +15,12 @@ export const nativeRoute = z.enum([
   '/', '/jobs', '/tasks', '/contacts', '/procurement', '/schedule', '/crew', '/files', '/money', '/reports', '/changes',
 ]);
 const page = z.strictObject({
+  composition: compositionSchema.optional(),
   view: agentViewSchema.optional(),
   to: nativeRoute.optional(),
   id: z.string().regex(/^[a-z0-9-]{1,60}$/), title, blocks: z.array(block).max(20),
-}).refine(p => !(p.to && p.view) && (!(p.to || p.view) || !p.blocks.length),
-  'Choose one page source: a built-in screen, a data view or dashboard blocks.');
+}).refine(p => [p.to, p.view, p.composition, p.blocks.length].filter(Boolean).length <= 1,
+  'Choose one page source: a built-in screen, a data view, a composition or dashboard blocks.');
 const definition = z.strictObject({
   layout: z.enum(['application', 'conversation']).optional(),
   name: title,

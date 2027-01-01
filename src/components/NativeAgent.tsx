@@ -523,7 +523,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const composer = useRef<HTMLTextAreaElement>(null);
   const tabRef = useRef(tabs);
   tabRef.current=tabs;
-  const replaceable = w.views && tabs.selected?.kind==='data';
+  const replaceable = w.views && (tabs.selected?.kind==='data' || tabs.selected?.kind==='composition');
   const latest=useRef(w);
   latest.current=w;
   const ready=account && w.ready;
@@ -534,8 +534,8 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const messages = useMemo(() => w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
           {m.role==='assistant' ? full ? <AgentViewSuggestion text={m.text}
-            open={view=>{tabRef.current.open({kind:'data',view});latest.current.showViews(true);}}
-            replace={replaceable ? view=>{tabRef.current.open({kind:'data',view},true);latest.current.showViews(true);} : undefined}/>
+            open={view=>{tabRef.current.openSuggestion(view);latest.current.showViews(true);}}
+            replace={replaceable ? view=>{tabRef.current.openSuggestion(view,true);latest.current.showViews(true);} : undefined}/>
             : <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
@@ -712,7 +712,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         e.preventDefault();
         if (!canSend) return;
         const data = full && w.views && tabs.selected?.kind === 'data' ? tabs.selected.view : null;
-        const target = searches?.size === 1 && (compact || (full && w.views && tabs.selected?.kind === 'dashboard'))
+        const target = searches?.size === 1 && (compact || (full && w.views && (tabs.selected?.kind === 'dashboard' || tabs.selected?.kind === 'composition')))
           ? [...searches][0] : undefined;
         if (!w.files.length && !w.skill && !w.draftLinks.length) {
           const next = data && quickView(data, w.draft);

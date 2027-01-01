@@ -1,3 +1,4 @@
+import { CompositionView } from '../../components/CompositionView';
 import { AgentDataView } from '../../components/AgentDataView';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, CalendarDays, CircleAlert, ListChecks, Wrench } from 'lucide-react';
@@ -65,6 +66,7 @@ function Records({ rows, jobs, title }: { rows: Rows; jobs: boolean; title: stri
 
 export function Page({ page }: { page: SurfacePage }) {
   const plugins = usePlugins();
+  if (page.composition) return <CompositionView key={JSON.stringify(page)} title={page.title} value={page.composition} />;
   if (page.view) return <AgentDataView view={{ ...page.view, title: page.title }} />;
   if (page.to) {
     const target = plugins.flatMap(plugin => plugin.nav ?? []).find(item => item.to === page.to);

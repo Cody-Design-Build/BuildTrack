@@ -85,3 +85,7 @@ for (const field of [db.jobs[0].name, 'Inspection', member.name]) assert.ok(mine
 assert.deepEqual(agentViewRows({...personal, viewer:undefined}), []);
 assert.equal(agentViewRows({...personal, view:{...personal.view, search:member.name}})?.length, 1);
 assert.equal(parseAgentSuggestion(suggestion(personal.view))?.view.title, 'Assigned to me');
+
+const composed = {title:'Snapshot', composition:{rows:[[{source:'contacts', title:'People', kind:'list'}]]}};
+assert.deepEqual(parseAgentSuggestion(suggestion(composed))?.view, composed);
+assert.equal(parseAgentSuggestion(suggestion({...composed, records:['untrusted']})), undefined);
