@@ -12,11 +12,11 @@ const compositionFilters = z.strictObject({
   assignee: z.literal('me').optional(),
   due: dueSchema.optional(),
 });
-const widgetSchema = z
+const dataWidgetSchema = z
   .strictObject({
     title,
     source: sourceSchema,
-    kind: z.enum(['metric', 'list', 'table']),
+    kind: z.enum(['metric', 'list', 'table', 'bar']),
     status: text.optional(),
     search: text.optional(),
     due: dueSchema.optional(),
@@ -27,10 +27,22 @@ const widgetSchema = z
   .refine((w) => !w.due || w.source === 'tasks', 'Due dates apply only to tasks.')
   .refine((w) => w.source !== 'jobs' || (w.sort !== 'job' && w.groupBy !== 'job'), 'Use name or status for jobs.')
   .refine((w) => w.source !== 'contacts' || w.sort !== 'date', 'Contacts have no date.')
-  .refine((w) => w.kind !== 'metric' || !(w.sort || w.groupBy || w.descending), 'Metrics cannot be sorted or grouped.');
+  .refine(
+    (w) => w.kind !== 'bar' || (w.groupBy && !w.sort && w.descending === undefined),
+    'Group bars by job or status without sorting.',
+  )
+  .refine(
+    (w) => w.kind !== 'metric' || !(w.sort || w.groupBy || w.descending),
+    'Metrics cannot be sorted or grouped.',
+  );
+const widgetSchema = z.discriminatedUnion('kind', [
+  dataWidgetSchema,
+  z.strictObject({ kind: z.literal('text'), title: title.optional(), text: z.string().trim().min(1).max(2000) }),
+]);
+export type DataWidget = z.infer<typeof dataWidgetSchema>;
 export const compositionSchema = z.strictObject({
   filters: compositionFilters.optional(),
-  rows: z.array(z.array(widgetSchema).min(1).max(3)).min(1).max(8),
+  rows: z.array(z.array(widgetSchema).min(1).max(3)).max(8),
 });
 export type Composition = z.infer<typeof compositionSchema>;
 export type Widget = z.infer<typeof widgetSchema>;
@@ -48,7 +60,17 @@ export function composeList(view: AgentView): ComposedView | undefined {
     composition: {
       filters,
       rows: [
-        [{ title, source, kind: 'list', search, status, groupBy, due: view.source === 'tasks' ? view.due : undefined }],
+        [
+          {
+            title,
+            source,
+            kind: 'list',
+            search,
+            status,
+            groupBy,
+            due: view.source === 'tasks' ? view.due : undefined,
+          },
+        ],
       ],
     },
   };

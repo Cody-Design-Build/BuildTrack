@@ -276,11 +276,28 @@ const jobWorkflow = {
   ],
 };
 
+// Hosted defaults are editable through company skill releases. Keep design decisions
+// here so a company can change the conversation without changing tool contracts.
+const designWorkflow = {
+  id: "design-views",
+  title: "Design Surfaces and Views",
+  description: "Describe a page, dashboard or workspace. Preview it in chat, refine it and choose where to keep it.",
+  steps: [
+    'Start with what the person wants to see or do. Honor the names, destination and layout they already gave you. If the request is clear, draft it right away. “Create a blank page called Wizzy Woo” needs no questions. For “Wizzy Woo” alone, ask whether they want a blank page, text, a live view or an existing screen. Accept their own description.',
+    'For a broad request ask one useful question at a time. Offer a few concrete choices and a recommendation. For clickable answers, end the question with a fenced view-options block containing only a JSON array of 2–4 short answers, for example ["Blank page","Text","Live records","Existing screen"]. Leave room for free text. For “How is my business doing?” ask which decision matters most, such as tracking overdue work or checking profitability. If asked to use your judgment, preview a reversible first draft and explain assumptions.',
+    'Use read_current_page with {"design":true} to check the current catalog before choosing screens, sources, fields, relationships or actions. Start from the existing view when revising. For “transactions per job”, verify that transactions are available as rows and can link to jobs before suggesting a grouping. A Banking screen alone does not provide transaction rows. Explain gaps and offer supported alternatives. Never invent links or data.',
+    'Use a temporary Agent tab for exploration. Use an application-first surface for left-hand pages with chat beside them. Choose conversation-first when sessions and chat are central and views belong in right-hand tabs. Reuse the same view definition across layouts. Confirm placement only if it matters and is unclear.',
+    'Preview early. Use blank compositions for empty pages, text for notes, or arrange counts, lists, tables and bar charts in rows. Reuse a built-in screen directly when requested. For an Accounting surface with Banking, Wizzy Woo and a business overview, keep Banking as an available screen, leave Wizzy Woo blank if requested, and refine the overview with the person.',
+    'Ask what to change. Revise the same preview, preserving names, page IDs, filters and unrelated pages. For an explicit Request changes response with saved=false and feedback, apply that feedback and propose a fresh preview. Stop after a decline. Never silently retry an uncertain save.',
+    'Offer to keep a temporary tab or save the approved view to a private surface. Review the entire proposed surface before asking for approval. Respect save-only requests. Report what the browser confirmed. Work on private copies of shared views and leave publishing to the person. Creating a view never authorizes changing records, permissions or company pages.',
+  ],
+};
+
 export function loadCatalog(
   root = process.env.BUILDTRACK_OPERATIONS ?? "",
   changes: ReadonlyMap<string, string | null> = new Map(),
   additions: Workflow[] = [],
-  hosted = false,
+  hosted: boolean | "before-view-design" = false,
 ) {
   const bodies = new Map<string, string>();
   const policy = ["_shared/business-safety.md", "_shared/privacy-boundaries.md"]
@@ -300,8 +317,9 @@ export function loadCatalog(
     invalid = true;
   }
   const reviewed: (readonly [string, string, string])[] = [...approved];
-  if (hosted && !invalid) {
-    const {id, title, description, steps} = jobWorkflow;
+  const defaults = !hosted || invalid ? [] :
+    hosted === "before-view-design" ? [jobWorkflow] : [jobWorkflow, designWorkflow];
+  for (const { id, title, description, steps } of defaults) {
     reviewed.push([id, title, description]);
     order.set(id, [id]);
     bodies.set(id, steps.map((step, i) => `${i+1}. ${step}`).join("\n"));
@@ -351,7 +369,7 @@ export function loadCatalog(
       id,
       title,
       description,
-      ...(hosted && id === jobWorkflow.id ? { workflow: true } : {}),
+      ...(defaults.some(item => item.id === id) ? { workflow: true } : {}),
       references: [...references.keys()]
         .filter((key) => key.startsWith(id + "/"))
         .map((key) => key.slice(id.length + 1)),

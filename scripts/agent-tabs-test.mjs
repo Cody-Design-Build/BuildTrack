@@ -17,7 +17,8 @@ try {
   };
   const surface = () =>
     p.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('buildtrack.surfaces.')));
-  await p.goto('http://127.0.0.1:5197/surface/new');
+  const origin = process.env.SURFACE_TEST_URL || 'http://127.0.0.1:5197';
+  await p.goto(origin + '/surface/new');
   await p.getByLabel('Surface definition').fill(
     JSON.stringify({
       name: 'Sample',
@@ -28,7 +29,7 @@ try {
   await p.waitForURL(/\/week$/);
   const original = await surface();
   assert.equal(original.length, 1);
-  await p.goto('http://127.0.0.1:5197/agent');
+  await p.goto(origin + '/agent');
   await button('Open field').click();
   await button('Open views').waitFor();
   assert.equal(await tab('Chat').count(), 0);
@@ -108,6 +109,33 @@ try {
   await button('Restore split').click();
   await button('Replace current tab').click();
   assert.equal(await tab('Tasks').count(), 0);
+  await button('Undo view change').click();
+  assert.equal(await tab('Tasks').getAttribute('aria-selected'), 'true');
+  assert.equal(await search.inputValue(), 'sample');
+  await closeActive();
+  await open('Compose view');
+  await p.getByLabel('Filter by job').selectOption('j6');
+  const revision = p.waitForRequest((r) => r.url().endsWith('/api/send'));
+  await p.getByLabel('Message', { exact: true }).fill('Describe this layout');
+  await button('Send').click();
+  const preview = (await revision).postDataJSON().page;
+  assert.deepEqual(preview.rows, []);
+  assert.equal(JSON.parse(preview.scope).view.composition.filters.jobId, 'j6');
+  await button('Edit view').click();
+  assert.equal(await button('Replace current tab').count(), 0);
+  await p.getByLabel('View name', { exact: true }).fill('Weekly preview');
+  await tab('Contacts').click();
+  await tab('Overview').click();
+  assert.equal(await p.getByLabel('View name', { exact: true }).inputValue(), 'Weekly preview');
+  await button('Apply view').click();
+  await tab('Weekly preview').waitFor();
+  await button('Replace current tab').click();
+  await button('Undo view change').click();
+  assert.equal(await tab('Weekly preview').getAttribute('aria-selected'), 'true');
+  await button('Undo view change').click();
+  assert.equal(await tab('Overview').getAttribute('aria-selected'), 'true');
+  assert.equal(await p.getByLabel('Filter by job').inputValue(), 'j6');
+  assert.equal(await button('Undo view change').count(), 0);
   await closeActive();
   await button('New session').first().click();
   assert.equal(await tab('Contacts').count(), 0);

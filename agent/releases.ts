@@ -58,8 +58,7 @@ export function releases(
   )
     throw Error("Expected clean company source");
   const base = enabled ? git(["rev-parse", "HEAD"]) : "";
-  const digest = () => {
-    const c = hostedCatalog();
+  const digest = (c = hostedCatalog()) => {
     return createHash("sha256")
       .update(
         JSON.stringify([
@@ -80,8 +79,14 @@ export function releases(
     const data = JSON.parse(
       git(["show", head + ":workflows/workspace-release.json"]),
     );
-    if (data.base !== base || data.fingerprint !== fingerprint)
-      throw Error("Source changed");
+    if (data.base !== base) throw Error("Source changed");
+    // A saved company revision may predate the built-in design workflow. Check
+    // every other input against the exact former catalog before carrying it forward.
+    if (data.fingerprint !== fingerprint) {
+      const legacy = loadCatalog(root, new Map(), [], "before-view-design");
+      if (data.fingerprint !== digest(legacy) || new Map(data.changes).has("design-views"))
+        throw Error("Source changed");
+    }
     return { changes: new Map(data.changes), additions: data.additions ?? [] };
   }
   let head = enabled

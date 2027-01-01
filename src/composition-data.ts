@@ -1,4 +1,4 @@
-import type { CompositionFilters, Widget } from './composition';
+import type { CompositionFilters, DataWidget } from './composition';
 import type { Db } from './data';
 import { addDays, isVisibleToMe } from './model';
 import type { TaskRef } from './plugins/sdk';
@@ -38,9 +38,9 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
   const jobs = available.map(({ id, name }) => ({ id, name })).sort((a, b) => compare(a.name, b.name));
   const names = new Map(jobs.map((job) => [job.id, job.name]));
   const until = addDays(today, 14);
-  const cache = new Map<Widget['source'], RecordSummary[]>();
+  const cache = new Map<DataWidget['source'], RecordSummary[]>();
 
-  function project(source: Widget['source']): RecordSummary[] {
+  function project(source: DataWidget['source']): RecordSummary[] {
     switch (source) {
       case 'jobs':
         return available.map((job) => ({
@@ -100,7 +100,7 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
     }
   }
 
-  function dueMatches(date: string, due: Widget['due']) {
+  function dueMatches(date: string, due: DataWidget['due']) {
     if (!due) return true;
     if (!date) return false;
     if (due === 'overdue') return date < today;
@@ -108,7 +108,7 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
     return date >= today && date < until;
   }
 
-  function query(widget: Widget, filters: CompositionFilters): CompositionRow[] | undefined {
+  function query(widget: DataWidget, filters: CompositionFilters): CompositionRow[] | undefined {
     const { source, groupBy, descending, sort = 'name' } = widget;
     if (!routes.has('/' + source)) return undefined;
     if (filters.jobId && !names.has(filters.jobId)) return [];
@@ -138,7 +138,7 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
       const group = groupBy === 'job' ? job : groupBy === 'status' ? status : '';
       rows.push({ id, name, detail, date, status, job, group, href });
     }
-    if (widget.kind === 'metric') return rows;
+    if (widget.kind === 'metric' || widget.kind === 'bar') return rows;
     return rows.sort((a, b) => {
       const group = compare(a.group, b.group);
       if (group) return group;
@@ -148,4 +148,14 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
   }
 
   return { jobs, query };
+}
+
+// Count only the viewer's filtered result, including records beyond the list display limit.
+export function barCounts(rows: readonly CompositionRow[]) {
+  const counts = new Map<string, number>();
+  for (const { group } of rows) {
+    const label = group || 'Unspecified';
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].sort(([a, x], [b, y]) => y - x || compare(a, b));
 }

@@ -15,6 +15,18 @@ Application-first surfaces keep their menu when you open a job. A plain job link
 
 Opening **Settings** from your profile keeps your current surface and sidebar while you change sections. Use Back to return to the previous page.
 
+## Design a view in chat
+
+Start from **Agent → Workflows → Design Surfaces and Views**, a normal conversation or **Switch apps → Create with Agent**. The [company skill](agents.md#design-surfaces-and-views) guides the discussion. For a clear request Agent can draft immediately. For a broad request expect one question at a time. When choices appear, clicking one puts the answer into the composer. Edit it or type your own answer and send when ready.
+
+> Create an Accounting surface with Banking, a blank page called Wizzy Woo and an overview of open work by job.
+
+A workspace owner with Connections enabled can review these three pages, select each preview and request changes before saving. Banking opens the existing protected register. The blank page can stay empty. The overview can group task counts by job. Banking transactions are not available as a chart source. A request for profit by job needs additional data support.
+
+**Agent tabs** suit temporary work beside a conversation. **Surface pages** have stable names and positions in a workspace. Both use the same layout definition. Choose **Open** to preview a suggestion in a tab, then **Replace current tab** to apply a revision. **Undo view change** steps back through up to five explicit revisions in that tab. Finish manual edits before replacing a tab. **Add to surface** makes an independent saved copy. To start manually, choose **Blank page** in the surface editor and add text or widgets as needed.
+
+Shared filters apply to data widgets. Bar charts count matching records by status or job. Jobs group by status only. Text is plain, limited to 2,000 characters per block. Blank and text-only layouts need no record queries. When you message Agent with a composed tab open, its layout, text and filters can be shared as context. Oversized definitions are omitted. Avoid including sensitive information.
+
 ## Edit a view or manage a surface
 
 For example, **Project Management** in the top-left switcher is the surface. **Morning dashboard** and **Two-week lookahead** in its sidebar are views. To change a count on Morning dashboard, open **View options (•••) → Modify with Agent**. Describe the change, send the draft and review the proposed page before saving. For a direct change on your own page, use **Edit manually** and **Save view**. Check that Two-week lookahead still opens with its original contents. The view keeps its link when renamed.
@@ -63,7 +75,7 @@ To verify, compare the enrolled account with a second member in a separate brows
 
 ## Start in chat
 
-With [Agent configured](agents.md), use full Agent or the chat pane. With an empty composer, choose **Switch apps → Create with Agent**. Edit the suggested Project Manager request or write your own. Nothing sends until you submit it.
+With [Agent configured](agents.md), use full Agent or the chat pane. With an empty composer, choose **Switch apps → Create with Agent**. Complete the starter or write your own request. Nothing sends until you submit it.
 
 > Create and open a private application-first surface called Project Manager. Start with Morning Briefing showing an overdue count and my open tasks grouped by job. Add Jobs as a table, Outstanding Tasks grouped by job and Contacts sorted by name.
 
@@ -73,6 +85,7 @@ Agent can propose the entire menu and its pages in one review. Select page names
 
 - **Approve and open** saves the private surface in this browser and takes you there. Check the name in the top-left switcher and click through the sidebar.
 - **Save only** keeps you in chat. Use this if you have unsaved work. Open the result later from **Switch apps**.
+- **Request changes** lets you describe a revision before saving. Choose **Send changes** to return feedback to Agent. Review the next proposal separately.
 - **Decline** leaves your sidebars unchanged.
 
 To revise a saved surface, ask Agent to reorder pages, change widgets or add links. Review and choose **Approve and save**. Agent can also duplicate a sidebar under a new name or restore its previous saved version.
@@ -100,7 +113,7 @@ Personal definitions and up to ten versions per sidebar live in browser storage,
 
 In Agent, open **Views** and choose **Compose view** from the **+** menu. To keep the filters from a Jobs, Tasks or Contacts list, choose **Compose from current list**. This opens a separate tab. You can also ask Agent to “Create a view with a count of my overdue tasks, a list of those tasks grouped by job and a contacts table.” Review the suggestion and choose **Open**.
 
-Choose **Edit view** to change the starter layout. Use **Add row**, **Add column** and the arrows to arrange up to eight rows with three widgets each. Give each widget a title and choose a count, list or table. Set **Shared filters** and choose **Apply view**. Agent keeps the definition in this browser for the session. The widgets read current records and cannot edit them.
+Choose **Edit view** to change the starter layout. Use **Add row**, **Add column** and the arrows to arrange up to eight rows with three widgets each. Choose a count, list, table or bar chart. Use **Add text** for plain text. Remove all rows for a blank page. Set **Shared filters** and choose **Apply view**. Agent keeps the definition in this browser for the session. The widgets read current records and cannot edit them.
 
 - Choose a job to see that job, its tasks and directly linked contacts. A contact with several roles counts once. Without a job filter, grouping contacts by job shows their combined job names.
 - **My tasks** and due dates affect only task widgets. Date windows include unfinished tasks. The 14-day window starts today.

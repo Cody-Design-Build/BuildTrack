@@ -16,8 +16,16 @@ try {
   await p.goto((process.env.SURFACE_TEST_URL || 'http://127.0.0.1:5197') + '/');
   await p.getByLabel('Open Agent', { exact: true }).waitFor();
   await p.evaluate(async () => {
-    const { ActionReview, el, createRoot, MemoryRouter, useLocation, ActiveViewProvider, StoreProvider, SurfaceDestinations } =
-      await import('/scripts/settings-review-fixture.ts');
+    const {
+      ActionReview,
+      el,
+      createRoot,
+      MemoryRouter,
+      useLocation,
+      ActiveViewProvider,
+      StoreProvider,
+      SurfaceDestinations,
+    } = await import('/scripts/settings-review-fixture.ts');
     const host = document.body.appendChild(document.createElement('div'));
     host.style.cssText = 'position:fixed;inset:0 auto auto 0;width:380px;z-index:100;background:white';
     const root = createRoot(host);
@@ -67,7 +75,22 @@ try {
   });
   const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
   const definition = { name: 'Accounting', pages: [{ id: 'banking', title: 'Banking', blocks: [], to: '/banking' }] };
-  await review('sidebar_create', { definition });
+  const pages = [
+    ...definition.pages,
+    { id: 'notes', title: 'Wizzy Woo', blocks: [], composition: { rows: [] } },
+    {
+      id: 'health',
+      title: 'Overview',
+      blocks: [],
+      composition: {
+        rows: [
+          [{ kind: 'text', text: 'Work by status' }],
+          [{ kind: 'bar', source: 'tasks', title: 'Task status', groupBy: 'status' }],
+        ],
+      },
+    },
+  ];
+  await review('sidebar_create', { definition: { ...definition, pages } });
   await p.getByRole('button', { name: 'Approve and open' }).click();
   await p.waitForFunction(() => document.querySelector('#review-path')?.textContent.endsWith('/banking'));
   const url = new URL(await p.locator('#review-path').innerText(), p.url()).href;
@@ -76,6 +99,12 @@ try {
   const rail = p.locator('#main-sidebar');
   assert.equal(await rail.getByLabel('Switch apps').innerText(), 'Accounting');
   await rail.getByRole('link', { name: 'Banking', exact: true }).waitFor();
+  await rail.getByRole('link', { name: 'Wizzy Woo' }).click();
+  await p.getByRole('heading', { name: 'Wizzy Woo' }).waitFor();
+  assert.equal(await p.getByLabel('Search all widgets').count(), 0);
+  await rail.getByRole('link', { name: 'Overview' }).click();
+  await p.getByText('Work by status', { exact: true }).waitFor();
+  await p.getByRole('list', { name: 'Task status' }).waitFor();
   owner = false;
   await p.goto(url);
   await p.getByText(/Banking · Page unavailable/).waitFor();

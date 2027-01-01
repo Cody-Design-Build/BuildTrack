@@ -64,7 +64,7 @@ assert.throws(() => parse({ ...conversation, pages: [{ ...dataPage, view: { ...d
 const metric = { title: 'Open work', kind: 'metric', source: 'tasks', status: 'Open' };
 const compose = (rows: unknown) => parse({ ...value, pages: [{...page, composition: { rows }}] });
 assert.deepEqual(compose([[metric]]).pages[0].composition, { rows: [[metric]] });
-for (const rows of [[], [[]], [Array(4).fill(metric)], Array(9).fill([metric]),
+for (const rows of [[[]], [Array(4).fill(metric)], Array(9).fill([metric]),
   [[{...metric, records: []}]], [[{...metric, source: 'payroll'}]], [[{...metric, groupBy:'status'}]],
   [[{...metric, source:'jobs', due:'today'}]]]) assert.throws(() => compose(rows));
 assert.throws(() => parse({...value, pages:[{...dataPage, composition:{rows:[[metric]]}}]}));
