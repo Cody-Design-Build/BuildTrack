@@ -5,7 +5,7 @@ import { PageChat } from './PageEvidence';
 import { useSidebarWidth } from './SidebarResize';
 import { useNewViewDraft, nativeAgent, offlineAgent, Sessions, PageAssistant, AgentToolbar, AgentTitle, AgentHeader } from './NativeAgent';
 import { useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
-import { StatusCorner } from './StatusCorner';
+import { StatusCorner, UpdateButton, UpdateProvider } from './StatusCorner';
 import { DemoNotice, DemoLinks } from './DemoNotice';
 import { UndoToast } from './UndoToast';
 import { Link, matchPath, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -250,6 +250,7 @@ function TopBar({ available, onMenu, collapsed, onCollapse }: { available: boole
       </Button>
       {inAgent && <AgentTitle collapsed={collapsed}/> }
       <div className="ml-auto flex items-center gap-2">
+        <UpdateButton className={cn('hidden sm:inline-flex', !collapsed && 'lg:hidden')} />
         <DemoLinks />
         {inAgent ? <AgentToolbar /> : available && chat && <button className="inline-flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-muted aria-expanded:bg-muted aria-expanded:text-primary"
           aria-label={chat.open ? 'Close Agent' : 'Open Agent'} title={chat.open ? 'Close Agent' : 'Open Agent'} aria-expanded={chat.open} aria-controls="page-agent" onClick={chat.toggle}>
@@ -298,6 +299,7 @@ function BottomTabs() {
         className="fixed inset-x-0 bottom-0 z-[60] flex h-[var(--tabs-h)] border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden"
         aria-label="Main (phone)"
       >
+        <UpdateButton className="h-auto min-w-0 flex-1 flex-col gap-1 rounded-none px-0 text-[11px]" />
         {primary.map(({ to, label, icon: Icon }) => (
           <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => cn(tab, isActive && !more && 'text-primary')}>
             <Icon className="size-5" strokeWidth={1.8} />
@@ -340,6 +342,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [collapsed]);
 
   return (
+    <UpdateProvider>
     <div style={left.style} className="min-h-svh bg-background">
       <aside id="main-sidebar"
         className={cn(
@@ -369,6 +372,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <UndoToast />
       <DemoNotice />
     </div>
+    </UpdateProvider>
   );
 }
 
