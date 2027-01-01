@@ -216,6 +216,9 @@ svg {
   padding: 0 24px 12px;
 }
 
+.toolbar.task-toolbar { flex-wrap: wrap; }
+.task-toolbar .search-box { min-width: 160px; }
+
 .sched-toolbar {
   flex-wrap: wrap;
 }
@@ -2438,6 +2441,8 @@ a.list-row:hover .grow {
 .task-toolbar .btn.icon-only {
     width: 32px;
   }
+
+  .task-toolbar > select { order: 1; flex-basis: 100%; }
 
   .task-table {
     width: 100%;
