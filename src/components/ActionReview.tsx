@@ -174,6 +174,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   }, [action.id, action.awaitingDisplay, extendedUntil, request]);
   const navigate = useNavigate();
   const chat = useContext(PageChat);
+  const gusto = action.source === 'gusto';
   const memory = action.source === 'memory';
   const forget = memory && action.tool === 'forget';
   const context = budgetContext(action);
@@ -227,7 +228,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     {status || 'Focus this tab to open Settings.'}
   </p>;
   return <section ref={review} data-agent-ui className="rounded-lg border bg-background p-4 text-sm space-y-3" aria-label="Review Agent action">
-    <strong>{memory ? (forget ? 'Forget this preference?' : 'Remember this preference across chats?') : action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
+    <strong>{gusto ? 'Review Gusto request' : memory ? (forget ? 'Forget this preference?' : 'Remember this preference across chats?') : action.tool === 'gmail_send_draft' ? (action.args.proposalPdf ? 'Send this email and attached PDF now?' : 'Send this email now?') : action.tool === 'gmail_modify_message' ? 'Apply this change in Gmail?' : action.tool === 'gmail_create_draft' ? 'Save this unsent draft in Gmail?' : terminal ? 'Run this command in your private workspace?' : combined ? 'Rename a job and create another at the same address?' : page && action.tool === 'controls' ? 'Share visible control labels with Agent?' :
       page ? 'Review page action' : 'Review ' + (action.source === 'provider' ? 'connected app' : 'BuildTrack') + ' change'}</strong>
     <p>Review by {new Date(expires).toLocaleTimeString()} to continue.</p>
     {!combined && !terminal && !memory && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
@@ -236,6 +237,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     <p className="text-muted-foreground">{memory ? (forget ?
       'Removes this entry from your personal memory. Earlier messages stay in chat history.' :
       'Agent will receive this preference in future chats for your account here. Manage it in Settings → Personal memory.') : terminal ? 'This command can read, change or delete any file in your private workspace. Its output goes to the AI model and may appear in chat history.' : setup ? 'One approval creates the job, adds new contacts and links all owners as customers.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
+      gusto ? 'Approval applies only to this request. Payroll information may appear in your chat history.' :
       action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
       action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
     {context && <div className="rounded border p-3 [overflow-wrap:anywhere]">
@@ -262,7 +264,7 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button type="button" className="btn" onClick={() => void answer(false)}>Decline</button>
       <button type="button" className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{action.tool === 'gmail_send_draft' ? 'Send email' : action.tool === 'gmail_create_draft' ? 'Save draft' : action.source === 'buildtrack' ? 'Approve' : 'Approve once'}</button>
-      {!memory && action.rememberable && <>
+      {!memory && !gusto && action.rememberable && <>
         <button className="btn" onClick={()=>void answer(true,'chat')}>Allow for this chat</button>
         <button className="btn" onClick={()=>void answer(true,'always')}>Always allow this action</button>
       </>}

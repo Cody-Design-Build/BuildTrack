@@ -14,8 +14,8 @@ const bundle = await build({
     b.onResolve({ filter: /\/cloud$/ }, () => ({ path: 'cloud', namespace: 'sample' }));
     b.onLoad({ filter: /.*/, namespace: 'sample' }, () => ({ contents: `
       export const cloud={auth:{getSession:async()=>({data:{session:{access_token:"sample"}}})}};
-      const team = ["owner", "member", "other"].map(id => ({
-        email:id+"@example.test", user_id:id, role:id==="owner"?"owner":"member", workspace_enabled:true
+      const team = ["owner", "member", "other", "admin", "second"].map(id => ({
+        email:id+"@example.test", user_id:id, role:id==="owner"||id==="second"?"owner":id==="admin"?"admin":"member", workspace_enabled:true
       }));
       export const workspaceTeam=async()=>team, companyTeam=workspaceTeam, signedInAccount=()=>team[0];
       export const currentCompany=()=>"company";` }));
@@ -43,7 +43,8 @@ try {
     const { action, company, code, state } = request.postDataJSON();
     assert.equal(company, 'company');
     if (action === 'admin') return route.fulfill({ json: {
-      apps: [{ id: 'sample', name: 'Example', ready: true }], roles: { member: ['sample'] }, members: {},
+      apps: [{ id: 'sample', name: 'Example', ready: true }, { id: 'gusto', name: 'Gusto', ready: true, ownerId: 'owner' }],
+      roles: { member: ['sample'], owner: ['gusto'] }, members: {},
     } });
     if (action === 'statuses') return route.fulfill({ json: {
       owner: { sample: connected ? 'connected' : 'disconnected' }, member: { sample: 'paused' },
@@ -68,16 +69,22 @@ try {
   await page.getByRole('heading', { name: 'My Connections' }).waitFor();
   await page.getByRole('heading', { name: 'Team Connector Permissions' }).waitFor();
   const row = id => page.locator('label').filter({ hasText: id + '@example.test' });
-  await page.locator('summary').click();
+  await page.locator('summary').filter({ hasText: 'Example' }).click();
   await row('owner').getByText('Not connected').waitFor();
   await row('member').getByText('Paused').waitFor();
   assert.equal(await row('member').locator('select option:checked').innerText(), 'Default (allowed)');
   await row('other').getByText('Status unavailable').waitFor();
+  const gusto = page.locator('details').filter({ hasText: 'Gusto' });
+  await gusto.locator('summary').click();
+  assert.equal(await gusto.getByRole('checkbox').count(), 0);
+  assert.equal(await gusto.getByRole('combobox').count(), 1);
+  assert.match(await gusto.innerText(), /owner@example.test/);
+  assert.equal(await gusto.locator('select option:checked').innerText(), 'Default (off)');
   await button('Connect Example').click();
   await button('Manage Example').waitFor();
   assert.equal(page.url(), settings);
   await page.reload();
-  await page.locator('summary').click();
+  await page.locator('summary').filter({ hasText: 'Example' }).click();
   await row('owner').getByText('Connected', { exact: true }).waitFor();
   await button('Manage Example').click();
   await button('Disconnect Example').click();

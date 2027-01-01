@@ -52,11 +52,12 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 ```json
 {
   "companies": {"truss": "TRUSS_COMPANY_UID", "gusto": "GUSTO_COMPANY_UUID"},
+  "members": {"BUILDTRACK_OWNER_UUID": {"gusto": true}},
   "dropbox": {"client_id": "DROPBOX_APP_KEY", "client_secret": "DROPBOX_APP_SECRET"},
   "gmail": {"client_id": "GOOGLE_WEB_CLIENT_ID", "client_secret": "GOOGLE_WEB_CLIENT_SECRET"},
   "gusto": {
     "client_id": "GUSTO_CLIENT_ID", "client_secret": "GUSTO_CLIENT_SECRET",
-    "admins": {"BUILDTRACK_USER_UUID": "GUSTO_ADMIN_UUID"}
+    "admins": {"BUILDTRACK_OWNER_UUID": "GUSTO_ADMIN_UUID"}
   }
 }
 ```
@@ -67,9 +68,16 @@ Optional settings.json entries, alongside the existing origin, key, company, rol
 
 Drive query quoting, spreadsheet column conversion, Gmail body extraction and reply handling adapt [Google Workspace MCP at aa6c74e](https://github.com/taylorwilsdon/google_workspace_mcp/tree/aa6c74e62c352e1cddb4f3d1c11a09a22f3900ad). Retain the [MIT notice](LICENSE.google-workspace-mcp) when distributing these files. BuildTrack supplies authorization, connection isolation, approvals and direct Gmail API calls. No additional server or upstream account is required.
 
-- Gusto requires a confidential client supporting client_secret_post and PKCE. Register the HTTPS origin plus /api/connections/gusto/callback. Only mapped owners and admins with a matching company and administrator identity may connect. Request companies:read and pay_schedules:read. Settings reads pay schedules via /api/connections/gusto in isolation. Never add this route to the normal agent tool catalog. The private owner gateway remains separate.
-- If Gusto returns to **Settings → Connections** with an error, reload to check the saved status. If disconnected, start a fresh connection. Operators can search the personal connector service logs for `gusto_connect`. The stage identifies callback or state validation, token exchange, MCP initialization, token inspection, resource count, scopes, administrator, company or storage. Check the registered client for exchange errors and the configured identity mapping for admin or company errors. For permission failures, `missing_*` identifies absent required reads and `extra_*` flags broader access. Extra permissions are checked first. A dash means no direct HTTP status was available. Keep access logging disabled and never share callback URLs.
-- Test with two workspace users before rollout. Grant one user access, connect and verify the account, run a read, then check that the second user cannot discover those tools. Verify pause, resume, admin denial and disconnect. Confirm Gusto schedules only appear in Settings and reviewed tool fingerprints match the upstream schemas. Keep callback query strings and OAuth tokens out of proxy logs.
+### Gusto for one workspace owner
+
+1. Register a confidential Gusto MCP client with `client_secret_post`, PKCE and the exact redirect URI `https://app.example.org/api/connections/gusto/callback` on your HTTPS origin. Keep the client secret on the connector server. Merge the example entries above into the private settings file, preserving other member grants.
+2. Map exactly one BuildTrack owner UUID to that person's Gusto company administrator UUID in `gusto.admins`. Set `companies.gusto` to the matching company UUID. Enable access with the explicit member grant shown above or have the mapped owner choose **Allow** under **Team Connector Permissions → Gusto**. Role defaults never grant Gusto access. Remove any obsolete mappings before upgrading.
+3. For Agent access, configure the same private [supervisor review key](../docs/gmail.md#enable-proposal-email) in both services. Keep it out of browser builds. Deploy the connector, hosted Agent and web app together. On Linux restart the affected services using your service manager. On a Mac mini restart the corresponding launch agents. The Mac mini path is untested.
+4. Follow [Connect Gusto](../docs/guide.md#connect-gusto) in the owner's account. Gusto must grant `companies:read` and `pay_schedules:read`. The service accepts additional permissions for the verified owner, including write access. Check the consent screen carefully. Settings can only read schedules. The hosted supervisor uses the isolated `gusto` source and `/api/connections/gusto` route for reviewed tools. Each invocation needs a new approval. Keep Gusto out of the general reads and provider catalogs. The private gateway below uses separate credentials.
+
+Verify with a schedule read. Decline an Agent request and confirm it stops. Check that another workspace user, including an admin, cannot connect, discover or invoke Gusto tools. Verify that pausing or denying the owner's connection blocks further calls. Never submit payroll as a test.
+
+If connection fails, reload to check the saved status. Search the personal connector service logs for `gusto_connect`. Check client registration for exchange errors, the required reads for missing permissions, and the configured identifiers for admin or company errors. A dash means no direct HTTP status was available. For missing Agent tools, check the supervisor key and reviewed schema fingerprints. Keep access logging disabled and never share callback URLs.
 
 ## Private gateway
 

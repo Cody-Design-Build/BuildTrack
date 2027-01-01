@@ -668,3 +668,115 @@ test("Workspace edits bind previews in every mode and review sensitive destinati
     assert.equal(automatic ? result.reviewCard : result.declined, automatic ? "not_required" : true);
   }
 });
+
+test("Gusto is isolated and requires a fresh account-bound approval even in Automatic", async (t) => {
+  const key = "k".repeat(40);
+  const previous = process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+    else process.env.BUILDTRACK_GMAIL_REVIEW_KEY = previous;
+  });
+  const binding = "a".repeat(32);
+  let offered = binding;
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const cards = approvals(db, "company");
+  let name = "gusto_get_pay_schedules";
+  let request = {};
+  let dispatched = 0;
+  let reviews = 0;
+  let decision: unknown = false;
+  let active = true;
+  let revokeOnApproval = false;
+  t.mock.method(globalThis, "fetch", async (req: Request) => {
+    const rpc = await req.json();
+    if (new URL(req.url).pathname === "/api/connections/gusto") {
+      assert.equal(req.headers.get("x-buildtrack-gmail-review"), key);
+      assert.equal(req.headers.get("x-buildtrack-company"), "company");
+      assert.equal(req.headers.get("authorization"), "Bearer sample");
+    }
+    if (rpc.method === "server/discover")
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "unknown" } });
+    if (rpc.id === undefined) return new Response(null, { status: 202 });
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+    if (rpc.method === "initialize")
+      return reply({
+        protocolVersion: rpc.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "sample", version: "1" },
+      });
+    if (rpc.method === "tools/list")
+      return reply({
+        tools: [name, "truss_sample"].map((tool) => ({
+          name: tool,
+          annotations: { readOnlyHint: true },
+          inputSchema: { type: "object" },
+          _meta: { "buildtrack/connection": offered },
+        })),
+      });
+    assert.equal(rpc.method, "tools/call");
+    assert.equal(req.url, "https://app.example.test/api/connections/gusto");
+    assert.equal(req.headers.get("x-buildtrack-connection"), binding);
+    assert.deepEqual(rpc.params, { name, arguments: request });
+    dispatched++;
+    return reply({ content: [{ type: "text", text: "sample result" }] });
+  });
+  const run = (tool = name, source = "gusto", mode: "ask" | "automatic" | "read-only" = "automatic") =>
+    workspaceAction(
+      "https://app.example.test",
+      "alice",
+      async () => {
+        if (!active) throw Error("revoked");
+        return { company: "company", token: "sample" };
+      },
+      { source, tool, params: JSON.stringify(request), conversation: "chat" },
+      async (user, chat, source, tool, args, automatic, account) => {
+        assert.deepEqual([user, chat, source, tool, args, automatic, account],
+          ["alice", "chat", "gusto", name, request, false, binding]);
+        reviews++;
+        if (revokeOnApproval) active = false;
+        const pending = cards.ask(user, chat, source, tool, args, automatic, account);
+        const [card] = cards.list("alice");
+        assert.deepEqual(card.args, request);
+        assert.equal(card.rememberable, false);
+        assert.equal(card.preapproved, false);
+        assert.equal(cards.answer("bob", card.id, true), false);
+        assert.equal(cards.answer("alice", card.id, true, "always"), false);
+        assert.equal(cards.answer("alice", card.id, decision), true);
+        assert.equal(cards.answer("alice", card.id, true), false);
+        return pending;
+      },
+      true,
+      mode,
+    );
+  delete process.env.BUILDTRACK_GMAIL_REVIEW_KEY;
+  await assert.rejects(run("list"));
+  process.env.BUILDTRACK_GMAIL_REVIEW_KEY = key;
+  assert.deepEqual(JSON.parse(await run("list")), [{ name, review: true, blocked: false }]);
+  for (const other of ["provider", "reads"]) {
+    assert.doesNotMatch(await run("list", other), /gusto_/);
+    await assert.rejects(run(name, other));
+  }
+  assert.match(await run(name, "gusto", "read-only"), /readOnly/);
+  offered = "";
+  await assert.rejects(run());
+  offered = binding;
+  assert.equal(reviews, 0);
+  assert.match(await run(), /declined/);
+  decision = reviewExpired;
+  assert.match(await run(), /expired/);
+  assert.equal(dispatched, 0);
+  decision = true;
+  assert.equal(JSON.parse(await run()).reviewCard, "approved");
+  assert.match(await run(name, "gusto", "ask"), /sample result/);
+  name = "gusto_update_payroll";
+  request = { payroll_uuid: "sample", confirmed: true };
+  await assert.rejects(run(), /Unavailable/);
+  request = { payroll_uuid: "sample" };
+  assert.match(await run(), /sample result/);
+  assert.equal(reviews, 5);
+  assert.deepEqual(cards.rules("alice"), []);
+  revokeOnApproval = true;
+  await assert.rejects(run(), /revoked/);
+  assert.equal(dispatched, 3);
+});

@@ -38,8 +38,8 @@ try {
     const host = document.body.appendChild(document.createElement('div'));
     host.style.cssText = 'position:fixed;inset:0 auto auto 30%;z-index:100;background:white';
     const root = createRoot(host);
-    window.review = (tool, args) => {
-      const action = {id:crypto.randomUUID(),source:'page',tool,args,conversation:'demo',expires:Date.now()+60000};
+    window.review = (tool, args, source = 'page') => {
+      const action = {id:crypto.randomUUID(),source,tool,args,conversation:'demo',expires:Date.now()+60000};
       root.render(el(MemoryRouter, {}, el(ActionReview, {key:action.id,owner:'demo',action,
         request: async (_, body) => {window.reply = body.reply;} })));
     };
@@ -55,6 +55,16 @@ try {
   await p.evaluate(id => window.review('fill', {id,find:'revised',value:'stale'}),id);
   await p.getByText(/This control changed/).waitFor();
   assert.ok(await approve.isDisabled());
+  await p.evaluate(() => window.review('gusto_update_payroll', { entries: [{ amount: '1234.56', memo: 'x'.repeat(900) + 'Last entry' }] }, 'gusto'));
+  await p.getByText('Review Gusto request').waitFor();
+  const review = p.getByLabel('Review Agent action');
+  await review.getByText('1234.56', {exact: true}).waitFor();
+  await review.getByText(/Last entry$/).waitFor();
+  await review.getByText('Technical details').click();
+  assert.equal(JSON.parse(await review.locator('pre').innerText()).entries[0].memo, 'x'.repeat(900) + 'Last entry');
+  assert.equal(await p.getByRole('button', {name:/Allow for this chat|Always allow/}).count(), 0);
+  await approve.click();
+  await p.waitForFunction(() => window.reply === true);
   await p.evaluate(() => window.finish());
   assert.equal(await editor.inputValue(),'Unsaved revised copy');
   await p.getByRole('button',{name:'Save version',exact:true}).click();

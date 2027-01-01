@@ -58,6 +58,12 @@ Owners and admins can expand a provider under **Team Connector Permissions**. Th
 
 The indicator beside each person shows **Connected**, **Paused** or **Not connected** based on saved setup. It does not check with the provider or show the linked account address or contents. Reload to see changes made by teammates. If **Status unavailable** persists, check that the connector service is up to date.
 
+### Connect Gusto
+
+Only the workspace owner linked to a Gusto company administrator during [server setup](../connectors/README.md#gusto-for-one-workspace-owner) can connect. In **Settings → Connections → Team Connector Permissions → Gusto**, choose **Allow** for your account. Role defaults do not apply. Under **My Connections**, choose **Connect** beside Gusto and review the company and permissions before authorizing. Gusto may grant access to change payroll data.
+
+After the badge shows **Connected**, choose **View pay schedules** to check access privately in Settings. In Agent chat, choose **Ask first** or **Automatic** and ask to see your pay schedules. Read only mode blocks the Gusto tools. Review the Gusto request and choose **Approve once** or **Decline**. Each Agent call requires confirmation, even in Automatic mode. Results may appear in chat history. Check the exact amounts and recipients before approving any changes.
+
 ### Use Google Workspace in Agent chat
 
 After an administrator [sets up Workspace](google-workspace.md), open **Settings → Connections → My Connections → Google Workspace → Connect**. Check the Google account shown on return. Try these requests in Agent chat, including in Read only mode.
