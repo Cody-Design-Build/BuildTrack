@@ -112,7 +112,7 @@ For [Gmail delivery](guide.md#use-gmail-in-agent-chat), approve Gmail draft crea
 
 For a draft proposal or change order, use `get_budget` with the ID from `/budgets/:id`. Pass its `budget.updated` as `expectedUpdated` to `update_budget`. Send only changed fields, using `notes` for the top description and `lines` with existing IDs for item descriptions. Use plain text with line breaks and • bullets. If prompted, review the changes before the deadline on the card. Then read the budget back to verify. Sent and signed documents remain locked.
 
-For browser settings, keep the Agent sidebar open on the relevant page. You can share visible control labels, then review each click or field edit. Agent needs a fresh list after navigation. File selection, passwords, provider consent and interactions such as dragging still need your help. Approving a click does not establish that the app saved the change.
+In **Automatic**, ask “Open Settings → Connections” to go there without a review. Keep the chat tab focused. **Ask first** still prompts for navigation and **Read only** blocks it. Opening Settings grants no access and changes no values. For browser settings, keep the Agent sidebar open on the relevant page. You can share visible control labels, then review each click or field edit. Agent needs a fresh list after navigation. File selection, passwords, provider consent and interactions such as dragging still need your help. Approving a click does not establish that the app saved the change.
 
 ## Connecting an agent
 

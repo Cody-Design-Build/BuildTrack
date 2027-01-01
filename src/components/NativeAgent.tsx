@@ -4,7 +4,7 @@ import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
 import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
-import { ActionReview, type Action } from './ActionReview';
+import { ActionReview, automaticSettings, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
 import { AgentWorkflows, type Library, type SkillOption } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
@@ -531,7 +531,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
           <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected, full, replaceable]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
   const reviewCard = useRef<HTMLDivElement>(null);
-  const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected);
+  const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected && !automaticSettings(action));
   const history = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   useLayoutEffect(() => {
