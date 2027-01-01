@@ -44,6 +44,7 @@ function Records({ rows, jobs, title }: { rows: Rows; jobs: boolean; title: stri
               <TableRow key={row.href}>
                 <TableCell className="min-w-36 whitespace-normal py-3 pl-5">
                   <Link className="font-medium hover:underline" to={row.href}>{row.name}</Link>
+                  {row.meta && <div className="mt-1 text-xs text-muted-foreground">{row.meta}</div>}
                 </TableCell>
                 <TableCell className="whitespace-normal text-muted-foreground">{row.detail || '—'}</TableCell>
                 <TableCell className="pr-5 text-right tabular-nums">{fmtDate(row.date) || '—'}</TableCell>
@@ -88,7 +89,7 @@ function CustomPage({ page }: { page: SurfacePage }) {
   const data = useMemo(() => surfaceRows(
     routes.has('/jobs') ? db.jobs : undefined,
     routes.has('/tasks') ? taskRefs(db) : undefined,
-    viewer, today,
+    viewer, today, db.team,
   ), [db, routes, viewer, today]);
 
   return (
@@ -108,7 +109,7 @@ function CustomPage({ page }: { page: SurfacePage }) {
           );
         }
         const source = block.kind === 'link' ? undefined : data[block.source];
-        const rows = needle ? source?.filter(row => [row.name, row.detail, row.date].some(field => field?.toLowerCase().includes(needle))) : source;
+        const rows = needle ? source?.filter(row => [row.name, row.detail, row.date, row.meta].some(field => field?.toLowerCase().includes(needle))) : source;
         if (block.kind === 'link' || !rows) {
           return <p key={index} className="col-span-full rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{block.title} · Module unavailable</p>;
         }

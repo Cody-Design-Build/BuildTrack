@@ -1,3 +1,4 @@
+import { taskDetails } from './task-display';
 import { z } from 'zod';
 import { addDays, fmtDate, isVisibleToMe } from './model';
 import type { Db } from './data';
@@ -17,7 +18,7 @@ export const agentViewSchema = z.discriminatedUnion('source', [
   z.strictObject({ ...common, source: z.literal('jobs') }),
   z.strictObject({ ...common, source: z.literal('contacts') }),
   z.strictObject({ ...byJob, source: z.literal('procurement') }),
-  z.strictObject({ ...byJob, source: z.literal('tasks'), due: z.enum(['overdue', 'today', 'lookahead']).optional() }),
+  z.strictObject({ ...byJob, source: z.literal('tasks'), assignedTo: z.literal('me').optional(), due: z.enum(['overdue', 'today', 'lookahead']).optional() }),
 ]);
 export type AgentView = z.infer<typeof agentViewSchema>;
 
@@ -31,7 +32,7 @@ type Row = {
 
 type Inputs = {
   view: AgentView;
-  db: Pick<Db, 'jobs' | 'accounts' | 'people'>;
+  db: Pick<Db, 'jobs' | 'accounts' | 'people' | 'team'>;
   selections?: readonly { id: string }[];
   tasks: readonly TaskRef[];
   viewer?: string;
@@ -83,10 +84,12 @@ function rows({ view, db, tasks, viewer, today, selections }: Inputs): Row[] {
         ];
       });
     case 'tasks': {
+      const team = new Map(db.team.map(member => [member.id, member]));
       const end = addDays(today, 14);
       return tasks
         .filter((t) => {
           if (!isVisibleToMe(t, viewer)) return false;
+          if (view.assignedTo === 'me' && (!viewer || !t.assignees.includes(viewer))) return false;
           if (!view.due) return true;
           if (!t.due || t.done) return false;
           if (view.due === 'overdue') return t.due < today;
@@ -98,7 +101,7 @@ function rows({ view, db, tasks, viewer, today, selections }: Inputs): Row[] {
           name: t.name,
           jobId: t.jobId,
           statuses: [t.done ? 'Done' : 'Open'],
-          detail: t.due ? 'Due ' + fmtDate(t.due) : 'No due date',
+          detail: [taskDetails(t, team), t.due ? 'Due ' + fmtDate(t.due) : 'No due date'].join(' · '),
         }));
     }
   }
@@ -115,7 +118,7 @@ export function agentViewRows(input: Inputs) {
     if ('jobId' in view && view.jobId && row.jobId !== view.jobId) continue;
     if (status && !row.statuses.some((s) => s.toLowerCase() === status)) continue;
     const job = row.jobId ? jobs.get(row.jobId) || 'Unavailable job' : 'No job';
-    const detail = [row.jobId && job, row.detail].filter(Boolean).join(' · ');
+    const detail = [row.jobId ? job : view.source === 'tasks' && 'Org', row.detail].filter(Boolean).join(' · ');
     const label = row.statuses.join(', ');
     if (search && ![row.name, detail, label].some((field) => field.toLowerCase().includes(search))) continue;
     const group = view.groupBy === 'job' ? job : view.groupBy === 'status' ? label : '';
@@ -134,6 +137,8 @@ export function quickSearch(text: string) {
 
 export function quickTaskStatus(text: string) {
   switch (text.trim().toLowerCase().replace(/\.$/, '')) {
+    case 'show my tasks':
+    case 'show tasks assigned to me': return 'mine';
     case 'show open tasks': return 'open';
     case 'show completed tasks':
     case 'show done tasks': return 'done';
@@ -158,6 +163,7 @@ export function quickView(view: AgentView, text: string): AgentView | undefined 
     case 'show tasks due in the next 14 days': return { ...base, title: 'Next 14 days', due: 'lookahead' };
   }
   switch (quickTaskStatus(command)) {
+    case 'mine': return { ...base, title: 'Assigned to me', assignedTo: 'me', status: 'Open' };
     case 'open': return { ...base, title: 'Open', status: 'Open' };
     case 'done': return { ...base, title: 'Done', status: 'Done' };
     case 'all': return { source: 'tasks', title: 'Tasks' };
