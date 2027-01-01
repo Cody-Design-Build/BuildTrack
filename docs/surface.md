@@ -15,6 +15,22 @@ Application-first surfaces keep their menu when you open a job. A plain job link
 
 Opening **Settings** from your profile keeps your current surface and sidebar while you change sections. Use Back to return to the previous page.
 
+## Edit a view or manage a surface
+
+For example, **Project Management** in the top-left switcher is the surface. **Morning dashboard** and **Two-week lookahead** in its sidebar are views. To change a count on Morning dashboard, choose **Edit view** beside its title. Change the block and choose **Save view**. Check that Two-week lookahead still opens with its original contents. The view keeps its link when renamed.
+
+The editor follows the selected view. Dashboard blocks support counts, tables, text and links. Filtered lists expose their search, status and grouping, with assignment and date controls for tasks. Composed views use the row and widget editor. Built-in screens keep their regular controls. Editing a view does not modify the records it displays.
+
+To change the workspace, open **Switch apps** and select **•••** beside a personal surface. You can manage a surface without first switching to it.
+
+- **Edit surface** changes the layout and the set of pages. **Edit with Agent** prepares an unsent request for that surface. Finish the request in chat. If the command is disabled, check Agent access and finish or clear any pending message.
+- **Rename** keeps the surface ID. **Duplicate** copies the current layout and views under a new name with independent history. **Restore previous** restores the preceding version of the entire surface, including its views.
+- **Move up** and **Move down** reorder personal surfaces. Built-in entries stay in place.
+- **Set as default** marks one personal surface with a star and opens it when you visit the bare app home address. Direct links and selecting BuildTrack still work. Choose **Clear default** to return to the usual start page.
+- **Delete** asks for confirmation and removes that surface and its saved versions from this browser. It leaves shared records and conversations intact. Deleting the default clears the preference.
+
+These choices are local to this member, company and browser. No additional setup is required beyond the private preview below.
+
 ## Private preview
 
 Only an account enrolled by the installation operator sees **Settings → Modules & features → Personal sidebars**. It starts on for that account in the selected company. Turning it off hides the switcher entries, redirects sidebar bookmarks home and disables sidebar actions in Agent on this browser. Turn it back on to restore the menu and saved pages. Standard navigation and everyone else's workspace stay unchanged.
@@ -48,7 +64,7 @@ Agent asks before reading your sidebar list or a saved definition. **Share once*
 1. Select **Switch apps → New surface**, give it a name and pick a layout.
 2. Use the arrows to reorder pages and × to remove unwanted ones. Use **Add page** to add a built-in screen or a dashboard table. For several blocks on one page, use **Advanced definition** or ask Agent to edit the draft. Messages from the editor include the draft. Keep sensitive notes and credentials out of it.
 3. Choose **Preview pages** to check the results. Choose **Save surface** to open it. Leaving without saving discards the draft.
-4. To change layouts or pages, choose **Switch apps → Edit surface**. **Restore previous** on a dashboard restores the preceding version. You can also ask Agent to undo a surface change.
+4. To change layouts or pages, choose **Switch apps → ••• → Edit surface**. **Restore previous** is in the same menu. You can also ask Agent to undo a surface change.
 
 ## Reuse a data view
 
@@ -68,7 +84,7 @@ Choose **Edit view** to change the starter layout. Use **Add row**, **Add column
 - **My tasks** and due dates affect only task widgets. Date windows include unfinished tasks. The 14-day window starts today.
 - Shared search and widget search both apply. Lists and tables can sort and group independently. **Reset** restores saved defaults. To keep temporary changes, apply them in the editor or copy the current view with **Add to surface**.
 
-Members in the private preview can also choose **New surface** or **Edit surface** in the app switcher. Select **Composed view**, enter a name and choose **Add page**. Use **Configure** to revisit the layout, then **Preview pages** and **Save surface**. A saved page is independent of the original tab. No extra service or credentials are required.
+Members in the private preview can also choose **New surface** or **••• → Edit surface** in the app switcher. Select **Composed view**, enter a name and choose **Add page**. Use **Configure** to revisit the layout, then **Preview pages** and **Save surface**. A saved page is independent of the original tab. No extra service or credentials are required.
 
 A page can carry this definition inside a surface.
 
@@ -122,4 +138,4 @@ Use a unique page ID of up to 60 lowercase letters, digits or hyphens. Keep IDs 
 
 Cards count records and tables list them. Sources are active jobs (`jobs`), unfinished tasks (`tasks`), unfinished tasks due before today (`overdue`) and unfinished tasks due today through the next 13 days (`lookahead`). Links support `/jobs`, `/tasks` and `/schedule`. Pages read current records with the viewer's access. Disabled modules show as unavailable and their blocks stay in the definition.
 
-For a local Chromium check, start `node scripts/native-agent.mjs` and run `node scripts/surface-agent-test.mjs` and `node scripts/surface-layouts-test.mjs` in another terminal. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`. This uses a scripted offline account and simulated approvals. Live model behavior and macOS are unverified.
+For a local Chromium check, start `node scripts/native-agent.mjs` and run `node scripts/surface-switcher-test.mjs`, `node scripts/surface-agent-test.mjs` and `node scripts/surface-layouts-test.mjs` in another terminal. Set `CHROME_PATH` if Chromium is outside `/usr/bin/chromium`. This uses a scripted offline account and simulated approvals. Live model behavior and macOS are unverified.

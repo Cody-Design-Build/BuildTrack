@@ -44,6 +44,8 @@ The top-left switcher selects a surface. Its layout determines the meaning of th
 
 BuildTrack and Base use application-first navigation where available. Agent uses conversation-first navigation. Personal surfaces reuse either layout. A new surface changes navigation and presentation. It keeps the member, company, module access and Pi sessions intact. Two conversation surfaces can show different tabs for the same conversation. Resetting tabs to defaults reapplies the saved page order. Switching layouts does not create a new agent identity.
 
+Keep commands next to the object they affect. A view header edits just that view while preserving its page ID and sibling pages. The switcher manages the whole surface, including its layout, version history, startup preference and position among personal surfaces. Duplicating a surface starts a new history. The default and ordering belong to the local library, outside the copied definition. See [editing and management](surface.md#edit-a-view-or-manage-a-surface).
+
 ## Compose from small parts
 
 - A **surface** has a name, a layout and an ordered sequence of pages. The switcher entry identifies the saved surface. Old definitions without a layout use application-first navigation.

@@ -305,8 +305,8 @@ export function useNewViewDraft() {
   const workspace = useContext(Workspace);
   const chat = useContext(PageChat);
   if (!workspace || !chat || workspace.busy || workspace.draft || workspace.current?.running || workspace.files.length) return;
-  return () => {
-    workspace.edit('Create and open a private application-first surface called Project Manager. Give it four sidebar pages in order: Morning Briefing with my overdue count and my open tasks grouped by job, Jobs with a jobs table, Outstanding Tasks grouped by job, and Contacts sorted by name.');
+  return (target?: { name: string; id: string }) => {
+    workspace.edit(target ? `Edit my private surface ${JSON.stringify(target.name)} (ID ${target.id}). Keep the other views unchanged. I want to ` : 'Create and open a private application-first surface called Project Manager. Give it four sidebar pages in order: Morning Briefing with my overdue count and my open tasks grouped by job, Jobs with a jobs table, Outstanding Tasks grouped by job, and Contacts sorted by name.');
     chat.show();
   };
 }

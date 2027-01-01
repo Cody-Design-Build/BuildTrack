@@ -64,10 +64,12 @@ function Records({ rows, jobs, title }: { rows: Rows; jobs: boolean; title: stri
   );
 }
 
-export function Page({ page }: { page: SurfacePage }) {
+type PageProps = { page: SurfacePage; action?: React.ReactNode };
+
+export function Page({ page, action }: PageProps) {
   const plugins = usePlugins();
-  if (page.composition) return <CompositionView key={JSON.stringify(page)} title={page.title} value={page.composition} />;
-  if (page.view) return <AgentDataView view={{ ...page.view, title: page.title }} />;
+  if (page.composition) return <CompositionView key={JSON.stringify(page)} title={page.title} value={page.composition} actions={() => action} />;
+  if (page.view) return <AgentDataView action={action} view={{ ...page.view, title: page.title }} />;
   if (page.to) {
     const target = plugins.flatMap(plugin => plugin.nav ?? []).find(item => item.to === page.to);
     return <section className="rounded-lg border bg-card p-4">
@@ -75,10 +77,10 @@ export function Page({ page }: { page: SurfacePage }) {
       <p className="text-sm text-muted-foreground">Built-in page · {target?.label ?? 'Module unavailable'} ({page.to})</p>
     </section>;
   }
-  return <CustomPage key={page.id} page={page}/>;
+  return <CustomPage key={page.id} page={page} action={action}/>;
 }
 
-function CustomPage({ page }: { page: SurfacePage }) {
+function CustomPage({ page, action }: PageProps) {
   const [search, setSearch] = useState('');
   const needle = search.trim().toLowerCase();
   const { db } = useStore();
@@ -98,7 +100,10 @@ function CustomPage({ page }: { page: SurfacePage }) {
 
   return (
     <article className="grid min-w-0 grid-cols-1 gap-4 break-words sm:grid-cols-2 xl:grid-cols-3">
-      <h1 className="col-span-full text-2xl font-semibold tracking-tight">{page.title}</h1>
+      <header className="col-span-full flex flex-wrap items-center justify-between gap-2">
+        <h1 className="min-w-0 text-2xl font-semibold tracking-tight">{page.title}</h1>
+        {action}
+      </header>
       {page.blocks.some(block => block.kind === 'table' || block.kind === 'card') &&
         <SearchInput value={search} onChange={setSearch} placeholder="Search dashboard" className="col-span-full" />}
       {page.blocks.map((block, index) => {

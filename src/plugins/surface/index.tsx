@@ -1,3 +1,4 @@
+import { ViewEditor } from './ViewEditor';
 import { nativeAgent } from '../../components/NativeAgent';
 import { PageEvidence } from '../../components/PageEvidence';
 import { SearchInput } from '../../components/Detail';
@@ -68,12 +69,12 @@ function Sidebar({ collapsed }: { collapsed: boolean }) {
   </nav>;
 }
 
-function DataPage({ view, title }: { view: AgentView; title: string }) {
+function DataPage({ view, title, action }: { view: AgentView; title: string; action: React.ReactNode }) {
   const [search, setSearch] = useState(view.search ?? '');
   const current = { ...view, title, search: search.trim() || undefined };
   return <>
     <PageEvidence label={title} scope={current} rows={[]} />
-    <AgentDataView view={current} controls={
+    <AgentDataView action={action} view={current} controls={
       <SearchInput value={search} onChange={setSearch} placeholder="Search this view" />
     } />
   </>;
@@ -84,18 +85,20 @@ function Workspace() {
   const { pathname } = useLocation();
   const { items, save, key, enabled } = useSurfaces();
   const navigate = useNavigate();
-  const [error, setError] = useState('');
   const versions = items?.find(entry => entry.id === id)?.versions;
   const { available, preferences } = useSidebarPreferences();
   const current = versions?.[0] ?? starter(resolveVisibleSidebarItems(preferences, available));
   const selected = current.pages.find(p => p.id === page);
+  const [editView, setEditView] = useState<{ page: string; original: string }>();
+  const action = selected && <button className={item} onClick={() => setEditView({
+    page: selected.id, original: JSON.stringify(selected),
+  })}><Pencil size={14}/> Edit view</button>;
   const editing = !id || !!matchPath('/surface/:id/:page/edit', pathname);
   function apply(value: Surface) {
     const target = id ?? crypto.randomUUID();
     save(target, value);
     const next = value.pages.find(p => p.id === page) ?? value.pages[0];
     navigate(`/surface/${target}/${next.id}`, { replace: true });
-    setError('');
   }
   if (!enabled) return <Navigate replace to="/" />;
   if (!items || (id && !versions)) return <div className="p-6">View unavailable in this browser. <Link className="underline" to="/">Return home</Link></div>;
@@ -108,22 +111,22 @@ function Workspace() {
     return <Navigate replace to={selected.to} state={{ surfaceId: id }} />;
   return <div className="page scroll">
     <div className="mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-8">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-          {!editing && versions?.[1] && <button className={item} onClick={() => {
-            try { apply(versions[1]); } catch { setError('Could not restore. Reload and try again.'); }
-          }}>Restore previous</button>}
-          {editing ? <Link className={item} to={id ? `/surface/${id}/${page}` : '/'}>Cancel</Link>
-            : <Link className={item} to={pathname + '/edit'}><Pencil size={14}/> Edit surface</Link>}
-      </div>
-      {error && <p role="alert">{error}</p>}
+      {editing && <div className="flex justify-end">
+        <Link className={item} to={id ? `/surface/${id}/${page}` : '/'}>Cancel</Link>
+      </div>}
+      {editView && !editing && selected && editView.page === selected.id && id && <ViewEditor key={id + ':' + page} page={selected}
+        close={() => setEditView(undefined)} save={next => {
+          if (JSON.stringify(selected) !== editView.original) throw Error('This view changed. Reopen it before saving.');
+          save(id, { ...current, pages: current.pages.map(p => p.id === next.id ? next : p) });
+        }} />}
       {editing ? <>
         <h1 className="text-2xl font-semibold">{id ? 'Edit surface' : 'New surface'}</h1>
         <SurfaceEditor key={JSON.stringify([key, id, versions?.[0]])} value={current} onSave={apply}/>
       </> : selected?.to
         ? <p className="text-muted-foreground">{selected.title} · Page unavailable</p>
         : selected?.view
-          ? <DataPage key={JSON.stringify([id, page, selected.view])} title={selected.title} view={selected.view} />
-          : selected && <Page page={selected}/>}
+          ? <DataPage action={action} key={JSON.stringify([id, page, selected.view])} title={selected.title} view={selected.view} />
+          : selected && <Page page={selected} action={action}/>}
     </div>
   </div>;
 }

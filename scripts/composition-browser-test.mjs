@@ -60,11 +60,10 @@ try {
   await p.setViewportSize({ width: 390, height: 844 });
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 390);
   await p.setViewportSize({ width: 1500, height: 940 });
-  await choose('Edit surface');
-  await button('Configure Morning work').click();
+  await button('Edit view').click();
   await button('Add column to row 3').click();
   await button('Move row 3 up').click();
-  await button('Save surface').click();
+  await button('Save view').click();
   await role('table', 'Linked contacts').waitFor();
   await role('region', 'Tasks').waitFor();
   assert.deepEqual(errors, []);
