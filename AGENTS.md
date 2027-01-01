@@ -9,6 +9,10 @@
 3. Read the relevant [bundled pstack skills](CONTRIBUTING.md#local-checks) before the step they govern. Trace callers and affected workflows before editing. Choose a focused test that demonstrates the intended behavior.
 4. Before any UI change, read the [design guide](docs/design-guide.md), inspect the relevant [shared UI kit](src/components/ui/) component and compare an existing use. Use kit variants and let Appearance control button corners. Verify Square and rounded settings for button changes. In the handoff, name the component used and the layouts checked.
 
+## Required for every change
+
+Read [the permission and portability rules](CONTRIBUTING.md#permissions-and-portable-installations) before designing a change. Apply them during implementation, testing and PR review. Register new resources and actions, enforce access at the data boundary and keep every optional provider unconfigured on a fresh clone. Report both checks in the PR, including when neither area changes.
+
 ## Coordinate parallel work
 
 Use subagents when independent investigations, implementation tasks or reviews benefit from parallel work and the current session permits delegation. Give each a bounded task, file ownership and verification criteria. Keep overlapping edits with one owner. Use isolated worktrees for independent writers. Pass these instructions to agents that do not inherit them.

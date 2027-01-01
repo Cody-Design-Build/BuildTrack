@@ -21,6 +21,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 
 - [User guide](docs/guide.md) covers everyday work.
 - [Self-hosting](docs/self-hosting.md) covers Supabase, invitations, authentication and deployment.
+- [Business roles](docs/business-roles.md) covers staged database permissions and contributor checks.
 - [Agent setup](agent/README.md) covers the optional Linux runtime and its private storage.
 - [Personal workspace](docs/guide.md#personal-workspace) covers private files, Bash, Python and Node in the hosted Agent.
 - [Shared context and personal memory](docs/context.md) explains how to capture a revision and set private preferences.

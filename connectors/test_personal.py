@@ -25,6 +25,17 @@ class Connections(unittest.IsolatedAsyncioTestCase):
         (root / "key").write_bytes(p.Fernet.generate_key())
         (root / "settings.json").write_text(json.dumps(self.cfg))
 
+    def test_unconfigured_install_has_no_provider_access(self):
+        cfg = dict(origin="https://example.test", company="one",
+                   companies={}, roles={}, members={})
+        for key in p.APPS:
+            self.assertFalse(p.configured(cfg, key), key)
+        for role in ("owner", "admin", "member"):
+            self.assertEqual(p.grants(cfg, "a", role), set())
+        cfg["companies"]["truss"] = "sample"
+        self.assertTrue(p.configured(cfg, "truss"))
+        self.assertEqual(p.grants(cfg, "a", "owner"), set())
+
     async def test_plaid_status_is_company_owner_only(self):
         self.cfg["plaid_environment"] = "sandbox"
         (p.HOME / "settings.json").write_text(json.dumps(self.cfg))
