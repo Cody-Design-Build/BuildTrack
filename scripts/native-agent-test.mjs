@@ -26,9 +26,11 @@ try {
       await page.getByRole('menuitem',{name:'Session settings',exact:true}).click();
       await settingsPanel.waitFor();
     };
-    const closeSettings=()=>click('Close settings');
+    const closeSettings=()=>settingsPanel.getByRole('button',{name:'Close settings'}).click();
     await openSettings();
-    await page.keyboard.press('Escape');
+    await settingsPanel.getByRole('heading',{name:/Session settings/}).click();
+    assert.ok(await settingsPanel.isVisible());
+    await page.mouse.click(5,5);
     await settingsPanel.waitFor({state:'hidden'});
     const searchBox = await page.getByLabel("Search sessions").boundingBox();
     const createSession = page.getByRole("button",{name:"New session",exact:true});
@@ -222,7 +224,8 @@ try {
     await createSession.click();
     await box.fill('Keep this new draft');
     await rail.getByLabel('Actions for Project review',{exact:true}).first().click();
-    await page.getByRole('menuitem',{name:'Session instructions'}).click();
+    assert.equal(await page.getByRole('menuitem',{name:/^(Session instructions|Linked records)$/}).count(),0);
+    await page.getByRole('menuitem',{name:'Session settings',exact:true}).click();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
     await closeSettings();
     assert.equal(await box.inputValue(),'');
@@ -287,7 +290,7 @@ try {
     await page.setViewportSize({width:390,height:844});
     await openSettings();
     await settingsPanel.waitFor();
-    await click('Close settings');
+    await settingsPanel.getByRole('button',{name:'Close settings'}).click();
     await openFiles();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
     await page.getByLabel('Hide views').click();

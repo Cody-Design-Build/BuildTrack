@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
 import { AgentReply } from './AgentReply';
-import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, PanelRight, Maximize2, Minimize2 } from 'lucide-react';
+import { Pencil, MessageSquare, ChevronDown, Plus, ArrowUp, Settings, PanelRight, Maximize2, Minimize2, X } from 'lucide-react';
 import { AgentTerminal } from './AgentTerminal';
 import { TeamDropbox } from './TeamDropbox';
 import { appendFiles, Attachments, JobContext, encodeFile, type ContextAction, type Receipt, type Upload } from './AgentContext';
@@ -589,7 +589,6 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
     if(!node.open) node.showModal();
     const selector = {
       links: '[data-links] button',
-      instructions: 'textarea[name=instructions]',
       attachments: '[data-attachments]',
       settings: 'button',
     }[w.section];
@@ -827,18 +826,18 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   {chat}
   </div>
   {workspace}
-  {full && ready && <dialog ref={dialog} id="session-sidebar" aria-labelledby="session-heading" onCancel={()=>show(false)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();show(false);}}}
+  {full && ready && <dialog closedby="any" ref={dialog} id="session-sidebar" aria-labelledby="session-heading" onCancel={()=>show(false)} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();show(false);}}}
     className="m-auto max-h-[85dvh] w-[min(34rem,94vw)] overflow-auto rounded-xl border bg-background px-5 pb-5 text-foreground shadow-xl backdrop:bg-black/40">
     <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-background py-3">
       <h2 id="session-heading" className="min-w-0 truncate font-semibold">Session settings · {w.current?.title || 'New session'}</h2>
-      <button className="btn shrink-0" onClick={()=>show(false)}>Close settings</button>
+      <button type="button" aria-label="Close settings" title="Close settings" className="shrink-0 rounded-md p-2 hover:bg-muted" onClick={()=>show(false)}><X className="size-5"/></button>
     </div>
     {sessionSettings}
   </dialog>}
   {settingsWorkspace && ready && <RightSidebar fullHeight id="session-sidebar" hidden={!panel} label="Session settings">
     <div className="flex items-center justify-between">
       <h2 className="font-semibold">Session settings</h2>
-      <button className="btn" onClick={()=>show(false)}>Close settings</button>
+      <button type="button" aria-label="Close settings" title="Close settings" className="shrink-0 rounded-md p-2 hover:bg-muted" onClick={()=>show(false)}><X className="size-5"/></button>
     </div>
     <Tabs value={view} onValueChange={setView}>
       <TabsList aria-label="Sidebar view" className="w-full">

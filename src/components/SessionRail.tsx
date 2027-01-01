@@ -30,7 +30,7 @@ function recent(updated: number) {
   return new Date(updated).toLocaleDateString(undefined, {month:'short',day:'numeric'});
 }
 
-export type SettingsSection = 'settings' | 'instructions' | 'links' | 'attachments';
+export type SettingsSection = 'settings' | 'links' | 'attachments';
 
 export function SessionMenu({session, busy, rename, save, open, rail=false}: {
   session?:Session; busy:boolean; rename:()=>void; save:Save; open:(section:SettingsSection)=>void; rail?:boolean;
@@ -42,8 +42,6 @@ export function SessionMenu({session, busy, rename, save, open, rail=false}: {
     </DropdownMenuTrigger>
     <DropdownMenuContent style={{animation:"none"}} align="end" onCloseAutoFocus={e=>{if(document.querySelector('dialog[open]'))e.preventDefault();}}>
       {session && <DropdownMenuItem onSelect={rename}>Rename session</DropdownMenuItem>}
-      <DropdownMenuItem onSelect={()=>open('instructions')}>Session instructions</DropdownMenuItem>
-      <DropdownMenuItem onSelect={()=>open('links')}>Linked records</DropdownMenuItem>
       <DropdownMenuItem onSelect={()=>open('settings')}>Session settings</DropdownMenuItem>
       {session && <DropdownMenuItem disabled={session.running} onSelect={()=>void save(session.id,{settled:!session.settled})}>
         {session.settled?'Reopen':'Settle'} session

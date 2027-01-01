@@ -64,7 +64,7 @@ Ask Agent to find an overdue invoice, change company settings or help connect an
 
 If the hosted Agent shows **Reconnecting…**, leave the chat open. It retries temporary connection failures, including interruptions while renewing your sign-in. Your draft stays in place. If **Retry** appears, check your connection and workspace access, then select it to reload conversations.
 
-In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** to start job setup. Open **⋯** beside the conversation title or on a session in the left list. Choose **Session instructions**, **Linked records** or **Session settings**. Opening these controls from another row selects that conversation. Choose **Save settings** to apply instructions. Escape closes the dialog and leaves the views pane in place.
+In the full **Agent** view, messages scroll between the header and the composer. Long drafts scroll inside the input. Use **Workflows** to start job setup. Open **⋯** beside the conversation title or on a session in the left list. Choose **Session settings** to edit instructions or review linked records. Opening settings from another row selects that conversation. Choose **Save settings** to apply instructions. Select **×** at the top right, click outside the dialog or press Escape to close it without changing the views pane.
 
 Use **+** in the message box to attach files or link records. Files go with your next message. Linked records stay with the conversation and appear above the message box. Select a record to review links or use **×** to unlink it immediately. Unlinking a job also unlinks its proposals and change orders from this conversation.
 

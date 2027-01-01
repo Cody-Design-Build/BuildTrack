@@ -55,7 +55,7 @@ try {
     await open(name);
     if (name === 'Jobs') {
       await button('Session actions').click();
-      await p.getByRole('menuitem',{name:'Session instructions'}).click();
+      await p.getByRole('menuitem',{name:'Session settings',exact:true}).click();
       await p.getByLabel('Instructions for this session').waitFor();
       await p.keyboard.press('Escape');
       await button('Close settings').waitFor({state:'hidden'});
