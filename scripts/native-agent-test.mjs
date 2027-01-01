@@ -281,6 +281,27 @@ try {
     const settledGroup=rail.getByRole('button',{name:'Settled',exact:true});
     assert.ok((await snoozedGroup.boundingBox()).y < (await settledGroup.boundingBox()).y);
     assert.ok((await settledGroup.boundingBox()).y < (await mcp.boundingBox()).y);
+    const root=page.locator('html');
+    const originalSize=await root.getAttribute('data-text-size');
+    let previous=0;
+    for (const size of ['compact','default','comfortable']) {
+      await root.evaluate((el,value)=>el.dataset.textSize=value,size);
+      const title=rail.getByText('Pinned lookup',{exact:true});
+      const typography=locator=>locator.evaluate(el=>{
+        const style=getComputedStyle(el);
+        return [parseFloat(style.fontSize),style.fontFamily];
+      });
+      const expected=await typography(title);
+      assert.ok(expected[0]>previous);
+      previous=expected[0];
+      for (const label of [snoozedGroup,settledGroup,mcp,rail.getByLabel('Search sessions')]) {
+        assert.deepEqual(await typography(label),expected);
+      }
+    }
+    await root.evaluate((el,value)=>{
+      if (value) el.dataset.textSize=value;
+      else delete el.dataset.textSize;
+    },originalSize);
     await page.mouse.move(0,0);
     await pinned.getByText('24h').waitFor();
     await rail.getByLabel('Search sessions').fill('Pinned lookup');
