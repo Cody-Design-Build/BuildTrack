@@ -128,21 +128,11 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn(
-            'flex w-full items-center gap-2.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring',
-            collapsed && 'justify-center',
-          )}
+          aria-label={`Profile for ${me?.name ?? 'You'}, ${db.companyName}`}
+          title={`${me?.name ?? 'You'} · ${db.companyName}`}
+          className="shrink-0 rounded-lg p-1 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
         >
-          <Avatar text={me?.initials ?? '?'} color={me?.color ?? '#71717a'} size={32} square />
-          {!collapsed && (
-            <>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-foreground">{me?.name ?? 'You'}</span>
-                <span className="block truncate text-xs text-muted-foreground">{db.companyName}</span>
-              </span>
-              <ChevronsUpDown className="size-4 text-muted-foreground" />
-            </>
-          )}
+          <Avatar text={me?.initials ?? '?'} color={me?.color ?? '#71717a'} size={28} square />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={collapsed ? 'right' : 'top'} align="start" className="w-56">
@@ -218,7 +208,7 @@ function SidebarBody({ available, collapsed, onCollapse }: { available: boolean;
           )}
         </div>
       </nav>}
-      <div className="flex shrink-0 flex-col gap-0.5 border-t border-sidebar-border px-3 py-3">
+      <div className={cn('flex shrink-0 items-center gap-1 border-t border-sidebar-border px-2 py-1', collapsed && 'flex-col')}>
         <UserMenu collapsed={collapsed} />
         <StatusCorner collapsed={collapsed} />
       </div>

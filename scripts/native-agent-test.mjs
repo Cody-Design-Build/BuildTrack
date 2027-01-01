@@ -207,10 +207,11 @@ try {
     await closeSettings();
     await page.locator('nav button').filter({hasText:'Project review'}).first().waitFor();
     await page.locator('nav button').filter({hasText:'Project review'}).getByText('Cedar House',{exact:true}).first().waitFor();
-    const group = rail.getByRole('button',{name:'Group by job'});
-    await group.click();
-    await rail.getByRole('button',{name:/^Cedar House/}).first().waitFor();
-    await group.click();
+    assert.equal(await rail.getByRole('button',{name:'Group by job'}).count(),0);
+    const profile = page.locator('aside').getByRole('button',{name:/^Profile for /});
+    const footer = profile.locator('..');
+    assert.ok((await footer.boundingBox()).height <= 48);
+    assert.ok(await footer.evaluate(el=>el.scrollWidth <= el.clientWidth));
     await rail.getByLabel('Search sessions').fill('Project review');
     await rail.getByText(/^(Done|Now)$/).first().waitFor();
     await rail.getByLabel('Search sessions').clear();
@@ -245,7 +246,7 @@ try {
     await rail.getByRole('button',{name:'Settled',expanded:true}).waitFor();
     await rail.getByTitle('Project review',{exact:true}).hover();
     await rail.getByLabel('Reopen Project review',{exact:true}).click();
-    await rail.getByTitle('Project review',{exact:true}).focus();
+    await rail.locator('button[title="Project review"]:enabled').focus();
     await rail.getByLabel('Settle Project review',{exact:true}).waitFor();
     await openSettings();
     assert.equal(await page.getByLabel('Instructions for this session').inputValue(),'Use short answers.');
@@ -255,6 +256,28 @@ try {
     await page.getByLabel('Unlink CO 12-2 Lighting · Cedar House').waitFor();
     await page.getByLabel('Unlink Cedar House').click();
     await page.getByLabel('Unlink CO 12-2 Lighting · Cedar House').waitFor({state:'detached'});
+    await page.route('**/__agent/api',async route=>{
+      const response=await route.fetch();
+      const data=await response.json();
+      const sample={external:'Test client',updated:Date.now(),messages:[],instructions:'',settled:false,running:false,pinned:false};
+      data.sessions.push(
+        {...sample,id:'idle',title:'Background lookup',unread:true},
+        {...sample,id:'pin',title:'Pinned lookup',pinned:true}
+      );
+      await route.fulfill({response,json:data});
+    });
+    const mcp=rail.getByRole('button',{name:/MCP sessions.*1 unread/});
+    await mcp.waitFor();
+    await rail.getByTitle('Pinned lookup').waitFor();
+    const lookup=rail.getByTitle('Background lookup');
+    assert.equal(await lookup.count(),0);
+    await mcp.click();
+    await lookup.waitFor();
+    await mcp.click();
+    await rail.getByLabel('Search sessions').fill('Background lookup');
+    await lookup.waitFor();
+    await rail.getByLabel('Search sessions').clear();
+    await lookup.waitFor({state:'hidden'});
     await page.setViewportSize({width:1400,height:475});
     const beforeScroll=await composer.boundingBox();
     const history=page.locator('[data-agent-ui] .overscroll-contain').first();

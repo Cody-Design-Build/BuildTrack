@@ -87,12 +87,12 @@ export function StatusCorner({ collapsed }: { collapsed: boolean }) {
     : `v${__BUILD__.version}`;
 
   return (
-    <div className={cn('flex items-center gap-1', collapsed ? 'flex-col' : 'flex-row-reverse justify-between')}>
+    <div className={cn('flex items-center gap-1', collapsed ? 'flex-col' : 'min-w-0 flex-1 flex-row-reverse justify-between')}>
       {webUpdate && (
         <button
           type="button"
           aria-label="Update" title="Update" onClick={() => window.location.reload()}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground shadow-xs hover:bg-primary/90"
         >
           <RefreshCw className="size-3.5" /> {!collapsed && "Update"}
         </button>
@@ -103,7 +103,7 @@ export function StatusCorner({ collapsed }: { collapsed: boolean }) {
             type="button"
             aria-label={`Build ${badgeLabel}, ${LABEL[status]}`}
             title={badgeLabel + ' · ' + LABEL[status]}
-            className="inline-flex min-w-0 h-8 items-center gap-2 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+            className="inline-flex min-w-0 h-8 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
           >
             <span className={cn('size-2 shrink-0 rounded-full', DOT[status])} />
             {!collapsed && <span className="truncate font-mono">{webUpdate ? __BUILD__.commit : badgeLabel}</span>}
