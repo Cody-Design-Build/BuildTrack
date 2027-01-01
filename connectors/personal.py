@@ -759,6 +759,20 @@ async def handle(req, cfg):
     if url == BASE:
         async with locks.setdefault(uid, asyncio.Lock()):
             body = await req.json()
+            if body["action"] == "banking":
+                if req.state.role != "owner" or body["company"] != cfg["company"]:
+                    raise PermissionError
+                environment = cfg.get("plaid_environment")
+                if environment not in ("sandbox", "production"):
+                    return Response(status_code=503)
+                try:
+                    page = await asyncio.to_thread(
+                        plaid_feed.register, HOME / "plaid" / "feed.json", environment == "production",
+                        cfg["company"], body.get("cursor"),
+                    )
+                    return JSONResponse(page)
+                except (OSError, ValueError, KeyError, TypeError, psycopg.Error):
+                    return Response(status_code=503)
             if body["action"] == "statuses":
                 if body["company"] != cfg["company"]:
                     raise PermissionError

@@ -4,6 +4,16 @@
 
 A bank connection belongs to the company. It stays out of My Connections, team grants and Agent chat. No one can authorize a bank, inspect individual transactions or move money from this card. The importer keeps bank records separate from bills, payments, job costs and the general ledger. No accounting entries are created.
 
+## Browse transactions
+
+Workspace owners can open **Financials → Banking**, visit `/banking`, or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing Plaid installations use the same tables and bank authorizations. No new migration is required for the register.
+
+The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
+
+Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. To check when the importer ran, open **Bank feed status**.
+
+Account numbers on this screen are display labels assigned within each bank. They can change when another account is added and do not represent the last digits of a real account. Only accounts with imported activity appear in the filters. If an account looks empty, check its feed status and compare with the bank statement.
+
 ## Prepare Supabase
 
 Follow the [database setup](self-hosting.md#2-create-the-database) to apply the [Plaid migration](../supabase/migrations/20270101210000_plaid.sql) before enabling the connector. It creates three tables in the private `plaid_private` schema. Keep this schema out of the Data API. Transaction amounts use Plaid's sign convention. Pending rows use the provider's provisional date until replaced. Removed rows and inactive account IDs remain available for reconciliation. The company foreign key prevents accidental deletion of a workspace with bank history.
