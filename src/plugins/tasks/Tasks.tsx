@@ -78,6 +78,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
   const [menu, setMenu] = useState(false);
   const [sortMenu, setSortMenu] = useState(false);
   const [sort, setSort] = useState<'list' | 'due'>('list');
+  const [scope, setScope] = useState('all');
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Task | null>(null);
   const [types, setTypes] = useState(false);
@@ -106,6 +107,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
     if (view === 'mine' && (t.done || !me || !t.assignees.includes(me))) return false;
     if (view === 'open' && t.done) return false;
     if (view === 'done' && !t.done) return false;
+    if (scope !== 'all' && scope !== (t.jobId ? 'job' : 'org')) return false;
     if (!needle) return true;
     const project = t.projectId ? projectById.get(t.projectId) : undefined;
     const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
@@ -150,6 +152,11 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
             </div>
           )}
         </div>
+        <select className="btn w-auto" aria-label="Task scope" value={scope} onChange={(e) => setScope(e.target.value)}>
+          <option value="all">All scopes</option>
+          <option value="org">Org tasks</option>
+          <option value="job">Job tasks</option>
+        </select>
         <label className="search-box tb-wide">
           <Search size={16} />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" />
@@ -203,7 +210,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
               const job = L.job.get(t.jobId);
               const project = t.projectId ? projectById.get(t.projectId) : undefined;
               const creator = t.createdBy ? L.team.get(t.createdBy) : undefined;
-              const mobileMeta = [who?.name, job?.name, t.due ? fmtDate(t.due) : ''].filter(Boolean).join(' · ');
+              const mobileMeta = [who?.name, t.jobId ? job?.name : 'Org', t.due ? fmtDate(t.due) : ''].filter(Boolean).join(' · ');
               return (
                 <tr key={t.id} className={cn('clickable', t.done && 'done')} onClick={() => setEditing(t)}>
                   <td className="center">
@@ -248,7 +255,9 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
                     )}
                   </td>
                   <td className="whitespace-normal break-words">
-                    {job ? (
+                    {!t.jobId ? (
+                      <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium">Org</span>
+                    ) : job ? (
                       <Link className="cyan" to={jobHref(job.id)} onClick={(e) => e.stopPropagation()}>
                         {job.name}
                       </Link>
