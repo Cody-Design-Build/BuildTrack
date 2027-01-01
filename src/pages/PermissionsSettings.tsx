@@ -136,7 +136,7 @@ export function PermissionsSettings() {
     {state && <>
       <div className="rounded-md border bg-muted p-3 text-sm">
         <strong>{state.enabled ? 'Record enforcement is on.' : 'Staging only. Existing access is unchanged.'}</strong>{' '}
-        Owners retain full access. Grants cover whole collections, including job costs. Restricted members cannot use the hosted Agent yet. Billing edits and bank access are staged only. Grants never connect a provider.
+        Owners retain full access. Grants cover whole collections, including job costs. Restricted members cannot use the hosted Agent yet. Billing edits are staged only. Banking requires workspace enrollment and both banking read grants. Readers see all configured accounts and transactions. Grants never connect a provider.
       </div>
       {proposal ? <SettingsCard title="Review permission change">
         <Review state={state} proposal={proposal} />

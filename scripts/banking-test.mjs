@@ -14,8 +14,8 @@ const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
     import { createRoot } from 'react-dom/client';
     import { MemoryRouter } from 'react-router-dom';
-    import { Banking } from './src/plugins/records/Banking';
-    createRoot(document.getElementById('root')).render(<MemoryRouter><Banking /></MemoryRouter>);` },
+    import { Banking, BankingLink } from './src/plugins/records/Banking';
+    createRoot(document.getElementById('root')).render(<MemoryRouter><BankingLink /><Banking /></MemoryRouter>);` },
   bundle: true, jsx: 'automatic', write: false, define: { 'import.meta.env.VITE_CONNECTIONS': '"1"' },
   plugins: [{ name: 'sample', setup(b) {
     b.onResolve({ filter: /\/(cloud|components\/Layout)$/ }, args => ({ path: args.path, namespace: 'sample' }));
@@ -46,6 +46,8 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let denied = false;
+  let access = 'reader';
+  let revokeNext = false;
   const cursors = [];
   await page.route('**/*', async route => {
     const req = route.request();
@@ -57,17 +59,23 @@ try {
     assert.equal(req.method(), 'POST');
     assert.equal(req.headers().authorization, 'Bearer sample');
     const { action, company, cursor } = req.postDataJSON();
+    if (action === 'banking_access') return route.fulfill(denied ? {status:403} : {json:{access}});
     assert.equal(action, 'banking');
     assert.equal(company, 'company');
     cursors.push(cursor ?? null);
-    if (denied) return route.fulfill({ status: 403 });
-    return route.fulfill({ json: cursor ? { items: items.slice(30), next: null } : { items: items.slice(0, 30), next: 'more' } });
+    if (denied || (cursor && revokeNext)) return route.fulfill({ status: 403 });
+    return route.fulfill({ json: cursor ? { access, items: items.slice(30), next: null } : { access, items: items.slice(0, 30), next: 'more' } });
   });
   await page.goto(origin + '/banking');
   await page.addStyleTag({ content: '* { transition: none !important }' });
   const next = page.getByRole('button', { name: /^Next/ });
   const refund = page.getByText('Refund sample', { exact: true }).first();
   await next.waitFor();
+  assert.ok(await next.evaluate(el => !!el.closest('[data-agent-ui]')));
+  const link = page.getByRole('link', {name:'Banking',exact:true});
+  await link.waitFor();
+  const statusLink = page.getByText('Bank feed status');
+  assert.equal(await statusLink.count(), 0);
   assert.deepEqual(cursors, [null, 'more']);
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 800 });
@@ -107,12 +115,27 @@ try {
   await page.getByText('No transactions match these filters.').waitFor();
   await page.getByLabel('To', { exact: true }).fill('2026-02-01');
   await page.getByText('Choose an end date on or after the start date.').waitFor();
-  denied = true;
+  await page.setViewportSize({width:1280,height:800});
+  access = 'owner';
   await page.reload();
-  await page.getByText(/owner/i).first().waitFor();
+  await statusLink.waitFor();
+  revokeNext = true;
+  await page.getByRole('button', { name:'Refresh' }).click();
+  await page.getByText(/Banking access unavailable/).waitFor();
+  assert.equal(await page.getByText('Purchase 0', {exact:true}).count(), 0);
+  revokeNext = false;
+  await page.reload();
+  await statusLink.waitFor();
+  denied = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByText(/Banking access unavailable/).waitFor();
+  assert.equal(await statusLink.count(), 0);
+  await page.reload();
+  await page.getByText(/Banking access unavailable/).waitFor();
+  assert.equal(await link.count(), 0);
   assert.equal(await refund.count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS Banking cursor, pagination, search, filters, owner access, responsive layout and corners');
+  console.log('PASS Banking cursor, pagination, search, filters, reader and owner access, revocation, responsive layout and corners');
 } finally {
   await browser.close();
 }

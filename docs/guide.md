@@ -16,7 +16,7 @@ Select the build indicator beside your initials for version and connection detai
 
 ## Banking
 
-On installations with [Plaid bank feeds](plaid.md), workspace owners can open **Financials → Banking** to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction, and use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
+On installations with Plaid, owners and [authorized bank readers](plaid.md#grant-register-access) can open **Financials → Banking** to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction. Owners can use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
 
 ## Personal workspace
 

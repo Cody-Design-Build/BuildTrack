@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChevronDown, Download, Plus, Receipt, ReceiptText, Wallet } from 'lucide-react';
-import { useIsAdmin } from '../../lib/useIsAdmin';
+import { BankingLink } from './Banking';
 import { PageHeader } from '../../components/Layout';
 import { Stat } from '../../components/Stat';
 import { SearchInput } from '../../components/Detail';
@@ -536,11 +536,6 @@ function MoneyTransactions() {
       </div>
     </div>
   );
-}
-
-function BankingLink() {
-  const owner = useIsAdmin(true);
-  return owner ? <Link className="j-tab" to="/banking">Banking</Link> : null;
 }
 
 export function Money() {

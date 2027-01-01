@@ -4,13 +4,24 @@
 
 A bank connection belongs to the company. It stays out of My Connections, team grants and Agent chat. No one can authorize a bank, inspect individual transactions or move money from this card. The importer keeps bank records separate from bills, payments, job costs and the general ledger. No accounting entries are created.
 
+## Grant register access
+
+The register is optional and read-only. Without Plaid configuration no register data is available. Before upgrading, review any previously staged banking grants. **Both grants together expose all configured company feeds**, including merchant descriptions, amounts, bank names, account labels and masked endings. There is no per-account or per-job filtering of access.
+
+1. Apply the permissions migrations through [banking access](../supabase/migrations/20270102010000_banking_access.sql) before deploying the updated Connections service and web build. Set up the provider separately as described below. No new provider credentials are needed for an existing feed.
+2. Owners retain access with workspace enrollment and a confirmed account. For anyone else, first review the company-wide impact of [activating record enforcement](business-roles.md#activate-shared-record-enforcement). Staging alone never opens Banking. Admin status alone grants no access.
+3. Under **Settings → Team & Members**, verify workspace enrollment. In **Settings → Permissions**, create or edit a business role such as Bank Reader. Select members, grant **banking.accounts / read** and **banking.transactions / read**, then review and approve. The grants can come from different roles. Check **Combined grants** before approving changes. Agent mode does not enable a banking tool.
+4. With synthetic sandbox data, verify a reader can search transactions but cannot see feed health. Check a second member without both grants cannot open the direct route. Remove one grant from every contributing role and refresh. The next request must deny access. The open page checks again on focus and every minute. Previously seen or copied information cannot be recalled.
+
+A missing link can indicate disabled Connections, missing Plaid configuration, a stale sign-in or insufficient access. Check the company, migration version, workspace enrollment, enforcement and both grants. The register requires a current first-party session. It does not grant general workspace, Agent, file or personal connector access. Revoking a role does not stop the importer. To disable the register for everyone remove `plaid_environment` from the service settings. Follow Operations below to stop imports separately.
+
 ## Browse transactions
 
-Workspace owners can open **Financials → Banking**, visit `/banking`, or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
+Authorized readers and owners can open **Financials → Banking** or visit `/banking`. Owners can also choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
 
 The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
 
-Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. To check when the importer ran, open **Bank feed status**.
+Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. Owners can check when the importer ran under **Bank feed status**.
 
 The register and account filter use the official name from Plaid, falling back to the display name. Search by name or the last four digits. When the bank supplies no four-digit mask, only the name appears. Duplicate or unnamed accounts use a numbered label. Only accounts with imported activity appear in the filters. If an account looks empty, check its feed status and compare with the bank statement.
 

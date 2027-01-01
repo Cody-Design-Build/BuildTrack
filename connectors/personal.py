@@ -705,6 +705,30 @@ def personal_server(cfg, uid, allowed, *, reads=False, reviewed=False, expected=
     return server
 
 
+async def banking(req, cfg, body):
+    # This single-purpose decision cannot grant personal or Agent access.
+    if body["company"] != cfg["company"]:
+        raise PermissionError
+    environment = cfg.get("plaid_environment")
+    if environment not in ("sandbox", "production"):
+        return Response(status_code=503)
+    async with workspace_client(req, cfg) as client:
+        response = await client.post("/rest/v1/rpc/banking_access", json={"company": cfg["company"]})
+        access = response.raise_for_status().json()
+    if access not in ("reader", "owner"):
+        raise PermissionError
+    if body["action"] == "banking_access":
+        return JSONResponse({"access": access})
+    try:
+        page = await asyncio.to_thread(
+            plaid_feed.register, HOME / "plaid" / "feed.json", environment == "production",
+            cfg["company"], body.get("cursor"),
+        )
+        return JSONResponse({**page, "access": access})
+    except (OSError, ValueError, KeyError, TypeError, psycopg.Error):
+        return Response(status_code=503)
+
+
 async def handle(req, cfg):
     url = req.scope["path"]
     if req.method == "GET" and url in (
@@ -755,24 +779,13 @@ async def handle(req, cfg):
         or req.headers.get("origin", cfg["origin"]) != cfg["origin"]
     ):
         raise PermissionError
+    if url == BASE:
+        body = await req.json()
+        if body["action"] in ("banking", "banking_access"):
+            return await banking(req, cfg, body)
     uid, allowed = await identity(req, cfg)
     if url == BASE:
         async with locks.setdefault(uid, asyncio.Lock()):
-            body = await req.json()
-            if body["action"] == "banking":
-                if req.state.role != "owner" or body["company"] != cfg["company"]:
-                    raise PermissionError
-                environment = cfg.get("plaid_environment")
-                if environment not in ("sandbox", "production"):
-                    return Response(status_code=503)
-                try:
-                    page = await asyncio.to_thread(
-                        plaid_feed.register, HOME / "plaid" / "feed.json", environment == "production",
-                        cfg["company"], body.get("cursor"),
-                    )
-                    return JSONResponse(page)
-                except (OSError, ValueError, KeyError, TypeError, psycopg.Error):
-                    return Response(status_code=503)
             if body["action"] == "statuses":
                 if body["company"] != cfg["company"]:
                     raise PermissionError
