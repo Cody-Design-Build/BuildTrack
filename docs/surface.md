@@ -1,6 +1,6 @@
 # Personal views
 
-**Surface** is the standard company interface. The top-left switcher shows the workspace icon and active view name. A private view such as **Surface 2** appears alongside Surface, Agent and Base. Switch back by selecting **Surface** there. A personal view can combine built-in screens with custom dashboards. Opening a job from the view keeps its menu. Opening a plain job link in a fresh tab uses standard navigation. Publishing a personal view to the company is not supported.
+**Surface** is the standard company interface. The top-left switcher shows the workspace icon and active view name. A private view such as **Surface 2** appears alongside Surface, Agent and Base. Switch back by selecting **Surface** there. A personal view can combine built-in screens with custom dashboards. Opening **Settings** from your profile keeps the current view and sidebar as you change sections. Use your browser’s Back button to return to the previous page. Opening a job from the view keeps its menu. Opening a plain job link in a fresh tab uses standard navigation. Publishing a personal view to the company is not supported.
 
 ## Private preview
 

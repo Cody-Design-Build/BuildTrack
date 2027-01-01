@@ -38,11 +38,11 @@ interface NavItem {
 
 function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: boolean }) {
   const pilot = useContext(BasePilot);
-  const inAgent = useLocation().pathname === '/agent' && nativeAgent;
-  const inBase = !!matchPath('/base/*', useLocation().pathname) && pilot;
+  const { entry, page, app } = useActiveView();
+  const inAgent = app === 'agent' && nativeAgent;
+  const inBase = app === 'base' && pilot;
   const { db } = useStore();
   const { items, enabled } = useSurfaces();
-  const { entry, page } = useActiveView();
   const availableItems = useAvailableSidebarItems();
   const draftView = useNewViewDraft();
   const personal = !inAgent && !inBase && entry;
@@ -180,13 +180,15 @@ function SidebarToggle({ collapsed, onClick }: { collapsed: boolean; onClick: ()
 
 function SidebarBody({ available, collapsed, onCollapse }: { available: boolean; collapsed: boolean; onCollapse?: () => void }) {
   const { pathname } = useLocation();
-  const { entry } = useActiveView();
+  const { entry, app } = useActiveView();
+  const inAgent = app === 'agent' && nativeAgent;
+  const baseEnabled = useContext(BasePilot);
+  const sidebarPath = app === 'base' && baseEnabled ? '/base' : pathname;
   const routes = usePlugins().flatMap(p => p.routes ?? []);
-  const Sidebar = entry && pathname !== '/agent'
+  const Sidebar = entry && !inAgent
     ? routes.find(r => r.path === '/surface/:id/:page')?.sidebar
-    : routes.find(r => r.sidebar && matchPath(r.path, pathname))?.sidebar;
+    : routes.find(r => r.sidebar && matchPath(r.path, sidebarPath))?.sidebar;
   const entries = useRenderedSidebar();
-  const inAgent = useLocation().pathname === '/agent' && nativeAgent;
   return (
     <div className="flex h-full flex-col">
       <div className={cn('flex h-14 shrink-0 items-center border-b border-sidebar-border gap-3 pl-4 pr-2', collapsed && 'justify-center px-0')}>
@@ -260,8 +262,8 @@ function BottomTabs() {
   useEffect(() => setMore(false), [loc.pathname]);
   const defaults = useVisibleSidebarItems();
   const available = useAvailableSidebarItems();
-  const { entry } = useActiveView();
-  const nav: NavItem[] = entry && loc.pathname !== '/agent' ? viewLinks(entry.versions[0], available).map(({ page, item }) => ({
+  const { entry, app } = useActiveView();
+  const nav: NavItem[] = entry && app !== 'agent' ? viewLinks(entry.versions[0], available).map(({ page, item }) => ({
     to: page.to ?? `/surface/${entry.id}/${page.id}`, label: page.title, icon: item?.icon ?? FileText,
   })) : defaults;
   const primary = nav.slice(0, 4);
