@@ -17,7 +17,7 @@ assert.equal(parseAgentSuggestion(suggestion(view) + '\nSome additional instruct
 assert.equal(parseAgentSuggestion('```agent-view\n{bad json}\n```'), undefined);
 
 import { seed } from '../src/seed';
-import { agentViewRows } from '../src/agent-view';
+import { quickView, agentViewRows } from '../src/agent-view';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 
 const db = seed();
@@ -63,3 +63,11 @@ assert.equal(
 );
 assert.equal(agentViewRows({ ...input, view: { source: 'jobs', title: 'Jobs' } })?.length, db.jobs.length);
 assert.equal(JSON.stringify(db), before);
+
+const scoped = { source: 'tasks', title: 'Sample', jobId: 'j', status: 'Done', search: 'permit' } as const;
+assert.deepEqual(quickView(scoped, 'Show overdue tasks'), {source:'tasks', title:'Overdue tasks', jobId:'j', search:'permit', due:'overdue'});
+assert.equal(quickView(scoped, 'Show overdue tasks and email them'), undefined);
+assert.equal(quickView({source:'contacts', title:'People'}, 'Show overdue tasks'), undefined);
+assert.equal(quickView(scoped, 'Mark tasks done'), undefined);
+assert.equal(quickView(scoped, 'group by job')?.groupBy, 'job');
+assert.equal(quickView(scoped, 'clear search')?.search, undefined);

@@ -1,6 +1,7 @@
 // A record's Log: the entry box, then its notes and activity events in one list, newest first
 // (timeline.ts), with a filter by kind and a switch for decisions only. Drawn as the Log tab on a
 // job and as a section on a person's or company's page; a document's page gets a small one (DocLog).
+import { useViewSearch } from '../../components/PageEvidence';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bot, FileText, Gavel, HardHat, Mail, MessageSquare, Pencil, Phone, StickyNote, Trash2, Users, type LucideIcon } from 'lucide-react';
@@ -37,6 +38,11 @@ export function Log({ about }: { about: RecordRef }) {
   const [decisionsOnly, setDecisionsOnly] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [query, setQuery] = useState('');
+  function search(value: string) {
+    setQuery(value);
+    setLimit(PAGE);
+  }
+  useViewSearch(query, search);
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const entries = logOf(db, about, show, decisionsOnly).filter(entry => {
     if (!terms.length) return true;
@@ -54,7 +60,7 @@ export function Log({ about }: { about: RecordRef }) {
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <input type="search" className="b-input min-w-0 flex-1" aria-label="Search this log"
-          placeholder="Search notes and activity" value={query} onChange={event => { setQuery(event.target.value); setLimit(PAGE); }} />
+          placeholder="Search notes and activity" value={query} onChange={event => search(event.target.value)} />
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Show</span>
           <select className="b-input" value={show} onChange={(e) => setShow(e.target.value as LogShow)}>

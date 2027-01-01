@@ -1,3 +1,4 @@
+import { PageEvidence, useViewSearch } from '@/components/PageEvidence';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Eye, ChevronDown, Search, Maximize, Upload, Circle, CircleCheck, Settings, List, FolderKanban } from 'lucide-react';
@@ -80,6 +81,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
   const [sort, setSort] = useState<'list' | 'due'>('list');
   const [scope, setScope] = useState('all');
   const [q, setQ] = useState('');
+  useViewSearch(q, setQ, setView);
   const [editing, setEditing] = useState<Task | null>(null);
   const [types, setTypes] = useState(false);
   const me = meOf(db)?.id;
@@ -125,6 +127,7 @@ export function TasksView({ showTypesModal, onCloseTypesModal }: { showTypesModa
 
   return (
     <>
+      <PageEvidence label="Surface · Tasks" scope={{ view, sort, query: q }} rows={[]} />
       <div className="toolbar task-toolbar">
         <div className="menu-wrap">
           <button type="button" className="btn view-btn" onClick={() => setMenu((m) => !m)}>

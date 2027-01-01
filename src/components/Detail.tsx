@@ -1,4 +1,5 @@
 // Building blocks shared by the People and Accounts pages.
+import { useViewSearch } from '@/components/PageEvidence';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Search, type LucideIcon } from 'lucide-react';
@@ -67,6 +68,7 @@ export function SearchInput({ value, onChange, placeholder, label = placeholder,
   compact?: boolean;
   className?: string;
 }) {
+  useViewSearch(value, onChange);
   if (compact) {
     return (
       <label className={cn('relative flex items-center', className)}>

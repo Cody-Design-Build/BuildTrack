@@ -1,3 +1,4 @@
+import { useViewSearch } from '@/components/PageEvidence';
 import { useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -683,6 +684,7 @@ export default function Schedule() {
   const L = useLookups();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState('');
+  useViewSearch(q, setQ);
   const [crewId, setCrewId] = useState('');
   const [mode, setMode] = useState<'timelines' | 'entries'>('timelines');
   const [menu, setMenu] = useState(false);

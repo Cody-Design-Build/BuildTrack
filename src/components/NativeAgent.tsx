@@ -1,4 +1,5 @@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { quickSearch, quickTaskStatus, quickView } from '../agent-view';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
 import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
@@ -8,7 +9,7 @@ import { ActionReview, automaticSettings, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
 import { AgentWorkflows, type Library, type SkillOption } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
-import { PageChat, currentPage, type Evidence } from './PageEvidence';
+import { PageChat, currentPage, type ViewSearch, type Evidence } from './PageEvidence';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { RightSidebar } from './SidebarResize';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -322,6 +323,7 @@ export function AgentProvider({children}: {children: ReactNode}) {
   const full = useLocation().pathname === '/agent';
   const [open,setOpen]=useState(false);
   const [epoch,reset]=useState(0);
+  const [searches] = useState(() => new Set<ViewSearch>());
   const [evidence,publish]=useState<Evidence>();
   const active=full || open;
   useEffect(() => {
@@ -382,7 +384,7 @@ export function AgentProvider({children}: {children: ReactNode}) {
     finally { setPending(false); }
   }
   return <Identity.Provider value={{account, change, pending, failed, device, reconnect: () => { setAccount(undefined); setDevice(undefined); setConnect(false); }}}>
-    <PageChat.Provider value={{open:open && !full,show:()=>setOpen(true),toggle:()=>setOpen(v=>!v),publish}}>
+    <PageChat.Provider value={{searches,open:open && !full,show:()=>setOpen(true),toggle:()=>setOpen(v=>!v),publish}}>
       <Employee key={epoch} active={active} account={account}>
         <EvidenceContext.Provider value={evidence}>{children}</EvidenceContext.Provider>
       </Employee>
@@ -500,6 +502,7 @@ export function PageAssistant() {
 export function AgentPage({compact=false, settingsWorkspace=false, expandSettings}:{compact?:boolean; settingsWorkspace?:boolean; expandSettings?:()=>void}={}) {
   const header=useContext(AgentHeader);
   const evidence=useContext(EvidenceContext);
+  const searches = useContext(PageChat)?.searches;
   const { pathname } = useLocation();
 
   const [view,setView]=useState<string>(compact ? 'Files' : 'Session settings');
@@ -701,12 +704,38 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
       <form className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--surface-border)] bg-card text-card-foreground p-[var(--row-pad-y)] shadow-[var(--card-shadow)] focus-within:border-ring" onSubmit={e => {
         e.preventDefault();
         if (!canSend) return;
+        const data = full && w.views && tabs.selected?.kind === 'data' ? tabs.selected.view : null;
+        const target = searches?.size === 1 && (compact || (full && w.views && tabs.selected?.kind === 'dashboard'))
+          ? [...searches][0] : undefined;
+        if (!w.files.length && !w.skill && !w.draftLinks.length) {
+          const next = data && quickView(data, w.draft);
+          const search = quickSearch(w.draft);
+          const status = quickTaskStatus(w.draft);
+          if (next) {
+            tabs.open({kind:'data',view:next}, true);
+            return w.edit('');
+          }
+          if (target && search !== undefined) {
+            target.apply(search);
+            return w.edit('');
+          }
+          if (target?.taskStatus && status) {
+            target.taskStatus(status);
+            if (status === 'all') target.apply('');
+            return w.edit('');
+          }
+        }
         if (compact) setView('Files');
         followLatest.current = true;
-        void w.send(full ? {
+        const page = full ? {
           label:'Agent workspace', rows:[],
-          scope:JSON.stringify({path:'/agent',view:w.views && tabs.selected?.kind==='data' ? tabs.selected.view : null}),
-        } : currentPage(pathname, evidence), full ? tabs.started : undefined);
+          scope:JSON.stringify({path:'/agent',view:data}),
+        } : currentPage(pathname, evidence);
+        if (target?.value && target.value.length <= 160) {
+          const scope = JSON.stringify({...JSON.parse(page.scope), search: target.value});
+          if (scope.length <= 6000 && JSON.stringify({...page, scope}).length <= 600000) page.scope = scope;
+        }
+        void w.send(page, full ? tabs.started : undefined);
       }}>
         {w.reconnecting && <small className="w-full text-muted-foreground" role="status">Reconnecting…</small>}
         {w.draft.length > 32000 && <span role="alert" className="w-full pr-10">Shorten this draft to 32,000 characters before sending.</span>}
