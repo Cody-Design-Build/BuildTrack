@@ -1,6 +1,20 @@
 # BuildTrack architecture and long-term direction
 
-BuildTrack is a construction application and our first test of a broader idea. A business should be able to start with an empty database, connect a PiDurable agent harness, choose the business modules it needs and use Surface to build views of its work. A property manager should be able to use the same foundation without inheriting construction jobs, cost codes or proposals.
+## Product plan
+
+BuildTrack is the working name for a multiplayer agent harness built on Pi and PiDurable. Like OpenClaw and Hermes Agent, the design starts with an assistant that has a computer on which to run tools and retain state between conversations. The unit of collaboration is a business. A person can ask for help privately, delegate work to the assistant and coordinate projects with coworkers. A shared host never implies a shared identity.
+
+For example, a project manager can ask which bids are overdue, prepare follow-ups privately and assign a teammate to call a supplier. The teammate needs the assignment, due date and relevant project evidence. They do not need the manager’s chat history, credentials or unrelated email. An external send still needs the applicable review.
+
+### Delivery sequence
+
+1. **Protect the foundation today.** Keep the [Pi integration](pi.md) small and upgradeable. Run the Agent on a persistent host with isolated employee workers. A Linux VPS and a business-operated Linux machine are deployment choices. The browser demo can run independently.
+2. **Deepen project management.** Make handoffs, ownership, deadlines and follow-through visible in shared project records. Test with two members who have different access. Verify that a reassignment survives a restart and that revoking access prevents further work on the former member’s behalf.
+3. **Prove portability.** Validate a second industry and a second host configuration before generalizing the installer. Keep business-specific terminology in modules. A future rename should preserve record IDs, links, conversation storage and grants. No replacement name has been chosen.
+
+### Longer-term direction
+
+Construction is the first application. A business should be able to start with an empty database, connect a PiDurable agent harness, choose the business modules it needs and use Surface to build views of its work. A property manager should be able to use the same foundation without inheriting construction jobs, cost codes or proposals.
 
 Use this direction when designing changes today. The general-purpose kit, module installer and generative interface are future goals. The [plugin guide](../src/plugins/README.md) describes the implementation available today.
 
@@ -10,7 +24,8 @@ Use this direction when designing changes today. The general-purpose kit, module
 | --- | --- |
 | Core | Provide identity, workspace isolation, permissions, record storage, synchronization, history and common mechanisms for discovering capabilities. |
 | Business modules | Define domain records, relationships, rules, operations, skills and default views. BuildTrack supplies the construction modules. |
-| PiDurable | Discover available capabilities and use them to carry out work within the caller's authority. |
+| Pi and PiDurable | Provide model access, durable conversation execution, tool calls, events and recovery. |
+| BuildTrack Agent | Register business tools and skills, scope context to the caller, enforce permissions and coordinate review and handoffs. |
 | Surface | Let people inspect data, create views and invoke permitted operations through handcrafted or generated interfaces. |
 
 These are responsibilities within the design. They can share a repository, process and database. Keep delivering complete construction workflows. Extract a shared abstraction when a real use case demonstrates what belongs in it.
