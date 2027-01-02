@@ -270,6 +270,12 @@ test("workflow audiences control selection without injecting a checklist into un
   assert.equal(store.save("admin", true, {
     kind: "company", id: "design-data", audience: "off", revision: 0,
   }), 200);
+  assert.equal(store.view("member", false).instructions.has("design-actions"), true);
+  assert.equal(store.save("admin", true, {
+    kind: "company", id: "design-actions", audience: "admins", revision: 0,
+  }), 200);
+  assert.equal(store.view("member", false).instructions.has("design-actions"), false);
+  assert.equal(store.view("admin", true).instructions.has("design-actions"), true);
   assert.equal(store.view("member", false).instructions.has("design-data"), false);
   assert.match(store.view("member", false).instructions.get(id) ?? "", /site address/);
   const change = (audience:string, revision:number) =>
