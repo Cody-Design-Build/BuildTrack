@@ -46,6 +46,8 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let denied = false;
+  let access = 'reader';
+  let revokeNext = false;
   const cursors = [];
   await page.route('**/*', async route => {
     const req = route.request();
@@ -57,17 +59,21 @@ try {
     assert.equal(req.method(), 'POST');
     assert.equal(req.headers().authorization, 'Bearer sample');
     const { action, company, cursor } = req.postDataJSON();
+    if (action === 'banking_access') return route.fulfill(denied ? {status:403} : {json:{access}});
     assert.equal(action, 'banking');
     assert.equal(company, 'company');
     cursors.push(cursor ?? null);
-    if (denied) return route.fulfill({ status: 403 });
-    return route.fulfill({ json: cursor ? { items: items.slice(30), next: null } : { items: items.slice(0, 30), next: 'more' } });
+    if (denied || (cursor && revokeNext)) return route.fulfill({ status: 403 });
+    return route.fulfill({ json: cursor ? { access, items: items.slice(30), next: null } : { access, items: items.slice(0, 30), next: 'more' } });
   });
   await page.goto(origin + '/banking');
   await page.addStyleTag({ content: '* { transition: none !important }' });
   const next = page.getByRole('button', { name: /^Next/ });
   const refund = page.getByText('Refund sample', { exact: true }).first();
   await next.waitFor();
+  assert.ok(await next.evaluate(el => !!el.closest('[data-agent-ui]')));
+  const statusLink = page.getByText('Bank feed status');
+  assert.equal(await statusLink.count(), 0);
   assert.deepEqual(cursors, [null, 'more']);
   // Keep the viewport wide while the Agent pane takes space from Banking.
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -126,12 +132,26 @@ try {
   await page.getByText('No transactions match these filters.').waitFor();
   await page.getByLabel('To', { exact: true }).fill('2026-02-01');
   await page.getByText('Choose an end date on or after the start date.').waitFor();
-  denied = true;
+  await page.setViewportSize({width:1280,height:800});
+  access = 'owner';
   await page.reload();
-  await page.getByText(/owner/i).first().waitFor();
+  await statusLink.waitFor();
+  revokeNext = true;
+  await page.getByRole('button', { name:'Refresh' }).click();
+  await page.getByText(/Banking access unavailable/).waitFor();
+  assert.equal(await page.getByText('Purchase 0', {exact:true}).count(), 0);
+  revokeNext = false;
+  await page.reload();
+  await statusLink.waitFor();
+  denied = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByText(/Banking access unavailable/).waitFor();
+  assert.equal(await statusLink.count(), 0);
+  await page.reload();
+  await page.getByText(/Banking access unavailable/).waitFor();
   assert.equal(await refund.count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS Banking cursor, pagination, search, filters, owner access, responsive layout and corners');
+  console.log('PASS Banking cursor, pagination, search, filters, reader and owner access, revocation, responsive layout and corners');
 } finally {
   await browser.close();
 }

@@ -66,35 +66,45 @@ class Connections(unittest.IsolatedAsyncioTestCase):
                 result = (await client.post(p.BASE, json=body)).json()
                 self.assertEqual(result["plaid"], {"unavailable": True})
 
-    async def test_banking_requires_owner_on_every_page(self):
-        async def identity(req, cfg):
-            req.state.role = role
-            return "a", set()
+    async def test_banking_checks_session_on_every_page(self):
+        decisions = []
+        def rpc(request):
+            self.assertEqual(request.url.path, "/rest/v1/rpc/banking_access")
+            self.assertEqual(request.headers["authorization"], "Bearer sample")
+            self.assertEqual(json.loads(request.content), {"company": "one"})
+            return httpx.Response(200, json=decisions.pop(0))
 
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=p.app), base_url=self.cfg["origin"]
-        ) as client:
+        original = httpx.AsyncClient
+        def mock_client(**kwargs):
+            return original(transport=httpx.MockTransport(rpc), **kwargs)
+
+        self.cfg["key"] = "sample"
+        async with original(transport=httpx.ASGITransport(app=p.app),
+                            base_url=self.cfg["origin"], headers={"Authorization":"Bearer sample"}) as client:
             body = {"action": "banking", "company": "one", "cursor": "next"}
-            with patch.object(p, "identity", identity), patch.object(p.plaid_feed, "register") as register:
-                role = "owner"
+            with patch.object(httpx, "AsyncClient", mock_client), patch.object(p.plaid_feed, "register") as register:
                 self.assertEqual((await client.post(p.BASE, json=body)).status_code, 503)
                 self.cfg["plaid_environment"] = "production"
                 (p.HOME / "settings.json").write_text(json.dumps(self.cfg))
-                for role in ("member", "admin"):
-                    self.assertEqual((await client.post(p.BASE, json=body)).status_code, 403)
-                role = "owner"
                 wrong = await client.post(p.BASE, json={**body, "company": "other"})
                 self.assertEqual(wrong.status_code, 403)
+                decisions.extend(["reader", "denied", "reader", "denied", "owner", "owner"])
+                check = await client.post(p.BASE, json={**body, "action":"banking_access"})
+                self.assertEqual(check.json(), {"access":"reader"})
+                self.assertEqual((await client.post(p.BASE, json=body)).status_code, 403)
                 register.assert_not_called()
                 register.return_value = {"items": [], "next": None}
                 result = await client.post(p.BASE, json=body)
-                self.assertEqual(result.json(), register.return_value)
+                self.assertEqual(result.json(), {**register.return_value, "access":"reader"})
                 self.assertEqual(result.headers["cache-control"], "no-store")
+                self.assertEqual((await client.post(p.BASE, json=body)).status_code, 403)
                 register.assert_called_once_with(p.HOME / "plaid" / "feed.json", True, "one", "next")
+                self.assertEqual((await client.post(p.BASE, json=body)).json()["access"], "owner")
                 register.side_effect = OSError("sensitive")
                 failed = await client.post(p.BASE, json=body)
                 self.assertEqual(failed.status_code, 503)
                 self.assertNotIn("sensitive", failed.text)
+                self.assertFalse(decisions)
 
     def test_roles(self):
         self.assertEqual(p.grants(self.cfg, "a", "member"), {"truss"})

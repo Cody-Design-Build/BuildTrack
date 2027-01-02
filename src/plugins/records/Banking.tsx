@@ -16,15 +16,29 @@ const transaction = z.object({
   amount: z.string().regex(/^-?\d+(\.\d+)?$/), currency: z.string().regex(/^[A-Z]{3}$/).nullable(),
   pending: z.boolean(),
 });
-const batch = z.object({ items: z.array(transaction), next: z.string().min(1).nullable() });
+const access = z.enum(['owner', 'reader']);
+const batch = z.object({ access, items: z.array(transaction), next: z.string().min(1).nullable() });
 type Entry = z.infer<typeof transaction>;
-type Result = 'loading' | 'denied' | 'failed' | Entry[];
+type Result = 'loading' | 'denied' | 'failed' | { rows: Entry[]; owner: boolean };
+
+async function checkAccess(company: string, signal: AbortSignal) {
+  const session = (await cloud?.auth.getSession())?.data.session;
+  if (!session) return null;
+  const response = await fetch('/api/connections', {
+    method: 'POST', cache: 'no-store', redirect: 'error', signal,
+    headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'banking_access', company }),
+  });
+  return response.ok ? z.object({ access }).parse(await response.json()).access : null;
+}
+
 
 async function load(company: string, signal: AbortSignal): Promise<Result> {
   const session = (await cloud?.auth.getSession())?.data.session;
   if (!session) return 'denied';
   const rows: Entry[] = [];
   const seen = new Set<string>();
+  let owner = false;
   let cursor: string | undefined;
   do {
     const response = await fetch('/api/connections', {
@@ -35,12 +49,13 @@ async function load(company: string, signal: AbortSignal): Promise<Result> {
     if (response.status === 403) return 'denied';
     if (!response.ok) return 'failed';
     const data = batch.parse(await response.json());
+    owner = data.access === 'owner';
     rows.push(...data.items);
     cursor = data.next ?? undefined;
     if (cursor && seen.has(cursor)) return 'failed';
     if (cursor) seen.add(cursor);
   } while (cursor);
-  return rows;
+  return { rows, owner };
 }
 
 export function Banking() {
@@ -59,15 +74,34 @@ function CompanyBanking({ company }: { company: string }) {
     return () => controller.abort();
   }, [company, version]);
 
+  // Recheck without downloading the register again or losing the user's filters.
+  useEffect(() => {
+    if (typeof result === 'string') return;
+    const controller = new AbortController();
+    const check = async () => {
+      const role = await checkAccess(company, controller.signal).catch(() => null);
+      if (!controller.signal.aborted && (!role || company !== currentCompany() || (result.owner && role !== 'owner'))) {
+        setResult('denied');
+      }
+    };
+    const timer = window.setInterval(check, 60000);
+    window.addEventListener('focus', check);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [company, result]);
+
   return <Page title="Banking" crumb={<Link to="/money">Financials</Link>} actions={
     <Button variant="outline" disabled={result === 'loading'} onClick={() => { setResult('loading'); reload(v => v + 1); }}>
       <RefreshCw /> Refresh
     </Button>
   }>
     {result === 'loading' ? <p role="status">Loading bank transactions…</p>
-      : result === 'denied' ? <p role="alert">Only workspace owners can view banking. Check your sign-in and access.</p>
-      : result === 'failed' ? <p role="alert">Couldn’t load the register. Check your bank feeds in Settings and retry.</p>
-      : <Register rows={result} />}
+      : result === 'denied' ? <p role="alert">Banking access unavailable. Check your sign-in or contact a company owner.</p>
+      : result === 'failed' ? <p role="alert">Couldn’t load the register. Ask a company owner to check the bank feeds.</p>
+      : <Register rows={result.rows} owner={result.owner} />}
   </Page>;
 }
 
@@ -84,7 +118,7 @@ function amount(row: Entry) {
   return value.toLocaleString('en-US', { style: 'currency', currency: row.currency, signDisplay: 'exceptZero' });
 }
 
-function Register({ rows }: { rows: Entry[] }) {
+function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
   const [filters, setFilters] = useState(initial);
   const [page, setPage] = useState(0);
   const summary = useRef<HTMLSpanElement>(null);
@@ -116,10 +150,10 @@ function Register({ rows }: { rows: Entry[] }) {
       {choices.map(choice => <option key={choice}>{choice}</option>)}
     </select>;
   }
-  return <>
+  return <div data-agent-ui className="contents">
     <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
       <span className="text-muted-foreground">Imported bank activity includes transfers and card payments.</span>
-      <Link className="font-medium underline underline-offset-4" to="/settings?section=connections">Bank feed status</Link>
+      {owner && <Link className="font-medium underline underline-offset-4" to="/settings?section=connections">Bank feed status</Link>}
     </div>
     {!rows.length ? <p>No transactions imported yet.</p> : <Card className="@container min-w-0 gap-0 overflow-hidden py-0">
       <div className="grid grid-cols-2 gap-2 border-b p-4 @min-[50rem]:grid-cols-4">
@@ -180,5 +214,5 @@ function Register({ rows }: { rows: Entry[] }) {
         <Button size="sm" variant="outline" disabled={start + pageSize >= filtered.length} onClick={() => turnPage(page + 1)}>Next</Button>
       </div>}
     </Card>}
-  </>;
+  </div>;
 }

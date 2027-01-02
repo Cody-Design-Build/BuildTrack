@@ -20,7 +20,7 @@ Open **Financials** for **Overview** and **Transactions**. Choose **Money in** f
 
 ## Banking
 
-On installations with [Plaid bank feeds](plaid.md), workspace owners can open **Settings → Connections → Plaid bank feeds → View transactions** to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction, and use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
+On installations with Plaid, owners and [authorized bank readers](plaid.md#grant-register-access) can open `/banking` to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction. Owners can use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
 
 ### Create a private Accounting surface
 
