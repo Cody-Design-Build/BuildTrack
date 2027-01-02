@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { skillAction, skillSettings } from "./skill-settings.ts";
 import { delegations } from "./delegation.ts";
 import { approvals } from "./actions.ts";
+import { scopedAction } from "./scoped-records.ts";
 import { workspaceAction } from "./connections.ts";
 import { httpsOrigin } from "./installation.ts";
 import { stageArchive } from "./staging.ts";
@@ -125,6 +126,12 @@ const pool = cloud
             input,
             permission,
           );
+        }
+        if (!delegatedSession && input && typeof input === "object" &&
+            "source" in input && input.source === "buildtrack" &&
+            (await cloud.credential(id)).restricted) {
+          return scopedAction(id, input, permission, reviews.ask,
+            (kind, args, reviewed) => cloud.scopedRecords(id, kind, args, reviewed));
         }
         return workspaceAction(
           appOrigin,
