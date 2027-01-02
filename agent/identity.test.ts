@@ -158,3 +158,24 @@ test("sidebar opt-in requires a verified company entitlement and a browser sessi
   auth.logout(sid);
   assert.equal(await auth.surfaceEnabled(sid, true), false);
 });
+
+test("restricted chat is revocable and cannot open delegated or administrative sessions", async () => {
+  let chat = true;
+  const auth = identities({ company, url: "https://test.invalid", key: "public" }, async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/user"))
+      return Response.json({ id, email: "member@example.org", email_confirmed_at: "today" });
+    if (path.endsWith("/workspace_access")) return Response.json([]);
+    assert.equal(path, "/rest/v1/rpc/restricted_workspace_access");
+    return Response.json([{ user_id: id, company_id: company, chat }]);
+  });
+  const sid = await auth.open("sample", company);
+  assert.ok(sid);
+  assert.equal(await auth.open("sample", company, true), undefined);
+  assert.equal(await auth.canManageCatalog(sid), false);
+  assert.equal(await auth.surfaceEnabled(sid, true), false);
+  assert.equal((await auth.credential(id)).restricted, true);
+  chat = false;
+  await assert.rejects(auth.credential(id));
+  assert.equal(await auth.verify(sid), undefined);
+});

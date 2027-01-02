@@ -4,7 +4,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { connector, recordKey } from "./buildtrack.ts";
 
-type Credential = { company: string; email: string; token: string };
+type Credential = { restricted?: boolean; company: string; email: string; token: string };
 export function employeeRecords(
   appOrigin: string,
   id: string,
@@ -16,7 +16,9 @@ export function employeeRecords(
       job: (key: string) => Promise<Record<string, unknown>>,
     ) => Promise<T>,
   ) {
-    const { token, email, company } = await credential(id);
+    const session = await credential(id);
+    if (session.restricted) throw Error("Company directory unavailable");
+    const { token, email, company } = session;
     const endpoint = new URL("/mcp", appOrigin);
     const client = new Client(
       { name: "cdb-workspace", version: "1" },

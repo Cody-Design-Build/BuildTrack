@@ -43,6 +43,8 @@ A checkout includes integration code. Applying migrations creates storage, inclu
 
 ## Current enforcement boundaries
 
+[Restricted hosted chat and personal connections](business-roles.md#hosted-chat-and-personal-connections) use separate company grants. Neither opens full workspace access, company files or delegated record tools.
+
 Read the [migrations](../supabase/migrations) in order, including later replacements, grants and restrictive policies. A private schema limits direct access. Review every function that runs with its owner's privileges (`security definer`) and every worker that can reach it.
 
 | Path | Current control | Check before expanding access |

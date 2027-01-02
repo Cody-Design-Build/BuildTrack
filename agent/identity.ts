@@ -6,6 +6,7 @@ type Session = {
   email: string;
   token: string;
   delegated: boolean;
+  restricted?: boolean;
   client: string;
   until: number;
   checked: number;
@@ -47,9 +48,16 @@ export function identities(config: Config, send: typeof fetch = fetch) {
         ? "/rest/v1/rpc/agent_delegation_access"
         : "/rest/v1/rpc/workspace_access",
     );
-    return (
-      Array.isArray(rows) &&
-      rows.some((r) => r.user_id === s.id && r.company_id === config.company)
+    if (!Array.isArray(rows)) return false;
+    const full = rows.some((r) => r.user_id === s.id && r.company_id === config.company);
+    // Never upgrade or downgrade an open session across enforcement changes.
+    const restricted = !full;
+    if (s.restricted !== undefined && s.restricted !== restricted) return false;
+    s.restricted = restricted;
+    if (full || s.delegated) return full;
+    const scoped = await api(s.token, "/rest/v1/rpc/restricted_workspace_access");
+    return Array.isArray(scoped) && scoped.some((r) =>
+      r.user_id === s.id && r.company_id === config.company && r.chat === true
     );
   }
   function current(sid: string) {
@@ -118,7 +126,7 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     },
     async surfaceEnabled(sid: string, requested: unknown) {
       const session = current(sid);
-      if (requested !== true || !session || session.delegated) return false;
+      if (requested !== true || !session || session.delegated || session.restricted) return false;
       const user = await api(session.token, "/auth/v1/user", "GET");
       return current(sid) === session && user?.id === session.id &&
         user.app_metadata?.surface_company === config.company;
@@ -132,7 +140,7 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     },
     async canManageCatalog(sid: string) {
       const session = await verify(sid);
-      if (!session) return false;
+      if (!session || session.restricted) return false;
       const rows = await api(
         session.token,
         "/rest/v1/company_members?select=company_id,user_id,role,workspace_enabled" +
@@ -165,7 +173,7 @@ export function identities(config: Config, send: typeof fetch = fetch) {
         (sid ? current(sid) !== s : !lookup(id))
       )
         throw Error("Access unavailable");
-      return { token: s.token, email: s.email, company: config.company };
+      return { token: s.token, email: s.email, company: config.company, restricted: s.restricted };
     },
     async sweep() {
       await Promise.allSettled(

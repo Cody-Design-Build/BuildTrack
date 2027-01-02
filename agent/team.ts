@@ -129,7 +129,13 @@ const pool = cloud
         return workspaceAction(
           appOrigin,
           id,
-          (employee) => cloud.credential(employee, delegatedSession),
+          async (employee) => {
+            const session = await cloud.credential(employee, delegatedSession);
+            if (session.restricted && input && typeof input === "object" && "source" in input &&
+                ["terminal", "page", "buildtrack"].includes(String(input.source)))
+              throw Error("This tool requires full workspace access");
+            return session;
+          },
           input,
           delegatedSession
             ? (user, chat, source, tool, args) =>
@@ -864,14 +870,14 @@ const server = createServer(async (req, res) => {
         JSON.stringify({
           username,
           actor: cloud ? user.id : undefined,
-          terminal: native && !!terminal,
+          terminal: native && !!terminal && !("restricted" in user && user.restricted),
           manageCatalog: cloud ? await cloud.canManageCatalog(token) : false,
         }),
       );
       return;
     }
     if (native && path === "/api/terminal") {
-      if (!terminal || !("delegated" in user) || user.delegated)
+      if (!terminal || !("delegated" in user) || user.delegated || user.restricted)
         return fail(403, "Terminal unavailable.");
       const body: unknown = JSON.parse((await payload(req)).toString());
       const cached =
