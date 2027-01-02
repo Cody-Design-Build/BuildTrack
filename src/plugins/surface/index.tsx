@@ -1,3 +1,4 @@
+import { useSurfaceDestinations } from '../../components/SurfaceDestinations';
 import { ViewActions } from '../../components/ViewActions';
 import { usePublications } from '../../PublishedSurfaces';
 import { ViewEditor } from './ViewEditor';
@@ -14,7 +15,7 @@ import { definePlugin, type PluginNavItem } from '../sdk';
 import { SurfaceEditor } from './SurfaceEditor';
 import { Page } from './Page';
 import { nativeRoute, viewLinks, type Surface } from '../../surface';
-import { useAvailableSidebarItems, useSidebarPreferences } from '../../components/useSidebarNav';
+import { useSidebarPreferences } from '../../components/useSidebarNav';
 import { resolveVisibleSidebarItems } from '../../sidebarNav';
 import { useActiveView } from '../../useActiveView';
 import { cn } from '@/lib/utils';
@@ -46,7 +47,7 @@ const item = 'flex items-center gap-2 rounded-md p-2 text-sm hover:bg-muted aria
 function Sidebar({ collapsed }: { collapsed: boolean }) {
   const { entry } = useActiveView();
   const { pathname } = useLocation();
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   if (!entry) return null;
   return <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3" aria-label="View pages">
     <div className="flex flex-col gap-0.5">
@@ -90,6 +91,7 @@ function Workspace() {
   const publications=usePublications();
   const shared=publications.items.find(p=>p.id===id);
   const versions = shared?[shared.definition]:items?.find(entry => entry.id === id)?.versions;
+  const destinations = useSurfaceDestinations();
   const { available, preferences } = useSidebarPreferences();
   const current = versions?.[0] ?? starter(resolveVisibleSidebarItems(preferences, available));
   const selected = current.pages.find(p => p.id === page);
@@ -113,7 +115,7 @@ function Workspace() {
     if (nativeAgent) return <Navigate replace to={'/agent?surface=' + id} />;
     return <p className="p-6">This surface requires Agent. <Link className="underline" to={pathname + '/edit'}>Edit surface</Link></p>;
   }
-  if (!editing && selected?.to && available.some(item => item.to === selected.to))
+  if (!editing && selected?.to && destinations.some(item => item.to === selected.to))
     return <Navigate replace to={selected.to} state={{ surfaceId: id }} />;
   return <div className="page scroll">
     <div className="mx-auto w-full max-w-6xl space-y-5 p-4 sm:p-8">

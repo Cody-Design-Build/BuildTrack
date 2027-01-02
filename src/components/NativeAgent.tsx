@@ -1,3 +1,6 @@
+import { viewQuestion, ViewQuestion } from './ViewQuestion';
+import { viewCatalog } from '../viewCatalog';
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useSessionSnooze } from './useSessionSnooze';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { quickSearch, quickTaskStatus, quickView } from '../agent-view';
@@ -54,6 +57,7 @@ function transient(error: unknown) {
 function useWorkspace(account: Account | undefined, active:boolean) {
   const { enabled: surfaceEnabled } = useSurfaceAccess();
   const view = useActiveView();
+  const destinations = useSurfaceDestinations();
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(false);
@@ -223,6 +227,9 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       const result = await request('api/send', account, {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,
+        ...(surfaceEnabled || page?.label === 'Agent workspace' ? {
+          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only'),
+        } : {}),
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),
         ...(!selected && instructions ? {instructions} : {}),
@@ -316,7 +323,7 @@ export function useNewViewDraft() {
       chat.show();
       return;
     }
-    workspace.edit(target ? `Edit my private surface ${JSON.stringify(target.name)} (ID ${target.id}). Keep the other views unchanged. I want to ` : 'Create and open a private application-first surface called Project Manager. Give it four sidebar pages in order: Morning Briefing with my overdue count and my open tasks grouped by job, Jobs with a jobs table, Outstanding Tasks grouped by job, and Contacts sorted by name.');
+    workspace.edit(target ? `Edit my private surface ${JSON.stringify(target.name)} (ID ${target.id}). Keep the other views unchanged. I want to ` : 'Help me design a surface or view. I want to ');
     chat.show();
   };
 }
@@ -533,7 +540,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const composer = useRef<HTMLTextAreaElement>(null);
   const tabRef = useRef(tabs);
   tabRef.current=tabs;
-  const replaceable = w.views && (tabs.selected?.kind==='data' || tabs.selected?.kind==='composition');
+  const replaceable = w.views && !tabs.editing && (tabs.selected?.kind==='data' || tabs.selected?.kind==='composition');
   const latest=useRef(w);
   latest.current=w;
   const ready=account && w.ready;
@@ -541,15 +548,22 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const settingsOpen = view==='Session settings' && (compact || panel);
   const last = w.current?.messages.slice(-1)[0];
   // Typing in the composer doesn't change the transcript.
-  const messages = useMemo(() => w.current?.messages.map((m,i) => <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
+  const messages = useMemo(() => w.current?.messages.map((m,i) => {
+    const question = m.role === 'assistant' && viewQuestion(m.text);
+    return <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
-          {m.role==='assistant' ? full ? <AgentViewSuggestion text={m.text}
+          {question ? <ViewQuestion value={question} choose={last===m && !w.current?.running ? answer => {
+            const current = latest.current;
+            const draft = [current.draft, answer].filter(Boolean).join(' ');
+            if (!current.busy && draft.length <= 32000) current.edit(draft);
+            composer.current?.focus();
+          } : undefined}/> : m.role==='assistant' ? full ? <AgentViewSuggestion text={m.text}
             open={view=>{tabRef.current.openSuggestion(view);latest.current.showViews(true);}}
             replace={replaceable ? view=>{tabRef.current.openSuggestion(view,true);latest.current.showViews(true);} : undefined}/>
             : <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
-          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>), [w.current, w.selected, full, replaceable]);
+          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>}), [w.current, w.selected, full, replaceable]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
   const reviewCard = useRef<HTMLDivElement>(null);
   const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected && !automaticSettings(action));
@@ -744,9 +758,11 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
         }
         if (compact) setView('Files');
         followLatest.current = true;
+        const composition = full && w.views ? tabs.composedView : undefined;
+        const display = JSON.stringify({path:'/agent',view:composition ?? data});
         const page = full ? {
           label:'Agent workspace', rows:[],
-          scope:JSON.stringify({path:'/agent',view:data}),
+          scope:display.length <= 6000 ? display : JSON.stringify({path:'/agent',viewOmitted:true}),
         } : currentPage(pathname, evidence);
         if (target?.value && target.value.length <= 160) {
           const scope = JSON.stringify({...JSON.parse(page.scope), search: target.value});
