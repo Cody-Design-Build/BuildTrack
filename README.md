@@ -35,6 +35,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Surface design and ICM](docs/surface-design.md) explains where workflows, live records and layout definitions belong.
 - [Surfaces and view ownership (preview)](docs/surface.md) covers both layouts, [designing views in chat](docs/surface.md#design-a-view-in-chat) and saving Agent tabs as pages. [Compose a view](docs/surface.md#compose-a-view) with Jobs, Tasks and Contacts.
 - [Pi foundation and upgrade procedure](docs/pi.md) covers upstream releases, compatibility checks and recovery.
+- [Authorization inventory and design](docs/authorization.md) separates current access controls from planned permissions and lists [optional integration setup](docs/authorization.md#start-with-no-connections).
 - [Architecture and long-term direction](docs/architecture.md) explains how BuildTrack, PiDurable and Surface fit together.
 - [Development](docs/development.md) covers the code, tests and [design guide](docs/design-guide.md).
 

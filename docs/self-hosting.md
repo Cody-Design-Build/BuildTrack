@@ -3,6 +3,8 @@
 
 Run `npm run dev` to try BuildTrack with sample data in one browser. For a shared installation, use your own Supabase project and choose either a [Linux VPS](vps.md) or [Vercel](https://vercel.com). Follow the same database and invitation steps for either host. You'll need GitHub access, Node.js 26.14 or newer, npm and access to your domain's DNS. Google Workspace admin access is only needed for Google sign-in.
 
+[Start with no connections](authorization.md#start-with-no-connections). Choose each integration separately after verifying the base installation.
+
 ## 1. Fork the repo
 
 Fork [Cody-Design-Build/BuildTrack](https://github.com/Cody-Design-Build/BuildTrack) to your own GitHub account or organisation, and clone it.
