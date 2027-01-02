@@ -14,8 +14,8 @@ const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
     import { createRoot } from 'react-dom/client';
     import { MemoryRouter } from 'react-router-dom';
-    import { Banking, BankingLink } from './src/plugins/records/Banking';
-    createRoot(document.getElementById('root')).render(<MemoryRouter><BankingLink /><Banking /></MemoryRouter>);` },
+    import { Banking } from './src/plugins/records/Banking';
+    createRoot(document.getElementById('root')).render(<MemoryRouter><Banking /></MemoryRouter>);` },
   bundle: true, jsx: 'automatic', write: false, define: { 'import.meta.env.VITE_CONNECTIONS': '"1"' },
   plugins: [{ name: 'sample', setup(b) {
     b.onResolve({ filter: /\/(cloud|components\/Layout)$/ }, args => ({ path: args.path, namespace: 'sample' }));
@@ -72,8 +72,6 @@ try {
   const refund = page.getByText('Refund sample', { exact: true }).first();
   await next.waitFor();
   assert.ok(await next.evaluate(el => !!el.closest('[data-agent-ui]')));
-  const link = page.getByRole('link', {name:'Banking',exact:true});
-  await link.waitFor();
   const statusLink = page.getByText('Bank feed status');
   assert.equal(await statusLink.count(), 0);
   assert.deepEqual(cursors, [null, 'more']);
@@ -151,7 +149,6 @@ try {
   assert.equal(await statusLink.count(), 0);
   await page.reload();
   await page.getByText(/Banking access unavailable/).waitFor();
-  assert.equal(await link.count(), 0);
   assert.equal(await refund.count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS Banking cursor, pagination, search, filters, reader and owner access, revocation, responsive layout and corners');

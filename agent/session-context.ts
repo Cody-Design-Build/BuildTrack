@@ -144,6 +144,7 @@ export type SessionRead = {
   turn?: string;
   delegated?: boolean;
   surfaceEnabled?: boolean;
+  design?: { screens: { to: string; label: string }[]; [key: string]: unknown };
   activeView?: ReturnType<typeof activeView>;
   permission?: "automatic" | "read-only" | "ask";
   page?: { label: string; scope: string; rows: string[] };
@@ -187,5 +188,7 @@ export function viewHint(linked: SessionRead) {
   } catch {
     // Malformed optional evidence should never block a message.
   }
+  const destinations = linked.surfaceEnabled ? linked.design?.screens.map(item => item.to) : undefined;
+  if (destinations?.length) return { personal, fields, destinations };
   if (personal || Object.keys(fields).length) return { personal, fields };
 }

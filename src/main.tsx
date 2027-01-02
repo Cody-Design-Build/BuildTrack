@@ -1,7 +1,7 @@
+import { useSurfaceDestinations, SurfaceDestinations } from './components/SurfaceDestinations';
 import { PublishedSurfaces } from './PublishedSurfaces';
 import { useSurfaces } from './useSurfaces';
 import { viewLinks } from './surface';
-import { useAvailableSidebarItems } from './components/useSidebarNav';
 import { ActiveViewProvider } from './useActiveView';
 import { AgentPage, AgentProvider, nativeAgent } from './components/NativeAgent';
 import { BasePilotProvider } from "./components/BasePilot";
@@ -60,7 +60,7 @@ function AppRoutes() {
   const plugins = usePlugins();
   const location = useLocation();
   const { items } = useSurfaces();
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   // Only a fresh home visit uses the preference. Leave bookmarks and explicit navigation alone.
   const [landing] = useState(() => location.key === 'default' && location.pathname === '/' &&
     !location.search && !location.hash && !location.state ? items?.find(item => item.isDefault)?.id : undefined);
@@ -100,9 +100,9 @@ createRoot(document.getElementById('root')!).render(
         <NavigationTracker />
         <TooltipProvider delayDuration={300}>
         <AppearanceSync />
-        <BasePilotProvider><PublishedSurfaces><ActiveViewProvider><AppWorkspace><Shell>
+        <BasePilotProvider><PublishedSurfaces><SurfaceDestinations><ActiveViewProvider><AppWorkspace><Shell>
           <AppRoutes />
-        </Shell></AppWorkspace></ActiveViewProvider></PublishedSurfaces></BasePilotProvider>
+        </Shell></AppWorkspace></ActiveViewProvider></SurfaceDestinations></PublishedSurfaces></BasePilotProvider>
         </TooltipProvider>
       </BrowserRouter>
       </PluginChoicesSync>

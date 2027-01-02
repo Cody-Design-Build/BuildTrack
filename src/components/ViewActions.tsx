@@ -1,3 +1,4 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Bot, Copy, Ellipsis, Pencil, RotateCcw } from 'lucide-react';
@@ -5,7 +6,6 @@ import { agentViewSchema } from '../agent-view';
 import { nativeRoute, type SurfacePage } from '../surface';
 import { useSurfaces } from '../useSurfaces';
 import { useNewViewDraft } from './NativeAgent';
-import { useAvailableSidebarItems } from './useSidebarNav';
 import { Modal } from './Page';
 import { Button } from './ui/button';
 import {
@@ -19,10 +19,10 @@ import {
 
 export function BuiltInViewActions() {
   const { pathname } = useLocation();
-  const nav = useAvailableSidebarItems().find((item) => item.to === pathname);
+  const nav = useSurfaceDestinations().find((item) => item.to === pathname);
   const { enabled } = useSurfaces();
   const route = nativeRoute.safeParse(pathname);
-  if (!enabled || !route.success) return null;
+  if (!enabled || !route.success || (pathname === '/banking' && !nav)) return null;
   const title = nav?.label ?? (pathname === '/' ? 'Home' : pathname.slice(1));
   const list = agentViewSchema.safeParse({ source: pathname.slice(1), title });
   const page = { id: 'home', title, blocks: [], ...(list.success ? { view: list.data } : { to: route.data }) };
