@@ -181,7 +181,13 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
   const terminal = action.source === 'terminal';
   const page = action.source === 'page';
   const setup = action.source === 'buildtrack' && action.tool === 'create_job_with_owners';
-  const scopedRead = action.source === 'buildtrack' && ['list_jobs', 'list_tasks'].includes(action.tool);
+  const warning = action.source === 'buildtrack' && action.args.current ? new Map([
+    ['issue_invoice', 'This locks the invoice as Sent. No email will be delivered.'],
+    ['record_payment', 'Only record a payment that already happened. No money will move.'],
+    ['approve_budget', 'Confirm the customer already signed. Approval changes the job contract total.'],
+    ['delete_row', 'This permanently deletes the displayed custom row. There is no undo.'],
+  ]).get(action.tool) : undefined;
+  const scopedRead = action.source === 'buildtrack' && ['list_jobs', 'list_tasks', 'list_records', 'list_collections', 'list_rows', 'bank_register', 'preview_financial'].includes(action.tool);
   const combined = action.source === 'buildtrack' && action.tool === 'rename_and_create_job';
   const jobId = action.source === 'buildtrack' && (combined || action.tool === 'update_job') &&
     typeof action.args.jobId === 'string' ? action.args.jobId : undefined;
@@ -235,12 +241,12 @@ function StandardReview({ action, request, owner }: { owner: string; action: Act
     {!combined && !terminal && !memory && <div className="font-medium break-words">{readable(action.tool)} {target?.label}</div>}
     {jobId && <p className="break-words">Existing job · <a href={jobHref(jobId)} target="_blank" rel="noopener noreferrer"
       className="font-medium text-primary underline underline-offset-2">{linkedName || jobId}</a></p>}
-    <p className="text-muted-foreground">{scopedRead ? 'This shares up to 50 matching records with Agent. Results can appear in chat history. No records will change.' : memory ? (forget ?
+    <p className="text-muted-foreground">{warning ?? (scopedRead ? 'This shares one page of matching records with Agent. Results can appear in chat history. No records will change.' : memory ? (forget ?
       'Removes this entry from your personal memory. Earlier messages stay in chat history.' :
       'Agent will receive this preference in future chats for your account here. Manage it in Settings → Personal memory.') : terminal ? 'This command can read, change or delete any file in your private workspace. Its output goes to the AI model and may appear in chat history.' : setup ? 'One approval creates the job, adds new contacts and links all owners as customers.' : combined ? 'One approval covers both changes. Existing records stay with the renamed job.' : page ? (action.tool==='controls'?'Share labels of visible buttons and fields on this page.':'This action uses the open page and needs your confirmation.') :
       gusto ? 'Approval applies only to this request. Payroll information may appear in your chat history.' :
       action.rememberable ? 'Allow this connected app operation in Automatic mode?' :
-      action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.'}</p>
+      action.automatic ? 'This action falls outside automatic access. Review it before continuing.' : 'Your current permissions require review.')}</p>
     {context && <div className="rounded border p-3 [overflow-wrap:anywhere]">
       {context.skipReason ? <p className="font-medium">Create without an internal note</p> : <>
       <h4 className="mb-1 font-medium">Shared job context</h4>

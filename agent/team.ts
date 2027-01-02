@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { skillAction, skillSettings } from "./skill-settings.ts";
 import { delegations } from "./delegation.ts";
 import { approvals } from "./actions.ts";
+import { registerPage } from "./scoped-operations.ts";
 import { scopedAction } from "./scoped-records.ts";
 import { workspaceAction } from "./connections.ts";
 import { httpsOrigin } from "./installation.ts";
@@ -131,7 +132,15 @@ const pool = cloud
             "source" in input && input.source === "buildtrack" &&
             (await cloud.credential(id)).restricted) {
           return scopedAction(id, input, permission, reviews.ask,
-            (kind, args, reviewed) => cloud.scopedRecords(id, kind, args, reviewed));
+            async (kind, args, reviewed) => {
+              const result = await cloud.scopedRecords(id, kind, args, reviewed);
+              if (kind !== "bank_register") return result;
+              if (result.authorized !== true || process.env.BUILDTRACK_CONNECTIONS !== "1")
+                throw Error("Banking unavailable");
+              const { token, company } = await cloud.credential(id);
+              return registerPage(appOrigin, token, company, args.cursor, async () =>
+                (await cloud.scopedRecords(id, kind, args, reviewed)).authorized === true);
+            });
         }
         return workspaceAction(
           appOrigin,

@@ -43,7 +43,7 @@ A checkout includes integration code. Applying migrations creates storage, inclu
 
 ## Current enforcement boundaries
 
-[Restricted hosted Agent tools](business-roles.md#let-agent-work-with-selected-jobs-and-tasks) use the signed-in member’s current job and task grants. The hosted supervisor handles review cards. External clients cannot use this path.
+[Restricted hosted Agent tools](business-roles.md#let-agent-work-with-selected-jobs-and-tasks) use the signed-in member’s current grants. See [financial and collection tools](business-roles.md#financial-operations-and-other-collections) for document, payment, banking and custom row reviews. The hosted supervisor handles review cards. External clients cannot use this path.
 
 [Restricted hosted chat and personal connections](business-roles.md#hosted-chat-and-personal-connections) use separate company grants. Neither opens full workspace access, company files or delegated record tools.
 

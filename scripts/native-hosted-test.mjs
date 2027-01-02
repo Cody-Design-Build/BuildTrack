@@ -173,7 +173,7 @@ try {
   ];
   let commandReviewed=false, shellOpen=false, shellInput='', folder='', saved;
   const extendedUntil = Date.now() + 300000;
-  let scopedReviewed=false, setupReviewed=false, reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
+  let paymentReviewed=false, scopedReviewed=false, setupReviewed=false, reviewed=false, started=false, sent=false, stopped=false, logout=false, exchanges=0;
   await page.route('**/*',async route=>{
     const req = route.request();
     if(req.url()===app+'/agent') return route.fulfill({contentType:'text/html',body:'<body></body>'});
@@ -249,6 +249,7 @@ try {
         control=answer.controls.find(row=>row.label==='Office name').id;
         return reply({});
       }
+      if(id==='payment'){assert.equal(answer,false);paymentReviewed=true;return reply({});}
       if(id==='scoped'){assert.equal(answer,false);scopedReviewed=true;return reply({});}
       if(id==='setup'){assert.equal(answer,true);setupReviewed=true;return reply({});}
       if(id==='ask-settings'){
@@ -281,7 +282,9 @@ try {
       const actions=sent&&!reviewed?['chat','other'].map(conversation=>({id:'request',awaitingDisplay:true,conversation,source:'buildtrack',tool:'rename_and_create_job',args:{jobId:'example',currentName:'Maple Site',renameTo:'Maple Annex',address:'10 Maple Ct',newJobName:'Maple House',newJobStatus:'Estimating',customers:[{id:'sample',name:'Rita Moss'}]},expires:Date.now()+90000})):[];
       if(reviewed&&!scopedReviewed) actions.push({conversation:'chat',id:'scoped',source:'buildtrack',
         tool:'list_jobs',args:{search:'Maple'},expires:Date.now()+90000});
-      if(reviewed&&scopedReviewed&&!setupReviewed) actions.push({conversation:'chat',id:'setup',source:'buildtrack',tool:'create_job_with_owners',
+      if(scopedReviewed&&!paymentReviewed) actions.push({conversation:'chat',id:'payment',source:'buildtrack',
+        tool:'record_payment',args:{current:{title:'Sample bill'},amount:30,method:'Check'},expires:Date.now()+90000});
+      if(paymentReviewed&&!setupReviewed) actions.push({conversation:'chat',id:'setup',source:'buildtrack',tool:'create_job_with_owners',
         args:{name:'Birch Cottage',existingOwners:[{id:'internal-123',name:'Sam Park'}],newOwners:[{firstName:'Lee',lastName:'Park',email:'lee@example.test'}]},expires:Date.now()+90000});
       if(setupReviewed&&!commandReviewed) actions.push({conversation:'chat',id:'run',source:'terminal',tool:'run',args:{command:'python3 example.py'},expires:Date.now()+90000});
       else if(commandReviewed&&queue.length) actions.push({...queue[0],id:queue[0].tool+'-'+queue.length,conversation:'chat',expires:Date.now()+90000});
@@ -425,6 +428,9 @@ try {
   await button('Approve').click();
   await review.getByText('Share records with Agent?',{exact:true}).waitFor();
   assert.match(await review.innerText(),/No records will change/);
+  await review.getByRole('button',{name:'Decline'}).click();
+  await review.getByText(/No money will move/).waitFor();
+  await review.getByText('Sample bill',{exact:true}).waitFor();
   await review.getByRole('button',{name:'Decline'}).click();
   await review.getByText('Sam Park',{exact:true}).waitFor();
   assert.match(await review.innerText(),/Lee Park/);

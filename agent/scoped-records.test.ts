@@ -62,3 +62,61 @@ test("restricted edits require a fresh card even in Automatic and reject worker 
   }
   assert.equal(calls,1);
 });
+
+test("financial cards bind database context and never dispatch unapproved worker arguments", async () => {
+  const reviews=approvals();
+  const args={collection:"bills",id:"bill",revision:"25",amount:80,balance:100,
+    date:"2025-01-01",method:"Check",reference:"Sample"};
+  const input={conversation:"sample",tool:"record_payment",params:JSON.stringify(args)};
+  let writes=0;
+  const run=async (kind:string, body:object, reviewed:boolean)=>{
+    if (kind==="review_target") {
+      assert.equal(reviewed,false);
+      return {title:"Materials",number:"B-1"};
+    }
+    assert.equal(kind,"record_payment");
+    assert.deepEqual(body,args);
+    assert.equal(reviewed,true);
+    writes++;
+    return {changed:true};
+  };
+  assert.equal(JSON.parse(await scopedAction("me",input,"read-only",reviews.ask,run)).readOnly,true);
+  for (const key of ["reviewed","current","company","status"])
+    await assert.rejects(scopedAction("me",{...input,params:JSON.stringify({...args,[key]:true})},"automatic",reviews.ask,run));
+  for (const approve of [false,true]) {
+    const result=scopedAction("me",input,"automatic",reviews.ask,run);
+    await new Promise(resolve=>setImmediate(resolve));
+    const [card]=reviews.list("me");
+    assert.deepEqual(card.args.current,{title:"Materials",number:"B-1"});
+    assert.equal(card.rememberable,false);
+    assert.equal(writes,0);
+    assert.ok(reviews.answer("me",card.id,approve));
+    await result;
+  }
+  assert.equal(writes,1);
+});
+
+test("banking and custom row reads need a one-time review even in Automatic", async () => {
+  const reviews=approvals();
+  for (const tool of ["bank_register","list_collections","list_rows","list_records"]) {
+    const input={conversation:"sample",tool,params:tool.startsWith("list_r")?'{"collection":"sample"}':'{}'};
+    const result=scopedAction("me",input,"automatic",reviews.ask,async()=>assert.fail("declined"));
+    const [card]=reviews.list("me");
+    assert.equal(card.rememberable,false);
+    reviews.answer("me",card.id,false);
+    assert.equal(JSON.parse(await result).declined,true);
+  }
+});
+
+test("bank register returns only display fields and rechecks before releasing the page", async () => {
+  const {registerPage}=await import("./scoped-operations.ts");
+  const send: typeof fetch = async (url,init)=>{
+    assert.equal(url,"https://example.invalid/api/connections");
+    assert.deepEqual(JSON.parse(String(init?.body)),{company:"company",action:"banking",cursor:"next"});
+    assert.equal(init?.redirect,"error");
+    return Response.json({access:"reader",items:[{bank:"Sample",amount:"-5",private:"hidden",id:"internal"}],next:null});
+  };
+  const read=(ok:boolean)=>registerPage("https://example.invalid","sample","company","next",async()=>ok,send);
+  await assert.rejects(read(false),/unavailable/);
+  assert.deepEqual(await read(true),{items:[{bank:"Sample",amount:"-5"}],next:null});
+});
