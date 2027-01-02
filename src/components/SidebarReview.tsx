@@ -1,7 +1,7 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { viewLinks } from '../surface';
-import { useAvailableSidebarItems } from './useSidebarNav';
 import { PageChat } from './PageEvidence';
 import { usePlugins } from '../plugins/registry';
 import { sidebarProposal } from '../sidebarProposal';
@@ -14,10 +14,12 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   const { items, key, save, enabled } = useSurfaces();
   const Page = usePlugins().find(plugin => plugin.surfacePage)?.surfacePage;
   const navigate = useNavigate();
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   const [selected, select] = useState(0);
   const review = useRef<HTMLElement>(null);
   const submitted = useRef(false);
+  const [refining, refine] = useState(false);
+  const [feedback, setFeedback] = useState('');
   const [warning, setWarning] = useState('');
   const [status, setStatus] = useState('');
   const [initial] = useState(() => {
@@ -38,11 +40,16 @@ export function SidebarReview({ action, request }: { action: Action; request: To
   const origin = useRef(location.href);
   const stale = initial.items !== items || initial.key !== key;
   const unavailable = !plan || stale || !Page;
-  async function answer(approve: boolean, open = false) {
+  async function answer(approve: boolean, open = false, changes?: string) {
     if (submitted.current || (approve && unavailable) || Date.now() >= action.expires) return;
     submitted.current = true;
     setStatus('Working…');
     try {
+      if (changes) {
+        await request('api/action', { id: action.id, reply: { saved: false, feedback: changes } });
+        setStatus('Changes requested. Nothing saved.');
+        return;
+      }
       if (approve && plan?.saveId && location.pathname.startsWith('/surface/' + plan.saveId + '/') &&
           document.querySelector('[data-template-source="surface"][data-unsaved="true"]')) {
         submitted.current = false;
@@ -112,10 +119,19 @@ export function SidebarReview({ action, request }: { action: Action; request: To
         </PageChat.Provider>
       </div> : <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-all">{JSON.stringify(plan.reply, null, 2)}</pre>}
     </>}
+    {refining && !status && !unavailable && <label className="block">What should change?
+      <textarea autoFocus maxLength={1000} className="mt-1 block w-full rounded border bg-background p-2"
+        value={feedback} onChange={event => setFeedback(event.target.value)} />
+    </label>}
     {warning && !status && <p role="alert">{warning}</p>}
     {status ? <p role="status">{status}</p> : <div className="flex flex-wrap gap-2">
       <button className="btn" onClick={() => void answer(false)}>Decline</button>
-      {creating && plan?.saveId ? <>
+      {plan?.saveId && !unavailable && <button className="btn" onClick={() => refine(!refining)}>
+        {refining ? 'Back to preview' : 'Request changes'}
+      </button>}
+      {refining && !unavailable ? <button className="btn primary" disabled={!feedback.trim()}
+        onClick={() => void answer(false, false, feedback.trim())}>Send changes</button>
+        : !plan ? null : creating && plan.saveId ? <>
         <button className="btn" disabled={unavailable} onClick={() => void answer(true)}>Save only</button>
         <button className="btn primary" disabled={unavailable || !landing} onClick={() => void answer(true, true)}>Approve and open</button>
       </> : <button className="btn primary" disabled={unavailable} onClick={() => void answer(true)}>{plan?.saveId ? 'Approve and save' : 'Share once'}</button>}

@@ -32,19 +32,6 @@ async function checkAccess(company: string, signal: AbortSignal) {
   return response.ok ? z.object({ access }).parse(await response.json()).access : null;
 }
 
-export function BankingLink() {
-  const company = currentCompany();
-  const [allowed, setAllowed] = useState<string>();
-  useEffect(() => {
-    if (!company) return;
-    const controller = new AbortController();
-    void checkAccess(company, controller.signal).catch(() => null).then(role => {
-      if (!controller.signal.aborted) setAllowed(role ? company : undefined);
-    });
-    return () => controller.abort();
-  }, [company]);
-  return company && allowed === company ? <Link className="j-tab" to="/banking">Banking</Link> : null;
-}
 
 async function load(company: string, signal: AbortSignal): Promise<Result> {
   const session = (await cloud?.auth.getSession())?.data.session;
@@ -168,8 +155,8 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
       <span className="text-muted-foreground">Imported bank activity includes transfers and card payments.</span>
       {owner && <Link className="font-medium underline underline-offset-4" to="/settings?section=connections">Bank feed status</Link>}
     </div>
-    {!rows.length ? <p>No transactions imported yet.</p> : <Card className="min-w-0 gap-0 overflow-hidden py-0">
-      <div className="grid grid-cols-2 gap-2 border-b p-4 lg:grid-cols-4">
+    {!rows.length ? <p>No transactions imported yet.</p> : <Card className="@container min-w-0 gap-0 overflow-hidden py-0">
+      <div className="grid grid-cols-2 gap-2 border-b p-4 @min-[50rem]:grid-cols-4">
         <div className="relative col-span-2">
           <Search aria-hidden className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
           <Input type="search" aria-label="Search transactions" placeholder="Search merchant, description or amount"
@@ -193,26 +180,31 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
         ? 'Choose an end date on or after the start date.' : 'No transactions match these filters.'}</p> :
       <Table aria-label="Bank transactions">
         <TableHeader className="bg-muted/50"><TableRow>
-          <TableHead className="hidden pl-4 md:table-cell">Date</TableHead>
-          <TableHead className="pl-4 md:pl-2">Description</TableHead>
-          <TableHead className="hidden md:table-cell">Account</TableHead>
-          <TableHead className="hidden md:table-cell">Status</TableHead>
-          <TableHead className="pr-4 text-right">Amount</TableHead>
+          <TableHead className="hidden w-32 pl-4 @min-[52rem]:table-cell">Date</TableHead>
+          <TableHead className="pl-4 @min-[52rem]:pl-2">Description</TableHead>
+          <TableHead className="hidden w-[34%] @min-[38rem]:table-cell">Account</TableHead>
+          <TableHead className="hidden w-28 @min-[52rem]:table-cell">Status</TableHead>
+          <TableHead className="w-[1%] min-w-32 pr-4 text-right @min-[52rem]:min-w-40">Amount</TableHead>
         </TableRow></TableHeader>
         <TableBody>{visible.map(row => {
           const date = dateFormat.format(new Date(row.date));
           const status = row.pending ? <Badge variant="secondary">Pending</Badge> : 'Posted';
+          const account = row.account.toLowerCase().startsWith(row.bank.toLowerCase() + ' ')
+            ? row.account : accountName(row);
           return <TableRow key={row.id}>
-            <TableCell className="hidden pl-4 md:table-cell">{date}</TableCell>
-            <TableCell className="w-full min-w-0 whitespace-normal py-3 pl-4 [overflow-wrap:anywhere] md:pl-2">
-              <div className="text-xs text-muted-foreground md:hidden">{date} · {accountName(row)}</div>
+            <TableCell className="hidden w-32 pl-4 @min-[52rem]:table-cell">{date}</TableCell>
+            <TableCell className="min-w-0 whitespace-normal py-2 pl-4 [overflow-wrap:anywhere] @min-[52rem]:pl-2">
+              <div className="text-xs text-muted-foreground @min-[52rem]:hidden">{date}</div>
               <div className="font-medium">{row.merchant || row.description}</div>
               {row.merchant && row.description !== row.merchant && <div className="text-xs text-muted-foreground">{row.description}</div>}
-              <div className="mt-1 text-xs text-muted-foreground md:hidden">{status}</div>
+              <div className="text-xs text-muted-foreground @min-[38rem]:hidden">{account}</div>
             </TableCell>
-            <TableCell className="hidden md:table-cell">{row.bank}<div className="max-w-56 whitespace-normal text-xs text-muted-foreground [overflow-wrap:anywhere]">{row.account}</div></TableCell>
-            <TableCell className="hidden text-xs text-muted-foreground md:table-cell">{status}</TableCell>
-            <TableCell className={'pr-4 text-right font-medium tabular-nums ' + (Number(row.amount) < 0 ? 'text-emerald-700 dark:text-emerald-400' : '')}>{amount(row)}</TableCell>
+            <TableCell className="hidden whitespace-normal [overflow-wrap:anywhere] @min-[38rem]:table-cell">{account}</TableCell>
+            <TableCell className="hidden text-xs text-muted-foreground @min-[52rem]:table-cell">{status}</TableCell>
+            <TableCell className="pr-4 text-right">
+              <div className={'font-medium tabular-nums ' + (Number(row.amount) < 0 ? 'text-emerald-700 dark:text-emerald-400' : '')}>{amount(row)}</div>
+              <div className="text-xs text-muted-foreground @min-[52rem]:hidden">{status}</div>
+            </TableCell>
           </TableRow>;
         })}</TableBody>
       </Table>}

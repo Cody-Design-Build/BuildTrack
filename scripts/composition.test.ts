@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { compositionData } from '../src/composition-data';
+import { barCounts, compositionData } from '../src/composition-data';
 import { composeList, composedViewSchema, type Widget } from '../src/composition';
 import { seed } from '../src/seed';
 import type { TaskRef } from '../src/plugins/sdk';
@@ -93,3 +93,27 @@ assert.equal(copy.composition.filters?.assignee, 'me');
 assert.equal(copy.composition.filters?.jobId, first.id);
 assert.equal(copy.composition.rows[0][0].due, 'overdue');
 assert.equal(composeList({ source: 'procurement', title: 'Purchases' }), undefined);
+
+const parseRows = (rows: unknown) => composedViewSchema.parse({ title: 'Wizzy Woo', composition: { rows } });
+assert.deepEqual(parseRows([]).composition.rows, []);
+const note = { kind: 'text', text: 'Hello world' };
+const chart = { ...widget, kind: 'bar', groupBy: 'status' } as const;
+assert.deepEqual(parseRows([[note], [chart]]).composition.rows, [[note], [chart]]);
+for (const bad of [
+  { ...note, source: 'tasks' },
+  { ...note, text: ' ' },
+  { ...note, text: 'a'.repeat(2001) },
+  { ...chart, groupBy: undefined },
+  { ...chart, sort: 'date' },
+  { ...chart, groupBy: 'job', source: 'jobs' },
+])
+  assert.throws(() => parseRows([[bad]]));
+assert.deepEqual(barCounts(query(chart, {})!), [
+  ['Open', 5],
+  ['Done', 1],
+]);
+assert.deepEqual(barCounts(query({ ...chart, groupBy: 'job' }, { assignee: 'me', due: 'overdue' })!), [
+  [first.name, 1],
+]);
+assert.deepEqual(barCounts(query(chart, { search: 'missing text' })!), []);
+console.log('PASS blank views, text, grouped bar counts, filters and private task exclusion');

@@ -17,9 +17,11 @@ A missing link can indicate disabled Connections, missing Plaid configuration, a
 
 ## Browse transactions
 
-Authorized readers and owners can open **Financials → Banking** or visit `/banking`. Owners can also choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
+Authorized readers and owners can visit `/banking`. Owners can also choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
 
 The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
+
+The register adjusts to the space available beside the Agent panel. At narrower widths the date moves above the description and the status moves below the amount. On small screens the account appears below the description.
 
 Search across all pages by description, merchant or amount. Narrow by bank, account, posted or pending status, direction and inclusive dates. The page shows 50 matches at a time. **Clear filters** returns to all activity. **Refresh** rereads the last import from Supabase and resets the filters. Owners can check when the importer ran under **Bank feed status**.
 

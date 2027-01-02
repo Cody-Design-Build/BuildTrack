@@ -1,5 +1,7 @@
 # BuildTrack architecture and long-term direction
 
+See the [authorization decision and inventory](authorization.md) before adding a collection, connector, view or Agent operation.
+
 ## Product plan
 
 BuildTrack is the working name for a multiplayer agent harness built on Pi and PiDurable. Like OpenClaw and Hermes Agent, the design starts with an assistant that has a computer on which to run tools and retain state between conversations. The unit of collaboration is a business. A person can ask for help privately, delegate work to the assistant and coordinate projects with coworkers. A shared host never implies a shared identity.

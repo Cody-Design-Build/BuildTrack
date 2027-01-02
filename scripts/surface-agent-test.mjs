@@ -17,8 +17,11 @@ try {
   const sent = p.waitForRequest(r => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', { exact: true }).fill('What page is this?');
   await p.getByRole('button', { name: 'Send', exact: true }).click();
-  const { page, surfaceEnabled } = (await sent).postDataJSON();
+  const { page, surfaceEnabled, design } = (await sent).postDataJSON();
   assert.equal(surfaceEnabled, true);
+  assert.ok(design.screens.some(i => i.to === '/tasks'));
+  assert.deepEqual(design.sources.tasks.links, ['jobs']);
+  assert.ok(!design.screens.some(i => i.to === '/banking'));
   assert.equal(page.label, 'Surface · Sidebar editor');
   assert.equal(JSON.parse(page.scope).view.unsaved, false);
   assert.equal(page.rows.map(row => JSON.parse(row).text).join(''), source);
@@ -71,7 +74,7 @@ try {
   await p.getByLabel('Message', {exact:true}).waitFor();
   await switcher.click();
   await p.getByRole('menuitem', {name:'Create with Agent'}).click();
-  assert.match(await p.getByLabel('Message', {exact:true}).inputValue(), /Project Manager/);
+  assert.match(await p.getByLabel('Message', {exact:true}).inputValue(), /Help me design a surface or view/);
   const ask = p.waitForRequest(r => r.url().endsWith('/api/send'));
   await p.getByLabel('Message', {exact:true}).fill('Which view am I using?');
   await p.getByRole('button',{name:'Send',exact:true}).click();
@@ -141,6 +144,15 @@ try {
     };
   });
   const review = (tool, args) => p.evaluate(([tool, args]) => window.review(tool, args), [tool, args]);
+  await review('sidebar_create', {definition:{name:'Accounting',pages:[
+    {id:'notes',title:'Wizzy Woo',blocks:[],composition:{rows:[[{kind:'text',text:'Hello world'}]]}},
+  ]}});
+  await p.getByText('Hello world',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'Request changes'}).click();
+  await p.getByLabel('What should change?').fill('Keep the title and make the page blank');
+  await p.getByRole('button',{name:'Send changes'}).click();
+  await p.getByText('Changes requested. Nothing saved.').waitFor();
+  assert.deepEqual(await p.evaluate(() => window.reply),{saved:false,feedback:'Keep the title and make the page blank'});
   const definition = { ...JSON.parse(source), layout: 'conversation' };
   await review('sidebar_create', { definition });
   await p.getByRole('heading', { name: 'Morning dashboard' }).waitFor();

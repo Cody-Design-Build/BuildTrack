@@ -40,7 +40,7 @@ test(
     account("add", "field", password);
     account("add", "office", password);
     const start = () => {
-      const gateway = spawn(process.execPath, ["team.ts", "--offline"], {
+      const gateway = spawn(process.execPath, ["--import", "./temporary.ts", "team.ts", "--offline", "--temporary-parent=" + process.pid], {
         env,
       });
       gateway.stderr.pipe(process.stderr);
