@@ -93,6 +93,12 @@ for (const invalid of [
   [{...label,type:'select',options:[true,false]}],
   [{...label,type:'collection',target:randomUUID()}],
 ]) await assert.rejects(define(owner,'Tools',invalid));
+const elsewhere = randomUUID();
+await db.query('insert into public.companies(id) values ($1)', [elsewhere]);
+await db.query("insert into public.company_members(company_id,user_id,role) values ($1,$2,'owner')", [elsewhere,owner]);
+const foreign = await rpc(owner,'create_collection($1,$2,$3)',[elsewhere,'Other company',['Tag']]);
+await assert.rejects(define(owner,'Foreign link',[{name:'Tag',type:'collection',target:foreign}]),/unavailable/);
+await db.query("insert into public.records(company_id,collection,id,data) values ($1,'jobs','elsewhere',$2)",[elsewhere,{id:'elsewhere'}]);
 const linked = await define(owner,'Categories',[label]);
 const writeTarget = (id,rev,data) => rpc(owner,'write_collection_row($1,$2,$3,$4,$5)',[company,linked,id,rev,data]);
 const category = await writeTarget(null,null,['Machinery']);
@@ -113,7 +119,7 @@ await assert.rejects(define(owner,'Equipment',[...fields.slice(1),label,{name:'A
 for (const [kind,key] of [['jobs','site1'],['team','staff1']])
   await db.query('insert into public.records(company_id,collection,id,data) values ($1,$2,$3,$4)',[company,kind,key,{id:key}]);
 const full = [...values,'42.5','125.50','2028-02-29','Ready','site1','staff1',category];
-for (const [i,v] of [[2,'NaN'],[3,'13.421'],[4,'2027-02-29'],[5,'Other'],[6,'staff1'],[7,'site1'],[8,second]])
+for (const [i,v] of [[2,'NaN'],[3,'13.421'],[4,'2027-02-29'],[5,'Other'],[6,'elsewhere'],[6,'staff1'],[7,'site1'],[8,second]])
   await assert.rejects(write(owner,second,2,full.with(i,v)));
 await write(owner,second,2,full);
 assert.deepEqual(await read(owner),[{id:second,revision:3,values:full}]);

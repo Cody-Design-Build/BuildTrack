@@ -170,6 +170,30 @@ await grant('custom.'+collection,'delete');
 assert.deepEqual((await call('review_target',{operation:'delete_row',collection,id,revision:2},company,'',false)).before,['Drill']);
 await call('delete_row',{collection,id,revision:2});
 assert.deepEqual(await call('list_rows',{collection}),[]);
+// A collection grant alone cannot reveal or edit records linked outside the
+// delegated reader's scope, even through a search or a review card.
+await q("select set_config('test.uid',$1,false)",[owner]);
+const linked=(await q("select public.create_collection($1,'Suppliers',array['Name']) id")).rows[0].id;
+const supplier=(await q("select public.write_collection_row($1,$2,null,null,array['Sample']) id",[company,linked])).rows[0].id;
+await q("select public.define_collection($1,'Equipment',$2::jsonb,$3)",[company,JSON.stringify([
+  {name:'Tag',type:'text'}, {name:'Supplier',type:'collection',target:linked}, {name:'Job',type:'job'},
+]),collection]);
+const secret=(await q("select public.write_collection_row($1,$2,null,null,array['Lift',$3,'j']) id",
+  [company,collection,supplier])).rows[0].id;
+const hidden={collection,id:secret,revision:1};
+assert.deepEqual(await call('list_rows',{collection,search:supplier}),[]);
+await denied(call('review_target',{...hidden,operation:'update_row'},company,'',false));
+await denied(call('update_row',{...hidden,cells:['Lift','','j']}));
+await denied(call('delete_row',hidden));
+await grant('custom.'+linked,'read','disabled');
+await denied(call('create_row',{collection,cells:['Truck',supplier,'j']}));
+await denied(call('list_rows',{collection},company,'',false));
+assert.deepEqual(await call('list_rows',{collection}),[]);
+await q("update permissions.grants set agent='review' where role_id=$1 and resource=$2",[role,'custom.'+linked]);
+assert.deepEqual((await call('list_rows',{collection}))[0].cells,['Lift',supplier,'j']);
+await call('update_row',{...hidden,cells:['Rented',supplier,'j']});
+await call('delete_row',{...hidden,revision:2});
+
 for(const [collection,extra] of [
   ['projects',{jobId:'j'}],['scheduleEntries',{jobId:'j',start:'2025-01-01',end:'2025-01-02'}],
   ['people',{lastName:'Example'}],['costCodes',{number:'01'}],['accounts',{}],['notes',{jobId:'j'}],

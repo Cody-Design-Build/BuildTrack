@@ -221,3 +221,60 @@ begin
   end loop;
   return new;
 end $$;
+
+-- Delegated access may be narrower than the human viewer's access. Exclude
+-- entire rows with unavailable targets, including before search and pagination.
+create function permissions.agent_links_visible(company uuid,specs jsonb,cells text[]) returns boolean
+language sql stable set search_path='' as $$
+  select not exists (
+    select from jsonb_array_elements(specs) with ordinality a(f,i)
+    where f->>'type' in ('job','employee','collection') and cells[i]<>''
+      and (not permissions.link_visible(company,f,cells[i])
+        or permissions.agent_job_mode(company,
+          case f->>'type' when 'job' then 'jobs' when 'employee' then 'team' else 'custom.'||(f->>'target') end,
+          'read',case when f->>'type'='job' then cells[i] end)='disabled'))
+$$;
+revoke all on function permissions.agent_links_visible(uuid,jsonb,text[]) from public,anon,authenticated,service_role;
+
+-- Preserve the existing supervisor boundary and operation-specific checks.
+alter function permissions.agent_operations(uuid,text,jsonb,boolean) rename to base_agent_operations;
+create function permissions.agent_operations(company uuid, tool text, args jsonb, reviewed boolean)
+returns jsonb language plpgsql set search_path='' as $$
+declare
+  op text:=case when tool='review_target' then args->>'operation' else tool end;
+  target uuid;
+  specs jsonb;
+  existing text[];
+begin
+  if tool='list_rows' or op in ('create_row','update_row','delete_row') then
+    target:=(args->>'collection')::uuid;
+    if target is null or jsonb_typeof(args) is distinct from 'object'
+      or not exists(select from public.restricted_workspace_access() w where w.company_id=company and w.chat)
+      or (tool<>'review_target' and reviewed is not true)
+      or permissions.agent_job_mode(company,'custom.'||target::text,'read',null)='disabled'
+      or not permissions.collection_allowed(company,target,'read')
+    then raise exception 'Collection denied' using errcode='42501'; end if;
+    select permissions.collection_fields(c) into specs from permissions.collections c
+      where c.company_id=company and c.id=target for share;
+    if not found then raise exception 'Collection denied'; end if;
+    if tool='list_rows' then
+      return (select coalesce(jsonb_agg(to_jsonb(q) order by q.id),'[]') from (
+        select r.id,r.revision,r.cells from permissions.collection_rows r where r.company_id=company and r.collection_id=target
+          and r.id::text>coalesce(args->>'after','')
+          and permissions.agent_links_visible(company,specs,r.cells)
+          and strpos(lower(array_to_string(r.cells,' ')),lower(coalesce(args->>'search','')))>0
+        order by r.id limit 10) q);
+    end if;
+    -- A create preview with an unexpected id must not return another row's cells.
+    if op='create_row' and args?'id' then raise exception 'Collection denied'; end if;
+    if op in ('update_row','delete_row') then
+      select r.cells into existing from permissions.collection_rows r
+        where r.company_id=company and r.collection_id=target and r.id=(args->>'id')::uuid for update;
+      if not found or not permissions.agent_links_visible(company,specs,existing) then raise exception 'Collection denied'; end if;
+    end if;
+    if args?'cells' and not permissions.agent_links_visible(company,specs,
+      array(select jsonb_array_elements_text(args->'cells'))) then raise exception 'Linked record denied'; end if;
+  end if;
+  return permissions.base_agent_operations(company,tool,args,reviewed);
+end $$;
+revoke all on function permissions.agent_operations(uuid,text,jsonb,boolean) from public,anon,authenticated,service_role;
