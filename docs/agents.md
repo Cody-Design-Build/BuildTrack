@@ -8,7 +8,7 @@ Anything that matters asks the person first (see [Confirmations](#confirmations)
 
 ## Delegating to BuildTrack Agent
 
-[Restricted hosted Agent tools](business-roles.md#let-agent-work-with-selected-jobs-and-tasks) use the signed-in member’s current grants. See [financial and collection tools](business-roles.md#financial-operations-and-other-collections) for document, payment, banking and custom row reviews. The hosted supervisor handles review cards. External clients cannot use this path.
+[Restricted hosted Agent tools](business-roles.md#let-agent-work-with-selected-jobs-and-tasks) use the signed-in member’s current grants. See [financial and collection tools](business-roles.md#financial-operations-and-other-collections) for document, payment, banking and custom row reviews. See [built-in writes](business-roles.md#creating-and-editing-built-in-records) for record creation and field edits. The hosted supervisor handles review cards. External clients cannot use this path.
 
 With a hosted workspace configured, external MCP clients use BuildTrack Agent by default. Describe the goal, relevant records and limits in plain language. The hosted agent selects company skills and tools. No local company skill installation is required.
 

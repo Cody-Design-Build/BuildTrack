@@ -120,3 +120,25 @@ test("bank register returns only display fields and rechecks before releasing th
   await assert.rejects(read(false),/unavailable/);
   assert.deepEqual(await read(true),{items:[{bank:"Sample",amount:"-5"}],next:null});
 });
+
+test("built-in creates and edits require a fresh card and reject arbitrary properties",async()=>{
+  const reviews=approvals();
+  for(const [tool,args] of [
+    ["create_record",{collection:"tasks",jobId:"j",value:"Check"}],
+    ["edit_record",{collection:"accounts",id:"a",revision:"1",field:"name",value:"New"}],
+  ] as const){
+    const input={conversation:"sample",tool,params:JSON.stringify(args)};
+    const run=async(kind:string)=>{
+      assert.equal(kind,"review_target");
+      return {label:"Current"};
+    };
+    await assert.rejects(scopedAction("me",{...input,params:JSON.stringify({...args,patch:{}})},"automatic",reviews.ask,run));
+    assert.equal(JSON.parse(await scopedAction("me",input,"read-only",reviews.ask,run)).readOnly,true);
+    const pending=scopedAction("me",input,"automatic",reviews.ask,run);
+    await new Promise(resolve=>setImmediate(resolve));
+    const [card]=reviews.list("me");
+    assert.equal(card.rememberable,false);
+    reviews.answer("me",card.id,false);
+    assert.equal(JSON.parse(await pending).declined,true);
+  }
+});

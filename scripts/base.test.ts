@@ -1,10 +1,13 @@
 import { evaluate, initial, restore } from '../src/plugins/base/view';
 import assert from 'node:assert/strict';
-import { seed } from '../src/seed';
+import policy from '../supabase/tests/agent-policy.json';
+import { ALL_LISTS, seed } from '../src/seed';
 import { setSignedInAccount } from '../src/session';
 import { catalog, matches, targets } from '../src/plugins/base/rows';
 import { PLUGIN_BASES } from '../src/plugins/bases';
 
+assert.deepEqual([...ALL_LISTS].sort(), [...policy.editDetails, ...policy.specialized, ...policy.protected].sort(),
+  'Classify new built-in collections for Agent access and register business permissions');
 const db = seed();
 const before = JSON.stringify(db);
 const tasks = {
