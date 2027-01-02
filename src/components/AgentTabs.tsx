@@ -1,9 +1,10 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { useVisibleSurfaces } from '../PublishedSurfaces';
 import { composeList, composedViewSchema, type ComposedView } from '../composition';
 import { CompositionView } from './CompositionView';
 import { CompositionEditor, starterComposition } from './CompositionEditor';
 import { Button } from './ui/button';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
   Bookmark,
@@ -33,10 +34,11 @@ const content = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dashboard'), library: z.uuid(), page: z.string() }),
 ]);
 type Content = z.infer<typeof content>;
+type CompositionTabContent = Extract<Content, { kind: 'composition' }>;
 const session = z.object({
   active: z.string(),
 
-  tabs: z.array(z.object({ id: z.uuid(), content })),
+  tabs: z.array(z.object({ id: z.uuid(), content, history: z.array(content).max(5).optional() })),
 });
 const saved = z.array(agentViewSchema);
 const empty = { active: '', tabs: [] };
@@ -80,7 +82,7 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
   const key = (id: string | null) =>
     owner && 'bt-agent-tabs.v1:' + JSON.stringify(surface ? [owner, id, surface.id] : [owner, id]);
   const local = useLocal(key(conversation), session, empty);
-  const defaults = useMemo(() => {
+  const defaults = useMemo<z.infer<typeof session>>(() => {
     if (!surface) return empty;
     const tabs = surface.versions[0].pages.map((page) => ({
       id: crypto.randomUUID(),
@@ -91,7 +93,42 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
   const library = useLocal(owner && 'bt-agent-views.v1:' + owner, saved, []);
   const { tabs, active: savedActive } = local.value === empty ? defaults : local.value;
   const active = tabs.find((t) => t.id === savedActive)?.id ?? tabs[0]?.id ?? '';
-  const selected = tabs.find((t) => t.id === active)?.content;
+  const tab = tabs.find((t) => t.id === active);
+  const selected = tab?.content;
+  // Keep unsaved edits out of storage and Agent context. A different session can never inherit them.
+  const [drafts, setDrafts] = useState(
+    new Map<Content, { original: CompositionTabContent; draft: CompositionTabContent }>(),
+  );
+  const editing = selected && drafts.get(selected);
+  const live = useRef<{ tab: CompositionTabContent; value: ComposedView } | null>(null);
+  function currentView(): ComposedView | undefined {
+    if (selected?.kind !== 'composition') return;
+    if (live.current?.tab === selected) return live.current.value;
+    const { title, composition } = editing?.original ?? selected;
+    return { title, composition };
+  }
+  function edit(draft?: CompositionTabContent) {
+    if (selected?.kind !== 'composition') return;
+    const next = new Map(drafts);
+    if (draft) next.set(selected, { original: editing?.original ?? draft, draft });
+    else next.delete(selected);
+    setDrafts(next);
+  }
+  function revise(value: Content) {
+    if (selected?.kind !== 'data' && selected?.kind !== 'composition') return;
+    const previous = selected.kind === 'composition' ? { ...selected, ...currentView() } : selected;
+    local.store({
+      active,
+      tabs: tabs.map((t) =>
+        t.id === active ? { ...t, content: value, history: [previous, ...(t.history ?? [])].slice(0, 5) } : t,
+      ),
+    });
+  }
+  function undo() {
+    if (!tab?.history?.length || editing) return;
+    const [content, ...history] = tab.history;
+    local.store({ active, tabs: tabs.map((t) => (t.id === active ? { ...t, content, history } : t)) });
+  }
   function focus(id: string) {
     local.store({ active: id, tabs });
   }
@@ -110,6 +147,12 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
   }
   function close(id: string) {
     const index = tabs.findIndex((t) => t.id === id);
+    const closing = tabs[index]?.content;
+    if (closing && drafts.has(closing)) {
+      const next = new Map(drafts);
+      next.delete(closing);
+      setDrafts(next);
+    }
     const rest = tabs.filter((t) => t.id !== id);
     local.store({
       active: id !== active ? active : (rest[index]?.id ?? rest[rest.length - 1]?.id ?? empty.active),
@@ -132,10 +175,21 @@ export function useAgentTabs(owner: string, conversation: string | null, surface
     tabs,
     active,
     selected,
+    edit,
+    editing: !!editing,
+    draft: editing?.draft,
+    live,
+    get composedView() {
+      return currentView();
+    },
+    revise,
+    undo: tab?.history?.length && !editing ? undo : undefined,
     focus,
     open,
     openSuggestion(view: AgentView | ComposedView, replace = false) {
-      open('composition' in view ? { kind: 'composition', ...view } : { kind: 'data', view }, replace);
+      const value: Content = 'composition' in view ? { kind: 'composition', ...view } : { kind: 'data', view };
+      if (replace && !editing) revise(value);
+      else open(value);
     },
     close,
     started,
@@ -212,6 +266,7 @@ type LauncherProps = { workspace: Workspace; ask: () => void };
 
 function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }) {
   const items = useVisibleSidebarItems();
+  const destinations = useSurfaceDestinations(items);
   const surfaces = useVisibleSurfaces();
   const fromList = workspace.selected?.kind === 'data' && composeList(workspace.selected.view);
   const button =
@@ -317,7 +372,7 @@ function ViewMenu({ workspace, ask, done }: LauncherProps & { done: () => void }
                   {page.title}
                 </button>
               );
-            const item = items.find((i) => i.to === page.to);
+            const item = destinations.find((i) => i.to === page.to);
             return item && destination(item.to, page.title, item.icon, page.id);
           })}
         </section>
@@ -528,8 +583,28 @@ function AddToSurface({ view }: { view: AgentView | ComposedView }) {
   );
 }
 
-function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: Extract<Content, { kind: 'composition' }> }) {
-  const [draft, setDraft] = useState<typeof tab>();
+// CompositionView owns live sorting and filters. Capture the definition after commit, never rendered rows.
+function LiveDefinition({
+  workspace,
+  tab,
+  value,
+}: {
+  workspace: Workspace;
+  tab: CompositionTabContent;
+  value: ComposedView;
+}) {
+  const { live } = workspace;
+  useLayoutEffect(() => {
+    live.current = { tab, value };
+    return () => {
+      live.current = null;
+    };
+  }, [live, tab, value]);
+  return null;
+}
+
+function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: CompositionTabContent }) {
+  const { draft, edit: setDraft } = workspace;
   if (draft)
     return (
       <div className="grid min-w-0 gap-4 p-2">
@@ -542,7 +617,10 @@ function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: Extract
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
           />
         </label>
-        <CompositionEditor value={draft.composition} onChange={(composition) => setDraft({ ...draft, composition })} />
+        <CompositionEditor
+          value={draft.composition}
+          onChange={(composition) => setDraft({ ...draft, composition })}
+        />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setDraft(undefined)}>
             Cancel
@@ -550,7 +628,7 @@ function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: Extract
           <Button
             disabled={!draft.title.trim()}
             onClick={() => {
-              workspace.open({ ...draft, title: draft.title.trim() }, true);
+              workspace.revise({ ...draft, title: draft.title.trim() });
               setDraft(undefined);
             }}
           >
@@ -561,11 +639,13 @@ function CompositionTab({ workspace, tab }: { workspace: Workspace; tab: Extract
     );
   return (
     <CompositionView
+      key={JSON.stringify(tab)}
       title={tab.title}
       value={tab.composition}
       external
       actions={(current) => (
         <>
+          <LiveDefinition workspace={workspace} tab={tab} value={{ title: tab.title, composition: current }} />
           <Button variant="outline" size="sm" onClick={() => setDraft({ ...tab, composition: current })}>
             Edit view
           </Button>
@@ -592,6 +672,11 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
     selected.kind === 'data' && library.value.some((v) => JSON.stringify(v) === JSON.stringify(selected.view));
   return (
     <TabsContent value={workspace.active} key={workspace.active} className="min-w-0">
+      {workspace.undo && (
+        <Button size="sm" variant="ghost" onClick={workspace.undo}>
+          Undo view change
+        </Button>
+      )}
       {selected.kind === 'composition' ? (
         <CompositionTab workspace={workspace} tab={selected} />
       ) : selected.kind === 'data' ? (
@@ -636,7 +721,7 @@ export function AgentTabBody({ workspace }: { workspace: Workspace }) {
 }
 
 function NativeDestination({ page }: { page: SurfacePage }) {
-  const available = useVisibleSidebarItems();
+  const available = useSurfaceDestinations(useVisibleSidebarItems());
   if (!available.some((item) => item.to === page.to)) return <p>Page unavailable</p>;
   return (
     <a className="inline-flex items-center gap-2 p-4 underline" href={page.to} target="_blank" rel="noopener">

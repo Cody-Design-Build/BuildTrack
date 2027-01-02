@@ -38,6 +38,19 @@ Operators can put private deployment instructions in `~/.config/buildtrack/opera
 
 Use a separate Git worktree and branch for each task. From the main checkout, run `git fetch origin` and `git worktree add -b <branch> ../BuildTrack-<task> origin/main`. Work and test there. Install with `npm ci` at the root and `npm ci --prefix agent` when working on the Agent. Keep unrelated edits out of the branch. Remove the worktree once the work is merged and the tree is clean.
 
+### Temporary Agent servers
+
+With Node 26.14 or newer, run `node agent/temporary.ts` from the worktree root to count registered servers. Agent tests and `node scripts/native-agent.mjs` check the same worktree at startup, discard stale registrations and warn about missing launchers. Each temporary server checks its parent and its registration every half second. Losing either requests graceful shutdown, with a five-second fallback. Direct launches such as `npm run team --prefix agent` remain independent.
+
+After tests finish, stop the preview with Ctrl+C. From the main checkout, substitute your clean, merged task directory below. The first command requests shutdown of **all temporary Agent servers in that worktree** and waits up to ten seconds. If you set `AGENT_CHECKOUT`, use the checkout containing that Agent instead.
+
+```sh
+node ../BuildTrack-example/agent/temporary.ts --stop &&
+  git worktree remove ../BuildTrack-example
+```
+
+On timeout, keep the worktree and inspect its launcher. Raw Git removal skips the preflight. Removing the ignored `agent/.gateways.local` registrations also triggers shutdown. Servers started before this change have no registrations. Run `cd agent && node --test temporary.test.ts` to verify locally after installing Agent dependencies. Tested on Linux. macOS is unverified. No VPS setup is needed.
+
 ### Merging into main
 
 Push your task branch and open a pull request against `main`. Other branches can build and test in parallel. Once the **build** and **connectors** checks pass and the change is approved for release, add the PR to the merge queue in GitHub or run `gh pr merge <number>` without a merge strategy. Keep dependent changes in order by waiting for the prerequisite to land before queuing its dependent PR.

@@ -22,22 +22,24 @@ umask 077
 python -c 'from paths import PERSONAL_DIR; from cryptography.fernet import Fernet; (PERSONAL_DIR / "key").open("xb").write(Fernet.generate_key())'
 ```
 
-Example settings.json with placeholders
+Start with this settings.json after replacing the installation placeholders. It configures no provider and grants nobody access.
 
 ```json
 {
   "origin": "https://app.example.org",
   "key": "SUPABASE_PUBLISHABLE_KEY",
   "company": "BUILDTRACK_COMPANY_UUID",
-  "companies": {"truss": "TRUSS_COMPANY_UID"},
+  "companies": {},
   "roles": {},
-  "members": {"BUILDTRACK_USER_UUID": {"truss": true}}
+  "members": {}
 }
 ```
 
 The trusted origin serves the app and proxies Supabase Auth and REST. Use a publishable key only. Each request checks the authenticated user, company membership and workspace_access. A role entry such as `"member": ["truss"]` grants every eligible member access. An explicit user boolean overrides the role. Empty maps grant nothing. Grant changes apply on the next request. Disconnect removes local credentials and pending login state. Revoke upstream consent separately if required.
 
-Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections. Connect in the same browser tab. The callback uses single-use state and PKCE. Truss must accept the installation's public client metadata URL and HTTPS callback. The service checks the provider company before storing encrypted credentials and again when using them. Back up the key and encrypted files securely. Losing the key requires reconnecting.
+Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections.
+
+**Optional Truss setup.** Set `companies.truss` to your Truss company UID and `members.BUILDTRACK_USER_UUID.truss` to `true`, replacing the user placeholder with the intended member UUID. Connect in the same browser tab. The callback uses single-use state and PKCE. Truss must accept the installation's public client metadata URL and HTTPS callback. The service checks the provider company before storing encrypted credentials and again when using them. Back up the key and encrypted files securely. Losing the key requires reconnecting.
 
 The personal MCP route /api/connections/mcp exposes reviewed Truss tools except wallet creation, subject to the provider's grants. Set BUILDTRACK_CONNECTIONS=1 on the hosted Agent and VITE_CONNECTIONS=1 when building the app. Agent uses /api/connections/reads for approved reads and requires a separate review for each call through /api/connections/mcp. My connections in chat uses the same personal sign-in and disconnect controls as Settings. The supervisor authenticates requests using the worker's current user session. Worker requests cannot set the endpoint or credential. Results can enter private conversation history. The public BuildTrack /mcp endpoint does not inherit these connections.
 
@@ -47,7 +49,7 @@ For a complete Gmail example including the proxy and service configuration, foll
 
 Owners and admins with workspace access manage role defaults and member overrides in Settings → Connections. Changes atomically replace the private settings.json file. Keep this file writable only by the service user. Configure the providers before granting access. Each member can connect one account per provider. Pause blocks tool use without deleting credentials. Removing an admin grant blocks access but preserves the connection so its owner can still disconnect.
 
-Optional settings.json entries, alongside the existing origin, key, company, roles and members
+Provider examples for settings.json. Merge only the entries for the providers you choose. Preserve existing grants. The Gusto example grants the mapped owner access.
 
 ```json
 {
@@ -95,4 +97,6 @@ For an existing installation, point the three directory settings at existing sto
 
 ## Company bank feeds
 
-See [Plaid bank feeds](../docs/plaid.md) for the optional Supabase transaction importer and owner-only status card.
+See [Plaid bank feeds](../docs/plaid.md) for the optional Supabase transaction importer, owner-only status card and Banking register. Deploy the updated Connections service alongside the web app. Apply both Plaid migrations and update the scheduled importer before refreshing account names.
+
+The register sends the signed-in owner's bearer token to `POST /api/connections` with `{"action":"banking","company":"BUILDTRACK_COMPANY_UUID"}`. Each request checks workspace access and ownership. Pass the returned `next` string as `cursor` until it is null. Each page contains up to 250 current transactions from configured feeds, newest first. Positive amounts follow Plaid's money-out convention. Account labels include the bank-supplied name and four-digit mask when available. Keep response bodies out of logs and caches. A 403 indicates access was denied. For a 503, check the Plaid environment, feed configuration and database connection.

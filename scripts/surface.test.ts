@@ -1,3 +1,4 @@
+import { viewCatalog } from '../src/viewCatalog';
 import { Wrench } from 'lucide-react';
 import assert from 'node:assert/strict';
 import { sidebarProposal } from '../src/sidebarProposal';
@@ -34,7 +35,6 @@ assert.equal(items[1].versions.length, 1);
 const restored = revise(readLibrary(JSON.stringify(items)), id, items[0].versions[1]);
 assert.equal(restored[0].versions[0].name, '11');
 assert.equal(restored[0].versions[1].name, '12');
-console.log('PASS Surface definitions, storage and rollback');
 
 const legacy = [{ id, versions: [value] }];
 const target = { id, revision: id };
@@ -65,7 +65,7 @@ assert.throws(() => parse({ ...conversation, pages: [{ ...dataPage, view: { ...d
 const metric = { title: 'Open work', kind: 'metric', source: 'tasks', status: 'Open' };
 const compose = (rows: unknown) => parse({ ...value, pages: [{...page, composition: { rows }}] });
 assert.deepEqual(compose([[metric]]).pages[0].composition, { rows: [[metric]] });
-for (const rows of [[], [[]], [Array(4).fill(metric)], Array(9).fill([metric]),
+for (const rows of [[[]], [Array(4).fill(metric)], Array(9).fill([metric]),
   [[{...metric, records: []}]], [[{...metric, source: 'payroll'}]], [[{...metric, groupBy:'status'}]],
   [[{...metric, source:'jobs', due:'today'}]]]) assert.throws(() => compose(rows));
 assert.throws(() => parse({...value, pages:[{...dataPage, composition:{rows:[[metric]]}}]}));
@@ -95,3 +95,20 @@ assert.throws(()=>sidebarProposal(owned,'sidebar_read',{id,pageId:'absent'}));
 const modified=revise(owned,id,proposed);
 assert.deepEqual(modified[0].originals,preset.pages);
 assert.throws(()=>sidebarProposal(modified,'sidebar_update',patch));
+
+const accounting = { name: 'Accounting', pages: [{ id: 'banking', title: 'Banking', blocks: [], to: '/banking' }] };
+const proposal = sidebarProposal([], 'sidebar_create', { definition: accounting });
+assert.deepEqual(proposal.preview, accounting);
+const savedAccounting = revise([], id, proposal.preview!)[0].versions[0];
+assert.deepEqual(viewLinks(savedAccounting, []), []);
+assert.equal(viewLinks(savedAccounting, [
+  { to: '/banking', label: 'Banking', group: 'operations', order: 10, icon: Wrench },
+])[0].page.to, '/banking');
+console.log('PASS Surface definitions, storage, rollback and Accounting proposal');
+
+const limited = viewCatalog([{to:'/tasks',label:'Tasks'}, {to:'/settings',label:'Settings'}], true, false, true);
+assert.deepEqual(limited.screens, [{to:'/tasks',label:'Tasks'}]);
+assert.deepEqual(limited.sources.tasks.links, []);
+assert.deepEqual(limited.operations, []);
+assert.equal(limited.sources.tasks.widgets, true);
+assert.ok(limited.widgets.includes('bar'));

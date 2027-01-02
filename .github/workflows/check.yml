@@ -77,6 +77,12 @@ jobs:
       - run: node scripts/connections-test.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome
+      - run: node scripts/banking-test.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
+      - run: node scripts/financial-navigation-test.mjs
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
       - run: node scripts/native-hosted-test.mjs
         env:
           CHROMIUM_PATH: /usr/bin/google-chrome

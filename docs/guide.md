@@ -14,6 +14,20 @@ In **Settings → Appearance → Corners**, choose **Square** for sharp button c
 
 Select the build indicator beside your initials for version and connection details. BuildTrack checks for updates every minute and when you return to the tab. When a release is available, select **Update** to reload. Look beside your initials, in the top bar if the sidebar is hidden, or in the bottom bar on phones.
 
+## Company Financials
+
+Open **Financials** for **Overview** and **Transactions**. Choose **Money in** for invoices and payments or **Money out** for bills and expenses. The selected page takes the place of its menu label. Select it again to switch pages in that group. Available pages depend on enabled plugins.
+
+## Banking
+
+On installations with [Plaid bank feeds](plaid.md), workspace owners can open **Settings → Connections → Plaid bank feeds → View transactions** to browse imported transactions. Search by merchant or amount, filter by bank, account, date, status or direction, and use **Bank feed status** to check the latest import. Reviewing a transaction leaves expenses, invoices and job costs unchanged.
+
+### Create a private Accounting surface
+
+If you have access to the [Surface editor](surface.md#start-in-the-editor) and Banking appears in **Add page**, choose **Switch apps → New surface**. Name it **Accounting**, add **Banking**, **Financials** and **Reports** in that order, and remove unwanted pages. Preview the pages and save the surface.
+
+With Agent enabled, you can also ask “Create a private Accounting surface with Banking first, then Financials and Reports. Use the existing pages.” Review the draft before approving it. If Banking is unavailable, use the Plaid card in Settings. A surface only changes navigation. It grants no additional access and creates no ledger entries.
+
 ## Personal workspace
 
 On hosts with automatic storage provisioning, first sign-in starts setup. If you see “Private storage is not ready,” close and reopen the workspace after a few seconds. Contact the operator if the message persists.
