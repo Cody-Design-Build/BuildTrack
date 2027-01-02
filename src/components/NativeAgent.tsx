@@ -1,3 +1,4 @@
+import { useConnectedData } from '../useConnectedData';
 import { viewQuestion, ViewQuestion } from './ViewQuestion';
 import { viewCatalog } from '../viewCatalog';
 import { useSurfaceDestinations } from './SurfaceDestinations';
@@ -58,6 +59,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const { enabled: surfaceEnabled } = useSurfaceAccess();
   const view = useActiveView();
   const destinations = useSurfaceDestinations();
+  const {catalog:connected} = useConnectedData();
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(false);
@@ -228,7 +230,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,
         ...(surfaceEnabled || page?.label === 'Agent workspace' ? {
-          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only'),
+          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only', connected),
         } : {}),
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),

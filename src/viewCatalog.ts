@@ -1,3 +1,4 @@
+import type { ConnectedSource } from './connected';
 import { sourceSchema, widgetKinds } from './composition';
 import { nativeRoute } from './surface';
 import type { PluginNavItem } from './plugins/sdk';
@@ -16,12 +17,23 @@ export function viewCatalog(
   surfaces: boolean,
   tabs: boolean,
   readOnly: boolean,
+  connected: readonly ConnectedSource[] = [],
 ) {
   const screens = items
     .filter((item) => nativeRoute.safeParse(item.to).success)
     .map(({ to, label }) => ({ to, label }));
   const available = Object.entries(sources).filter(([key]) => screens.some((item) => item.to === '/' + key));
+  // Bound the per-turn catalog, keeping whole entries and no result rows.
+  let size = 0;
+  const included = connected.filter((source) => {
+    const next = JSON.stringify(source).length + 1;
+    if (size + next > 11500) return false;
+    size += next;
+    return true;
+  });
   return {
+    connected: included,
+    ...(included.length < connected.length ? { truncated: true } : {}),
     screens: surfaces ? screens : [],
     sources: Object.fromEntries(
       available.map(([key, source]) => [

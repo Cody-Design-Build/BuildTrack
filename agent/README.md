@@ -33,6 +33,12 @@ The hosted supervisor includes [Create a New Job](../docs/agents.md#create-a-new
 
 The supervisor also includes [Design Surfaces and Views](../docs/agents.md#design-surfaces-and-views) (`design-views`). Deploy the supervisor, worker and client together. Existing published company skill revisions from before this addition are accepted only when the earlier source fingerprint matches. If your installation already has a custom skill with that ID, reconcile it with the operator before upgrading. No database migration is required for the designer.
 
+**Design Data and Relationships** (`design-data`) is a second hosted company workflow. Use **Settings → Skills → Company skills** to review it, test revisions and control the audience separately from the view designer. Both design skills can be discovered in ordinary chat when permitted. Choosing **Agent → Workflows → Design Data and Relationships** supplies the workflow directly. Neither design skill runs on unrelated turns by default.
+
+Deploy the supervisor, worker and browser together. No database migration is required for the skill. The release reader recognizes original company skill fingerprints from before either designer shipped and from before the second designer shipped. Resolve an existing custom `design-data` ID or an unrelated fingerprint change before rollout. Never discard company edits to force an upgrade.
+
+In a read-only sample session, ask “How would we split one transaction between two jobs?” Agent can check `read_current_page` with `{"design":true}` for the browser’s current connected sources and calculations. It should describe a proposed allocation relationship in Markdown, leaving all records, schema and permissions unchanged. If the catalog is unavailable, check the active workspace, browser version, enabled modules and role grants. A screen link alone does not provide transaction rows. The same checks apply on a Linux VPS and a Mac mini.
+
 ### Email drafting
 
 Install `skills/humanizer/HOSTED.md` with your email writing and review rules. For example, ask Agent to compose in chat, preserve names and amounts, and flag missing facts. This registers `email-drafting` separately from the optional Natural writing skill in `skills/humanizer/SKILL.md`. For older catalog clients only, add the entry below to the `workflows` array in `workflows/catalog.json`, include the new ID in the skill inventory if used, commit both files and restart the supervisor.

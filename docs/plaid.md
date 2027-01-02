@@ -96,3 +96,5 @@ Each import reads accounts and [transaction changes](https://plaid.com/docs/api/
 **Check activity** appears for incomplete history, no postings, an import older than 24 hours or an account without a posting since the UTC date seven days ago. A quiet account can be legitimate. Latest posting is the newest across that bank, and import time reflects the local run. Neither proves the bank supplied every transaction. Verify against statements before using figures for reconciliation.
 
 To stop importing, stop the schedule. Removing the environment setting hides the card. Neither step deletes history or revokes consent. Handle provider revocation, retention and secure disposal separately. Include the private schema and role grants in database recovery tests. Restore with matching workspace, labels and environment. No local database files are imported. A new feed starts from the history available to the authorized Item.
+
+[Connected views](connected-views.md) can summarize posted net outflow. Only owners with job access can use provisional job coding in those charts.

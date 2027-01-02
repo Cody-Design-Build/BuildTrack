@@ -35,6 +35,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Hosted Agent skills](docs/agents.md#skills) covers personal instructions, company approvals and staged rollout.
 - [MCP and CLI](docs/agents.md) explains how tools act on a signed-in user's behalf.
 - [Surface design and ICM](docs/surface-design.md) explains where workflows, live records and layout definitions belong.
+- [Connected views](docs/connected-views.md) covers calculations, drill-down and the two design workflows.
 - [Surfaces and view ownership (preview)](docs/surface.md) covers both layouts, [designing views in chat](docs/surface.md#design-a-view-in-chat) and saving Agent tabs as pages. [Compose a view](docs/surface.md#compose-a-view) with Jobs, Tasks and Contacts.
 - [Pi foundation and upgrade procedure](docs/pi.md) covers upstream releases, compatibility checks and recovery.
 - [Authorization inventory and design](docs/authorization.md) documents the original access paths and links to current controls and lists [optional integration setup](docs/authorization.md#start-with-no-connections).

@@ -28,6 +28,10 @@ type RecordSummary = Pick<CompositionRow, 'id' | 'name' | 'detail' | 'date' | 'h
   statuses: string[];
   jobIds: string[];
   mine?: boolean;
+  assignees?: string[];
+  assigneeIds?: string[];
+  overdue?: boolean;
+  duration?: number;
 };
 
 const compare = new Intl.Collator('en', { numeric: true }).compare;
@@ -48,6 +52,13 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
           name: job.name,
           detail: job.address,
           date: job.end,
+          duration:
+            job.start &&
+            job.end &&
+            job.end >= job.start &&
+            Number.isFinite(Date.parse(job.end) - Date.parse(job.start))
+              ? (Date.parse(job.end) - Date.parse(job.start)) / 86400000
+              : undefined,
           jobIds: [job.id],
           statuses: [job.status],
           href: jobHref(job.id),
@@ -60,10 +71,13 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
             id: task.id,
             name: task.name,
             detail: taskDetails(task, team),
+            overdue: !task.done && !!task.due && task.due < today,
             date: task.due ?? '',
             jobIds: task.jobId ? [task.jobId] : [],
             statuses: [task.done ? 'Done' : 'Open'],
             href: task.href,
+            assigneeIds: task.assignees,
+            assignees: task.assignees.map((id) => team.get(id)?.name ?? 'Unknown member'),
             mine: !!viewer && task.assignees.includes(viewer),
           }));
       }
@@ -108,12 +122,18 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
     return date >= today && date < until;
   }
 
-  function query(widget: DataWidget, filters: CompositionFilters): CompositionRow[] | undefined {
-    const { source, groupBy, descending, sort = 'name' } = widget;
+  function records(source: DataWidget['source']) {
     if (!routes.has('/' + source)) return undefined;
-    if (filters.jobId && !names.has(filters.jobId)) return [];
     const data = cache.get(source) ?? project(source);
     cache.set(source, data);
+    return data;
+  }
+
+  function query(widget: DataWidget, filters: CompositionFilters): CompositionRow[] | undefined {
+    const { source, groupBy, descending, sort = 'name' } = widget;
+    const data = records(source);
+    if (!data) return undefined;
+    if (filters.jobId && !names.has(filters.jobId)) return [];
     const wanted = widget.status?.toLowerCase();
     const terms = [filters.search, widget.search].map((s) => s?.trim().toLowerCase());
     const rows: CompositionRow[] = [];
@@ -147,7 +167,7 @@ export function compositionData({ db, tasks, viewer, today, routes }: Input) {
     });
   }
 
-  return { jobs, query };
+  return { jobs, query, records };
 }
 
 // Count only the viewer's filtered result, including records beyond the list display limit.
