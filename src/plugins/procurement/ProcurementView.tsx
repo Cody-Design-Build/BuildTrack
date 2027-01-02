@@ -1,6 +1,7 @@
 // Shared interactive Procurement workspace used by /procurement and the Job Procurement tab.
 // Supports built-in view presets, personal saved views (localStorage), multi-level grouping (up to 3 levels),
 // workflow-aware multi-sorting, group-level bulk selection, and synced printing via PrintSheetDialog.
+import { procurementSearch } from './search';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -285,7 +286,10 @@ export function ProcurementView({
   }, [db, scopedSelections, scopedOrders]);
 
   // Filtered lists
-  const q = search.trim().toLowerCase();
+  const matchesSearch = useMemo(
+    () => procurementSearch(db, lookups, search, activeJobId),
+    [db, lookups, search, activeJobId],
+  );
 
   const filteredSelections = useMemo(
     () =>
@@ -297,13 +301,9 @@ export function ProcurementView({
         if (status && tab !== 'orders' && s.orderStatus !== status) return false;
         if (orderedBy && s.orderedBy !== orderedBy) return false;
         if (supplier && supplierLabel(db, s) !== supplier) return false;
-        if (q) {
-          const hay = `${s.title} ${s.product} ${s.finish} ${s.area} ${s.trade} ${supplierLabel(db, s)} ${s.notes}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
+        return matchesSearch(s);
       }),
-    [scopedSelections, activeJobId, projectId, area, trade, status, tab, orderedBy, supplier, q, db],
+    [scopedSelections, activeJobId, projectId, area, trade, status, tab, orderedBy, supplier, matchesSearch, db],
   );
 
   const atRiskSelections = useMemo(
@@ -333,16 +333,12 @@ export function ProcurementView({
           if (projectId && o.projectId !== projectId) return false;
           if (status && tab === 'orders' && o.status !== status) return false;
           if (supplier && supplierLabel(db, o) !== supplier) return false;
-          if (q) {
-            const hay = `${o.title} ${o.orderNumber} ${o.quoteNumber} ${supplierLabel(db, o)} ${contactLabel(db, o)} ${o.notes}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-          }
-          return true;
+          return matchesSearch(o);
         }),
         orderSortBy,
         lookups,
       ),
-    [scopedOrders, activeJobId, projectId, status, tab, supplier, q, db, orderSortBy, lookups],
+    [scopedOrders, activeJobId, projectId, status, tab, supplier, matchesSearch, db, orderSortBy, lookups],
   );
 
   const orderGroupTree = useMemo(
@@ -1007,6 +1003,14 @@ export function ProcurementView({
         </Card>
       </div>
 
+      <SearchInput
+        value={search}
+        onChange={setSearch}
+        label="Search procurement"
+        placeholder="Search items, suppliers, order numbers…"
+        className="sm:max-w-lg"
+      />
+
       {/* Sub-tabs + quick add buttons */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center rounded-lg border bg-muted/40 p-1">
@@ -1110,8 +1114,6 @@ export function ProcurementView({
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center gap-2">
-        <SearchInput compact value={search} onChange={setSearch} placeholder="Search product, finish, PO…" />
-
         {!scopedJob && (
           <select
             aria-label="Filter by job"

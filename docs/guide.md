@@ -165,6 +165,8 @@ On phones, tap the bar showing your current area and view below the job name. Th
 | [Files](files.md) | [Manage native folders](files.md#native-server-storage), upload, tag and link workspace files, [search company Dropbox](company-files.md) or browse your own Dropbox |
 | Documents | All documents, packets and signed or attached files |
 
+In **Procurement**, use the search box above the tabs to find items, suppliers, order or quote numbers, jobs, projects, contacts, finishes, statuses and notes. Try combining a supplier with part of a product name. A PO number finds its linked selections, and an item finds its order. The tab counts update as you type. Other filters still apply, and searching inside a job stays within that job. Delete the search text to keep your filters. Print sheets use the same search.
+
 To try it with sample data, open **Estimating → Proposals** and select a proposal. Estimating stays highlighted. Choose **Financials → Invoices** to see invoices for the same job, or **Job proposals** to return to its proposals. Older Billing bookmarks open the financial summary. Older budget bookmarks open Proposals.
 
 ## Task descriptions

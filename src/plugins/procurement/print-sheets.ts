@@ -1,5 +1,6 @@
 // Pure data shaping and black-on-white HTML generation for printable physical check-in sheets.
 // Zero React or browser imports so unit tests can verify all 5 layouts, custom multi-grouping, defaults, and price-hiding.
+import { procurementSearch } from './search';
 import type { Job } from '../../data';
 import { fmtDate, money, todayYmd } from '../../model';
 import {
@@ -228,11 +229,6 @@ function matchesSelectionFilters(db: ProcurementDb, s: Selection, f: PrintSheetF
   if (f.status && s.orderStatus !== f.status) return false;
   if (f.orderedBy && s.orderedBy !== f.orderedBy) return false;
   if (f.supplier && supplierLabel(db, s) !== f.supplier) return false;
-  const q = f.search?.trim().toLowerCase() ?? '';
-  if (q) {
-    const hay = `${s.title} ${s.product} ${s.finish} ${s.area} ${s.trade} ${supplierLabel(db, s)} ${s.notes}`.toLowerCase();
-    if (!hay.includes(q)) return false;
-  }
   return true;
 }
 
@@ -241,11 +237,6 @@ function matchesOrderFilters(db: ProcurementDb, o: Order, f: PrintSheetFilters, 
   if (f.projectId && o.projectId !== f.projectId) return false;
   if (matchStatus && f.status && o.status !== f.status) return false;
   if (f.supplier && supplierLabel(db, o) !== f.supplier) return false;
-  const q = f.search?.trim().toLowerCase() ?? '';
-  if (q) {
-    const hay = `${o.title} ${o.orderNumber} ${o.quoteNumber} ${supplierLabel(db, o)} ${contactLabel(db, o)} ${o.notes}`.toLowerCase();
-    if (!hay.includes(q)) return false;
-  }
   return true;
 }
 
@@ -256,15 +247,17 @@ export function buildPrintSheetData(db: ProcurementDb, rawOpts: PrintSheetOption
   const scopedJob = filters.jobId ? jobById.get(filters.jobId) : undefined;
   const lookups = buildLookups(db, options.projects);
 
+  const matchesSearch = procurementSearch(db, lookups, filters.search, filters.jobId);
+
   // Base filtered selections
-  let selections = db.selections.filter((s) => matchesSelectionFilters(db, s, filters));
+  let selections = db.selections.filter((s) => matchesSearch(s) && matchesSelectionFilters(db, s, filters));
   if (hideCompleted) {
     selections = selections.filter((s) => !CLOSED_SELECTION_STATUSES.has(s.orderStatus));
   }
 
   // Base filtered orders (for Delivery Check-In and Current View Orders)
   const candidateOrders = db.orders
-    .filter((o) => matchesOrderFilters(db, o, filters, layout === 'current-view' && target === 'orders'))
+    .filter((o) => matchesSearch(o) && matchesOrderFilters(db, o, filters, layout === 'current-view' && target === 'orders'))
     .filter((o) => (!hideCompleted ? true : !CLOSED_ORDER_STATUSES.has(o.status)))
     .sort((a, b) =>
       (a.expectedDelivery || '9999').localeCompare(b.expectedDelivery || '9999') ||

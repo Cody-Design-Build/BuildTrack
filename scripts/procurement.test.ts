@@ -70,6 +70,19 @@ const seedDb = () => seed() as ProcurementDb;
     Array.isArray(own.orders) && own.orders.length === 0);
 }
 
+{
+  const db = seedDb();
+  const count = (search: string, target: 'orders' | 'selections', jobId?: string) =>
+    buildPrintSheetData(db, {
+      layout: 'current-view', target, hideCompleted: false, filters: { search, jobId },
+    }).itemCount;
+  check('PO finds both linked items', count('po-12-02', 'selections') === 2);
+  check('item finds its order', count('T60P035', 'orders') === 1);
+  check('a sibling item does not match', count('T60P035', 'selections') === 1);
+  check('supplier, item and PO terms combine', count('stoneworks  PO-12-01 ZELLIGE', 'orders') === 1);
+  check('job scope still applies', count('Zellige', 'orders', 'j8') === 0);
+}
+
 // ── 2. Domain invariants (all 5) ─────────────────────────────────────────────────────────────
 {
   const db = seedDb();
