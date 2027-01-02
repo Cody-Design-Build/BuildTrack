@@ -30,7 +30,7 @@ The CLI, Pi and integrations that need the original record tools send `X-BuildTr
 
 Open **Settings → Skills** with a [hosted Agent workspace](../agent/README.md#installing-company-skills). You can bookmark `/settings?section=skills`. The page waits for workspace sign-in and can show skills before you connect a Codex account. Expand a title to review its instructions. Members see the company skills available to them. Owners and admins can also inspect inactive skills and manage their audience.
 
-Each row in **Company skills** is labeled **Knowledge** or **Workflow**. Personal skills appear separately. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance. Both design workflows are also discoverable on relevant requests in ordinary chat.
+Each row in **Company skills** is labeled **Knowledge** or **Workflow**. Personal skills appear separately. Workflow skills run on demand. Their audience determines who can select them, even when set to Everyone. They are excluded from automatic guidance. All three design workflows are also discoverable on relevant requests in ordinary chat.
 
 - **Off** removes the skill and workflows that depend on it.
 - **Only me · test** applies it to the admin who selects this option. Other admins can still inspect and manage the company text.
@@ -43,6 +43,10 @@ Agent receives required instructions automatically on each new turn. Previously 
 Create a personal skill with a short lowercase ID such as `weekly-summary` and plain Markdown. Each member can keep up to 32 personal skills of 12,000 bytes each. Choose **Knowledge** for guidance Agent can discover, or **Workflow** for a procedure you start yourself. Existing personal skills default to Knowledge. To change one, open it in **Personal skills**, choose **Skill type → Workflow**, check **Enabled** and save. Open **Agent → Workflows** and select **Personal · weekly-summary** if you used that ID. Turning it off hides it without changing its type. Only you can see or run it. Personal skills belong to your account and cannot replace required company instructions. Keep secrets out of skills and conversations.
 
 Try asking Agent to “Draft a personal skill called weekly-summary that groups open tasks by due date.” In Skills, select **Use proposal**, review the instructions, choose the type, enable it and save. Later Agent proposals leave the saved type and instructions intact until you review them. For company edits, an admin can ask Agent to propose a revision, then open **Edit skills and review Agent drafts**, test the draft and publish it with Git releases configured. Agent cannot activate a proposal. Read-only sessions cannot save proposals. External delegated tasks receive required company guidance available to everyone and cannot browse private skills or propose edits.
+
+### Design Actions and Workflows
+
+Choose **Agent → Workflows → Design Actions and Workflows** (`design-actions`) or ask for [interactive task controls](connected-views.md#work-from-a-task-widget) in chat. The workflow guides the design conversation. A person performs any task change separately. Admins can revise the skill or restrict its audience in **Settings → Skills → Company skills**. Its audience has no effect on task permissions.
 
 ### Design Data and Relationships
 

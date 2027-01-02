@@ -161,6 +161,7 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
     connected: async () => "{}",
     skills: [
       {id:"design-views",title:"Design Surfaces and Views",description:"Design",workflow:true,references:[]},
+      {id:"design-actions",title:"Design Actions and Workflows",description:"Actions",workflow:true,references:[]},
       {id:"design-data",title:"Design Data and Relationships",description:"Data",workflow:true,references:[]},
       {id:"private-flow",title:"Selected only",description:"Other",workflow:true,references:[]},
       {
@@ -176,6 +177,7 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
     instructions: new Map([
       ["humanizer", "private guidance"],
       ["design-views", "Ask about the goal"],
+      ["design-actions", "Confirm task actions"],
       ["design-data", "Confirm relationships"],
       ["private-flow", "Selected only"],
       ["other", "unlisted"],
@@ -198,8 +200,9 @@ test("Durable discovers skills, loads only named procedures and rechecks access"
     }
     throw Error("No tool reply");
   }
-  assert.equal(await ask("List available skills"), "Design Surfaces and Views, Design Data and Relationships, Natural writing, Crew scheduling and hours");
+  assert.equal(await ask("List available skills"), "Design Surfaces and Views, Design Actions and Workflows, Design Data and Relationships, Natural writing, Crew scheduling and hours");
   assert.equal(await ask("Load skill design-views"), "Loaded design-views");
+  assert.equal(await ask("Load skill design-actions"), "Loaded design-actions");
   assert.equal(await ask("Load skill design-data"), "Loaded design-data");
   assert.equal(await ask("Load skill private-flow"), "Unavailable");
   assert.equal(await ask("Load skill buildtrack-crew"), "Loaded buildtrack-crew");

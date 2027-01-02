@@ -59,9 +59,9 @@ test("company release survives reopening and rejects stale writers and installed
     "Draft only",
   );
   fresh.commit(fresh.info().head, actor, "disable", "change-orders");
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data", "design-actions"]);
   fresh.commit(fresh.info().head, actor, "restore", base);
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data", "design-actions"]);
 
   // Simulate an existing company publication from before design-views shipped.
   // This is the original catalog digest for the fixture above with no approved files.
@@ -88,6 +88,15 @@ test("company release survives reopening and rejects stale writers and installed
   assert.equal(open().snapshot().instructions.has("design-data"), true);
   git("checkout", "-q", "workspace-" + company);
   publishFixture(prior, "design-data");
+  assert.throws(open, /Source changed/);
+  git("checkout", "-q", "workspace-" + company);
+  // Exact three-workflow catalog from the connected views release.
+  const connected = "334b94f61d9305fff7b3fddafe115f2bbcc89a859c3f08f3a29b43a2c0fcf148";
+  publishFixture(connected, "design-data");
+  assert.equal(open().snapshot().instructions.get("design-data"), "Keep this procedure");
+  assert.equal(open().snapshot().instructions.has("design-actions"), true);
+  git("checkout", "-q", "workspace-" + company);
+  publishFixture(connected, "design-actions");
   assert.throws(open, /Source changed/);
   git("checkout", "-q", "workspace-" + company);
   publishFixture("changed");

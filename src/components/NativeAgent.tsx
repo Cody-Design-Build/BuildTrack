@@ -12,6 +12,7 @@ import { useActiveView } from '../useActiveView';
 import { useSurfaceAccess } from '../useSurfaceAccess';
 import { ActionReview, automaticSettings, type Action } from './ActionReview';
 import { Connections } from '../pages/Connections';
+import { TaskAgentDraft } from './TaskAgentDraft';
 import { AgentWorkflows, type Library, type SkillOption } from './AgentWorkflows';
 import type {ToolRequest} from '../nativeWorkspace';
 import { PageChat, currentPage, type ViewSearch, type Evidence } from './PageEvidence';
@@ -419,7 +420,18 @@ export function AgentProvider({children}: {children: ReactNode}) {
 }
 const EvidenceContext=createContext<Evidence|undefined>(undefined);
 function Employee({account, children, active}: {active:boolean;account?: Account; children: ReactNode}) {
-  return <Workspace.Provider value={useWorkspace(account,active)}>{children}</Workspace.Provider>;
+  const w = useWorkspace(account,active);
+  return <Workspace.Provider value={w}>
+    <TaskAgentDraft ready={w.ready} skills={w.snapshot?.skills}
+      blocked={!!(w.busy || w.current?.running || w.draft || w.files.length || w.skill || w.draftLinks.length)}
+      draft={(text,skill)=>{
+        w.choose(skill);
+        w.edit(text);
+        w.showViews(false);
+      }}>
+      {children}
+    </TaskAgentDraft>
+  </Workspace.Provider>;
 }
 
 export function Sessions({collapsed}: {collapsed: boolean}) {

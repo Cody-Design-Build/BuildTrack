@@ -1,7 +1,14 @@
 import { z } from 'zod';
+export const taskAction = z.enum(['complete', 'assign', 'edit', 'create', 'agent']);
 export const connectedWidgetSchema = z.strictObject({
   title: z.string().trim().min(1).max(80),
   source: z.enum(['jobs', 'tasks', 'contacts', 'banking', 'procurement', 'custom', 'invoices', 'bills', 'expenses']),
+  actions: z
+    .array(taskAction)
+    .min(1)
+    .max(taskAction.options.length)
+    .refine((actions) => new Set(actions).size === actions.length, 'Choose each action once.')
+    .optional(),
   collection: z.uuid().optional(),
   kind: z.enum(['metric', 'bar', 'table']),
   measure: z.enum([
@@ -44,6 +51,7 @@ export type ConnectedSource = {
   source: ConnectedWidget['source'];
   label: string;
   collection?: string;
+  actions?: ConnectedWidget['actions'];
   fields: string[];
   links: string[];
   measures?: ConnectedWidget['measure'][];
@@ -88,6 +96,7 @@ export function groupsFor(source: Source): NonNullable<ConnectedWidget['groupBy'
 }
 export const checkedConnectedWidget = connectedWidgetSchema.refine(
   (w) =>
+    (!w.actions || w.source === 'tasks') &&
     (w.source === 'custom') === !!w.collection &&
     measuresFor(w.source).includes(w.measure) &&
     (w.kind === 'bar' ? !!w.groupBy && groupsFor(w.source).includes(w.groupBy) : !w.groupBy) &&

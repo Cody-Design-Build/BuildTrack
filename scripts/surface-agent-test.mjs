@@ -23,6 +23,7 @@ try {
   assert.deepEqual(design.sources.tasks.links, ['jobs']);
   const taskSource = design.connected.find(item => item.source === 'tasks');
   assert.ok(taskSource.groups.includes('week') && taskSource.measures.includes('completion'));
+  assert.deepEqual(taskSource.actions, ['complete', 'assign', 'edit', 'create', 'agent']);
   assert.ok(!('rows' in taskSource));
   assert.ok(!design.screens.some(i => i.to === '/banking'));
   assert.equal(page.label, 'Surface · Sidebar editor');

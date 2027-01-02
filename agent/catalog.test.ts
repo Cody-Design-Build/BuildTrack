@@ -228,3 +228,19 @@ test("company data design can be revised and disabled independently of layout de
   assert.equal(disabled.instructions.has(id), false);
   assert.equal(disabled.instructions.has("design-views"), true);
 });
+
+test("hosted action design is editable and can be disabled separately", () => {
+  const id = "design-actions";
+  const catalog = loadCatalog("", new Map(), [], true);
+  const skill = catalog.skills.find(s => s.id === id);
+  assert.equal(skill?.title, "Design Actions and Workflows");
+  assert.equal(skill.workflow, true);
+  assert.match(catalog.instructions.get(id) ?? "", /read_current_page/);
+  assert.equal(loadCatalog("").instructions.has(id), false);
+  const revised = loadCatalog("", new Map([[id, "Ask who may complete tasks."]]), [], true);
+  assert.equal(revised.instructions.get(id), "Ask who may complete tasks.");
+  assert.equal(revised.skills.find(s => s.id === id)?.workflow, true);
+  const disabled = loadCatalog("", new Map([[id, null]]), [], true);
+  assert.equal(disabled.instructions.has(id), false);
+  assert.equal(disabled.instructions.has("design-data"), true);
+});

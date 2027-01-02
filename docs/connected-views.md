@@ -4,12 +4,29 @@ Ask Agent “Show open tasks by job, overdue tasks and weekly workload. Let me s
 
 ## Design in conversation
 
-Under **Settings → Skills → Company skills**, admins can adjust the audience of two hosted workflows and revise them through [company skill releases](agents.md). Both start available to everyone. Choose either in **Agent → Workflows**, or ask in chat.
+Under **Settings → Skills → Company skills**, admins can adjust the audience of three hosted workflows and revise them through [company skill releases](agents.md). All three start available to everyone. Choose one in **Agent → Workflows**, or ask in chat.
 
 - **Design Surfaces and Views** handles placement, layout, preview and revisions.
 - **Design Data and Relationships** checks which records can be connected, how to calculate a number and what needs clarification. Try “Show spending by job. Which transactions can you match?” If the answer depends on split allocations, ask for a Markdown proposal covering fields, validation, permissions and migration. Review it separately. Designing a view makes no schema or record changes.
+- **Design Actions and Workflows** helps decide which controls each task widget needs and what happens after someone uses one. Ask “Give me an open task list with Complete and Assign, and a count that updates when I finish a task.”
 
 The catalog describes available sources, fields, relationships and calculations. It carries no result rows. Keep reusable instructions in the company skill and use fictional examples. Keep live records in their source systems and individual proposals outside the skill. A view saves a limited definition, including titles and any saved filters. Avoid sensitive titles.
+
+## Work from a task widget
+
+In an Agent tab or Surface composition editor, choose **Add connected widget → Tasks**. Under **Task actions**, select the controls you want and apply the view. Existing widgets and new widgets with no selections stay read-only. A saved definition can include a list of action names. It cannot embed a script, a message to send or a task to change.
+
+| Control | What happens |
+| --- | --- |
+| Complete or reopen | One click changes status immediately. A completed task leaves an Open list. Use a list that includes done tasks to reopen it. |
+| Reassign | Choose team members and select **Save**. Private tasks keep their owner. |
+| Edit task | Change title or due date inline, then **Save** or **Cancel**. If a teammate changed the task, cancel and reopen the editor. |
+| Create task | **New task** opens the regular task form with the selected job prefilled. Check the job and due date before saving. Filters can hide a new task. |
+| Ask Agent | Choose an available workflow or ask without one. **Prepare message** puts a task link in chat. Review the draft and select **Send** yourself. Finish existing drafts first. |
+
+Tables show controls alongside each record. On metrics and charts, open the details to work on individual tasks. A change updates other widgets reading that task, including completion rates and counts. An interactive temporary tab can change real tasks even if you never save the layout. Only use sample records for testing.
+
+The Tasks module owns the form, validation and updates. Each viewer needs access to the record and the underlying operation. A view owner cannot grant that access. Agent controls need the in-app Agent. If unavailable, check sign-in, the Tasks module, job permissions and workflow audience. Other sources remain read-only. The action designer can propose additional operations for review.
 
 ## Check a dashboard
 
@@ -22,6 +39,6 @@ In the composition editor choose **Add connected widget**. Pick a source and cho
 
 ## Installation and verification
 
-Apply the Supabase migrations including `20270102073000_connected_collection_views.sql` before updating the web app and hosted Agent supervisor and workers. Use the usual [Agent setup](agents.md). Existing company skill revisions carry forward when their original catalog matches. No new API key or workspace switch is required. Banking and collections still need their respective setup and grants.
+Apply the Supabase migrations including `20270102073000_connected_collection_views.sql` before updating the web app and hosted Agent supervisor and workers. Use the usual [Agent setup](agents.md). Existing company skill revisions carry forward when their original catalog matches. Task actions and the third skill require no additional migration, API key or workspace switch. Banking and collections still need their respective setup and grants.
 
-With sample data, compare a weekly task bar with the due dates in its details, filter by job, then reset. If a source is missing, check the enabled module, account, permissions and migration status. Refresh after permissions change. If a relationship is missing, ask for a proposal instead of matching records by name. The browser and database checks ran on Linux with sample data. Live bank connections and Mac mini operation were not tested.
+With the [offline sample harness](../CONTRIBUTING.md), run `node scripts/view-actions-test.mjs` to exercise task changes, read-only widgets and unsent drafts. With sample data, compare a weekly task bar with the due dates in its details, filter by job, then reset. If a source is missing, check the enabled module, account, permissions and migration status. Refresh after permissions change. If a relationship is missing, ask for a proposal instead of matching records by name. The browser and database checks ran on Linux with sample data. Live bank connections and Mac mini operation were not tested.
