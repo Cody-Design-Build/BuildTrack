@@ -12,7 +12,7 @@ const block = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('link'), title, to: z.enum(['/jobs', '/tasks', '/schedule']) }),
 ]);
 export const nativeRoute = z.enum([
-  '/', '/jobs', '/tasks', '/contacts', '/procurement', '/schedule', '/crew', '/files', '/money', '/reports', '/changes',
+  '/', '/jobs', '/tasks', '/contacts', '/procurement', '/schedule', '/crew', '/files', '/money', '/banking', '/reports', '/changes',
 ]);
 const page = z.strictObject({
   composition: compositionSchema.optional(),

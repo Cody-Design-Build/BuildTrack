@@ -1,3 +1,4 @@
+import { useSurfaceDestinations } from './SurfaceDestinations';
 import { BuiltInViewActions } from './ViewActions';
 import { PublicationDialog } from './PublicationDialog';
 import { usePublications, type Publication } from '../PublishedSurfaces';
@@ -20,7 +21,7 @@ import { useStore } from '../store';
 import { meOf } from '../model';
 import { tone } from '../colors';
 import { usePlugins, useSlot } from '../plugins/registry';
-import { useAvailableSidebarItems, useRenderedSidebar, useVisibleSidebarItems } from './useSidebarNav';
+import { useRenderedSidebar, useVisibleSidebarItems } from './useSidebarNav';
 import { cloud, currentCompany, myCompanies, switchCompany } from '../cloud';
 import { BasePilot } from './BasePilot';
 import { useWorkspaceAccess } from './WorkspaceLaunch';
@@ -47,7 +48,7 @@ function AppSwitcher({ collapsed, available }: { collapsed: boolean; available: 
   const inBase = app === 'base' && pilot;
   const { db } = useStore();
   const { items, enabled } = useSurfaces();
-  const availableItems = useAvailableSidebarItems();
+  const availableItems = useSurfaceDestinations();
   const draftView = useNewViewDraft();
   const conversation = inAgent && entry?.versions[0].layout === 'conversation';
   const personal = (!inAgent || conversation) && !inBase ? entry : undefined;
@@ -302,7 +303,7 @@ function BottomTabs() {
   const loc = useLocation();
   useEffect(() => setMore(false), [loc.pathname]);
   const defaults = useVisibleSidebarItems();
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   const { entry, app } = useActiveView();
   const nav: NavItem[] = entry && app !== 'agent' ? viewLinks(entry.versions[0], available).map(({ page, item }) => ({
     to: page.to ?? `/surface/${entry.id}/${page.id}`, label: page.title, icon: item?.icon ?? FileText,

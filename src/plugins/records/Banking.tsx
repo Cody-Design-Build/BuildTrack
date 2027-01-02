@@ -32,19 +32,6 @@ async function checkAccess(company: string, signal: AbortSignal) {
   return response.ok ? z.object({ access }).parse(await response.json()).access : null;
 }
 
-export function BankingLink() {
-  const company = currentCompany();
-  const [allowed, setAllowed] = useState<string>();
-  useEffect(() => {
-    if (!company) return;
-    const controller = new AbortController();
-    void checkAccess(company, controller.signal).catch(() => null).then(role => {
-      if (!controller.signal.aborted) setAllowed(role ? company : undefined);
-    });
-    return () => controller.abort();
-  }, [company]);
-  return company && allowed === company ? <Link className="j-tab" to="/banking">Banking</Link> : null;
-}
 
 async function load(company: string, signal: AbortSignal): Promise<Result> {
   const session = (await cloud?.auth.getSession())?.data.session;

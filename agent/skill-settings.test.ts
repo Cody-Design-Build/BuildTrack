@@ -258,6 +258,14 @@ test("workflow audiences control selection without injecting a checklist into un
   const store = skillSettings(root, "company", () => base);
   const id = "create-new-job";
   assert.equal(store.list("member", false).company[0]?.workflow, true);
+  const design = store.list("member", false).company.find(s => s.id === "design-views");
+  assert.equal(design?.workflow, true);
+  assert.equal(design?.audience, "optional");
+  assert.match(design?.markdown ?? "", /read_current_page/);
+  assert.equal(store.save("admin", true, {
+    kind: "company", id: "design-views", audience: "off", revision: 0,
+  }), 200);
+  assert.equal(store.view("member", false).instructions.has("design-views"), false);
   assert.match(store.view("member", false).instructions.get(id) ?? "", /site address/);
   const change = (audience:string, revision:number) =>
     store.save("admin", true, {kind:"company", id, audience, revision});

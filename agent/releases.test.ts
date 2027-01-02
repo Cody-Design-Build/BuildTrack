@@ -59,7 +59,28 @@ test("company release survives reopening and rejects stale writers and installed
     "Draft only",
   );
   fresh.commit(fresh.info().head, actor, "disable", "change-orders");
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views"]);
   fresh.commit(fresh.info().head, actor, "restore", base);
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views"]);
+
+  // Simulate an existing company publication from before design-views shipped.
+  // This is the original catalog digest for the fixture above with no approved files.
+  git("checkout", "-q", "workspace-" + company);
+  function publishFixture(fingerprint: string) {
+    writeFileSync(join(root, "workflows/workspace-release.json"), JSON.stringify({
+      base, fingerprint, changes: [["change-orders", "Keep this procedure"]],
+    }));
+    git("add", "workflows");
+    git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "Fixture");
+    git("checkout", "-q", "--detach", base);
+  }
+  publishFixture("d060f9e94a6ace8cf7aee4e5d75a3f7f6e7f6958405f5ffe637307e8c263c8fa");
+  const upgraded = open();
+  assert.equal(upgraded.snapshot().instructions.get("change-orders"), "Keep this procedure");
+  assert.equal(upgraded.snapshot().instructions.has("design-views"), true);
+  upgraded.commit(upgraded.info().head, actor, "publish", "design-views", "Ask about layout.");
+  assert.equal(open().snapshot().instructions.get("design-views"), "Ask about layout.");
+  git("checkout", "-q", "workspace-" + company);
+  publishFixture("changed");
+  assert.throws(open, /Source changed/);
 });

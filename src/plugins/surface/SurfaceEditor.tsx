@@ -1,9 +1,9 @@
+import { useSurfaceDestinations } from '../../components/SurfaceDestinations';
 import { CompositionEditor, starterComposition } from '../../components/CompositionEditor';
 import { ArrowDown, ArrowUp, LayoutPanelLeft, MessagesSquare, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { PageEvidence } from '../../components/PageEvidence';
 import { Button } from '../../components/ui/button';
-import { useAvailableSidebarItems } from '../../components/useSidebarNav';
 import { nativeRoute, parseSurface, type Surface, type SurfacePage } from '../../surface';
 import { Page } from './Page';
 
@@ -53,7 +53,7 @@ function editable(draft: string) {
 }
 
 function PageList({ surface, update }: { surface: Surface; update: (value: Surface) => void }) {
-  const available = useAvailableSidebarItems();
+  const available = useSurfaceDestinations();
   const { pages } = surface;
   const [choice, setChoice] = useState('composition');
   const [editing, setEditing] = useState<string>();
@@ -73,8 +73,8 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
     const route = nativeRoute.safeParse(item?.to);
     const id = crypto.randomUUID();
     let page: SurfacePage;
-    if (choice === 'composition') {
-      page = { id, title: title.trim() || 'Overview', blocks: [], composition: starterComposition() };
+    if (choice === 'composition' || choice === 'blank') {
+      page = { id, title: title.trim() || 'Overview', blocks: [], composition: choice === 'blank' ? { rows: [] } : starterComposition() };
       setEditing(id);
     } else if (choice === 'dashboard') {
       page = { id, title: title.trim() || data.title, blocks: [{ kind: 'table', title: data.title, source: data.id }] };
@@ -105,10 +105,11 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
       <div className="flex flex-wrap items-center gap-2">
         <select className={field} aria-label="Add page" value={choice} onChange={event => setChoice(event.target.value)}>
           <option value="composition">Composed view</option>
+          <option value="blank">Blank page</option>
           <option value="dashboard">Dashboard</option>
           {destinations.map(item => <option key={item.to} value={item.to}>{item.label}</option>)}
         </select>
-        {choice === 'composition' && <input className={field + ' flex-1 basis-40'} aria-label="View name" placeholder="View name" maxLength={80}
+        {(choice === 'composition' || choice === 'blank') && <input className={field + ' flex-1 basis-40'} aria-label="View name" placeholder="View name" maxLength={80}
           value={title} onChange={event => setTitle(event.target.value)} />}
         {choice === 'dashboard' && <>
           <select className={field} aria-label="Dashboard data" value={source} onChange={event => setSource(event.target.value)}>
@@ -129,6 +130,7 @@ function PageList({ surface, update }: { surface: Surface; update: (value: Surfa
 }
 
 export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next: Surface) => void }) {
+  const available = useSurfaceDestinations();
   const [initial] = useState(() => serialize(value));
   const [draft, setDraft] = useState(initial);
   const surface = useMemo(() => editable(draft), [draft]);
@@ -147,7 +149,7 @@ export function SurfaceEditor({ value, onSave }: { value: Surface; onSave: (next
   return <div className="space-y-4">
     <PageEvidence label="Surface · Sidebar editor" rows={rows} scope={{
       unsaved: draft !== initial, truncated: draft.length > 72000, example: format, layouts: layouts.map(item => item.id),
-      sources: { jobs: 'active jobs', tasks: 'open tasks', overdue: 'overdue open tasks', lookahead: 'open tasks due today through the next 13 days' }, links: ['/jobs', '/tasks', '/schedule'], nativePages: nativeRoute.options, error,
+      sources: { jobs: 'active jobs', tasks: 'open tasks', overdue: 'overdue open tasks', lookahead: 'open tasks due today through the next 13 days' }, links: ['/jobs', '/tasks', '/schedule'], nativePages: available.map(i => i.to).filter(to => nativeRoute.safeParse(to).success), error,
     }} />
     <p className="text-sm text-muted-foreground">This surface is private to you in this browser. Messages to Agent from this editor include the draft.</p>
     {surface && <div className="space-y-4" data-agent-ui>

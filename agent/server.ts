@@ -338,6 +338,14 @@ async function send(req: IncomingMessage, data: Record<string, unknown>) {
       rows: page.rows.map((r) => field(r, 24000)),
     };
   }
+  // Optional renderer metadata, never a grant. Ignore malformed or old clients.
+  const design = data.design;
+  if (!delegated && (linked.surfaceEnabled || linked.page?.label === "Agent workspace") &&
+      design && typeof design === "object" && "screens" in design && Array.isArray(design.screens) &&
+      JSON.stringify(design).length <= 4096 && design.screens.every(item =>
+        typeof item?.to === "string" && /^\/[a-z-]*$/.test(item.to) && typeof item.label === "string")) {
+    linked.design = { ...design, screens: linked.surfaceEnabled ? design.screens : [] };
+  }
   const jobs = directory.records.filter(
     (r) => r.kind === "job" && resolved.ids.includes(r.id),
   );

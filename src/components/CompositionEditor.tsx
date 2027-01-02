@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, X } from 'lucide-react';
 import { useState } from 'react';
-import type { Composition, CompositionFilters, Widget } from '../composition';
+import type { Composition, CompositionFilters, DataWidget, Widget } from '../composition';
 import { ACCOUNT_TYPES, JOB_STATUSES } from '../data';
 import { usePlugins } from '../plugins/registry';
 import { useStore } from '../store';
@@ -25,7 +25,7 @@ export function starterComposition(): Composition {
 const field = 'h-8 min-w-0 w-full rounded-md border bg-background px-2 text-sm font-normal text-foreground';
 const labelStyle = 'grid min-w-0 gap-1 text-xs font-medium text-muted-foreground';
 const sources = { tasks: 'Tasks', jobs: 'Jobs', contacts: 'Contacts' };
-const kinds = { metric: 'Metric', list: 'List', table: 'Table' };
+const kinds = { metric: 'Metric', list: 'List', table: 'Table', bar: 'Bar chart', text: 'Text' };
 const dueDates = { '': 'Any', overdue: 'Overdue', today: 'Today', lookahead: 'Next 14 days' };
 
 function Choice<T extends string>({
@@ -68,11 +68,13 @@ function TextField({
   value,
   change,
   title = false,
+  optionalTitle = false,
 }: {
   label: string;
   value?: string;
   change: (value: string) => void;
   title?: boolean;
+  optionalTitle?: boolean;
 }) {
   const [draft, setDraft] = useState<string>();
   return (
@@ -80,7 +82,7 @@ function TextField({
       {label}
       <input
         className={field}
-        maxLength={title ? 80 : 160}
+        maxLength={title || optionalTitle ? 80 : 160}
         value={draft ?? value ?? ''}
         onBlur={() => setDraft(undefined)}
         onChange={(event) => {
@@ -94,6 +96,47 @@ function TextField({
 }
 
 function WidgetFields({ widget, change }: { widget: Widget; change: (widget: Widget) => void }) {
+  const [draft, setDraft] = useState<string>();
+  if (widget.kind === 'text')
+    return (
+      <div className="grid gap-2 border-t p-3">
+        <Choice<Widget['kind']>
+          label="Display"
+          value={widget.kind}
+          options={kinds}
+          change={(next) => {
+            if (next !== 'text')
+              change({
+                title: widget.title ?? 'Tasks',
+                source: 'tasks',
+                kind: next,
+                groupBy: next === 'bar' ? 'status' : undefined,
+              });
+          }}
+        />
+        <TextField
+          label="Heading (optional)"
+          optionalTitle
+          value={widget.title}
+          change={(title) => change({ ...widget, title: title || undefined })}
+        />
+        <label className={labelStyle}>
+          Text
+          <textarea
+            maxLength={2000}
+            rows={5}
+            className={field + ' h-auto py-2'}
+            value={draft ?? widget.text}
+            onChange={(event) => {
+              const text = event.target.value;
+              setDraft(text);
+              if (text.trim()) change({ ...widget, text: text.trim() });
+            }}
+            onBlur={() => setDraft(undefined)}
+          />
+        </label>
+      </div>
+    );
   const { source, kind } = widget;
   const statuses =
     source === 'tasks'
@@ -101,7 +144,7 @@ function WidgetFields({ widget, change }: { widget: Widget; change: (widget: Wid
       : source === 'jobs'
         ? JOB_STATUSES.map((status) => status.name)
         : ['Person', 'Company', ...ACCOUNT_TYPES];
-  const patch = (fields: Partial<Widget>) => change({ ...widget, ...fields });
+  const patch = (fields: Partial<DataWidget>) => change({ ...widget, ...fields });
   return (
     <div className="grid gap-2 border-t p-3">
       <TextField title label="Title" value={widget.title} change={(title) => patch({ title })} />
@@ -114,23 +157,30 @@ function WidgetFields({ widget, change }: { widget: Widget; change: (widget: Wid
             source: next,
             status: undefined,
             due: undefined,
-            groupBy: undefined,
+            groupBy: kind === 'bar' ? 'status' : undefined,
             sort: undefined,
             descending: undefined,
             title: widget.title === sources[source] ? sources[next] : widget.title,
           })
         }
       />
-      <Choice
+      <Choice<Widget['kind']>
         label="Display"
         value={kind}
         options={kinds}
         change={(next) =>
-          patch(
-            next === 'metric'
-              ? { kind: next, sort: undefined, descending: undefined, groupBy: undefined }
-              : { kind: next },
-          )
+          next === 'text'
+            ? change({ kind: 'text', text: 'Write here' })
+            : patch(
+                next === 'metric' || next === 'bar'
+                  ? {
+                      kind: next,
+                      sort: undefined,
+                      descending: undefined,
+                      groupBy: next === 'bar' ? (widget.groupBy ?? 'status') : undefined,
+                    }
+                  : { kind: next },
+              )
         }
       />
       <TextField label="Search" value={widget.search} change={(search) => patch({ search: search || undefined })} />
@@ -161,7 +211,7 @@ function WidgetFields({ widget, change }: { widget: Widget; change: (widget: Wid
           }
         />
       )}
-      {kind !== 'metric' && (
+      {kind !== 'metric' && kind !== 'bar' && (
         <>
           <Choice
             label="Sort by"
@@ -182,17 +232,19 @@ function WidgetFields({ widget, change }: { widget: Widget; change: (widget: Wid
             />
             Descending
           </label>
-          <Choice
-            label="Group by"
-            value={widget.groupBy ?? ''}
-            options={{
-              '': 'No grouping',
-              status: source === 'contacts' ? 'Contact type' : 'Status',
-              ...(source !== 'jobs' && { job: 'Job' }),
-            }}
-            change={(groupBy) => patch({ groupBy: groupBy || undefined })}
-          />
         </>
+      )}
+      {kind !== 'metric' && (
+        <Choice
+          label="Group by"
+          value={widget.groupBy ?? ''}
+          options={{
+            ...(kind !== 'bar' && { '': 'No grouping' }),
+            status: source === 'contacts' ? 'Contact type' : 'Status',
+            ...(source !== 'jobs' && { job: 'Job' }),
+          }}
+          change={(groupBy) => patch({ groupBy: groupBy || undefined })}
+        />
       )}
     </div>
   );
@@ -303,7 +355,7 @@ function OrderButtons({
         type="button"
         size="icon-sm"
         variant="ghost"
-        disabled={count === 1}
+        disabled={horizontal && count === 1}
         onClick={remove}
         aria-label={`Remove ${name}`}
       >
@@ -317,12 +369,20 @@ function newWidget(): Widget {
   return { title: 'Tasks', source: 'tasks', kind: 'list' };
 }
 
-export function CompositionEditor({ value, onChange }: { value: Composition; onChange: (next: Composition) => void }) {
+export function CompositionEditor({
+  value,
+  onChange,
+}: {
+  value: Composition;
+  onChange: (next: Composition) => void;
+}) {
   const { rows } = value;
   const update = (rows: Widget[][]) => onChange({ ...value, rows });
   return (
     <div className="min-w-0 space-y-3">
-      <SharedFilters filters={value.filters ?? {}} change={(filters) => onChange({ ...value, filters })} />
+      {rows.some((row) => row.some((widget) => widget.kind !== 'text')) && (
+        <SharedFilters filters={value.filters ?? {}} change={(filters) => onChange({ ...value, filters })} />
+      )}
       {rows.map((row, i) => {
         const replace = (next: Widget[]) => update(rows.map((items, index) => (index === i ? next : items)));
         return (
@@ -342,7 +402,7 @@ export function CompositionEditor({ value, onChange }: { value: Composition; onC
                 <div key={j} className="min-w-0 rounded-md border bg-background">
                   <div className="flex items-center justify-between gap-1 border-b px-2">
                     <span className="truncate text-xs text-muted-foreground">
-                      {sources[widget.source]} · {kinds[widget.kind]}
+                      {widget.kind === 'text' ? 'Text' : sources[widget.source] + ' · ' + kinds[widget.kind]}
                     </span>
                     <OrderButtons
                       horizontal
@@ -354,7 +414,9 @@ export function CompositionEditor({ value, onChange }: { value: Composition; onC
                     />
                   </div>
                   <details>
-                    <summary className="cursor-pointer break-words p-3 text-sm font-medium">{widget.title}</summary>
+                    <summary className="cursor-pointer break-words p-3 text-sm font-medium">
+                      {widget.title ?? 'Text'}
+                    </summary>
                     <WidgetFields
                       widget={widget}
                       change={(next) => replace(row.map((item, index) => (index === j ? next : item)))}
@@ -379,10 +441,19 @@ export function CompositionEditor({ value, onChange }: { value: Composition; onC
         );
       })}
       {rows.length < 8 && (
-        <Button type="button" variant="outline" onClick={() => update([...rows, [newWidget()]])}>
-          <Plus />
-          Add row
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => update([...rows, [newWidget()]])}>
+            <Plus />
+            Add row
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => update([...rows, [{ kind: 'text', text: 'Write here' }]])}
+          >
+            <Plus /> Add text
+          </Button>
+        </div>
       )}
     </div>
   );

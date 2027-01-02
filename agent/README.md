@@ -31,6 +31,8 @@ Back up skill-settings.sqlite (audiences and personal text) and skill-drafts.sql
 
 The hosted supervisor includes [Create a New Job](../docs/agents.md#create-a-new-job) as an on-demand company skill (`create-new-job`). Update the supervisor and web client together. No extra catalog file or database migration is needed. Verify **Settings → Skills → Company skills** and try the chat starter in Read only mode. The workflow marker stays with the skill when you publish revised instructions. Legacy workflow JSON does not populate this picker.
 
+The supervisor also includes [Design Surfaces and Views](../docs/agents.md#design-surfaces-and-views) (`design-views`). Deploy the supervisor, worker and client together. Existing published company skill revisions from before this addition are accepted only when the earlier source fingerprint matches. If your installation already has a custom skill with that ID, reconcile it with the operator before upgrading. No database migration is required for the designer.
+
 ### Email drafting
 
 Install `skills/humanizer/HOSTED.md` with your email writing and review rules. For example, ask Agent to compose in chat, preserve names and amounts, and flag missing facts. This registers `email-drafting` separately from the optional Natural writing skill in `skills/humanizer/SKILL.md`. For older catalog clients only, add the entry below to the `workflows` array in `workflows/catalog.json`, include the new ID in the skill inventory if used, commit both files and restart the supervisor.
