@@ -6,7 +6,7 @@ A bank connection belongs to the company. It stays out of My Connections, team g
 
 ## Browse transactions
 
-Workspace owners can open **Financials → Banking**, visit `/banking`, or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
+Workspace owners can visit `/banking` or choose **View transactions** on the Plaid card. Deploy the updated Connections service and the web app together. Existing installations should apply the [account label migration](../supabase/migrations/20270101213000_plaid_labels.sql) and update both the scheduled importer and Connections service. The next successful import fills in the labels for existing transactions without a new bank authorization.
 
 The register loads the current history for configured feeds, newest first. Posted and pending items appear together. A plus sign means money in and a minus sign means money out. Transfers, refunds and card payments are included. A pending date can change when the transaction posts. Removed entries are excluded.
 
