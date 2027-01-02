@@ -1,3 +1,4 @@
+import { BankCodingDialog, useBankCoding } from './BankCoding';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshCw, Search } from 'lucide-react';
@@ -106,7 +107,7 @@ function CompanyBanking({ company }: { company: string }) {
 }
 
 const pageSize = 50;
-const initial = { bank: '', account: '', status: '', direction: '', from: '', to: '', search: '' };
+const initial = { needs: false, bank: '', account: '', status: '', direction: '', from: '', to: '', search: '' };
 const accountName = (row: Entry) => row.bank + ' · ' + row.account;
 const options = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
@@ -119,6 +120,9 @@ function amount(row: Entry) {
 }
 
 function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
+  const coding = useBankCoding(owner);
+  const [editing, edit] = useState<Entry | null>(null);
+  const ready = owner && coding.state === 'ready';
   const [filters, setFilters] = useState(initial);
   const [page, setPage] = useState(0);
   const summary = useRef<HTMLSpanElement>(null);
@@ -131,13 +135,15 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
   const accounts = options(rows.filter(r => !filters.bank || r.bank === filters.bank).map(accountName));
   const query = filters.search.trim().toLowerCase();
   const filtered = rows.filter(r =>
+    (!filters.needs || (!r.pending && !coding.saved[r.id]?.category)) &&
     (!filters.bank || filters.bank === r.bank) &&
     (!filters.account || filters.account === accountName(r)) &&
     (!filters.status || filters.status === (r.pending ? 'Pending' : 'Posted')) &&
     (!filters.direction || (filters.direction === 'Money in' ? Number(r.amount) < 0 : Number(r.amount) > 0)) &&
     (!filters.from || r.date >= filters.from) && (!filters.to || r.date <= filters.to) &&
-    (!query || [r.merchant, r.description, accountName(r), r.amount, r.date].join(' ').toLowerCase().includes(query)));
-  const start = page * pageSize;
+    (!query || [r.merchant, r.description, accountName(r), coding.summary(r.id), r.amount, r.date].join(' ').toLowerCase().includes(query)));
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
+  const start = currentPage * pageSize;
   const visible = filtered.slice(start, start + pageSize);
   function update(patch: Partial<typeof initial>) {
     setPage(0);
@@ -155,6 +161,9 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
       <span className="text-muted-foreground">Imported bank activity includes transfers and card payments.</span>
       {owner && <Link className="font-medium underline underline-offset-4" to="/settings?section=connections">Bank feed status</Link>}
     </div>
+    {owner && coding.state === 'failed' && <p role="alert">Coding unavailable. Refresh Banking to retry.</p>}
+    {ready && editing && <BankCodingDialog coding={coding} id={editing.id} close={() => edit(null)}
+      description={[editing.merchant || editing.description, editing.date, amount(editing), accountName(editing)].join(' · ')} />}
     {!rows.length ? <p>No transactions imported yet.</p> : <Card className="@container min-w-0 gap-0 overflow-hidden py-0">
       <div className="grid grid-cols-2 gap-2 border-b p-4 @min-[50rem]:grid-cols-4">
         <div className="relative col-span-2">
@@ -174,6 +183,8 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm">
         <span role="status" ref={summary} tabIndex={-1}>{filtered.length ? (start + 1) + '–' + (start + visible.length) + ' of ' : ''}{filtered.length} transactions</span>
+        {ready && <label className="flex items-center gap-2"><input type="checkbox" checked={filters.needs}
+          onChange={e => update({ needs: e.target.checked })} />Needs coding</label>}
         <Button size="sm" variant="ghost" disabled={!Object.values(filters).some(Boolean)} onClick={() => update(initial)}>Clear filters</Button>
       </div>
       {!visible.length ? <p className="p-6 text-center text-sm">{filters.to && filters.from > filters.to
@@ -195,7 +206,10 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
             <TableCell className="hidden w-32 pl-4 @min-[52rem]:table-cell">{date}</TableCell>
             <TableCell className="min-w-0 whitespace-normal py-2 pl-4 [overflow-wrap:anywhere] @min-[52rem]:pl-2">
               <div className="text-xs text-muted-foreground @min-[52rem]:hidden">{date}</div>
-              <div className="font-medium">{row.merchant || row.description}</div>
+              {ready && !row.pending ? <button type="button" className="block max-w-full text-left font-medium hover:underline"
+                onClick={() => edit(row)}>{row.merchant || row.description}
+                <span className="block text-xs text-primary">{coding.summary(row.id) || 'Code transaction'}</span>
+              </button> : <div className="font-medium">{row.merchant || row.description}</div>}
               {row.merchant && row.description !== row.merchant && <div className="text-xs text-muted-foreground">{row.description}</div>}
               <div className="text-xs text-muted-foreground @min-[38rem]:hidden">{account}</div>
             </TableCell>
@@ -209,9 +223,9 @@ function Register({ rows, owner }: { rows: Entry[]; owner: boolean }) {
         })}</TableBody>
       </Table>}
       {filtered.length > pageSize && <div className="flex items-center justify-between gap-2 border-t p-3">
-        <Button size="sm" variant="outline" disabled={!page} onClick={() => turnPage(page - 1)}>Previous</Button>
-        <span className="text-xs text-muted-foreground">Page {page + 1} of {Math.ceil(filtered.length / pageSize)}</span>
-        <Button size="sm" variant="outline" disabled={start + pageSize >= filtered.length} onClick={() => turnPage(page + 1)}>Next</Button>
+        <Button size="sm" variant="outline" disabled={!currentPage} onClick={() => turnPage(currentPage - 1)}>Previous</Button>
+        <span className="text-xs text-muted-foreground">Page {currentPage + 1} of {Math.ceil(filtered.length / pageSize)}</span>
+        <Button size="sm" variant="outline" disabled={start + pageSize >= filtered.length} onClick={() => turnPage(currentPage + 1)}>Next</Button>
       </div>}
     </Card>}
   </div>;

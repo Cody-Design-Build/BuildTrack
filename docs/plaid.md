@@ -4,9 +4,19 @@
 
 A bank connection belongs to the company. It stays out of My Connections, team grants and Agent chat. No one can authorize a bank, inspect individual transactions or move money from this card. The importer keeps bank records separate from bills, payments, job costs and the general ledger. No accounting entries are created.
 
+## Code a posted transaction
+
+Apply the [bank coding migration](../supabase/migrations/20270102060000_bank_coding.sql) after the other workspace migrations. No new credentials are needed. If coding fails to load, verify the migration and refresh Banking.
+
+As a workspace owner, open **Banking → Needs coding**. Select a posted transaction description and choose or type an accounting category. Job and cost code are optional and independent. For example, use **Materials** with a job and the framing code, or **Office supplies** without a job. Select **Save coding**. Refresh and search for the category, job or code to verify the saved draft. Check that job costs are unchanged.
+
+The filter includes posted transactions without a category. Clear the filter to edit a categorized item. Blank the category and save to return it to the queue. Pending transactions and bank readers have no editor. Only owners can see drafts. If another owner saves first, refresh and review the newer draft before retrying.
+
+BuildTrack keeps the revision history in Supabase separately from Plaid. Drafts follow the original transaction identifier through sync. Removed entries disappear from the register and replacements with new identifiers require fresh coding. Each draft supports one job and one cost code. Saving never posts expenses or ledger entries.
+
 ## Grant register access
 
-The register is optional and read-only. Without Plaid configuration no register data is available. Before upgrading, review any previously staged banking grants. **Both grants together expose all configured company feeds**, including merchant descriptions, amounts, bank names, account labels and masked endings. There is no per-account or per-job filtering of access.
+Imported bank data is read-only. Owners can save separate coding drafts. Without Plaid configuration no register data is available. Before upgrading, review any previously staged banking grants. **Both grants together expose all configured company feeds**, including merchant descriptions, amounts, bank names, account labels and masked endings. There is no per-account or per-job filtering of access.
 
 1. Apply the permissions migrations through [banking access](../supabase/migrations/20270102010000_banking_access.sql) before deploying the updated Connections service and web build. Set up the provider separately as described below. No new provider credentials are needed for an existing feed.
 2. Owners retain access with workspace enrollment and a confirmed account. For anyone else, first review the company-wide impact of [activating record enforcement](business-roles.md#activate-shared-record-enforcement). Staging alone never opens Banking. Admin status alone grants no access.

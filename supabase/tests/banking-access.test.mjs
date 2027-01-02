@@ -44,5 +44,29 @@ for (const role of [accounts,transactions]) {
 }
 await db.query('update public.company_members set workspace_enabled=false where user_id=$1',[creator]);
 assert.equal(await access(creator),'denied');
+await db.query("insert into plaid_private.feeds(company_id,environment,name) values ($1,'sandbox','Demo')",[company]);
+await db.query("insert into plaid_private.accounts(company_id,environment,name,account_id,active) values ($1,'sandbox','Demo','a',true)",[company]);
+await db.query("insert into plaid_private.transactions values ($1,'sandbox','Demo','tx','a',current_date,false,false,12,'USD','{}')",[company]);
+const key = (await db.query("select encode(sha256(convert_to(jsonb_build_array('Demo','tx')::text,'UTF8')),'hex') k")).rows[0].k;
+const save = (revision,job=null,code=null) => db.query("select save_bank_coding($1,$2,'Materials',$3,$4,$5) rev",[company,key,job,code,revision]);
+await db.query(`insert into public.records(company_id,collection,id,data) values
+  ($1,'jobs','sample-job','{"id":"sample-job"}'), ($1,'costCodes','sample-code','{"id":"sample-code"}')`,[company]);
+await access(creator);
+await db.exec('set role authenticated');
+await assert.rejects(save(0),/owner/i);
+await assert.rejects(db.query('select bank_coding($1)',[company]),/owner/i);
+await db.exec('reset role');
+await access(owner);
+await db.exec('set role authenticated');
+await assert.rejects(save(0,'missing'),/job/i);
+await assert.rejects(save(0,null,'missing'),/cost code/i);
+assert.equal((await save(0,'sample-job','sample-code')).rows[0].rev,1);
+await assert.rejects(save(0),/refresh/i);
+assert.deepEqual((await db.query('select bank_coding($1) data',[company])).rows[0].data[key],{category:'Materials',job:'sample-job',code:'sample-code',revision:1});
+await db.exec('reset role');
+await db.exec("update plaid_private.transactions set pending=true");
+await db.exec('set role authenticated');
+await assert.rejects(save(1),/posted/i);
+await db.exec('reset role');
 await db.close();
 console.log('PASS banking session, paired grants, staging, private tables and revocation');
