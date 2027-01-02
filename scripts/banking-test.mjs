@@ -18,9 +18,16 @@ const bundle = await build({
     createRoot(document.getElementById('root')).render(<MemoryRouter><Banking /></MemoryRouter>);` },
   bundle: true, jsx: 'automatic', write: false, define: { 'import.meta.env.VITE_CONNECTIONS': '"1"' },
   plugins: [{ name: 'sample', setup(b) {
-    b.onResolve({ filter: /\/(cloud|components\/Layout)$/ }, args => ({ path: args.path, namespace: 'sample' }));
+    b.onResolve({ filter: /\/(cloud|store|components\/Layout)$/ }, args => ({ path: args.path, namespace: 'sample' }));
+    b.onLoad({ filter: /\/store$/, namespace: 'sample' }, () => ({ contents: `
+      export const useStore=()=>({db:{jobs:[{id:'job',name:'Sample job'}],costCodes:[{id:'cc',number:'10',name:'Trim'}]}});` }));
     b.onLoad({ filter: /\/cloud$/, namespace: 'sample' }, () => ({ contents: `
-      export const cloud={auth:{getSession:async()=>({data:{session:{access_token:"sample"}}})}};
+      export const cloud={rpc:async(name,p)=>{
+        if(name==='bank_coding')return {data:JSON.parse(localStorage.coding||'{}')};
+        if(name!=='save_bank_coding'||p.job!=='job'||p.code!=='cc'||p.expected!==0) throw Error();
+        localStorage.coding=JSON.stringify({[p.entry_key]:{category:p.label,job:p.job,code:p.code,revision:1}});
+        return {data:1};
+      },auth:{getSession:async()=>({data:{session:{access_token:"sample"}}})}};
       export const currentCompany=()=>"company";` }));
     b.onLoad({ filter: /\/Layout$/, namespace: 'sample' }, () => ({
       resolveDir: process.cwd(), loader: 'tsx', contents: `
@@ -74,6 +81,7 @@ try {
   assert.ok(await next.evaluate(el => !!el.closest('[data-agent-ui]')));
   const statusLink = page.getByText('Bank feed status');
   assert.equal(await statusLink.count(), 0);
+  assert.equal(await page.getByText("Code transaction").count(), 0);
   assert.deepEqual(cursors, [null, 'more']);
   // Keep the viewport wide while the Agent pane takes space from Banking.
   await page.setViewportSize({ width: 1600, height: 900 });
@@ -136,6 +144,16 @@ try {
   access = 'owner';
   await page.reload();
   await statusLink.waitFor();
+  await page.getByLabel('Needs coding').check();
+  await page.getByRole('button', {name:/Purchase 0/}).click();
+  await page.getByLabel('Accounting category').fill('Materials');
+  await page.getByLabel('Job', {exact:true}).selectOption('job');
+  await page.getByLabel('Cost code', {exact:true}).selectOption('cc');
+  await page.getByRole('button',{name:'Save coding'}).click();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('button', {name:/Purchase 0/}).count(),0);
+  await page.reload();
+  await page.getByText('Materials · Sample job · 10 Trim').waitFor();
   revokeNext = true;
   await page.getByRole('button', { name:'Refresh' }).click();
   await page.getByText(/Banking access unavailable/).waitFor();
