@@ -1,3 +1,5 @@
+import { ConnectedEditor } from './ConnectedEditor';
+import { useConnectedData } from '../useConnectedData';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Composition, CompositionFilters, DataWidget, Widget } from '../composition';
@@ -377,9 +379,12 @@ export function CompositionEditor({
   onChange: (next: Composition) => void;
 }) {
   const { rows } = value;
+  const {catalog}=useConnectedData();
   const update = (rows: Widget[][]) => onChange({ ...value, rows });
   return (
     <div className="min-w-0 space-y-3">
+      <ConnectedEditor widgets={value.connected??[]} catalog={catalog}
+        onChange={widgets=>onChange({...value,connected:widgets.length?widgets:undefined,range:widgets.length?value.range:undefined})}/>
       {rows.some((row) => row.some((widget) => widget.kind !== 'text')) && (
         <SharedFilters filters={value.filters ?? {}} change={(filters) => onChange({ ...value, filters })} />
       )}

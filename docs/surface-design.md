@@ -98,3 +98,5 @@ Start with a native screen for a specialized workflow. Promote a repeated displa
 | Hosted procedure discovery | [Catalog](../agent/catalog.ts), [catalog tests](../agent/catalog.test.ts) |
 
 Test the same definition in both layouts, with a restricted viewer and with a missing module. Check that decline, stale revisions and read-only access leave the library unchanged. Verify save, reload, tab isolation and the phone layout using sample data. Follow the [architecture review](architecture.md#review-changes-against-the-direction) before adding actions or shared publication. Composed widgets are currently read-only. Arbitrary generated application code is outside this design.
+
+[Connected views](connected-views.md) use the same composition in both layouts. The data design workflow can propose missing relationships in Markdown for separate review.

@@ -21,6 +21,9 @@ try {
   assert.equal(surfaceEnabled, true);
   assert.ok(design.screens.some(i => i.to === '/tasks'));
   assert.deepEqual(design.sources.tasks.links, ['jobs']);
+  const taskSource = design.connected.find(item => item.source === 'tasks');
+  assert.ok(taskSource.groups.includes('week') && taskSource.measures.includes('completion'));
+  assert.ok(!('rows' in taskSource));
   assert.ok(!design.screens.some(i => i.to === '/banking'));
   assert.equal(page.label, 'Surface · Sidebar editor');
   assert.equal(JSON.parse(page.scope).view.unsaved, false);

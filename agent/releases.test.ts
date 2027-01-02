@@ -59,16 +59,16 @@ test("company release survives reopening and rejects stale writers and installed
     "Draft only",
   );
   fresh.commit(fresh.info().head, actor, "disable", "change-orders");
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data"]);
   fresh.commit(fresh.info().head, actor, "restore", base);
-  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views"]);
+  assert.deepEqual(open().snapshot().skills.map(s => s.id), ["create-new-job", "design-views", "design-data"]);
 
   // Simulate an existing company publication from before design-views shipped.
   // This is the original catalog digest for the fixture above with no approved files.
   git("checkout", "-q", "workspace-" + company);
-  function publishFixture(fingerprint: string) {
+  function publishFixture(fingerprint: string, key = "change-orders") {
     writeFileSync(join(root, "workflows/workspace-release.json"), JSON.stringify({
-      base, fingerprint, changes: [["change-orders", "Keep this procedure"]],
+      base, fingerprint, changes: [[key, "Keep this procedure"]],
     }));
     git("add", "workflows");
     git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "Fixture");
@@ -80,6 +80,15 @@ test("company release survives reopening and rejects stale writers and installed
   assert.equal(upgraded.snapshot().instructions.has("design-views"), true);
   upgraded.commit(upgraded.info().head, actor, "publish", "design-views", "Ask about layout.");
   assert.equal(open().snapshot().instructions.get("design-views"), "Ask about layout.");
+  git("checkout", "-q", "workspace-" + company);
+  // Exact digest captured with the two built-in workflows, before design-data.
+  const prior = "2dc15429d14f7324328fc15ee8ab3dbb22fdda65f8945abc6da86da0a63d061d";
+  publishFixture(prior, "design-views");
+  assert.equal(open().snapshot().instructions.get("design-views"), "Keep this procedure");
+  assert.equal(open().snapshot().instructions.has("design-data"), true);
+  git("checkout", "-q", "workspace-" + company);
+  publishFixture(prior, "design-data");
+  assert.throws(open, /Source changed/);
   git("checkout", "-q", "workspace-" + company);
   publishFixture("changed");
   assert.throws(open, /Source changed/);
