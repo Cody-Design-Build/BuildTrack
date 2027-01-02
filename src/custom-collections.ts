@@ -88,7 +88,7 @@ export async function writeRow(id: string, item: CollectionRow | undefined, valu
 }
 
 export type Choice = { id: string; name: string };
-export async function collectionChoices(collection: Collection, db: Db) {
+export async function collectionChoices(collection: Collection, db: Pick<Db, 'jobs' | 'team'>) {
   const targets = new Map<string, Promise<Choice[]>>();
   let catalogRequest: ReturnType<typeof loadCollections> | undefined;
   return Promise.all(
@@ -134,6 +134,6 @@ export function collectionDisplay(collection: Collection, choices: Choice[][]) {
   };
 }
 
-export async function resolveCollectionLabels(collection: Collection, db: Db) {
+export async function resolveCollectionLabels(collection: Collection, db: Pick<Db, 'jobs' | 'team'>) {
   return collectionDisplay(collection, await collectionChoices(collection, db));
 }

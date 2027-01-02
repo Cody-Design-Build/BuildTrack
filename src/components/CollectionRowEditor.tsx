@@ -13,18 +13,20 @@ import { Input } from './ui/input';
 import { CollectionReview, selectClass } from './CollectionReview';
 
 export function useCollectionLabels(collection?: Collection) {
-  const { db } = useStore();
+  const {
+    db: { jobs, team },
+  } = useStore();
   const [lookup, setLookup] = useState<{ collection: Collection; choices: Choice[][] }>();
   useEffect(() => {
     if (!collection) return;
     let current = true;
-    void collectionChoices(collection, db).then((choices) => {
+    void collectionChoices(collection, { jobs, team }).then((choices) => {
       if (current) setLookup({ collection, choices });
     });
     return () => {
       current = false;
     };
-  }, [collection, db]);
+  }, [collection, jobs, team]);
   return useMemo(() => {
     const choices = lookup && lookup.collection === collection ? lookup.choices : [];
     return {
@@ -49,8 +51,9 @@ export function CollectionRowEditor({
   onSaved: () => void;
   remove?: boolean;
 }) {
+  const jobIndex = collection.definitions.findIndex((f) => f.type === 'job');
   const [values, setValues] = useState(
-    () => item?.values ?? collection.definitions.map((f) => (f.type === 'job' && jobId ? jobId : '')),
+    () => item?.values ?? collection.definitions.map((_, i) => (i === jobIndex && jobId ? jobId : '')),
   );
   const { display, choices } = useCollectionLabels(collection);
   const restricted = (i: number) => item?.restricted?.includes(i);

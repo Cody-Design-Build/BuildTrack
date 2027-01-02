@@ -6,6 +6,7 @@ import { useSessionSnooze } from './useSessionSnooze';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { quickSearch, quickTaskStatus, quickView } from '../agent-view';
 import { AgentTabLabels, AgentTabBody, OpenAgentTab, useAgentTabs } from './AgentTabs';
+import { CollectionProposal, parseCollectionProposal } from './CollectionProposal';
 import { AgentViewSuggestion } from './AgentViewSuggestion';
 import { AgentActivity, ChatFile, activityLabel, readable } from './AgentActivity';
 import { useActiveView } from '../useActiveView';
@@ -60,7 +61,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
   const { enabled: surfaceEnabled } = useSurfaceAccess();
   const view = useActiveView();
   const destinations = useSurfaceDestinations();
-  const {catalog:connected} = useConnectedData();
+  const {catalog:connected,canDesignCollections} = useConnectedData();
   const identity = useContext(Identity)!;
 
   const [panel,setPanel]=useState(false);
@@ -231,7 +232,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
         id: selected, text: draft.trim() || 'Review the attached material and flag any uncertainties.',
         skill:skill||undefined,
         ...(surfaceEnabled || page?.label === 'Agent workspace' ? {
-          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only', connected),
+          design: viewCatalog(destinations, surfaceEnabled, page?.label === 'Agent workspace', permission === 'read-only', connected, canDesignCollections && !current?.external),
         } : {}),
         permission, files: encoded, page, ...(surfaceEnabled ? { surfaceEnabled } : {}),
         ...(surfaceEnabled && view.entry ? { activeView: { id: view.entry.id, page: view.page } } : {}),
@@ -305,7 +306,7 @@ function useWorkspace(account: Account | undefined, active:boolean) {
       setSnapshot(old=>old && {...old,rules:[]});
     } catch { setError('Could not clear permissions. Reconnect and try again.'); }
   }
-  return { conversationSurface, snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
+  return { canDesignCollections, conversationSurface, snoozes, positions, forget, permission, changePermission, reconnecting, tool, snapshot, start, skill, choose, jobs, linkedNames, reportJobs, panel, show, section, openSettings, views, showViews, save, instructions, setInstructions, revision, files, attach, draftLinks, setLinks, context, download, stop, sessions, selected, select, current, draft, edit, busy, sending, send, error, ready: !!snapshot, retry: () => refresh(n => n + 1) };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspace> | null>(null);
@@ -561,12 +562,17 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
   const validPages = w.files.every(({page})=>page===undefined || (Number.isInteger(page) && page>=1 && page<=9999));
   const settingsOpen = view==='Session settings' && (compact || panel);
   const last = w.current?.messages.slice(-1)[0];
+  const allowProposal = w.canDesignCollections && w.permission !== 'read-only' && !w.current?.external;
   // Typing in the composer doesn't change the transcript.
   const messages = useMemo(() => w.current?.messages.map((m,i) => {
+    const proposal = allowProposal && last===m && !w.current?.running && m.role==='assistant' && parseCollectionProposal(m.text);
     const question = m.role === 'assistant' && viewQuestion(m.text);
     return <div data-chat-row key={(w.selected??"")+":"+i} className={m.role === 'user' ? 'max-w-[85%] self-end whitespace-pre-wrap rounded-xl bg-muted p-[var(--pad-card)] break-words' : 'min-w-0'}>{m.skill&&<small className="block">{m.skill}</small>}
           {m.activity && <AgentActivity steps={m.activity} running={!!w.current?.running && last===m}/>}
-          {question ? <ViewQuestion value={question} choose={last===m && !w.current?.running ? answer => {
+          {proposal ? <CollectionProposal proposal={proposal} open={full ? view=>{
+            tabRef.current.openSuggestion(view);
+            latest.current.showViews(true);
+          } : undefined}/> : question ? <ViewQuestion value={question} choose={last===m && !w.current?.running ? answer => {
             const current = latest.current;
             const draft = [current.draft, answer].filter(Boolean).join(' ');
             if (!current.busy && draft.length <= 32000) current.edit(draft);
@@ -577,7 +583,7 @@ export function AgentPage({compact=false, settingsWorkspace=false, expandSetting
             : <AgentReply text={m.text}/> : m.text}
           {m.role==='assistant'&&m.text&&!w.current?.running&&<ResponseActions text={m.text}/>}
           {m.files?.map(file =>
-          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>}), [w.current, w.selected, full, replaceable]);
+          <ChatFile key={file.id} file={file} load={()=>latest.current.context('api/file',{id:w.selected,file:file.id})} download={()=>void latest.current.download(file)}/>)}</div>}), [w.current, w.selected, full, replaceable, allowProposal]);
   const currentStep = last?.activity?.find(step=>step.status==='pending');
   const reviewCard = useRef<HTMLDivElement>(null);
   const reviewing = w.snapshot?.actions?.some(action=>action.conversation===w.selected && !automaticSettings(action));

@@ -34,7 +34,7 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     </AgentProvider></BrowserRouter>);`},
   resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
     // This isolated chat harness has no StoreProvider. Surface integration runs in surface-agent-test.
-    b.onResolve({filter:/\/store$/},({importer}) => importer.endsWith('/connected-sources.ts') || importer.endsWith('/useConnectedData.ts') || importer.endsWith('/useSurfaces.ts') || importer.endsWith('/components/AgentDataView.tsx') || importer.endsWith('/components/CompositionEditor.tsx') || importer.endsWith('/components/CompositionView.tsx') || importer.endsWith('/components/useSidebarNav.ts')
+    b.onResolve({filter:/\/store$/},({importer}) => importer.endsWith('/components/CollectionRowEditor.tsx') || importer.endsWith('/connected-sources.ts') || importer.endsWith('/useConnectedData.ts') || importer.endsWith('/useSurfaces.ts') || importer.endsWith('/components/AgentDataView.tsx') || importer.endsWith('/components/CompositionEditor.tsx') || importer.endsWith('/components/CompositionView.tsx') || importer.endsWith('/components/useSidebarNav.ts')
       ? {path:'store',namespace:'fixture'} : undefined);
     b.onLoad({filter:/^store$/,namespace:'fixture'},()=>({contents:
       'export const useStore = () => ({ db: { team: [], jobs: [], expenses: [], invoices: [], bills: [] } });'}));

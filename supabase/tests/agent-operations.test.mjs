@@ -186,10 +186,13 @@ await denied(call('review_target',{...hidden,operation:'update_row'},company,'',
 await denied(call('update_row',{...hidden,cells:['Lift','','j']}));
 await denied(call('delete_row',hidden));
 await grant('custom.'+linked,'read','disabled');
+const equipmentFields=async()=> (await call('list_collections')).find(c=>c.id===collection).definitions;
+assert.deepEqual((await equipmentFields())[1],{name:'Supplier',type:'collection'});
 await denied(call('create_row',{collection,cells:['Truck',supplier,'j']}));
 await denied(call('list_rows',{collection},company,'',false));
 assert.deepEqual(await call('list_rows',{collection}),[]);
 await q("update permissions.grants set agent='review' where role_id=$1 and resource=$2",[role,'custom.'+linked]);
+assert.equal((await equipmentFields())[1].target,linked);
 assert.deepEqual((await call('list_rows',{collection}))[0].cells,['Lift',supplier,'j']);
 await call('update_row',{...hidden,cells:['Rented',supplier,'j']});
 await call('delete_row',{...hidden,revision:2});

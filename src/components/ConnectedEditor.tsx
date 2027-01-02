@@ -269,9 +269,11 @@ export function ConnectedEditor({
                 )
               )}
             </div>
-            {catalog[current]?.actions && (
+            {!!catalog[current]?.actions?.length && (
               <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t pt-2">
-                <legend className="text-xs font-medium text-muted-foreground">Task actions</legend>
+                <legend className="text-xs font-medium text-muted-foreground">
+                  {widget.source === 'custom' ? 'Record actions' : 'Task actions'}
+                </legend>
                 {catalog[current].actions?.map((action) => {
                   const actions = widget.actions ?? [];
                   return (
@@ -283,7 +285,11 @@ export function ConnectedEditor({
                           update({ actions: next.length ? next : undefined });
                         }}
                       />
-                      {actionLabels[action]}
+                      {widget.source === 'custom'
+                        ? action === 'create'
+                          ? 'Create record'
+                          : 'Edit record'
+                        : actionLabels[action]}
                     </label>
                   );
                 })}

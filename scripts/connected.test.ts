@@ -86,3 +86,22 @@ for (const patch of [
   { taskId: 'a' },
 ])
   assert.equal(checkedConnectedWidget.safeParse({ ...actionable, ...patch }).success, false);
+
+const equipment = {
+  title: 'Equipment',
+  source: 'custom',
+  collection: '76f2e564-8b4d-40e8-866b-bbf9a4f90994',
+  kind: 'table',
+  measure: 'count',
+  actions: ['create', 'edit'],
+};
+assert.deepEqual(checkedConnectedWidget.parse(equipment), equipment);
+assert.ok(checkedConnectedWidget.safeParse({ ...equipment, kind: 'bar', groupBy: 'job' }).success);
+for (const patch of [
+  { actions: ['complete'] },
+  { actions: ['agent'] },
+  { actions: ['assign'] },
+  { kind: 'bar', groupBy: 'vendor' },
+  { values: ['private'] },
+])
+  assert.equal(checkedConnectedWidget.safeParse({ ...equipment, ...patch }).success, false);

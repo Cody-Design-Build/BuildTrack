@@ -246,6 +246,19 @@ declare
   specs jsonb;
   existing text[];
 begin
+  if tool='list_collections' then
+    -- Enrich only the catalog already approved by the existing operation.
+    -- Do not disclose the id of a target absent from that delegated catalog.
+    specs:=permissions.base_agent_operations(company,tool,args,reviewed);
+    return (select coalesce(jsonb_agg(entry || jsonb_build_object('definitions',
+      (select jsonb_agg(case when f->>'type'='collection' and not exists(
+          select from jsonb_array_elements(specs) t where t->>'id'=f->>'target')
+        then f-'target' else f end order by i)
+        from jsonb_array_elements(permissions.collection_fields(c)) with ordinality a(f,i))
+      ) order by c.name),'[]')
+      from jsonb_array_elements(specs) entry join permissions.collections c
+        on c.company_id=company and c.id::text=entry->>'id');
+  end if;
   if tool='list_rows' or op in ('create_row','update_row','delete_row') then
     target:=(args->>'collection')::uuid;
     if target is null or jsonb_typeof(args) is distinct from 'object'

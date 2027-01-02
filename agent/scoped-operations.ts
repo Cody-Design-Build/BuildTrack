@@ -11,9 +11,9 @@ const catalog = {
   approve_budget: "id, revision, signedBy, date YYYY-MM-DD, amount and contractTotal in dollars. Only record an existing signature",
   issue_invoice: "id, revision, amount in dollars. Locks the invoice as Sent. No email is delivered",
   record_payment: "collection (bills or invoices), id, revision, balance, amount in dollars, date YYYY-MM-DD, method, reference. Record existing payment only",
-  list_collections: "No arguments. Lists authorized custom collection IDs and field order",
+  list_collections: "No arguments. Lists authorized custom collection IDs, ordered field definitions, choices and accessible link targets",
   list_rows: "collection UUID, optional search and after. Up to 10 rows",
-  create_row: "collection UUID, cells (text array in field order)",
+  create_row: "collection UUID, cells (strings in field order, ISO dates and verified IDs for links)",
   update_row: "collection UUID, id, revision (integer), cells (all fields in order)",
   delete_row: "collection UUID, id, revision (integer). Permanent",
 };
