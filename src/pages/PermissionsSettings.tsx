@@ -157,7 +157,7 @@ export function PermissionsSettings() {
     {state && <>
       <div className="rounded-md border bg-muted p-3 text-sm">
         <strong>{state.enabled ? 'Record enforcement is on.' : 'Staging only. Existing access is unchanged.'}</strong>{' '}
-        Owners retain full access. Restricted members need jobs.financials grants for job totals and projected costs. The accounts.sensitive / read grant reveals tax IDs and bank routing and account numbers on visible contact accounts. For enrolled members, grant workspace.chat / use for hosted chat and workspace.connections / use for personal connections. Provider tools require Automatic on the connections grant and separate provider authorization. Billing edits are staged only. Banking requires workspace enrollment and both banking read grants. Readers see all configured accounts and transactions. Grants never connect a provider.
+        Owners retain full access. Restricted members need jobs.financials grants for job totals and projected costs. The accounts.sensitive / read grant reveals tax IDs and bank routing and account numbers on visible contact accounts. For enrolled members, grant workspace.chat / use for hosted chat and workspace.connections / use for personal connections. Provider tools require Automatic on the connections grant and separate provider authorization. Enabling Agent access to financial actions can allow reviewed changes to live records. Banking requires workspace enrollment and both banking read grants. Readers see all configured accounts and transactions. Grants never connect a provider.
       </div>
       {proposal ? <SettingsCard title="Review permission change">
         <Review state={state} proposal={proposal} />

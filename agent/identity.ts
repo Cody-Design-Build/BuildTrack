@@ -179,9 +179,11 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     async scopedRecords(id: string, kind: string, args: Record<string, unknown>, reviewed: boolean) {
       const session = await this.credential(id);
       if (!session.restricted) throw Error("Restricted session required");
-      const result = await api(session.token, "/rest/v1/rpc/agent_records", "POST", {
-        company: config.company, kind, args, reviewed,
-      });
+      const basic = kind === "jobs" || kind === "tasks";
+      const result = await api(session.token,
+        basic ? "/rest/v1/rpc/agent_records" : "/rest/v1/rpc/agent_operations", "POST", {
+          company: config.company, ...(basic ? { kind } : { tool: kind }), args, reviewed,
+        });
       if (!result) throw Error("Access unavailable");
       return result;
     },
