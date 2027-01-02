@@ -140,6 +140,19 @@ Search also covers contact and team summaries, cost codes, expenses, procurement
 
 To verify, use a disposable company with two jobs, one assigned role and sample documents. Confirm the other job stays hidden, decline a draft edit, then approve it and confirm only the selected field changed. Remove an assignment while a review is open and check that saving fails. Confirm an unconfigured installation cannot return bank rows. Linux checks use disposable PostgreSQL and Chromium. Verify proxy routing and service versions separately on a VPS or Mac mini.
 
+### Creating and editing built-in records
+
+Apply the [details migration](../supabase/migrations/20270103030000_agent_details.sql) after the operations migration and update the hosted Agent. The same endpoint and enrollment rules apply. No provider setup is required. Review existing Agent-enabled **jobs/create** and **tasks/create** grants before upgrading. They now allow reviewed creation in chat. New actions start unassigned.
+
+In **Settings → Permissions**, grant read and the action below with Agent access enabled. For example, give a scheduler **scheduleEntries/read_assigned**, **scheduleEntries/edit_details_assigned** and **jobs/read_assigned** for a sample job. Ask the Agent to rename a scheduled entry. Check the old name, decline once, then approve a fresh request and verify the result. Remove the job assignment to revoke that scope. Check combined grants in case another role grants broader access.
+
+- **create_record** uses **create** for a Lead job or a shared, unassigned task. **add_record** creates a person, an Other account, a cost code with a number, a Planned project, a dated schedule entry or a job note. Tasks, projects, entries and notes require a readable job. Creating a new job requires company-wide job read. New jobs do not automatically join anyone's selected jobs. Check for an existing record before retrying an interrupted creation.
+- **edit_record** requires **edit_details** and the current revision from **list_records**. It changes one text field per review. The assigned variant is available for schedule entries, expenses, single-job notes and budget lines. A budget line name also needs **budgets/edit_draft** and a draft parent. It resets contract review.
+- Editable fields include account names, trade and phone, person names and phone, team and membership titles, participant roles, project and schedule names, cost code names, expense descriptions, job note and About text, selection and order titles and notes, invited or received bid notes, draft bid package titles, draft package names and library file aliases. Relationship edits require both endpoints and cannot change them.
+- The Agent cannot delete built-in records, rewrite activity, alter document bundles or package parts, or use these grants to change identities, financial amounts, file contents or provider settings. Keep using dedicated actions for jobs, tasks and financial transitions. The hosted supervisor enforces review. An authenticated direct RPC caller can supply the review flag but is still subject to database permissions and field checks.
+
+New records use the current collection grants and job scope on each request. New custom collections have independent permissions. A new built-in collection starts without an Agent write path. Contributors must classify it and implement and test any intended actions before granting them.
+
 ## How a decision works
 
 Owner, Admin and Member continue to govern company membership. Even owners start without business grants. Each company defines its own roles. An employee can hold both Project Manager and Financial Editor. One might grant jobs/read and the other invoices/edit_draft. The employee gets both. Individual exceptions are deferred.

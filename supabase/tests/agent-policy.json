@@ -1,0 +1,6 @@
+{
+  "editDetails": ["accounts","people","team","costCodes","expenses","projects","scheduleEntries","notes","abouts","bids","bidPackages","selections","orders","packages","libraryFiles","memberships","jobLinks","projectLinks","budgetLines"],
+  "specialized": ["jobs","tasks","budgets","bills","invoices","payments"],
+  "protected": ["activity","links","packageParts","documentBundles","bundleFiles","preferences","backupCheckpoints"],
+  "otherResources": ["jobs.financials","accounts.sensitive","crew.hours","crew.rates","files","history","surface.views","banking.accounts","banking.transactions","workspace.chat","workspace.connections"]
+}

@@ -1,6 +1,8 @@
 // The supervisor chooses a fixed operation. No worker-supplied RPC, caller,
 // approval flag, credentials, URL or arbitrary patch is forwarded.
 const catalog = {
+  create_record: "collection, value (name, first name or note body). jobs (Lead), accounts (Other), people (optional lastName), costCodes (number required), or supply jobId for tasks, projects, notes, scheduleEntries (also start and end YYYY-MM-DD)",
+  edit_record: "collection, id, revision from list_records, field, value (text). name for accounts, projects, scheduleEntries, costCodes, draft packages or draft budgetLines; accounts trade/phone; people firstName/lastName/phone; team/memberships title; jobLinks/projectLinks role; notes/abouts body; expenses description; bids notes; draft bidPackages title; orders/selections title/notes; libraryFiles alias",
   list_records: "collection; optional id, search, after, jobId. Up to 25 rows. Collections: jobs.financials, budgets, budgetLines, bills, invoices, payments, expenses, costCodes, accounts, people, team, jobLinks, projectLinks, memberships, notes, abouts, activity, scheduleEntries, projects, bids, bidPackages, selections, orders, packages, packageParts, libraryFiles, documentBundles, bundleFiles",
   preview_financial: "collection (budgets, bills or invoices), id, revision. Calculate approval, issue or open balance before a change",
   bank_register: "optional cursor from previous page. Read-only configured register, no coding or transfers",
@@ -21,6 +23,8 @@ export const operations = Object.entries(catalog).map(([name,params]) => ({
 
 export function operationArgs(tool:string, args:Record<string,unknown>) {
   const fields: Record<string,string> = {
+    create_record:"collection value jobId? lastName? start? end? number?",
+    edit_record:"collection id revision field value",
     preview_financial:"collection id revision", list_records:"collection id? search? after? jobId?", bank_register:"cursor?",
     edit_draft:"collection id revision field value", set_projected_cost:"id revision value",
     approve_budget:"id revision signedBy date amount contractTotal", issue_invoice:"id revision amount",

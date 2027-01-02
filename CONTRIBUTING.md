@@ -10,6 +10,8 @@ The web app and Agent have separate dependency locks. CI builds and tests the so
 
 Apply both checks to every PR, including work by coding agents.
 
+For every new core or plugin list, classify its Agent write policy in [agent-policy.json](supabase/tests/agent-policy.json). Run `node scripts/agent-test.mjs scripts/base.test.ts` to compare it with the live list registry. The database suite compares that classification with registered resources. Start protected. Add a narrow action, field allowlist, reviewed tool and denial tests before enabling writes. Never use generic create or update grants without checking raw record policies. See [built-in writes](docs/business-roles.md#creating-and-editing-built-in-records).
+
 Run `npm run test:db` for the [permission rollout rehearsal](docs/business-roles.md#review-before-activation). Extend it when changing activation or recovery. Keep the first JSON example in the connector README usable without providers. CI tests that example and runs connector tests on migration changes.
 
 1. **Access.** Follow [business roles](docs/business-roles.md). Register each new resource and operation in a migration. Require the caller's company and action at the trusted data boundary for new protected paths. Cover direct database access, Agent, views, exports and workers as applicable. Preserve stricter domain rules. Test an allowed role, a denied member, another company and revocation. For existing paths awaiting enforcement, describe the gap. Never infer access from navigation or a job title.
