@@ -510,7 +510,7 @@ function TaskControls({ workspace, view }: { workspace: Workspace; view: TaskVie
   );
 }
 
-function AddToSurface({ view }: { view: AgentView | ComposedView }) {
+export function AddToSurface({ view }: { view: AgentView | ComposedView }) {
   const { items, save } = useSurfaces();
   const [message, setMessage] = useState('');
   if (!items) return null;

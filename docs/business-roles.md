@@ -99,6 +99,8 @@ console.log(data)
 
 Expect denial on a fresh installation. If the function is missing, check migration order. If denied unexpectedly, verify the session, membership, exact action and role assignments. Keep denial on errors. To reverse a staged rollout, remove the new assignments in the affected company and verify decisions again. Preserve the audit and existing company policies.
 
+[Custom collections](custom-collections.md) register their own company-specific actions automatically. Read is required for every write. Sharing a view does not grant read access.
+
 ## Adding a capability
 
 Use a forward migration to insert stable resource/action pairs into `permissions.actions`. For example, a new equipment collection needs read and separate actions for editing and retirement. Avoid generic writes that also authorize issuing, sending or paying. Registration creates no grant. The initial catalog covers collection reads and selected business actions. Extend it before adding operations.

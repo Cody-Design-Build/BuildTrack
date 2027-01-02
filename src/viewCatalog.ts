@@ -9,7 +9,7 @@ const sources = {
   tasks: { fields: ['name', 'status', 'job', 'due', 'assignee'], links: ['jobs'] },
   contacts: { fields: ['name', 'type', 'job'], links: ['jobs'] },
   procurement: { fields: ['title', 'orderStatus', 'job', 'area', 'product'], links: ['jobs'] },
-} satisfies Record<AgentView['source'], { fields: string[]; links: string[] }>;
+} satisfies Record<Exclude<AgentView['source'], 'custom'>, { fields: string[]; links: string[] }>;
 
 export function viewCatalog(
   items: readonly Pick<PluginNavItem, 'to' | 'label'>[],

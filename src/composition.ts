@@ -53,7 +53,7 @@ export type ComposedView = z.infer<typeof composedViewSchema>;
 
 // A list becomes one widget. Keep list-specific constraints off any columns added later.
 export function composeList(view: AgentView): ComposedView | undefined {
-  if (view.source === 'procurement') return;
+  if (view.source === 'procurement' || view.source === 'custom') return;
   const { title, source, search, status, groupBy } = view;
   const filters = view.source === 'tasks' ? { jobId: view.jobId, assignee: view.assignedTo } : undefined;
   return {

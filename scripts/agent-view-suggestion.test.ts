@@ -89,3 +89,11 @@ assert.equal(parseAgentSuggestion(suggestion(personal.view))?.view.title, 'Assig
 const composed = {title:'Snapshot', composition:{rows:[[{source:'contacts', title:'People', kind:'list'}]]}};
 assert.deepEqual(parseAgentSuggestion(suggestion(composed))?.view, composed);
 assert.equal(parseAgentSuggestion(suggestion({...composed, records:['untrusted']})), undefined);
+
+const custom = {source:'custom', title:'Inventory', collection:crypto.randomUUID()} as const;
+assert.deepEqual(parseAgentSuggestion(suggestion(custom))?.view, custom);
+assert.equal(quickView(custom, 'group by status'), undefined);
+assert.equal(quickView(custom, '/filter private'), undefined);
+assert.equal(agentViewRows({...input,view:custom}), undefined);
+for (const extra of [{collection:'jobs'}, {rows:['hidden']}, {search:'confidential'}, {groupBy:'status'}])
+  assert.equal(parseAgentSuggestion(suggestion({...custom,...extra})), undefined);

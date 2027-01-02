@@ -9,6 +9,12 @@ const page = { id: 'first', title: 'First', blocks: [] };
 const value: Surface = { name: 'Personal', pages: [page] };
 const parse = (input: unknown) => parseSurface(JSON.stringify(input));
 assert.deepEqual(parse(value), value);
+const reference = {title:'Inventory',source:'custom',collection:crypto.randomUUID()};
+const customPage = {...page,view:reference};
+assert.deepEqual(parse({...value,pages:[customPage]}).pages[0].view,reference);
+for (const extra of [{rows:['hidden']},{collection:'unknown'},{search:'private'}])
+  assert.throws(() => parse({...value,pages:[{...customPage,view:{...reference,...extra}}]}));
+
 const mixed = parse({ name: 'Surface 2', pages: [
   page, { ...page, id: 'work', title: 'My jobs', to: '/jobs' }, { ...page, id: 'library', to: '/files' },
 ] });

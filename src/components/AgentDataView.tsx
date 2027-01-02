@@ -4,16 +4,21 @@ import { meOf, todayYmd } from '../model';
 import { taskRefs, usePlugins } from '../plugins/registry';
 import { useStore } from '../store';
 import { Button } from './ui/button';
+import { CustomCollectionView } from './CustomCollectionView';
 
-export function AgentDataView({
+type ViewProps = { action?: React.ReactNode; controls?: React.ReactNode };
+
+export function AgentDataView({ view, ...props }: ViewProps & { view: AgentView }) {
+  return view.source === 'custom'
+    ? <CustomCollectionView key={view.collection} view={view} action={props.action} />
+    : <RecordView view={view} {...props} />;
+}
+
+function RecordView({
   view,
   action,
   controls,
-}: {
-  view: AgentView;
-  controls?: React.ReactNode;
-  action?: React.ReactNode;
-}) {
+}: ViewProps & { view: Exclude<AgentView, { source: 'custom' }> }) {
   const { db } = useStore();
   const plugins = usePlugins();
   const [today, setToday] = useState(todayYmd);

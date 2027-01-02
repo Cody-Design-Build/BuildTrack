@@ -7,8 +7,8 @@ import { Input } from '@/components/ui/input';
 import { SettingsCard } from './SettingsCard';
 
 const modes = ['disabled', 'review', 'automatic'] as const;
-const action = z.object({ resource: z.string(), action: z.string() });
-const grant = action.extend({ agent: z.enum(modes) });
+const action = z.object({ resource: z.string(), action: z.string(), label: z.string().optional() });
+const grant = action.omit({ label: true }).extend({ agent: z.enum(modes) });
 const role = z.object({ jobIds: z.array(z.string()), id: z.string(), name: z.string(), grants: z.array(grant), members: z.array(z.string()) });
 const change = z.discriminatedUnion('op', [
   role.extend({ jobIds: role.shape.jobIds.optional(), op: z.literal('save'), id: z.string().nullable() }),
@@ -30,6 +30,7 @@ type Draft = Extract<Change, { op:'save' }> & { jobIds: string[] };
 type Grant = z.infer<typeof grant>;
 type Action = z.infer<typeof action>;
 const key = (item: Action) => item.resource + ' / ' + item.action;
+const display = (item: Action) => item.label ? 'Collection · ' + item.label + ' / ' + item.action : key(item);
 const blank: Draft = { op:'save', id:null, name:'', grants:[], members:[], jobIds:[] };
 const email = (state: State, id: string) => state.members.find(m => m.id === id)?.email ?? id;
 
@@ -66,7 +67,7 @@ function Preview({ state }: { state: State }) {
         const broader = assigned(a) && roles.some(r => r.grants.some(g =>
           g.resource === a.resource && g.action + '_assigned' === a.action));
         return <div key={key(a)}>
-          <p>{key(a)} · Agent {mode} · {sources.map(s => s.name).join(', ')}</p>
+          <p>{display(a)} · Agent {mode} · {sources.map(s => s.name).join(', ')}</p>
           {assigned(a) && <p className="text-muted-foreground">{broader
             ? 'A broader grant covers all jobs for this action.'
             : 'Selected jobs · ' + jobList(state, [...new Set(sources.flatMap(source => source.jobIds))])}</p>}
@@ -98,7 +99,7 @@ function Review({ state, proposal }: { state: State; proposal: State['proposals'
       };
       const from = label(before.grants), to = label(after.grants);
       if (from === to && from === 'No grant') return null;
-      return <p key={key(a)}>{key(a)} · {from === to ? to + ' (unchanged)' : from + ' → ' + to}</p>;
+      return <p key={key(a)}>{display(a)} · {from === to ? to + ' (unchanged)' : from + ' → ' + to}</p>;
     })}
   </div>;
 }
@@ -209,10 +210,10 @@ export function PermissionsSettings() {
           </div>
           <div><h3 className="mb-2 font-medium">Actions · {draft.grants.length} granted</h3>
             <Input aria-label="Filter actions" placeholder="Filter actions" value={filter} onChange={e => setFilter(e.target.value)} />
-            {state.actions.filter(a => key(a).toLowerCase().includes(filter.trim().toLowerCase())).map(a =>
+            {state.actions.filter(a => display(a).toLowerCase().includes(filter.trim().toLowerCase())).map(a =>
               <label key={key(a)} className="flex flex-wrap items-center justify-between gap-2 border-b py-2">
-                {key(a)}
-                <select aria-label={key(a)} className="max-w-full" value={draft.grants.find(g => key(g) === key(a))?.agent ?? ''} onChange={e => update(a,e.target.value)}>
+                {display(a)}
+                <select aria-label={display(a)} className="max-w-full" value={draft.grants.find(g => key(g) === key(a))?.agent ?? ''} onChange={e => update(a,e.target.value)}>
                   <option value="">No grant</option>
                   {modes.map(mode => <option key={mode} value={mode}>Allow · Agent {mode}</option>)}
                 </select>
