@@ -434,7 +434,7 @@ const claude = [{ client_id: CLAUDE, name: 'Claude', uri: 'https://claude.ai' }]
 ok(isDeepStrictEqual(await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]), claude), "history_clients names the clients in the company's history, and only those");
 ok((await as(...OWN, `select * from public.history_clients($1)`, [cdb.id])).length === 0, 'history_clients returns nothing to a member of another company');
 await db.exec(`create role history_reader nologin bypassrls; grant usage on schema auth, public to history_reader; grant select on public.record_history to history_reader;
-  grant execute on function public.is_company_member(uuid) to history_reader; grant select on auth.oauth_clients to history_reader;
+  grant execute on function public.record_access_mode(uuid) to history_reader; grant select on auth.oauth_clients to history_reader;
   alter function public.history_clients(uuid) owner to history_reader;`);
 const allowed = await as(...MEM, `select * from public.history_clients($1)`, [cdb.id]);
 await db.exec(`revoke select on auth.oauth_clients from history_reader`);

@@ -22,7 +22,7 @@ import { useHistorySource, useStore } from '../store';
 import { readBackup } from '../seed';
 import type { BackupCheckpoint, Db } from '../data';
 import { installedPlugins } from '../plugins/registry';
-import { cloud, signedInAccount } from '../cloud';
+import { cloud, hasPartialRecords, signedInAccount } from '../cloud';
 import { fileSize, getFile, MISSING_FILE, putFile } from '../files';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { meOf, uid } from '../model';
@@ -136,6 +136,13 @@ function confirmRestoreMessage(label: string, currentDb: Db, targetDb: Db): stri
 }
 
 export function DataSettings() {
+  if (hasPartialRecords()) {
+    return <SettingsCard title="Backups"><p className="text-sm">Backups and recovery require access to the full workspace.</p></SettingsCard>;
+  }
+  return <WorkspaceDataSettings />;
+}
+
+function WorkspaceDataSettings() {
   const { db, update, reset } = useStore();
   const historySource = useHistorySource();
   const isAdmin = useIsAdmin();

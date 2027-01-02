@@ -1,8 +1,40 @@
 # Business roles
 
-**Phase 2 is a database foundation.** The new lookup reports staged grants. Existing record policies still allow broad access within a company. Do not onboard a restricted employee on the strength of a lookup result. Settings editing, Agent administration and migration of existing readers and writers are pending.
+**Record enforcement is opt-in per company.** Without activation, company members retain existing broad record access. A business grant lookup alone cannot prove enforcement. Settings role editing and Agent administration are pending.
 
 Apply [the migration](../supabase/migrations/20270101220000_business_roles.sql) through the normal [self-hosting process](self-hosting.md). It installs a private catalog, roles, assignments, grants and audit log. It creates no business roles, assigns nobody and starts no services. There is no provider setup required. Leave the permissions schema outside the exposed API schemas. Only trusted database operators should stage changes until reviewed administration is available.
+
+## Activate shared record enforcement
+
+Apply the [enforcement migration](../supabase/migrations/20270101230000_record_enforcement.sql) **before** updating the web app, MCP and document servers. They require the new access lookup and stop loading if it is unavailable. Deploy all clients before activation. Test on a disposable company with an owner and two sample members first. Keep a verified owner session available for recovery.
+
+1. Review company membership and existing owner accounts. Owners keep their existing full workspace access, including recovery, independently of business grants. Admins and members are restricted equally for shared records. Administrative membership powers remain separate.
+2. Stage roles, assignments and grants with trusted operator SQL. The example below uses psql variables. Replace both placeholders with existing UUIDs for the same test company. Run once. Add another role by repeating the role and assignment steps with a different name.
+3. Before committing the activation, stop background work, close old clients and check for other non-owners. Everyone without a grant loses general record access. This example intentionally leaves the second member unassigned.
+
+```sql
+\set company 'COMPANY_UUID'
+\set member 'MEMBER_UUID'
+begin;
+insert into permissions.roles(company_id,name)
+values (:'company','Job reader') returning id as role_id \gset
+insert into permissions.grants(company_id,role_id,resource,action)
+values (:'company',:'role_id','jobs','read');
+insert into permissions.assignments(company_id,role_id,user_id)
+values (:'company',:'role_id',:'member');
+insert into permissions.enforcement(company_id) values (:'company');
+commit;
+```
+
+4. Sign in again in separate browser profiles. Check a sample job appears for the reader, a bill does not, and neither appears for the unassigned member. Verify Settings → Data blocks backups. Confirm the owner still sees both records. Revoke the reader assignment and repeat. The database rechecks every request. Already loaded tabs, offline copies and previously issued links require separate handling. Reload after any access change, clear shared-device caches and review public links.
+5. To fix a missing grant, correct the role or assignment and reload. To restore the previous **broad company access**, a trusted operator can delete only that company's row from `permissions.enforcement`. Do this only after removing members who must stay restricted. Keep the migration and audit log. Removing assignments alone leaves enforcement on.
+
+## What restricted members can do
+
+- A read grant covers a whole collection, including embedded amounts, addresses and free text. Do not grant Jobs to someone who must not see projected costs. Assigned-job scope and field masking are pending. Plugin choices remain readable for navigation. Hidden lists appear empty. Private tasks, preferences, backup checkpoints, informal links and schema metadata stay hidden. Participant links require the logical relationship and both endpoint collection grants.
+- Jobs and shared tasks accept create and update grants alongside read. Updates cover the entire record. Deletes and other generic writes are blocked. A draft or payment grant never authorizes a raw financial rewrite. History requires both history/read and the underlying read grant. It can contain free-form change descriptions. Relationship history is withheld. Undo must pass the same write rules.
+- A restricted save uses one transaction with at most 500 changes. Some editors can still offer unavailable actions. If a save is refused, reload to discard unsaved edits before continuing. Restricted snapshots skip sample initialization, upgrades and automatic file cleanup.
+- Whole-company operations are unavailable, including backup, restore, file storage, share management, full document loading and direct or delegated MCP. The hosted workspace gate also closes for restricted users, including personal connections, even with an automatic Agent grant. Do not activate where those services are required. Existing public links, separate Crew operations, private gateways and operator-run imports retain their own authority. No provider is installed or enabled by activation.
 
 ## How a decision works
 

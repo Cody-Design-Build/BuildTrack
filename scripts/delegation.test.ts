@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { handleAgentRequest } from '../src/agent/http';
+import { browserSnapshot } from '../src/record-access';
+import { diffRecords, RecordAccessDenied, writePartialChanges } from '../src/records';
+import { ALL_LISTS } from '../src/seed';
 import { FakeSupabase } from './fake-supabase';
 
 const sb = new FakeSupabase();
@@ -55,6 +58,29 @@ try {
   assert.ok(names.includes('company_overview') && !names.includes('delegate_task'));
   await direct.close();
   assert.equal((await handleAgentRequest(new Request(endpoint), env, signIn)).status, 401);
+  sb.restricted = true;
+  const before = sb.calls.select;
+  for (const mode of ['direct', 'agent']) {
+    const request = new Request(endpoint, { headers: { authorization: 'Bearer sample', 'x-buildtrack-mode': mode } });
+    assert.equal((await handleAgentRequest(request, env, signIn)).status, 403);
+  }
+  assert.equal(sb.calls.select, before + 2, 'each request only selects the caller’s companies');
+  const sorts = new Map<string, number>();
+  const empty = await browserSnapshot(sb.client, 'company', sorts);
+  assert.equal(empty.kind, 'partial');
+  for (const list of ALL_LISTS) assert.deepEqual(Reflect.get(empty.db, list), []);
+  sb.rows.set('job', { company_id: 'company', collection: 'jobs', id: 'one', data: { id: 'one', name: 'Job' }, sort: 0, origin: null });
+  const partial = await browserSnapshot(sb.client, 'company', sorts);
+  assert.equal(partial.kind, 'partial');
+  const next = { ...partial.db, jobs: [{ ...partial.db.jobs[0], name: 'Renamed' }] };
+  const changes = diffRecords({ ...partial.db }, next, sorts, 'browser');
+  assert.deepEqual(changes.deletes, []);
+  assert.deepEqual(changes.upserts.map(r => r.collection), ['jobs']);
+  await assert.rejects(writePartialChanges(sb.client, 'company', {
+    upserts: Array.from({ length: 501 }, () => changes.upserts[0]), deletes: [],
+  }, { id: 'batch', description: 'Restricted save' }), RecordAccessDenied);
+  sb.restricted = null;
+  await assert.rejects(browserSnapshot(sb.client, 'company', sorts), /verify record access/);
   console.log('Delegation and direct MCP routing passed');
 } finally {
   globalThis.fetch = original;

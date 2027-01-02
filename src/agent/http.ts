@@ -16,7 +16,8 @@ import { diffRecords, META, writeChanges, type AnyDb } from '../records';
 import { describeChange } from '../core/history/describe';
 import { readHistory } from '../core/history/query';
 import { buildServer, toolCall, type ClientSays } from './server';
-import { json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from './signin';
+import { restrictedRecords } from '../record-access';
+import { RestrictedRecords, json, loadCompany, signInRequest, supabaseSignIn, type AgentEnv, type SignIn } from './signin';
 import type { AgentContext, PdfReply } from './sdk';
 
 export type { AgentEnv, SignIn } from './signin';
@@ -218,6 +219,11 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
   const mode = request.headers.get('x-buildtrack-mode');
   if (mode && mode !== 'direct' && mode !== 'agent') return json(400, { error: 'invalid_mode' });
   if (mode === 'agent' || (env.workspaceUrl && mode !== 'direct')) {
+    try {
+      if (await restrictedRecords(sb, company.id)) return json(403, { error: 'insufficient_scope' });
+    } catch {
+      return json(503, { error: 'record_access_unavailable' });
+    }
     const origin = workspaceOrigin(env.workspaceUrl);
     if (!origin) return json(503, { error: 'workspace_not_configured' });
     const label = clientSays(request.headers).label;
@@ -229,6 +235,7 @@ export async function handleAgentRequest(request: Request, env: AgentEnv, signIn
   try {
     ctx = await agentContext(sb, company, user, env.appUrl ? pdfFrom(env.appUrl, token, company.id) : undefined);
   } catch (e) {
+    if (e instanceof RestrictedRecords) return json(403, { error: 'insufficient_scope', error_description: e.message });
     return json(500, { error: 'server_error', error_description: e instanceof Error ? e.message : String(e) });
   }
 

@@ -1,3 +1,4 @@
+import { browserSnapshot } from './record-access';
 import { domainKey, domainRow, storageChanges } from './link-storage';
 // Shared data in Supabase.
 //
@@ -15,7 +16,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
 import type { Db } from './data';
 import { setSignedInAccount } from './session';
-import { AdminOnlyRefused, DatabaseNeedsUpdate, diffRecords, loadRecords, missingJobRows, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
+import { AdminOnlyRefused, DatabaseNeedsUpdate, RecordAccessDenied, writePartialChanges, diffRecords, loadRecords, missingJobRows, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
 import { companyProvider } from './companyLogin';
 import { describeChange } from './core/history/describe';
 
@@ -160,10 +161,15 @@ export async function isTeamMember(): Promise<boolean> {
   return data === true;
 }
 
-/** Every record in the database as a Db, or null when the database is still empty. */
-export async function loadDb(): Promise<Db | null> {
-  const out = await loadRecords(cloud!, mine(), sortOf);
-  return Object.keys(out).length ? (out as unknown as Db) : null;
+let partialCompany: string | undefined;
+export const hasPartialRecords = () => !!companyId && partialCompany === companyId;
+
+export async function loadDb() {
+  const company = mine();
+  const snapshot = await browserSnapshot(cloud!, company, sortOf);
+  if (company !== companyId) throw new Error('Company changed while loading records.');
+  partialCompany = snapshot.kind === 'partial' ? company : undefined;
+  return snapshot;
 }
 
 const diff = (prev: AnyDb, next: AnyDb) => diffRecords(prev, next, sortOf, ORIGIN);
@@ -177,7 +183,8 @@ async function write(prev: AnyDb, next: AnyDb, changes: Changes, description = d
   // go last, on their own: if refused (someone who isn't an admin), everything else still saves.
   // The app doesn't offer these changes to non-admins anyway.
   try {
-    await writeChanges(cloud!, mine(), storageChanges(changes,next), { id: crypto.randomUUID(), description });
+    const save = hasPartialRecords() ? writePartialChanges : writeChanges;
+    await save(cloud!, mine(), storageChanges(changes,next), { id: crypto.randomUUID(), description });
   } catch (e) {
     if (e instanceof AdminOnlyRefused) console.warn(e.message);
     else throw e;
@@ -274,7 +281,7 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
       // try again with the next save: a new change, described from the data as it is then
       synced.current = before;
       setStatus(e instanceof DatabaseNeedsUpdate ? 'outdated' : 'error', e instanceof Error ? e.message : String(e));
-      timer.current = window.setTimeout(() => flushRef.current(), 5000);
+      if (!(e instanceof RecordAccessDenied)) timer.current = window.setTimeout(() => flushRef.current(), 5000);
     }
   };
   flushPending = () => flushRef.current();
@@ -316,11 +323,18 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
           dropped = false;
           await flushRef.current();
           try {
-            const fresh = await loadDb();
+            const wasPartial = hasPartialRecords();
+            const snapshot = await loadDb();
+            if (closed) return;
+            if (wasPartial !== hasPartialRecords()) {
+              window.location.reload();
+              return;
+            }
+            const fresh = snapshot.db;
             if (fresh) {
               // what the database holds; the upgrades prepare() adds are saved by the next save
               synced.current = fresh as unknown as AnyDb;
-              const ready = prepare(fresh);
+              const ready = snapshot.kind === 'partial' ? fresh : prepare(fresh);
               apply(() => ready);
             }
           } catch {

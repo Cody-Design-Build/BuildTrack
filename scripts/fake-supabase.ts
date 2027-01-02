@@ -23,6 +23,7 @@ export type FakeHistoryRow = {
 type Result = { data: unknown; error: { message: string; code?: string } | null };
 
 export class FakeSupabase {
+  restricted: boolean | null = false;
   rows = new Map<string, FakeRow>();
   history: FakeHistoryRow[] = [];
   calls = { select: 0, save_records: 0, upload: 0 };
@@ -46,6 +47,7 @@ export class FakeSupabase {
   }
 
   rpc(fn: string, args?: Record<string, unknown>): Promise<Result> {
+    if (fn === 'record_access_mode') return Promise.resolve({ data: this.restricted, error: null });
     if (fn === 'save_records_v2') return Promise.resolve(this.saveRecords(args as never));
     if (Object.hasOwn(FILE_FUNCTIONS, fn)) return Promise.resolve(FILE_FUNCTIONS[fn](this, (args ?? {}) as Record<string, unknown>));
     return Promise.resolve({ data: this.rpcs(fn, args), error: null });
