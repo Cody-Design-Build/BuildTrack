@@ -235,6 +235,12 @@ export interface ProjectRef {
   href?: string;
 }
 
+export interface TaskActionProps {
+  id: string;
+  actions: readonly string[];
+  onAgent?: () => void;
+}
+
 /**
  * Contract taskRefs/v1: a lightweight reference to a task, so other plugins (such as Schedule)
  * can display task deadlines without importing the Tasks plugin's files.
@@ -397,6 +403,9 @@ export interface Plugin<D extends Db = Db> {
   fileUses?(db: D): FileUse[];
   /** projectRefs/v1: lightweight references to projects owned by this plugin. */
   projectRefs?(db: D): ProjectRef[];
+  /** The task owner supplies controls. A view requests actions but cannot grant them. */
+  taskActions?: ComponentType<TaskActionProps>;
+  taskCreate?: ComponentType<{ jobId?: string }>;
   /** taskRefs/v1: lightweight references to tasks owned by this plugin. */
   taskRefs?(db: D): TaskRef[];
   /** Business lists available to the read-only explorer. Base projects only approved fields. */
@@ -441,7 +450,7 @@ export const definePlugin = (p: Plugin): Plugin => p;
  */
 export type PluginBase<D extends Db = Db> = Omit<
   Plugin<D>,
-  'nav' | 'explorerCell' | 'routes' | 'resetPreview' | 'scheduleActions' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'projectSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'documentWorkspace' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
+  'nav' | 'taskActions' | 'taskCreate' | 'explorerCell' | 'routes' | 'resetPreview' | 'scheduleActions' | 'jobTabs' | 'jobSummary' | 'accountSections' | 'projectSections' | 'jobActions' | 'jobOverview' | 'jobBilling' | 'jobCosts' | 'moneyTabs' | 'moneyActions' | 'partyActions' | 'partySections' | 'recordActions' | 'recordSections' | 'documentWorkspace' | 'homeStats' | 'homeLists' | 'quickAdd' | 'settingsPages' | 'documentViews' | 'attachmentSources' | 'uploadTarget'
 >;
 /**
  * A plugin with lists of its own names its view of the data: `definePluginBase<ScheduleDb>({…})`.
