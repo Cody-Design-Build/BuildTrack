@@ -133,3 +133,12 @@ test("only allowed read calls and job-scoped fields reach a session", async (t) 
     ),
   );
 });
+
+test("restricted chat never starts a full company directory request", async () => {
+  const records = employeeRecords("https://example.invalid", "member", async () => ({
+    restricted: true, company: "company", email: "member@example.invalid", token: "sample",
+  }));
+  await assert.rejects(records.directory(), /Company directory unavailable/);
+  await assert.rejects(records.brief("job"), /Company directory unavailable/);
+  await assert.rejects(records.job("job"), /Company directory unavailable/);
+});

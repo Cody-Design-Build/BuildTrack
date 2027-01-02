@@ -228,7 +228,16 @@ async def identity(req, cfg):
         if not any(
             r["user_id"] == uid and r["company_id"] == cfg["company"] for r in access
         ):
-            raise PermissionError
+            scoped = (await c.post("/rest/v1/rpc/restricted_workspace_access", json={})).raise_for_status().json()
+            (grant,) = [row for row in scoped if row["user_id"] == uid
+                        and row["company_id"] == cfg["company"]]
+            if grant.get("connections") is not True:
+                raise PermissionError
+            if req.url.path != BASE and grant.get("provider_tools") is not True:
+                raise PermissionError
+            # Governance role still determines provider defaults, never management rights.
+            req.state.role = "member"
+            return uid, grants(cfg, uid, member["role"])
         req.state.role = member["role"]
         return uid, grants(cfg, uid, member["role"])
 

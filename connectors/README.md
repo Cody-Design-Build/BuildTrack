@@ -35,7 +35,7 @@ Start with this settings.json after replacing the installation placeholders. It 
 }
 ```
 
-The trusted origin serves the app and proxies Supabase Auth and REST. Use a publishable key only. Each request checks the authenticated user, company membership and workspace_access. A role entry such as `"member": ["truss"]` grants every eligible member access. An explicit user boolean overrides the role. Empty maps grant nothing. Grant changes apply on the next request. Disconnect removes local credentials and pending login state. Revoke upstream consent separately if required.
+The trusted origin serves the app and proxies Supabase Auth and REST. Use a publishable key only. Each request checks the authenticated user, company membership and workspace_access or the [restricted personal connection grant](../docs/business-roles.md#hosted-chat-and-personal-connections). A role entry such as `"member": ["truss"]` grants every eligible member access. An explicit user boolean overrides the role. Empty maps grant nothing. Grant changes apply on the next request. Disconnect removes local credentials and pending login state. Revoke upstream consent separately if required.
 
 Build the web app with VITE_CONNECTIONS=1 to show Settings → Connections.
 

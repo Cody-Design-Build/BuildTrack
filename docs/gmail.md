@@ -80,7 +80,7 @@ In the VPS guide's Caddy site block, insert these handlers **before** the existi
 handle @connections {
     reverse_proxy 127.0.0.1:18473
 }
-@membership path /auth/v1/user /rest/v1/company_members /rest/v1/rpc/workspace_access
+@membership path /auth/v1/user /rest/v1/company_members /rest/v1/rpc/workspace_access /rest/v1/rpc/restricted_workspace_access
 handle @membership {
     reverse_proxy https://YOUR_PROJECT_REF.supabase.co {
         header_up Host YOUR_PROJECT_REF.supabase.co

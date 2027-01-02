@@ -46,6 +46,41 @@ class Connections(unittest.IsolatedAsyncioTestCase):
             cfg["members"].clear()
             self.assertEqual(p.grants(cfg, "a", "owner"), set())
 
+    async def test_restricted_personal_grant_is_separate_from_tools_and_admin(self):
+        member = dict(company_id="one", user_id="a", role="admin", workspace_enabled=True)
+        scoped = dict(member, connections=True, provider_tools=False)
+        def respond(request):
+            return httpx.Response(200, json={
+                "/auth/v1/user": dict(id="a", email_confirmed_at="today"),
+                "/rest/v1/company_members": [member],
+                "/rest/v1/rpc/workspace_access": [],
+                "/rest/v1/rpc/restricted_workspace_access": [scoped],
+            }[request.url.path])
+
+        @asynccontextmanager
+        async def client(*args):
+            async with httpx.AsyncClient(base_url=self.cfg["origin"], transport=httpx.MockTransport(respond)) as c:
+                yield c
+
+        def request(path):
+            return p.Request({"type": "http", "path": path, "headers": [], "query_string": b""})
+
+        with patch.object(p, "workspace_client", client):
+            req = request(p.BASE)
+            self.assertEqual(await p.identity(req, self.cfg), ("a", {"truss"}))
+            with self.assertRaises(PermissionError):
+                p.manage(self.cfg, req.state.role, {"company": "one", "action": "admin"})
+            for route in ("/mcp", "/reads", "/gusto"):
+                with self.assertRaises(PermissionError):
+                    await p.identity(request(p.BASE + route), self.cfg)
+            scoped["provider_tools"] = True
+            self.assertEqual(await p.identity(request(p.BASE + "/reads"), self.cfg), ("a", {"truss"}))
+            self.cfg["members"]["a"]["truss"] = False
+            self.assertEqual(await p.identity(req, self.cfg), ("a", set()))
+            scoped["connections"] = False
+            with self.assertRaises(PermissionError):
+                await p.identity(req, self.cfg)
+
     async def test_plaid_status_is_company_owner_only(self):
         self.cfg["plaid_environment"] = "sandbox"
         (p.HOME / "settings.json").write_text(json.dumps(self.cfg))

@@ -8,7 +8,10 @@ async function enabled() {
   if (!origin || !cloud || !currentCompany()) return false;
   const { data, error } = await cloud.rpc('workspace_access');
   if (error || !Array.isArray(data)) throw new Error();
-  return data.some(row => row.company_id === currentCompany());
+  if (data.some(row => row.company_id === currentCompany())) return true;
+  const scoped = await cloud.rpc('restricted_workspace_access');
+  return !scoped.error && Array.isArray(scoped.data) &&
+    scoped.data.some(row => row.company_id === currentCompany() && row.chat === true);
 }
 
 export function useWorkspaceAccess() {
