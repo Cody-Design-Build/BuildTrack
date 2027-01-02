@@ -6,6 +6,10 @@ Describe the user-visible behavior and any upgrade steps.
 
 Link the updated user or installation docs, or explain why behavior and setup are unchanged. For optional features, include a check someone can run on a fresh installation.
 
+## Permissions and clean installation
+
+Which resources and actions changed, where is access enforced, and what denial and revocation tests passed? Which integrations changed and how did you verify a fresh install stays unconfigured? State when either area is unaffected.
+
 ## Verification
 
 List checks run, platforms tested and anything still unverified.

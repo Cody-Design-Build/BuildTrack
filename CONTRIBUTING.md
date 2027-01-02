@@ -6,6 +6,13 @@ Keep actual names, account identifiers, local paths, pricing, attachments and ac
 
 The web app and Agent have separate dependency locks. CI builds and tests the software without deploying it. Deployment and rollback procedures belong to the installation operator.
 
+## Permissions and portable installations
+
+Apply both checks to every PR, including work by coding agents.
+
+1. **Access.** Follow [business roles](docs/business-roles.md). Register each new resource and operation in a migration. Require the caller's company and action at the trusted data boundary for new protected paths. Cover direct database access, Agent, views, exports and workers as applicable. Preserve stricter domain rules. Test an allowed role, a denied member, another company and revocation. For existing paths awaiting enforcement, describe the gap. Never infer access from navigation or a job title.
+2. **Clean installation.** Keep the base product usable without optional providers. Ship no working credentials, customer identifiers, private endpoints, company-specific grants, scheduled imports or preselected external accounts. Use placeholders and separate synthetic fixtures. Document registration, permissions, host configuration, explicit activation, safe verification, shutdown and revocation. Test absent configuration and configured-but-ungranted access. Check both UI and background work. A hidden button alone cannot disable a provider.
+
 ## Architecture review
 
 Use the [architecture guidelines](docs/architecture.md) when a change affects module boundaries, shared data, business operations, agents or views. Keep shared capabilities available and apply the [switch criteria](docs/architecture.md#when-to-offer-a-switch) before exposing a workspace toggle. Include answers to the relevant review questions in your change description.
