@@ -25,10 +25,11 @@ export function identities(config: Config, send: typeof fetch = fetch) {
     token: string,
     path: string,
     method: "GET" | "POST" = "POST",
+    body: object = {},
   ) {
     const response = await send(config.url + path, {
       method,
-      body: method === "GET" ? undefined : "{}",
+      body: method === "GET" ? undefined : JSON.stringify(body),
       headers: {
         apikey: config.key,
         Authorization: "Bearer " + token,
@@ -174,6 +175,15 @@ export function identities(config: Config, send: typeof fetch = fetch) {
       )
         throw Error("Access unavailable");
       return { token: s.token, email: s.email, company: config.company, restricted: s.restricted };
+    },
+    async scopedRecords(id: string, kind: string, args: Record<string, unknown>, reviewed: boolean) {
+      const session = await this.credential(id);
+      if (!session.restricted) throw Error("Restricted session required");
+      const result = await api(session.token, "/rest/v1/rpc/agent_records", "POST", {
+        company: config.company, kind, args, reviewed,
+      });
+      if (!result) throw Error("Access unavailable");
+      return result;
     },
     async sweep() {
       await Promise.allSettled(

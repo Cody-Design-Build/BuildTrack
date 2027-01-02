@@ -8,6 +8,8 @@ Anything that matters asks the person first (see [Confirmations](#confirmations)
 
 ## Delegating to BuildTrack Agent
 
+[Restricted hosted Agent tools](business-roles.md#let-agent-work-with-selected-jobs-and-tasks) use the signed-in member’s current job and task grants. The hosted supervisor handles review cards. External clients cannot use this path.
+
 With a hosted workspace configured, external MCP clients use BuildTrack Agent by default. Describe the goal, relevant records and limits in plain language. The hosted agent selects company skills and tools. No local company skill installation is required.
 
 | Tool | Input | Result |

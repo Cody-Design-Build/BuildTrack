@@ -103,6 +103,20 @@ For an enforced company, enable workspace enrollment in **Team & Members**. In *
 
 Verify with an enrolled test member and a sandbox provider. Check chat alone, then add connections and verify only explicitly granted providers appear. Confirm tools are blocked until Automatic is granted. Remove that grant and retry a tool request. Remove chat and try a new turn and a fresh sign-in. If denied unexpectedly, verify migration and proxy routing, workspace enrollment, grants and provider configuration. Sign in again after changing enforcement. Removing a role does not revoke upstream OAuth consent or erase chat history. Revoke consent separately when needed.
 
+### Let Agent work with selected jobs and tasks
+
+Apply the [Agent record migration](../supabase/migrations/20270103010000_agent_records.sql) after the workspace migration, then update the hosted Agent and web app together. Forward `/rest/v1/rpc/agent_records` if the Agent's Supabase proxy uses an allowlist. No new provider, secret or permission assignment is installed. Review existing Agent modes before upgrading an enforced company. Previously staged grants can become usable when this version is installed.
+
+1. Give a test member workspace enrollment and **workspace.chat / use**. On a Project Manager role, select a sample job and grant **jobs / read_assigned** and **tasks / read_assigned** with Agent set to **Review**. Add **tasks / update_assigned** with Review to let them complete or reopen tasks. Add **jobs / update_assigned** only if they should rename jobs.
+2. In the member's hosted chat, ask “List my jobs and find the Measure task.” A reviewed read asks before sending results to the model. Decline and check that the response contains no results. Try again and approve. A job outside the selection and private tasks should remain absent.
+3. Ask “Mark Measure complete.” Check the name, ID, job and proposed state before approving. Refresh Tasks to verify. Remove the job from the role while a second review is open and confirm approval cannot save a change. Review history as an owner if the result is unclear.
+
+Agent disabled keeps that action unavailable to Agent even when the member can perform it manually. Automatic permits reads without a card. A Review read grant can prompt for the entire query, even when only some rows require review. Every edit requires an enabled read and update grant, a writable chat and a fresh approval, including in Automatic mode. The most restrictive applicable Agent mode wins on overlapping grants. Assigned actions apply only to jobs selected on that same role. A changed name, task state or parent job can invalidate the request. Refresh and review again.
+
+The restricted catalog lists job IDs and names and shared task IDs, names, job IDs, due dates and completion status. Searches match names and return up to 50 rows per page. Names may contain sensitive text. Results can remain in chat history. Agent can rename jobs and complete or reopen shared tasks. It cannot create or delete records, change financial fields, browse other collections or use the full company directory through these tools. Personal integrations and their approval rules remain separate.
+
+The hosted supervisor issues the review card and supplies the review flag. The database rechecks current session and role access on dispatch. The flag does not prove human consent to a direct API client. A member with their own bearer token already has the corresponding manual record permissions. Keep that token out of worker and model inputs.
+
 ## How a decision works
 
 Owner, Admin and Member continue to govern company membership. Even owners start without business grants. Each company defines its own roles. An employee can hold both Project Manager and Financial Editor. One might grant jobs/read and the other invoices/edit_draft. The employee gets both. Individual exceptions are deferred.
