@@ -422,8 +422,8 @@ const EvidenceContext=createContext<Evidence|undefined>(undefined);
 function Employee({account, children, active}: {active:boolean;account?: Account; children: ReactNode}) {
   const w = useWorkspace(account,active);
   return <Workspace.Provider value={w}>
-    <TaskAgentDraft ready={w.ready} skills={w.snapshot?.skills}
-      blocked={!!(w.busy || w.current?.running || w.draft || w.files.length || w.skill || w.draftLinks.length)}
+    <TaskAgentDraft ready={w.ready} skills={w.snapshot?.skills} activeSkill={w.skill}
+      blocked={!!(w.busy || w.current?.running || w.draft || w.files.length || w.draftLinks.length)}
       draft={(text,skill)=>{
         w.choose(skill);
         w.edit(text);

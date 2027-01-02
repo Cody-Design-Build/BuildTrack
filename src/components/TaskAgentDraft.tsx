@@ -13,18 +13,20 @@ type Props = {
   ready: boolean;
   blocked: boolean;
   skills?: SkillOption[];
+  activeSkill: string;
   draft: (text: string, skill: string) => void;
 };
 
-export function TaskAgentDraft({ children, ready, blocked, skills, draft }: Props) {
+export function TaskAgentDraft({ children, ready, blocked, skills, activeSkill, draft }: Props) {
   const [task, setTask] = useState<Target>();
   const [skill, setSkill] = useState('');
   const chat = useContext(PageChat);
   const full = useLocation().pathname === '/agent';
   const workflows = skills?.filter((item) => item.workflow) ?? [];
+  const current = skills?.find((item) => item.id === activeSkill);
   const selected = workflows.find((item) => item.id === skill);
   function open(target: Target) {
-    setSkill('');
+    setSkill(current?.workflow ? current.id : '');
     setTask(target);
     if (!full) chat?.show();
   }
@@ -73,7 +75,7 @@ export function TaskAgentDraft({ children, ready, blocked, skills, draft }: Prop
                       selected
                         ? 'Start the selected workflow for task ' + reference + '. Ask for any missing details.'
                         : 'Review task ' + reference + ' and suggest the next step. Do not change any records.',
-                      skill,
+                      skill || (current && !current.workflow ? current.id : ''),
                     );
                     setTask(undefined);
                   }}
