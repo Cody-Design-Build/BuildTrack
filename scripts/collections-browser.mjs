@@ -131,15 +131,18 @@ try {
     await button('Open '+name).click();
     await button('New row').click();
     await page.getByLabel('Asset',{exact:true}).fill('Pending');
-    const check = async () => {
-      const response = page.waitForResponse(r => r.url().endsWith('/sample/custom_collections'));
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await response;
-    };
-    await check();
+    // Wait for the editor to render the refreshed catalog before switching users.
+    const renamed = name + ' updated';
+    await db.exec('reset role');
+    await db.query('update permissions.collections set name=$1 where company_id=$2 and id=$3',
+      [renamed, company, saved.view.collection]);
+    await db.exec('set role authenticated');
+    const refocus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await refocus();
+    await page.getByText(renamed, {exact:true}).waitFor();
     assert.equal(await page.getByLabel('Asset',{exact:true}).inputValue(), 'Pending');
     await db.query("select set_config('test.uid',$1,false)",[creator]);
-    await check();
+    await refocus();
     await page.getByText(/Access changed/).waitFor();
     assert.equal(await page.getByLabel('Asset',{exact:true}).count(),0);
     assert.equal(await button('New collection').count(),0);
