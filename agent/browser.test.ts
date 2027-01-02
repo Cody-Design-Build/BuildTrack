@@ -38,7 +38,7 @@ test(
     const dir = await mkdtemp(join(tmpdir(), "cdb-browser-"));
     const url = await localAddress();
     const start = () =>
-      spawn(process.execPath, ["server.ts", "--offline"], {
+      spawn(process.execPath, ["--import", "./temporary.ts", "server.ts", "--offline", "--temporary-parent=" + process.pid], {
         env: { ...process.env, BUILDTRACK_DATA: dir, PORT: url.port },
         stdio: "inherit",
       });

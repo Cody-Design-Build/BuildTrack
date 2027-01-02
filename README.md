@@ -26,7 +26,7 @@ Open the local URL printed by Vite. Sample records stay in this browser. Use a s
 - [Personal workspace](docs/guide.md#personal-workspace) covers private files, Bash, Python and Node in the hosted Agent.
 - [Shared context and personal memory](docs/context.md) explains how to capture a revision and set private preferences.
 - [Connectors](connectors/README.md) covers optional personal accounts, provider permissions and the private MCP gateway.
-- [Plaid bank feeds](docs/plaid.md) covers importing company transactions into Supabase and checking feed health in Settings.
+- [Plaid bank feeds](docs/plaid.md) covers importing company transactions into Supabase, browsing Financials → Banking and checking feed health in Settings.
 - [Company file sync](docs/company-files.md) covers Dropbox search, automatic job tags and approved renames.
 - [Files and Dropbox](docs/files.md) covers [native server storage](docs/files.md#native-server-storage), [pilot access](docs/files.md#enable-files), workspace uploads, automatic company publishing and personal connections.
 - [Google Workspace setup](docs/google-workspace.md) enables personal Drive, Docs, Sheets, Slides, Calendar and Contacts reads and reviewed edits.

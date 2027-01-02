@@ -15,7 +15,7 @@ const origin = 'http://127.0.0.1:5197';
 const accounts = ['field', 'office'];
 const sessions = new Map();
 for (const user of accounts) execFileSync(process.execPath, ['accounts.ts', 'add', user], { cwd, env, input: password + '\n' });
-const child = spawn(process.execPath, ['team.ts', '--offline'], { cwd, env, stdio: ['ignore','pipe','inherit'] });
+const child = spawn(process.execPath, ['--import', './temporary.ts', 'team.ts', '--offline', '--temporary-parent=' + process.pid], { cwd, env, stdio: ['ignore','pipe','inherit'] });
 await Promise.race([once(child.stdout, 'data'), once(child,'exit').then(() => { throw Error('Gateway failed'); })]);
 const server = await createServer({
   define: { 'import.meta.env.VITE_TEST_SURFACES': '"1"', 'import.meta.env.VITE_NATIVE_AGENT': 'true' },
@@ -53,8 +53,13 @@ const server = await createServer({
   }}],
 });
 await server.listen();
+let stopping = false;
+child.once('exit', stop);
+if (child.exitCode !== null || child.signalCode) await stop();
 console.log(origin + '/agent');
 async function stop() {
+  if (stopping) return;
+  stopping = true;
   await server.close();
   if (child.exitCode === null && !child.signalCode) {
     const exit = once(child, 'exit');

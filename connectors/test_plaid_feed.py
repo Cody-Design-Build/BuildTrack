@@ -49,6 +49,7 @@ class Feed(unittest.TestCase):
         cls.db.execute("CREATE TABLE public.companies (id uuid PRIMARY KEY)")
         cls.db.execute("INSERT INTO public.companies VALUES (%s),(%s)", (cls.company, cls.other))
         cls.db.execute(MIGRATION.read_text())
+        cls.db.execute(MIGRATION.with_name("20270101213000_plaid_labels.sql").read_text())
         cls.db.execute(sql.SQL("GRANT USAGE ON SCHEMA plaid_private TO {}").format(sql.Identifier(cls.role)))
         cls.db.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA plaid_private TO {}")
                        .format(sql.Identifier(cls.role)))
@@ -221,3 +222,49 @@ class Feed(unittest.TestCase):
         self.sync(page("a", added=[dict(charge("recent"), date=today), dict(charge("old"), account_id="card")]))
         self.assertTrue(self.read()["stale"])
         self.assertEqual(self.read()["quiet_accounts"], 1)
+
+    def test_register_only_configured_visible_rows_and_stable_pages(self):
+        posted = dict(charge("private-tx"), merchant_name="Store", original_description="Invoice",
+                      extra="confidential", amount=-1.23)
+        self.sync(page("a", added=[posted, dict(charge("hold", True), account_id="old"),
+                                   charge("cancelled")], removed=["cancelled"]))
+        self.key.unlink()
+        with patch.object(feed, "REGISTER_LIMIT", 1):
+            first = feed.register(self.config, False, self.company)
+            second = feed.register(self.config, False, self.company, first["next"])
+            self.assertEqual(first, feed.register(self.config, False, self.company))
+        self.assertIsNone(second["next"])
+        rows = first["items"] + second["items"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["id"] for row in rows}), 2)
+        entry, hold = sorted(rows, key=lambda r: r["pending"])
+        self.assertEqual(entry, dict(id=entry["id"], bank="Demo", account="Account 1",
+                         date="2020-02-12", amount="-1.23", currency="USD", merchant="Store",
+                         description="Invoice", pending=False))
+        self.assertEqual((hold["account"], hold["description"], hold["pending"]),
+                         ("Account 2", "Sample", True))
+        for value in ("private-tx", "confidential", "checking"):
+            self.assertNotIn(value, json.dumps([first, second]))
+        with self.assertRaises(ValueError):
+            feed.register(self.config, False, self.other)
+        self.cfg["items"] = {"New": str(self.key)}
+        self.save()
+        self.assertEqual(feed.register(self.config, False, self.company), {"items": [], "next": None})
+
+    def test_labels_refresh_without_new_transactions(self):
+        self.sync(page("a", added=[charge("old")]))
+        self.accounts["accounts"][0].update(name="Sample", official_name="Business ...0012", mask="0012")
+        self.sync(page("b"))
+        def label():
+            return feed.register(self.config, False, self.company)["items"][0]["account"]
+        self.assertEqual(label(), "Business •••• 0012")
+        self.accounts["accounts"][0].update(official_name=None, mask=None)
+        self.sync(page("c"))
+        self.assertEqual(label(), "Sample")
+        self.assertEqual(feed.account_label(dict(name="Card 1234 5678", mask="12345678")), (None, None))
+
+    def test_duplicate_labels_remain_filterable(self):
+        self.accounts["accounts"] = [dict(account_id=k, name="Card") for k in ("checking", "second")]
+        self.sync(page("a", added=[charge("one"), dict(charge("two"), account_id="second")]))
+        rows = feed.register(self.config, False, self.company)["items"]
+        self.assertEqual({r["account"] for r in rows}, {"Card 1", "Card 2"})

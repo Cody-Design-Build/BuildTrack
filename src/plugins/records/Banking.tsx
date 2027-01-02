@@ -1,0 +1,184 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { RefreshCw, Search } from 'lucide-react';
+import { z } from 'zod';
+import { cloud, currentCompany } from '../../cloud';
+import { Page } from '../../components/Layout';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+
+const transaction = z.object({
+  id: z.string(), bank: z.string(), account: z.string(), date: z.string().date(),
+  merchant: z.string().nullable(), description: z.string(),
+  amount: z.string().regex(/^-?\d+(\.\d+)?$/), currency: z.string().regex(/^[A-Z]{3}$/).nullable(),
+  pending: z.boolean(),
+});
+const batch = z.object({ items: z.array(transaction), next: z.string().min(1).nullable() });
+type Entry = z.infer<typeof transaction>;
+type Result = 'loading' | 'denied' | 'failed' | Entry[];
+
+async function load(company: string, signal: AbortSignal): Promise<Result> {
+  const session = (await cloud?.auth.getSession())?.data.session;
+  if (!session) return 'denied';
+  const rows: Entry[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const response = await fetch('/api/connections', {
+      method: 'POST', cache: 'no-store', redirect: 'error', signal,
+      headers: { Authorization: 'Bearer ' + session.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'banking', company, cursor }),
+    });
+    if (response.status === 403) return 'denied';
+    if (!response.ok) return 'failed';
+    const data = batch.parse(await response.json());
+    rows.push(...data.items);
+    cursor = data.next ?? undefined;
+    if (cursor && seen.has(cursor)) return 'failed';
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return rows;
+}
+
+export function Banking() {
+  const company = currentCompany();
+  return company ? <CompanyBanking key={company} company={company} /> : <Page title="Banking">Sign in to a company workspace.</Page>;
+}
+
+function CompanyBanking({ company }: { company: string }) {
+  const [version, reload] = useState(0);
+  const [result, setResult] = useState<Result>('loading');
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(company, controller.signal).catch(() => 'failed' as const).then(data => {
+      if (!controller.signal.aborted && company === currentCompany()) setResult(data);
+    });
+    return () => controller.abort();
+  }, [company, version]);
+
+  return <Page title="Banking" crumb={<Link to="/money">Financials</Link>} actions={
+    <Button variant="outline" disabled={result === 'loading'} onClick={() => { setResult('loading'); reload(v => v + 1); }}>
+      <RefreshCw /> Refresh
+    </Button>
+  }>
+    {result === 'loading' ? <p role="status">Loading bank transactions…</p>
+      : result === 'denied' ? <p role="alert">Only workspace owners can view banking. Check your sign-in and access.</p>
+      : result === 'failed' ? <p role="alert">Couldn’t load the register. Check your bank feeds in Settings and retry.</p>
+      : <Register rows={result} />}
+  </Page>;
+}
+
+const pageSize = 50;
+const initial = { bank: '', account: '', status: '', direction: '', from: '', to: '', search: '' };
+const accountName = (row: Entry) => row.bank + ' · ' + row.account;
+const options = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+const dateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+// Plaid reports debits as positive. Present amounts from the account holder's perspective.
+function amount(row: Entry) {
+  const value = -Number(row.amount) || 0;
+  if (!row.currency) return (value > 0 ? '+' : '') + value + ' (currency unknown)';
+  return value.toLocaleString('en-US', { style: 'currency', currency: row.currency, signDisplay: 'exceptZero' });
+}
+
+function Register({ rows }: { rows: Entry[] }) {
+  const [filters, setFilters] = useState(initial);
+  const [page, setPage] = useState(0);
+  const summary = useRef<HTMLSpanElement>(null);
+  function turnPage(next: number) {
+    setPage(next);
+    summary.current?.focus({ preventScroll: true });
+    summary.current?.scrollIntoView({ block: 'start' });
+  }
+  const banks = useMemo(() => options(rows.map(row => row.bank)), [rows]);
+  const accounts = options(rows.filter(r => !filters.bank || r.bank === filters.bank).map(accountName));
+  const query = filters.search.trim().toLowerCase();
+  const filtered = rows.filter(r =>
+    (!filters.bank || filters.bank === r.bank) &&
+    (!filters.account || filters.account === accountName(r)) &&
+    (!filters.status || filters.status === (r.pending ? 'Pending' : 'Posted')) &&
+    (!filters.direction || (filters.direction === 'Money in' ? Number(r.amount) < 0 : Number(r.amount) > 0)) &&
+    (!filters.from || r.date >= filters.from) && (!filters.to || r.date <= filters.to) &&
+    (!query || [r.merchant, r.description, accountName(r), r.amount, r.date].join(' ').toLowerCase().includes(query)));
+  const start = page * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
+  function update(patch: Partial<typeof initial>) {
+    setPage(0);
+    setFilters({ ...filters, ...patch });
+  }
+  function select(field: 'bank' | 'account' | 'status' | 'direction', label: string, empty: string, choices: string[]) {
+    return <select aria-label={label} className="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
+      value={filters[field]} onChange={e => update({ [field]: e.target.value, ...(field === 'bank' ? { account: '' } : {}) })}>
+      <option value="">{empty}</option>
+      {choices.map(choice => <option key={choice}>{choice}</option>)}
+    </select>;
+  }
+  return <>
+    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+      <span className="text-muted-foreground">Imported bank activity includes transfers and card payments.</span>
+      <Link className="font-medium underline underline-offset-4" to="/settings?section=connections">Bank feed status</Link>
+    </div>
+    {!rows.length ? <p>No transactions imported yet.</p> : <Card className="@container min-w-0 gap-0 overflow-hidden py-0">
+      <div className="grid grid-cols-2 gap-2 border-b p-4 @min-[50rem]:grid-cols-4">
+        <div className="relative col-span-2">
+          <Search aria-hidden className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+          <Input type="search" aria-label="Search transactions" placeholder="Search merchant, description or amount"
+            className="pl-9" value={filters.search} onChange={e => update({ search: e.target.value })} />
+        </div>
+        {select('bank', 'Bank', 'All banks', banks)}
+        {select('account', 'Account', 'All accounts', accounts)}
+        {select('status', 'Status', 'All statuses', ['Posted', 'Pending'])}
+        {select('direction', 'Direction', 'Both directions', ['Money in', 'Money out'])}
+        {(['from', 'to'] as const).map(field => <label key={field} className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          {field === 'from' ? 'From' : 'To'}
+          <Input type="date" className="min-w-0 px-1 text-xs text-foreground" value={filters[field]}
+            onChange={e => update({ [field]: e.target.value })} />
+        </label>)}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm">
+        <span role="status" ref={summary} tabIndex={-1}>{filtered.length ? (start + 1) + '–' + (start + visible.length) + ' of ' : ''}{filtered.length} transactions</span>
+        <Button size="sm" variant="ghost" disabled={!Object.values(filters).some(Boolean)} onClick={() => update(initial)}>Clear filters</Button>
+      </div>
+      {!visible.length ? <p className="p-6 text-center text-sm">{filters.to && filters.from > filters.to
+        ? 'Choose an end date on or after the start date.' : 'No transactions match these filters.'}</p> :
+      <Table aria-label="Bank transactions">
+        <TableHeader className="bg-muted/50"><TableRow>
+          <TableHead className="hidden w-32 pl-4 @min-[52rem]:table-cell">Date</TableHead>
+          <TableHead className="pl-4 @min-[52rem]:pl-2">Description</TableHead>
+          <TableHead className="hidden w-[34%] @min-[38rem]:table-cell">Account</TableHead>
+          <TableHead className="hidden w-28 @min-[52rem]:table-cell">Status</TableHead>
+          <TableHead className="w-[1%] min-w-32 pr-4 text-right @min-[52rem]:min-w-40">Amount</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{visible.map(row => {
+          const date = dateFormat.format(new Date(row.date));
+          const status = row.pending ? <Badge variant="secondary">Pending</Badge> : 'Posted';
+          const account = row.account.toLowerCase().startsWith(row.bank.toLowerCase() + ' ')
+            ? row.account : accountName(row);
+          return <TableRow key={row.id}>
+            <TableCell className="hidden w-32 pl-4 @min-[52rem]:table-cell">{date}</TableCell>
+            <TableCell className="min-w-0 whitespace-normal py-2 pl-4 [overflow-wrap:anywhere] @min-[52rem]:pl-2">
+              <div className="text-xs text-muted-foreground @min-[52rem]:hidden">{date}</div>
+              <div className="font-medium">{row.merchant || row.description}</div>
+              {row.merchant && row.description !== row.merchant && <div className="text-xs text-muted-foreground">{row.description}</div>}
+              <div className="text-xs text-muted-foreground @min-[38rem]:hidden">{account}</div>
+            </TableCell>
+            <TableCell className="hidden whitespace-normal [overflow-wrap:anywhere] @min-[38rem]:table-cell">{account}</TableCell>
+            <TableCell className="hidden text-xs text-muted-foreground @min-[52rem]:table-cell">{status}</TableCell>
+            <TableCell className="pr-4 text-right">
+              <div className={'font-medium tabular-nums ' + (Number(row.amount) < 0 ? 'text-emerald-700 dark:text-emerald-400' : '')}>{amount(row)}</div>
+              <div className="text-xs text-muted-foreground @min-[52rem]:hidden">{status}</div>
+            </TableCell>
+          </TableRow>;
+        })}</TableBody>
+      </Table>}
+      {filtered.length > pageSize && <div className="flex items-center justify-between gap-2 border-t p-3">
+        <Button size="sm" variant="outline" disabled={!page} onClick={() => turnPage(page - 1)}>Previous</Button>
+        <span className="text-xs text-muted-foreground">Page {page + 1} of {Math.ceil(filtered.length / pageSize)}</span>
+        <Button size="sm" variant="outline" disabled={start + pageSize >= filtered.length} onClick={() => turnPage(page + 1)}>Next</Button>
+      </div>}
+    </Card>}
+  </>;
+}

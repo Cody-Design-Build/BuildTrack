@@ -13,6 +13,12 @@
 
 Read [the permission and portability rules](CONTRIBUTING.md#permissions-and-portable-installations) before designing a change. Apply them during implementation, testing and PR review. Register new resources and actions, enforce access at the data boundary and keep every optional provider unconfigured on a fresh clone. Report both checks in the PR, including when neither area changes.
 
+## Temporary development processes
+
+- Before starting a test or preview session, run `node agent/temporary.ts` in the task worktree. Check any reported abandoned gateway. Never kill by process name, port or saved PID.
+- Own the processes you launch. Use the temporary server launcher pattern in `agent/team.test.ts` for new test servers. Stop previews and subprocesses on success, failure and cancellation.
+- Before removing your clean task worktree, finish its tests and run `node agent/temporary.ts --stop` there. If cleanup fails, keep the worktree and investigate. Leave other worktrees and persistent services alone.
+
 ## Coordinate parallel work
 
 Use subagents when independent investigations, implementation tasks or reviews benefit from parallel work and the current session permits delegation. Give each a bounded task, file ownership and verification criteria. Keep overlapping edits with one owner. Use isolated worktrees for independent writers. Pass these instructions to agents that do not inherit them.
