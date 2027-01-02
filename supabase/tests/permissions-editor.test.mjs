@@ -17,7 +17,14 @@ const secondOwner = randomUUID();
 await db.query("insert into auth.users(id,email) values ($1,'second@example.org')",[secondOwner]);
 await db.query("insert into public.company_members(company_id,user_id,role) values ($1,$2,'owner')",[company,secondOwner]);
 await db.query("insert into auth.sessions values ('second',$1)",[secondOwner]);
+const elsewhere = randomUUID();
+await db.query("insert into public.companies(id) values ($1)",[elsewhere]);
+await db.query(`insert into public.records(company_id,collection,id,data) values
+  ($1,'jobs','oak','{"id":"oak","name":"Oak","projectedCost":123}'),
+  ($1,'tasks','task','{"id":"task","name":"Other"}'),
+  ($2,'jobs','elm','{"id":"elm","name":"Elm"}')`,[company,elsewhere]);
 const initial = await state();
+assert.deepEqual(initial.jobs,[{id:'oak',name:'Oak'}]);
 assert.equal(initial.enabled,false);
 assert.deepEqual(initial.roles,[]);
 const jobs = {resource:'jobs',action:'read',agent:'review'};
@@ -26,7 +33,8 @@ for (const user of [admin,creator,other]) {
   await assert.rejects(state(user),/owner/);
   await assert.rejects(propose(initial.revision,role,user),/owner/);
 }
-for (const invalid of [{members:[other]}, {members:[creator,creator]}, {grants:[jobs,jobs]},
+for (const invalid of [{jobIds:['elm']}, {jobIds:['task']}, {jobIds:['oak','oak']},
+  {jobIds:[null]}, {jobIds:'oak'}, {members:[other]}, {members:[creator,creator]}, {grants:[jobs,jobs]},
   {grants:[{...jobs,action:'anything'}]}, {grants:[{...jobs,agent:'allow'}]}, {id:randomUUID()}, {name:''}]) {
   await assert.rejects(propose(initial.revision,{...role,...invalid}), /Invalid|Unknown/);
 }
@@ -58,12 +66,33 @@ const id = saved.roles[0].id;
 const updated = {...role,id,name:'Project Lead',members:[admin],grants:[{...jobs,agent:'disabled'}]};
 await apply(await propose(saved.revision,updated));
 const edited = await state();
-assert.deepEqual({...edited.roles[0],op:'save'},updated);
+assert.deepEqual({...edited.roles[0],op:'save'},{...updated,jobIds:[]});
+const scoped = {...updated,jobIds:['oak']};
+const replaced = await propose(edited.revision,scoped);
+await db.query("delete from public.records where company_id=$1 and id='oak'",[company]);
+await db.query(`insert into public.records(company_id,collection,id,data)
+  values ($1,'jobs','oak','{"id":"oak","name":"Oak"}')`,[company]);
+await assert.rejects(apply(replaced),/changed/);
+const renamed = await propose((await state()).revision,scoped);
+await db.query(`update public.records set data=data || '{"name":"Oak Street"}' where company_id=$1 and id='oak'`,[company]);
+await assert.rejects(apply(renamed),/changed/);
+await apply(await propose((await state()).revision,scoped));
+assert.deepEqual((await state()).roles[0].jobIds,['oak']);
+await apply(await propose((await state()).revision,{...updated,name:'Renamed'}));
+assert.deepEqual((await state()).roles[0].jobIds,['oak'], 'omitted jobs preserved');
+await apply(await propose((await state()).revision,{...updated,jobIds:[]}));
+assert.deepEqual((await state()).roles[0].jobIds,[]);
+await apply(await propose((await state()).revision,scoped));
+await db.query("delete from public.records where company_id=$1 and id='oak'",[company]);
+const cleared = await state();
+assert.deepEqual(cleared.roles[0].jobIds,[]);
+assert.equal(cleared.audit[0].entity,'role_jobs');
+assert.equal(cleared.audit[0].operation,'DELETE');
 const remove = {op:'delete',id};
-const expired = await propose(edited.revision,remove);
+const expired = await propose(cleared.revision,remove);
 await db.query('update permissions.proposals set expires_at=now() where id=$1',[expired]);
 await assert.rejects(apply(expired),/expired/);
-const pending = await propose(edited.revision,remove);
+const pending = await propose(cleared.revision,remove);
 await db.query("update public.company_members set role='admin' where user_id=$1",[owner]);
 await assert.rejects(apply(pending),/owner/);
 await db.query("update public.company_members set role='owner' where user_id=$1",[owner]);

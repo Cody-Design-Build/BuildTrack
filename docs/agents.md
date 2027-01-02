@@ -68,7 +68,7 @@ With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids)
 
 ## Business role proposals
 
-Company owners can ask Agent to inspect roles or prepare a change. `get_permissions` returns the current revision, catalog, members, roles and enforcement status. `propose_permissions` requires that revision and either a complete role definition (including all retained assignments and grants) or a role ID for deletion. Use a null ID to create a role. The Agent has no business role approval tool. Follow [owner review](business-roles.md#ask-agent-to-prepare-a-change) in Settings. A proposal cannot enable enforcement, connect a provider or change company membership. Existing membership tools have separate confirmation rules.
+Company owners can ask Agent to inspect roles or prepare a change. `get_permissions` returns the current revision, catalog, members, roles and enforcement status. `propose_permissions` requires that revision and either a complete role definition (including all retained assignments and grants) or a role ID for deletion. Use a null ID to create a role. For [assigned-job actions](business-roles.md#limit-a-role-to-selected-jobs), use the job IDs returned by `get_permissions`. In a save proposal, `jobIds` replaces the selection, `[]` clears it and omission preserves it. Choosing jobs alone does not narrow a company-wide grant. The Agent has no business role approval tool. Follow [owner review](business-roles.md#ask-agent-to-prepare-a-change) in Settings. A proposal cannot enable enforcement, connect a provider or change company membership. Existing membership tools have separate confirmation rules.
 
 ## Using Agent inside BuildTrack
 

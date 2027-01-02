@@ -1,3 +1,4 @@
+import { jobFinancialAccess } from '../cloud';
 import { useIsAdmin } from '../lib/useIsAdmin';
 import { useState } from 'react';
 import { partyRemoved } from '../plugins/registry';
@@ -79,6 +80,7 @@ export function JobForm({
   const [pendingPerson, setPendingPerson] = useState<Person | null>(null);
   const [address, setAddress] = useState(job?.address ?? '');
   const [status, setStatus] = useState<JobStatus>(job?.status ?? defaultStatus ?? 'Lead');
+  const canEditTotal = jobFinancialAccess() === 'edit' && (!job || job.total !== undefined);
   const [total, setTotal] = useState(String(job?.total ?? ''));
   const [start, setStart] = useState(job?.start ?? '');
   const [end, setEnd] = useState(job?.end ?? '');
@@ -86,7 +88,11 @@ export function JobForm({
 
   const save = () => {
     if (why) return;
-    const next = buildJob({ name, address, status, total: Number(total) || 0, start, end }, job);
+    const next = buildJob({ name, address, status, total: canEditTotal ? Number(total) || 0 : undefined, start, end }, job);
+    if (!job && !canEditTotal) {
+      delete next.total;
+      delete next.projectedCost;
+    }
     update((d) => {
       const withPerson = pendingPerson && pendingPerson.id === customerId ? putPerson(d, pendingPerson) : d;
       return setJobCustomer(putJob(withPerson, next), next.id, customerId, currentCustomer);
@@ -129,9 +135,9 @@ export function JobForm({
             ))}
           </select>
         </Field>
-        <Field label="Contract total ($)">
+        {canEditTotal && <Field label="Contract total ($)">
           <input inputMode="numeric" value={total} onChange={(e) => setTotal(e.target.value.replace(/[^0-9.]/g, ''))} />
-        </Field>
+        </Field>}
       </div>
       <div className="field-row">
         <Field label="Start">

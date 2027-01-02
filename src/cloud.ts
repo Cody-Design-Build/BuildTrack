@@ -14,7 +14,7 @@ import { domainKey, domainRow, storageChanges } from './link-storage';
 // With no VITE_SUPABASE_* settings the app runs on this browser's storage only.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
-import type { Db } from './data';
+import type { Db, Job } from './data';
 import { setSignedInAccount } from './session';
 import { AdminOnlyRefused, DatabaseNeedsUpdate, RecordAccessDenied, writePartialChanges, diffRecords, loadRecords, missingJobRows, META, SCHEMA, sortKey as sk, writeChanges, type AnyDb, type Changes, type Key, type Row, type Sorts } from './records';
 import { companyProvider } from './companyLogin';
@@ -161,6 +161,8 @@ export async function isTeamMember(): Promise<boolean> {
   return data === true;
 }
 
+let financials: 'hidden' | 'read' | 'edit' = 'hidden';
+export const jobFinancialAccess = () => hasPartialRecords() ? financials : 'edit';
 let partialCompany: string | undefined;
 export const hasPartialRecords = () => !!companyId && partialCompany === companyId;
 
@@ -168,6 +170,7 @@ export async function loadDb() {
   const company = mine();
   const snapshot = await browserSnapshot(cloud!, company, sortOf);
   if (company !== companyId) throw new Error('Company changed while loading records.');
+  if (snapshot.kind === 'partial') financials = snapshot.financials;
   partialCompany = snapshot.kind === 'partial' ? company : undefined;
   return snapshot;
 }
@@ -184,7 +187,15 @@ async function write(prev: AnyDb, next: AnyDb, changes: Changes, description = d
   // The app doesn't offer these changes to non-admins anyway.
   try {
     const save = hasPartialRecords() ? writePartialChanges : writeChanges;
-    await save(cloud!, mine(), storageChanges(changes,next), { id: crypto.randomUUID(), description });
+    const payload = storageChanges(changes,next);
+    if (jobFinancialAccess() !== 'edit') {
+      payload.upserts = payload.upserts.map(row => {
+        if (row.collection !== 'jobs' || !row.data || typeof row.data !== 'object') return row;
+        const { total, projectedCost, ...data } = row.data as Job;
+        return { ...row, data };
+      });
+    }
+    await save(cloud!, mine(), payload, { id: crypto.randomUUID(), description });
   } catch (e) {
     if (e instanceof AdminOnlyRefused) console.warn(e.message);
     else throw e;
@@ -354,7 +365,33 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
       if (data.session) cloud!.realtime.setAuth(data.session.access_token);
       channel.subscribe((s) => void onStatus(s));
     });
+    // Redacted rows do not produce raw Realtime events. Refresh the authorized
+    // snapshot on focus, without replacing pending or concurrent edits.
+    const refreshProjection = async () => {
+      if (!hasPartialRecords() || saving) return;
+      const before = latest.current;
+      const syncedBefore = synced.current;
+      const pending = diff(syncedBefore, before as unknown as AnyDb);
+      if (pending.upserts.length || pending.deletes.length) return;
+      const company = mine();
+      const sorts: Sorts = new Map();
+      try {
+        const fresh = await browserSnapshot(cloud!, company, sorts);
+        if (closed || company !== companyId || latest.current !== before || synced.current !== syncedBefore) return;
+        if (fresh.kind !== 'partial' || fresh.financials !== financials) {
+          window.location.reload();
+          return;
+        }
+        sortOf.clear();
+        sorts.forEach((value, key) => sortOf.set(key, value));
+        synced.current = fresh.db as unknown as AnyDb;
+        apply(() => fresh.db);
+      } catch {
+        if (!closed) setStatus('error', 'Unable to refresh permissions. Reload to reconnect.');
+      }
+    };
     const catchUpJobs = async () => {
+      if (hasPartialRecords()) return refreshProjection();
       const before = synced.current;
       const sorts: Sorts = new Map();
       try {
@@ -366,12 +403,14 @@ export function useCloudSync(db: Db, apply: (fn: (db: Db) => Db) => void, prepar
         // Keep the current view and realtime subscription if the fallback read fails.
       }
     };
+    window.addEventListener('focus', refreshProjection);
     window.addEventListener('buildtrack:jobs-created', catchUpJobs);
     const offline = () => setStatus('offline');
     const flushNow = () => flushRef.current();
     window.addEventListener('offline', offline);
     window.addEventListener('pagehide', flushNow);
     return () => {
+      window.removeEventListener('focus', refreshProjection);
       window.removeEventListener('buildtrack:jobs-created', catchUpJobs);
       window.removeEventListener('offline', offline);
       window.removeEventListener('pagehide', flushNow);

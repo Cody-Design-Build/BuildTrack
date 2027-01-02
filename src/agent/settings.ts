@@ -206,27 +206,28 @@ export function settingsTools(): AgentTool[] {
     defineTool({
       name: 'get_permissions',
       title: 'Read business roles and permissions',
-      description: 'Company owner only. Read the current revision, action catalog, members, business roles and enforcement status. Combine grants across roles. For overlapping grants the strictest Agent mode wins. Staged grants alone do not establish current access.',
+      description: 'Company owner only. Read the current revision, action catalog, members, business roles, job IDs and names, and enforcement status. Assigned actions apply only to the jobs on that role. Regular read or update grants apply company-wide. Job total and projected cost require jobs.financials grants for restricted members. Contact account tax IDs and banking numbers require accounts.sensitive read in addition to accounts read. Combine grants across roles. For overlapping grants the strictest Agent mode wins. Staged grants alone do not establish current access.',
       input: z.object({}),
       run: async (ctx) => {
         // Omit audit images and unrelated pending proposals from model context.
-        const { revision, enabled, actions, roles, members } = await ctx.rpc<{
-          revision: string; enabled: boolean; actions: unknown[]; roles: unknown[]; members: unknown[];
+        const { revision, enabled, actions, roles, members, jobs } = await ctx.rpc<{
+          revision: string; enabled: boolean; actions: unknown[]; roles: unknown[]; members: unknown[]; jobs: unknown[];
         }>('permissions_state');
-        return { revision, enabled, actions, roles, members };
+        return { revision, enabled, actions, roles, members, jobs };
       },
     }),
 
     defineTool({
       name: 'propose_permissions',
       title: 'Prepare a business role for owner review',
-      description: 'Company owner only. Read get_permissions first. Save replaces one entire business role. Preserve unchanged members and grants, use null id to create, or delete by id. Never changes company membership or activates enforcement. The owner must review and apply in Settings → Permissions.',
+      description: 'Company owner only. Read get_permissions first. Save replaces one entire business role. Preserve unchanged members and grants, use null id to create, or delete by id. Set jobIds for read_assigned or update_assigned actions on this role. Omit jobIds to preserve a selection or pass [] to clear it. Never changes company membership or activates enforcement. The owner must review and apply in Settings → Permissions.',
       input: z.object({
         revision: z.string().min(1),
         change: z.discriminatedUnion('op', [
           z.strictObject({
             op: z.literal('save'), id: z.uuid().nullable(), name: z.string().min(1).max(100),
             members: z.array(z.uuid()),
+            jobIds: z.array(z.string().min(1)).optional(),
             grants: z.array(z.strictObject({
               resource: z.string().min(1), action: z.string().min(1), agent: z.enum(['disabled', 'review', 'automatic']),
             })),

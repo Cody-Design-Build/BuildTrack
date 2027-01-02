@@ -101,8 +101,9 @@ export interface Job {
   name: string;
   address: string; // job site
   status: JobStatus;
-  total: number;
-  projectedCost: number;
+  /** Absent when the database withholds financial details. */
+  total?: number;
+  projectedCost?: number;
   start: string; // yyyy-mm-dd
   end: string;
   progress: number; // 0..100

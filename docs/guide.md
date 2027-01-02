@@ -1,6 +1,6 @@
 # How BuildTrack works
 
-Owners can [manage business roles](business-roles.md#manage-business-roles) in Settings → Permissions. If your company uses record enforcement, restricted lists may appear empty. Reload after a permission change. Backups, Agent and full-workspace operations require full access.
+Owners can [manage business roles](business-roles.md#manage-business-roles) in Settings → Permissions. With record enforcement, [selected jobs and sensitive fields](business-roles.md#limit-a-role-to-selected-jobs) may be hidden. Missing financial values do not mean zero. Reload after a permission change. Backups, Agent and full-workspace operations require full access.
 
 The rules behind each part of the app, in more detail than the [README](../README.md).
 

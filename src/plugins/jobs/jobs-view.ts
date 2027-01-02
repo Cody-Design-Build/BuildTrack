@@ -1,5 +1,5 @@
 import { JOB_STATUSES, type Job, type JobStatus } from '../../data';
-import { isJobClosed, isJobOpen } from '../../jobs';
+import { contractTotal, isJobClosed, isJobOpen } from '../../jobs';
 
 export type JobClosedFilter = 'open' | 'closed' | 'all';
 
@@ -122,7 +122,7 @@ export function compareJobs(a: Job, b: Job, sort: JobSort, customerName: (jobId:
       cmp = (customerName(a.id) || '').localeCompare(customerName(b.id) || '');
       break;
     case 'total':
-      cmp = a.total - b.total;
+      cmp = a.total === undefined || b.total === undefined ? 0 : a.total - b.total;
       break;
   }
   if (cmp !== 0) return cmp * mult;
@@ -164,7 +164,7 @@ export function selectJobs(jobs: readonly Job[], opts: SelectJobsOptions): Job[]
 export interface JobStageGroup {
   status: JobStatus;
   jobs: Job[];
-  total: number;
+  total?: number;
 }
 
 export function groupJobsByStage(
@@ -187,7 +187,7 @@ export function groupJobsByStage(
     groups.push({
       status: s.name,
       jobs: list,
-      total: list.reduce((sum, j) => sum + j.total, 0),
+      total: contractTotal(list),
     });
   }
   return groups;

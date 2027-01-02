@@ -66,7 +66,7 @@ const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   if (fn === 'files_access') return 'off';
   (store.rpcs ??= []).push({ fn, args });
-  if (fn === 'permissions_state') return { revision: 'current', enabled: false, actions: [], roles: [], members: [], audit: ['private'], proposals: ['unrelated'] };
+  if (fn === 'permissions_state') return { revision: 'current', enabled: false, actions: [], roles: [], members: [], jobs: [{id:'oak',name:'Oak Street'}], audit: ['private'], proposals: ['unrelated'] };
   if (fn === 'propose_permissions') {
     if (args?.revision !== 'current') throw new Error('Stale revision');
     return 'pending';
@@ -636,7 +636,8 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   check((await call(c, 'list_members')).data?.team.length === 2, 'list_members reads the team through the database');
   const permissions = (await call(c, 'get_permissions')).data;
   check(permissions.revision === 'current' && !permissions.enabled && !('audit' in permissions) && !('proposals' in permissions), 'permission lookup omits private review history');
-  const roleChange = { op: 'save', id: null, name: 'Project Manager', members: [], grants: [{ resource: 'jobs', action: 'read', agent: 'disabled' }] };
+  check(permissions.jobs[0].id === 'oak', 'role review exposes the job catalog');
+  const roleChange = { op: 'save', id: null, name: 'Project Manager', members: [], jobIds: ['oak'], grants: [{ resource: 'jobs', action: 'read_assigned', agent: 'disabled' }] };
   const proposal = await call(c, 'propose_permissions', { revision: permissions.revision, change: roleChange });
   check(proposal.data?.proposal === 'pending' && proposal.data.changed === false && st.rpcs?.some(r => r.fn === 'propose_permissions' && r.args?.company === 'c1' && isDeepStrictEqual(r.args.change, roleChange)), 'permission proposal preserves the company, role and human review boundary');
   check((await call(c, 'propose_permissions', { revision: 'old', change: roleChange })).error.includes('Stale revision'), 'stale proposals require a fresh read');

@@ -14,6 +14,29 @@ Sign in as a company owner and open **Settings → Permissions**. This section i
 4. Create a second role such as Financial Editor and assign the same member. In **Combined grants**, choose the member and inspect which roles supply each action. This preview shows business grants only. A registered action may still be staged. In particular, invoice draft grants do not enable general invoice writes, and [Banking](plaid.md#grant-register-access) requires both banking read grants, workspace enrollment and active enforcement for non-owners. No role provisions a provider or grants access to a private gateway.
 5. Check **Recent activity** for the latest 50 individual audit entries. Expand a change to see old and new values. A single approval can produce several entries. To reverse a change, review and approve a correcting edit. Reload affected sessions.
 
+### Limit a role to selected jobs
+
+Apply the [role selection](../supabase/migrations/20270102020000_role_jobs.sql) and [record scope](../supabase/migrations/20270102030000_scoped_records.sql) migrations in order before upgrading the app and Agent. No connector configuration is required. Existing company-wide read and update grants keep their reach. For companies with enforcement on, job financials and vendor tax and banking fields become hidden for non-owners until explicitly granted. Review those needs during the upgrade. Owners keep full access.
+
+For a site supervisor covering two jobs, open **Settings → Permissions**, edit the role and select both jobs under **Assigned jobs**. Grant `jobs / read_assigned` and `tasks / read_assigned`. Add `tasks / update_assigned` if supervisors should edit shared tasks. Review the selected IDs, members and actions before approving.
+
+- Everyone on that role shares its selection. For different job lists use separate roles. Job contacts, task assignees and job titles cannot change these selections. Deleting a job removes its assignments.
+- Only an assigned action and job selection **on the same role** grant access. An empty selection grants nothing through assigned actions. Check **Combined grants** for ordinary `read` or `update` from any other role. These apply company-wide for that action. Updates also require read access. To narrow a broad role, remove the broad action as well as adding the assigned one.
+- Assigned reads cover jobs, shared tasks, schedules, budgets, budget lines, bills, invoices, expenses, payments and notes attached solely to one job. Budget lines follow their parent budget and require budget read access. Multi-target notes stay hidden under assigned-only access. Grant each collection separately. Unrelated collections, bank feeds and free text are not automatically scoped by selecting jobs.
+- Assigned updates cover jobs and shared tasks. Moving a task requires access on both sides. Creating a new job requires company-wide job read and create. Existing roles never acquire the new job automatically through assigned actions.
+
+### Protect sensitive fields
+
+| Grant | What it adds for a restricted member |
+|---|---|
+| `jobs.financials / read` | Shows total and projected cost on jobs the person can already read. |
+| `jobs.financials / update` | Allows changes to those amounts with financial read and permission to update that job. |
+| `accounts.sensitive / read` | Reveals tax ID and type, bank routing number and account number on readable contact accounts. This is independent of Plaid. |
+
+Field grants apply across every readable record of that type, including jobs available through other roles. Ordinary edits preserve omitted amounts. New jobs without financial access start with zero amounts. Budgets, invoices, activity, notes and other separately granted data can contain the same information. Review those grants too.
+
+**Verify with samples.** In a disposable enforced company, create two jobs with different amounts and grant one selected job to a test member. Sign in separately. Verify the other job and restricted amounts are absent. Rename the visible job with assigned update, then confirm as owner that its amounts did not change. Remove the job from the role and reload the member session. Restricted sessions refresh on focus when there are no pending edits. Resolve unsaved changes and reload after revocation. A missing migration can prevent loading a restricted snapshot. Check migration order before changing permissions. To correct scope, review and approve a new selection. Turning off enforcement restores broad access.
+
 ### Ask Agent to prepare a change
 
 Try “Create a Job Reader role with jobs read access for the sample member. Keep Agent disabled.” Open **Pending reviews** in Settings → Permissions and choose **Refresh**. Review from the same owner account and company that requested the change. Approve or discard it. An external OAuth client cannot approve a proposal. Approval requires an active first-party owner session. Protect that session as an administrative credential.
@@ -47,8 +70,8 @@ commit;
 
 ## What restricted members can do
 
-- A read grant covers a whole collection, including embedded amounts, addresses and free text. Do not grant Jobs to someone who must not see projected costs. Assigned-job scope and field masking are pending. Plugin choices remain readable for navigation. Hidden lists appear empty. Private tasks, preferences, backup checkpoints, informal links and schema metadata stay hidden. Participant links require the logical relationship and both endpoint collection grants.
-- Jobs and shared tasks accept create and update grants alongside read. Updates cover the entire record. Deletes and other generic writes are blocked. A draft or payment grant never authorizes a raw financial rewrite. History requires both history/read and the underlying read grant. It can contain free-form change descriptions. Relationship history is withheld. Undo must pass the same write rules.
+- A regular read grant covers a whole collection subject to the sensitive field restrictions above. Plugin choices remain readable for navigation. Hidden lists appear empty. Private tasks, preferences, backup checkpoints, informal links and schema metadata stay hidden. Participant links require the logical relationship and both endpoint collection grants.
+- Jobs and shared tasks accept create and update grants alongside read. Job financial changes require the additional grants above. Deletes and other generic writes are blocked. A draft or payment grant never authorizes a raw financial rewrite. History requires history/read and broad collection read. Assigned-only history is withheld. Job and account history also requires the relevant sensitive read grant. It can contain free-form change descriptions. Relationship history is withheld. Undo must pass the same write rules.
 - A restricted save uses one transaction with at most 500 changes. Some editors can still offer unavailable actions. If a save is refused, reload to discard unsaved edits before continuing. Restricted snapshots skip sample initialization, upgrades and automatic file cleanup.
 - Whole-company operations are unavailable, including backup, restore, file storage, share management, full document loading and direct or delegated MCP. Banking uses a separate read-only check. The hosted workspace gate also closes for restricted users, including personal connections, even with an automatic Agent grant. Do not activate where those services are required. Existing public links, separate Crew operations, private gateways and operator-run imports retain their own authority. No provider is installed or enabled by activation.
 

@@ -76,7 +76,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
     (a, b) => order(a.role) - order(b.role) || a.role.localeCompare(b.role) || Number(L.person.has(a.partyId)) - Number(L.person.has(b.partyId)),
   );
   const tabs = useJobTabs();
-  const showMoneyStrip = tabs.some(t => t.id === 'financials');
+  const showMoneyStrip = job.total !== undefined && job.projectedCost !== undefined && tabs.some(t => t.id === 'financials');
   const summary = useSlot('jobSummary');
   const cards = useSlot('jobOverview');
   const progress = jobProgress(db, job);
@@ -102,7 +102,7 @@ function Overview({ job, go }: { job: Job; go: (t: string) => void }) {
                 <div><dt>Customer</dt><dd>{L.customerName(job.id) || '—'}</dd></div>
                 <div><dt>Job site address</dt><dd>{job.address || '—'}</dd></div>
                 <div><dt>Status</dt><dd className="flex items-center gap-2"><StatusDot status={job.status} />{job.status}</dd></div>
-                <div><dt>Contract total</dt><dd>{money(job.total)}</dd></div>
+                <div><dt>Contract total</dt><dd>{job.total === undefined ? 'Restricted' : money(job.total)}</dd></div>
                 <div><dt>Start</dt><dd>{job.start ? fmtDate(job.start) : '—'}</dd></div>
                 <div><dt>Finish</dt><dd>{job.end ? fmtDate(job.end) : '—'}</dd></div>
               </dl>
