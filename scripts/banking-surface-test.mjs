@@ -91,6 +91,7 @@ try {
     },
   ];
   await review('sidebar_create', { definition: { ...definition, pages } });
+  await p.getByText('Built-in page · Banking (/banking)', { exact: true }).waitFor();
   await p.getByRole('button', { name: 'Approve and open' }).click();
   await p.waitForFunction(() => document.querySelector('#review-path')?.textContent.endsWith('/banking'));
   const url = new URL(await p.locator('#review-path').innerText(), p.url()).href;

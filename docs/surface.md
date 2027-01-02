@@ -177,4 +177,4 @@ For a local Chromium check, start `node scripts/native-agent.mjs` and run `node 
 
 ### Pin Banking to Accounting
 
-With Connections enabled, a workspace owner can ask Agent “Create a private Accounting surface with just the Banking page.” Review the Banking destination and choose **Approve and open**. The page opens the existing register at `/banking`. Check that Accounting remains selected in the switcher. Sharing this shortcut does not grant banking access. If Banking is unavailable, check ownership and the Connections build setting.
+With Connections enabled, a workspace owner can ask Agent “Create a private Accounting surface with just the Banking page.” Check that the preview shows **Built-in page · Banking (/banking)** and choose **Approve and open**. The page opens the existing register at `/banking`. Check that Accounting remains selected in the switcher. Sharing this shortcut does not grant banking access. If Banking is unavailable, check ownership and the Connections build setting.

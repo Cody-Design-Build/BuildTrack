@@ -1,3 +1,4 @@
+import { useSurfaceDestinations } from '../../components/SurfaceDestinations';
 import { CompositionView } from '../../components/CompositionView';
 import { AgentDataView } from '../../components/AgentDataView';
 import { useEffect, useMemo, useState } from 'react';
@@ -67,11 +68,11 @@ function Records({ rows, jobs, title }: { rows: Rows; jobs: boolean; title: stri
 type PageProps = { page: SurfacePage; action?: React.ReactNode };
 
 export function Page({ page, action }: PageProps) {
-  const plugins = usePlugins();
+  const destinations = useSurfaceDestinations();
   if (page.composition) return <CompositionView key={JSON.stringify(page)} title={page.title} value={page.composition} actions={() => action} />;
   if (page.view) return <AgentDataView action={action} view={{ ...page.view, title: page.title }} />;
   if (page.to) {
-    const target = plugins.flatMap(plugin => plugin.nav ?? []).find(item => item.to === page.to);
+    const target = destinations.find(item => item.to === page.to);
     return <section className="rounded-lg border bg-card p-4">
       <h2 className="font-semibold">{page.title}</h2>
       <p className="text-sm text-muted-foreground">Built-in page · {target?.label ?? 'Module unavailable'} ({page.to})</p>
