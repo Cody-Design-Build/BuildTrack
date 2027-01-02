@@ -1,3 +1,4 @@
+import type { Collection, CollectionRow, FieldDefinition } from './custom-collections';
 import { z } from 'zod';
 export const taskAction = z.enum(['complete', 'assign', 'edit', 'create', 'agent']);
 export const connectedWidgetSchema = z.strictObject({
@@ -33,6 +34,7 @@ export type ConnectedRow = {
   status: string;
   date?: string;
   jobIds: string[];
+  restrictedJob?: boolean;
   vendor?: string;
   assignees?: string[];
   assigneeIds?: string[];
@@ -46,13 +48,20 @@ export type ConnectedRow = {
   detail?: string;
   href?: string;
 };
-export type ConnectedResult = { rows: ConnectedRow[]; warning?: string; jobLinks?: boolean } | { error: string };
+export type CollectionData = {
+  collection: Collection;
+  items: Map<string, CollectionRow>;
+  display: (index: number, value: string) => string;
+};
+export type ConnectedResult =
+  { custom?: CollectionData; rows: ConnectedRow[]; warning?: string; jobLinks?: boolean } | { error: string };
 export type ConnectedSource = {
   source: ConnectedWidget['source'];
   label: string;
   collection?: string;
   actions?: ConnectedWidget['actions'];
   fields: string[];
+  definitions?: FieldDefinition[];
   links: string[];
   measures?: ConnectedWidget['measure'][];
   groups?: NonNullable<ConnectedWidget['groupBy']>[];
@@ -80,7 +89,7 @@ export function measuresFor(source: Source): ConnectedWidget['measure'][] {
 export function groupsFor(source: Source): NonNullable<ConnectedWidget['groupBy']>[] {
   switch (source) {
     case 'custom':
-      return [];
+      return ['job'];
     case 'jobs':
       return ['status', 'month', 'job'];
     case 'contacts':
@@ -96,7 +105,9 @@ export function groupsFor(source: Source): NonNullable<ConnectedWidget['groupBy'
 }
 export const checkedConnectedWidget = connectedWidgetSchema.refine(
   (w) =>
-    (!w.actions || w.source === 'tasks') &&
+    (!w.actions ||
+      w.source === 'tasks' ||
+      (w.source === 'custom' && w.actions.every((action) => action === 'create' || action === 'edit'))) &&
     (w.source === 'custom') === !!w.collection &&
     measuresFor(w.source).includes(w.measure) &&
     (w.kind === 'bar' ? !!w.groupBy && groupsFor(w.source).includes(w.groupBy) : !w.groupBy) &&
@@ -186,7 +197,9 @@ export function connectedGroups(
         : widget.groupBy === 'job'
           ? filters.jobId
             ? [filters.jobId]
-            : row.jobIds
+            : row.restrictedJob
+              ? ['\u0000restricted']
+              : row.jobIds
           : widget.groupBy === 'assignee'
             ? (row.assigneeIds ?? row.assignees ?? [])
             : widget.groupBy === 'week'
@@ -211,7 +224,9 @@ export function connectedGroups(
           ? 'Undated'
           : 'Unassigned'
         : widget.groupBy === 'job'
-          ? (names.get(key) ?? 'Unavailable job')
+          ? records[0].restrictedJob
+            ? 'Restricted job'
+            : (names.get(key) ?? 'Unavailable job')
           : widget.groupBy === 'assignee'
             ? (records[0].assignees?.[records[0].assigneeIds?.indexOf(key) ?? -1] ?? key)
             : key,

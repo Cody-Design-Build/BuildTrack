@@ -1,3 +1,4 @@
+import {installCollectionTransport} from './collection-transport.mjs';
 // Real collection UI and owner RPCs. Substitute only the authenticated transport.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -6,7 +7,12 @@ import { db, company, owner, creator } from '../supabase/tests/surface-fixture.m
 
 await db.query("insert into auth.sessions values ('sample',$1)",[owner]);
 await db.query("select set_config('test.uid',$1,false),set_config('test.session_id','sample',false)",[owner]);
+await db.query(`insert into public.records(company_id,collection,id,data) values
+  ($1,'jobs','j6','{"id":"j6","name":"Sample job"}'),
+  ($1,'team','u1','{"id":"u1","name":"Sample worker"}')`,[company]);
 await db.exec('set role authenticated');
+const depot=(await db.query("select public.create_collection($1,'Depots',array['Name']) as id",[company])).rows[0].id;
+const depotRow=(await db.query("select public.write_collection_row($1,$2,null,null,array['Central shop']) as id",[company,depot])).rows[0].id;
 process.env.VITE_TEST_SURFACES = '1';
 const server = await createServer({ server: { host:'127.0.0.1', port:0, hmr:false }, logLevel:'error' });
 await server.listen();
@@ -18,36 +24,7 @@ try {
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    await context.route(/\/src\/(custom-collections\.ts|pages\/Settings\.tsx)(\?.*)?$/, async route => {
-      const response = await route.fetch();
-      const body = (await response.text()).replace(/^import .* from "\/src\/cloud.ts.*";$/m, `
-        const currentCompany = () => '${company}';
-        const cloud = { rpc: async (name,args) => (await fetch('/sample/' + name, { method:'POST',body:JSON.stringify(args) })).json() };
-        const useCloudStatus = () => ({status:'online'});
-        cloud.auth = { getUser: async () => ({data:{}}) };
-        const companyTeam = async () => [{role:'owner',email:'owner@example.org'}];
-      `);
-      await route.fulfill({response,body});
-    });
-    await context.route('**/sample/**',async route => {
-      const req = route.request();
-      const name = req.url().split('/').pop();
-      const args = JSON.parse(req.postData());
-      const queries = {
-        custom_collections:['custom_collections($1)',[args.company]],
-        create_collection:['create_collection($1,$2,$3)',[args.company,args.name,args.fields]],
-        collection_rows:['collection_rows($1,$2)',[args.company,args.collection]],
-        write_collection_row:['write_collection_row($1,$2,$3,$4,$5)',[args.company,args.collection,args.item,args.expected,args.values_list]],
-      };
-      const [sql,params] = queries[name];
-      try {
-        const data = (await db.query('select public.'+sql+' as value',params)).rows[0].value;
-        await route.fulfill({json:{data,error:null}});
-      } catch (error) {
-        console.error(error.message);
-        await route.fulfill({json:{error:{message:error.message}}});
-      }
-    });
+    await installCollectionTransport(context);
     const button = name => page.getByRole('button',{name,exact:true});
     const name = 'Equipment ' + width;
     await page.goto(server.resolvedUrls.local[0]+'settings?section=collections');
@@ -74,6 +51,33 @@ try {
     await page.getByLabel('Location',{exact:true}).fill('Truck');
     await save();
     await page.getByText('Truck',{exact:true}).waitFor();
+    await button('Add fields').click();
+    const typed = [['Job link','job'],['Custodian','employee'],['Next service','date'],['Value','currency'],['Count','number'],['Condition','select'],['Depot','collection']];
+    for(const [i,[label,type]] of typed.entries()){
+      if(i)await button('Add field').click();
+      await page.getByLabel('Field '+(i+3),{exact:true}).fill(label);
+      await page.getByLabel('Type '+(i+3),{exact:true}).selectOption(type);
+    }
+    await page.getByRole('combobox',{name:'Linked collection'}).selectOption(depot);
+    await page.getByLabel(/Choices/).fill('Ready\nIn service');
+    await save();
+    await button('Edit row 1').click();
+    const input=label=>page.getByLabel(label,{exact:true});
+    assert.equal(await input('Asset').inputValue(),'Drill');
+    await input('Job link').selectOption('j6');
+    await input('Custodian').selectOption('u1');
+    await input('Depot').selectOption(depotRow);
+    await input('Next service').fill('2028-01-02');
+    await input('Count').fill('2');
+    await input('Condition').selectOption('Ready');
+    await input('Value').fill('1.234');
+    assert.ok(await button('Review changes').isDisabled());
+    await input('Value').fill('14.30');
+    await save();
+    await page.getByText('Ready',{exact:true}).waitFor();
+    await page.getByText('Central shop',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Unavailable link',{exact:true}).count(),0);
+    console.log('PASS append, typed fields, job and team links, reviewed updates',width);
     await button('Add to surface').click();
     await button('Save page').click();
     await page.getByText(/^Saved to /).waitFor();
@@ -87,6 +91,7 @@ try {
     viewer.on('pageerror', e => errors.push(e.message));
     await viewer.goto(server.resolvedUrls.local[0]+'surface/'+surface.id+'/'+saved.id);
     await viewer.getByText('Truck',{exact:true}).waitFor();
+    await viewer.getByText('Central shop',{exact:true}).waitFor();
     await viewer.getByRole('searchbox').fill('other');
     await viewer.getByText('No matching records.').waitFor();
     await viewer.getByRole('searchbox').fill('');
@@ -108,6 +113,7 @@ try {
     await db.exec('set role authenticated');
     await focus();
     await viewer.getByText('Truck',{exact:true}).waitFor();
+    assert.doesNotMatch(await viewer.locator('body').innerText(),/Central shop/);
     await db.exec('reset role');
     await db.query('delete from permissions.grants where role_id=$1',[role]);
     await db.exec('set role authenticated');

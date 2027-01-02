@@ -287,3 +287,26 @@ test("temporary tab suggestions follow full Agent for this turn only", async (t)
   assert.doesNotMatch(await suggest("Surface"), /```agent-view/);
   assert.doesNotMatch(await suggest("Agent workspace", true), /```agent-view/);
 });
+
+test("collection previews require a current writable owner catalog and a direct chat", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cdb-collection-"));
+  const runtime = await openRuntime(dir, true);
+  t.after(async () => {
+    await runtime.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  let id: string | null = null;
+  async function propose(permission: "automatic" | "ask" | "read-only", owner = true, delegated = false) {
+    id = await runtime.send(id, "Preview equipment collection", [], undefined, {
+      ask: [], jobs: [], delegated, permission,
+      page: { label: "Agent workspace", scope: "{}", rows: [] },
+      design: { screens: [], canDesignCollections: owner },
+    });
+    for (let i = 0; i < 100 && (await runtime.list()).some(s => s.running); i++) await delay(100);
+    return (await runtime.list()).find(s => s.id === id)?.messages.at(-1)?.text ?? "";
+  }
+  assert.match(await propose("ask"), /\x60{3}collection-proposal\n.*"name":"Equipment"/);
+  assert.doesNotMatch(await propose("read-only"), /collection-proposal/);
+  assert.doesNotMatch(await propose("automatic", false), /collection-proposal/);
+  assert.doesNotMatch(await propose("automatic", true, true), /collection-proposal/);
+});

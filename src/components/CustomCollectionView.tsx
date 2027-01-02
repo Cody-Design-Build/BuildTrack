@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { AgentView } from '../agent-view';
 import { loadCollectionRows, loadCollections, type Collection, type CollectionRow } from '../custom-collections';
+import {useCollectionLabels} from './CollectionRowEditor';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 
-type Snapshot = { fields: Collection['fields']; rows: CollectionRow[] };
+type Snapshot = { collection: Collection; rows: CollectionRow[] };
 type Props = { view: Extract<AgentView, { source: 'custom' }>; action?: React.ReactNode };
 
 // Shared pages and Agent bookmarks hold only a reference. Never persist results,
@@ -28,24 +29,27 @@ export function CustomCollectionView({ view, action }: Props) {
           return;
         }
         const rows = await loadCollectionRows(definition.id);
-        if (generation === current) setResult({ fields: definition.fields, rows });
+        if (generation === current) setResult({ collection:definition, rows });
       } catch {
         if (generation === current) setResult('unavailable');
       }
     }
     void read();
     window.addEventListener('focus', read);
+    window.addEventListener('buildtrack:collections-changed',read);
     const timer = window.setInterval(read, 60_000);
     return () => {
       generation++;
       window.removeEventListener('focus', read);
+      window.removeEventListener('buildtrack:collections-changed',read);
       window.clearInterval(timer);
     };
   }, [view.collection, version]);
 
+  const {display}=useCollectionLabels(typeof result==='string'?undefined:result.collection);
   const needle = search.trim().toLowerCase();
   const rows = typeof result === 'string' ? [] : result.rows.filter(row =>
-    !needle || row.values.some(value => value.toLowerCase().includes(needle)));
+    !needle || row.values.some((value,i) => display(i,value).toLowerCase().includes(needle)));
   return <section aria-label={view.title} className="min-w-0 space-y-3 p-4 text-sm">
     <header className="flex flex-wrap items-center gap-3">
       <h2 className="mr-auto break-words text-base font-semibold">{view.title}</h2>
@@ -62,9 +66,9 @@ export function CustomCollectionView({ view, action }: Props) {
           value={search} onChange={e => { setSearch(e.target.value); setLimit(50); }} />
         <p role="status">{rows.length ? rows.length + (rows.length === 1 ? ' record' : ' records') : 'No matching records.'}</p>
         {!!rows.length && <Table>
-          <TableHeader><TableRow>{result.fields.map(field => <TableHead key={field}>{field}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{result.collection.fields.map(field => <TableHead key={field}>{field}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{rows.slice(0, limit).map(row => <TableRow key={row.id}>
-            {result.fields.map((field,i) => <TableCell key={field} className="max-w-80 whitespace-pre-wrap [overflow-wrap:anywhere]">{row.values[i]}</TableCell>)}
+            {result.collection.fields.map((field,i) => <TableCell key={field} className="max-w-80 whitespace-pre-wrap [overflow-wrap:anywhere]">{row.restricted?.includes(i)?'Restricted link':display(i,row.values[i])}</TableCell>)}
           </TableRow>)}</TableBody>
         </Table>}
         {rows.length > limit && <Button variant="ghost" onClick={() => setLimit(n => n + 50)}>Show more ({rows.length - limit} left)</Button>}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { cloud, currentCompany, hasPartialRecords, signedInAccount } from './cloud';
-import { loadCollectionRows, loadCollections } from './custom-collections';
+import type { Db } from './data';
+import { loadCollectionRows, loadCollections, resolveCollectionLabels } from './custom-collections';
 import { bankRows, collectionRows, financialRows, procurementRows, registerPages } from './connected-projections';
 import type { ConnectedWidget, ConnectedSource, ConnectedResult } from './connected';
 import { todayYmd } from './model';
@@ -45,14 +46,16 @@ async function bank(company: string, signal: AbortSignal, load: boolean, allowJo
   return { jobLinks: result.jobLinks, result };
 }
 
-async function custom(ids: string[]) {
-  const { collections } = await loadCollections();
+async function custom(ids: string[], db: Pick<Db, 'jobs' | 'team'> | undefined, allowJobs: boolean) {
+  const { collections, owner } = await loadCollections();
   const catalog: ConnectedSource[] = collections.map((c) => ({
     source: 'custom',
     collection: c.id,
     label: c.name,
     fields: c.fields,
-    links: [],
+    definitions: c.definitions,
+    actions: [...(c.create ? ['create' as const] : []), ...(c.update ? ['edit' as const] : [])],
+    links: allowJobs && c.definitions.some((field) => field.type === 'job') ? ['jobs'] : [],
   }));
   const results = new Map<string, ConnectedResult>();
   await Promise.all(
@@ -60,13 +63,31 @@ async function custom(ids: string[]) {
       .filter((c) => ids.includes(c.id))
       .map(async (c) => {
         try {
-          results.set(c.id, { rows: collectionRows(c.fields, await loadCollectionRows(c.id)), jobLinks: false });
+          if (!db) throw Error();
+          const [items, display] = await Promise.all([loadCollectionRows(c.id), resolveCollectionLabels(c, db)]);
+          const job = allowJobs ? c.definitions.findIndex((field) => field.type === 'job') : -1;
+          const date = c.definitions.findIndex((field) => field.type === 'date');
+          const rows = collectionRows(c.fields, items).map((row, index) => {
+            const item = items[index];
+            const jobId = item.values[job];
+            return {
+              ...row,
+              jobIds: jobId ? [jobId] : [],
+              date: item.values[date] || undefined,
+              restrictedJob: item.restricted?.includes(job),
+            };
+          });
+          results.set(c.id, {
+            rows,
+            jobLinks: job >= 0,
+            custom: { collection: c, items: new Map(items.map((item) => [item.id, item])), display },
+          });
         } catch {
           results.set(c.id, unavailable);
         }
       }),
   );
-  return { catalog, results };
+  return { catalog, results, owner };
 }
 
 // An assigned-only payment grant cannot prove all payments for the
@@ -80,7 +101,7 @@ async function broadReads(company: string, signal: AbortSignal) {
 type Snapshot = {
   key: string;
   register?: Awaited<ReturnType<typeof bank>> | null;
-  custom?: Awaited<ReturnType<typeof custom>> | null;
+
   grants?: Set<string> | null;
 };
 
@@ -119,11 +140,6 @@ export function useConnectedSources(widgets: readonly ConnectedWidget[]) {
           (register) => update({ register }),
           () => update({ register: null }),
         );
-      if (discover || customIds)
-        void custom(customIds ? customIds.split(',') : []).then(
-          (data) => update({ custom: data }),
-          () => update({ custom: null }),
-        );
       if (partial)
         void broadReads(company!, signal).then(
           (grants) => update({ grants }),
@@ -139,6 +155,34 @@ export function useConnectedSources(widgets: readonly ConnectedWidget[]) {
       window.removeEventListener('focus', refresh);
     };
   }, [key, company, account, allowJobs, checkBank, banking, discover, customIds, partial]);
+
+  // Refresh collection data after a reviewed change without reloading unrelated banking pages.
+  const [loaded, setLoaded] = useState<{ key: string; data: Awaited<ReturnType<typeof custom>> | null }>();
+  const customData = loaded?.key === key ? loaded.data : undefined;
+  const model = useMemo(
+    () => (customIds ? { jobs: db.jobs, team: db.team } : undefined),
+    [customIds, db.jobs, db.team],
+  );
+  useEffect(() => {
+    if (!company || !cloud || (!discover && !customIds)) return;
+    let generation = 0;
+    async function read() {
+      const request = ++generation;
+      const data = await custom(customIds ? customIds.split(',') : [], model, allowJobs).catch(() => null);
+      if (request === generation && company === currentCompany() && account === signedInAccount()?.email)
+        setLoaded({ key, data });
+    }
+    void read();
+    const timer = window.setInterval(read, 60000);
+    window.addEventListener('focus', read);
+    window.addEventListener('buildtrack:collections-changed', read);
+    return () => {
+      generation++;
+      clearInterval(timer);
+      window.removeEventListener('focus', read);
+      window.removeEventListener('buildtrack:collections-changed', read);
+    };
+  }, [company, account, key, customIds, allowJobs, model, discover]);
 
   const broad = (...resources: string[]) => !partial || resources.every((name) => state?.grants?.has(name));
   const canCost = broad('budgets', 'budgetLines', 'expenses', 'bills', 'jobs.financials');
@@ -196,12 +240,12 @@ export function useConnectedSources(widgets: readonly ConnectedWidget[]) {
       ],
       links: state.register.jobLinks ? jobs : [],
     });
-  if (state?.custom) catalog.push(...state.custom.catalog);
+  if (customData) catalog.push(...customData.catalog);
 
   function result(w: ConnectedWidget): ConnectedResult {
     if (w.source === 'custom') {
-      if (cloud && company && state?.custom === undefined) return loading;
-      return state?.custom?.results.get(w.collection ?? '') ?? unavailable;
+      if (cloud && company && customData === undefined) return loading;
+      return customData?.results.get(w.collection ?? '') ?? unavailable;
     }
     if (w.source === 'banking') {
       if (cloud && company && banking && state?.register === undefined) return loading;
@@ -222,5 +266,5 @@ export function useConnectedSources(widgets: readonly ConnectedWidget[]) {
       return unavailable;
     }
   }
-  return { catalog, canCost, result };
+  return { catalog, canCost, result, canDesignCollections: customData?.owner === true };
 }

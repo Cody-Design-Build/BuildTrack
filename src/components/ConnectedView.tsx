@@ -1,10 +1,12 @@
 import { ConnectedTaskActions, ConnectedTaskCreate } from './ConnectedTaskActions';
+import { CollectionAction, CollectionRecords } from './ConnectedCollection';
 import { AskAboutTask } from './TaskAgentDraft';
 import { useContext, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
 import {
   connectedGroups,
   formatValue,
+  type CollectionData,
   type ConnectedFilters,
   type ConnectedGroup,
   type ConnectedResult,
@@ -120,11 +122,13 @@ function Records({
 }
 
 function Results({
+  custom,
   widget,
   groups,
   names,
   selectJob,
 }: {
+  custom?: CollectionData;
   widget: ConnectedWidget;
   groups: ConnectedGroup[];
   names: Map<string, string>;
@@ -136,8 +140,19 @@ function Results({
   const first = groups[0];
   if (!first || (!first.rows.length && widget.kind !== 'metric'))
     return <p className="text-sm text-muted-foreground">No matching records.</p>;
-  if (widget.kind === 'table')
-    return <Records actions={widget.actions} title={widget.title} rows={first.rows} names={names} />;
+  const records = (group: ConnectedGroup, title: string) =>
+    custom ? (
+      <CollectionRecords
+        key={group.key}
+        data={custom}
+        title={title}
+        rows={group.rows}
+        edit={!!widget.actions?.includes('edit')}
+      />
+    ) : (
+      <Records key={group.key} actions={widget.actions} title={title} rows={group.rows} names={names} />
+    );
+  if (widget.kind === 'table') return records(first, widget.title);
   const metric = widget.kind === 'metric';
   const low = groups.reduce((n, g) => Math.min(n, g.value ?? 0), 0);
   const high = groups.reduce((n, g) => Math.max(n, g.value ?? 0), 0);
@@ -193,13 +208,7 @@ function Results({
           <div className="text-xs text-muted-foreground">
             {detail.rows.length} {detail.rows.length === 1 ? 'record' : 'records'}
           </div>
-          <Records
-            actions={widget.actions}
-            key={detail.key}
-            rows={detail.rows}
-            names={names}
-            title={widget.title + ' details'}
-          />
+          {records(detail, widget.title + ' details')}
         </div>
       )}
     </>
@@ -213,7 +222,9 @@ export function ConnectedView({ widgets, result, jobs, filters, onChange }: Prop
   const [incomplete, setIncomplete] = useState<ConnectedFilters>();
   const current = incomplete ?? filters;
   const invalid = !!incomplete;
-  const hasDates = widgets.some((w) => w.source !== 'contacts' && w.source !== 'custom');
+  const hasDates =
+    widgets.some((w) => w.source !== 'contacts' && w.source !== 'custom') ||
+    sources.some((data) => 'rows' in data && data.custom?.collection.definitions.some((f) => f.type === 'date'));
   const [reset, setReset] = useState(0);
   function apply(next: ConnectedFilters) {
     setReset((n) => n + 1);
@@ -303,9 +314,15 @@ export function ConnectedView({ widgets, result, jobs, filters, onChange }: Prop
                 ) : (
                   'rows' in data && (
                     <>
-                      {widget.actions?.includes('create') && <ConnectedTaskCreate jobId={filters.jobId} />}
+                      {widget.actions?.includes('create') &&
+                        (data.custom ? (
+                          <CollectionAction data={data.custom} jobId={filters.jobId} />
+                        ) : (
+                          widget.source === 'tasks' && <ConnectedTaskCreate jobId={filters.jobId} />
+                        ))}
                       {data.warning && <p className="text-xs text-muted-foreground">{data.warning}</p>}
                       <Results
+                        custom={data.custom}
                         widget={widget}
                         groups={connectedGroups(widget, data.rows, filters, jobs)}
                         names={names}

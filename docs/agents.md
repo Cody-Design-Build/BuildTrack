@@ -50,6 +50,8 @@ Choose **Agent → Workflows → Design Actions and Workflows** (`design-actions
 
 ### Design Data and Relationships
 
+A company owner can ask for a [typed collection](custom-collections.md#design-a-collection-in-chat), review fields and links, then open the saved records in an Agent tab. Company grants and record changes each require separate decisions.
+
 Choose **Agent → Workflows → Design Data and Relationships** (`design-data`) for [connected views](connected-views.md). It checks available links and calculations and can propose missing relationships for separate review. It uses the same company skill settings and release process as the view designer.
 
 ### Design Surfaces and Views

@@ -97,5 +97,5 @@ export function useConnectedData(widgets: ConnectedWidget[] = empty, data?: Retu
       }),
     };
   }
-  return { catalog, result };
+  return { catalog, result, canDesignCollections: external.canDesignCollections };
 }

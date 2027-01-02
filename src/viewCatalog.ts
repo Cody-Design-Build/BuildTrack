@@ -18,6 +18,7 @@ export function viewCatalog(
   tabs: boolean,
   readOnly: boolean,
   connected: readonly ConnectedSource[] = [],
+  canDesignCollections = false,
 ) {
   const screens = items
     .filter((item) => nativeRoute.safeParse(item.to).success)
@@ -32,6 +33,7 @@ export function viewCatalog(
     return true;
   });
   return {
+    canDesignCollections: canDesignCollections && !readOnly,
     connected: included,
     ...(included.length < connected.length ? { truncated: true } : {}),
     screens: surfaces ? screens : [],
