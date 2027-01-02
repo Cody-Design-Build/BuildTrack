@@ -83,13 +83,19 @@ export function releases(
     // A saved company revision may predate the built-in design workflows. Check
     // every other input against the exact former catalog before carrying it forward.
     if (data.fingerprint !== fingerprint) {
-      const priorChanges = new Map(data.changes);
+      const priorChanges: Changes = new Map(data.changes);
       // A previously custom skill must never silently become a discoverable workflow.
-      if (priorChanges.has("design-data")) throw Error("Source changed");
-      if (data.fingerprint !== digest(loadCatalog(root, new Map(), [], "before-data-design")) &&
-          (priorChanges.has("design-views") ||
-           data.fingerprint !== digest(loadCatalog(root, new Map(), [], "before-view-design"))))
-        throw Error("Source changed");
+      const previous = [
+        ["before-action-design", "design-actions"],
+        ["before-data-design", "design-data"],
+        ["before-view-design", "design-views"],
+      ] as const;
+      for (const [version, id] of previous) {
+        if (priorChanges.has(id)) throw Error("Source changed");
+        if (data.fingerprint === digest(loadCatalog(root, new Map(), [], version)))
+          return { changes: priorChanges, additions: data.additions ?? [] };
+      }
+      throw Error("Source changed");
     }
     return { changes: new Map(data.changes), additions: data.additions ?? [] };
   }

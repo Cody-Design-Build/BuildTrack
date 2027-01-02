@@ -4,6 +4,7 @@ import { costEntries, usePlugins } from './plugins/registry';
 import { useStore } from './store';
 import { jobCosts } from './core/costing';
 import {
+  taskAction,
   groupsFor,
   measuresFor,
   type ConnectedWidget,
@@ -14,7 +15,13 @@ import type { compositionData } from './composition-data';
 
 const local: ConnectedSource[] = [
   { source: 'jobs', label: 'Jobs', fields: ['name', 'status', 'start', 'end'], links: ['jobs'] },
-  { source: 'tasks', label: 'Tasks', fields: ['name', 'status', 'due', 'assignees'], links: ['jobs'] },
+  {
+    source: 'tasks',
+    actions: taskAction.options,
+    label: 'Tasks',
+    fields: ['name', 'status', 'due', 'assignees'],
+    links: ['jobs'],
+  },
   { source: 'contacts', label: 'Contacts', fields: ['name', 'type'], links: ['jobs'] },
 ];
 const empty: ConnectedWidget[] = [];

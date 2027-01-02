@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { ConnectedTaskActions, ConnectedTaskCreate } from './ConnectedTaskActions';
+import { AskAboutTask } from './TaskAgentDraft';
+import { useContext, useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
 import {
   connectedGroups,
@@ -23,7 +25,18 @@ type Props = {
   onChange: (next: ConnectedFilters) => void;
 };
 
-function Records({ title, rows, names }: { title: string; rows: ConnectedRow[]; names: Map<string, string> }) {
+function Records({
+  title,
+  rows,
+  names,
+  actions,
+}: {
+  actions?: ConnectedWidget['actions'];
+  title: string;
+  rows: ConnectedRow[];
+  names: Map<string, string>;
+}) {
+  const ask = useContext(AskAboutTask);
   const [limit, setLimit] = useState(20);
   const amount = rows.some((row) => row.amount != null);
   const dated = rows.some((row) => row.date);
@@ -73,6 +86,14 @@ function Records({ title, rows, names }: { title: string; rows: ConnectedRow[]; 
                   row.name
                 )}
                 {row.detail && <div className="text-xs text-muted-foreground">{row.detail}</div>}
+                {actions?.some((action) => action !== 'create') && (
+                  <ConnectedTaskActions
+                    key={actions.join()}
+                    id={row.id}
+                    actions={actions}
+                    onAgent={ask && actions.includes('agent') ? () => ask({ id: row.id, name: row.name }) : undefined}
+                  />
+                )}
               </TableCell>
               {linked && (
                 <TableCell>{row.jobIds.map((id) => names.get(id) ?? 'Unavailable job').join(', ') || '—'}</TableCell>
@@ -115,7 +136,8 @@ function Results({
   const first = groups[0];
   if (!first || (!first.rows.length && widget.kind !== 'metric'))
     return <p className="text-sm text-muted-foreground">No matching records.</p>;
-  if (widget.kind === 'table') return <Records title={widget.title} rows={first.rows} names={names} />;
+  if (widget.kind === 'table')
+    return <Records actions={widget.actions} title={widget.title} rows={first.rows} names={names} />;
   const metric = widget.kind === 'metric';
   const low = groups.reduce((n, g) => Math.min(n, g.value ?? 0), 0);
   const high = groups.reduce((n, g) => Math.max(n, g.value ?? 0), 0);
@@ -171,7 +193,13 @@ function Results({
           <div className="text-xs text-muted-foreground">
             {detail.rows.length} {detail.rows.length === 1 ? 'record' : 'records'}
           </div>
-          <Records key={detail.key} rows={detail.rows} names={names} title={widget.title + ' details'} />
+          <Records
+            actions={widget.actions}
+            key={detail.key}
+            rows={detail.rows}
+            names={names}
+            title={widget.title + ' details'}
+          />
         </div>
       )}
     </>
@@ -275,6 +303,7 @@ export function ConnectedView({ widgets, result, jobs, filters, onChange }: Prop
                 ) : (
                   'rows' in data && (
                     <>
+                      {widget.actions?.includes('create') && <ConnectedTaskCreate jobId={filters.jobId} />}
                       {data.warning && <p className="text-xs text-muted-foreground">{data.warning}</p>}
                       <Results
                         widget={widget}

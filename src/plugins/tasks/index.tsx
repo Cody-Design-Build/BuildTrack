@@ -1,3 +1,4 @@
+import { TaskActions, TaskCreate } from './ConnectedTaskActions';
 import { TaskCell } from './TaskCell';
 import { Navigate, useLocation } from 'react-router-dom';
 import { FolderKanban, SquareCheck } from 'lucide-react';
@@ -33,6 +34,8 @@ function LegacyTodosRedirect() {
 export default definePlugin({
   ...base,
   explorerCell: TaskCell,
+  taskActions: TaskActions,
+  taskCreate: TaskCreate,
   nav: [{ to: '/tasks', label: 'Tasks', icon: SquareCheck, group: 'operations', order: 15 }],
   routes: [
     { path: '/tasks', component: TasksPage },
