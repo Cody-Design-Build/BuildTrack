@@ -1,3 +1,6 @@
+import { ConnectedView } from './ConnectedView';
+import { useConnectedData } from '../useConnectedData';
+import type { ConnectedWidget, ConnectedFilters } from '../connected';
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDownAZ, ArrowUpAZ, SlidersHorizontal } from 'lucide-react';
@@ -251,6 +254,16 @@ function ViewSearch({ search, apply }: { search: string; apply: (value: string) 
   return null;
 }
 
+function ConnectedSection({widgets,data,filters,onChange}:{
+  widgets:ConnectedWidget[];data:ReturnType<typeof compositionData>;filters:ConnectedFilters;
+  onChange:(next:ConnectedFilters)=>void;
+}) {
+  const {result}=useConnectedData(widgets,data);
+  return <div data-agent-ui>
+    <ConnectedView widgets={widgets} jobs={data.jobs} result={result} filters={filters} onChange={onChange}/>
+  </div>;
+}
+
 export function CompositionView({
   title,
   value,
@@ -265,16 +278,17 @@ export function CompositionView({
   const { db } = useStore();
   const plugins = usePlugins();
   const [rows, setRows] = useState(value.rows);
+  const [range,setRange]=useState<ConnectedFilters>(value.range??{});
   const hasData = rows.some((row) => row.some((w) => w.kind !== 'text'));
   const [today, setToday] = useState(todayYmd);
   useEffect(() => {
-    if (!hasData) return;
+    if (!hasData && !value.connected) return;
     const timer = window.setInterval(() => setToday(todayYmd()), 60000);
     return () => window.clearInterval(timer);
-  }, [hasData]);
+  }, [hasData, value.connected]);
   const data = useMemo(
     () =>
-      hasData
+      hasData || value.connected
         ? compositionData({
             db,
             tasks: taskRefs(db),
@@ -283,7 +297,7 @@ export function CompositionView({
             routes: new Set(plugins.flatMap((plugin) => plugin.routes?.map((route) => route.path) ?? [])),
           })
         : undefined,
-    [db, plugins, today, hasData],
+    [db, plugins, today, hasData, value.connected],
   );
   const [filters, setFilters] = useState<CompositionFilters>(value.filters ?? {});
   const [search, setSearch] = useState(value.filters?.search ?? '');
@@ -293,9 +307,10 @@ export function CompositionView({
     <article className="@container min-w-0 space-y-4" aria-label={title}>
       <header className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto min-w-0 break-words text-xl font-semibold">{title}</h2>
-        {actions?.({ rows, filters: current })}
+        {actions?.({ ...value, rows, filters: current, ...(value.connected ? {range} : {}) })}
       </header>
-      {data && (
+      {data && value.connected && <ConnectedSection widgets={value.connected} data={data} filters={range} onChange={setRange}/>}
+      {data && hasData && (
         <div className="flex flex-wrap items-center gap-2">
           <ViewSearch search={search} apply={setSearch} />
           <input

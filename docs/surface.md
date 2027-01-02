@@ -23,7 +23,7 @@ Start from **Agent → Workflows → Design Surfaces and Views**, a normal conve
 
 > Create an Accounting surface with Banking, a blank page called Wizzy Woo and an overview of open work by job.
 
-A workspace owner with Connections enabled can review these three pages, select each preview and request changes before saving. Banking opens the existing protected register. The blank page can stay empty. The overview can group task counts by job. Banking transactions are not available as a chart source. A request for profit by job needs additional data support.
+A workspace owner with Connections enabled can review these three pages, select each preview and request changes before saving. Banking opens the existing protected register. The blank page can stay empty. The overview can group task counts by job. Use [connected views](connected-views.md) for transaction charts when you have register access. A request for profit by job needs additional data support.
 
 **Agent tabs** suit temporary work beside a conversation. **Surface pages** have stable names and positions in a workspace. Both use the same layout definition. Choose **Open** to preview a suggestion in a tab, then **Replace current tab** to apply a revision. **Undo view change** steps back through up to five explicit revisions in that tab. Finish manual edits before replacing a tab. **Add to surface** makes an independent saved copy. To start manually, choose **Blank page** in the surface editor and add text or widgets as needed.
 

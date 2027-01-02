@@ -1,3 +1,4 @@
+import { checkedConnectedWidget, rangeSchema } from './connected';
 import type { AgentView } from './agent-view';
 import { z } from 'zod';
 
@@ -43,6 +44,8 @@ const widgetSchema = z.discriminatedUnion('kind', [
 export type DataWidget = z.infer<typeof dataWidgetSchema>;
 export const compositionSchema = z.strictObject({
   filters: compositionFilters.optional(),
+  connected: z.array(checkedConnectedWidget).min(1).max(12).optional(),
+  range: rangeSchema.optional(),
   rows: z.array(z.array(widgetSchema).min(1).max(3)).max(8),
 });
 export type Composition = z.infer<typeof compositionSchema>;

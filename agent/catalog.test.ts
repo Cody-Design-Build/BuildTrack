@@ -212,3 +212,19 @@ test("hosted view design is a revisable workflow and respects disabled releases"
   assert.equal(revised.instructions.get(id), "Start by asking about layout.");
   assert.equal(loadCatalog("", new Map([[id, null]]), [], true).instructions.has(id), false);
 });
+
+test("company data design can be revised and disabled independently of layout design", () => {
+  const id = "design-data";
+  const catalog = loadCatalog("", new Map(), [], true);
+  const skill = catalog.skills.find(s => s.id === id);
+  assert.equal(skill?.title, "Design Data and Relationships");
+  assert.equal(skill?.workflow, true);
+  assert.match(catalog.instructions.get(id) ?? "", /read_current_page/);
+  assert.equal(loadCatalog("").instructions.has(id), false);
+  const revised = loadCatalog("", new Map([[id, "Confirm the unit of analysis."]]), [], true);
+  assert.equal(revised.instructions.get(id), "Confirm the unit of analysis.");
+  assert.equal(revised.skills.find(s => s.id === id)?.workflow, true);
+  const disabled = loadCatalog("", new Map([[id, null]]), [], true);
+  assert.equal(disabled.instructions.has(id), false);
+  assert.equal(disabled.instructions.has("design-views"), true);
+});

@@ -33,6 +33,15 @@ const publish = (user,source=view) => call(user,'publish',{scope:'team',definiti
 }});
 for (const bad of [{rows:[values]}, {search:'Shop'}, {collection:randomUUID()}])
   await assert.rejects(publish(owner,{...view,...bad}),/denied/);
+const connected = (user, patch={}) => call(user,'publish',{scope:'team',definition:{
+  name:'Equipment count',pages:[{id:'count',title:'Equipment',blocks:[],composition:{
+    rows:[], connected:[{...view,kind:'metric',measure:'count',...patch}]
+  }}]
+}});
+for (const bad of [{rows:[values]}, {search:'Shop'}, {collection:randomUUID()}, {measure:'sum'}, {kind:'bar'}, {measure:null}])
+  await assert.rejects(connected(owner,bad),/denied/);
+await assert.rejects(connected(creator),/denied/);
+await connected(owner);
 await publish(owner);
 const shared = await call(creator);
 assert.ok(JSON.stringify(shared).includes(collection));
@@ -49,7 +58,9 @@ await assert.rejects(read(creator),/unavailable/);
 await db.query('insert into permissions.enforcement values ($1)',[company]);
 assert.deepEqual(await read(creator),await read(owner));
 await assert.rejects(publish(creator),/denied/);
+await assert.rejects(connected(creator),/denied/);
 await grant('publish','surface.views');
+await connected(creator,{kind:'table'});
 await publish(creator);
 const second = await write(creator,null,null,values);
 await assert.rejects(write(creator,item,1,['New','Site']),/denied/);

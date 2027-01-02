@@ -80,11 +80,15 @@ export function releases(
       git(["show", head + ":workflows/workspace-release.json"]),
     );
     if (data.base !== base) throw Error("Source changed");
-    // A saved company revision may predate the built-in design workflow. Check
+    // A saved company revision may predate the built-in design workflows. Check
     // every other input against the exact former catalog before carrying it forward.
     if (data.fingerprint !== fingerprint) {
-      const legacy = loadCatalog(root, new Map(), [], "before-view-design");
-      if (data.fingerprint !== digest(legacy) || new Map(data.changes).has("design-views"))
+      const priorChanges = new Map(data.changes);
+      // A previously custom skill must never silently become a discoverable workflow.
+      if (priorChanges.has("design-data")) throw Error("Source changed");
+      if (data.fingerprint !== digest(loadCatalog(root, new Map(), [], "before-data-design")) &&
+          (priorChanges.has("design-views") ||
+           data.fingerprint !== digest(loadCatalog(root, new Map(), [], "before-view-design"))))
         throw Error("Source changed");
     }
     return { changes: new Map(data.changes), additions: data.additions ?? [] };

@@ -32,14 +32,14 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     </AgentProvider></BrowserRouter>);`},
   resolveExtensions:['.ts','.tsx','.mjs','.js','.json'], plugins:[...loaders,{name:'fixture',setup(b) {
     // This isolated chat harness has no StoreProvider. Surface integration runs in surface-agent-test.
-    b.onResolve({filter:/\/store$/},({importer}) => importer.endsWith('/useSurfaces.ts') || importer.endsWith('/components/AgentDataView.tsx') || importer.endsWith('/components/CompositionEditor.tsx') || importer.endsWith('/components/CompositionView.tsx') || importer.endsWith('/components/useSidebarNav.ts')
+    b.onResolve({filter:/\/store$/},({importer}) => importer.endsWith('/connected-sources.ts') || importer.endsWith('/useConnectedData.ts') || importer.endsWith('/useSurfaces.ts') || importer.endsWith('/components/AgentDataView.tsx') || importer.endsWith('/components/CompositionEditor.tsx') || importer.endsWith('/components/CompositionView.tsx') || importer.endsWith('/components/useSidebarNav.ts')
       ? {path:'store',namespace:'fixture'} : undefined);
     b.onLoad({filter:/^store$/,namespace:'fixture'},()=>({contents:
-      'export const useStore = () => ({ db: { team: [] } });'}));
+      'export const useStore = () => ({ db: { team: [], jobs: [], expenses: [], invoices: [], bills: [] } });'}));
     b.onResolve({filter:/\/cloud$/},()=>({path:'cloud',namespace:'fixture'}));
     b.onLoad({filter:/^cloud$/,namespace:'fixture'},()=>({contents:`
       export const cloud={rpc:async(name)=>{if(name!=='files_access') throw Error(name); return {data:'off',error:null};},auth:{getSession:async()=>({data:{session:{user:{id:'employee',email:'test@example.org'},access_token:'example'}}})}};
-      export const surfaceAccount=()=>null, workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
+      export const hasPartialRecords=()=>false, surfaceAccount=()=>null, workspaceTeam=async()=>[], companyTeam=async()=>[], signedInAccount=()=>null;
       export const currentCompany=()=> 'company';`}));
   }}], bundle:true, jsx:'automatic', write:false, define:{'import.meta.env.VITE_CONNECTIONS':'"1"','import.meta.env.DEV':'false','import.meta.env.VITE_WORKSPACE_URL':JSON.stringify('https://ai.example.test'),'import.meta.env.VITE_NATIVE_AGENT':'false'},
 });
