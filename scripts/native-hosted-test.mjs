@@ -14,7 +14,8 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
     import { MemorySettings } from './src/pages/MemorySettings';
     import { SkillSettings } from './src/pages/SkillSettings';
     import { closeNativeWorkspace } from './src/nativeWorkspace';
-    import { useState } from 'react';
+    import { useContext, useState } from 'react';
+    import { AskAboutTask } from './src/components/TaskAgentDraft';
     import { SettingsContext } from './src/components/SettingsContext';
     function SettingsFixture() {
       const route = useLocation();
@@ -23,8 +24,9 @@ const bundle = await build({ alias:{"@":process.cwd()+"/src"},
       return <SettingsContext section={section} label={section}><div>Rendered {section}</div></SettingsContext>;
     }
     function Composer() {
+      const ask = useContext(AskAboutTask);
       const [compact, setCompact] = useState(false);
-      return <><input aria-label="Office name"/><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
+      return <><button onClick={()=>ask({id:'sample/task',name:'Private sample title'})}>Ask about sample</button><input aria-label="Office name" /><input type="password" aria-label="Private"/><button onClick={()=>setCompact(true)}>Show sidebar</button><AgentPage compact={compact}/></>;
     }
     createRoot(document.body).render(<BrowserRouter><AgentProvider>
       {location.pathname === "/settings" && (location.search === "?section=memory" ? <MemorySettings/> : <SkillSettings/>)}
@@ -304,6 +306,15 @@ try {
   await page.getByText('Connect my Codex account').click();
   await page.getByText('TEST-ONLY').waitFor();
   const button=name=>page.getByRole('button',{name,exact:true});
+  await page.getByLabel('Message',{exact:true}).waitFor();
+  await button('Ask about sample').click();
+  await page.getByRole('combobox',{name:'Workflow',exact:true}).selectOption('personal:weekly-summary');
+  await button('Prepare message').click();
+  const taskDraft=await page.getByLabel('Message',{exact:true}).inputValue();
+  assert.match(taskDraft,/tasks\?id=sample%2Ftask/);
+  assert.ok(!taskDraft.includes('Private sample title'));
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'personal:weekly-summary');
+  assert.equal(sent,false);
   await page.getByLabel('Message',{exact:true}).fill('Maple remodel');
   await button('Terminal and private files').click();
   await button('New folder').click();

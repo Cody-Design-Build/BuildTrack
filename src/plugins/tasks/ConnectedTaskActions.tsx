@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { cloud, currentCompany, hasPartialRecords, signedInAccount } from '../../cloud';
 import { Button } from '../../components/ui/button';
+import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
 import { isVisibleToMe, meOf } from '../../model';
 import { useStoreOf } from '../../store';
@@ -29,13 +30,13 @@ function check(key: string, company: string, job: string, create: boolean) {
   return request;
 }
 
-function useTaskWrite(job: string, create = false) {
+function useTaskWrite(job: string, create = false, enabled = true) {
   const company = currentCompany();
   const restricted = hasPartialRecords();
   const key = JSON.stringify([company, signedInAccount()?.email, job, create]);
   const [allowed, setAllowed] = useState<string>();
   useEffect(() => {
-    if (!restricted || !company) return;
+    if (!enabled || !restricted || !company) return;
     let active = true;
     function refresh() {
       void check(key, company!, job, create).then((ok) => {
@@ -48,7 +49,7 @@ function useTaskWrite(job: string, create = false) {
       active = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [company, restricted, key, job, create]);
+  }, [company, restricted, key, job, create, enabled]);
   return !restricted || allowed === key;
 }
 
@@ -70,7 +71,11 @@ export function TaskCreate({ jobId }: { jobId?: string }) {
 export function TaskActions({ id, actions, onAgent }: TaskActionProps) {
   const { db, update } = useStoreOf<TasksDb>();
   const task = db.tasks.find((t) => t.id === id);
-  const write = useTaskWrite(task?.jobId ?? '');
+  const write = useTaskWrite(
+    task?.jobId ?? '',
+    false,
+    actions.some((a) => a === 'edit' || a === 'assign' || a === 'complete'),
+  );
   const [draft, setDraft] = useState<{ mode: 'edit' | 'assign'; original: Task; value: Task }>();
   const [error, setError] = useState('');
   if (!task || !isVisibleToMe(task, meOf(db)?.id)) return null;
@@ -124,16 +129,15 @@ export function TaskActions({ id, actions, onAgent }: TaskActionProps) {
           ) : (
             db.team.map(({ id, name }) => (
               <label key={id} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft.value.assignees.includes(id)}
-                  onChange={(e) => {
+                  onCheckedChange={(checked) => {
                     const ids = draft.value.assignees;
                     setDraft({
                       ...draft,
                       value: {
                         ...draft.value,
-                        assignees: e.target.checked ? [...ids, id] : ids.filter((a) => a !== id),
+                        assignees: checked ? [...ids, id] : ids.filter((a) => a !== id),
                       },
                     });
                   }}

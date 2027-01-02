@@ -73,3 +73,16 @@ assert.deepEqual(
     ['Sam', 1],
   ],
 );
+
+const actionable = { ...week, actions: ['complete', 'assign', 'edit', 'agent', 'create'] };
+assert.deepEqual(checkedConnectedWidget.parse(actionable), actionable);
+for (const patch of [
+  { actions: ['delete'] },
+  { actions: ['edit', 'edit'] },
+  { actions: [] },
+  { source: 'jobs', groupBy: 'job' },
+  { source: 'banking', groupBy: 'month' },
+  { actions: [{ kind: 'agent', prompt: 'untrusted' }] },
+  { taskId: 'a' },
+])
+  assert.equal(checkedConnectedWidget.safeParse({ ...actionable, ...patch }).success, false);

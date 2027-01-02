@@ -3,7 +3,15 @@ import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
 import type { ConnectedSource, ConnectedWidget } from '../connected';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Checkbox } from './ui/checkbox';
 
+const actionLabels = {
+  complete: 'Complete or reopen',
+  assign: 'Reassign',
+  edit: 'Edit task',
+  create: 'Create task',
+  agent: 'Ask Agent',
+};
 const measures = {
   count: 'Count',
   sum: 'Total amount',
@@ -16,7 +24,14 @@ const measures = {
   actual: 'Actual cost',
   remaining: 'Budget remaining',
 };
-const groupings = { job: 'Job', status: 'Status', month: 'Month', week: 'Week', vendor: 'Vendor', assignee: 'Assignee' };
+const groupings = {
+  job: 'Job',
+  status: 'Status',
+  month: 'Month',
+  week: 'Week',
+  vendor: 'Vendor',
+  assignee: 'Assignee',
+};
 const kinds = { metric: 'Metric', bar: 'Bar chart', table: 'Records' };
 const label = 'grid min-w-0 gap-1 text-xs font-medium text-muted-foreground';
 const field = 'h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm text-foreground';
@@ -254,6 +269,29 @@ export function ConnectedEditor({
                 )
               )}
             </div>
+            {catalog[current]?.actions && (
+              <fieldset className="mt-3 flex flex-wrap gap-x-4 gap-y-2 border-t pt-2">
+                <legend className="text-xs font-medium text-muted-foreground">Task actions</legend>
+                {catalog[current].actions?.map((action) => {
+                  const actions = widget.actions ?? [];
+                  return (
+                    <label key={action} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={actions.includes(action)}
+                        onCheckedChange={(checked) => {
+                          const next = checked ? [...actions, action] : actions.filter((value) => value !== action);
+                          update({ actions: next.length ? next : undefined });
+                        }}
+                      />
+                      {actionLabels[action]}
+                    </label>
+                  );
+                })}
+                <p className="w-full text-xs text-muted-foreground">
+                  Leave unchecked for a read-only view. Each person's permissions still apply.
+                </p>
+              </fieldset>
+            )}
           </section>
         );
       })}
