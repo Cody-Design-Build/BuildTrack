@@ -1,6 +1,6 @@
 # Authorization inventory and design
 
-Phase 1 records how access works at the merge of [PR #90](https://github.com/Cody-Design-Build/BuildTrack/pull/90) and the decision for future implementation. **Custom business roles, the Permissions editor and per-collection enforcement are planned.** This document changes no grants. Do not give someone company membership on the assumption that a hidden page protects sensitive records.
+The tables below describe the baseline at [PR #90](https://github.com/Cody-Design-Build/BuildTrack/pull/90). For current behavior, see [business roles and activation checks](business-roles.md#review-before-activation), [banking](plaid.md) and [custom collections](custom-collections.md). Enforcement is opt-in. Staged roles leave broad shared record access in place. Individual exceptions remain deferred.
 
 ## Start with no connections
 
@@ -68,6 +68,6 @@ Use one company-scoped authorization model in core. A page-by-page role check wo
 
 ## Handoff and verification
 
-Phase 2 introduces the resource registry, roles, overrides, audit and decision tests. Before enforcing on existing companies, compare current access with proposed grants using sample fixtures, preview changes for owners and test recovery. Phase 3 must secure partial reads and writes before Phase 4 exposes administration. Gate banking access on those checks. Extend scopes and custom collections afterward.
+Run `npm run test:db` for a disposable migration replay, private table privilege checks and a [multi-role rollout rehearsal](../supabase/tests/permission-rollout.test.mjs). The [connector tests](../connectors/test_personal.py) read the published starter configuration and check configuration, explicit grants and revocation. Use a disposable PostgreSQL server for the Plaid tests. None of these checks confirms a production deployment or live provider authorization.
 
 For each added resource, update this inventory and its setup guide. Test with two companies, an owner and a restricted member. Exercise the same action through direct database access, UI, Agent and background work. Verify that sharing a view, restoring history or resuming after revocation cannot expand access. Confirm that a restricted job edit preserves hidden costs. For integrations, test absent configuration, configured but ungranted, granted, revoked and stopped states with synthetic data. Keep live provider and host checks separate from local results.

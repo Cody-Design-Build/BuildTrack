@@ -43,6 +43,22 @@ Try “Create a Job Reader role with jobs read access for the sample member. Kee
 
 Proposals expire after 15 minutes. Changes to roles, membership, the catalog or enforcement can invalidate a proposal. Refresh and prepare a new change against current settings. If approval fails after sign-out, sign in again and check activity before retrying. If the section is missing, verify company ownership and the deployed app version. If an operation is missing, verify migration order. No connector or model is required for manual edits.
 
+## Review before activation
+
+Apply all migrations through the [collection grants migration](../supabase/migrations/20270102050000_collection_grants.sql) and any later migrations in order. Use a disposable installation first. From the repository root, a database operator with a trusted psql connection to the intended installation can run this read-only report on Linux or macOS. Replace the sample UUID. Keep the results private.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -v company=00000000-0000-0000-0000-000000000000 \
+  -f supabase/operations/permission-review.sql
+```
+
+- Stop if the report is empty, the company or membership list is unexpected, or no confirmed owner appears. Verify a working owner sign-in separately. Check the current enforcement state before making changes.
+- Review non-owners with zero grants and roles with empty job selections. Compare unscoped read grants with the intended job assignments. A second role can widen access. The count includes duplicate grants across roles. Owners retain independent recovery access.
+- Paired bank grants flag both read actions across all assigned roles. They do not prove session eligibility, workspace access or a configured feed. This report cannot verify provider consent, Agent restrictions or the visibility of a specific row.
+- Rehearse with sample accounts. Give a project manager one assigned job, then add a second role with job financial read and both banking reads. With enforcement active and workspace access enabled, verify the cost and test register as that user. Remove the second role and refresh. The assigned job should remain, with costs hidden and banking denied. Confirm an unassigned admin cannot read the job.
+- Verify restricted accounts cannot use whole-company backup, restore or delegated Agent access. Check history and exports for the intended audience. Previously downloaded data, public links, independently configured private gateways and scheduled importers require separate review. Stop workers and revoke upstream credentials separately when retiring an integration.
+- Rehearse recovery on the disposable installation. Removing enforcement reopens broad record access while preserving staged assignments. Correct individual grants first whenever possible. Repeat the report and sign-in checks after changes.
+
 ## Activate shared record enforcement
 
 Apply the [enforcement migration](../supabase/migrations/20270101230000_record_enforcement.sql) **before** updating the web app, MCP and document servers. They require the new access lookup and stop loading if it is unavailable. Deploy all clients before activation. Test on a disposable company with an owner and two sample members first. Keep a verified owner session available for recovery.
