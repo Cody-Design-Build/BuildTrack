@@ -84,6 +84,9 @@ export function releases(
     // every other input against the exact former catalog before carrying it forward.
     if (data.fingerprint !== fingerprint) {
       const priorChanges: Changes = new Map(data.changes);
+      // Typed collections revised an existing designer without introducing a reserved ID.
+      if (data.fingerprint === digest(loadCatalog(root, new Map(), [], "before-typed-collections")))
+        return { changes: priorChanges, additions: data.additions ?? [] };
       // A previously custom skill must never silently become a discoverable workflow.
       const previous = [
         ["before-action-design", "design-actions"],

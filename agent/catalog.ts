@@ -293,7 +293,7 @@ const designWorkflow = {
   ],
 };
 
-const dataWorkflow = {
+const previousDataWorkflow = {
   id: "design-data",
   title: "Design Data and Relationships",
   description: "Explore how records connect, choose calculations and draft a data model for review.",
@@ -308,7 +308,22 @@ const dataWorkflow = {
   ],
 };
 
-const actionWorkflow = {
+// Preserve the previous catalog exactly for validating published company revisions.
+const dataWorkflow = {
+  ...previousDataWorkflow,
+  description: "Design typed collections, connect existing records and choose calculations for views.",
+  steps: [
+    ...previousDataWorkflow.steps.slice(0, 3),
+    'Use only the measures and groups listed for this source. For jobs, remaining is budget minus recorded actual costs and duration averages days from start to end. Unassigned tasks lack assignees. Other unassigned records lack job links. For Banking, sum and average use posted net outflow. Confirm the result makes sense before offering it as a view.',
+    previousDataWorkflow.steps[4],
+    'If the existing records cannot answer the question, check canDesignCollections on the current catalog. When it is false or missing, keep proposals in Markdown for separate owner review. Describe purpose, field types, cardinality, validation, access and how to handle existing records. Use fictional examples. Do not change records, grants or schemas.',
+    'When canDesignCollections is true and the person asks for a supported collection, use the browser proposal format for owner review. Choose a readable first field. For equipment, consider Tag, Serial number, Job, Assigned to, Next service, Condition and Replacement cost. Ask which statuses matter if unclear. Use the first job and first date fields for linked filters. Use an additional collection for repeated events or many-to-many relationships. Propose one collection at a time, then recheck the catalog after approval before referencing it.',
+    'Reuse the exact definitions and order when adding fields. Explain that existing rows start blank in those fields. For unsupported removals, type changes, backfills or permissions, describe the gap separately. Never assume approval or claim the proposal changed live data.',
+    previousDataWorkflow.steps[6],
+  ],
+};
+
+const previousActionWorkflow = {
   id: "design-actions",
   title: "Design Actions and Workflows",
   description: "Choose task controls, review who can act and preview what happens when someone uses them.",
@@ -320,11 +335,20 @@ const actionWorkflow = {
   ],
 };
 
+const actionWorkflow = {
+  ...previousActionWorkflow,
+  description: "Choose task and collection controls, review who can act and preview the result.",
+  steps: [
+    ...previousActionWorkflow.steps,
+    'For a connected custom collection, check that specific source and its actions in the current catalog. Offer create or edit only when listed. Keep record review separate from designing widgets. Do not offer task-only controls for other records.',
+  ],
+};
+
 export function loadCatalog(
   root = process.env.BUILDTRACK_OPERATIONS ?? "",
   changes: ReadonlyMap<string, string | null> = new Map(),
   additions: Workflow[] = [],
-  hosted: boolean | "before-view-design" | "before-data-design" | "before-action-design" = false,
+  hosted: boolean | "before-view-design" | "before-data-design" | "before-action-design" | "before-typed-collections" = false,
 ) {
   const bodies = new Map<string, string>();
   const policy = ["_shared/business-safety.md", "_shared/privacy-boundaries.md"]
@@ -347,7 +371,8 @@ export function loadCatalog(
   const defaults = !hosted || invalid ? [] :
     hosted === "before-view-design" ? [jobWorkflow] :
     hosted === "before-data-design" ? [jobWorkflow, designWorkflow] :
-    hosted === "before-action-design" ? [jobWorkflow, designWorkflow, dataWorkflow] :
+    hosted === "before-action-design" ? [jobWorkflow, designWorkflow, previousDataWorkflow] :
+    hosted === "before-typed-collections" ? [jobWorkflow, designWorkflow, previousDataWorkflow, previousActionWorkflow] :
     [jobWorkflow, designWorkflow, dataWorkflow, actionWorkflow];
   for (const { id, title, description, steps } of defaults) {
     reviewed.push([id, title, description]);

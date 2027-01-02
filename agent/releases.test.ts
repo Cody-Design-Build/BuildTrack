@@ -99,6 +99,14 @@ test("company release survives reopening and rejects stale writers and installed
   publishFixture(connected, "design-actions");
   assert.throws(open, /Source changed/);
   git("checkout", "-q", "workspace-" + company);
+  // Exact workflow catalog immediately before typed collections.
+  const previous = "5755e3d48125a49d4b7d4ed24c205822fec075e6326561c044a758e166e53e65";
+  publishFixture(previous, "design-data");
+  assert.equal(open().snapshot().instructions.get("design-data"), "Keep this procedure");
+  git("checkout", "-q", "workspace-" + company);
+  publishFixture(previous, "design-actions");
+  assert.match(open().snapshot().instructions.get("design-data") ?? "", /canDesignCollections/);
+  git("checkout", "-q", "workspace-" + company);
   publishFixture("changed");
   assert.throws(open, /Source changed/);
 });

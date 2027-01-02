@@ -221,6 +221,7 @@ test("company data design can be revised and disabled independently of layout de
   assert.equal(skill?.workflow, true);
   assert.match(catalog.instructions.get(id) ?? "", /read_current_page/);
   assert.equal(loadCatalog("").instructions.has(id), false);
+  assert.match(catalog.instructions.get(id) ?? "", /canDesignCollections/);
   const revised = loadCatalog("", new Map([[id, "Confirm the unit of analysis."]]), [], true);
   assert.equal(revised.instructions.get(id), "Confirm the unit of analysis.");
   assert.equal(revised.skills.find(s => s.id === id)?.workflow, true);
@@ -237,6 +238,7 @@ test("hosted action design is editable and can be disabled separately", () => {
   assert.equal(skill.workflow, true);
   assert.match(catalog.instructions.get(id) ?? "", /read_current_page/);
   assert.equal(loadCatalog("").instructions.has(id), false);
+  assert.match(catalog.instructions.get(id) ?? "", /connected custom collection/);
   const revised = loadCatalog("", new Map([[id, "Ask who may complete tasks."]]), [], true);
   assert.equal(revised.instructions.get(id), "Ask who may complete tasks.");
   assert.equal(revised.skills.find(s => s.id === id)?.workflow, true);
