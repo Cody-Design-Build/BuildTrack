@@ -22,7 +22,7 @@ In an Agent tab or Surface composition editor, choose **Add connected widget →
 | Reassign | Choose team members and select **Save**. Private tasks keep their owner. |
 | Edit task | Change title or due date inline, then **Save** or **Cancel**. If a teammate changed the task, cancel and reopen the editor. |
 | Create task | **New task** opens the regular task form with the selected job prefilled. Check the job and due date before saving. Filters can hide a new task. |
-| Ask Agent | Choose an available workflow or ask without one. **Prepare message** puts a task link in chat. Review the draft and select **Send** yourself. Finish existing drafts first. |
+| Ask Agent | The picker starts with the current workflow. Keep it, switch workflows or choose **Ask without a workflow**. Closing the picker leaves the session unchanged. **Prepare message** puts a task link in chat. Review the draft and select **Send** yourself. Finish existing drafts first. |
 
 Tables show controls alongside each record. On metrics and charts, open the details to work on individual tasks. A change updates other widgets reading that task, including completion rates and counts. An interactive temporary tab can change real tasks even if you never save the layout. Only use sample records for testing.
 

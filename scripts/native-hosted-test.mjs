@@ -292,7 +292,7 @@ try {
       if(filled&&!declinedSettings) actions.push({conversation:'chat',id:'ask-settings',automatic:false,source:'page',tool:'settings',args:{section:'appearance'},expires:Date.now()+90000});
       else if(filled&&!navigated) actions.push({conversation:'chat',id:'open-settings',automatic:true,source:'page',tool:'settings',args:{section:'connections'},expires:Date.now()+90000});
       else if(navigated&&!fallback) actions.push({conversation:'chat',id:'missing-section',automatic:false,source:'page',tool:'settings',args:{section:'missing'},expires:Date.now()+90000});
-      return reply({actions,workspaceId:'private',skills:[{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
+      return reply({actions,workspaceId:'private',skills:[{id:'design-actions',title:'Design Actions and Workflows',workflow:true},{id:'buildtrack-operations',title:'BuildTrack Operations'},{id:'create-new-job',title:'Create a New Job',workflow:true},{id:'personal:weekly-summary',title:'Personal · weekly-summary',workflow:true}],workflows:[{id:'example',companyRevision:4,title:'Example starter',prompt:'Hello',inputs:['Trade'],skill:'summary'}],sessions:sent?[
         {id:'old',title:'Archived estimate',external:'Example client',settled:true,messages:[],updated:3},
         {id:'pinned',title:'Weekly review',external:clientId,pinned:true,messages:[],updated:1},
         {updated:2,id:'chat',title:'Private chat',running:!stopped,messages:[{role:'user',text:'Add Avery Reed as an employee'},{role:'assistant',activity:[{tool:stopped?'create_job_with_owners':'get_budget',status:'returned'}],text:'Test reply\n\n## Scope\n\n~~~python\nprint(42)\n~~~\n\n[Open job](/jobs/example)\n\n- **Copper**\n- [Details](/jobs)\n\n|Item|Qty|\n|---|---|\n|Gutter|2|\n|Rename the [existing job](/jobs/example), keeping its history.|1|\n\n[Bad](javascript:alert(1)) ![image](https://example.invalid/pixel) <script>bad()</script>'}]}]:[]});
@@ -313,8 +313,25 @@ try {
   await page.getByText('TEST-ONLY').waitFor();
   const button=name=>page.getByRole('button',{name,exact:true});
   await page.getByLabel('Message',{exact:true}).waitFor();
+  const messageBox = page.getByLabel('Message',{exact:true});
+  const workflow = page.getByRole('combobox',{name:'Workflow',exact:true});
+  await button('Workflows').click();
+  await button('Design Actions and Workflows').click();
+  const original = await messageBox.inputValue();
+  assert.ok(original);
   await button('Ask about sample').click();
-  await page.getByRole('combobox',{name:'Workflow',exact:true}).selectOption('personal:weekly-summary');
+  await page.getByText(/Finish your current message/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await messageBox.inputValue(),original);
+  await messageBox.fill('');
+  await button('Ask about sample').click();
+  assert.equal(await workflow.inputValue({timeout:2000}),'design-actions');
+  await workflow.selectOption('');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByLabel('Skill',{exact:true}).inputValue(),'design-actions');
+  assert.equal(await messageBox.inputValue(),'');
+  await button('Ask about sample').click();
+  await workflow.selectOption('personal:weekly-summary');
   await button('Prepare message').click();
   const taskDraft=await page.getByLabel('Message',{exact:true}).inputValue();
   assert.match(taskDraft,/tasks\?id=sample%2Ftask/);
