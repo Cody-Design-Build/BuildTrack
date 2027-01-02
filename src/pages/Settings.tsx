@@ -7,7 +7,8 @@ import { BrandSettings } from './BrandSettings';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Brain, BookOpen, Bot, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, User, Users, X } from 'lucide-react';
+import { Brain, BookOpen, Bot, ShieldCheck, Plug, Building2, Database, Hash, Blocks, Palette, PanelLeft, User, Users, X } from 'lucide-react';
+import { PermissionsSettings } from './PermissionsSettings';
 import { TeamSettings } from './TeamSettings';
 import { AgentSettings } from './AgentSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -32,6 +33,7 @@ const PAGES: SettingsPage[] = [
   { id: 'general', label: 'General', icon: Building2, order: 10, component: General },
   { id: 'profile', label: 'Profile', icon: User, order: 15, component: Profile },
   { id: 'members', label: 'Team & Members', icon: Users, order: 20, component: TeamSettings },
+  { id: 'permissions', label: 'Permissions', icon: ShieldCheck, order: 21, component: PermissionsSettings },
   { id: 'plugins', label: 'Modules & features', icon: Blocks, order: 22, component: ModuleSettings },
   { id: 'connections', label: 'Connections', icon: Plug, order: 25, component: Connections },
   { id: 'skills', label: 'Skills', icon: BookOpen, order: 26, component: SkillSettings },
@@ -47,7 +49,8 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const extra = useSlot('settingsPages');
-  const pages = useMemo(() => [...PAGES, ...extra].filter(page => page.id !== 'connections' || import.meta.env.VITE_CONNECTIONS === '1').sort((a, b) => a.order - b.order), [extra]);
+  const owner = useIsAdmin(true);
+  const pages = useMemo(() => [...PAGES, ...extra].filter(page => page.id !== 'permissions' || owner).filter(page => page.id !== 'connections' || import.meta.env.VITE_CONNECTIONS === '1').sort((a, b) => a.order - b.order), [extra, owner]);
   const sectionId = params.get('section');
   const page = pages.find((s) => s.id === sectionId) ?? PAGES[0];
   const Page = page.component;

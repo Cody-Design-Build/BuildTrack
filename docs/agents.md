@@ -66,6 +66,10 @@ With [Email drafting installed](../agent/README.md#email-drafting), ask Agent to
 
 With [Sub Bid Tracker and Review bids installed](../agent/README.md#review-bids), ask Agent to review bids. Identify the job and trade or package, for example “Compare electrical bids for the sample remodel.” Choose **Read only** for a review without edits. Check whether prices cover the same work and whether the quotes are still valid. A vendor added without a send date appears as **Not sent** in the job brief and comparison. **Invited** means a send date was recorded. It does not confirm delivery. Confirm missing details with the vendor before making an award.
 
+## Business role proposals
+
+Company owners can ask Agent to inspect roles or prepare a change. `get_permissions` returns the current revision, catalog, members, roles and enforcement status. `propose_permissions` requires that revision and either a complete role definition (including all retained assignments and grants) or a role ID for deletion. Use a null ID to create a role. The Agent has no business role approval tool. Follow [owner review](business-roles.md#ask-agent-to-prepare-a-change) in Settings. A proposal cannot enable enforcement, connect a provider or change company membership. Existing membership tools have separate confirmation rules.
+
 ## Using Agent inside BuildTrack
 
 Ask Agent to find an overdue invoice, change company settings or help connect an account. **My connections** shows the apps enabled for you. Sign in and give consent at the provider. Never paste passwords or callback links into chat.
@@ -212,7 +216,7 @@ For [company Dropbox](company-files.md), use `search_company_files` with a path 
 | Personal appearance | `get_my_preferences` | `update_my_preferences` |
 | Schedule | `list_records` on scheduleEntries | `save_schedule_entry` |
 | Backups | `list_backup_checkpoints` (owner or admin, metadata only) | Restore in Settings |
-| Settings | `get_settings`, `list_members` | `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
+| Settings | `get_settings`, `list_members`, `get_permissions` | `propose_permissions`, `set_plugin`\*, `choose_plugin`\*, `set_company_details`\*, `set_company_theme`\*, `invite_member`\*, `set_member_role`\*, `cancel_invite`\* |
 | Jobs | | `create_job`, `create_job_with_owners`, `rename_and_create_job`, `update_job`, `link_to_job` |
 | Contacts | | `create_account`, `update_account`, `create_person`, `update_person`, `set_person_employee` |
 | Budgets | `job_budgets`, `get_budget` | `create_budget`, `update_budget`, `add_budget_lines`, `remove_budget_lines`, `clone_budget`, `delete_draft_budget`\*, `set_budget_status`\*, `approve_budget`\* |

@@ -66,6 +66,11 @@ const USER = { email: 'dana@example.com', name: 'Dana Cole' };
 const fakeRpc = (store: Store) => (fn: string, args?: Record<string, unknown>) => {
   if (fn === 'files_access') return 'off';
   (store.rpcs ??= []).push({ fn, args });
+  if (fn === 'permissions_state') return { revision: 'current', enabled: false, actions: [], roles: [], members: [], audit: ['private'], proposals: ['unrelated'] };
+  if (fn === 'propose_permissions') {
+    if (args?.revision !== 'current') throw new Error('Stale revision');
+    return 'pending';
+  }
   if (fn === 'crew') {
     const command = args?.p_command as Parameters<typeof applySample>[1];
     return store.crew = applySample(store.crew ?? emptyCrew(), command);
@@ -629,6 +634,13 @@ check(['buildtrack.budgets', 'buildtrack.invoices'].every(id => legacyPulse.data
   await call(c, 'set_company_theme', { remove: true, confirmed: true });
   check(!fake.row('c1', '$meta', 'companyLook') && st.db.companyLook === undefined, 'removing the company theme deletes its row');
   check((await call(c, 'list_members')).data?.team.length === 2, 'list_members reads the team through the database');
+  const permissions = (await call(c, 'get_permissions')).data;
+  check(permissions.revision === 'current' && !permissions.enabled && !('audit' in permissions) && !('proposals' in permissions), 'permission lookup omits private review history');
+  const roleChange = { op: 'save', id: null, name: 'Project Manager', members: [], grants: [{ resource: 'jobs', action: 'read', agent: 'disabled' }] };
+  const proposal = await call(c, 'propose_permissions', { revision: permissions.revision, change: roleChange });
+  check(proposal.data?.proposal === 'pending' && proposal.data.changed === false && st.rpcs?.some(r => r.fn === 'propose_permissions' && r.args?.company === 'c1' && isDeepStrictEqual(r.args.change, roleChange)), 'permission proposal preserves the company, role and human review boundary');
+  check((await call(c, 'propose_permissions', { revision: 'old', change: roleChange })).error.includes('Stale revision'), 'stale proposals require a fresh read');
+  check(!(await c.listTools()).tools.some(t => t.name === 'apply_permissions') && !st.rpcs?.some(r => r.fn === 'apply_permissions'), 'no permission approval tool is exposed or called');
   await call(c, 'invite_member', { email: 'Sam@Example.com', role: 'admin', confirmed: true });
   check(st.rpcs?.some((r) => r.fn === 'invite_member' && r.args?.invite_email === 'sam@example.com' && r.args.invite_role === 'admin'), 'invite_member calls invite_member as the person');
   check((await call(c, 'set_member_role', { email: 'new@example.com', role: 'admin', confirmed: true })).error.includes('invite is open'), "set_member_role explains an invite isn't a member yet");

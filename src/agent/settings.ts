@@ -204,6 +204,45 @@ export function settingsTools(): AgentTool[] {
     }),
 
     defineTool({
+      name: 'get_permissions',
+      title: 'Read business roles and permissions',
+      description: 'Company owner only. Read the current revision, action catalog, members, business roles and enforcement status. Combine grants across roles. For overlapping grants the strictest Agent mode wins. Staged grants alone do not establish current access.',
+      input: z.object({}),
+      run: async (ctx) => {
+        // Omit audit images and unrelated pending proposals from model context.
+        const { revision, enabled, actions, roles, members } = await ctx.rpc<{
+          revision: string; enabled: boolean; actions: unknown[]; roles: unknown[]; members: unknown[];
+        }>('permissions_state');
+        return { revision, enabled, actions, roles, members };
+      },
+    }),
+
+    defineTool({
+      name: 'propose_permissions',
+      title: 'Prepare a business role for owner review',
+      description: 'Company owner only. Read get_permissions first. Save replaces one entire business role. Preserve unchanged members and grants, use null id to create, or delete by id. Never changes company membership or activates enforcement. The owner must review and apply in Settings → Permissions.',
+      input: z.object({
+        revision: z.string().min(1),
+        change: z.discriminatedUnion('op', [
+          z.strictObject({
+            op: z.literal('save'), id: z.uuid().nullable(), name: z.string().min(1).max(100),
+            members: z.array(z.uuid()),
+            grants: z.array(z.strictObject({
+              resource: z.string().min(1), action: z.string().min(1), agent: z.enum(['disabled', 'review', 'automatic']),
+            })),
+          }),
+          z.strictObject({ op: z.literal('delete'), id: z.uuid() }),
+        ]),
+      }),
+      writes: true,
+      run: async (ctx, { revision, change }) => ({
+        proposal: await ctx.rpc<string>('propose_permissions', { revision, change }),
+        changed: false,
+        next: 'Review and apply in Settings → Permissions within 15 minutes. No permissions have changed.',
+      }),
+    }),
+
+    defineTool({
       name: 'list_members',
       title: 'Who is in the company',
       description: 'Everyone who can sign in to the company, with their role (owner, admin or member), and invites not yet used, with when they expire.',
@@ -217,7 +256,7 @@ export function settingsTools(): AgentTool[] {
       description: 'Invites someone by email as an admin or member (owners and admins only). The invite works once and expires in 7 days; they sign in with that email to join. It does not email them: tell the person to share BuildTrack\'s address with them.',
       input: z.object({ email: z.string().email(), role: z.enum(['admin', 'member']).default('member') }),
       writes: true,
-      confirm: (ctx, { email, role }) => `Invite ${email} to ${ctx.company.name} as ${role === 'admin' ? 'an admin' : 'a member'}? They'll be able to see and change all of the company's data.`,
+      confirm: (ctx, { email, role }) => `Invite ${email} to ${ctx.company.name} as ${role === 'admin' ? 'an admin' : 'a member'}? Their data access depends on the company’s enforcement settings and grants.`,
       run: async (ctx, { email, role }) => ({ invited: email, role, expires: await ctx.rpc<string>('invite_member', { invite_email: email.trim().toLowerCase(), invite_role: role }) }),
     }),
 
